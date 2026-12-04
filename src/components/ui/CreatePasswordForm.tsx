@@ -1,5 +1,5 @@
 import React, {
-  memo, useEffect, useRef, useState,
+  memo, useEffect, useLayoutEffect, useRef, useState,
 } from '../../lib/teact/teact';
 
 import { PIN_LENGTH } from '../../config';
@@ -70,6 +70,21 @@ function CreatePasswordForm({
     }
   }, [isActive, isLoading]);
 
+  // An inactive form must not keep presenting previously entered values.
+  // This drops our UI state references, not a guarantee of runtime erasure.
+  useLayoutEffect(() => {
+    if (isActive) return;
+
+    setFirstPassword('');
+    setSecondPassword('');
+    setIsJustSubmitted(false);
+    setHasError(false);
+    setIsPasswordsNotEqual(false);
+    unmarkPasswordFocused();
+    unmarkSecondPasswordFocused();
+    closeWeakPasswordModal();
+  }, [isActive, unmarkPasswordFocused, unmarkSecondPasswordFocused, closeWeakPasswordModal]);
+
   useEffect(() => {
     setIsPasswordsNotEqual(false);
     if (firstPassword === '' || !isActive || isPasswordFocused) {
@@ -94,6 +109,7 @@ function CreatePasswordForm({
   ]);
 
   const handleFirstPasswordChange = useLastCallback((value: string) => {
+    if (!isActive) return;
     setFirstPassword(value);
     if (isJustSubmitted) {
       setIsJustSubmitted(false);
@@ -101,6 +117,7 @@ function CreatePasswordForm({
   });
 
   const handleSecondPasswordChange = useLastCallback((value: string) => {
+    if (!isActive) return;
     setSecondPassword(value);
     if (isJustSubmitted) {
       setIsJustSubmitted(false);
@@ -200,12 +217,13 @@ function CreatePasswordForm({
             ref={firstInputRef}
             type="password"
             isRequired
+            isDisabled={!isActive}
             id="first-password"
             testId={isActive ? getTestId('password_input') : undefined}
             inputMode={isMobile ? 'numeric' : undefined}
             hasError={shouldRenderError}
             placeholder={lang('Enter your password...')}
-            value={firstPassword}
+            value={isActive ? firstPassword : ''}
             autoComplete="new-password"
             onInput={handleFirstPasswordChange}
             onFocus={markPasswordFocused}
@@ -216,12 +234,13 @@ function CreatePasswordForm({
           <Input
             type="password"
             isRequired
+            isDisabled={!isActive}
             id="second-password"
             testId={isActive ? getTestId('password_repeat_input') : undefined}
             inputMode={isMobile ? 'numeric' : undefined}
             placeholder={lang('...and repeat it')}
             hasError={isPasswordsNotEqual}
-            value={secondPassword}
+            value={isActive ? secondPassword : ''}
             autoComplete="new-password"
             onInput={handleSecondPasswordChange}
             onFocus={markSecondPasswordFocused}
@@ -248,7 +267,7 @@ function CreatePasswordForm({
       </form>
 
       <Modal
-        isOpen={isWeakPasswordModalOpen}
+        isOpen={Boolean(isActive && isWeakPasswordModalOpen)}
         isCompact
         onClose={closeWeakPasswordModal}
         title={lang('Insecure Password')}

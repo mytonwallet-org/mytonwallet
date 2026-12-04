@@ -1,4 +1,4 @@
-import React, { memo, useState } from '../../../lib/teact/teact';
+import React, { memo, useLayoutEffect, useRef, useState } from '../../../lib/teact/teact';
 import { getActions } from '../../../global';
 
 import {
@@ -63,6 +63,8 @@ function ChangePasscodeFlow({
   const [confirmPinValue, setConfirmPinValue] = useState<string>('');
   const [passwordError, setPasswordError] = useState<string>();
   const [pinPadTitle, setPinPadTitle] = useState<string>();
+  const viewLifetime = useRef<object>({});
+  const wasActive = useRef(isActive);
 
   const shouldRenderMinifiedPinPad = isInsideModal && getDoesUsePinPad();
 
@@ -74,10 +76,26 @@ function ChangePasscodeFlow({
     clearIsPinAccepted();
   });
 
+  // The token is only a local presentation lifetime, never authorization.
+  useLayoutEffect(() => {
+    viewLifetime.current = {};
+    if (!isActive && wasActive.current) {
+      cleanup();
+    }
+    wasActive.current = isActive;
+    return () => {
+      viewLifetime.current = {};
+    };
+  }, [isActive, isSlideActive, currentSlide, cleanup]);
+
   const handleNewPasscodeSubmit = useLastCallback((passcode: string) => {
+    if (!isActive || !isSlideActive) return;
+    const lifetime = viewLifetime.current;
     changePasscode({
       passcode,
       onSuccess: () => {
+        if (viewLifetime.current !== lifetime) return;
+        viewLifetime.current = {};
         if (getDoesUsePinPad()) {
           cleanup();
           onComplete();
@@ -89,35 +107,44 @@ function ChangePasscodeFlow({
   });
 
   const handlePinSubmit = useLastCallback(async (pin: string) => {
+    if (!isActive || !isSlideActive) return;
+    const lifetime = viewLifetime.current;
     setPinValue(pin);
     await vibrateOnSuccess(true);
     await pause(SWITCH_CONFIRM_PASSCODE_PAUSE_MS);
+    if (viewLifetime.current !== lifetime) return;
     onSlideChange(ChangePasscodeSlide.ConfirmNewPin);
   });
 
   const handleConfirmPinSubmit = useLastCallback(async (pin: string) => {
+    if (!isActive || !isSlideActive) return;
+    const lifetime = viewLifetime.current;
     if (pin === pinValue) {
       setPasswordError(undefined);
       setPinPadTitle('New code set successfully');
       setIsPinAccepted();
       await vibrateOnSuccess(true);
       await pause(CHANGE_PASSWORD_PAUSE_MS);
+      if (viewLifetime.current !== lifetime) return;
       handleNewPasscodeSubmit(pin);
     } else {
       setPasswordError(lang('Codes don\u2019t match'));
       setPinPadTitle(undefined);
       await pause(CHANGE_PASSWORD_PAUSE_MS);
+      if (viewLifetime.current !== lifetime) return;
       cleanup();
       onSlideChange(ChangePasscodeSlide.CreateNewPin);
     }
   });
 
   const handleCancel = useLastCallback(() => {
+    viewLifetime.current = {};
     cleanup();
     onCancel();
   });
 
   const handleComplete = useLastCallback(() => {
+    viewLifetime.current = {};
     cleanup();
     onComplete();
   });
