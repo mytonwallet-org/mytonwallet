@@ -7,19 +7,22 @@ import {
   DEFAULT_STAKING_STATE,
   IS_GRAM_WALLET,
   MW_CARDS_COLLECTION,
-  STAKING_SLUG_PREFIX,
+  STAKING_POSITION_ID_PREFIX,
   SWAP_API_VERSION,
   TELEGRAM_GIFTS_SUPER_COLLECTION,
 } from '../../../config';
 import { parseAccountId } from '../../../util/account';
 import { areDeepEqual } from '../../../util/areDeepEqual';
-import { buildCollectionByKey, omitUndefined, unique } from '../../../util/iteratees';
+import isEmptyObject from '../../../util/isEmptyObject';
+import { areSortedArraysEqual, buildCollectionByKey, omitUndefined, unique } from '../../../util/iteratees';
 import { openUrl } from '../../../util/openUrl';
 import { normalizeAllowedOnOffRampCurrencies } from '../../../util/rampCurrencies';
 import { getIsActiveStakingState } from '../../../util/staking';
+import { getUiAddon } from '../../../addons';
 import { persistCache } from '../../cache';
 import { omitAccounts } from '../../helpers/auth';
-import { pinMwCardsFirst } from '../../helpers/nfts';
+import { pinMwCardsFirst, rememberAppliedNftSnapshot } from '../../helpers/nfts';
+import { getUpdateStartedAt, setUpdateStartedAt } from '../../helpers/updatingStatus';
 import { addActionHandler, getGlobal, setGlobal } from '../../index';
 import {
   addUnorderedNfts,
@@ -51,6 +54,7 @@ import {
 import {
   selectAccount,
   selectAccountNftByAddress,
+  selectAccountOrAuthAccount,
   selectAccountSettings,
   selectAccountState,
   selectVestingPartsReadyToUnfreeze,
@@ -117,25 +121,25 @@ addActionHandler('apiUpdate', (global, actions, update) => {
         }
       }
 
-      // Collect all new staking slugs for auto-pinning
-      const newStakingSlugs = states
+      // Collect all new staking tokenIds for auto-pinning
+      const newStakingTokenIds = states
         .filter((state) => {
           const isNewStaking = !prevStakingIds.has(state.id);
           const isActive = getIsActiveStakingState(state);
           return isNewStaking && isActive;
         })
-        .map((state) => `${STAKING_SLUG_PREFIX}${state.tokenSlug}`);
-      const hasNewPins = newStakingSlugs.length > 0;
+        .map((state) => `${STAKING_POSITION_ID_PREFIX}${state.tokenId}`);
+      const hasNewPins = newStakingTokenIds.length > 0;
 
       if (hasNewPins) {
         const accountSettings = selectAccountSettings(global, accountId) || {};
-        const { pinnedSlugs = [] } = accountSettings;
+        const { pinnedItemIds = [] } = accountSettings;
 
-        const newPinnedSlugs = unique(newStakingSlugs.concat(pinnedSlugs));
+        const newPinnedItemIds = unique(newStakingTokenIds.concat(pinnedItemIds));
 
         global = updateAccountSettings(global, accountId, {
           ...accountSettings,
-          pinnedSlugs: newPinnedSlugs,
+          pinnedItemIds: newPinnedItemIds,
         });
       }
 
@@ -144,8 +148,8 @@ addActionHandler('apiUpdate', (global, actions, update) => {
     }
 
     case 'updateTokens': {
-      const { tokens, kind, removedSlugs } = update;
-      global = updateTokens(global, tokens, kind, removedSlugs, true);
+      const { tokens, kind, removedTokenIds } = update;
+      global = updateTokens(global, tokens, kind, removedTokenIds, true);
       setGlobal(global);
       actions.preloadTokenDetails();
       break;
@@ -191,16 +195,26 @@ addActionHandler('apiUpdate', (global, actions, update) => {
         // Batch or collection loading - preserve existing entries (fresher websocket data), except the
         // verification verdict, which the incoming batch recomputes from the current trusted collection list.
         // An entry stored without metadata is replaced entirely, as the incoming batch may carry the metadata.
-        byAddress = { ...nfts };
-        for (const [address, existingNft] of Object.entries(currentNfts?.byAddress ?? {})) {
-          const incomingNft = nfts[address];
-          byAddress[address] = incomingNft && !existingNft.isMetadataMissing
-            ? omitUndefined({ ...existingNft, isUnverified: incomingNft.isUnverified })
-            : incomingNft ?? existingNft;
+        const storedByAddress = currentNfts?.byAddress ?? {};
+        const changedByAddress: Record<string, ApiNft> = {};
+        for (const [address, incomingNft] of Object.entries(nfts)) {
+          const existingNft = storedByAddress[address];
+          if (!existingNft || existingNft.isMetadataMissing) {
+            changedByAddress[address] = incomingNft;
+          } else if (existingNft.isUnverified !== incomingNft.isUnverified) {
+            changedByAddress[address] = omitUndefined({ ...existingNft, isUnverified: incomingNft.isUnverified });
+          }
         }
-        orderedAddresses = unique(
-          ([] as string[]).concat(currentNfts?.orderedAddresses ?? [], newOrderedAddresses),
-        );
+        // A batch that changes no stored NFT, as a repeated load does, keeps the stored map and order, so the lists
+        // and projections built from them are not rebuilt
+        byAddress = isEmptyObject(changedByAddress)
+          ? storedByAddress
+          : { ...nfts, ...storedByAddress, ...changedByAddress };
+        const storedOrderedAddresses = currentNfts?.orderedAddresses ?? [];
+        const mergedOrderedAddresses = unique(storedOrderedAddresses.concat(newOrderedAddresses));
+        orderedAddresses = areSortedArraysEqual(mergedOrderedAddresses, storedOrderedAddresses)
+          ? storedOrderedAddresses
+          : mergedOrderedAddresses;
       } else {
         // Non-streaming full update - new data takes priority
         byAddress = { ...currentNfts?.byAddress, ...nfts };
@@ -210,6 +224,12 @@ addActionHandler('apiUpdate', (global, actions, update) => {
       }
 
       orderedAddresses = pinMwCardsFirst(orderedAddresses, byAddress);
+      if (update.snapshotVersion && isFullLoading === false && streamedAddresses) {
+        const ordered = new Set(orderedAddresses);
+        if (streamedAddresses.every((address) => nfts[address] && ordered.has(address))) {
+          rememberAppliedNftSnapshot(chain, byAddress, orderedAddresses, update.snapshotVersion);
+        }
+      }
 
       global = updateAccountState(global, accountId, {
         nfts: {
@@ -356,7 +376,7 @@ addActionHandler('apiUpdate', (global, actions, update) => {
 
     case 'updateAccount': {
       const {
-        accountId, chain, accountType, domain, address, isMultisig, derivation, version, mfa,
+        accountId, chain, accountType, domain, address, isMultisig, derivation, version, mfa, mfaRecovery,
       } = update;
       const account = selectAccount(global, accountId);
       if (!account) {
@@ -416,7 +436,10 @@ addActionHandler('apiUpdate', (global, actions, update) => {
       if (mfa !== undefined) {
         chainUpdate.mfa = mfa || undefined;
       }
-      global = updateAccountChain(global, accountId, chain, chainUpdate);
+      if (mfaRecovery !== undefined) {
+        global = updateAccountState(global, accountId, { mfaRecovery: mfaRecovery || undefined });
+      }
+      if (Object.keys(chainUpdate).length) global = updateAccountChain(global, accountId, chain, chainUpdate);
       setGlobal(global);
       break;
     }
@@ -426,6 +449,7 @@ addActionHandler('apiUpdate', (global, actions, update) => {
         isLimited: isLimitedRegion,
         isCopyStorageEnabled,
         isAgentSupportEnabled,
+        agentSupportEntryPoints,
         supportAccountsCount,
         countryCode,
         isAppUpdateRequired,
@@ -447,6 +471,10 @@ addActionHandler('apiUpdate', (global, actions, update) => {
         isNftBuyingDisabled: false,
         isCopyStorageEnabled,
         isAgentSupportEnabled,
+        // The same list keeps its reference, so the connected containers do not render again on every poll
+        agentSupportEntryPoints: areDeepEqual(agentSupportEntryPoints, global.restrictions.agentSupportEntryPoints)
+          ? global.restrictions.agentSupportEntryPoints
+          : agentSupportEntryPoints,
         supportAccountsCount,
         countryCode,
         // Keep the previous reference for an unchanged list so connected containers do not re-render on every poll
@@ -456,10 +484,21 @@ addActionHandler('apiUpdate', (global, actions, update) => {
       });
       global = {
         ...global,
+        isFuturesEnabled: update.isFuturesEnabled,
+        perpsRegionAccess: update.perpsRegionAccess,
+        isAddonEnabled: update.isAddonEnabled,
+        isFuturesOpen: update.isFuturesEnabled ? global.isFuturesOpen : undefined,
+        isAddonOpen: update.isAddonEnabled ? global.isAddonOpen : undefined,
+        perps: global.isFuturesEnabled && !update.isFuturesEnabled
+          ? { ...global.perps, navigation: { screen: 'home' }, trade: undefined, openedActivity: undefined }
+          : global.perps,
         isAppUpdateRequired: IS_GRAM_WALLET ? undefined : isAppUpdateRequired,
         swapVersion: swapVersion ?? SWAP_API_VERSION,
         seasonalTheme,
       };
+      // Turning the addon off closes its pages, sheets and toasts with it
+      const onDisable = getUiAddon()?.onDisable;
+      if (!update.isAddonEnabled && onDisable) global = onDisable(global);
       setGlobal(global);
       break;
     }
@@ -500,20 +539,17 @@ addActionHandler('apiUpdate', (global, actions, update) => {
 
     case 'updatingStatus': {
       const { kind, accountId, isUpdating } = update;
-      const key = kind === 'balance' ? 'balanceUpdateStartedAt' : 'activitiesUpdateStartedAt';
-      const accountState = selectAccountState(global, accountId);
-      if (isUpdating && accountState?.[key]) break;
+      // A report that arrives after its account is removed would pass its start time on to an account added later
+      // with the same id
+      if (!selectAccountOrAuthAccount(global, accountId)) break;
+      if (isUpdating && getUpdateStartedAt(accountId, kind)) break;
 
-      global = updateAccountState(global, accountId, {
-        [key]: isUpdating ? Date.now() : undefined,
-      });
+      setUpdateStartedAt(accountId, kind, isUpdating ? Date.now() : undefined);
 
       // Set `isAppReady` when balance loading is complete
-      if (!accountState?.isAppReady && kind === 'balance' && !isUpdating) {
-        global = updateAccountState(global, accountId, { isAppReady: true });
+      if (!selectAccountState(global, accountId)?.isAppReady && kind === 'balance' && !isUpdating) {
+        setGlobal(updateAccountState(global, accountId, { isAppReady: true }));
       }
-
-      setGlobal(global);
       break;
     }
 

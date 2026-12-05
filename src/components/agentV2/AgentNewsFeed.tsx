@@ -1,266 +1,411 @@
 import React, {
-  memo, useEffect, useMemo, useRef, useState,
+  memo, useEffect, useLayoutEffect, useMemo, useRef, useState,
 } from '../../lib/teact/teact';
-import { getActions, withGlobal } from '../../global';
+import { getActions } from '../../global';
 
 import type { AgentNewsFeedItemV2, AgentNewsFeedLocaleV2, AgentV2ErrorCode } from '../../api/agentV2/protocol/types';
-import type { AgentMessage, AnimationLevel } from '../../global/types';
-import type {
-  AgentConversation,
-  AgentConversationActions,
-  AgentConversationHeader,
-  AgentConversationHistory,
-  AgentConversationMessageContext,
-  AgentConversationSessionStore,
-} from '../agent/AgentConversationShell';
+import type { AgentNewsFeedAnchor } from '../../util/agent/agentV2LocalState';
 import type { AgentNewsFeedEntry } from './agentNewsFeedItems';
 import type { AgentNewsFeedView } from './agentNewsFeedView';
 import { MediaType } from '../../global/types';
 
-import { requestMeasure } from '../../lib/fasterdom/fasterdom';
-import { isAnimatingScroll } from '../../util/animateScroll';
-import { formatFullDay } from '../../util/dateFormat';
+import {
+  forceMeasure, getPhase, requestMeasure, requestMutation,
+} from '../../lib/fasterdom/fasterdom';
+import { getAgentV2LocalState } from '../../util/agent/agentV2LocalState';
+import animateScroll, { isAnimatingScroll, restartScrollAnimation } from '../../util/animateScroll';
+import buildClassName from '../../util/buildClassName';
+import { formatAgentDay } from '../agent/helpers/agentDateFormat';
+import { buildAgentNewsStreamDays } from './agentNewsFeedItems';
 import { buildAgentNewsPictures, getAgentNewsPictureId } from './agentNewsPictures';
 import { getAgentV2LoadErrorText } from './agentV2Copy';
 
-import useFlag from '../../hooks/useFlag';
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
+import { useStateRef } from '../../hooks/useStateRef';
+import useSyncEffect from '../../hooks/useSyncEffect';
 
-import AgentConversationShell from '../agent/AgentConversationShell';
-import AgentDigestSheet from './AgentDigestSheet';
-import AgentNewsCard from './AgentNewsCard';
-import AgentNewsDigestCard from './AgentNewsDigestCard';
-import AgentNewsPinnedDigest from './AgentNewsPinnedDigest';
-import AgentNewsViewSwitch from './AgentNewsViewSwitch';
+import AgentLoadFailure from '../agent/AgentLoadFailure';
+import ScrollToBottomButton from '../agent/ScrollToBottomButton';
+import AgentNewsHeader from './AgentNewsHeader';
+import AgentNewsStreamPost, { getAgentNewsStreamPostKey } from './AgentNewsStreamPost';
+import { AgentFailureCaption } from './AgentStatusNotice';
+
+import styles from './AgentNewsStream.module.scss';
 
 interface OwnProps {
   view: AgentNewsFeedView;
   onViewChange: (view: AgentNewsFeedView) => void;
   isActive: boolean;
+  /** The oldest first; absent until the first page loads */
   items?: AgentNewsFeedEntry[];
+  /** All news's entries, whose digests the bar keeps until the Digests view's first page comes */
+  allItems?: AgentNewsFeedEntry[];
   /** The language of the feed's pages, which its news are shared in */
   locale?: AgentNewsFeedLocaleV2;
+  /** The first news that was new as the visit started, from which on the posts show a dot */
   unreadEventId?: number;
-  /** The first digest that was new as the feed opened, which the Digests view puts the "New" line above */
+  /** The first digest that was new as the Digests view was first shown on the visit */
   unreadDigestId?: string;
   hasMore: boolean;
   isLoading: boolean;
   isLoadingMore: boolean;
+  /** An older page failed and neither it nor a first page has come since */
+  hasOlderPageFailed?: boolean;
+  /** The feed has no digest yet and goes on looking for one in older pages */
+  isLookingForDigests?: boolean;
   /** Why the latest reading of the news failed */
   errorCode?: AgentV2ErrorCode;
-  /** The discussions the user has written in, whose cards offer to continue them */
+  /** The discussions the user has written in, whose posts offer to continue them */
   continuedThreadIds?: Set<string>;
-  /** Keeps the place in the feed for its next mount, as when the app switches layouts */
-  session?: AgentConversationSessionStore;
-  /** Shows the Back button, which goes back to the chat list the feed opened over */
-  onBack?: NoneToVoidFunction;
+  /** The posts the user expanded on the visit, which stay whole as the feed switches views */
+  expandedKeys: ReadonlySet<string>;
+  onExpand: (key: string) => void;
   onRetry: NoneToVoidFunction;
   onLoadMore: NoneToVoidFunction;
   onDigestReached: (id: string) => void;
-  onOpenDiscussion: (item: AgentNewsFeedItemV2, cardElement?: HTMLElement) => void;
+  onOpenDiscussion: (item: AgentNewsFeedItemV2, postElement?: HTMLElement) => void;
   /** Opens the discussion of a news item the headline of digest [digestId] names */
   onOpenNewsDiscussion: (eventId: number, digestId: string) => void;
-  onOpenDigestDiscussion: (id: string, cardElement?: HTMLElement) => void;
+  onOpenDigestDiscussion: (id: string, postElement?: HTMLElement) => void;
 }
 
-interface StateProps {
-  animationLevel: AnimationLevel;
+type DigestEntry = Extract<AgentNewsFeedEntry, { kind: 'digest' }>;
+
+/**
+ * The post on top of the stream, and the scroll position it was found or kept at, which the post the stream opens with
+ * lacks until the stream places it
+ */
+type ScrollAnchor = AgentNewsFeedAnchor & { scrollTop?: number };
+
+/** The post on top of the stream under the header, and how far under the scroll container's top it stands */
+interface TopPost {
+  post: HTMLElement;
+  offset: number;
 }
 
-const NO_TEXT_REVEAL: AgentConversation['textRevealPresentations'] = {};
-const NO_MESSAGES: AgentMessage[] = [];
 const NO_DIGESTS: DigestEntry[] = [];
 // What the user does to scroll the list on their own, which hands the pinned digest back to the scroll position
 const USER_SCROLL_EVENTS = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
-// Android's `AGENT_HISTORY_LOAD_THRESHOLD`, so that older news start loading at the same row on every platform
+// The keys that scroll the stream
+const SCROLL_KEYS = new Set(['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' ']);
+// A wheel's events this close together, their steps not growing, make one gesture, as its inertia
+const WHEEL_GESTURE_GAP_MS = 300;
+const WHEEL_GESTURE_MAX_GROWTH = 1.2;
+// Older news start loading once the row with this many rows under it, or a row under it, comes into view, at the same
+// row as on iOS and with Android's `AGENT_HISTORY_LOAD_THRESHOLD`. The day lines and the line under the new posts count
+// as rows.
 const OLDER_NEWS_THRESHOLD_ROW_COUNT = 5;
-const DIGEST_HEADLINE_SEPARATOR = ' · ';
-// The pinned digest's height in rem, as its style lays it out
-const PINNED_DIGEST_HEIGHT = 3.125;
-// A digest is a message of the list under an ID of its own, below zero, where no news' event ID is. It keeps that ID
-// while the app runs, so that its card stays in place as pages load.
-const digestMessageIds = new Map<string, number>();
+const SKELETON_POST_COUNT = 3;
+// The widths of a skeleton post's lines, in percent of the text's width
+const SKELETON_HEADLINE_WIDTHS = [92, 56];
+const SKELETON_BODY_WIDTHS = [100, 96, 64];
+const POST_SELECTOR = '[data-agent-news-stream-post]';
+const ROW_SELECTOR = `${POST_SELECTOR}, [data-agent-news-day-line], [data-agent-news-caught-up]`;
 
 /**
- * The news, newest at the bottom as in a channel, in the list of a chat without a field, under a chat header, as on
- * mobile. Each news item is a message of the list, shown as its card, and so is each daily digest. The switch in the
- * header's title place shows all news or the digests alone, and the settings button opens the digest's hour.
+ * News's feed as a stream of posts, newest first, under a header of the pinned digests and the
+ * switch to the digests alone. A line names each day, and a capsule stuck under the header names the day on top. Older
+ * news load below; once the user scrolls away from the newest, a button takes them back up.
  */
 function AgentNewsFeed({
   view,
   onViewChange,
   isActive,
   items: feedItems,
+  allItems,
   locale,
   unreadEventId,
   unreadDigestId,
   hasMore,
   isLoading,
   isLoadingMore,
+  hasOlderPageFailed,
+  isLookingForDigests,
   errorCode,
   continuedThreadIds,
-  session,
-  animationLevel,
-  onBack,
+  expandedKeys,
+  onExpand,
   onRetry,
   onLoadMore,
   onDigestReached,
   onOpenDiscussion,
   onOpenNewsDiscussion,
   onOpenDigestDiscussion,
-}: OwnProps & StateProps) {
+}: OwnProps) {
   const lang = useLang();
+  const scrollRef = useRef<HTMLDivElement>();
+  const headerRef = useRef<HTMLDivElement>();
+  const streamRef = useRef<HTMLDivElement>();
+  // The posts on the page, top to bottom, found once they render rather than as the list scrolls
+  const postElementsRef = useRef<HTMLElement[]>([]);
+  // The posts, the day lines and the line under the new posts, top to bottom
+  const rowElementsRef = useRef<HTMLElement[]>([]);
+  const scrollAnchorRef = useRef<ScrollAnchor>();
+  const hasOlderPageFailedRef = useStateRef(Boolean(hasOlderPageFailed));
+  // The user scrolled the stream since an older page failed, which asks for the page again
+  const isPageRetryAllowedRef = useRef(false);
+  const [pageRetryGestureCount, setPageRetryGestureCount] = useState(0);
   const items = useMemo(() => (
     view === 'digests' ? feedItems?.filter((item) => item.kind === 'digest') : feedItems
   ), [feedItems, view]);
-  // A feed that comes on screen with its news in hand, as on the way back from a discussion, shows them at once where
-  // it was left, with no placeholders to grow out of, as on mobile
-  const hasNewsAtMountRef = useRef(Boolean(items));
-  const [isDigestSheetOpen, openDigestSheet, closeDigestSheet] = useFlag();
-  const newsItems = useMemo(() => items?.filter((item) => item.kind === 'news'), [items]);
-  const itemsByMessageId = useMemo(
-    () => new Map(items?.map((item) => [getEntryMessageId(item), item])), [items],
-  );
-  const messages = useMemo(() => items?.map(buildEntryMessage) ?? NO_MESSAGES, [items]);
+  const days = useMemo(() => items && buildAgentNewsStreamDays(items), [items]);
+  const shownEntries = useMemo(() => days?.flatMap(({ entries }) => entries), [days]);
+  // The Digests view keeps the digests All News has until its first page comes, so the bar doesn't blink to skeletons
   const digests = useMemo(
-    () => items?.filter((item): item is DigestEntry => item.kind === 'digest') ?? NO_DIGESTS, [items],
+    () => (items ?? (view === 'digests' ? allItems : undefined))
+      ?.filter((item): item is DigestEntry => item.kind === 'digest') ?? NO_DIGESTS,
+    [allItems, items, view],
   );
-  // The digest the pinned panel shows, as Telegram's pinned message. Until the list scrolls it shows the newest; a tap
+  // The digest the pinned bar shows, as Telegram's pinned message. Until the list scrolls it shows the newest; a click
   // holds what it chose until the user scrolls the list again.
   const [pinnedDigestId, setPinnedDigestId] = useState<string>();
   const [isPinnedDigestHeld, setIsPinnedDigestHeld] = useState(false);
-  const [scrollRequest, setScrollRequest] = useState<AgentConversation['scrollRequest']>();
-  const scrollRequestKeyRef = useRef(0);
   const pinnedIndex = getPinnedDigestIndex(digests, pinnedDigestId);
-  // The media viewer pages through the pictures of the news loaded, in the feed's order
-  const pictures = useMemo(() => (
-    newsItems
+  const [isAwayFromLatest, setIsAwayFromLatest] = useState(false);
+  // Grows as the stream changes its width, which wraps the posts' lines anew
+  const [layoutKey, setLayoutKey] = useState(0);
+  // The posts from the first one that was new as the visit started show a dot, and a line ends them
+  const unreadSince = useMemo(() => {
+    const unreadEntry = items?.find((entry) => (
+      entry.kind === 'news' ? entry.eventId === unreadEventId : entry.id === unreadDigestId
+    ));
+    return unreadEntry && Date.parse(unreadEntry.deliveredAt);
+  }, [items, unreadDigestId, unreadEventId]);
+  const caughtUpKey = useMemo(() => {
+    if (unreadSince === undefined || !shownEntries) return undefined;
+    const readIndex = shownEntries.findIndex((entry) => Date.parse(entry.deliveredAt) < unreadSince);
+    return readIndex > 0 ? getAgentNewsStreamPostKey(shownEntries[readIndex - 1]) : undefined;
+  }, [shownEntries, unreadSince]);
+  // The media viewer pages through the pictures of the news loaded, in the stream's order
+  const pictures = useMemo(() => {
+    const newsItems = shownEntries?.filter((entry) => entry.kind === 'news');
+    return newsItems
       ? buildAgentNewsPictures(newsItems.map((item) => ({ ...item, time: item.deliveredAt })), 'feed', locale)
-      : undefined
-  ), [locale, newsItems]);
+      : undefined;
+  }, [locale, shownEntries]);
 
-  // A picture is opened from a card, and cards render only from `items`, from which `pictures` is built
-  const handleOpenPicture = useLastCallback((eventId: number) => {
-    getActions().openMediaViewer({
-      mediaType: MediaType.AgentNews,
-      mediaId: getAgentNewsPictureId('feed', eventId),
-      pictures: pictures!,
-    });
+  useEffect(() => {
+    const stream = streamRef.current!;
+    postElementsRef.current = Array.from(stream.querySelectorAll<HTMLElement>(POST_SELECTOR));
+    rowElementsRef.current = Array.from(stream.querySelectorAll<HTMLElement>(ROW_SELECTOR));
+  }, [caughtUpKey, days]);
+
+  // The post on top keeps its place on the screen, as on iOS, as newer posts that a reload brings come in above it and
+  // as the posts above it settle their height, a new long one folding to its tenth line a frame later. The stream turns
+  // the browser's own scroll anchoring off. At its newest, the stream has no post to keep, and the new posts show.
+  const findTopPost = useLastCallback((container: HTMLElement): TopPost | undefined => {
+    const containerTop = container.getBoundingClientRect().top;
+    const post = findFirstPostBelow(postElementsRef.current, containerTop + headerRef.current!.offsetHeight);
+    return post && { post, offset: post.getBoundingClientRect().top - containerTop };
   });
 
-  const renderMessage = useLastCallback((message: AgentMessage, context: AgentConversationMessageContext) => {
-    const item = itemsByMessageId.get(message.id);
-    if (!item) return undefined;
+  const restoreScrollAnchor = useLastCallback(() => {
+    const anchor = scrollAnchorRef.current;
+    if (!anchor) return;
 
-    if (item.kind === 'digest') {
-      return (
-        <AgentNewsDigestCard
-          key={message.id}
-          digest={item}
-          messageId={message.id}
-          isJustAdded={context.isJustAdded}
-          isInDigestsView={view === 'digests'}
-          onOpenNewsDiscussion={onOpenNewsDiscussion}
-          onOpenDigestDiscussion={onOpenDigestDiscussion}
-        />
-      );
+    const container = scrollRef.current!;
+
+    // An animated scroll takes its target's new place
+    if (isAnimatingScroll(container)) {
+      restartScrollAnimation();
+      return;
     }
 
-    const threadId = item.discussion?.threadId;
-    return (
-      <AgentNewsCard
-        key={message.id}
-        item={item}
-        locale={locale}
-        isJustAdded={context.isJustAdded}
-        isDiscussionContinued={Boolean(threadId && continuedThreadIds?.has(threadId))}
-        onOpenDiscussion={onOpenDiscussion}
-        onOpenPicture={handleOpenPicture}
-      />
-    );
+    const post = findPost(streamRef.current!, anchor.key);
+    if (!post) return;
+
+    measureLayout(() => {
+      const { scrollTop } = container;
+      // The user scrolled since, and the scroll's measure finds the post on top anew
+      if (anchor.scrollTop !== undefined && scrollTop !== anchor.scrollTop && !getIsScrollClamped(container, anchor)) {
+        return;
+      }
+
+      const offset = getOffsetInContainer(post, container);
+      if (offset !== anchor.offset) {
+        // The stream scrolls smoothly (`.custom-scroll`), which would slide the posts away and back. `scrollTo` lays
+        // the page out, so it runs where the layout is read.
+        container.scrollTo({ top: scrollTop + offset - anchor.offset, behavior: 'instant' });
+      }
+      scrollAnchorRef.current = { ...anchor, scrollTop: container.scrollTop };
+    });
   });
 
-  const handleMessageVisible = useLastCallback((messageId: number) => {
-    const item = itemsByMessageId.get(messageId);
-    if (item?.kind === 'digest') onDigestReached(item.id);
+  // The post on top is found before the stream changes, kept first where it was, as the posts above it may have folded
+  // since the last frame
+  useSyncEffect(() => {
+    const container = scrollRef.current;
+    const anchor = scrollAnchorRef.current;
+    // The post the stream opened with waits for the posts
+    if (!container || (anchor && anchor.scrollTop === undefined)) return;
+
+    measureLayout(() => {
+      restoreScrollAnchor();
+      const { scrollTop } = container;
+      const topPost = scrollTop > 0 ? findTopPost(container) : undefined;
+      scrollAnchorRef.current = topPost && getScrollAnchor(topPost, scrollTop);
+    });
+  }, [shownEntries]);
+
+  // The post the stream opened with is gone from the posts it shows, and the stream stays where it is
+  const dropMissingAnchor = useLastCallback(() => {
+    const anchor = scrollAnchorRef.current;
+    if (anchor && anchor.scrollTop === undefined && shownEntries?.length) scrollAnchorRef.current = undefined;
   });
 
-  const conversation = useMemo<AgentConversation>(() => ({
-    messages,
-    isInitialLoadComplete: Boolean(items),
-    hasHistoryPlaceholder: !hasNewsAtMountRef.current,
-    isNewsPlaceholder: true,
-    hasDailyDateLines: true,
-    unreadMessageId: view === 'all'
-      ? unreadEventId
-      : unreadDigestId !== undefined ? getDigestMessageId(unreadDigestId) : undefined,
-    scrollRequest,
-    loadFailure: errorCode && {
-      text: getAgentV2LoadErrorText(errorCode, lang),
-      isRetrying: isLoading,
-      onRetry,
-    },
-    emptyText: items && !items.length
-      ? lang(view === 'digests' ? '$agent_news_digests_empty' : '$agent_news_empty') : undefined,
-    textRevealPresentations: NO_TEXT_REVEAL,
-    renderMessage,
-  }), [
-    errorCode, isLoading, items, lang, messages, onRetry, renderMessage, scrollRequest, unreadDigestId, unreadEventId,
-    view,
+  useLayoutEffect(() => {
+    restoreScrollAnchor();
+    dropMissingAnchor();
+  }, [dropMissingAnchor, restoreScrollAnchor, shownEntries]);
+
+  // The stream opens again in this view with the post that was on top where it stood, as when the app switches
+  // layouts, once the posts are in, and keeps it there as the posts above it fold to their tenth line and the header
+  // takes its height
+  useLayoutEffect(() => {
+    const anchor = getAgentV2LocalState().newsFeedAnchorOnMount[view];
+    if (!anchor) return;
+
+    scrollAnchorRef.current = { key: anchor.key, offset: anchor.offset };
+    restoreScrollAnchor();
+    dropMissingAnchor();
+  }, [dropMissingAnchor, restoreScrollAnchor, view]);
+
+  useEffect(() => {
+    const stream = streamRef.current!;
+    let width = 0;
+    const heights = new Map<Element, number>();
+    const observer = new ResizeObserver((entries) => {
+      let hasHeightChanged = false;
+      entries.forEach(({ target, contentRect }) => {
+        if (target === stream && contentRect.width !== width) {
+          width = contentRect.width;
+          setLayoutKey((key) => key + 1);
+        }
+        if (heights.get(target) !== contentRect.height) {
+          heights.set(target, contentRect.height);
+          hasHeightChanged = true;
+        }
+      });
+      if (hasHeightChanged) restoreScrollAnchor();
+    });
+    observer.observe(headerRef.current!);
+    observer.observe(stream);
+    return () => observer.disconnect();
+  }, [restoreScrollAnchor]);
+
+  // A scroll the user made for a page that failed before doesn't ask for the next one that fails
+  useSyncEffect(() => {
+    if (!hasOlderPageFailed) isPageRetryAllowedRef.current = false;
+  }, [hasOlderPageFailed]);
+
+  // After an older page failed, older pages wait for the user to scroll the stream, also one too short to scroll, as
+  // iOS and Android ask for them as the user drags: once for each wheel gesture, drag, press of a scroll key and press
+  // on the scrollbar. The stream's own scrolls, which keep its post in place, don't ask for them.
+  useEffect(() => {
+    const container = scrollRef.current!;
+    let lastWheel: { timeStamp: number; deltaY: number; peak: number } | undefined;
+    let isTouchGestureCounted = false;
+
+    function allowPageRetry() {
+      if (!hasOlderPageFailedRef.current || isPageRetryAllowedRef.current) return false;
+
+      isPageRetryAllowedRef.current = true;
+      setPageRetryGestureCount((count) => count + 1);
+      return true;
+    }
+
+    function handleWheel(event: WheelEvent) {
+      const previous = lastWheel;
+      const step = Math.abs(event.deltaY);
+      // A gesture's steps grow as it speeds up and fall in its inertia; steps growing again after they fell are a new
+      // flick of the wheel
+      const isSameGesture = previous && event.timeStamp - previous.timeStamp < WHEEL_GESTURE_GAP_MS
+        && Math.sign(event.deltaY) === Math.sign(previous.deltaY)
+        && !(
+          Math.abs(previous.deltaY) < previous.peak
+          && step > Math.abs(previous.deltaY) * WHEEL_GESTURE_MAX_GROWTH + 1
+        );
+      lastWheel = {
+        timeStamp: event.timeStamp,
+        deltaY: event.deltaY,
+        peak: isSameGesture ? Math.max(previous.peak, step) : step,
+      };
+      if (!isSameGesture) allowPageRetry();
+    }
+
+    function handleTouchStart() {
+      isTouchGestureCounted = false;
+    }
+
+    // A drag asks once, at its first move after the page failed
+    function handleTouchMove() {
+      if (isTouchGestureCounted || !hasOlderPageFailedRef.current) return;
+
+      isTouchGestureCounted = true;
+      allowPageRetry();
+    }
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (!event.repeat && SCROLL_KEYS.has(event.key)) allowPageRetry();
+    }
+
+    // A press of the mouse or the pen on the stream's scrollbar, past the sides of the stream's content. A touch asks
+    // at its first move.
+    function handlePointerDown(event: PointerEvent) {
+      if (event.target !== container || event.pointerType === 'touch') return;
+
+      if (event.offsetX < 0 || event.offsetX >= container.clientWidth) allowPageRetry();
+    }
+
+    container.addEventListener('wheel', handleWheel, { passive: true });
+    // A post stops its touch's `touchstart` for its long press, so the stream hears it on the way down
+    container.addEventListener('touchstart', handleTouchStart, { passive: true, capture: true });
+    container.addEventListener('touchmove', handleTouchMove, { passive: true });
+    container.addEventListener('keydown', handleKeyDown);
+    container.addEventListener('pointerdown', handlePointerDown);
+    return () => {
+      container.removeEventListener('wheel', handleWheel);
+      container.removeEventListener('touchstart', handleTouchStart, true);
+      container.removeEventListener('touchmove', handleTouchMove);
+      container.removeEventListener('keydown', handleKeyDown);
+      container.removeEventListener('pointerdown', handlePointerDown);
+    };
+  }, [hasOlderPageFailedRef]);
+
+  // Older news load as the user nears the oldest posts
+  useEffect(() => {
+    const rows = rowElementsRef.current;
+    const isPagingHeld = hasOlderPageFailed && !isPageRetryAllowedRef.current;
+    if (!isActive || !hasMore || isLoading || isLoadingMore || isPagingHeld || !rows.length) return undefined;
+
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some(({ isIntersecting }) => isIntersecting)) return;
+      if (hasOlderPageFailedRef.current && !isPageRetryAllowedRef.current) return;
+
+      isPageRetryAllowedRef.current = false;
+      onLoadMore();
+    }, { root: scrollRef.current });
+    rows.slice(Math.max(0, rows.length - 1 - OLDER_NEWS_THRESHOLD_ROW_COUNT)).forEach((row) => observer.observe(row));
+    return () => observer.disconnect();
+  }, [
+    caughtUpKey, days, hasMore, hasOlderPageFailed, hasOlderPageFailedRef, isActive, isLoading, isLoadingMore,
+    onLoadMore, pageRetryGestureCount,
   ]);
-  // The feed rereads its first page each time it opens. Once that page loads, older pages load in the background under
-  // the prefetch rule and when scrolling near the top. New entries appear above the screen without a spinner or
-  // placeholders, while visible posts keep their place.
-  const history = useMemo<AgentConversationHistory>(() => ({
-    hasOlderMessages: hasMore && !isLoading,
-    isLoading: isLoadingMore,
-    noLoadingIndicator: true,
-    mode: 'continuous',
-    loadOlderMessages: onLoadMore,
-    thresholdRowCount: OLDER_NEWS_THRESHOLD_ROW_COUNT,
-  }), [hasMore, isLoading, isLoadingMore, onLoadMore]);
-  const header = useMemo<AgentConversationHeader>(() => ({
-    titleContent: <AgentNewsViewSwitch view={view} onChange={onViewChange} />,
-    hasBackButton: Boolean(onBack),
-  }), [onBack, onViewChange, view]);
-  // The panel follows the user's scrolling and shows the digest above the messages on screen, or the newest of all
-  const handleScroll = useLastCallback((e: React.UIEvent<HTMLDivElement>) => {
-    const container = e.currentTarget;
-    if (!digests.length || isPinnedDigestHeld || isAnimatingScroll(container)) return;
 
-    requestMeasure(() => {
-      const index = getPinnedDigestIndexForScroll(container, items!, digests);
-      if (index === pinnedIndex) return;
+  // A digest the user reaches tells the feed how far back to read ahead
+  useEffect(() => {
+    const digestPosts = postElementsRef.current.filter((element) => element.dataset.agentNewsDigestId);
+    if (!isActive || !digestPosts.length) return undefined;
 
-      setPinnedDigestId(digests[index].id);
-    });
-  });
-
-  // As the scroll button takes the list to its end, the panel shows the digest there at once, as Telegram's does. With
-  // the end not rendered, that is the newest digest.
-  const handleScrollToBottom = useLastCallback((container: HTMLDivElement) => {
-    if (!digests.length) return;
-
-    setIsPinnedDigestHeld(false);
-    requestMeasure(() => {
-      const lastMessageId = getEntryMessageId(items![items!.length - 1]);
-      const index = container.querySelector(`[data-agent-v2-message-id="${lastMessageId}"]`)
-        ? getPinnedDigestIndexForScroll(container, items!, digests, container.scrollHeight - container.clientHeight)
-        : digests.length - 1;
-      setPinnedDigestId(digests[index].id);
-    });
-  });
-
-  // A tap goes to the digest the panel shows, as on Telegram's pinned message, and the panel moves on to the one before
-  // it, and from the oldest back to the newest
-  const handlePinnedDigestClick = useLastCallback(() => {
-    const previousIndex = pinnedIndex === 0 ? digests.length - 1 : pinnedIndex - 1;
-    scrollRequestKeyRef.current += 1;
-    setScrollRequest({ messageId: getDigestMessageId(digests[pinnedIndex].id), key: scrollRequestKeyRef.current });
-    setPinnedDigestId(digests[previousIndex].id);
-    setIsPinnedDigestHeld(true);
-  });
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach(({ isIntersecting, target }) => {
+        if (isIntersecting) onDigestReached((target as HTMLElement).dataset.agentNewsDigestId!);
+      });
+    }, { root: scrollRef.current });
+    digestPosts.forEach((element) => observer.observe(element));
+    return () => observer.disconnect();
+  }, [days, isActive, onDigestReached]);
 
   useEffect(() => {
     if (!isPinnedDigestHeld) return undefined;
@@ -269,7 +414,7 @@ function AgentNewsFeed({
       setIsPinnedDigestHeld(false);
     }
 
-    // The tap's own click comes first, so the hold starts with the next thing the user does
+    // The click's own events come first, so the hold starts with the next thing the user does
     const timeout = window.setTimeout(() => {
       USER_SCROLL_EVENTS.forEach((name) => document.addEventListener(name, releasePinnedDigest, true));
     });
@@ -279,108 +424,296 @@ function AgentNewsFeed({
     };
   }, [isPinnedDigestHeld]);
 
-  const actions = useMemo<AgentConversationActions>(() => ({
-    onBack: onBack ?? NOOP,
-    onScroll: handleScroll,
-    onScrollToBottom: handleScrollToBottom,
-    onOpenDigestSettings: openDigestSheet,
-    onMessageVisible: handleMessageVisible,
-  }), [handleMessageVisible, handleScroll, handleScrollToBottom, onBack, openDigestSheet]);
-  const pinnedDigest = view === 'all' ? digests[pinnedIndex] : undefined;
-  const slots = useMemo(() => pinnedDigest && {
-    headerAccessory: {
-      content: (
-        <AgentNewsPinnedDigest
-          title={formatFullDay(lang.code!, pinnedDigest.deliveredAt)}
-          text={pinnedDigest.top.map(({ headline }) => headline).join(DIGEST_HEADLINE_SEPARATOR)}
-          digestKey={Date.parse(pinnedDigest.deliveredAt)}
-          index={pinnedIndex}
-          count={digests.length}
-          onClick={handlePinnedDigestClick}
-        />
-      ),
-      height: PINNED_DIGEST_HEIGHT,
-    },
-  }, [digests.length, handlePinnedDigestClick, lang, pinnedDigest, pinnedIndex]);
+  // The bar follows the user's scrolling and shows the nearest digest above the posts on screen, or the newest of all
+  const handleScroll = useLastCallback(() => {
+    const container = scrollRef.current!;
+    requestMeasure(() => {
+      const anchor = scrollAnchorRef.current;
+      // The browser pulled the position in as the posts above folded, and the stream keeps its post in place
+      if (anchor && getIsScrollClamped(container, anchor)) restoreScrollAnchor();
+
+      const { scrollTop, clientHeight } = container;
+      const topPost = findTopPost(container);
+      // A scroll the stream made to keep the post on top in place leaves it the post on top
+      if (scrollTop !== scrollAnchorRef.current?.scrollTop) {
+        const newAnchor = scrollTop > 0 && topPost ? getScrollAnchor(topPost, scrollTop) : undefined;
+        scrollAnchorRef.current = newAnchor;
+        getAgentV2LocalState().newsFeedAnchorOnMount[view] = newAnchor
+          && { key: newAnchor.key, offset: newAnchor.offset };
+      }
+      setIsAwayFromLatest(scrollTop > clientHeight);
+      if (!digests.length || isPinnedDigestHeld || isAnimatingScroll(container)) return;
+
+      const index = getPinnedDigestIndexForTopPost(topPost?.post, shownEntries!, digests);
+      if (index !== pinnedIndex) setPinnedDigestId(digests[index].id);
+    });
+  });
+
+  const handleScrollToLatest = useLastCallback(() => {
+    const container = scrollRef.current!;
+    requestMeasure(() => {
+      requestMutation(animateScroll(container, () => 0));
+    });
+  });
+
+  // A click goes to the digest the bar shows, as on Telegram's pinned message, and the bar moves on to the one before
+  // it, and from the oldest back to the newest
+  const handlePinnedDigestClick = useLastCallback(() => {
+    const previousIndex = pinnedIndex === 0 ? digests.length - 1 : pinnedIndex - 1;
+    scrollToDigest(digests[pinnedIndex].id);
+    setPinnedDigestId(digests[previousIndex].id);
+  });
+
+  const handleToggleDigests = useLastCallback(() => {
+    onViewChange(view === 'digests' ? 'all' : 'digests');
+  });
+
+  const handleOpenDiscussion = useLastCallback((entry: AgentNewsFeedEntry, postElement: HTMLElement) => {
+    if (entry.kind === 'news') {
+      onOpenDiscussion(entry, postElement);
+    } else {
+      onOpenDigestDiscussion(entry.id, postElement);
+    }
+  });
+
+  // A picture is opened from a post, and posts render only from `items`, from which `pictures` is built
+  const handleOpenPicture = useLastCallback((eventId: number) => {
+    getActions().openMediaViewer({
+      mediaType: MediaType.AgentNews,
+      mediaId: getAgentNewsPictureId('feed', eventId),
+      pictures: pictures!,
+    });
+  });
+
+  // Goes to the digest as Telegram's pinned panel goes to its message: in the middle of the list under the header when
+  // it fits there, otherwise with its top under the header, and holds the bar on it until the user scrolls
+  function scrollToDigest(id: string) {
+    const container = scrollRef.current!;
+    const post = postElementsRef.current.find((element) => element.dataset.agentNewsDigestId === id);
+    if (!post) return;
+
+    setIsPinnedDigestHeld(true);
+    requestMeasure(() => {
+      requestMutation(animateScroll(container, () => {
+        const headerHeight = headerRef.current!.offsetHeight;
+        const { top, height } = post.getBoundingClientRect();
+        const postTop = top - container.getBoundingClientRect().top + container.scrollTop;
+        const available = container.clientHeight - headerHeight;
+        return Math.max(0, postTop - headerHeight - Math.max(0, (available - height) / 2));
+      }));
+    });
+  }
+
+  function renderStream() {
+    if (!days?.length) {
+      if (errorCode) {
+        return (
+          <AgentLoadFailure text={getAgentV2LoadErrorText(errorCode, lang)} isRetrying={isLoading} onRetry={onRetry} />
+        );
+      }
+      if (!days) return renderSkeleton();
+
+      return (
+        <div className={styles.empty}>
+          {lang(view === 'digests' ? '$agent_news_digests_empty' : '$agent_news_empty')}
+        </div>
+      );
+    }
+
+    return (
+      <>
+        {/* A failed refresh keeps the news shown, under its failure */}
+        {errorCode && (
+          <div className={styles.failure}>
+            <AgentFailureCaption
+              text={getAgentV2LoadErrorText(errorCode, lang)}
+              isRetryDisabled={isLoading}
+              onRetry={onRetry}
+            />
+          </div>
+        )}
+        {days.map(({ dayStartAt, entries }) => (
+          <section key={dayStartAt} className={styles.dayGroup} data-agent-news-day>
+            <div className={styles.dayLine} data-agent-news-day-line>
+              <span className={styles.dayCapsule}>{formatAgentDay(lang, dayStartAt)}</span>
+            </div>
+            {entries.flatMap((entry, index) => {
+              const key = getAgentNewsStreamPostKey(entry);
+              const threadId = entry.discussion?.threadId;
+              const post = (
+                <AgentNewsStreamPost
+                  key={key}
+                  entry={entry}
+                  locale={locale}
+                  isUnread={unreadSince !== undefined && Date.parse(entry.deliveredAt) >= unreadSince}
+                  isDiscussionContinued={
+                    entry.kind === 'news' && Boolean(threadId && continuedThreadIds?.has(threadId))
+                  }
+                  isExpanded={expandedKeys.has(key)}
+                  isInDigestsView={view === 'digests'}
+                  noSeparator={index === entries.length - 1 || key === caughtUpKey}
+                  layoutKey={layoutKey}
+                  onExpand={onExpand}
+                  onOpenDiscussion={handleOpenDiscussion}
+                  onOpenDigestNews={onOpenNewsDiscussion}
+                  onOpenPicture={handleOpenPicture}
+                />
+              );
+
+              return key === caughtUpKey ? [post, (
+                <div key="caught-up" className={styles.caughtUp} data-agent-news-caught-up>
+                  {lang('$agent_news_all_caught_up')}
+                </div>
+              )] : [post];
+            })}
+          </section>
+        ))}
+      </>
+    );
+  }
+
+  function renderSkeleton() {
+    return (
+      <div className={styles.skeleton} role="status" aria-label={lang('Loading...')}>
+        {Array.from({ length: SKELETON_POST_COUNT }, (_, index) => (
+          <div key={index} className={styles.skeletonPost}>
+            <div className={buildClassName(styles.skeletonShape, styles.skeletonAvatar)} />
+            {/* The headline's and the body's lines, a picture in every other post and Discuss, as on iOS */}
+            <div className={styles.skeletonLines}>
+              {SKELETON_HEADLINE_WIDTHS.map((width) => (
+                <div
+                  key={`headline-${width}`}
+                  className={buildClassName(styles.skeletonShape, styles.skeletonLine)}
+                  style={`width: ${width}%`}
+                />
+              ))}
+              <div className={styles.skeletonBody}>
+                {SKELETON_BODY_WIDTHS.map((width) => (
+                  <div
+                    key={`body-${width}`}
+                    className={buildClassName(styles.skeletonShape, styles.skeletonLine)}
+                    style={`width: ${width}%`}
+                  />
+                ))}
+              </div>
+              {index % 2 === 0 && <div className={buildClassName(styles.skeletonShape, styles.skeletonPicture)} />}
+              <div className={buildClassName(styles.skeletonShape, styles.skeletonPill)} />
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  // The bar holds the digests' skeleton until the first page comes, and while older pages may still bring a digest, so
+  // the header doesn't collapse and open again
+  const isLookingForPinnedDigests = (!items && !errorCode) || Boolean(isLookingForDigests && view === 'all');
+  const hasHeaderBar = view === 'digests' || Boolean(digests[pinnedIndex]) || isLookingForPinnedDigests;
 
   return (
-    <>
-      <AgentConversationShell
-        isActive={isActive}
-        animationLevel={animationLevel}
-        conversation={conversation}
-        history={history}
-        header={header}
-        actions={actions}
-        slots={slots}
-        session={session}
+    <section className={styles.root} aria-label={lang('News')}>
+      <div
+        ref={scrollRef}
+        data-agent-news-scroll
+        className={buildClassName(styles.scroll, !hasHeaderBar && styles.scrollHeaderCollapsed, 'custom-scroll')}
+        onScroll={handleScroll}
+      >
+        <div ref={headerRef} className={styles.headerBand} data-agent-news-header>
+          <AgentNewsHeader
+            view={view}
+            digests={digests}
+            pinnedIndex={pinnedIndex}
+            isLoading={isLookingForPinnedDigests}
+            hasBar={hasHeaderBar}
+            onToggleDigests={handleToggleDigests}
+            onPinnedDigestClick={handlePinnedDigestClick}
+          />
+        </div>
+        <div ref={streamRef} className={styles.stream}>
+          {renderStream()}
+        </div>
+      </div>
+      <ScrollToBottomButton
+        isVisible={isActive && isAwayFromLatest}
+        isPointingUp
+        className={styles.scrollButton}
+        onClick={handleScrollToLatest}
       />
-      <AgentDigestSheet isOpen={isDigestSheetOpen} onClose={closeDigestSheet} />
-    </>
+    </section>
   );
 }
 
-export default memo(withGlobal<OwnProps>((global): StateProps => {
-  return {
-    animationLevel: global.settings.animationLevel,
-  };
-})(AgentNewsFeed));
+export default memo(AgentNewsFeed);
 
-function NOOP() {}
-
-/** A news item or a digest as a message of the list, which dates it by its delivery */
-function buildEntryMessage(entry: AgentNewsFeedEntry): AgentMessage {
-  return {
-    id: getEntryMessageId(entry),
-    text: entry.kind === 'news'
-      ? entry.headline
-      : entry.top.map(({ headline }) => headline).join(DIGEST_HEADLINE_SEPARATOR),
-    isOutgoing: false,
-    timestamp: Date.parse(entry.deliveredAt),
-  };
-}
-
-type DigestEntry = Extract<AgentNewsFeedEntry, { kind: 'digest' }>;
-
-/** The digest the panel was given among those loaded, or the newest when it was given none or that one went */
+/** The digest the bar was given among those loaded, or the newest when it was given none or that one went */
 function getPinnedDigestIndex(digests: DigestEntry[], id?: string) {
   const index = id === undefined ? -1 : digests.findIndex((digest) => digest.id === id);
   return index >= 0 ? index : digests.length - 1;
 }
 
 /**
- * The newest digest above the messages on screen at `scrollTop`, as Telegram shows the pinned message above them, or
- * the newest of all when none is above. The messages under the header and the panel are behind them.
+ * The nearest digest above `topPost`, the post on top under the header, as Telegram shows the pinned message above the
+ * messages on screen, or the newest of all when none is above
  */
-function getPinnedDigestIndexForScroll(
-  container: HTMLElement, items: AgentNewsFeedEntry[], digests: DigestEntry[], scrollTop = container.scrollTop,
+function getPinnedDigestIndexForTopPost(
+  topPost: HTMLElement | undefined, shownEntries: AgentNewsFeedEntry[], digests: DigestEntry[],
 ) {
-  const lineY = container.getBoundingClientRect().top + (parseFloat(getComputedStyle(container).paddingTop) || 0)
-    + scrollTop - container.scrollTop;
-  const topElement = Array.from(container.querySelectorAll<HTMLElement>('[data-agent-v2-message-id]'))
-    .find((element) => element.getBoundingClientRect().bottom > lineY);
-  const topMessageId = topElement && Number(topElement.dataset.agentV2MessageId);
-  const topPosition = topMessageId === undefined
+  const topKey = topPost?.dataset.agentNewsStreamPost;
+  const topPosition = topKey === undefined
     ? -1
-    : items.findIndex((item) => getEntryMessageId(item) === topMessageId);
+    : shownEntries.findIndex((entry) => getAgentNewsStreamPostKey(entry) === topKey);
   if (topPosition < 0) return digests.length - 1;
 
-  let index = -1;
-  digests.forEach((digest, digestIndex) => {
-    if (items.indexOf(digest) < topPosition) index = digestIndex;
+  const index = digests.findIndex((digest) => {
+    const position = shownEntries.indexOf(digest);
+    return position < topPosition;
   });
   return index >= 0 ? index : digests.length - 1;
 }
 
-function getEntryMessageId(entry: AgentNewsFeedEntry) {
-  return entry.kind === 'news' ? entry.eventId : getDigestMessageId(entry.id);
+/**
+ * The browser pulled the position in to the stream's new end, as the posts above folded, rather than the user: the
+ * position the post was kept at is past the end now
+ */
+function getIsScrollClamped(container: HTMLElement, anchor: ScrollAnchor) {
+  const { scrollTop, scrollHeight, clientHeight } = container;
+  const maxScrollTop = scrollHeight - clientHeight;
+  return anchor.scrollTop !== undefined && anchor.scrollTop > maxScrollTop + 1 && scrollTop >= maxScrollTop - 1;
 }
 
-function getDigestMessageId(id: string) {
-  let messageId = digestMessageIds.get(id);
-  if (messageId === undefined) {
-    messageId = -(digestMessageIds.size + 1);
-    digestMessageIds.set(id, messageId);
+function getScrollAnchor({ post, offset }: TopPost, scrollTop: number): ScrollAnchor {
+  return { key: post.dataset.agentNewsStreamPost!, offset, scrollTop };
+}
+
+function findPost(stream: HTMLElement, key: string) {
+  for (const post of stream.querySelectorAll<HTMLElement>(POST_SELECTOR)) {
+    if (post.dataset.agentNewsStreamPost === key) return post;
   }
-  return messageId;
+
+  return undefined;
+}
+
+function getOffsetInContainer(element: HTMLElement, container: HTMLElement) {
+  return element.getBoundingClientRect().top - container.getBoundingClientRect().top;
+}
+
+// The stream renders and runs its layout effects in the mutation phase, where the layout is read through `forceMeasure`
+function measureLayout<T>(measure: () => T): T {
+  return getPhase() === 'mutate' ? forceMeasure(measure) : measure();
+}
+
+/** The first of the posts, top to bottom, that ends below `lineY` */
+function findFirstPostBelow(posts: HTMLElement[], lineY: number): HTMLElement | undefined {
+  let low = 0;
+  let high = posts.length;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (posts[middle].getBoundingClientRect().bottom > lineY) {
+      high = middle;
+    } else {
+      low = middle + 1;
+    }
+  }
+
+  return posts[low];
 }

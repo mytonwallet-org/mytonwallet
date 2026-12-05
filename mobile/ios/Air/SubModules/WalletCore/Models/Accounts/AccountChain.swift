@@ -1,6 +1,6 @@
 //
 //  AccountChain.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by nikstar on 10.12.2025.
 //
@@ -14,6 +14,7 @@ public struct AccountChain: Equatable, Hashable, Sendable, Codable {
     public var isMultisig: Bool?
     public var derivation: ApiDerivation?
     public var mfa: AccountMfa?
+    public var mfaRecovery: ApiMfaRecoveryState? = nil
     
     public init(address: String, domain: String? = nil, isMultisig: Bool? = nil, derivation: ApiDerivation? = nil, mfa: AccountMfa? = nil) {
         self.address = address

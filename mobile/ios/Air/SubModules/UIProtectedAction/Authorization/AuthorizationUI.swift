@@ -28,6 +28,10 @@ final class AuthorizationUI {
     private let feedbackPresentation: FeedbackPresentation
     private var isPresentingFeedback = false
     private var didPresentFeedback = false
+    /// The confirmation screen and its headers, full and compact, which a success toast draws from
+    private(set) weak var successScreen: UIView?
+    private weak var successHeader: UIView?
+    private weak var successCompactHeader: UIView?
 
     init(
         fallbackAlertHost: UIViewController? = nil,
@@ -35,6 +39,17 @@ final class AuthorizationUI {
     ) {
         self.fallbackAlertHost = fallbackAlertHost
         self.feedbackPresentation = feedbackPresentation
+    }
+
+    func setSuccessSource(screen: UIView, header: UIView, compactHeader: UIView) {
+        successScreen = screen
+        successHeader = header
+        successCompactHeader = compactHeader
+    }
+
+    /// The header the screen shows: the compact one replaces the full one when the passcode needs the room
+    var successSourceHeader: UIView? {
+        [successHeader, successCompactHeader].compactMap { $0 }.first { !$0.isHidden && $0.window != nil }
     }
 
     func setAlertHost(_ alertHost: UIViewController) {

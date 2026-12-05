@@ -161,7 +161,7 @@ private func activity(id: String) -> ApiActivity {
             comment: nil,
             encryptedComment: nil,
             fee: 0,
-            slug: "toncoin",
+            tokenId: "ton:native",
             isIncoming: false,
             normalizedAddress: nil,
             type: nil,

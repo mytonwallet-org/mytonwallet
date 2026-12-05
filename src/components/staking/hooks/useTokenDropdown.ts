@@ -11,7 +11,7 @@ import {
 } from '../../../util/staking';
 
 interface Options {
-  tokenBySlug?: Record<string, ApiTokenWithPrice>;
+  tokenByTokenId?: Record<string, ApiTokenWithPrice>;
   states?: ApiStakingState[];
   shouldUseNominators?: boolean;
   selectedStakingId?: string;
@@ -24,16 +24,16 @@ interface Options {
 }
 
 export function useTokenDropdown({
-  tokenBySlug, states, shouldUseNominators, selectedStakingId, isViewMode, shouldKeepActiveBlockedStates,
+  tokenByTokenId, states, shouldUseNominators, selectedStakingId, isViewMode, shouldKeepActiveBlockedStates,
   baseCurrency, currencyRates,
 }: Options) {
   const selectableTokens = useMemo<AmountInputToken[]>(() => {
-    if (!tokenBySlug || !states) {
+    if (!tokenByTokenId || !states) {
       return [];
     }
 
     let stakingTokens = getStakingTokens(
-      tokenBySlug, states, shouldUseNominators, selectedStakingId, shouldKeepActiveBlockedStates,
+      tokenByTokenId, states, shouldUseNominators, selectedStakingId, shouldKeepActiveBlockedStates,
     );
 
     if (isViewMode) {
@@ -47,7 +47,7 @@ export function useTokenDropdown({
 
     return result;
   }, [
-    tokenBySlug, states, shouldUseNominators, isViewMode, selectedStakingId, shouldKeepActiveBlockedStates,
+    tokenByTokenId, states, shouldUseNominators, isViewMode, selectedStakingId, shouldKeepActiveBlockedStates,
     baseCurrency, currencyRates,
   ]);
 
@@ -60,19 +60,19 @@ export function useTokenDropdown({
 }
 
 export function getStakingTokens(
-  tokenBySlug: Record<string, ApiTokenWithPrice>,
+  tokenByTokenId: Record<string, ApiTokenWithPrice>,
   states: ApiStakingState[],
   shouldUseNominators?: boolean,
   selectedStakingId?: string,
   shouldKeepActiveBlockedStates?: boolean,
 ) {
   return filterStakingStatesByTonStrategy(states, shouldUseNominators)
-    .filter((state) => tokenBySlug[state.tokenSlug]
-      && (getIsNewStakeAllowed(state.tokenSlug)
+    .filter((state) => tokenByTokenId[state.tokenId]
+      && (getIsNewStakeAllowed(state.tokenId)
         || state.id === selectedStakingId
         || (shouldKeepActiveBlockedStates && getIsActiveStakingState(state))))
     .map<ApiTokenWithPrice & { id: string }>((state) => ({
-      ...tokenBySlug[state.tokenSlug],
+      ...tokenByTokenId[state.tokenId],
       id: state.id,
     }));
 }

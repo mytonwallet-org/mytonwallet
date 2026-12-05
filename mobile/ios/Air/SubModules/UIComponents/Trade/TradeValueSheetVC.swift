@@ -15,9 +15,12 @@ open class TradeValueSheetVC: WViewController {
         public var description: String
         public var inputAccessibilityLabel: String
         public var accessibilityPrefix: String
+        /// The field refuses typing beyond the range's upper bound instead of showing such a value as invalid
+        public var rejectsValuesAboveRange: Bool
 
         public init(title: String, unit: String, unitFont: UIFont, fractionDigits: Int, range: ClosedRange<BigInt>,
-                    description: String, inputAccessibilityLabel: String, accessibilityPrefix: String) {
+                    description: String, inputAccessibilityLabel: String, accessibilityPrefix: String,
+                    rejectsValuesAboveRange: Bool = false) {
             self.title = title
             self.unit = unit
             self.unitFont = unitFont
@@ -26,6 +29,7 @@ open class TradeValueSheetVC: WViewController {
             self.description = description
             self.inputAccessibilityLabel = inputAccessibilityLabel
             self.accessibilityPrefix = accessibilityPrefix
+            self.rejectsValuesAboveRange = rejectsValuesAboveRange
         }
     }
 
@@ -137,8 +141,11 @@ open class TradeValueSheetVC: WViewController {
         amountInput.fractionFont = amountFont
         amountInput.textAlignment = .right
         amountInput.placeholder = "0"
+        if configuration.rejectsValuesAboveRange {
+            amountInput.maximumValue = configuration.range.upperBound
+        }
         amountInput.accessibilityLabel = configuration.inputAccessibilityLabel
-        amountInput.accessibilityIdentifier = configuration.accessibilityPrefix + ".input"
+        amountInput.accessibilityIdentifier = configuration.accessibilityPrefix + "_input"
         amountInput.addTarget(self, action: #selector(amountEditingChanged), for: [.editingDidBegin, .editingDidEnd])
         unitLabel.text = configuration.unit
         unitLabel.font = configuration.unitFont
@@ -156,13 +163,13 @@ open class TradeValueSheetVC: WViewController {
         descriptionLabel.adjustsFontForContentSizeCategory = true
         descriptionLabel.numberOfLines = 0
         descriptionLabel.textColor = .air.secondaryLabel
-        descriptionLabel.accessibilityIdentifier = configuration.accessibilityPrefix + ".description"
+        descriptionLabel.accessibilityIdentifier = configuration.accessibilityPrefix + "_description"
 
         doneButton.setTitle(lang("Done"), for: .normal)
         doneButton.customTitleFont = WButton.capsuleFont
         doneButton.customTintColor = slider.tintColor
         doneButton.layer.cornerRadius = 26
-        doneButton.accessibilityIdentifier = configuration.accessibilityPrefix + ".done"
+        doneButton.accessibilityIdentifier = configuration.accessibilityPrefix + "_done"
         doneButton.addTarget(self, action: #selector(commit), for: .touchUpInside)
 
         [scrollView, content, row, minButton, maxButton, amountContainer, amountGroup,
@@ -242,7 +249,7 @@ open class TradeValueSheetVC: WViewController {
         }
         button.configuration = configuration
         button.accessibilityValue = format(value) + self.configuration.unit
-        button.accessibilityIdentifier = self.configuration.accessibilityPrefix + "." + title.lowercased()
+        button.accessibilityIdentifier = self.configuration.accessibilityPrefix + "_" + title.lowercased()
         button.widthAnchor.constraint(equalToConstant: 64).isActive = true
         button.heightAnchor.constraint(equalToConstant: 44).isActive = true
         button.addAction(UIAction { [weak self] _ in

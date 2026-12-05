@@ -59,7 +59,7 @@ struct CexSwapStatusTests {
     private func makeSwap(status: String) throws -> ApiSwapActivity {
         let payload: [String: Any] = [
             "kind": "swap", "id": "cex-swap", "timestamp": Int64(createdAt.timeIntervalSince1970 * 1000),
-            "from": "toncoin", "fromAmount": "1", "to": "eth", "toAmount": "0.01",
+            "from": "ton:native", "fromAmount": "1", "to": "ethereum:native", "toAmount": "0.01",
             "transactionIds": [:], "status": "pending",
             "cex": ["status": status, "payinAddress": "deposit", "payoutAddress": "destination", "transactionId": "provider-id"],
         ]

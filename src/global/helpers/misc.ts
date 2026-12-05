@@ -1,7 +1,7 @@
 import type { AccountState, GlobalState } from '../types';
 
 import { getChainFromAddress } from '../../util/isValidAddress';
-import { getChainBySlug, getNativeToken } from '../../util/tokens';
+import { getChainByTokenId, getNativeToken } from '../../util/tokens';
 import { getActions } from '../index';
 import { selectCurrentAccount } from '../selectors';
 
@@ -11,18 +11,18 @@ import { selectCurrentAccount } from '../selectors';
  */
 export function parsePlainAddressQr(global: GlobalState, qrData: string) {
   const availableChains = selectCurrentAccount(global)?.byChain ?? {};
-  const currentTokenSlug = global.currentTransfer.tokenSlug;
-  const currentChain = getChainBySlug(currentTokenSlug);
+  const currentTokenId = global.currentTransfer.tokenId;
+  const currentChain = getChainByTokenId(currentTokenId);
   const newChain = getChainFromAddress(qrData, availableChains, true, currentChain);
   if (!newChain) {
     return undefined;
   }
 
-  const newTokenSlug = newChain !== currentChain ? getNativeToken(newChain).slug : currentTokenSlug;
+  const newTokenId = newChain !== currentChain ? getNativeToken(newChain).tokenId : currentTokenId;
 
   return {
     toAddress: qrData,
-    tokenSlug: newTokenSlug,
+    tokenId: newTokenId,
   };
 }
 

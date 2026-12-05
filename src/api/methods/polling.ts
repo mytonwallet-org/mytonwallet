@@ -2,6 +2,7 @@ import type {
   ApiAccountAny,
   ApiAccountConfig,
   ApiActivityTimestamps,
+  ApiAgentSupportEntryPoint,
   ApiBackendConfig,
   ApiChain,
   ApiCurrencyRates,
@@ -18,7 +19,7 @@ import type {
   OnApiUpdate,
 } from '../types';
 
-import { IS_PERPS_ENABLED, NO_EXTRA_FEATURES } from '../../config';
+import { NO_EXTRA_FEATURES } from '../../config';
 import { parseAccountId } from '../../util/account';
 import { parseAgentProtocolVersion } from '../../util/agent/agentOverride';
 import { areDeepEqual } from '../../util/areDeepEqual';
@@ -29,7 +30,9 @@ import { omit } from '../../util/iteratees';
 import { logDebugError } from '../../util/logs';
 import { OrGate } from '../../util/orGate';
 import { createTaskQueue, throttle } from '../../util/schedulers';
-import { getNativeToken } from '../../util/tokens';
+import { buildTokenId } from '../../util/tokenId';
+import { getChainByTokenId, getNativeToken } from '../../util/tokens';
+import { getApiAddon } from '../addons';
 import chains from '../chains';
 import {
   doesAccountHaveChain,
@@ -42,8 +45,11 @@ import { tryUpdateKnownAddresses } from '../common/addresses';
 import { callBackendGet, callBackendPost } from '../common/backend';
 import {
   getBackendConfigCacheSync,
+  getIsAddonAvailable,
+  getIsFuturesAvailable,
   getStakingCommonCache,
   getStakingCommonCacheSync,
+  resetFeatureAvailability,
   setBackendConfigCache,
 } from '../common/cache';
 import {
@@ -61,7 +67,6 @@ import {
 } from '../common/pendingBalances';
 import { pollingLoop } from '../common/polling/utils';
 import {
-  buildTokenSlug,
   fetchNonBackendTokenDetails,
   loadTokensCache,
   pauseTokenUpdates,
@@ -92,6 +97,9 @@ const RARE_BACKEND_INTERVAL = 5 * MINUTE;
 const SWAP_ASSETS_INTERVAL = { focused: 10 * MINUTE, notFocused: 10 * MINUTE };
 const KNOWN_ADDRESSES_INTERVAL = { focused: 5 * MINUTE, notFocused: 5 * MINUTE };
 const INCORRECT_TIME_DIFF = 30 * SEC;
+const AGENT_SUPPORT_ENTRY_POINTS: ApiAgentSupportEntryPoint[] = [
+  'settings', 'agentChatMenu', 'agentStarterHint', 'agentChatListHint', 'agentChatListHeadset',
+];
 
 const ACCOUNT_CONFIG_INTERVAL = { focused: 5 * MINUTE, notFocused: 10 * MINUTE };
 const FOREIGN_STAKING_INTERVAL = { focused: 15 * MINUTE, notFocused: 30 * MINUTE };
@@ -108,6 +116,8 @@ let activeAccountConfigPolling: ReturnType<typeof setupAccountConfigPolling> | u
 let activeForeignStakingPolling: ReturnType<typeof setupForeignStakingPolling> | undefined;
 const foreignPromotionsByAccount = new Map<string, ApiForeignStakingPromotion>();
 let configUpdateGeneration = 0;
+let updatePerpsPositionsPolling: NoneToVoidFunction | undefined;
+let updateAddonPolling: NoneToVoidFunction | undefined;
 let activeAccountPollingGeneration = 0;
 const inactiveAccountPolling = createInactiveAccountsPollingManager();
 const setUpdatingStatus = createUpdatingStatusManager();
@@ -150,9 +160,11 @@ export function initPolling(_onUpdate: OnApiUpdate) {
     }).then(() => currencyRatesPreload),
     !NO_EXTRA_FEATURES && tryUpdateSwapTokens(swapAssetsResponse),
     !NO_EXTRA_FEATURES && requireStakingMethods().tryUpdateStakingCommonData(),
-    canPollPerpsAssets() && loadAndUpdatePerpsAssets(),
   ]).then(() => resolveDataPreloadPromise());
 
+  resetFeatureAvailability();
+  updatePerpsPositionsPolling?.();
+  updateAddonPolling?.();
   void tryUpdateConfig();
 
   stopCommonBackendPolling = setupCommonBackendPolling(
@@ -162,6 +174,7 @@ export function initPolling(_onUpdate: OnApiUpdate) {
 
 export async function destroyPolling() {
   configUpdateGeneration += 1;
+  resetFeatureAvailability();
   stopCommonBackendPolling?.();
   stopCommonBackendPolling = undefined;
   activeCurrencyRatesPolling = undefined;
@@ -261,7 +274,7 @@ function setupCommonBackendPolling(
 
 /** Only the iOS app renders the Perps catalogue. The developer Lab of other clients loads it when it opens. */
 function canPollPerpsAssets() {
-  return !NO_EXTRA_FEATURES && IS_PERPS_ENABLED && getEnvironment()?.isIosApp === true;
+  return !NO_EXTRA_FEATURES && getIsFuturesAvailable() && getEnvironment()?.isIosApp === true;
 }
 
 async function loadAndUpdatePerpsAssets() {
@@ -272,7 +285,7 @@ async function loadAndUpdatePerpsAssets() {
 async function tryUpdatePerpsAssets() {
   try {
     const langCode = await storage.getItem('langCode');
-    await requirePerpsAssets().refreshPerpsAssets(langCode);
+    if (canPollPerpsAssets()) await requirePerpsAssets().refreshPerpsAssets(langCode);
   } catch (err) {
     logDebugError('tryUpdatePerpsAssets', err);
   }
@@ -403,7 +416,7 @@ async function tryUpdateSwapTokens(
 
     // FIXME: TON renaming
     const tokens = assets.reduce((acc: Record<string, ApiSwapAsset>, asset) => {
-      acc[asset.slug] = {
+      acc[asset.tokenId] = {
         // Fix legacy variable names
         ...omit(asset as any, ['blockchain']) as ApiSwapAsset,
         chain: 'blockchain' in asset ? asset.blockchain as string : asset.chain,
@@ -436,6 +449,8 @@ export async function tryUpdateConfig() {
       ...rawConfig,
       agentProtocolVersion: parseAgentProtocolVersion(rawConfig.agentProtocolVersion),
     };
+    const wasFuturesEnabled = getIsFuturesAvailable();
+    const wasAddonEnabled = getIsAddonAvailable();
     setBackendConfigCache(config);
 
     const {
@@ -454,10 +469,22 @@ export async function tryUpdateConfig() {
       isAgentSupportEnabled,
       allowedOnOffRampCurrencies,
       restrictedFeatures,
+      perpsRegionAccess,
     } = config;
+
+    const isFuturesEnabled = getIsFuturesAvailable();
+    if (wasFuturesEnabled !== isFuturesEnabled) {
+      updatePerpsPositionsPolling?.();
+      if (canPollPerpsAssets()) void loadAndUpdatePerpsAssets();
+    }
+    const isAddonEnabled = getIsAddonAvailable();
+    if (wasAddonEnabled !== isAddonEnabled) updateAddonPolling?.();
 
     const updateConfig: ApiUpdateConfig = {
       type: 'updateConfig',
+      isFuturesEnabled,
+      perpsRegionAccess,
+      isAddonEnabled,
       isLimited,
       isSwapAndOnRampLimited,
       isCopyStorageEnabled,
@@ -470,8 +497,10 @@ export async function tryUpdateConfig() {
       agentProtocolVersion,
       preferredAgent,
       isAgentSupportEnabled,
+      agentSupportEntryPoints: resolveAgentSupportEntryPoints(config),
       allowedOnOffRampCurrencies,
       restrictedFeatures,
+      ...getApiAddon()?.getConfigFields?.(isAddonEnabled),
     };
 
     if (!NO_EXTRA_FEATURES) {
@@ -504,6 +533,16 @@ export async function tryUpdateConfig() {
 }
 
 /** Call it every time the active account changes */
+
+/**
+ * The entry points the backend lists, of those the app knows. A backend that predates the list opens in-app support at
+ * all of them or none, as `isAgentSupportEnabled` says.
+ */
+function resolveAgentSupportEntryPoints({ agentSupportEntryPoints, isAgentSupportEnabled }: ApiBackendConfig) {
+  if (!Array.isArray(agentSupportEntryPoints)) return isAgentSupportEnabled ? AGENT_SUPPORT_ENTRY_POINTS : [];
+  return AGENT_SUPPORT_ENTRY_POINTS.filter((entryPoint) => agentSupportEntryPoints.includes(entryPoint));
+}
+
 export async function setActivePollingAccount(
   accountId: string | undefined,
   newestActivityTimestamps: ApiActivityTimestamps,
@@ -612,14 +651,27 @@ function setupActivePolling(
   isServerInfoBannersKnown ||= !activeAccountConfigPolling;
   isForeignPromotionKnown ||= !activeForeignStakingPolling;
 
+  let stopPerpsPositions: NoneToVoidFunction | undefined;
+  updatePerpsPositionsPolling = () => {
+    stopPerpsPositions?.();
+    stopPerpsPositions = !NO_EXTRA_FEATURES && getIsFuturesAvailable()
+      ? requirePerpsPositions().setupPerpsPositionsPolling(accountId, account)?.stop : undefined;
+  };
+  updatePerpsPositionsPolling();
+
+  let stopAddonPolling: NoneToVoidFunction | undefined;
+  updateAddonPolling = () => {
+    stopAddonPolling?.();
+    stopAddonPolling = getIsAddonAvailable()
+      ? getApiAddon()?.setupAccountPolling?.(accountId, account, onUpdate)?.stop : undefined;
+  };
+  updateAddonPolling();
+
   const stopPollingFns = [
     activeAccountConfigPolling?.stop,
     activeForeignStakingPolling?.stop,
     !NO_EXTRA_FEATURES && account.type !== 'view' && doesAccountHaveChain(account, 'ton')
       ? setupMfaPolling(accountId).stop : undefined,
-    !NO_EXTRA_FEATURES && IS_PERPS_ENABLED
-      ? requirePerpsPositions().setupPerpsPositionsPolling(accountId, account)?.stop
-      : undefined,
 
     ...(Object.keys(chains) as (keyof typeof chains)[]).map((chain) => {
       if (doesAccountHaveChain(account, chain)) {
@@ -636,6 +688,10 @@ function setupActivePolling(
   ];
 
   stopActiveAccountPolling = () => {
+    updatePerpsPositionsPolling = undefined;
+    updateAddonPolling = undefined;
+    stopPerpsPositions?.();
+    stopAddonPolling?.();
     isStopped = true;
     for (const stopFn of stopPollingFns) {
       stopFn?.();
@@ -790,7 +846,7 @@ function setupForeignStakingPolling(
       if (!foreignStakingTokenAddresses?.length) return;
 
       const balance = foreignStakingTokenAddresses.reduce((sum, address) => (
-        sum + (update.balances[buildTokenSlug(update.chain, address)] ?? 0n)
+        sum + (update.balances[buildTokenId(update.chain, address)] ?? 0n)
       ), 0n);
       const lastBalance = lastBalanceByChain.get(update.chain);
       if (balance === lastBalance) return;
@@ -1010,12 +1066,12 @@ function createInactiveAccountsPollingManager() {
   };
 }
 
-function pickChainTimestamps(bySlug: ApiActivityTimestamps, chain: ApiChain) {
-  const { slug: nativeSlug } = getNativeToken(chain);
-  return Object.entries(bySlug).reduce((newBySlug, [slug, timestamp]) => {
-    if (slug === nativeSlug || slug.startsWith(`${chain}-`)) {
-      newBySlug[slug] = timestamp;
+function pickChainTimestamps(byTokenId: ApiActivityTimestamps, chain: ApiChain) {
+  const { tokenId: nativeTokenId } = getNativeToken(chain);
+  return Object.entries(byTokenId).reduce((newByTokenId, [tokenId, timestamp]) => {
+    if (tokenId === nativeTokenId || getChainByTokenId(tokenId) === chain) {
+      newByTokenId[tokenId] = timestamp;
     }
-    return newBySlug;
+    return newByTokenId;
   }, {} as ApiActivityTimestamps);
 }

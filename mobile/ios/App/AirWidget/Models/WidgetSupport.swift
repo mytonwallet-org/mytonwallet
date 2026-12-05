@@ -9,17 +9,17 @@ let SELF_PROTOCOL = Bundle.main.bundleIdentifier?.hasPrefix("org.mytonwallet.app
     ? "mtw-preview://" : "mtw://"
 #endif
 
-let TONCOIN_SLUG = "toncoin"
-let TON_USDT_SLUG = "ton-eqcxe6mutq"
-let TRX_SLUG = "trx"
-let TRON_USDT_SLUG = "tron-tr7nhqjekq"
-let SOLANA_SLUG = "sol"
-let SOLANA_USDT_MAINNET_SLUG = "solana-es9vmfrzac"
-let MYCOIN_SLUG = "ton-eqcfvnlrbn"
-let STAKED_TON_SLUG = "ton-eqcqc6ehrj"
-let STAKED_MYCOIN_SLUG = "ton-eqcbzvsfwq"
-let TON_USDE_SLUG = "ton-eqaib6kmdf"
-let TON_TSUSDE_SLUG = "ton-eqdq5uuyph"
+let TONCOIN_TOKEN_ID = "ton:native"
+let TON_USDT_TOKEN_ID = "ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs"
+let TRX_TOKEN_ID = "tron:native"
+let TRON_USDT_TOKEN_ID = "tron:TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+let SOLANA_TOKEN_ID = "solana:native"
+let SOLANA_USDT_MAINNET_TOKEN_ID = "solana:Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"
+let MYCOIN_TOKEN_ID = "ton:EQCFVNlRb-NHHDQfv3Q9xvDXBLJlay855_xREsq5ZDX6KN-w"
+let STAKED_TON_TOKEN_ID = "ton:EQCqC6EhRJ_tpWngKxL6dV0k6DSnRUrs9GSVkLbfdCqsj6TE"
+let STAKED_MYCOIN_TOKEN_ID = "ton:EQCbZVsfwQY_1eW8W6Uv60eWwoFYGOXXkkphdBFIk5Uizy7l"
+let TON_USDE_TOKEN_ID = "ton:EQAIb6KmdfdDR7CN1GBqVJuP25iCnLKCvBlJ07Evuu2dzP5f"
+let TON_TSUSDE_TOKEN_ID = "ton:EQDQ5UUyPHrLcQJlPAczd_fjxn8SLrlNQwolBznxCdSlfQwr"
 
 let widgetLocalizationBundle = Bundle.main
 

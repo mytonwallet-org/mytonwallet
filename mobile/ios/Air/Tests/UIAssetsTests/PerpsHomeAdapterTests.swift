@@ -84,6 +84,44 @@ struct PerpsHomeAdapterTests {
         #expect(!store.isHistoryStale(accountId: "wallet"))
     }
 
+    @Test func positionsReadsFailToUpdateForAMinuteShowAsSavedWithARetry() async throws {
+        try await withDependencies { $0.context = .live } operation: {
+            let snapshot = try withdrawableAccount()
+            var fails = false
+            var client = try client()
+            client.positions = { _ in
+                if fails { throw PerpsError.invalidResponse }
+                return snapshot
+            }
+            let store = PerpsStore(client: client, load: { [] }, save: { _ in })
+            await store.refresh(accountId: "wallet")
+            fails = true
+            await store.refresh(accountId: "wallet")
+            let recent = PerpsHomeAdapter.home(store: store, accountId: "wallet")
+            #expect(recent.dataStatus == nil)
+            #expect(!recent.positions.isDimmed)
+            #expect(recent.balanceWithdrawal?.canWithdraw == true)
+
+            let later = Date.now.addingTimeInterval(61)
+            let saved = PerpsHomeAdapter.home(store: store, accountId: "wallet", now: later)
+            let status = try #require(saved.dataStatus)
+            #expect(status.title == lang("PerpsDataOutdated"))
+            #expect(status.accessory == .action(lang("Retry")))
+            #expect(status.detail != nil)
+            #expect(saved.positions.isDimmed)
+            #expect(!saved.positions.isStale)
+            let balance = try #require(saved.balanceWithdrawal)
+            #expect(balance.isDimmed)
+            #expect(balance.canWithdraw)
+
+            fails = false
+            await store.refresh(accountId: "wallet")
+            let updated = PerpsHomeAdapter.home(store: store, accountId: "wallet", now: later)
+            #expect(updated.dataStatus == nil)
+            #expect(!updated.positions.isDimmed)
+        }
+    }
+
     @Test func homeAndSeeAllRetainNormalPricesDuringARefresh() async throws {
         let snapshot = try account()
         var shouldWait = false
@@ -179,7 +217,7 @@ struct PerpsHomeAdapterTests {
         let store = PerpsStore(client: client, load: { [] }, save: { _ in })
         await store.refresh(accountId: "wallet")
         let row = try #require(PerpsHomeAdapter.home(store: store, accountId: "wallet").balanceWithdrawal)
-        #expect(row.balance == PerpsFormatting.money("1.5"))
+        #expect(row.balance == "$2")
         #expect(row.token.symbol == "USDC")
         #expect(!row.isPreparing)
     }
@@ -221,44 +259,28 @@ struct PerpsHomeAdapterTests {
         #expect(!PerpsHomeAdapter.showsOnboarding(store: traded, accountId: "wallet"))
     }
 
-    @Test(arguments: [nil, "older"])
-    func failedOrdersJoinTradesInTimeOrder(nextCursor: String?) async throws {
-        let fills = try [3000, 1000].map { time in
+    @Test func aFailedActivityFromHistoryIsListedAsFailed() async throws {
+        let fills = try [("btc/3000", 3000, ""), ("journal", 2000, #","status":"failed""#), ("btc/1000", 1000, "")].map { id, time, status in
             try JSONDecoder().decode(ApiPerpsFill.self, from: Data("""
-            {"activityId":"btc/\(time)","coin":"BTC","oid":\(time),"time":\(time),"eventKind":"opened",
-             "positionSide":"long","notional":"100","feeToken":"USDC"}
+            {"activityId":"\(id)","coin":"BTC","time":\(time),"eventKind":"opened",
+             "positionSide":"long","notional":"100","feeToken":"USDC"\(status)}
             """.utf8))
         }
         var client = try client()
-        client.history = { _ in .init(fills: fills, nextCursor: nextCursor) }
-        func operation(_ id: String, kind: String = "reduce", assetId: String = "btc", createdAt: Int64,
-                       stage: String = "finished") -> ApiPerpsOperation {
-            var operation = ApiPerpsOperation(id: id, accountId: "wallet", assetId: assetId, kind: kind, createdAt: createdAt)
-            operation.state = "failed"
-            operation.stage = stage
-            operation.error = "PerpsInsufficientMargin"
-            return operation
-        }
-        let saved = [
-            operation("failed", createdAt: 2000),
-            operation("beforeLoadedTrades", createdAt: 500),
-            operation("neverSubmitted", kind: "open", createdAt: 2500, stage: "preparing"),
-            operation("withdrawal", kind: "withdraw", assetId: "USDC", createdAt: 2600),
-        ]
-        let store = PerpsStore(client: client, load: { saved }, save: { _ in })
+        client.history = { _ in .init(fills: fills) }
+        let store = PerpsStore(client: client, load: { [] }, save: { _ in })
         await store.refresh(accountId: "wallet")
         let activities = PerpsHomeAdapter.home(store: store, accountId: "wallet").activities
-        let failedIDs = activities.compactMap { PerpsTradeActivity.failedOrderOperationID(activityID: $0.id) }
-        #expect(activities.map(\.isFailed) == (nextCursor == nil ? [false, true, false, true] : [false, true, false]))
-        #expect(failedIDs == (nextCursor == nil ? ["failed", "beforeLoadedTrades"] : ["failed"]))
-        #expect(activities[1].amount.text == lang("Failed"))
-        #expect(activities[1].amount.tone == .negative)
-        #expect(activities[1].title == lang("Reduce Position") + " · BTC")
+        #expect(activities.map(\.isFailed) == [false, true, false])
+        // As a failed swap: the trade's size, with "Failed" before the date and a cross on the icon
+        #expect(activities[1].amount.text == PerpsFormatting.roundedMoney("100"))
+        #expect(activities[1].date.hasPrefix(lang("Failed")))
     }
 
     private func client() throws -> PerpsClient {
         let market = try market()
         var client = PerpsClient()
+        client.supported = { true }
         client.marketSnapshot = { market }
         client.positions = { _ in throw PerpsError.invalidResponse }
         client.history = { _ in .init(fills: []) }
@@ -277,6 +299,7 @@ struct PerpsHomeAdapterTests {
         client.history = { _ in .init(fills: [fill]) }
         await PerpsStore(client: client, cacheDirectory: directory, load: { [] }, save: { _ in }).refresh(accountId: "wallet")
         var offline = PerpsClient()
+        offline.supported = { true }
         offline.marketSnapshot = { Issue.record("Cached markets must render without the SDK"); throw PerpsError.invalidResponse }
         offline.positions = { _ in Issue.record("Cached positions must render without the SDK"); throw PerpsError.invalidResponse }
         offline.history = { _ in Issue.record("Cached Activity must render without the SDK"); throw PerpsError.invalidResponse }
@@ -357,7 +380,7 @@ struct PerpsHomeAdapterTests {
         await store.refresh(accountId: "wallet")
         let data = PerpsHomeAdapter.positions(store: store, accountId: "wallet")
         let row = try #require(data.positions.first)
-        #expect(row.directionAndLeverage == "Long 5x")
+        #expect(row.detail == "Long 5x")
         #expect(row.isAtRisk)
         #expect(row.profitLoss.text == "-\(signSpace)$80 • 80.0%")
         #expect(data.profitLoss.text.contains(" · " + formatPercent(-0.8, showPlus: false, showMinus: false)))

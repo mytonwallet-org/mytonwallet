@@ -1,6 +1,6 @@
 //
 //  AccountSelectorCell.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by nikstar on 18.11.2025.
 //
@@ -18,7 +18,7 @@ struct AccountSelectorCell: View {
     
     var body: some View {
         WithPerceptionTracking {
-            MtwCard(aspectRatio: LARGE_CARD_RATIO)
+            MwCard(aspectRatio: LARGE_CARD_RATIO)
                 .background {
                     CardBackground(accountContext: accountContext, isAnimationEnabled: accountContext.account.id == viewModel.selectedAccountId)
                 }
@@ -50,7 +50,7 @@ private struct CardBackground: View {
     
     var body: some View {
         WithPerceptionTracking {
-            MtwCardBackground(nft: accountContext.nft, isAnimationEnabled: isAnimationEnabled)
+            MwCardBackground(nft: accountContext.nft, isAnimationEnabled: isAnimationEnabled)
                 .transaction {
                     // Focus changes swap the animated and static renderers during a swipe.
                     // Crossfading them exposes the placeholder behind the artwork.
@@ -71,7 +71,7 @@ private struct AccountTitle: View {
                 .font(.compactDisplay(size: 17, weight: .medium))
                 .lineLimit(1)
                 .allowsTightening(true)
-                .foregroundStyle(MtwCardInverseCenteredGradientStyle(nft: accountContext.nft))
+                .foregroundStyle(MwCardInverseCenteredGradientStyle(nft: accountContext.nft))
         }
     }
 }
@@ -82,10 +82,10 @@ private struct _BalanceView: View {
     
     var body: some View {
         WithPerceptionTracking {
-            MtwCardBalanceView(balance: accountContext.balance, style: .customizeWalletCard)
+            MwCardBalanceView(balance: accountContext.balance, style: .customizeWalletCard)
                 .padding(10)
                 .sourceAtop {
-                    MtwCardBalanceGradient(nft: accountContext.nft)
+                    MwCardBalanceGradient(nft: accountContext.nft)
                 }
                 .padding(-10)
         }
@@ -98,7 +98,7 @@ private struct GridAddressLine: View {
     
     var body: some View {
         WithPerceptionTracking {
-            MtwCardAddressLine(addressLine: accountContext.topAddressLine, style: .customizeWalletCard, gradient: MtwCardCenteredGradient(nft: accountContext.nft))
+            MwCardAddressLine(addressLine: accountContext.topAddressLine, style: .customizeWalletCard, gradient: MwCardCenteredGradient(nft: accountContext.nft))
         }
     }
 }

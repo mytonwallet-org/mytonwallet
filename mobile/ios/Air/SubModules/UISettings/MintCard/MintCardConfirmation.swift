@@ -13,7 +13,6 @@ func executeMintCard(_ submission: MintCardSubmission, on viewController: WViewC
             await ActivityStore.markCardMintSubmitted(accountId: submission.account.id, since: startedAt)
             let showToast = {
                 AppActions.showToast(
-                    style: .large,
                     icon: .symbolImage("checkmark"),
                     message: lang("$mint_card_result").replacingOccurrences(of: "**", with: ""),
                     duration: 5
@@ -34,7 +33,7 @@ struct MintCardSubmission: Sendable {
     let account: MAccount
     let token: ApiToken
     let tokenAddress: String
-    let cardType: ApiMtwCardType
+    let cardType: ApiMwCardType
     let amount: BigInt
 
     var cardName: String {
@@ -115,28 +114,15 @@ private struct MintCardConfirmationView: ConfirmationContent {
     let submission: MintCardSubmission
 
     var body: some View {
-        VStack(spacing: 12) {
-            WUIIconViewToken(
-                token: submission.token,
-                isWalletView: false,
-                showldShowChain: true,
-                size: 60,
-                chainSize: 24,
-                chainBorderWidth: 1.5,
-                chainHorizontalOffset: 6,
-                chainVerticalOffset: 2
-            )
-            .frame(width: 60, height: 60)
-
-            Text(TokenAmount(submission.amount, submission.token).formatted(.defaultAdaptive))
-                .font(.system(size: 32, weight: .bold, design: .rounded))
-                .foregroundStyle(Color.air.primaryLabel)
-
+        ConfirmationHero {
+            ConfirmationAssetIcons([.token(submission.token)])
+        } title: {
+            ConfirmationAmountTitle(TokenAmount(submission.amount, submission.token))
+        } caption: {
             Text(submission.cardName)
                 .textStyle(.body)
                 .foregroundStyle(Color.air.secondaryLabel)
         }
-        .padding(.bottom, 12)
     }
 
     var compactRepresentation: some View {

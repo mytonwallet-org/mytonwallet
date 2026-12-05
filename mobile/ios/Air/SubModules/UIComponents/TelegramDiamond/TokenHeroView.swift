@@ -9,7 +9,7 @@ public struct TokenHeroView: View {
     }
 
     static func showsDiamond(for token: ApiToken, isGramWallet: Bool, rendererAvailable: Bool) -> Bool {
-        isGramWallet && token.slug == TONCOIN_SLUG && rendererAvailable
+        isGramWallet && token.tokenId == TONCOIN_TOKEN_ID && rendererAvailable
     }
 
     private let token: ApiToken
@@ -24,15 +24,50 @@ public struct TokenHeroView: View {
         self.allowsDiamond = allowsDiamond
     }
 
+    @Environment(\.confirmationAssetFlight) private var flight
+
     public var body: some View {
         if allowsDiamond && Self.showsDiamond(for: token) {
             TelegramDiamondView(size: size)
+        } else if shouldShowChain, !token.isNative, !token.isVenueToken, token.tokenId != STAKED_TON_TOKEN_ID, let flight {
+            // As the icon shows a chain
+            TokenHeroFlyingIcon(token: token, size: size, flight: flight)
         } else {
-            WUIIconViewToken(token: token, isWalletView: false, showldShowChain: shouldShowChain,
-                size: size, chainSize: 22, chainBorderWidth: 1.5,
-                chainHorizontalOffset: 6, chainVerticalOffset: 2)
-                .frame(width: size, height: size)
+            Self.makeIcon(token: token, size: size, showsChain: shouldShowChain)
         }
+    }
+
+    fileprivate static let chainSize: CGFloat = 22
+    fileprivate static let chainBorderWidth: CGFloat = 1.5
+    fileprivate static let chainOffset = CGSize(width: 6, height: 2)
+
+    fileprivate static func makeIcon(token: ApiToken, size: CGFloat, showsChain: Bool) -> some View {
+        WUIIconViewToken(token: token, isWalletView: false, showldShowChain: showsChain,
+            size: size, chainSize: chainSize, chainBorderWidth: chainBorderWidth,
+            chainHorizontalOffset: chainOffset.width, chainVerticalOffset: chainOffset.height)
+            .frame(width: size, height: size)
+    }
+}
+
+/// The icon in a confirmation's header flying into the toast after the action: its chain flies off with it as an
+/// attachment and fades on the way, as the toast's picture shows no chain
+private struct TokenHeroFlyingIcon: View {
+    @Environment(\.layoutDirection) private var layoutDirection
+    let token: ApiToken
+    let size: CGFloat
+    @ObservedObject var flight: ConfirmationAssetFlight
+
+    var body: some View {
+        TokenHeroView.makeIcon(token: token, size: size, showsChain: !flight.areAttachmentsLifted)
+            .overlay(alignment: .bottomTrailing) {
+                // Where the icon draws its chain, past its corner
+                let side = TokenHeroView.chainSize + TokenHeroView.chainBorderWidth * 2
+                Color.clear
+                    .frame(width: side, height: side)
+                    .confirmationAssetAttachment()
+                    .offset(x: TokenHeroView.chainOffset.width * (layoutDirection == .rightToLeft ? -1 : 1),
+                            y: TokenHeroView.chainOffset.height)
+            }
     }
 }
 

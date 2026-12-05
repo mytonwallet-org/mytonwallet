@@ -7,14 +7,14 @@ import type { DropdownItem } from '../../../../ui/Dropdown';
 import { SettingsState } from '../../../../../global/types';
 
 import {
-  DEFAULT_SWAP_FIRST_TOKEN_SLUG,
-  DEFAULT_SWAP_SECOND_TOKEN_SLUG,
-  STAKING_SLUG_PREFIX,
+  DEFAULT_SWAP_FIRST_TOKEN_ID,
+  DEFAULT_SWAP_SECOND_TOKEN_ID,
 } from '../../../../../config';
 import getTestId from '../../../../../util/getTestId';
 import { vibrate } from '../../../../../util/haptics';
 import { compact } from '../../../../../util/iteratees';
-import { getIsNewStakeAllowed, getStakingStateStatus } from '../../../../../util/staking';
+import { getIsNewStakeAllowed, getIsStakingUnstakeable, getStakingStateStatus } from '../../../../../util/staking';
+import { getTokenItemId } from '../../../../../util/tokens';
 import { getIsServiceToken } from '../../../../../util/tokens';
 
 import useContextMenuHandlers from '../../../../../hooks/useContextMenuHandlers';
@@ -66,10 +66,11 @@ function useTokenContextMenu(ref: ElementRef<HTMLButtonElement>, options: {
   });
   const isServiceToken = getIsServiceToken(token);
   const stakingId = stakingState?.id;
-  const baseSlug = token.isStaking ? token.slug.replace(STAKING_SLUG_PREFIX, '') : token.slug;
-  const isStakeMoreAllowed = getIsNewStakeAllowed(baseSlug);
+  const baseTokenId = token.tokenId;
+  const isStakeMoreAllowed = getIsNewStakeAllowed(baseTokenId);
   const isContextMenuShown = contextMenuAnchor !== undefined;
   const canBeClaimed = stakingState ? getStakingStateStatus(stakingState) === 'readyToClaim' : undefined;
+  const canBeUnstaked = stakingState ? getIsStakingUnstakeable(stakingState) : undefined;
   const hasUnclaimedRewards = stakingState?.type === 'jetton'
     ? !!stakingState.unclaimedRewards
     : undefined;
@@ -100,7 +101,7 @@ function useTokenContextMenu(ref: ElementRef<HTMLButtonElement>, options: {
         fontIcon: 'menu-send',
         value: 'stakeMore',
       } satisfies DropdownItem<MenuHandler>,
-      (stakingState?.type !== 'ethena' || !canBeClaimed) && {
+      canBeUnstaked && (stakingState?.type !== 'ethena' || !canBeClaimed) && {
         name: stakingState?.type === 'ethena' ? 'Request Unstaking' : 'Unstake',
         fontIcon: 'menu-receive',
         value: 'unstake',
@@ -136,8 +137,8 @@ function useTokenContextMenu(ref: ElementRef<HTMLButtonElement>, options: {
 
     return compact(result.concat(mandatoryItems));
   }, [
-    canBeClaimed, hasUnclaimedRewards, isStakingAvailable, isStakeMoreAllowed, isSwapDisabled, isViewMode,
-    stakingId, stakingState?.type, isServiceToken, isPinned,
+    canBeClaimed, canBeUnstaked, hasUnclaimedRewards, isStakingAvailable, isStakeMoreAllowed, isSwapDisabled,
+    isViewMode, stakingId, stakingState?.type, isServiceToken, isPinned,
   ]);
 
   const handleMenuItemSelect = useLastCallback((value: MenuHandler) => {
@@ -150,25 +151,23 @@ function useTokenContextMenu(ref: ElementRef<HTMLButtonElement>, options: {
 
       case 'send':
         startTransfer({
-          tokenSlug: token.slug,
+          tokenId: token.tokenId,
         });
         break;
 
       case 'swap':
         startSwap({
-          tokenInSlug: token.slug,
-          tokenOutSlug: token.slug === DEFAULT_SWAP_FIRST_TOKEN_SLUG
-            ? DEFAULT_SWAP_SECOND_TOKEN_SLUG
-            : DEFAULT_SWAP_FIRST_TOKEN_SLUG,
+          tokenInId: token.tokenId,
+          tokenOutId: token.tokenId === DEFAULT_SWAP_FIRST_TOKEN_ID
+            ? DEFAULT_SWAP_SECOND_TOKEN_ID
+            : DEFAULT_SWAP_FIRST_TOKEN_ID,
         });
         break;
 
       case 'stake':
       case 'stakeMore': {
-        const tokenSlug = token.isStaking
-          ? token.slug.replace(STAKING_SLUG_PREFIX, '')
-          : token.slug;
-        startStaking({ tokenSlug });
+        const tokenId = token.tokenId;
+        startStaking({ tokenId });
         break;
       }
 
@@ -178,9 +177,9 @@ function useTokenContextMenu(ref: ElementRef<HTMLButtonElement>, options: {
 
       case 'pin':
         if (isPinned) {
-          unpinToken({ slug: token.slug });
+          unpinToken({ tokenId: getTokenItemId(token) });
         } else {
-          pinToken({ slug: token.slug });
+          pinToken({ tokenId: getTokenItemId(token) });
         }
         break;
 

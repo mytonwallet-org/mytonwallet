@@ -139,9 +139,9 @@ public extension ApiActivity {
         }
     }
     
-    var slug: String {
+    var tokenId: String {
         switch self {
-        case .transaction(let transaction): transaction.slug
+        case .transaction(let transaction): transaction.tokenId
         case .swap(let swap): swap.from
         }
     }
@@ -208,6 +208,11 @@ extension ApiActivity {
     
     public var isLocal: Bool {
         return id.hasSuffix(":local")
+    }
+
+    /// see: src/util/activities/index.ts > getIsActivityWithHash
+    public var hasTransactionHash: Bool {
+        !(isLocal && extra?.isHashPending == true)
     }
     
     public var isBackendSwapId: Bool {

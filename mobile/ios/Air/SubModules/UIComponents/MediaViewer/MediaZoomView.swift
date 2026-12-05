@@ -63,6 +63,12 @@ public final class MediaZoomView: UIScrollView, UIScrollViewDelegate {
         zoomScale <= minimumZoomScale + 0.001
     }
 
+    /// The media at its zoom is no taller than the stage, with room left above and below it, so it has nothing to
+    /// scroll up or down
+    public var fitsStageHeight: Bool {
+        contentSize.height <= bounds.height + 0.5
+    }
+
     /// The media's frame at 1x, centred in the stage
     public var fittedSize: CGSize {
         guard bounds.width > 0, bounds.height > 0 else { return .zero }

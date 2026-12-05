@@ -7,7 +7,7 @@ import { selectCurrentAccount, selectCurrentAccountId } from '../../global/selec
 import buildClassName from '../../util/buildClassName';
 import captureKeyboardListeners from '../../util/captureKeyboardListeners';
 import { buildMfaStartParam } from '../../util/mfa';
-import { openSite } from '../explore/helpers/utils';
+import { openSite } from '../../util/sites';
 
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';

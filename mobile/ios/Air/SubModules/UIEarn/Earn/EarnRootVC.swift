@@ -19,7 +19,7 @@ public class EarnRootVC: WViewController, WSegmentedController.Delegate, Sendabl
         var itemId: String
     }
     
-    public let tokenSlug: String?
+    public let tokenId: String?
     private var initialAction: EarnInitialAction?
     private var isReadyForInitialAction = false
     private var displayedAccountId: String?
@@ -37,18 +37,18 @@ public class EarnRootVC: WViewController, WSegmentedController.Delegate, Sendabl
     private var segmentedController: WSegmentedController!
     
     private lazy var _allSegmentedControlItems: [String: SegmentedControlItem] = [
-        TONCOIN_SLUG: SegmentedControlItem(
-            id: TONCOIN_SLUG,
+        TONCOIN_TOKEN_ID: SegmentedControlItem(
+            id: TONCOIN_TOKEN_ID,
             title: ApiToken.TONCOIN.symbol,
             viewController: tonVC,
         ),
-        MYCOIN_SLUG: SegmentedControlItem(
-            id: MYCOIN_SLUG,
+        MYCOIN_TOKEN_ID: SegmentedControlItem(
+            id: MYCOIN_TOKEN_ID,
             title: "MY",
             viewController: mycoinVC,
         ),
-        TON_USDE_SLUG: SegmentedControlItem(
-            id: TON_USDE_SLUG,
+        TON_USDE_TOKEN_ID: SegmentedControlItem(
+            id: TON_USDE_TOKEN_ID,
             title: "USDe",
             viewController: ethenaVC,
         ),
@@ -57,19 +57,19 @@ public class EarnRootVC: WViewController, WSegmentedController.Delegate, Sendabl
         var items: [SegmentedControlItem] = []
         let stakingState = $account.stakingData
         
-        items += _allSegmentedControlItems[TONCOIN_SLUG]!
+        items += _allSegmentedControlItems[TONCOIN_TOKEN_ID]!
         if stakingState?.hasMycoinStakeOrRewards == true {
-            items += _allSegmentedControlItems[MYCOIN_SLUG]!
+            items += _allSegmentedControlItems[MYCOIN_TOKEN_ID]!
         }
         if stakingState?.ethenaState != nil {
-            items += _allSegmentedControlItems[TON_USDE_SLUG]!
+            items += _allSegmentedControlItems[TON_USDE_TOKEN_ID]!
         }
         return items
     }
     
-    public init(accountContext: AccountContext, tokenSlug: String?, initialAction: EarnInitialAction? = nil) {
+    public init(accountContext: AccountContext, tokenId: String?, initialAction: EarnInitialAction? = nil) {
         self._account = AccountContext(accountId: accountContext.account.id)
-        self.tokenSlug = StakingConfig.config(forTokenSlug: tokenSlug)?.baseTokenSlug ?? tokenSlug ?? TONCOIN_SLUG
+        self.tokenId = StakingConfig.config(forTokenId: tokenId)?.baseTokenId ?? tokenId ?? TONCOIN_TOKEN_ID
         self.initialAction = initialAction
         super.init(nibName: nil, bundle: nil)
     }
@@ -109,7 +109,7 @@ public class EarnRootVC: WViewController, WSegmentedController.Delegate, Sendabl
                 
         segmentedController = WSegmentedController(
             items: segmentedControlItems,
-            defaultItemId: tokenSlug,
+            defaultItemId: tokenId,
             barHeight: 0,
             goUnderNavBar: true,
             animationSpeed: .slow,
@@ -204,7 +204,7 @@ public class EarnRootVC: WViewController, WSegmentedController.Delegate, Sendabl
     @discardableResult
     private func selectRequestedToken(allowFallback: Bool) -> EarnVC? {
         let currentItems = segmentedControlItems
-        let requestedIndex = currentItems.firstIndex { $0.id == tokenSlug }
+        let requestedIndex = currentItems.firstIndex { $0.id == tokenId }
         let index = requestedIndex ?? (allowFallback ? 0 : nil)
         guard let index else { return nil }
         segmentedController.setSelectedIndex(to: index, animated: false)

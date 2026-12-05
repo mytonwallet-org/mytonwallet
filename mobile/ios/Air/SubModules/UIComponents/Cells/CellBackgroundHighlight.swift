@@ -1,6 +1,6 @@
 //
 //  CellBaclgroundHighlight.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by nikstar on 18.11.2025.
 //

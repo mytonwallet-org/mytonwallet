@@ -163,7 +163,7 @@ private final class TraitPresenter: UIViewController {
 @MainActor
 private func makeDetails() throws -> (ActivityDetailsVC, UINavigationController) {
     let account = MAccount(id: "sheet-test-mainnet", title: "Test", type: .view, byChain: [.ton: .init(address: "test")])
-    let activity = try JSONDecoder().decode(ApiActivity.self, from: Data(#"{"kind":"swap","id":"sheet-test","timestamp":1893456000,"from":"toncoin","fromAmount":"12.5","to":"tether-usdt","toAmount":"37.42","networkFee":"0.05","swapFee":"0.1","status":"completed","transactionIds":{}}"#.utf8))
+    let activity = try JSONDecoder().decode(ApiActivity.self, from: Data(#"{"kind":"swap","id":"sheet-test","timestamp":1893456000,"from":"ton:native","fromAmount":"12.5","to":"tether-usdt","toAmount":"37.42","networkFee":"0.05","swapFee":"0.1","status":"completed","transactionIds":{}}"#.utf8))
     let details = ActivityDetailsVC(activity: activity, accountSource: .constant(account), context: .normal)
     return (details, UINavigationController(rootViewController: details))
 }

@@ -16,7 +16,8 @@ final class AgentMediaViewerTests: XCTestCase {
         _ = WalletResourcesBundle.bundle.load()
     }
 
-    /// A tap on a card's picture opens the viewer at it, over all the feed's loaded pictures in the feed's order
+    /// A tap on a post's picture opens the viewer at it, over all the feed's loaded pictures in the feed's order,
+    /// newest first
     func testCardPictureOpensTheViewerOverTheFeedsPicturesInOrder() async throws {
         let items = [
             makeNewsItem(1, imageURL: "invalid-news-image://1"),
@@ -26,14 +27,17 @@ final class AgentMediaViewerTests: XCTestCase {
         ]
         let feed = TestFeed(page: .init(locale: "en", items: items.reversed()))
         defer { feed.close() }
-        func findCard() -> AgentNewsFeedCardCell? {
-            feed.controller.collectionView.visibleCells.first { $0.accessibilityIdentifier == "AgentNewsCard-3" } as? AgentNewsFeedCardCell
+        func findPost() -> AgentNewsStreamCell? {
+            feed.controller.collectionView.visibleCells.first {
+                $0.accessibilityIdentifier == "AgentNewsStreamItem-3"
+            } as? AgentNewsStreamCell
         }
-        try await feed.waitUntil { findCard() != nil }
-        let card = try XCTUnwrap(findCard())
-        card.onPictureTap?(card.newsView.imageView)
+        try await feed.waitUntil { findPost() != nil }
+        let post = try XCTUnwrap(findPost())
+        post.onPictureTap?(post.pictureView)
         let viewer = try XCTUnwrap(feed.window.subviews.compactMap { $0 as? MediaViewer }.first)
         XCTAssertTrue(viewer.accessibilityViewIsModal)
+        XCTAssertEqual(viewer.pictures.map(\.title), ["Headline 4", "Headline 3", "Headline 1"])
         XCTAssertEqual(viewer.currentIndex, 1)
         // A swipe pages on, as far as the last picture
         XCTAssertTrue(viewer.accessibilityScroll(.left))
@@ -606,7 +610,9 @@ final class AgentMediaViewerTests: XCTestCase {
         defer { window.isHidden = true }
         let item = makeNewsItem(7, imageURL: "invalid-news-image://7")
         let viewer = try XCTUnwrap(AgentNewsPictureViewer.present(
-            posts: [.init(content: AgentNewsFeedCardCell.makeContent(for: item), date: .now, image: makePicture(), locale: "en")],
+            posts: [
+                .init(content: AgentNewsFeedContent.make(for: item), date: .now, image: makePicture(), locale: "en"),
+            ],
             index: 0,
             in: window,
             openSource: { _ in },
@@ -750,9 +756,9 @@ final class AgentMediaViewerTests: XCTestCase {
         for key in imageKeys { try await ImageCache.default.store(makePicture(), forKey: key, toDisk: false) }
         defer { for key in imageKeys { ImageCache.default.removeImage(forKey: key, fromDisk: false, completionHandler: nil) } }
         let imageUrls = [imageKeys[0], nil, imageKeys[1], "invalid-news-image://4"]
-        let cell = AgentNewsDigestCardCell(frame: CGRect(x: 0, y: 0, width: 375, height: 700))
+        let cell = AgentNewsStreamCell(frame: CGRect(x: 0, y: 0, width: 375, height: 700))
         window.rootViewController?.view.addSubview(cell)
-        cell.configure(with: try makeDigest(imageUrls: imageUrls))
+        cell.configure(with: try makeDigest(imageUrls: imageUrls), isInDigestsView: false)
         let view = try XCTUnwrap(findDescendants(of: cell).compactMap { $0 as? AgentNewsDigestHeadlinesView }.first)
         var openedEventIds: [Int] = []
         cell.headlineAction = { openedEventIds.append($0) }
@@ -771,6 +777,39 @@ final class AgentMediaViewerTests: XCTestCase {
         let picture = view.thumbnails[1].imageView
         XCTAssertEqual(picture.convert(picture.bounds, to: view).size, CGSize(width: 40, height: 40))
         XCTAssertEqual(picture.layer.cornerCurve, .continuous)
+
+        // A row lights up under the finger as the wallet's token rows do, across the digest's box from edge to edge,
+        // and a press on its picture lights the same row up, rather than dimming either
+        let box = try XCTUnwrap(view.superview)
+        let highlight = try XCTUnwrap(rows[2].highlightBackgroundView)
+        XCTAssertTrue(view.thumbnails[1].button.highlightBackgroundView === highlight)
+        XCTAssertEqual(highlight.convert(highlight.bounds, to: box).minX, 0, accuracy: 0.5)
+        XCTAssertEqual(highlight.convert(highlight.bounds, to: box).maxX, box.bounds.width, accuracy: 0.5)
+        // A highlight a pressed post passes down, without the row's own touch, leaves the row unlit
+        rows[2].isHighlighted = true
+        XCTAssertNotEqual(highlight.backgroundColor, AgentNewsDigestHeadlinesView.rowHighlightColor)
+        rows[2].setPressed(true)
+        XCTAssertEqual(highlight.backgroundColor, AgentNewsDigestHeadlinesView.rowHighlightColor)
+        XCTAssertNil(rows[2].highlightedContentView)
+        // See-through: over the screen's background it is the lists' highlight itself, in either appearance
+        func getComponents(of color: UIColor, with traits: UITraitCollection) -> [CGFloat] {
+            var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+            color.resolvedColor(with: traits).getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+            return [red, green, blue, alpha]
+        }
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let traits = UITraitCollection(userInterfaceStyle: style)
+            let color = getComponents(of: AgentNewsDigestHeadlinesView.rowHighlightColor, with: traits)
+            let background = getComponents(of: .air.background, with: traits)
+            let expected = getComponents(of: .air.highlight, with: traits)
+            XCTAssertLessThan(color[3], 1)
+            for channel in 0..<3 {
+                let composite = color[channel] * color[3] + background[channel] * (1 - color[3])
+                XCTAssertEqual(composite, expected[channel], accuracy: 0.01, "\(style), channel \(channel)")
+            }
+        }
+        rows[2].setPressed(false)
+        XCTAssertEqual(highlight.backgroundColor, UIColor.clear)
 
         // A tap on a picture keeps to it, and one on the News mark opens the row
         func hit(_ target: UIView) -> UIView? {
@@ -801,7 +840,7 @@ final class AgentMediaViewerTests: XCTestCase {
 
         // A digest without pictures keeps its bullets
         cell.prepareForReuse()
-        cell.configure(with: try makeDigest(imageUrls: [nil, nil]))
+        cell.configure(with: try makeDigest(imageUrls: [nil, nil]), isInDigestsView: false)
         cell.layoutIfNeeded()
         XCTAssertFalse(view.hasThumbnails)
         XCTAssertTrue(view.thumbnails.isEmpty)
@@ -810,7 +849,7 @@ final class AgentMediaViewerTests: XCTestCase {
     }
 
     /// VoiceOver opens a digest's picture once it has loaded through an action named after it and its headline: on the
-    /// feed card's row and among the actions of the digest's post, apart from opening the row
+    /// feed post's row and among the actions of the digest's post, apart from opening the row
     func testDigestPicturesOpenFromAccessibilityActionsOnceLoaded() async throws {
         _ = WalletResourcesBundle.bundle.load()
         let window = makeKeyWindow(showing: UIViewController())
@@ -822,9 +861,9 @@ final class AgentMediaViewerTests: XCTestCase {
         func pictureActionName(_ eventId: Int) -> String { "\(lang("Picture")), Headline \(eventId)" }
         func findViewer() throws -> MediaViewer { try XCTUnwrap(window.subviews.compactMap { $0 as? MediaViewer }.first) }
 
-        let cell = AgentNewsDigestCardCell(frame: CGRect(x: 0, y: 0, width: 375, height: 700))
+        let cell = AgentNewsStreamCell(frame: CGRect(x: 0, y: 0, width: 375, height: 700))
         window.rootViewController?.view.addSubview(cell)
-        cell.configure(with: digest)
+        cell.configure(with: digest, isInDigestsView: false)
         var openedEventIds: [Int] = []
         cell.headlineAction = { openedEventIds.append($0) }
         let view = try XCTUnwrap(findDescendants(of: cell).compactMap { $0 as? AgentNewsDigestHeadlinesView }.first)
@@ -848,7 +887,7 @@ final class AgentMediaViewerTests: XCTestCase {
         post.onDigestHeadlineTap = { openedFromPost.append($0) }
         post.configure(with: .init(digest: ApiAgentV2ThreadDigestCard(
             id: digest.id, windowEnd: digest.deliveredAt, total: digest.total, top: digest.top
-        )), isHeaderVisible: true)
+        )))
         let postHeadlines = try XCTUnwrap(findDescendants(of: post).compactMap { $0 as? AgentNewsDigestHeadlinesView }.first)
         try await waitUntil { postHeadlines.thumbnails.allSatisfy { $0.isShowingPicture || $0.hasFailed } }
         let actions = post.accessibilityContentElement.accessibilityCustomActions ?? []
@@ -873,7 +912,7 @@ final class AgentMediaViewerTests: XCTestCase {
         let item = makeNewsItem(7, imageURL: "invalid-news-image://7")
         let date = AgentV2DateParser.date(item.deliveredAt)
         var openedSources: [String] = []
-        let content = AgentNewsFeedCardCell.makeContent(for: item)
+        let content = AgentNewsFeedContent.make(for: item)
         let viewer = try XCTUnwrap(AgentNewsPictureViewer.present(
             posts: [.init(content: content, date: date, image: makePicture(), locale: "en")],
             index: 0,
@@ -956,10 +995,10 @@ final class AgentMediaViewerTests: XCTestCase {
     func testListPictureStillPinchesBesideTheTapThatOpensTheViewer() throws {
         let window = makeKeyWindow(showing: UIViewController())
         defer { window.isHidden = true }
-        let card = AgentNewsFeedCardCell(frame: CGRect(x: 0, y: 0, width: 402, height: 600))
-        card.configure(with: makeNewsItem(1, imageURL: "invalid-news-image://1"))
-        window.addSubview(card)
-        let imageView = card.newsView.imageView
+        let post = AgentNewsStreamCell(frame: CGRect(x: 0, y: 0, width: 402, height: 600))
+        post.configure(with: makeNewsItem(1, imageURL: "invalid-news-image://1"), isDiscussionStarted: false)
+        window.addSubview(post)
+        let imageView = post.pictureView
         imageView.image = makePicture()
         let recognizers = imageView.gestureRecognizers ?? []
         let pinch = try XCTUnwrap(recognizers.compactMap { $0 as? UIPinchGestureRecognizer }.first)
@@ -999,7 +1038,9 @@ final class AgentMediaViewerTests: XCTestCase {
 /// The picture flying between the list and the viewer
 @MainActor
 private func findFlight(in viewer: MediaViewer) -> UIView? {
-    viewer.subviews.lazy.flatMap(\.subviews).first { $0.subviews.count == 1 && $0.subviews.first is UIImageView }
+    viewer.subviews.lazy.flatMap(\.subviews).first {
+        !($0 is UIControl) && $0.subviews.count == 1 && $0.subviews.first is UIImageView
+    }
 }
 
 @MainActor

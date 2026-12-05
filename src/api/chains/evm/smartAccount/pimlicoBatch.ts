@@ -62,6 +62,13 @@ function getPaymasterDebitTolerance(chainId: bigint) {
   return chain ? PAYMASTER_DEBIT_TOLERANCE_BY_CHAIN[chain] : undefined;
 }
 
+/** Whether signing accepts a fee-token debit this large on the chain. A quote the estimate returns must pass it. */
+export function isPaymasterDebitWithinTolerance(chainId: bigint | undefined, tokenCost: bigint) {
+  const debitTolerance = chainId === undefined ? undefined : getPaymasterDebitTolerance(chainId);
+
+  return debitTolerance !== undefined && tokenCost <= debitTolerance;
+}
+
 const PAYMASTER_DATA_TOKEN_OFFSET = 1 + 1 + PAYMASTER_TIMESTAMP_BYTES + PAYMASTER_TIMESTAMP_BYTES;
 const PAYMASTER_DATA_POST_OP_GAS_OFFSET = PAYMASTER_DATA_TOKEN_OFFSET + PAYMASTER_ADDRESS_BYTES;
 const PAYMASTER_DATA_EXCHANGE_RATE_OFFSET = PAYMASTER_DATA_POST_OP_GAS_OFFSET + PAYMASTER_UINT128_BYTES;

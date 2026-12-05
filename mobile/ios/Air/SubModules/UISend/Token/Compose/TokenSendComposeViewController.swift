@@ -259,7 +259,7 @@ final class TokenSendComposeViewController:
             accountId: model.account.id,
             isMultichain: model.account.isMultichain,
             presentation: model.$account.walletTokenPresentation,
-            currentTokenSlug: model.token.slug,
+            currentTokenId: model.token.tokenId,
             onSelect: { [weak self] token in
                 self?.model.selectToken(token, source: .user)
                 topViewController()?.dismiss(animated: true)
@@ -273,11 +273,11 @@ final class TokenSendComposeViewController:
 
     private func showSell() {
         let accountContext = model.$account
-        let tokenSlug = model.token.slug
+        let tokenId = model.token.tokenId
         dismiss(animated: true) {
             AppActions.showSell(
                 accountContext: accountContext,
-                tokenSlug: tokenSlug
+                tokenId: tokenId
             )
         }
     }

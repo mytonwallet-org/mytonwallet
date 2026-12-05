@@ -17,7 +17,9 @@ import { ApiCommonError, ApiTransactionError } from '../../../types';
 import { MFA_INSTALL_FEE } from '../../../../config';
 import { parseAccountId } from '../../../../util/account';
 import { randomBytes } from '../../../../util/random';
-import { getBodyFromRequest, OpCode, prepareBodyWithoutSignature } from '../contracts/MfaExtension';
+import {
+  getBodyFromRequest, OpCode, prepareBodyWithoutSignature, prepareSeedAuthBody,
+} from '../contracts/MfaExtension';
 import { hexToBytes } from '../../../common/utils';
 import { signDataWithPrivateKey, signTonProofWithPrivateKey } from '../../../dappProtocols/adapters/tonConnect/signing';
 import { fetchPrivateKey } from '../auth';
@@ -28,6 +30,7 @@ type ErrorResult = { error: ApiAnyDisplayError };
 
 export type SignedMfaRequest = { transaction: Cell; payload: Cell; signature: Buffer; mfaRefillAmount?: bigint };
 export type SignedMfaRemoveRequest = { payload: Cell; signature: Buffer };
+export type MfaSeedAuthOpCode = OpCode.RECOVERY | OpCode.CANCEL_RECOVERY;
 
 /**
  * Wallet V5R1 stores basic actions through `storeOutListExtendedV5R1`, which reverses the array before writing it to
@@ -86,6 +89,15 @@ export interface Signer {
   ): MaybePromise<SignedMfaRequest[] | ErrorResult>;
   signInstallMfaRequest(init: StateInit, seqno: number): MaybePromise<Cell | ErrorResult>;
   signRemoveMfaRequest(mfaExtensionSeqno: number): MaybePromise<SignedMfaRemoveRequest | ErrorResult>;
+  /**
+   * Signs a seed-only MFA request (recovery and its cancellation). Unlike the other MFA requests, these carry no
+   * Telegram signature, which is what makes them available when the Telegram account is lost.
+   */
+  signMfaSeedAuthRequest(
+    opCode: MfaSeedAuthOpCode,
+    mfaExtensionSeqno: number,
+    validUntil: number,
+  ): MaybePromise<Cell | ErrorResult>;
   /**
    * See https://docs.tonconsole.com/academy/sign-data#how-the-signature-is-built for more details.
    *
@@ -201,6 +213,17 @@ abstract class PrivateKeySigner implements Signer {
     if ('error' in privateKey) return privateKey;
 
     return signMfaRemoveRequestWithPrivateKey(mfaExtensionSeqno, privateKey);
+  }
+
+  async signMfaSeedAuthRequest(
+    opCode: MfaSeedAuthOpCode,
+    mfaExtensionSeqno: number,
+    validUntil: number,
+  ): Promise<Cell | ErrorResult> {
+    const privateKey = await this.getPrivateKey();
+    if ('error' in privateKey) return privateKey;
+
+    return signMfaSeedAuthRequestWithPrivateKey(opCode, mfaExtensionSeqno, validUntil, privateKey);
   }
 
   async signData(timestamp: number, domain: string, payload: SignDataPayload) {
@@ -378,6 +401,10 @@ class LedgerSigner implements Signer {
     throw new Error('Ledger does not support signInstallMfaRequest');
   }
 
+  signMfaSeedAuthRequest(): never {
+    throw new Error('Ledger does not support signMfaSeedAuthRequest');
+  }
+
   signRemoveMfaRequest(): never {
     throw new Error('Ledger does not support signRemoveMfaRequest');
   }
@@ -393,6 +420,19 @@ class LedgerSigner implements Signer {
   decryptComment(): never {
     throw new Error('Ledger does not support comment decryption');
   }
+}
+
+function signMfaSeedAuthRequestWithPrivateKey(
+  opCode: MfaSeedAuthOpCode,
+  seqno: number,
+  validUntil: number,
+  privateKey: Uint8Array,
+) {
+  const body = prepareSeedAuthBody(opCode, { seqno, validUntil });
+  // The contract hashes the body without the trailing signature, so the signature covers `body` as built here.
+  const signature = sign(body.endCell().hash(), Buffer.from(privateKey));
+
+  return body.storeBuffer(signature).endCell();
 }
 
 function signMfaRemoveRequestWithPrivateKey(seqno: number, privateKey: Uint8Array) {

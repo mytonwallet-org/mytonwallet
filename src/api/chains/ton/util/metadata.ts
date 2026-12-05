@@ -12,9 +12,9 @@ import type { JettonMetadata } from '../types';
 import {
   type ApiActivity,
   type ApiAnyDisplayError,
-  type ApiMtwCardBorderShineType,
-  type ApiMtwCardTextType,
-  type ApiMtwCardType,
+  type ApiMwCardBorderShineType,
+  type ApiMwCardTextType,
+  type ApiMwCardType,
   type ApiNetwork,
   type ApiNft,
   type ApiNftAttribute,
@@ -42,12 +42,12 @@ import { fetchJsonWithProxy, getProxiedLottieUrl } from '../../../../util/fetch'
 import isEmptyObject from '../../../../util/isEmptyObject';
 import { omitUndefined, pick, range } from '../../../../util/iteratees';
 import { logDebugError } from '../../../../util/logs';
+import { buildTokenId } from '../../../../util/tokenId';
 import {
   checkHasScamLink,
   checkIsTrustedCollection,
   getHasTrustedCollections,
 } from '../../../common/addresses';
-import { buildTokenSlug } from '../../../common/tokens';
 import { base64ToString, sha256 } from '../../../common/utils';
 import { DnsCategory, JettonStakingOpCode } from '../constants';
 import {
@@ -378,7 +378,7 @@ export async function parsePayloadSlice(
           return undefined;
         }
 
-        const slug = buildTokenSlug('ton', tokenAddress);
+        const tokenId = buildTokenId('ton', tokenAddress);
 
         const amount = slice.loadCoins();
         const addressObj = slice.loadAddress();
@@ -391,7 +391,7 @@ export async function parsePayloadSlice(
           amount,
           address: toBase64Address(addressObj, undefined, network),
           customPayload: customPayload?.toBoc().toString('base64'),
-          slug,
+          tokenId,
           isLiquidUnstakeRequest,
         };
       }
@@ -639,7 +639,7 @@ function parseTokenTransferPayloadBody(
   queryId: bigint,
   tokenAddress: string,
 ): ApiTokensTransferPayload | ApiTokensTransferNonStandardPayload {
-  const slug = buildTokenSlug('ton', tokenAddress);
+  const tokenId = buildTokenId('ton', tokenAddress);
   const amount = slice.loadCoins();
   const destination = slice.loadAddress();
   const responseDestination = slice.loadMaybeAddress();
@@ -650,7 +650,7 @@ function parseTokenTransferPayloadBody(
       queryId,
       destination: toBase64Address(destination, undefined, network),
       amount,
-      slug,
+      tokenId,
     };
   }
 
@@ -684,7 +684,7 @@ function parseTokenTransferPayloadBody(
     forwardAmount,
     forwardPayload: forwardPayload?.toBoc().toString('base64'),
     forwardPayloadOpCode,
-    slug,
+    tokenId,
     tokenAddress,
   };
 }
@@ -836,8 +836,8 @@ export function buildMwCardsNftMetadata(metadata: {
 }): ApiNftMetadata | undefined {
   const { id, image, attributes } = metadata;
 
-  let mtwCardType: ApiMtwCardType | undefined;
-  let mtwCardTextType: ApiMtwCardTextType | undefined;
+  let mtwCardType: ApiMwCardType | undefined;
+  let mtwCardTextType: ApiMwCardTextType | undefined;
   let result: ApiNftMetadata = {};
   if (image) result.imageUrl = image;
   if (id !== undefined) result.mtwCardId = id;
@@ -848,18 +848,18 @@ export function buildMwCardsNftMetadata(metadata: {
       // Clean non-ascii characters with regex
       .replace(/[^\x20-\x7E]/g, '')
       .trim()
-      .toLowerCase() as ApiMtwCardType;
+      .toLowerCase() as ApiMwCardType;
 
     if (mtwCardType) {
       mtwCardTextType = attributes
         .find((attribute) => attribute.trait_type === 'Text')?.value
-        .toLowerCase() as ApiMtwCardTextType;
+        .toLowerCase() as ApiMwCardTextType;
 
       result.mtwCardType = mtwCardType;
       if (mtwCardType === 'standard') {
         result.mtwCardBorderShineType = attributes
           .find((attribute) => attribute.trait_type === 'Shine')?.value
-          .toLowerCase() as ApiMtwCardBorderShineType;
+          .toLowerCase() as ApiMwCardBorderShineType;
       }
 
       if (mtwCardTextType === 'dark' || mtwCardType === 'silver') {

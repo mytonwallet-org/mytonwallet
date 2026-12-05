@@ -316,7 +316,7 @@ function sendFormAction(): Extract<AgentV2LiveAction, { kind: 'send'; effect: 'o
       activeAccountRef: 'current',
       activeNetwork: 'ton',
     },
-    asset: { slug: 'gram', chain: 'ton' },
+    asset: { tokenId: 'ton:native', chain: 'ton' },
     recipient: { kind: 'savedAddress', addressRef: 'address-defi' },
     localDraftRequired: false,
     requiresConfirmation: false,

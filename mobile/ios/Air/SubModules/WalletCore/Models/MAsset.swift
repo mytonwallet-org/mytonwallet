@@ -10,7 +10,7 @@ import Foundation
 public struct MPair: Equatable, Hashable, Codable, Sendable {
 
     public let symbol: String
-    public let slug: String
+    public let tokenId: String
     public let contract: String?
     public let isReverseProhibited: Bool?
 }

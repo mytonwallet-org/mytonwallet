@@ -79,7 +79,7 @@ struct TokenBackgroundUpdateTests {
             let row = ActivityListViewModel.Row.transaction(accountId, "new")
             let activity = try JSONDecoder().decode(ApiActivity.self, from: Data("""
                 {"kind":"transaction","id":"new","timestamp":1000,"amount":"1000000000",
-                "fromAddress":"from","toAddress":"to","fee":"0","slug":"toncoin","isIncoming":true,"status":"confirmed"}
+                "fromAddress":"from","toAddress":"to","fee":"0","tokenId":"ton:native","isIncoming":true,"status":"confirmed"}
                 """.utf8))
             model.activitiesById = ["new": activity]
             var snapshot = try #require(model.snapshot)
@@ -162,9 +162,9 @@ struct TokenBackgroundUpdateTests {
             #expect(controller.snapshots.last?.itemIdentifiers.contains(row) == true)
             #expect(controller.headerPlaceholderHeight == 8)
 
-            BalancesStore.for(accountId: accountId).replace(chain: .ton, balances: [TONCOIN_SLUG: 1_000_000_000])
+            BalancesStore.for(accountId: accountId).replace(chain: .ton, balances: [TONCOIN_TOKEN_ID: 1_000_000_000])
             controller.dataUpdated()
-            BalancesStore.for(accountId: accountId).replace(chain: .ton, balances: [TONCOIN_SLUG: 0])
+            BalancesStore.for(accountId: accountId).replace(chain: .ton, balances: [TONCOIN_TOKEN_ID: 0])
             controller.dataUpdated()
             #expect(controller.displaysActivitySections)
             #expect(controller.snapshots.last?.itemIdentifiers.contains(row) == true)
@@ -189,7 +189,7 @@ struct TokenBackgroundUpdateTests {
             var toolbarUpdates = 0
             controller.onSharedBottomToolbarActionsChange = { toolbarUpdates += 1 }
 
-            BalancesStore.for(accountId: accountId).replace(chain: .ton, balances: [TONCOIN_SLUG: 1_000_000_000])
+            BalancesStore.for(accountId: accountId).replace(chain: .ton, balances: [TONCOIN_TOKEN_ID: 1_000_000_000])
             controller.dataUpdated()
             try await Task.sleep(for: .milliseconds(100))
             #expect(controller.sharedBottomToolbarActions.map(\.id) == ["token.buy", "token.sell"])
@@ -202,7 +202,7 @@ struct TokenBackgroundUpdateTests {
             #expect(toolbarUpdates == 1)
             #expect(controller.snapshots.count == applyCount + 1)
 
-            BalancesStore.for(accountId: accountId).replace(chain: .ton, balances: [TONCOIN_SLUG: 0])
+            BalancesStore.for(accountId: accountId).replace(chain: .ton, balances: [TONCOIN_TOKEN_ID: 0])
             controller.dataUpdated()
             try await Task.sleep(for: .milliseconds(100))
             #expect(controller.sharedBottomToolbarActions.map(\.id) == ["token.receive", "token.buy"])
@@ -222,7 +222,7 @@ struct TokenBackgroundUpdateTests {
             let accountId = try #require(controller.activityViewModel).accountId
             let initialY = chart.frame.minY
 
-            BalancesStore.for(accountId: accountId).replace(chain: .ton, balances: [TONCOIN_SLUG: 1_000_000_000])
+            BalancesStore.for(accountId: accountId).replace(chain: .ton, balances: [TONCOIN_TOKEN_ID: 1_000_000_000])
             controller.dataUpdated()
             // Sample the chart's presentation until it has left its start, counting 16 ms samples rather than wall
             // time, so a busy machine that delays the animation's first frames does not read the start as the middle.
@@ -238,7 +238,7 @@ struct TokenBackgroundUpdateTests {
             #expect(intermediateY < finalY - 1)
             #expect(controller.visibleCustomSectionCell(id: "chart") === chart)
 
-            BalancesStore.for(accountId: accountId).replace(chain: .ton, balances: [TONCOIN_SLUG: 0])
+            BalancesStore.for(accountId: accountId).replace(chain: .ton, balances: [TONCOIN_TOKEN_ID: 0])
             controller.dataUpdated()
             try await Task.sleep(for: .milliseconds(600))
             #expect(abs(chart.frame.minY - initialY) < 1)
@@ -249,7 +249,7 @@ struct TokenBackgroundUpdateTests {
     private func makeHistoricalActivity() throws -> ApiActivity {
         try JSONDecoder().decode(ApiActivity.self, from: Data("""
             {"kind":"transaction","id":"historical","timestamp":1000,"amount":"-1000000000",
-            "fromAddress":"from","toAddress":"to","fee":"0","slug":"toncoin","isIncoming":false,"status":"confirmed"}
+            "fromAddress":"from","toAddress":"to","fee":"0","tokenId":"ton:native","isIncoming":false,"status":"confirmed"}
             """.utf8))
     }
 
@@ -278,13 +278,13 @@ struct TokenBackgroundUpdateTests {
             try account.insert(db)
             let activityIds = activities.map(\.id)
             try _ActivityStore.AccountState(accountId: account.id, byId: Dictionary(uniqueKeysWithValues: activities.map { ($0.id, $0) }), idsMain: activityIds,
-                idsBySlug: [TONCOIN_SLUG: activityIds], isMainHistoryEndReached: true,
-                isHistoryEndReachedBySlug: [TONCOIN_SLUG: true]).insert(db)
+                idsByTokenId: [TONCOIN_TOKEN_ID: activityIds], isMainHistoryEndReached: true,
+                isHistoryEndReachedByTokenId: [TONCOIN_TOKEN_ID: true]).insert(db)
         }
         SettingsStore.liveValue.use(db: db)
         defer { SettingsStore.liveValue.clean() }
         await _ActivityStore.shared.use(db: db)
-        BalancesStore.for(accountId: account.id).replace(chain: .ton, balances: [TONCOIN_SLUG: balance])
+        BalancesStore.for(accountId: account.id).replace(chain: .ton, balances: [TONCOIN_TOKEN_ID: balance])
         defer { BalancesStore.for(accountId: account.id).replaceAll(byChain: [:]) }
         try await withDependencies {
             $0.context = .live

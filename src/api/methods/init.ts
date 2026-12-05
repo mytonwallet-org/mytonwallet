@@ -2,6 +2,7 @@ import type { ApiInitArgs, OnApiUpdate } from '../types';
 
 import { logDebugError } from '../../util/logs';
 import { initWindowConnector } from '../../util/windowProvider/connector';
+import { getApiAddon } from '../addons';
 import { fetchBackendReferrer } from '../common/backend';
 import { connectUpdater, disconnectUpdater, isUpdaterAlive, tryMigrateStorage } from '../common/helpers';
 import { initClientId, isWebFunnelClient } from '../common/other';
@@ -11,7 +12,9 @@ import { addHooks } from '../hooks';
 import { configureStorage, createStorage, withStorage } from '../storages';
 import { destroyAgentV2IfEnabled, initAgentV2IfEnabled } from './agentV2Lifecycle';
 import { claimInstallAttribution } from './attribution';
-import { initMfa, initPerps, initPerpsTrading, initStaking, initSwap } from './extra';
+import {
+  destroyOperations, initMfa, initOperations, initPerps, initPerpsTrading, initStaking, initSwap,
+} from './extra';
 import { destroyPolling } from './polling';
 import { startWebFirstLaunchReporting, stopWebFirstLaunchReporting } from './webFunnel';
 import * as methods from '.';
@@ -48,6 +51,8 @@ export default async function init(onUpdate: OnApiUpdate, args: ApiInitArgs) {
     initSwap(onUpdate);
     initPerps(onUpdate);
     initPerpsTrading(onUpdate);
+    initOperations(onUpdate);
+    getApiAddon()?.init?.(onUpdate);
   }
   if (process.env.NO_EXTRA_FEATURES !== '1') {
     await initAgentV2IfEnabled(onUpdate);
@@ -80,6 +85,7 @@ export function destroy() {
   stopWebFirstLaunchReporting();
   void destroyPolling();
   if (process.env.NO_EXTRA_FEATURES !== '1') {
+    destroyOperations();
     void destroyAgentV2IfEnabled();
   }
   disconnectUpdater();

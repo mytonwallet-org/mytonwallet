@@ -397,23 +397,29 @@ public struct SensitiveDataViewModifier: ViewModifier {
         self.onReveal = onReveal
     }
     
+    private func reveal() {
+        isRevealed = true
+        onReveal?()
+    }
+
     @ViewBuilder
     public func body(content: Content) -> some View {
         WithPerceptionTracking {
             HStack {
                 if shouldHideSensitiveData {
                     content
-                        .opacity(0)
+                        .hidden()
                         .overlay {
                             GeometryReader { geom in
                                 Color.clear.overlay(alignment: alignment) {
                                     WUIShyMask(cols: cols, rows: rows, cellSize: cellSize ?? (geom.size.height / Double(rows)), theme: theme)
                                         .fixedSize()
                                         .clipShape(.rect(cornerRadius: cornerRadius))
-                                        .onTapGesture {
-                                            isRevealed = true
-                                            onReveal?()
-                                        }
+                                        .accessibilityElement(children: .ignore)
+                                        .accessibilityLabel(lang("Tap to reveal"))
+                                        .accessibilityAddTraits(.isButton)
+                                        .accessibilityAction { reveal() }
+                                        .onTapGesture { reveal() }
                                 }
                             }
                         }

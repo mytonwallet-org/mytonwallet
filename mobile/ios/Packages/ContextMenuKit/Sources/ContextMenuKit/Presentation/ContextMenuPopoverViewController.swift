@@ -80,7 +80,13 @@ class ContextMenuPopoverViewController: UIViewController, ContextMenuNavigationV
 
         if modalPresentationStyle == .popover, let popoverPresentationController {
             popoverPresentationController.delegate = self
-            popoverPresentationController.sourceItem = self.popoverSourceItem
+            if configuration.popoverPointsAtSource {
+                popoverPresentationController.sourceView = sourceView
+                popoverPresentationController.sourceRect = sourceView.bounds
+                popoverPresentationController.permittedArrowDirections = [.down, .up]
+            } else {
+                popoverPresentationController.sourceItem = self.popoverSourceItem
+            }
             self.defaultPopoverLayoutMargins = popoverPresentationController.popoverLayoutMargins
         }
 

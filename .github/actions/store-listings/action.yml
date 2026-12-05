@@ -1,0 +1,21 @@
+name: Load private store listing
+description: Load the app’s storefront data from the private listings main branch into runner temporary storage
+inputs:
+  platform:
+    required: true
+    description: ios, android, chromium or firefox
+  variant:
+    required: true
+    description: mytonwallet or gram
+  ssh-key:
+    required: true
+    description: Read-only deploy key for the private listing repository
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        LISTING_PLATFORM: ${{ inputs.platform }}
+        LISTING_VARIANT: ${{ inputs.variant }}
+        LISTINGS_KEY: ${{ inputs.ssh-key }}
+      run: bash "$GITHUB_ACTION_PATH/load.sh"

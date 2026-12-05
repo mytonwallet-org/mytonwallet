@@ -1,3 +1,4 @@
+import type { TeactNode } from '../../lib/teact/teact';
 import React, { memo } from '../../lib/teact/teact';
 
 import type { ApiSwapActivity } from '../../api/types';
@@ -14,13 +15,14 @@ interface OwnProps {
     descriptionBold: string;
     supportContact: string;
   };
+  children?: TeactNode;
 }
 
-function CexSupportText({ cex, isHold, classNames }: OwnProps) {
+function CexSupportText({ cex, isHold, classNames, children }: OwnProps) {
   const lang = useLang();
   const supportDetails = getCexSupportDetails(cex);
 
-  if (!supportDetails) return undefined;
+  if (!supportDetails) return children;
 
   const { providerName, supportUrl, supportEmail } = supportDetails;
   const supportLabel = lang('$swap_cex_provider_support', { provider: providerName });
@@ -43,6 +45,7 @@ function CexSupportText({ cex, isHold, classNames }: OwnProps) {
       <span className={classNames.description}>
         {lang(langKey, { support })}
       </span>
+      {children}
       {supportEmail && (
         <>
           <span className={classNames.description}>{lang('Email')}</span>

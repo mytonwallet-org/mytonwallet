@@ -1,16 +1,17 @@
 plugins {
-    id("org.mytonwallet.android.library")
+    id("io.mywallet.android.library")
     alias(libs.plugins.google.devtools.ksp)
 }
 
 android {
-    namespace = "org.mytonwallet.app_air.walletcore"
+    namespace = "io.mywallet.app_air.walletcore"
 }
 
 val airSubModulePath = project.property("airSubModulePath")
 
 dependencies {
     ksp(libs.moshi.codegen)
+    testImplementation(libs.org.json)
     implementation(libs.moshi.core)
     implementation(libs.moshi.kotlin)
     implementation(libs.moshi.adapters)

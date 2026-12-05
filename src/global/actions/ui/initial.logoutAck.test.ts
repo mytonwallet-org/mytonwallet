@@ -45,7 +45,7 @@ function makeGlobal(ids: string[] = [MAIN, OTHER, TEST]): GlobalState {
       title: id, type: 'mnemonic', byChain: { ton: { address: id === TEST ? 'kQtest' : 'EQmain' } },
     }])) },
     byAccountId: Object.fromEntries(ids.map((id) => [id, {}])),
-    settings: { isTestnet: false, byAccountId: Object.fromEntries(ids.map((id) => [id, { pinnedSlugs: [id] }])) },
+    settings: { isTestnet: false, byAccountId: Object.fromEntries(ids.map((id) => [id, { pinnedItemIds: [id] }])) },
     pushNotifications: { enabledAccounts: ids },
   } as unknown as GlobalState;
 }

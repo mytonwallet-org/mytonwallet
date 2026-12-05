@@ -16,21 +16,15 @@ import styles from './Site.module.scss';
 
 interface OwnProps {
   site: ApiSite;
-  className?: string;
   testId?: string;
-  role?: 'option' | 'button';
   isEmbedded?: boolean;
-  isSelected?: boolean;
   shouldHideIcon?: boolean;
 }
 
 function Site({
   site: { url, icon, name, description, isExternal, isVerified, badgeText },
-  className,
   testId,
-  role = 'button',
   isEmbedded = false,
-  isSelected,
   shouldHideIcon = false,
 }: OwnProps) {
   const lang = useLang();
@@ -49,10 +43,9 @@ function Site({
 
   return (
     <div
-      className={buildClassName(styles.item, className, isEmbedded && styles.embedded)}
-      tabIndex={isSelected ? 0 : -1}
-      role={role}
-      aria-selected={isSelected}
+      className={buildClassName(styles.item, isEmbedded && styles.embedded)}
+      tabIndex={-1}
+      role="button"
       data-testid={testId}
       onClick={handleClick}
       onKeyDown={handleKeyDown}

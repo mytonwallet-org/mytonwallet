@@ -1,34 +1,43 @@
 import React, {
   memo, useEffect, useLayoutEffect, useMemo, useRef, useState,
 } from '../../lib/teact/teact';
-import { removeExtraClass, toggleExtraClass } from '../../lib/teact/teact-dom';
-import { getActions, withGlobal } from '../../global';
+import { addExtraClass, removeExtraClass } from '../../lib/teact/teact-dom';
+import { getActions, getGlobal, withGlobal } from '../../global';
 
 import type {
   AgentNewsFeedItemV2,
   AgentNewsFeedLocaleV2,
-  AgentThreadListItemV2,
   AgentThreadSummaryV2,
 } from '../../api/agentV2/protocol/types';
-import type { GlobalState } from '../../global/types';
-import type { ChatSelection, FeedSelection } from '../../util/agent/agentV2LocalState';
+import type { AgentV2StarterHintEntryPoint } from '../../api/agentV2/types';
+import type { AgentOpenRequest, GlobalState } from '../../global/types';
+import type { AgentV2Screen, ChatSelection } from '../../util/agent/agentV2LocalState';
 import type { AgentConversationSessionStore } from '../agent/AgentConversationShell';
-import type { AgentV2StarterHintEntryPoint } from '../agent/hooks/agentV2RunController';
 import type { AgentV2ChatTarget } from '../agent/hooks/useAgentV2Messages';
+import type { AgentNewsFeedView } from './agentNewsFeedView';
+import type { AgentListSupportEntryPoint } from './AgentThreadList';
 
-import { IS_EXTENSION } from '../../config';
+import { ANIMATION_LEVEL_MIN, IS_EXTENSION, SUPPORT_USERNAME } from '../../config';
 import { requestMeasure } from '../../lib/fasterdom/fasterdom';
 import { getIsAgentV2SupportEntryVisible } from '../../global/agentV2/uiCapabilities';
+import { selectIsAgentSupportEntryPointEnabled } from '../../global/selectors';
 import { getAgentNewsFeedLocale } from '../../util/agent/agentNewsFeedLocale';
 import {
+  announceAgentV2ThreadDeletion,
+  closeAgentV2DeletedChats,
   dropAgentV2BackgroundQueue,
   forgetAgentV2ThreadDeletion,
   forgetRecentAgentChat,
   getAgentV2LocalState,
+  getAgentV2ThreadDeletionCount,
+  getAgentV2ThreadDeletionsSince,
+  getIsAgentV2ChatOfThread,
   holdAgentV2BackgroundQueue,
+  subscribeToAgentV2ThreadDeletion,
 } from '../../util/agent/agentV2LocalState';
-import { subscribeToAgentV2RuntimeReady } from '../../util/agentV2Updates';
 import captureKeyboardListeners from '../../util/captureKeyboardListeners';
+import Deferred from '../../util/Deferred';
+import { openUrl } from '../../util/openUrl';
 import { pause } from '../../util/schedulers';
 import { captureControlledSwipe } from '../../util/swipeController';
 import useTelegramMiniAppSwipeToClose from '../../util/telegram/hooks/useTelegramMiniAppSwipeToClose';
@@ -38,25 +47,34 @@ import { callApi } from '../../api';
 import { getIsAgentV2ThreadStarted } from '../../api/agentV2/threadStarted';
 import getCanAnimate from '../agent/helpers/getCanAnimate';
 import { getSnapEffectKind, getSnapGapCloseDelay } from '../agent/helpers/snapEffect';
+import subscribeToAgentV2Consent from '../agent/helpers/subscribeToAgentV2Consent';
 import { getAgentNewsPostKey, startAgentNewsCardFlight } from './agentNewsCardFlight';
 import { buildAgentNewsPreviewCard, getChatTargetNewsLocale } from './agentNewsFeedItems';
-import { getAgentNewsFeedView, setAgentNewsFeedView, subscribeToAgentNewsFeedView } from './agentNewsFeedView';
+import { startOpeningSuggestionMorph } from './agentOpeningQuestion';
 import { getAgentThreadUnreadStart, markAgentThreadHidden, markAgentThreadShown } from './agentThreadReadState';
+import { getAgentV2SupportRequestText } from './agentV2Copy';
 import useAgentNewsFeed from './useAgentNewsFeed';
-import { getCanRequestAgentV2SupportFromList, requestAgentV2Support } from './useAgentSuggestions';
+import {
+  getCanRequestAgentV2SupportFromList,
+  requestAgentV2Support,
+  useAgentSupportHandoff,
+} from './useAgentSuggestions';
 import useAgentV2ComposerLimit from './useAgentV2ComposerLimit';
 import useAgentV2ThreadList from './useAgentV2ThreadList';
 
 import useFlag from '../../hooks/useFlag';
+import useForceUpdate from '../../hooks/useForceUpdate';
 import useHideHomeToolbar from '../../hooks/useHideHomeToolbar';
 import useHistoryBack from '../../hooks/useHistoryBack';
+import useHomeToolbarLook from '../../hooks/useHomeToolbarLook';
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
+import useSyncEffect from '../../hooks/useSyncEffect';
 import useAgentLayoutSwitch from '../agent/hooks/useAgentLayoutSwitch';
 
+import AgentSupportRequestModal from '../agent/AgentSupportRequestModal';
 import Transition from '../ui/Transition';
 import AgentNewsFeed from './AgentNewsFeed';
-import AgentSupportRequestModal from './AgentSupportRequestModal';
 import AgentThreadList from './AgentThreadList';
 import AgentV2Classic from './AgentV2Classic';
 import { AgentV2ConsentSheet } from './AgentV2Conversation';
@@ -66,82 +84,106 @@ import RenameAgentChatModal from './RenameAgentChatModal';
 import styles from './AgentV2Chats.module.scss';
 
 interface OwnProps {
+  onReady?: NoneToVoidFunction;
   isActive: boolean;
+  /** News's tab: the feed of posts at the root, with the discussions over it, in place of the chat list */
+  isNewsTab?: boolean;
   onScroll?: (event: React.UIEvent<HTMLDivElement>) => void;
 }
 
 interface StateProps {
   hasWallet: boolean;
-  isSupportEntryVisible: boolean;
+  isSupportConfigured: boolean;
+  isSupportHintEnabled: boolean;
+  isSupportHeadsetEnabled: boolean;
   newsDiscussionRequest?: GlobalState['agentNewsDiscussionRequest'];
+  openRequest?: AgentOpenRequest;
 }
 
 /**
- * The screens of the stack, bottom to top: the chat list, then those pushed over it, each over the one before: a chat
- * or the news feed; a discussion over the feed; the discussion of a digest's headline over the digest's discussion
+ * The screens of the stack, bottom to top: the chat list, or News's feed, then a chat pushed over it, then the
+ * discussion of a digest's headline over the digest's discussion
  */
 enum StackLevel {
-  List,
+  Root,
   First,
   Second,
-  Third,
 }
 
 type ChatOpeningOptions = Pick<
   ChatSelection, 'initialMessage' | 'initialHintEntryPoint' | 'shouldRequestSupport' | 'newsEventId' | 'newsDigestId'
 >;
 
-const STACK_LEVEL_COUNT = 4;
+const STACK_LEVEL_COUNT = 3;
 // A swipe that starts on a table or a code block of an answer scrolls it
 const SWIPE_EXCLUDED_SELECTOR = '[data-agent-v2-message-role] pre, [data-agent-v2-message-role] table';
 // The platform's own push on Android, as on its other screens; the iOS-like layers elsewhere, as on iPad
 const STACK_TRANSITION_NAME = IS_ANDROID ? 'slideFadeAndroid' : 'slideLayers';
-// Before consent the list has no chats to load, and shows what an allowed user without chats sees
-const NO_THREADS: AgentThreadListItemV2[] = [];
 const NO_THREAD_IDS: ReadonlySet<string> = new Set();
+const NO_POST_KEYS: ReadonlySet<string> = new Set();
+// Back on News after this long in another tab or app, the feed opens as a new visit, as on iOS and Android; a shorter
+// look away keeps the reader's place
+const NEWS_NEW_VISIT_AWAY_MS = 15 * 60 * 1000;
 // How many frames the focus waits for a screen to show what takes it
 const RETURN_FOCUS_FRAMES = 10;
 // The longest the consent sheet waits for the keyboard to go, past the window's size updates, which come 250 ms apart
 const KEYBOARD_HIDE_TIMEOUT_MS = 600;
 
 function AgentV2Chats({
-  isActive, onScroll, hasWallet, isSupportEntryVisible, newsDiscussionRequest,
+  isActive, isNewsTab = false, hasWallet, isSupportConfigured, isSupportHintEnabled, isSupportHeadsetEnabled,
+  newsDiscussionRequest, openRequest, onScroll, onReady,
 }: OwnProps & StateProps) {
+  const screen: AgentV2Screen = isNewsTab ? 'news' : 'agent';
   const localState = useRef(getAgentV2LocalState()).current;
-  const { showError, switchToWallet, clearAgentNewsDiscussionRequest } = getActions();
+  const screenState = localState.screens[screen];
+  const {
+    showError, switchToWallet, clearAgentNewsDiscussionRequest, clearAgentOpenRequest, resumeSearch,
+  } = getActions();
   const lang = useLang();
   const stackRef = useRef<HTMLDivElement>();
   // Continues from the chats kept across a remount, so that the next chat gets a key of its own
-  const chatKeyRef = useRef(Math.max(localState.openChatOnMount?.key ?? 0, localState.openParentChatOnMount?.key ?? 0));
-  const feedKeyRef = useRef(localState.openFeedOnMount?.key ?? 0);
-  const [isConsentAccepted, setIsConsentAccepted] = useState(takeSwitchedLayoutConsent);
-  const [chat, setChat] = useState<ChatSelection | undefined>(() => localState.openChatOnMount);
+  const chatKeyRef = useRef(Math.max(
+    screenState.openChatOnMount?.key ?? 0, screenState.openParentChatOnMount?.key ?? 0,
+  ));
+  const [isConsentAccepted, setIsConsentAccepted] = useState(() => takeSwitchedLayoutConsent(screen));
+  const isReady = isConsentAccepted !== undefined;
+  useLayoutEffect(() => {
+    if (isReady) onReady?.();
+  }, [isReady, onReady]);
+  const [chat, setChat] = useState<ChatSelection | undefined>(() => screenState.openChatOnMount);
   // The digest's discussion under the discussion of one of its headlines, which Back returns to
-  const [parentChat, setParentChat] = useState<ChatSelection | undefined>(() => localState.openParentChatOnMount);
-  const [feed, setFeed] = useState<FeedSelection | undefined>(() => localState.openFeedOnMount);
-  const [newsView, setNewsView] = useState(getAgentNewsFeedView);
+  const [parentChat, setParentChat] = useState<ChatSelection | undefined>(() => screenState.openParentChatOnMount);
+  // The chats deleted from here on are closed as the screen starts to listen, as it may miss them before
+  const [threadDeletionCountOnMount] = useState(getAgentV2ThreadDeletionCount);
+  // A new visit to News starts its feed over at the newest posts
+  const newsVisitKeyRef = useRef(0);
   const [renamingThread, setRenamingThread] = useState<AgentThreadSummaryV2 | undefined>();
   const [deletingThread, setDeletingThread] = useState<AgentThreadSummaryV2 | undefined>();
   const [deletingOpeningChatKey, setDeletingOpeningChatKey] = useState<number>();
   const pendingDeletionKeys = useRef(new Set<number>()).current;
   const deletingChatRef = useRef<{ key: number; cancelPendingRequests: () => Promise<string | undefined> }>();
+  const confirmedDeletionRef = useRef<{ chatKey?: number; modalClosed: Deferred<void> }>();
   // Requests of the chats being deleted, so that a chat is deleted once however often it is asked
   const deletingThreadIds = useRef(new Set<string>()).current;
   // The chats whose rows turn to dust in the list while their deletion runs
   const [dissolvingThreadIds, setDissolvingThreadIds] = useState<ReadonlySet<string>>(NO_THREAD_IDS);
+  const [hiddenDeletingThreadIds, setHiddenDeletingThreadIds] = useState<ReadonlySet<string>>(NO_THREAD_IDS);
   // The screens a swipe back left, which come back if the swipe is cancelled
-  const swipedScreensRef = useRef<{ chat?: ChatSelection; parentChat?: ChatSelection; feed?: FeedSelection }>();
-  // After going back, the focus moves to the element that opened the closed screen: a chat's row or the News row in
-  // the list, or the news card in the feed whose discussion was closed
+  const swipedScreensRef = useRef<{ chat?: ChatSelection; parentChat?: ChatSelection }>();
+  // After going back, the focus moves to the element that opened the closed screen: a chat's row in the list, or the
+  // post in the feed whose discussion was closed
   const returnFocusRef = useRef<{ level: StackLevel; selector: string }>();
   // A chat started while composing one under the list comes in place of the list instead of sliding over it
   const [isInPlacePush, setIsInPlacePush] = useState(false);
   // The chats the Agent answered in while open here, as news discussions the user has written in
   const [answeredThreadIds, setAnsweredThreadIds] = useState<Set<string>>(() => new Set());
-  // Before consent the feed and its discussions open as they do after it, and chats wait for it
-  const activeLevel: StackLevel = [feed, parentChat, chat].filter(Boolean).length;
-  const canGoBack = activeLevel !== StackLevel.List;
+  // Before consent the chats, the feed and its discussions open as they do after it
+  const activeLevel: StackLevel = [parentChat, chat].filter(Boolean).length;
+  const canGoBack = activeLevel !== StackLevel.Root;
   useHideHomeToolbar(isActive && canGoBack);
+  // Once the list shows, its own field asks for the search circle
+  const isSearchCircleShown = isConsentAccepted === undefined || (isNewsTab && !chat);
+  useHomeToolbarLook(isActive ? (isSearchCircleShown ? 'circle' : 'hidden') : undefined);
   // Telegram's own swipe would close the Mini App in place of the swipe back
   const { disableSwipeToClose, enableSwipeToClose } = useTelegramMiniAppSwipeToClose(isActive && canGoBack);
 
@@ -150,80 +192,162 @@ function AgentV2Chats({
     isRetrying, activityLangKeys, loadMore, retry, removeThread, setThreadPinned, syncLoadedChat, releaseLoadedChat,
     scheduleRefresh,
   } = useAgentV2ThreadList({
-    isEnabled: isConsentAccepted === true,
-    isVisible: isActive && activeLevel === StackLevel.List,
+    // The chats load without consent, as support needs none; the SDK answers once the list knows the consent
+    isEnabled: isConsentAccepted !== undefined,
+    isVisible: isActive && !isNewsTab && activeLevel === StackLevel.Root,
   });
+  const visibleListItems = useMemo(() => (hiddenDeletingThreadIds.size
+    ? items?.filter(({ thread }) => !hiddenDeletingThreadIds.has(thread.id))
+    : items), [hiddenDeletingThreadIds, items]);
   const listComposerStatus = useAgentV2ComposerLimit(isConsentAccepted === true);
+  const forceUpdate = useForceUpdate();
+
+  // Each visit to News keeps the news that are new as it starts marked as new while the user stays in it. A visit goes
+  // on in the other layout, and after a short look away at another tab or app; after a long one, News opens as a new
+  // visit, on all news at the newest posts, as on iOS and Android.
+  const isNewsVisitContinuedRef = useRef<boolean>();
+  isNewsVisitContinuedRef.current ??= takeSwitchedVisit(screen);
+  // The visit went on to the screen's mount in the other layout, which may mount before this one goes
+  const isNewsVisitHandedOverRef = useRef(false);
+  const chatRef = useRef(chat);
+  chatRef.current = chat;
+
+  // Starts the first visit, or a new one when the user comes back to the feed after a long while away. Returns whether
+  // a new visit came after one.
+  const continueNewsVisit = useLastCallback(() => {
+    const visit = screenState.newsVisit;
+    if (!visit) {
+      screenState.newsVisit = {};
+      return false;
+    }
+
+    const { leftAt } = visit;
+    visit.leftAt = undefined;
+    if (leftAt === undefined || Date.now() - leftAt < NEWS_NEW_VISIT_AWAY_MS) return false;
+
+    screenState.newsVisit = {};
+    screenState.newsView = undefined;
+    screenState.newsExpandedKeys = undefined;
+    getAgentV2LocalState().newsFeedAnchorOnMount = {};
+    newsVisitKeyRef.current++;
+    return true;
+  });
+
+  // Decided before News renders on screen, so that the feed neither shows the visit left nor reads the view it was on
+  useSyncEffect(() => {
+    if (!isNewsTab || !isActive) return undefined;
+
+    if (isNewsVisitContinuedRef.current) {
+      isNewsVisitContinuedRef.current = false;
+      screenState.newsVisit!.leftAt = undefined;
+    } else {
+      continueNewsVisit();
+    }
+
+    return () => {
+      // The user left the feed for another tab, rather than for a discussion over it or for the other layout
+      if (!chatRef.current && !isNewsVisitHandedOverRef.current) screenState.newsVisit!.leftAt = Date.now();
+    };
+  }, [continueNewsVisit, isActive, isNewsTab, screenState]);
+
+  // Each visit to News starts on all news, as on iOS and Android; the view picked goes on through the visit
+  const newsView = screenState.newsView ?? 'all';
+  const expandedNewsKeys = screenState.newsExpandedKeys ?? NO_POST_KEYS;
   // The feed needs no consent, only the SDK, which answers once the list knows the consent
   const newsFeed = useAgentNewsFeed({
     view: newsView,
-    isEnabled: isConsentAccepted !== undefined,
+    visit: screenState.newsVisit,
+    isEnabled: isNewsTab && isConsentAccepted !== undefined,
     isActive,
     langCode: lang.code ?? 'en',
-    isFeedVisible: isActive && Boolean(feed) && !chat,
+    isFeedVisible: isNewsTab && isActive && !chat,
+  });
+
+  // The app going to the background with the feed on screen leaves it too
+  const isNewsFeedOnScreen = isNewsTab && isActive && !chat;
+  const refreshNews = newsFeed.refresh;
+  useEffect(() => {
+    if (!isNewsFeedOnScreen) return undefined;
+
+    function handleVisibilityChange() {
+      if (document.hidden) {
+        screenState.newsVisit!.leftAt = Date.now();
+        return;
+      }
+
+      const isOnAllNews = !screenState.newsView || screenState.newsView === 'all';
+      const isNewVisit = continueNewsVisit();
+      if (isNewVisit) forceUpdate();
+      // The feed reads its first page again as the app comes back, as on iOS and Android, once the consent is known.
+      // From the digests, a new visit reads all news through its switch to them.
+      if ((!isNewVisit || isOnAllNews) && isConsentAccepted !== undefined) refreshNews();
+    }
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, [continueNewsVisit, forceUpdate, isConsentAccepted, isNewsFeedOnScreen, refreshNews, screenState]);
+
+  // Back from a discussion the feed reads its first page again, as each time it comes on screen on iOS and Android
+  const isNewsDiscussionOnScreen = isNewsTab && isActive && Boolean(chat);
+  const wasNewsDiscussionOnScreenRef = useRef(false);
+  useEffect(() => {
+    const wasNewsDiscussionOnScreen = wasNewsDiscussionOnScreenRef.current;
+    wasNewsDiscussionOnScreenRef.current = isNewsDiscussionOnScreen;
+    // The feed reads nothing before the consent is known
+    if (wasNewsDiscussionOnScreen && isNewsFeedOnScreen && isConsentAccepted !== undefined) refreshNews();
+  }, [isConsentAccepted, isNewsDiscussionOnScreen, isNewsFeedOnScreen, refreshNews]);
+
+  const handleNewsViewChange = useLastCallback((view: AgentNewsFeedView) => {
+    screenState.newsView = view;
+    forceUpdate();
+  });
+
+  const handleExpandNewsPost = useLastCallback((key: string) => {
+    screenState.newsExpandedKeys = new Set(screenState.newsExpandedKeys).add(key);
+    forceUpdate();
   });
 
   useEffect(() => {
-    const unsubscribe = subscribeToAgentNewsFeedView(setNewsView);
-    setNewsView(getAgentNewsFeedView());
-    return unsubscribe;
+    const isClosingDeletedChat = chat && chat.key === confirmedDeletionRef.current?.chatKey;
+    const savedChat = isClosingDeletedChat ? parentChat : chat;
+    screenState.openChatOnMount = savedChat && rememberChat(savedChat);
+    screenState.openParentChatOnMount = !isClosingDeletedChat && parentChat ? rememberChat(parentChat) : undefined;
+    // A chat the user has left keeps nothing for later
+    if (!chat || isClosingDeletedChat) screenState.chatSessionOnMount = undefined;
+  }, [chat, parentChat, screenState]);
+
+  useEffect(() => () => {
+    confirmedDeletionRef.current?.modalClosed.resolve();
+    confirmedDeletionRef.current = undefined;
   }, []);
 
-  useEffect(() => {
-    localState.openChatOnMount = chat && rememberChat(chat);
-    // A chat the user has left keeps nothing for later
-    if (!chat) localState.chatSessionOnMount = undefined;
-  }, [chat, localState]);
-
-  useEffect(() => {
-    localState.openParentChatOnMount = parentChat && rememberChat(parentChat);
-  }, [parentChat, localState]);
-
-  useEffect(() => {
-    localState.openFeedOnMount = feed;
-    if (!feed) localState.feedSessionsOnMount = undefined;
-  }, [feed, localState]);
-
   useAgentLayoutSwitch(() => {
-    localState.isConsentAcceptedOnSwitch = isConsentAccepted;
+    // The listener may still hear a switch in the frame after the screen went, whose state the other layout won't take
+    if (!isActive) return;
+
+    screenState.isConsentAcceptedOnSwitch = isConsentAccepted;
+    screenState.isVisitOnSwitch = true;
+    isNewsVisitHandedOverRef.current = true;
   }, isActive);
 
   const chatKey = chat?.key;
   const chatSession = useMemo<AgentConversationSessionStore | undefined>(() => (chatKey === undefined ? undefined : {
-    initial: localState.chatSessionOnMount?.chatKey === chatKey ? localState.chatSessionOnMount.session : undefined,
-    save: (session) => {
-      if (localState.openChatOnMount?.key === chatKey) localState.chatSessionOnMount = { chatKey, session };
+    // Read as the chat mounts
+    get initial() {
+      const kept = screenState.chatSessionOnMount;
+      return kept?.chatKey === chatKey ? kept.session : undefined;
     },
-  }), [chatKey, localState]);
-  // The feed opens again where it was, as a chat does, as the app switches layouts, and as the user comes back to it from
-  // a discussion, as on mobile. Each view keeps its own place while the feed is open, so a switch back returns there; a
-  // view not shown yet opens as the feed does.
-  const feedKey = feed?.key;
-  const feedSession = useMemo<AgentConversationSessionStore | undefined>(() => {
-    if (feedKey === undefined) return undefined;
-    return {
-      // Read as the feed mounts, which it does again under a discussion that goes away
-      get initial() {
-        const kept = localState.feedSessionsOnMount;
-        return kept?.feedKey === feedKey ? kept.sessions[newsView] : undefined;
-      },
-      save: (session) => {
-        if (localState.openFeedOnMount?.key !== feedKey) return;
-        const kept = localState.feedSessionsOnMount;
-        const sessions = kept?.feedKey === feedKey ? kept.sessions : {};
-        localState.feedSessionsOnMount = { feedKey, sessions: { ...sessions, [newsView]: session } };
-      },
-      shouldKeepPlaceOffScreen: true,
-      subscribeToLeave: (onLeave) => subscribeToAgentNewsFeedView((view) => {
-        if (view !== newsView) onLeave();
-      }),
-    };
-  }, [feedKey, localState, newsView]);
+    save: (session) => {
+      if (screenState.openChatOnMount?.key === chatKey) screenState.chatSessionOnMount = { chatKey, session };
+    },
+  }), [chatKey, screenState]);
 
-  // The app takes the agent's background while the section is on screen
+  // The app takes the agent's background while the section is on screen. Only the Agent or News on screen sets it, as
+  // the one left may update after it.
   useLayoutEffect(() => {
-    toggleExtraClass(document.documentElement, 'is-agent-active', isActive);
+    if (!isActive) return undefined;
 
+    addExtraClass(document.documentElement, 'is-agent-active');
     return () => {
       removeExtraClass(document.documentElement, 'is-agent-active');
     };
@@ -268,17 +392,8 @@ function AgentV2Chats({
     setChat(createChat(target, options));
   });
 
-  const openFeed = useLastCallback(() => {
-    feedKeyRef.current += 1;
-    setFeed({ key: feedKeyRef.current });
-  });
-
   const goBack = useLastCallback(() => {
-    if (!chat) {
-      setFeed(undefined);
-      returnFocusRef.current = { level: StackLevel.List, selector: '[data-agent-news-row]' };
-      return;
-    }
+    if (!chat || chat.key === confirmedDeletionRef.current?.chatKey) return;
 
     // A headline's discussion gives way to its digest's, with the focus on the headline
     if (parentChat) {
@@ -293,21 +408,21 @@ function AgentV2Chats({
 
     setChat(undefined);
     // The feed under a discussion comes back where it was left, with the focus on the digest's headline that opened
-    // the discussion, or on the news it is about
-    if (feed && chat.newsDigestId !== undefined) {
+    // the discussion, or on the post it is about
+    if (isNewsTab && chat.newsDigestId !== undefined) {
       returnFocusRef.current = {
-        level: StackLevel.First,
+        level: StackLevel.Root,
         selector: `[data-agent-news-digest-id="${CSS.escape(chat.newsDigestId)}"] `
           + `[data-agent-news-digest-headline="${chat.newsEventId}"]`,
       };
-    } else if (feed && chat.newsEventId !== undefined) {
+    } else if (isNewsTab && chat.newsEventId !== undefined) {
       returnFocusRef.current = {
-        level: StackLevel.First,
+        level: StackLevel.Root,
         selector: `[data-agent-news-event-id="${chat.newsEventId}"] [data-agent-news-discuss]`,
       };
-    } else if (!feed && chat.threadId) {
+    } else if (!isNewsTab && chat.threadId) {
       returnFocusRef.current = {
-        level: StackLevel.List, selector: `[data-agent-v2-thread-id="${CSS.escape(chat.threadId)}"]`,
+        level: StackLevel.Root, selector: `[data-agent-v2-thread-id="${CSS.escape(chat.threadId)}"]`,
       };
     }
   });
@@ -320,28 +435,21 @@ function AgentV2Chats({
     focusOnReturn(stackRef, returnFocus.selector);
   }, [activeLevel, isActive]);
 
+  // A read of the consent that failed on this visit, which drops a request from Settings that waits for the consent
+  const [hasConsentReadFailed, setHasConsentReadFailed] = useState(false);
   useEffect(() => {
     if (!isActive || isConsentAccepted !== undefined) return undefined;
 
-    let isCurrent = true;
-    // Asked again once the SDK is ready: before that the question has no answer
-    const checkConsent = () => {
-      void callApi('getAgentV2Consent').then((isAccepted) => {
-        if (!isCurrent || typeof isAccepted !== 'boolean') return;
-        setIsConsentAccepted(isAccepted);
-      });
-    };
-    const unsubscribe = subscribeToAgentV2RuntimeReady(checkConsent);
-    checkConsent();
+    const unsubscribe = subscribeToAgentV2Consent(setIsConsentAccepted, () => setHasConsentReadFailed(true));
     return () => {
-      isCurrent = false;
       unsubscribe();
+      setHasConsentReadFailed(false);
     };
   }, [isActive, isConsentAccepted]);
 
-  // Back from the list leaves the agent; a chat or the feed opened over the list handles back itself
+  // Back from the list or the feed leaves the section; a chat opened over them handles back itself
   useHistoryBack({
-    isActive: isActive && activeLevel === StackLevel.List && isConsentAccepted !== undefined,
+    isActive: isActive && activeLevel === StackLevel.Root && isConsentAccepted !== undefined,
     onBack: switchToWallet,
   });
 
@@ -354,9 +462,9 @@ function AgentV2Chats({
   }, [canGoBack, goBack, isActive]);
 
   const handleSwipeBack = useLastCallback(() => {
-    if (!canGoBack) return;
+    if (!canGoBack || (chat && chat.key === confirmedDeletionRef.current?.chatKey)) return;
 
-    swipedScreensRef.current = { chat, parentChat, feed };
+    swipedScreensRef.current = { chat, parentChat };
     disableSwipeToClose();
     goBack();
   });
@@ -367,7 +475,6 @@ function AgentV2Chats({
     if (swipedScreens) {
       setChat(swipedScreens.chat);
       setParentChat(swipedScreens.parentChat);
-      setFeed(swipedScreens.feed);
     }
     enableSwipeToClose();
   });
@@ -417,19 +524,13 @@ function AgentV2Chats({
     return threadIds;
   }, [answeredThreadIds, items]);
 
-  const handleOpenNews = useLastCallback(() => {
-    if (feed) return;
-    newsFeed.startReading();
-    newsFeed.refresh();
-    openFeed();
-  });
-
   const handleOpenNewsDiscussion = useLastCallback((
     eventId: number, item?: AgentNewsFeedItemV2, cardElement?: HTMLElement, digestId?: string,
   ) => {
     // Taps on the feed while a discussion slides in over it are ignored
     if (chat || !newsFeed.locale) return;
 
+    setParentChat(undefined);
     openNewsDiscussion(eventId, newsFeed.locale, item, cardElement, digestId);
   });
 
@@ -481,20 +582,21 @@ function AgentV2Chats({
     openNewsDiscussion(eventId, getDiscussionLocale(), findFeedNewsItem(eventId), undefined, digestId);
   });
 
-  // A news link opens its discussion in place of the one on screen, over the feed if it is open, as Discuss does
+  // A news link opens its discussion in place of the one on screen, over the feed, as Discuss does. The news's own
+  // discussion on screen stays as it is.
   const openRequestedNewsDiscussion = useLastCallback((eventId: number) => {
-    if (chat?.newsEventId === eventId && !parentChat) return;
+    if (chat?.newsEventId === eventId) return;
 
     setParentChat(undefined);
     openNewsDiscussion(eventId, getDiscussionLocale(), findFeedNewsItem(eventId));
   });
 
   useEffect(() => {
-    if (!isActive || !newsDiscussionRequest) return;
+    if (!isNewsTab || !isActive || !newsDiscussionRequest) return;
 
     clearAgentNewsDiscussionRequest({ request: newsDiscussionRequest });
     openRequestedNewsDiscussion(newsDiscussionRequest.eventId);
-  }, [clearAgentNewsDiscussionRequest, isActive, newsDiscussionRequest, openRequestedNewsDiscussion]);
+  }, [clearAgentNewsDiscussionRequest, isActive, isNewsTab, newsDiscussionRequest, openRequestedNewsDiscussion]);
 
   // A discussion opens also before the feed loads, or when it fails to, so the language can't wait for it
   function getDiscussionLocale() {
@@ -510,8 +612,10 @@ function AgentV2Chats({
     if (chat) return;
     const digest = newsFeed.items?.find((entry) => entry.kind === 'digest' && entry.id === id);
     const threadId = digest?.discussion?.threadId;
+    setParentChat(undefined);
     const isContinued = Boolean(threadId && continuedThreadIds.has(threadId));
-    // As a news card, the digest flies into the post of a discussion the user has not written in
+    // As a news post, the digest flies into the post of a discussion the user has not written in, when it opens over
+    // the feed
     if (cardElement && !isContinued && getCanAnimate()) {
       startAgentNewsCardFlight(cardElement, getAgentNewsPostKey({ id }));
     }
@@ -559,9 +663,9 @@ function AgentV2Chats({
   });
 
   const handleInitialMessageSent = useLastCallback((key: number) => {
-    if (localState.openChatOnMount?.key === key) {
-      localState.openChatOnMount = {
-        ...localState.openChatOnMount,
+    if (screenState.openChatOnMount?.key === key) {
+      screenState.openChatOnMount = {
+        ...screenState.openChatOnMount,
         initialMessage: undefined,
         initialHintEntryPoint: undefined,
         shouldRequestSupport: undefined,
@@ -596,6 +700,8 @@ function AgentV2Chats({
       forgetRecentAgentChat(threadId);
       removeThread(threadId);
       newsFeed.removeDiscussion(threadId);
+      // The other screen would find the chat gone too, so it leaves it at once
+      announceAgentV2ThreadDeletion({ id: threadId }, screen);
     }
     goBack();
   });
@@ -608,6 +714,8 @@ function AgentV2Chats({
   const consentDeclineRef = useRef<NoneToVoidFunction>();
   // The field a question was sent from, which gets its focus and keyboard back if the sheet closes without consent
   const consentFieldRef = useRef<HTMLElement>();
+  // A request the sheet still asks for when the Agent goes is declined, so its chat does not wait for it
+  useEffect(() => () => consentDeclineRef.current?.(), []);
 
   const requestConsent = useLastCallback((
     action: NoneToVoidFunction, field?: HTMLElement, onDecline?: NoneToVoidFunction,
@@ -617,9 +725,12 @@ function AgentV2Chats({
       return;
     }
 
+    // A request that the sheet asks for in place of another declines that one
+    const replacedDecline = consentDeclineRef.current;
     consentActionRef.current = action;
     consentFieldRef.current = field;
     consentDeclineRef.current = onDecline;
+    replacedDecline?.();
     // The keyboard goes before the sheet comes, so the whole sheet shows without moving under it
     const { activeElement } = document;
     if (!(activeElement instanceof HTMLElement) || !activeElement.matches('input, textarea')) {
@@ -632,32 +743,110 @@ function AgentV2Chats({
     });
   });
 
-  // Contact Support under the list asks before it opens the chat support has, or a new chat that calls it. Before
-  // consent no chat can have support yet; the chat is chosen from the list that loads once the user allows the Agent.
-  const listItems = isConsentAccepted ? items : NO_THREADS;
-  const canRequestSupport = isConsentAccepted !== undefined && !hasLoadFailed
-    && getCanRequestAgentV2SupportFromList(listItems);
+  // Contact Support under the list asks before it opens the chat support has, or a new chat that calls it, and needs
+  // no consent to the Agent
+  const supportHandoff = useAgentSupportHandoff(isActive && isSupportConfigured);
+  const supportStatus = supportHandoff?.status;
+  const isSupportEntryVisible = isSupportConfigured && supportStatus !== undefined && supportStatus !== 'disabled';
+  const isSupportUnavailable = !isSupportConfigured || supportStatus === 'disabled';
+  const hasSupportHandoffCheckFailed = supportHandoff?.requestState === 'failed';
+  const canRequestSupportEntry = isSupportEntryVisible && supportHandoff?.requestState === 'resolved';
+  const canRequestSupport = canRequestSupportEntry && isConsentAccepted !== undefined && !hasLoadFailed
+    && getCanRequestAgentV2SupportFromList(items);
   const [isSupportRequestOpen, openSupportRequest, closeSupportRequest] = useFlag();
+  // The button the sheet opened from, whose entry point the config can take away while the sheet asks
+  const [supportRequestEntryPoint, setSupportRequestEntryPoint] = useState<AgentListSupportEntryPoint>();
+  const isListSupportEntryPointEnabled = (entryPoint: AgentListSupportEntryPoint) => (
+    entryPoint === 'agentChatListHint' ? isSupportHintEnabled : isSupportHeadsetEnabled
+  );
+  const isSupportRequestEntryPointEnabled = !supportRequestEntryPoint
+    || isListSupportEntryPointEnabled(supportRequestEntryPoint);
   useEffect(() => {
-    if (!isSupportEntryVisible) closeSupportRequest();
-  }, [closeSupportRequest, isSupportEntryVisible]);
+    if (!isSupportEntryVisible || hasSupportHandoffCheckFailed || !isSupportRequestEntryPointEnabled) {
+      closeSupportRequest();
+    }
+  }, [closeSupportRequest, isSupportEntryVisible, hasSupportHandoffCheckFailed, isSupportRequestEntryPointEnabled]);
   const [isSupportRequestPending, setIsSupportRequestPending] = useState(false);
-  const confirmSupportRequest = useLastCallback(() => {
-    if (!canRequestSupport) return;
-    requestConsent(() => setIsSupportRequestPending(true));
+  // Contact Support among the list's suggestions, which a new chat's request grows out of
+  const supportHintRef = useRef<HTMLElement>();
+  const handleRequestSupportFromList = useLastCallback((
+    button: HTMLElement, entryPoint: AgentListSupportEntryPoint,
+  ) => {
+    if (!canRequestSupportEntry || !isListSupportEntryPointEnabled(entryPoint)) return;
+    supportHintRef.current = button;
+    setSupportRequestEntryPoint(entryPoint);
+    openSupportRequest();
   });
+  const confirmSupportRequest = useLastCallback(() => {
+    if (!canRequestSupport || !isSupportRequestEntryPointEnabled) return;
+    setIsSupportRequestPending(true);
+  });
+  // Settings confirms the request before opening the Agent. The request stays in the global state until the server's
+  // list comes, so switching the account or the section drops it. Support turning off in the config or on the server
+  // sends the user to Telegram support instead, and a consent that fails to load cancels it. A list that failed before
+  // the request loads again for it, and only a failure after the request cancels it. The global state decides, as for
+  // the chat requests below.
+  const supportOpenRequest = openRequest && 'isSupportRequest' in openRequest ? openRequest : undefined;
+  const seenSupportOpenRequestRef = useRef<AgentOpenRequest>();
   useEffect(() => {
-    if (!isSupportRequestPending || !isConsentAccepted) return;
-    // A list that failed to load drops the request, so that no chat opens on a later retry
+    if (!isActive || !supportOpenRequest || supportOpenRequest !== getGlobal().agentOpenRequest) return;
+    const isNewRequest = seenSupportOpenRequestRef.current !== supportOpenRequest;
+    seenSupportOpenRequestRef.current = supportOpenRequest;
+    if (isSupportUnavailable) {
+      clearAgentOpenRequest();
+      openTelegramSupport();
+      return;
+    }
+    if (hasSupportHandoffCheckFailed || (isConsentAccepted === undefined && hasConsentReadFailed)) {
+      clearAgentOpenRequest();
+      showError({ error: 'An error occurred' });
+      return;
+    }
     if (hasLoadFailed) {
+      if (isNewRequest) {
+        retry();
+        return;
+      }
+      if (isRetrying) return;
+      clearAgentOpenRequest();
+      showError({ error: 'An error occurred' });
+      return;
+    }
+    if (!canRequestSupport || isCacheShown) return;
+    clearAgentOpenRequest();
+    // The chat opens right over the list, as a chat requested from outside the Agent does
+    setParentChat(undefined);
+    supportHintRef.current = undefined;
+    confirmSupportRequest();
+  }, [
+    canRequestSupport, clearAgentOpenRequest, confirmSupportRequest, hasConsentReadFailed, hasLoadFailed,
+    hasSupportHandoffCheckFailed, isActive, isCacheShown, isConsentAccepted, isRetrying, isSupportUnavailable,
+    retry, showError, supportOpenRequest,
+  ]);
+  useEffect(() => {
+    if (!isSupportRequestPending) return;
+    // Drop the request if support becomes unavailable, which leaves it to Telegram support, or the list fails to load
+    if (!isActive || isSupportUnavailable || hasSupportHandoffCheckFailed || hasLoadFailed) {
       setIsSupportRequestPending(false);
+      supportHintRef.current = undefined;
+      if (!isActive) return;
+      if (isSupportUnavailable) openTelegramSupport();
+      else showError({ error: 'An error occurred' });
       return;
     }
     // Cached rows may miss the chat support has, so the request waits for the server's list
-    if (!items || isCacheShown) return;
+    if (!canRequestSupport || !items || isCacheShown) return;
     setIsSupportRequestPending(false);
-    requestAgentV2Support(items, openChat);
-  }, [hasLoadFailed, isCacheShown, isConsentAccepted, isSupportRequestPending, items, openChat]);
+    const supportHint = supportHintRef.current;
+    supportHintRef.current = undefined;
+    requestAgentV2Support(items, openChat, () => {
+      // A new chat's request grows out of Contact Support, as a suggestion's question does
+      if (supportHint?.isConnected) startOpeningSuggestionMorph(supportHint, getAgentV2SupportRequestText(lang));
+    });
+  }, [
+    canRequestSupport, hasLoadFailed, hasSupportHandoffCheckFailed, isActive, isCacheShown, isSupportRequestPending,
+    isSupportUnavailable, items, lang, openChat, showError,
+  ]);
 
   const handleConsentClose = useLastCallback(() => {
     const onDecline = consentDeclineRef.current;
@@ -689,6 +878,30 @@ function AgentV2Chats({
     action?.();
   });
 
+  // A chat requested from outside the Agent, as from the search, opens once the consent is known, as a row or a
+  // suggestion of the list opens it. It opens right over the list: a digest's discussion under the chat on screen is
+  // dropped, so Back leads to the list. The request is cleared as it is taken, so the chat does not open
+  // again as the chats mount again, as when the app switches layouts. The global state decides, because the prop may
+  // still hold a request taken here while the app defers its containers' updates during an animation.
+  useEffect(() => {
+    if (!isActive || isConsentAccepted === undefined || !openRequest || 'isSupportRequest' in openRequest) return;
+    if (openRequest !== getGlobal().agentOpenRequest) return;
+
+    clearAgentOpenRequest();
+    setParentChat(undefined);
+    if ('threadId' in openRequest) {
+      if (openRequest.threadId !== chat?.threadId) handleSelect(openRequest.threadId);
+      return;
+    }
+
+    // A question that the user does not allow returns to the search it came from, which keeps it as typed
+    const { message, hintEntryPoint } = openRequest;
+    requestConsent(() => handleStartChat(message, false, hintEntryPoint), undefined, resumeSearch);
+  }, [
+    chat?.threadId, clearAgentOpenRequest, handleSelect, handleStartChat, isActive, isConsentAccepted, openRequest,
+    requestConsent, resumeSearch,
+  ]);
+
   // The row moves at once, and back if the server refuses
   const handleTogglePin = useLastCallback(async (thread: AgentThreadSummaryV2) => {
     const isPinned = !thread.isPinned;
@@ -716,53 +929,78 @@ function AgentV2Chats({
     setDeletingOpeningChatKey(undefined);
   });
 
+  const handleDeleteCloseAnimationEnd = useLastCallback(() => {
+    const deletion = confirmedDeletionRef.current;
+    confirmedDeletionRef.current = undefined;
+    if (chat && chat.key === deletion?.chatKey) goBack();
+    deletion?.modalClosed.resolve();
+  });
+
+  const handleListDelete = useLastCallback((thread: AgentThreadSummaryV2) => {
+    if (!confirmedDeletionRef.current) setDeletingThread(thread);
+  });
+
   const handleChatDelete = useLastCallback((
     thread: AgentThreadSummaryV2 | undefined,
     cancelPendingRequests: () => Promise<string | undefined>,
   ) => {
-    if (!chat) return;
+    if (!chat || confirmedDeletionRef.current) return;
     deletingChatRef.current = { key: chat.key, cancelPendingRequests };
     setDeletingThread(thread);
     setDeletingOpeningChatKey(thread ? undefined : chat?.key);
   });
 
   const handleDeleteConfirm = useLastCallback((thread?: AgentThreadSummaryV2) => {
+    if (confirmedDeletionRef.current) return;
+
     const deletingChat = deletingChatRef.current;
     const deletingChatKey = deletingChat?.key;
     if (deletingChatKey !== undefined) pendingDeletionKeys.add(deletingChatKey);
     const pendingThreadId = deletingChat?.cancelPendingRequests();
     const id = thread?.id ?? (chat?.key === deletingOpeningChatKey ? chat?.threadId : undefined);
+    const modalClosed = new Deferred();
+    confirmedDeletionRef.current = { modalClosed };
     handleDeleteClose();
     if (chat && (chat.key === deletingChatKey || (id && chat.threadId === id))) {
-      localState.openChatOnMount = undefined;
-      localState.chatSessionOnMount = undefined;
-      goBack();
+      // A layout switch during the fade restores the screen we are about to return to.
+      screenState.openChatOnMount = parentChat && rememberChat(parentChat);
+      screenState.openParentChatOnMount = undefined;
+      screenState.chatSessionOnMount = undefined;
+      if (getGlobal().settings.animationLevel === ANIMATION_LEVEL_MIN) goBack();
+      else confirmedDeletionRef.current.chatKey = chat.key;
     }
-    if (id) void deleteThread(id);
+    // A row off screen leaves before the list is revealed. Only a row on the current list can turn to dust.
+    if (id) void deleteThread(id, !deletingChat && isActive && activeLevel === StackLevel.Root, modalClosed.promise);
     void pendingThreadId?.then((resolvedId) => {
       pendingDeletionKeys.delete(deletingChatKey!);
-      if (!id && resolvedId) void deleteThread(resolvedId);
+      if (!id && resolvedId) void deleteThread(resolvedId, false, modalClosed.promise);
     });
   });
 
-  async function deleteThread(id: string) {
+  async function deleteThread(id: string, shouldDissolveRow: boolean, modalClosed: Promise<void>) {
     if (deletingThreadIds.has(id)) return;
 
     holdAgentV2BackgroundQueue(id);
     deletingThreadIds.add(id);
-    setDissolvingThreadIds((current) => new Set([...current, id]));
+    const setDeletingRows = shouldDissolveRow ? setDissolvingThreadIds : setHiddenDeletingThreadIds;
+    setDeletingRows((current) => new Set([...current, id]));
     // The chat's place holds while most of its dust drifts off, so the chats that stay don't run into it
-    const closesGapAt = Date.now() + getSnapGapCloseDelay(getSnapEffectKind(getCanAnimate()));
+    const closesGapAt = shouldDissolveRow ? Date.now() + getSnapGapCloseDelay(getSnapEffectKind(getCanAnimate())) : 0;
     const result = await callApi('deleteAgentV2Thread', id).catch(() => undefined);
     if (result?.ok) {
       dropAgentV2BackgroundQueue(id);
-      await pause(Math.max(0, closesGapAt - Date.now()));
+      // The other screen closes the chat as soon as it is gone, while its row here turns to dust
+      const thread = findListThread(id) ?? [chat, parentChat].find((selection) => selection?.threadId === id)?.thread;
+      announceAgentV2ThreadDeletion({ id, newsEventId: thread?.news?.eventId, digestId: thread?.digest?.id }, screen);
+      if (shouldDissolveRow) await pause(Math.max(0, closesGapAt - Date.now()));
     }
     deletingThreadIds.delete(id);
     if (result?.ok) handleThreadDeleted(id);
-    setDissolvingThreadIds((current) => new Set([...current].filter((threadId) => threadId !== id)));
+    setDeletingRows((current) => new Set([...current].filter((threadId) => threadId !== id)));
     if (!result?.ok) {
       forgetAgentV2ThreadDeletion(id);
+      // The error is a modal too, so let the confirmation finish closing first.
+      await modalClosed;
       showError({ error: 'An error occurred' });
     }
   }
@@ -775,6 +1013,33 @@ function AgentV2Chats({
     if (parentChat?.threadId === threadId) setParentChat(undefined);
     if (chat?.threadId === threadId) goBack();
   });
+
+  // A chat deleted on the other screen, as News's discussion in the Agent's list, leaves this one for the chat under
+  // it or the root, also where a cancelled swipe back would bring it
+  const closeDeletedChats = useLastCallback((isDeleted: (selection: ChatSelection) => boolean) => {
+    const [keptChat, keptParentChat] = closeAgentV2DeletedChats(chat, parentChat, isDeleted);
+    if (keptChat !== chat) setChat(keptChat);
+    if (keptParentChat !== parentChat) setParentChat(keptParentChat);
+    const swipedScreens = swipedScreensRef.current;
+    if (swipedScreens) {
+      const [swipedChat, swipedParentChat] = closeAgentV2DeletedChats(
+        swipedScreens.chat, swipedScreens.parentChat, isDeleted,
+      );
+      swipedScreensRef.current = { chat: swipedChat, parentChat: swipedParentChat };
+    }
+  });
+
+  useEffect(() => {
+    const unsubscribe = subscribeToAgentV2ThreadDeletion(({ thread, screen: deletingScreen }) => {
+      if (deletingScreen !== screen) closeDeletedChats((selection) => getIsAgentV2ChatOfThread(selection, thread));
+    });
+    // A chat deleted as the screen mounted, before it listened
+    const deletions = getAgentV2ThreadDeletionsSince(threadDeletionCountOnMount, screen);
+    if (deletions.length) {
+      closeDeletedChats((selection) => deletions.some(({ thread }) => getIsAgentV2ChatOfThread(selection, thread)));
+    }
+    return unsubscribe;
+  }, [closeDeletedChats, screen, threadDeletionCountOnMount]);
 
   function findListThread(threadId: string) {
     return items?.find((item) => item.thread.id === threadId)?.thread;
@@ -790,6 +1055,7 @@ function AgentV2Chats({
       >
         <AgentV2Classic
           isActive={isActive && isScreenActive}
+          isSupportEntryVisible={canRequestSupportEntry}
           chatKey={selection.key}
           target={selection.target}
           initialMessage={selection.initialMessage}
@@ -803,6 +1069,7 @@ function AgentV2Chats({
           onUnreadStartResolved={handleUnreadStartResolved}
           onScroll={onScroll}
           onBack={canGoBack ? goBack : undefined}
+          onSelectThread={handleSelect}
           onThreadResolved={handleThreadResolved}
           // Only the chat on screen reports what it loads. A chat that slides away stays mounted until its animation
           // ends, and the handlers would apply its thread to the chat that replaced it.
@@ -818,26 +1085,28 @@ function AgentV2Chats({
     );
   }
 
-  // The feed sits in a screen of its own, as a chat does, so the stack can lay it over the list while it slides in
-  function renderFeed(selection: FeedSelection, isScreenActive: boolean) {
+  function renderFeed(isScreenActive: boolean) {
     return (
-      <div key={`feed-${selection.key}`} className={styles.chat} inert={!isScreenActive}>
+      <div className={styles.feedLevel} inert={!isScreenActive}>
         <AgentNewsFeed
-          key={newsView}
+          key={`${newsView}-${newsVisitKeyRef.current}`}
           view={newsView}
-          onViewChange={setAgentNewsFeedView}
+          onViewChange={handleNewsViewChange}
           isActive={isActive && isScreenActive}
           items={newsFeed.items}
+          allItems={newsFeed.allItems}
           locale={newsFeed.locale}
           unreadEventId={newsFeed.unreadEventId}
           unreadDigestId={newsFeed.unreadDigestId}
           hasMore={newsFeed.hasMore}
           isLoading={newsFeed.isLoading}
           isLoadingMore={newsFeed.isLoadingMore}
+          hasOlderPageFailed={newsFeed.hasOlderPageFailed}
+          isLookingForDigests={newsFeed.isLookingForDigests}
           errorCode={newsFeed.errorCode}
           continuedThreadIds={continuedThreadIds}
-          session={selection.key === feedKey ? feedSession : undefined}
-          onBack={goBack}
+          expandedKeys={expandedNewsKeys}
+          onExpand={handleExpandNewsPost}
           onRetry={newsFeed.refresh}
           onLoadMore={newsFeed.loadMore}
           onDigestReached={newsFeed.markDigestReached}
@@ -854,7 +1123,7 @@ function AgentV2Chats({
       <AgentThreadList
         isActive={isActive && isScreenActive}
         isAgentActive={isActive}
-        items={listItems}
+        items={visibleListItems}
         isUserChange={isUserChange}
         dissolvingThreadIds={dissolvingThreadIds}
         hasMore={hasMore}
@@ -864,22 +1133,21 @@ function AgentV2Chats({
         hasPageLoadFailed={hasPageLoadFailed}
         isRetrying={isRetrying}
         activityLangKeys={activityLangKeys}
-        latestNewsItem={newsFeed.latestItem}
-        latestNewsDigest={newsFeed.latestDigest}
-        newsUnreadCount={newsFeed.unreadCount}
         isDictationHeld={!isConsentAccepted}
         composerStatus={listComposerStatus}
+        areChatsReadOnly={isConsentAccepted !== true}
         onSelect={handleSelect}
-        onOpenNews={handleOpenNews}
         onStartChat={handleStartChat}
         onRequestConsent={requestConsent}
-        onRequestSupport={isSupportEntryVisible ? openSupportRequest : undefined}
+        onRequestSupport={isSupportEntryVisible ? handleRequestSupportFromList : undefined}
         canRequestSupport={canRequestSupport}
+        isSupportHintHidden={!isSupportHintEnabled}
+        isSupportHeadsetHidden={!isSupportHeadsetEnabled}
         onLoadMore={loadMore}
         onRetry={retry}
         onRename={setRenamingThread}
         onTogglePin={handleTogglePin}
-        onDelete={setDeletingThread}
+        onDelete={handleListDelete}
       />
     );
   }
@@ -887,37 +1155,45 @@ function AgentV2Chats({
   // The screen of each level; a level that is not shown keeps the one it showed last, which an outgoing screen
   // needs for its animation
   function renderScreen(isScreenActive: boolean, _isFrom: boolean, level: StackLevel) {
-    if (level === StackLevel.List) {
+    if (level === StackLevel.Root) {
+      if (isNewsTab) return renderFeed(isScreenActive);
+
       return (
         <div className={styles.listLevel}>
           {renderList(isScreenActive)}
         </div>
       );
     }
-    if (feed && level === StackLevel.First) return renderFeed(feed, isScreenActive);
 
-    const chats = parentChat ? [parentChat, chat] : [chat];
-    const selection = chats[level - (feed ? StackLevel.Second : StackLevel.First)];
+    return renderChatLevel(isScreenActive, level);
+  }
+
+  function renderChatLevel(isScreenActive: boolean, level: StackLevel) {
+    const selection = (parentChat ? [parentChat, chat] : [chat])[level - StackLevel.First];
     return selection && renderChat(selection, isScreenActive);
+  }
+
+  function renderStack() {
+    return (
+      <Transition
+        name={isInPlacePush ? 'fade' : STACK_TRANSITION_NAME}
+        activeKey={activeLevel}
+        renderCount={STACK_LEVEL_COUNT}
+        // The digest's discussion stays under its headline's, where it was left, as the list or the feed under a
+        // discussion does
+        shouldCleanup={!parentChat}
+        cleanupExceptionKey={StackLevel.Root}
+        withSwipeControl
+        className={styles.stack}
+      >
+        {renderScreen}
+      </Transition>
+    );
   }
 
   return (
     <div ref={stackRef} className={styles.root}>
-      {isConsentAccepted !== undefined && (
-        <Transition
-          name={isInPlacePush ? 'fade' : STACK_TRANSITION_NAME}
-          activeKey={activeLevel}
-          renderCount={STACK_LEVEL_COUNT}
-          // The digest's discussion stays under its headline's, where it was left, as the feed under a discussion
-          // comes back from its session
-          shouldCleanup={!parentChat}
-          cleanupExceptionKey={StackLevel.List}
-          withSwipeControl
-          className={styles.stack}
-        >
-          {renderScreen}
-        </Transition>
-      )}
+      {isReady && renderStack()}
       <AgentV2ConsentSheet
         isOpen={isConsentSheetOpen}
         isAllowing={isAllowingConsent}
@@ -928,6 +1204,7 @@ function AgentV2Chats({
         isOpen={isSupportEntryVisible && isSupportRequestOpen}
         // The server sends the operator no addresses without consent or a wallet
         hasWalletAddresses={Boolean(isConsentAccepted) && hasWallet}
+        isSeparateChat
         canConfirm={canRequestSupport}
         onClose={closeSupportRequest}
         onConfirm={confirmSupportRequest}
@@ -941,6 +1218,7 @@ function AgentV2Chats({
         thread={deletingThread}
         isOpen={Boolean(deletingThread) || deletingOpeningChatKey !== undefined}
         onClose={handleDeleteClose}
+        onCloseAnimationEnd={handleDeleteCloseAnimationEnd}
         onConfirm={handleDeleteConfirm}
       />
     </div>
@@ -949,9 +1227,28 @@ function AgentV2Chats({
 
 export default memo(withGlobal<OwnProps>((global): StateProps => ({
   hasWallet: Boolean(global.currentAccountId),
-  isSupportEntryVisible: getIsAgentV2SupportEntryVisible(),
+  isSupportConfigured: getIsAgentV2SupportEntryVisible(),
+  isSupportHintEnabled: selectIsAgentSupportEntryPointEnabled(global, 'agentChatListHint'),
+  isSupportHeadsetEnabled: selectIsAgentSupportEntryPointEnabled(global, 'agentChatListHeadset'),
   newsDiscussionRequest: global.agentNewsDiscussionRequest,
+  openRequest: global.agentOpenRequest,
 }))(AgentV2Chats));
+
+/**
+ * Opens Telegram support while the user's tap still lets the page open a tab, or else offers a link to tap: a browser
+ * blocks a tab a server's later answer opens
+ */
+function openTelegramSupport() {
+  const url = `https://t.me/${SUPPORT_USERNAME}`;
+  if (navigator.userActivation?.isActive !== false) {
+    void openUrl(url, { isExternal: true });
+    return;
+  }
+  getActions().showDialog({
+    title: 'Ask a Question',
+    message: <a href={url} target="_blank" rel="noopener noreferrer">@{SUPPORT_USERNAME}</a>,
+  });
+}
 
 /** Calls `callback` once the on-screen keyboard has gone, or at once without one, waiting no longer than it takes */
 function openAfterKeyboard(callback: NoneToVoidFunction) {
@@ -980,10 +1277,17 @@ function focusOnReturn(stackRef: { current?: HTMLDivElement }, selector: string,
   });
 }
 
-function takeSwitchedLayoutConsent() {
-  const localState = getAgentV2LocalState();
-  const isAccepted = localState.isConsentAcceptedOnSwitch;
-  localState.isConsentAcceptedOnSwitch = undefined;
+function takeSwitchedVisit(screen: AgentV2Screen) {
+  const screenState = getAgentV2LocalState().screens[screen];
+  const isVisitOnSwitch = Boolean(screenState.isVisitOnSwitch);
+  screenState.isVisitOnSwitch = undefined;
+  return isVisitOnSwitch;
+}
+
+function takeSwitchedLayoutConsent(screen: AgentV2Screen) {
+  const screenState = getAgentV2LocalState().screens[screen];
+  const isAccepted = screenState.isConsentAcceptedOnSwitch;
+  screenState.isConsentAcceptedOnSwitch = undefined;
   return isAccepted;
 }
 

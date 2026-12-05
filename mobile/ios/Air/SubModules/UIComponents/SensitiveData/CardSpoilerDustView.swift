@@ -599,7 +599,7 @@ final class CardSpoilerDustView: UIView {
             if let colors = particleGradient,
                let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
                    colors: colors.map { $0.resolvedColor(with: traitCollection).cgColor } as CFArray, locations: nil) {
-                let geometry = MtwCardForegroundView.radialGeometry(in: gradientFrame, style: .balance)
+                let geometry = MwCardForegroundView.radialGeometry(in: gradientFrame, style: .balance)
                 context.setBlendMode(.sourceIn)
                 context.drawRadialGradient(gradient, startCenter: geometry.center, startRadius: 0,
                     endCenter: geometry.center, endRadius: geometry.radius,

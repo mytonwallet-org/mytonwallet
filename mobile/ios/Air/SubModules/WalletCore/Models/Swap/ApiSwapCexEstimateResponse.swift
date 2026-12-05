@@ -41,6 +41,11 @@ public struct ApiSwapCexEstimateResponse: Equatable, Hashable, Codable, Sendable
 
     // Late-init properties
     public var isEnoughNative: Bool? = nil
+
+    public var resolvedProviderName: String {
+        let trimmedName = providerName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmedName.isEmpty ? cexLabel.providerName : trimmedName
+    }
     
     mutating public func reverse() {
         (from, to) = (to, from)

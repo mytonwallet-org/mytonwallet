@@ -1,7 +1,7 @@
 import { MFA_BOT_URL } from '../../../config';
 import { buildMfaStartParam } from '../../../util/mfa';
+import { openSite } from '../../../util/sites';
 import { callApi } from '../../../api';
-import { openSite } from '../../../components/explore/helpers/utils';
 import { addActionHandler, getGlobal, setGlobal } from '../..';
 import { updateSettings } from '../../reducers';
 import { selectCurrentAccountId } from '../../selectors';

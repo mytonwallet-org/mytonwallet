@@ -18,7 +18,7 @@ struct WalletCoreSearchSourceTests {
     @Test
     func `token source maps searchable fields ownership and stock traits`() {
         let token = ApiToken(
-            slug: "ton-tesla",
+            tokenId: "ton-tesla",
             name: "Tesla xStock",
             symbol: "TSLAx",
             decimals: 9,
@@ -29,13 +29,13 @@ struct WalletCoreSearchSourceTests {
             label: "xStocks",
             priceUsd: 10
         )
-        let balance = MTokenBalance(tokenSlug: token.slug, balance: 1, isStaking: false)
+        let balance = MTokenBalance(tokenId: token.tokenId, balance: 1, isStaking: false)
 
         let documents = WalletCoreTokenSearchSource.documents(input: .init(
             account: account,
             tokens: [token],
             balances: [balance],
-            trackedTokenSlugs: [token.slug]
+            trackedTokenIds: [token.tokenId]
         ))
         let document = documents.first
 
@@ -54,13 +54,13 @@ struct WalletCoreSearchSourceTests {
             kind: .address,
             matchPolicy: .exact
         )) == true)
-        #expect(document?.attributeValue(for: WalletCoreSearchAttributeKey.tokenSlug) == token.slug)
+        #expect(document?.attributeValue(for: WalletCoreSearchAttributeKey.tokenId) == token.tokenId)
     }
 
     @Test
     func `token source excludes chains unsupported by active account`() {
         let solanaToken = ApiToken(
-            slug: "solana-test",
+            tokenId: "solana-test",
             name: "Solana Test",
             symbol: "SOLT",
             decimals: 9,
@@ -71,7 +71,7 @@ struct WalletCoreSearchSourceTests {
             account: account,
             tokens: [solanaToken],
             balances: [],
-            trackedTokenSlugs: []
+            trackedTokenIds: []
         ))
 
         #expect(documents.isEmpty)

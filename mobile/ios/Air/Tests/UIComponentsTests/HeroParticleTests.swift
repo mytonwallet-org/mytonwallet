@@ -87,11 +87,11 @@ final class HeroParticleTests: XCTestCase {
         let host = UIView()
         let window = try show(host, size: CGSize(width: 380, height: 180))
         defer { window.isHidden = true }
-        let balance = MtwCardBalanceLabelView(), change = MtwCardChangeView()
+        let balance = MwCardBalanceLabelView(), change = MwCardChangeView()
         host.addSubview(balance); host.addSubview(change)
         balance.frame = CGRect(x: 0, y: 0, width: 380, height: 90)
         change.frame = CGRect(x: 0, y: 110, width: 380, height: 32)
-        for (style, expectedWidth) in [(MtwCardBalanceView.Style.homeCard, 224.0), (.homeCollaped, 196), (.homeNavigationBarCollapsed, 210)] {
+        for (style, expectedWidth) in [(MwCardBalanceView.Style.homeCard, 224.0), (.homeCollaped, 196), (.homeNavigationBarCollapsed, 210)] {
             var firstField: CGRect?
             var firstCount: Int?
             for amount in [0.0, 1.23, 13235.35, 987654321.99] {
@@ -117,8 +117,8 @@ final class HeroParticleTests: XCTestCase {
     }
 
     func testExpandedAndCollapsedBalancesUseParticlesAndRevealLatestAmount() async throws {
-        for (style, cardGradient) in [(MtwCardBalanceView.Style.homeCard, true), (.homeCollaped, false), (.homeNavigationBarCollapsed, false)] {
-            let balance = MtwCardBalanceLabelView()
+        for (style, cardGradient) in [(MwCardBalanceView.Style.homeCard, true), (.homeCollaped, false), (.homeNavigationBarCollapsed, false)] {
+            let balance = MwCardBalanceLabelView()
             let window = try show(balance)
             defer { window.isHidden = true; balance.prepareForReuse() }
             func configure(_ amount: Double, hidden: Bool) {
@@ -626,14 +626,14 @@ extension HeroParticleTests {
         let window = try show(host, size: CGSize(width: 380, height: 170))
         defer { window.isHidden = true }
         host.backgroundColor = UIColor(red: 0.08, green: 0.38, blue: 0.72, alpha: 1)
-        let balance = MtwCardBalanceLabelView(), change = MtwCardChangeView()
+        let balance = MwCardBalanceLabelView(), change = MwCardChangeView()
         host.addSubview(balance); host.addSubview(change)
         balance.frame = CGRect(x: 10, y: 16, width: 360, height: 84)
         change.frame = CGRect(x: 10, y: 114, width: 360, height: 32)
         var frames: [UIImage] = []
         var nfts: [ApiNft?] = [nil]
-        for type in [ApiMtwCardType.standard, .silver, .gold, .platinum, .black] {
-            var nft = ApiNft.sampleMtwCard
+        for type in [ApiMwCardType.standard, .silver, .gold, .platinum, .black] {
+            var nft = ApiNft.sampleMwCard
             nft.metadata?.mtwCardType = type
             nfts.append(nft)
         }
@@ -688,7 +688,7 @@ extension HeroParticleTests {
             balance.elementTransition.advance(by: 2); change.elementTransition.advance(by: 2)
             let dust = try XCTUnwrap(balance.subviews.compactMap { $0 as? CardSpoilerDustView }.first)
             if nft?.metadata?.mtwCardType?.isPremium == true {
-                XCTAssertEqual(dust.particleGradient, MtwCardForegroundView.colors(for: nft))
+                XCTAssertEqual(dust.particleGradient, MwCardForegroundView.colors(for: nft))
             }
             let pillDust = try XCTUnwrap(change.subviews.compactMap { $0 as? CardSpoilerDustView }.first)
             if nft == nil { XCTAssertEqual(pillDust.particleColor, UIColor.air.positiveBalance) }
@@ -859,7 +859,7 @@ extension HeroParticleTests {
         let previous = AppStorageHelper.is3dCardDisabled
         AppStorageHelper.is3dCardDisabled = false
         defer { AppStorageHelper.is3dCardDisabled = previous }
-        let background = MtwCardBackgroundView()
+        let background = MwCardBackgroundView()
         let window = try show(background, size: CGSize(width: 360, height: 209))
         defer { window.isHidden = true }
         func renderer() -> CardBackgroundMetalView? {

@@ -1,4 +1,4 @@
-import type { ApiBalanceBySlug, ApiNetwork } from '../types';
+import type { ApiBalanceByTokenId, ApiNetwork } from '../types';
 
 import { parseAccountId } from '../../util/account';
 
@@ -16,36 +16,36 @@ import { parseAccountId } from '../../util/account';
  * jetton wallets with `exclude_zero_balance: false`, Solana with `showZeroBalance: true`), and those carry no holding.
  */
 
-const slugsByAccount = new Map<string, Set<string>>();
+const tokenIdsByAccount = new Map<string, Set<string>>();
 
-/** Returns `true` when the balances contain a held slug that no polled wallet reported before. */
-export function recordHeldTokens(accountId: string, balances: ApiBalanceBySlug) {
-  let hasNewSlugs = false;
-  let accountSlugs = slugsByAccount.get(accountId);
+/** Returns `true` when the balances contain a held tokenId that no polled wallet reported before. */
+export function recordHeldTokens(accountId: string, balances: ApiBalanceByTokenId) {
+  let hasNewTokenIds = false;
+  let accountTokenIds = tokenIdsByAccount.get(accountId);
 
-  for (const [slug, balance] of Object.entries(balances)) {
-    if (balance <= 0n || accountSlugs?.has(slug)) continue;
+  for (const [tokenId, balance] of Object.entries(balances)) {
+    if (balance <= 0n || accountTokenIds?.has(tokenId)) continue;
 
-    if (!accountSlugs) {
-      accountSlugs = new Set();
-      slugsByAccount.set(accountId, accountSlugs);
+    if (!accountTokenIds) {
+      accountTokenIds = new Set();
+      tokenIdsByAccount.set(accountId, accountTokenIds);
     }
 
     // Every wallet holding the token gets its own record, otherwise removing one of them would drop the token from the
     // union while the others still hold it. The payload, in contrast, changes only when no wallet held the token before.
-    hasNewSlugs ||= !isHeld(slug);
-    accountSlugs.add(slug);
+    hasNewTokenIds ||= !isHeld(tokenId);
+    accountTokenIds.add(tokenId);
   }
 
-  return hasNewSlugs;
+  return hasNewTokenIds;
 }
 
-export function getHeldSlugs() {
+export function getHeldTokenIds() {
   const result = new Set<string>();
 
-  for (const accountSlugs of slugsByAccount.values()) {
-    for (const slug of accountSlugs) {
-      result.add(slug);
+  for (const accountTokenIds of tokenIdsByAccount.values()) {
+    for (const tokenId of accountTokenIds) {
+      result.add(tokenId);
     }
   }
 
@@ -53,7 +53,7 @@ export function getHeldSlugs() {
 }
 
 export function forgetHeldTokens(accountId: string) {
-  slugsByAccount.delete(accountId);
+  tokenIdsByAccount.delete(accountId);
 }
 
 export function forgetNetworkHeldTokens(network: ApiNetwork) {
@@ -66,20 +66,20 @@ export function forgetOtherNetworksHeldTokens(network: ApiNetwork) {
 }
 
 export function forgetAllHeldTokens() {
-  slugsByAccount.clear();
+  tokenIdsByAccount.clear();
 }
 
 function forgetByNetwork(shouldForget: (network: ApiNetwork) => boolean) {
-  for (const accountId of slugsByAccount.keys()) {
+  for (const accountId of tokenIdsByAccount.keys()) {
     if (shouldForget(parseAccountId(accountId).network)) {
-      slugsByAccount.delete(accountId);
+      tokenIdsByAccount.delete(accountId);
     }
   }
 }
 
-function isHeld(slug: string) {
-  for (const accountSlugs of slugsByAccount.values()) {
-    if (accountSlugs.has(slug)) return true;
+function isHeld(tokenId: string) {
+  for (const accountTokenIds of tokenIdsByAccount.values()) {
+    if (accountTokenIds.has(tokenId)) return true;
   }
 
   return false;

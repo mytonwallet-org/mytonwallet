@@ -2,7 +2,7 @@ import React, { memo } from '../../../lib/teact/teact';
 import { getActions, withGlobal } from '../../../global';
 
 import { ANIMATED_STICKER_BIG_SIZE_PX, MFA_INSTALL_FEE, TONCOIN } from '../../../config';
-import { selectCurrentAccount } from '../../../global/selectors';
+import { selectCurrentAccount, selectIsMnemonicAccount } from '../../../global/selectors';
 import buildClassName from '../../../util/buildClassName';
 import { toDecimal } from '../../../util/decimals';
 import { formatCurrency } from '../../../util/formatNumber';
@@ -24,9 +24,11 @@ import benefitTelegramImg from '../../../assets/settings/mfa/benefit_telegram.sv
 interface OwnProps {
   isSlideActive?: boolean;
   openMfaPassword: () => void;
+  openMfaRecovery: NoneToVoidFunction;
 }
 
 interface StateProps {
+  isMnemonicAccount: boolean;
   removeMfa?: {
     requestId: string;
   };
@@ -42,8 +44,10 @@ interface StateProps {
 function ManageMfa({
   isSlideActive,
   removeMfa,
+  isMnemonicAccount,
   mfa,
   openMfaPassword,
+  openMfaRecovery,
 }: OwnProps & StateProps) {
   const lang = useLang();
 
@@ -124,6 +128,11 @@ function ManageMfa({
         >
           {lang('Unlink Account')}
         </Button>
+        {isMnemonicAccount && (
+          <Button isText className={styles.textButton} onClick={openMfaRecovery}>
+            {lang('Lost access to Telegram?')}
+          </Button>
+        )}
       </div>
     </>
   );
@@ -135,6 +144,7 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
 
   return {
     removeMfa,
+    isMnemonicAccount: selectIsMnemonicAccount(global),
     mfa: account!.byChain.ton!.mfa!,
   };
 })(ManageMfa));

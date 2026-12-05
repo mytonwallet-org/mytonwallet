@@ -8,7 +8,7 @@ import WalletContext
 @Suite("Mint request pricing", .serialized)
 struct MintCardMintRequestTests {
     private var mycoin: ApiToken {
-        ApiToken(slug: MYCOIN_SLUG, name: "MyTonWallet Coin", symbol: "MY", decimals: 9, chain: .ton, tokenAddress: "mycoin-address")
+        ApiToken(tokenId: MYCOIN_TOKEN_ID, name: "My Wallet Coin", symbol: "MY", decimals: 9, chain: .ton, tokenAddress: "mycoin-address")
     }
 
     private func fundable(_ cards: ApiCardsInfo?) -> FundableCardsInfo {
@@ -80,7 +80,7 @@ struct MintCardMintRequestTests {
 
     @Test
     func refusesWithoutATokenToSend() {
-        let noAddress = ApiToken(slug: MYCOIN_SLUG, name: "MyTonWallet Coin", symbol: "MY", decimals: 9, chain: .ton, tokenAddress: "")
+        let noAddress = ApiToken(tokenId: MYCOIN_TOKEN_ID, name: "My Wallet Coin", symbol: "MY", decimals: 9, chain: .ton, tokenAddress: "")
         #expect(MintCardMintRequest(cards: fundable(onSale(price: 14.99)), type: .standard, token: nil) == nil)
         #expect(MintCardMintRequest(cards: fundable(onSale(price: 14.99)), type: .standard, token: noAddress) == nil)
     }

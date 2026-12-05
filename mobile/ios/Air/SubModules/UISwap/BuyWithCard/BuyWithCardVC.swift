@@ -18,6 +18,9 @@ public class BuyWithCardVC: WViewController {
     
     let model: BuyWithCardModel
     var observer: ObserveToken?
+    /// The providers whose documents the user accepted for this screen only, without "Don't show again"
+    private var consentedProviderNames: Set<String> = []
+    private var pendingConsentAlert: WAlertController?
     
     /// Nil when no currency is offered on this chain, so the caller refuses instead of pushing a screen
     /// that has nothing to show.
@@ -43,6 +46,14 @@ public class BuyWithCardVC: WViewController {
         observer = observe { [weak self] in
             guard let self else { return }
             loadOnramp(currency: model.selectedCurrency)
+        }
+    }
+
+    public override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if let pendingConsentAlert {
+            self.pendingConsentAlert = nil
+            present(pendingConsentAlert, animated: true)
         }
     }
 
@@ -74,6 +85,12 @@ public class BuyWithCardVC: WViewController {
         // never reach the web view, whichever provider would serve it.
         guard model.supportedCurrencies.contains(currency) else { return }
 
+        let documents: ProviderDocuments = currency == .RUB ? .avanchange : .moonpay
+        guard AppStorageHelper.areProviderTermsAccepted(documents.terms) || consentedProviderNames.contains(documents.providerName) else {
+            requestConsent(to: documents)
+            return
+        }
+
         if currency == .RUB {
             open(url: model.account.dreamwalkersLink)
         } else {
@@ -98,6 +115,40 @@ public class BuyWithCardVC: WViewController {
         }
     }
     
+    /// The widget waits for consent, and leaving the dialog with Cancel closes the screen
+    private func requestConsent(to documents: ProviderDocuments) {
+        guard presentedViewController == nil else { return }
+        let alert = makeProviderTermsAlert(
+            documents: documents,
+            onContinue: { [weak self] in
+                guard let self else { return }
+                // The region may become limited while the dialog is open, and the entry points then hide Buy
+                guard !ConfigStore.shared.shouldRestrictOnRamp else {
+                    close()
+                    return
+                }
+                consentedProviderNames.insert(documents.providerName)
+                loadOnramp(currency: model.selectedCurrency)
+            },
+            onCancel: { [weak self] in
+                self?.close()
+            }
+        )
+        if viewIfLoaded?.window == nil {
+            pendingConsentAlert = alert
+        } else {
+            present(alert, animated: true)
+        }
+    }
+
+    private func close() {
+        if navigationController?.viewControllers.first === self || navigationController == nil {
+            dismiss(animated: true)
+        } else {
+            navigationController?.popViewController(animated: true)
+        }
+    }
+
     private func open(url string: String?) {
         if let string, let url = URL(string: string) {
             webView.load(URLRequest(url: url))
@@ -116,11 +167,7 @@ extension BuyWithCardVC: WalletCoreData.EventsObserver {
             for: model.chain,
             preferences: [model.selectedCurrency]
         ) else {
-            if navigationController?.topViewController === self {
-                navigationController?.popViewController(animated: true)
-            } else {
-                dismiss(animated: true)
-            }
+            close()
             return
         }
         model.selectedCurrency = currency

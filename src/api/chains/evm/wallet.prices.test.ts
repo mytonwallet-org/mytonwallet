@@ -3,10 +3,16 @@
 import type { ZerionPositionsResponse } from './types';
 
 import { fetchWithRetry } from '../../../util/fetch';
+import { buildTokenId } from '../../../util/tokenId';
 import { callBackendGet } from '../../common/backend';
 import {
-  buildTokenSlug, getTokenBySlug, getTokensCache, loadTokensCache, resetLastTokens,
-  sendUpdateTokens, updateTokens, updateTokensFromBackend,
+  getTokenById,
+  getTokensCache,
+  loadTokensCache,
+  resetLastTokens,
+  sendUpdateTokens,
+  updateTokens,
+  updateTokensFromBackend,
 } from '../../common/tokens';
 import { fetchAccountAssets } from './wallet';
 
@@ -33,7 +39,7 @@ jest.mock('../../db', () => ({
 }));
 
 const TOKEN_ADDRESS = '0x514b9e5467b9eb811519e316263c9099eae546ca';
-const TOKEN_SLUG = buildTokenSlug('ethereum', TOKEN_ADDRESS);
+const TOKEN_ID = buildTokenId('ethereum', TOKEN_ADDRESS);
 const WALLET_ADDRESS = '0x1111111111111111111111111111111111111111';
 const OLD_PRICE = 0.001387062673283777;
 
@@ -46,7 +52,7 @@ describe('EVM token price invalidation', () => {
     jest.mocked(callBackendGet).mockImplementation((path: string) => Promise.resolve(path === '/assets/prices'
       ? { catalogVersion: 'empty', prices: {} }
       : { version: 'empty', assets: [] }));
-    delete getTokensCache().bySlug[TOKEN_SLUG];
+    delete getTokensCache().byTokenId[TOKEN_ID];
     resetLastTokens();
     await loadTokensCache();
     await updateTokensFromBackend(onUpdate);
@@ -55,52 +61,52 @@ describe('EVM token price invalidation', () => {
 
   it.each([OLD_PRICE, null])('clears a cached quote when a token becomes trash (provider price %s)', async (price) => {
     await pollPosition(false, OLD_PRICE);
-    expect(getTokenBySlug(TOKEN_SLUG)?.priceUsd).toBe(OLD_PRICE);
+    expect(getTokenById(TOKEN_ID)?.priceUsd).toBe(OLD_PRICE);
     onUpdate.mockClear();
 
     const { balances } = await pollPosition(true, price);
 
-    expect(balances[TOKEN_SLUG]).toBe(100000000000000n);
-    expect(getTokenBySlug(TOKEN_SLUG)?.priceUsd).toBe(0);
+    expect(balances[TOKEN_ID]).toBe(100000000000000n);
+    expect(getTokenById(TOKEN_ID)?.priceUsd).toBe(0);
     expect(onUpdate).toHaveBeenLastCalledWith(expect.objectContaining({
       kind: 'partial',
-      tokens: expect.objectContaining({ [TOKEN_SLUG]: expect.objectContaining({ priceUsd: 0 }) }),
+      tokens: expect.objectContaining({ [TOKEN_ID]: expect.objectContaining({ priceUsd: 0 }) }),
     }));
-    expect(onUpdate.mock.lastCall![0].unpricedSlugs ?? []).not.toContain(TOKEN_SLUG);
+    expect(onUpdate.mock.lastCall![0].unpricedTokenIds ?? []).not.toContain(TOKEN_ID);
   });
 
   it('sends a real zero on discovery so iOS can replace its separately persisted quote', async () => {
     await pollPosition(true, OLD_PRICE);
 
-    expect(onUpdate.mock.lastCall![0].tokens[TOKEN_SLUG].priceUsd).toBe(0);
-    expect(onUpdate.mock.lastCall![0].unpricedSlugs ?? []).not.toContain(TOKEN_SLUG);
+    expect(onUpdate.mock.lastCall![0].tokens[TOKEN_ID].priceUsd).toBe(0);
+    expect(onUpdate.mock.lastCall![0].unpricedTokenIds ?? []).not.toContain(TOKEN_ID);
   });
 
   it('preserves a cached quote when a non-trash token has no price', async () => {
     await pollPosition(false, OLD_PRICE);
     await pollPosition(false, null);
 
-    expect(getTokenBySlug(TOKEN_SLUG)?.priceUsd).toBe(OLD_PRICE);
+    expect(getTokenById(TOKEN_ID)?.priceUsd).toBe(OLD_PRICE);
   });
 
   it('keeps an explicit backend quote ahead of the provider trash flag', async () => {
     await pollPosition(false, OLD_PRICE);
-    const { priceUsd, percentChange24h, ...catalogToken } = getTokenBySlug(TOKEN_SLUG)!;
+    const { priceUsd, percentChange24h, ...catalogToken } = getTokenById(TOKEN_ID)!;
     jest.mocked(callBackendGet).mockImplementation((path: string) => Promise.resolve(path === '/assets/prices'
-      ? { catalogVersion: 'backend', prices: { [TOKEN_SLUG]: [2, percentChange24h] } }
+      ? { catalogVersion: 'backend', prices: { [TOKEN_ID]: [2, percentChange24h] } }
       : { version: 'backend', assets: [catalogToken] }));
     await updateTokensFromBackend(onUpdate);
     await pollPosition(true, OLD_PRICE);
 
-    expect(getTokenBySlug(TOKEN_SLUG)?.priceUsd).toBe(2);
+    expect(getTokenById(TOKEN_ID)?.priceUsd).toBe(2);
   });
 
   it('keeps a backend zero when later balance responses quote a positive price', async () => {
     await pollPosition(false, OLD_PRICE);
-    await updateTokens([], sendUpdate, [{ slug: TOKEN_SLUG, priceUsd: 0, percentChange24h: 0 }], true);
+    await updateTokens([], sendUpdate, [{ tokenId: TOKEN_ID, priceUsd: 0, percentChange24h: 0 }], true);
     await pollPosition(false, OLD_PRICE);
 
-    expect(getTokenBySlug(TOKEN_SLUG)?.priceUsd).toBe(0);
+    expect(getTokenById(TOKEN_ID)?.priceUsd).toBe(0);
   });
 
   async function pollPosition(isTrash: boolean, price: number | null) {

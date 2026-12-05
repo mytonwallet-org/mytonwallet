@@ -21,12 +21,12 @@ public enum BadgeContent: Equatable {
 }
 
 @MainActor func getBadgeContent(
-    slug: String,
+    tokenId: String,
     stakingBadge: StakingBadgeContent?
 ) -> BadgeContent? {
     if let stakingBadge {
         return .staking(stakingBadge)
-    } else if let token = TokenStore.getToken(slug: slug), let label = token.badgeLabel {
+    } else if let token = TokenStore.getToken(tokenId: tokenId), let label = token.badgeLabel {
         return .tokenLabel(text: label, style: token.isRwaStock ? .stock : .regular)
     }
     return nil

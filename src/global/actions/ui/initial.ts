@@ -5,7 +5,7 @@ import { ApiCommonError } from '../../../api/types';
 import { AppState, AuthState } from '../../types';
 
 import {
-  DEFAULT_TRANSFER_TOKEN_SLUG,
+  DEFAULT_TRANSFER_TOKEN_ID,
   IS_EXPLORER,
   IS_EXTENSION,
   IS_TELEGRAM_APP,
@@ -49,6 +49,7 @@ import { resumeDappConnectAfterWalletCreation } from '../../helpers/resumeDappCo
 import { isErrorTransferResult } from '../../helpers/transfer';
 import { addActionHandler, getGlobal, setGlobal } from '../../index';
 import {
+  addRecentTokenId,
   updateCurrentAccountId,
   updateCurrentAccountState,
 } from '../../reducers';
@@ -93,6 +94,9 @@ addActionHandler('init', (global, actions) => {
     }
     if (IS_ELECTRON) {
       documentElement.classList.add('is-electron');
+    }
+    if (IS_EXPLORER) {
+      documentElement.classList.add('is-explorer');
     }
     if (IS_TELEGRAM_APP) {
       documentElement.classList.add('is-telegram-app');
@@ -202,43 +206,45 @@ addActionHandler('dismissDialog', (global) => {
   };
 });
 
-addActionHandler('selectToken', (global, actions, { slug } = {}) => {
+addActionHandler('selectToken', (global, actions, { tokenId } = {}) => {
   const currentAccountId = selectCurrentAccountId(global);
   if (!currentAccountId) return;
 
-  const currentActivityToken = selectCurrentAccountState(global)?.currentTokenSlug;
-  const { tokenInSlug, tokenOutSlug } = global.currentSwap;
+  const currentActivityToken = selectCurrentAccountState(global)?.currentTokenId;
+  const { tokenInId, tokenOutId } = global.currentSwap;
 
   // The pair of a swap opened from a token screen must not carry over to a swap opened elsewhere
   if (
     currentActivityToken
-    && currentActivityToken !== slug
-    && (tokenInSlug === currentActivityToken || tokenOutSlug === currentActivityToken)
+    && currentActivityToken !== tokenId
+    && (tokenInId === currentActivityToken || tokenOutId === currentActivityToken)
   ) {
     actions.setDefaultSwapParams({ withResetAmount: true });
   }
 
-  if (slug) {
-    actions.changeTransferToken({ tokenSlug: slug });
+  if (tokenId) {
+    actions.changeTransferToken({ tokenId });
   } else {
     const shouldResetTransfer = (
-      global.currentTransfer.tokenSlug === currentActivityToken
-      && global.currentTransfer.tokenSlug !== DEFAULT_TRANSFER_TOKEN_SLUG
+      global.currentTransfer.tokenId === currentActivityToken
+      && global.currentTransfer.tokenId !== DEFAULT_TRANSFER_TOKEN_ID
       && !global.currentTransfer.nfts?.length
     );
 
     if (shouldResetTransfer) {
-      actions.changeTransferToken({ tokenSlug: DEFAULT_TRANSFER_TOKEN_SLUG, withResetAmount: true });
+      actions.changeTransferToken({ tokenId: DEFAULT_TRANSFER_TOKEN_ID, withResetAmount: true });
     }
   }
 
   // The open market keeps its token while one stays selected, and follows a switch to another token made from
   // the token screen, e.g. from an activity modal. A token selected after the market closes belongs to the wallet,
   // which also cancels the market's pending reset of its token.
-  const isMarketTokenKept = Boolean(slug && global.marketTokenSlug && global.isMarketOpen);
-  global = { ...global, marketTokenSlug: isMarketTokenKept ? slug : undefined };
+  const isMarketTokenKept = Boolean(tokenId && global.marketTokenId && global.isMarketOpen);
+  global = { ...global, marketTokenId: isMarketTokenKept ? tokenId : undefined };
 
-  return updateCurrentAccountState(global, { currentTokenSlug: slug });
+  if (tokenId) global = addRecentTokenId(global, tokenId);
+
+  return updateCurrentAccountState(global, { currentTokenId: tokenId });
 });
 
 addActionHandler('showError', (global, actions, { error } = {}) => {

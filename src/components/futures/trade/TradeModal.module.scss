@@ -1,24 +1,20 @@
 @use "../../../styles/mixins";
 
 .dialog {
-  @include mixins.defaultAccent();
-
   overflow: hidden;
-  height: 41.25rem;
+  height: 45rem;
 
   @supports (height: var(--safe-area-bottom)) {
-    height: calc(41.25rem + var(--safe-area-bottom));
+    height: calc(45rem + var(--safe-area-bottom));
   }
 
   @include mixins.respond-above(xs) {
     max-width: 25.125rem;
-    height: 41.25rem;
+    height: 45rem;
   }
 }
 
 .receiptDialog {
-  @include mixins.defaultAccent();
-
   @include mixins.respond-above(xs) {
     max-width: 25.125rem;
   }
@@ -38,6 +34,20 @@
   flex-direction: column;
   flex-shrink: 0;
   gap: 1.25rem;
+}
+
+.reviewHeader {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 1.25rem;
+
+  margin-bottom: 1.25rem;
+}
+
+.reviewNotice {
+  padding-block: 0.5rem;
+  background-color: var(--color-background-yellow-14o);
 }
 
 // Together with the gap, 2rem separates the amount from the cards
@@ -74,34 +84,6 @@
   flex-direction: column;
   gap: 0.75rem;
   align-items: stretch;
-}
-
-// With the `0.875rem` padding of the modal footer, the fee line stands `1.25rem` below the content
-.reviewFooter {
-  gap: 0.5rem;
-  padding-top: 0.375rem;
-}
-
-.feeButton {
-  cursor: var(--custom-cursor, pointer);
-
-  align-self: center;
-
-  padding: 0;
-  border: none;
-
-  font-size: 0.8125rem;
-  font-weight: 600;
-  line-height: 1.125rem;
-  color: var(--color-gray-2);
-
-  background: none;
-}
-
-.feeModalContent {
-  @include mixins.defaultAccent();
-
-  gap: 1rem;
 }
 
 // The password form stacks its content without gaps, so the summary sets its own

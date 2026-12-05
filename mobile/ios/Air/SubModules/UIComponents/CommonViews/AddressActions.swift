@@ -1,6 +1,6 @@
 //
 //  AddressActions.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by nikstar on 22.11.2024.
 //

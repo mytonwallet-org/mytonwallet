@@ -92,7 +92,7 @@ private var sdkIndexFileURL: URL {
 }
 private let sdkReadAccessURL = sdkIndexFileURL.deletingLastPathComponent()
 
-// The bridge to use mytonwallet js logic in Swift applications.
+// The bridge to use My Wallet JS logic in Swift applications.
 public class JSWebViewBridge: UIViewController {
     
     private var webView: WKWebView?
@@ -469,7 +469,7 @@ public class JSWebViewBridge: UIViewController {
     }
     
     private func injectIfNeeded(attempt: Int = 0) {
-        // inject the js codes for mytonwallet logic here
+        // inject the js codes for My Wallet logic here
         let initApi = makeInitApi(langCode: LocalizationSupport.shared.langCode)
         webView?.evaluateJavaScript(initApi) { [weak self] (result, error) in
             if let error = error {
@@ -757,6 +757,7 @@ extension JSWebViewBridge: WKScriptMessageHandler { // todo: move to a separate 
                     do {
                         let envelope = try JSONSerialization.decode(ApiAgentV2ClientUpdateEnvelope.self, from: data)
                         guard envelope.type == .client else { return }
+                        if case .unknown = envelope.update { return }
                         WalletCoreData.notify(event: .agentV2(envelope.update))
                     } catch {
                         log.error("failed to decode Agent V2 update")
@@ -1143,6 +1144,14 @@ extension JSWebViewBridge: WKScriptMessageHandler { // todo: move to a separate 
                         log.error("updatePerpsPositionsUnavailable: \(error, .public)")
                     }
 
+                case "updateOperations":
+                    do {
+                        let update = try JSONSerialization.decode(ApiUpdate.UpdateOperations.self, from: data)
+                        WalletCoreData.notify(event: .updateOperations(update))
+                    } catch {
+                        log.error("updateOperations: \(error, .public)")
+                    }
+
                 case "updatePerpsAssets":
                     do {
                         let update = try JSONSerialization.decode(ApiUpdate.UpdatePerpsAssets.self, from: data)
@@ -1159,7 +1168,8 @@ extension JSWebViewBridge: WKScriptMessageHandler { // todo: move to a separate 
                         log.error("perpsOperationUpdated: \(error, .public)")
                     }
 
-                case "perpsPositionBuildComplete", "perpsDepositSubmitted", "perpsExecuteComplete", "perpsExecuteFailed":
+                case "perpsPositionBuildComplete", "perpsDepositSubmitted", "perpsExecuteComplete", "perpsExecuteFailed",
+                     "positionClosed", "walletWithdraw":
                     // Shared with the web flow. Native orders track their operation ID
                     // through PerpsStore; these legacy events have no operation ID.
                     break
@@ -1180,6 +1190,9 @@ extension JSWebViewBridge: WKScriptMessageHandler { // todo: move to a separate 
                         log.error("openUrl: \(error, .public)")
                     }
                     
+                case let updateType where WalletCoreAddons.handleUpdate(type: updateType, object: data):
+                    break
+
                 default:
                     log.error("UNKNOWN UPDATE DATA TYPE: \(updateType, .public)")
                     assertionFailure()

@@ -37,40 +37,16 @@ enum SplitHomeActionItem: CaseIterable, Hashable, Sendable {
 
     @MainActor
     static func availableItems(for account: MAccount) -> [Self] {
-        if account.isView {
-            var items: [Self] = account.supportsReceive ? [.deposit] : []
-            items.append(.scan)
-            return items
-        }
-
-        var items: [Self] = [.deposit]
-        if !ConfigStore.shared.shouldRestrictOnRamp,
-           OnRampCurrencyPolicy.defaultChain(for: account) != nil {
-            items.append(.buy)
-        }
-        if account.supportsSend {
-            items.append(.send)
-            if !ConfigStore.shared.shouldRestrictSell {
-                items.append(.sell)
-            }
-        }
-        if account.supportsSwap {
-            items.append(.swap)
-        }
-        if account.supportsEarn {
-            items.append(.earn)
-        }
-        items.append(.scan)
-        return items
+        account.homeActions.compactMap(Self.init(toolbarItem:))
     }
     
     @MainActor func perform(accountContext: AccountContext) {
         switch self {
         case .buy: AppActions.showBuyWithCard(accountContext: accountContext, chain: nil, push: nil)
         case .deposit: AppActions.showReceive(accountContext: accountContext, chain: nil)
-        case .earn: AppActions.showEarn(accountContext: accountContext, tokenSlug: nil)
+        case .earn: AppActions.showEarn(accountContext: accountContext, tokenId: nil)
         case .scan: AppActions.scanAndHandleQR(accountContext: accountContext)
-        case .sell: AppActions.showSell(accountContext: accountContext, tokenSlug: nil)
+        case .sell: AppActions.showSell(accountContext: accountContext, tokenId: nil)
         case .send: AppActions.showSend(accountContext: accountContext, prefilledValues: .init())
         case .swap:
             Task {

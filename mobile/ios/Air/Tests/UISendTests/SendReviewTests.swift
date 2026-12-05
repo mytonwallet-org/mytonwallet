@@ -116,7 +116,7 @@ final class SendReviewTests: XCTestCase {
             accountContext: AccountContext(source: .constant(account)),
             configuration: .init(
                 mode: .send, initialAddress: nil, initialAmount: nil, isMaxAmount: false,
-                initialTokenSlug: TONCOIN_SLUG, jettonAddress: nil,
+                initialTokenId: TONCOIN_TOKEN_ID, jettonAddress: nil,
                 initialComment: "", binaryPayload: nil, stateInit: nil
             ),
             flow: flow,

@@ -63,7 +63,7 @@ function BiometricsFlow({
       return (
         <>
           {renderHeader('Biometric Registration', onClose)}
-          <div className={styles.content}>
+          <div className={buildClassName(styles.content, 'custom-scroll')}>
             <AnimatedIconWithPreview
               tgsUrl={ANIMATED_STICKERS_PATHS.holdTon}
               previewUrl={ANIMATED_STICKERS_PATHS.holdTonPreview}
@@ -91,7 +91,7 @@ function BiometricsFlow({
       return (
         <>
           {renderHeader('Biometric Registration', onClose)}
-          <div className={styles.content}>
+          <div className={buildClassName(styles.content, 'custom-scroll')}>
             <AnimatedIconWithPreview
               tgsUrl={ANIMATED_STICKERS_PATHS.holdTon}
               previewUrl={ANIMATED_STICKERS_PATHS.holdTonPreview}

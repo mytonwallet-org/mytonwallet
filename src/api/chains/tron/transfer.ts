@@ -8,7 +8,6 @@ import type {
   ApiCheckTransactionDraftOptions,
   ApiCheckTransactionDraftResult,
   ApiFetchEstimateDieselResult,
-  ApiNetwork,
   ApiSubmitGasfullTransferOptions,
   ApiSubmitGasfullTransferResult,
 } from '../../types';
@@ -24,6 +23,7 @@ import { fetchChainParameters, getChainParameters, getTronClient } from './util/
 import { fetchStoredChainAccount, fetchStoredWallet } from '../../common/accounts';
 import { handleServerError } from '../../errors';
 import { getTrc20Balance, getWalletBalance } from './wallet';
+import { normalizeAddress } from './address';
 import { hexToString } from '../../../util/stringFormat';
 import { ONE_TRX, TRON_GAS } from './constants';
 
@@ -50,7 +50,7 @@ export async function checkTransactionDraft(
       return { error: ApiTransactionDraftError.InvalidToAddress };
     }
 
-    result.resolvedAddress = toAddress;
+    result.resolvedAddress = normalizeAddress(toAddress);
 
     const { address } = await fetchStoredWallet(accountId, 'tron');
     const [trxBalance, bandwidth, { energyUnitFee, bandwidthUnitFee }] = await Promise.all([
@@ -60,13 +60,17 @@ export async function checkTransactionDraft(
     ]);
 
     let fee: bigint;
+    let isEnoughToken = true;
 
     if (tokenAddress) {
+      const tokenBalance = await raceWithAbortSignal(() => getTrc20Balance(network, tokenAddress, address), signal);
+      // A token transfer above the balance is still broadcast, then fails on chain and burns the fee
+      isEnoughToken = amount === undefined || amount <= tokenBalance;
       fee = await estimateTrc20TransferFee(tronWeb, {
-        network,
         toAddress,
         tokenAddress,
         amount,
+        tokenBalance,
         energyUnitFee,
         fromAddress: address,
         signal,
@@ -91,24 +95,22 @@ export async function checkTransactionDraft(
       }
     }
 
-    const tokenSlug = tokenAddress
-      ? getTokenByAddress(tokenAddress, 'tron')!.slug
-      : getNativeToken('tron').slug;
+    const tokenId = tokenAddress
+      ? getTokenByAddress(tokenAddress, 'tron')!.tokenId
+      : getNativeToken('tron').tokenId;
 
     result.explainedFee = explainApiTransferFee({
       fee,
       realFee: fee,
-      tokenSlug,
+      tokenId,
     });
 
     const trxAmount = tokenAddress ? fee : (amount ?? 0n) + fee;
     const isEnoughTrx = trxBalance >= trxAmount;
 
-    if (!isEnoughTrx) {
+    if (!isEnoughTrx || !isEnoughToken) {
       result.error = ApiTransactionDraftError.InsufficientBalance;
     }
-
-    // todo: Check that the amount ≤ the token balance (in case of a token transfer)
 
     return result;
   } catch (err) {
@@ -165,6 +167,11 @@ export async function submitGasfullTransfer(
       const signedTx = await tronWeb.trx.sign(transaction, privateKey);
       const result = await tronWeb.trx.sendRawTransaction(signedTx);
 
+      // The node answers a rejected broadcast with a code instead of throwing
+      if (!result.result) {
+        return { error: getBroadcastError(result) };
+      }
+
       return { txId: result.transaction.txID, msgHashForCexSwap: result.transaction.txID };
     } else {
       const result = await tronWeb.trx.sendTransaction(toAddress, Number(amount), {
@@ -172,13 +179,7 @@ export async function submitGasfullTransfer(
       });
 
       if ('code' in result && !('result' in result && result.result)) {
-        const error = 'message' in result && result.message
-          ? hexToString(result.message)
-          : result.code.toString();
-
-        logDebugError('submitTransfer', { error, result });
-
-        return { error };
+        return { error: getBroadcastError(result) };
       }
 
       return { txId: result.transaction.txID, msgHashForCexSwap: result.transaction.txID };
@@ -193,24 +194,30 @@ export function fetchEstimateDiesel(accountId: string, tokenAddress: string): Ap
   return DIESEL_NOT_AVAILABLE;
 }
 
+function getBroadcastError(result: { code?: string | number; message?: string }) {
+  const error = result.message
+    ? hexToString(result.message)
+    : result.code !== undefined ? String(result.code) : ApiTransactionError.UnsuccesfulTransfer;
+
+  logDebugError('submitTransfer', { error, result });
+
+  return error;
+}
+
 async function estimateTrc20TransferFee(tronWeb: TronWeb, options: {
-  network: ApiNetwork;
   tokenAddress: string;
   toAddress: string;
   amount?: bigint;
+  tokenBalance: bigint;
   energyUnitFee: number;
   fromAddress: string;
   signal?: AbortSignal;
 }) {
   const {
-    network, tokenAddress, toAddress, energyUnitFee, fromAddress, signal,
+    tokenAddress, toAddress, tokenBalance, energyUnitFee, fromAddress, signal,
   } = options;
 
   let { amount } = options;
-  const tokenBalance = await raceWithAbortSignal(
-    () => getTrc20Balance(network, tokenAddress, fromAddress),
-    signal,
-  );
 
   if (!tokenBalance) {
     return TRON_GAS.transferTrc20Estimated;

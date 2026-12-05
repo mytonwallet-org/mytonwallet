@@ -169,7 +169,7 @@ struct SwapCexSubmissionTests {
             accountId: "test-mainnet",
             sellingToken: .TON_USDT,
             request: ApiSwapCexBuildRequest(
-                from: "ton-usdt", to: "ltc", fromChain: .ton,
+                from: "ton-usdt", to: "ltc",
                 cexLabel: .changelly, fromAmount: MDouble(36.45), toAddress: "recipient-address"
             ),
             shouldTransfer: shouldTransfer,
@@ -181,7 +181,7 @@ struct SwapCexSubmissionTests {
         let data = Data(#"""
         {
           "id":"swap-id", "timestamp":1770000000000,
-          "from":"ton-usdt", "fromAmount":"36.45", "to":"ltc", "toAmount":"0.6",
+          "from":"ton-usdt", "fromAmount":"36.45", "to":"litecoin:native", "toAmount":"0.6",
           "status":"pendingTrusted", "networkFee":"0.03", "swapFee":"0.004",
           "hashes":[], "transactionIds":{}, "cexLabel":"changelly",
           "cex":{"payinAddress":"deposit-address", "payoutAddress":"recipient-address",

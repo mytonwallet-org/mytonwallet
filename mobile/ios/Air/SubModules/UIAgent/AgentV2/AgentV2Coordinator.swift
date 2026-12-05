@@ -41,6 +41,7 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
         let threadId: String
         var localInputMessageId: String?
         var isRunning: Bool
+        var command: ApiAgentV2RunCommand?
         var isSupportAppend = false
         /// The run asks for a support operator, which a limit never holds back for Retry
         var isSupportRequest = false
@@ -48,6 +49,10 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
         var discussionSupportAccountId: String?
         /// The answers the run has started, which a stop ends whether or not their text is still coming
         var answerMessageIds: Set<String> = []
+        /// The server refused the run's message for files it no longer has, which upload again before it goes again
+        var hasStaleAttachments = false
+        /// The message's files uploaded again once, so another refusal of them fails the run
+        var hasRenewedAttachments = false
     }
 
     struct ResolvedAction: Sendable {
@@ -72,6 +77,7 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
         let isSupportAppend: Bool
         /// The bubble of a message sent to support, which stays while the limit holds it back
         let localInputMessageId: String?
+        let command: ApiAgentV2RunCommand?
     }
 
     /// A support request the server didn't take, which shows with its failure until the next question
@@ -79,6 +85,13 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
         let clientRunId: String
         let message: AgentV2NativeMessage
         let code: ApiAgentV2ErrorCode?
+    }
+
+    /// A message to support whose files failed to upload, which stays at the chat's end until sent again or dropped
+    struct FailedUpload {
+        let message: AgentV2NativeMessage
+        let attachments: [AgentSupportOutgoingAttachment]
+        let failure: AgentSupportUploadFailure
     }
 
     /// The hints a load got, `nil` when it failed
@@ -144,7 +157,9 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
         case .closed:
             return .closed
         case nil:
-            return .none
+            // A chat that opens with Contact Support's request waits for an operator from its first frame, until its
+            // thread says how support stands, unless the request fails
+            return opening?.isSupportRequest == true && error == nil ? .waiting : .none
         }
     }
 
@@ -153,6 +168,22 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
     }
 
     private(set) var failedSupportRequest: FailedSupportRequest?
+
+    /// Whether the server takes the user's files while support has the chat, as its check last answered
+    private(set) var supportAttachmentsStatus: ApiAgentV2SupportAttachmentsStatus?
+    private var supportAttachmentsStatusTask: Task<Void, Never>?
+    /// The user can attach files to a message: support has the chat and the server takes them
+    var canAttachToSupport: Bool {
+        isSupportActive && supportAttachmentsStatus == .available
+    }
+    /// The files of the messages to support that wait to upload or are on their way, by the message's id
+    private var outgoingAttachmentsByMessageId: [String: [AgentSupportOutgoingAttachment]] = [:]
+    /// The file on its way
+    private var uploadingAttachment: AgentSupportOutgoingAttachment?
+    /// Messages whose files failed to upload, in the order they were sent
+    private(set) var failedUploads: [FailedUpload] = []
+    /// The app's logs are being prepared for support
+    private(set) var isPreparingSupportLogs = false
 
     var isChatForegroundVisible: Bool { isChatVisible && !isInBackground }
     var isLoadingHistory: Bool { historyReadCount > 0 }
@@ -167,6 +198,7 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
     private(set) var userQuota: ApiAgentV2UserQuota?
     /// The pick of starter hints the chat shows until it shows them again on a new screen
     private(set) var hints: ApiAgentV2StarterHints?
+    let supportAvailability = AgentSupportRequest.AvailabilityCheck()
     private(set) var hasHintsLoadFailed = false
     /// A load of hints older than the latest one leaves the latest pick in place
     private var hintsLoadGeneration = 0
@@ -210,12 +242,7 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
         problemReportAvailability ?? true
     }
 
-    /// The user has allowed the Agent, as far as the chat knows: an opening whose consent read says so, or before its
-    /// read, as the app last knew it, or a thread loaded with consent
-    var hasConsent: Bool {
-        guard !needsConsentToSend, !needsOpeningConsent else { return false }
-        return isOpening ? hasOpeningConsent || client.isConsentKnownGiven : thread != nil
-    }
+    var hasConsent: Bool { hasOpeningConsent || client.isConsentKnownGiven }
 
     /// Reports waiting for the thread, which an opening creates
     private var threadWaiters: [CheckedContinuation<Void, Never>] = []
@@ -385,6 +412,12 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
             if case .question = source { return true }
             return false
         }
+
+        /// Contact Support's request, which opens a support ticket rather than asks the Agent
+        var isSupportRequest: Bool {
+            if case .question(_, .supportRequest?) = source { return true }
+            return false
+        }
     }
 
     private let newsRequest: ApiAgentV2ThreadNewsRequest?
@@ -439,15 +472,26 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
     private var openingMessageDates: [String: Date] = [:]
     private var openingCanonicalInputMessageId: String?
     private var hasOpeningConsent = false
+    private var hasReadConsent = false
     private(set) var needsOpeningConsent = false
-    /// A news discussion opened before the user allowed the Agent: its post and suggestions show, and its first
-    /// message, suggestion or recording asks for consent in the sheet
-    private(set) var needsConsentToSend = false
+    /// The message the SDK refused without the consent, which goes once the user allows the Agent, for the wallet it
+    /// was sent from
+    private struct PendingConsentRun {
+        let command: ApiAgentV2RunCommand
+        let localInputMessageId: String?
+        let accountId: String?
+        /// The chat could not send it once the user allowed the Agent, as a limit came meanwhile
+        var isUnsent = false
+    }
+
+    private var pendingConsentRun: PendingConsentRun?
+    var hasPendingConsentRun: Bool { pendingConsentRun != nil }
+    /// Messages to the Agent require consent; messages to active support do not
+    var needsConsentToSend: Bool { !hasConsent && !isSupportActive }
     /// A news discussion opening whose consent read hasn't answered, as it is under way or failed, without consent the
     /// app knows: whether what it sends needs the sheet is still unknown
     var isConsentToSendUnknown: Bool {
-        isOpening && opening?.isQuestion == false && !hasOpeningConsent && !needsConsentToSend
-            && !client.isConsentKnownGiven
+        isOpening && opening?.isQuestion == false && !hasReadConsent && !hasConsent
     }
     private(set) var isAcceptingOpeningConsent = false
     var resolveOpeningThread: ((ApiAgentV2ThreadSummary) -> Bool)?
@@ -529,8 +573,9 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
         !isSupportActive && isOpening && error != nil && startupTask == nil
             && activeRun?.isRunning != true && !isInputBlockedByLimit
     }
+    /// Support answers a support request, not the Agent, so no row shows the Agent thinking about it
     var showsOpeningTypingIndicator: Bool {
-        (opening?.isQuestion == true && isOpening || !queuedOpenings.isEmpty)
+        (opening?.isQuestion == true && opening?.isSupportRequest != true && isOpening || !queuedOpenings.isEmpty)
             && error == nil && !needsOpeningConsent && activeRun?.isRunning != false
     }
 
@@ -541,6 +586,7 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
     private var observers: [WeakObserver] = []
     private var startupTask: Task<Void, Never>?
     private var threadCreationTask: Task<ApiAgentV2ThreadSummary, Error>?
+    var isCreatingThread: Bool { threadCreationTask != nil }
     private var deletionTask: Task<Void, Error>?
     private(set) var isDeletingChat = false
     private var loadRetryTask: Task<Void, Never>?
@@ -563,6 +609,11 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
     private var hydrationGeneration = 0
     private var historyReadCount = 0
     private var supportPollingTimer: Timer?
+    private var supportPollingDeadline: TimeInterval?
+    private var supportDeliveryState = AgentV2SupportDeliveryState()
+    private var lastHistoryLoadedAt: TimeInterval?
+    private let supportConsumerId = "air-agent-chat-\(UUID().uuidString)"
+    private var supportRequestTask: Task<Void, Never>?
     private var supportRefreshTask: Task<Void, Never>?
     private var needsSupportRefresh = false
     private var isSupportRefreshDeferred = false
@@ -573,8 +624,6 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
     private var retiredRunIds = Set<String>()
     private var terminalErrorSourcesByClientRunId: [String: ErrorSource] = [:]
     private var failedMessageIdsByClientRunId: [String: String] = [:]
-    private var supportResendClientRunId: String?
-    private var supportRevisionConflictClientRunId: String?
     private var limitExpiryTask: Task<Void, Never>?
     private var errorSource: ErrorSource? {
         didSet {
@@ -601,6 +650,7 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
     private let activeAccount: @MainActor () -> MAccount?
     /// How often a chat support has reads its latest history while it shows
     private let supportPollingInterval: TimeInterval
+    private let supportNow: @MainActor () -> TimeInterval
 
     /// The wallet the user is in
     var activeAccountID: String? {
@@ -630,10 +680,12 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
         cachedHistory: AgentCachedHistory? = nil,
         isSummaryCached: Bool = false,
         supportPollingInterval: TimeInterval = AgentV2Coordinator.defaultSupportPollingInterval,
+        supportNow: @escaping @MainActor () -> TimeInterval = { Date.timeIntervalSinceReferenceDate },
         activeAccount: @escaping @MainActor () -> MAccount? = { AccountStore.account }
     ) {
         self.client = client
         self.supportPollingInterval = supportPollingInterval
+        self.supportNow = supportNow
         self.activeAccount = activeAccount
         self.thread = thread
         self.newsPreview = news
@@ -648,7 +700,6 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
         self.discussionNaming = discussionNaming
         self.discussionFollowups = discussionFollowups
         hasOpeningConsent = shouldDeferThread && client.isConsentKnownGiven
-        needsConsentToSend = shouldDeferThread && !hasOpeningConsent
         self.digestRequest = digestRequest
         if let digestRequest {
             opening = Opening(source: .digest(digestRequest))
@@ -678,6 +729,14 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
     }
 
     deinit {
+        if supportDeliveryState.isRequested {
+            let previous = supportRequestTask
+            let consumerId = supportConsumerId
+            Task { @MainActor [client] in
+                await previous?.value
+                await client.setSupportEventsRequested(consumerId: consumerId, isRequested: false)
+            }
+        }
         supportPollingTimer?.invalidate()
         supportRefreshTask?.cancel()
         startupTask?.cancel()
@@ -691,6 +750,7 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
 
     func start() {
         guard !isStopped, startupTask == nil, !hasHydratedMessages else { return }
+        refreshSupportAvailability()
         if isOpening {
             seedOpeningMessage()
             startOpening()
@@ -703,6 +763,10 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
                 self.resumeInitialContentWaiters()
                 self.startNextOpeningIfPossible()
             }
+            let consent = self.client.isConsentKnownGiven ? true : (try? await self.client.consent())
+            self.hasOpeningConsent = consent == true
+            self.hasReadConsent = consent != nil
+            guard !Task.isCancelled, !self.isStopped else { return }
             await self.prepareStartup {
                 if self.thread != nil {
                     await self.hydrate()
@@ -764,7 +828,7 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
 
     /// The availability, the quota and the problem report's availability, which the SDK gives only with consent
     private func loadStartupStatusIfNeeded() {
-        guard !isStopped, !needsConsentToSend, statusRefreshTask == nil else { return }
+        guard !isStopped, hasConsent, statusRefreshTask == nil else { return }
         statusRefreshTask = Task { [weak self, client] in
             async let availability: Void = client.loadAvailability()
             async let userQuota: Void = client.loadUserQuota()
@@ -839,14 +903,13 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
     }
 
     private func startNextOpeningIfPossible() {
-        guard !isStopped, startupTask == nil, hasHydratedMessages,
+        guard !isStopped, startupTask == nil, hasHydratedMessages, !hasPendingConsentRun,
               activeRun?.isRunning != true, !isOpening, !queuedOpenings.isEmpty else { return }
         invalidateRunLifecycle(clearsActiveRun: true)
         opening = queuedOpenings.removeFirst()
         openingFinished = false
         openingRunAttempted = false
         openingCanonicalInputMessageId = nil
-        hasOpeningConsent = true
         startOpening()
     }
 
@@ -868,18 +931,17 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
             do {
                 if !self.hasOpeningConsent {
                     self.hasOpeningConsent = try await self.client.consent()
+                    self.hasReadConsent = true
                     guard !Task.isCancelled, !self.isStopped else { return }
                     // The chat knows the user's consent, which its menu shows Report a Problem for, before its thread
                     defer { self.notifyObservers() }
-                    if opening.isQuestion {
+                    if opening.isQuestion && !opening.isSupportRequest {
                         self.needsOpeningConsent = !self.hasOpeningConsent
                         if self.needsOpeningConsent { return }
-                    } else {
-                        self.needsConsentToSend = !self.hasOpeningConsent
                     }
                 }
                 if self.isDeferredDiscussion {
-                    guard self.hasOpeningConsent else { return }
+                    guard self.hasOpeningConsent || self.isDiscussionSupportRequest else { return }
                     self.loadStartupStatusIfNeeded()
                     await self.statusRefreshTask?.value
                     guard !Task.isCancelled, !self.isStopped, !self.isWaitingForFirstDiscussionMessage else { return }
@@ -894,6 +956,9 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
                     let creation = Task { [client = self.client, weak self] in
                         guard let self, !self.isDeletingChat else { throw CancellationError() }
                         try Task.checkCancellation()
+                        if self.isDiscussionSupportRequest, !self.hasOpeningConsent {
+                            return try await client.createThread().thread
+                        }
                         switch opening.source {
                         case .question:
                             return try await client.createThread().thread
@@ -940,8 +1005,9 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
 
     private func sendOpening() {
         guard !isDeletingChat, !isStopped, let opening, opening.isQuestion else { return }
-        if let code = inputLimitErrorCode {
-            errorSource = .run(code)
+        if let code = inputLimitErrorCode,
+           !opening.isSupportRequest || isRateLimitWaiting {
+            errorSource = .run(opening.isSupportRequest ? .rateLimited : code)
             return
         }
         hasHydratedMessages = true
@@ -957,6 +1023,7 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
     func loadConsent() async throws -> Bool {
         if isDeferredDiscussion { await startupTask?.value }
         let hasConsent = try await client.consent()
+        hasReadConsent = true
         if hasConsent, isDeferredDiscussion {
             markConsentGiven()
             await statusRefreshTask?.value
@@ -967,9 +1034,13 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
     /// The opening's consent turned out given when read again before the sheet would ask: the opening goes on
     func confirmOpeningConsent() {
         guard needsOpeningConsent, startupTask == nil, !isStopped else { return }
-        hasOpeningConsent = true
+        markConsentGiven()
         needsOpeningConsent = false
-        startOpening()
+        if hasPendingConsentRun {
+            resumePendingConsentRun()
+        } else {
+            startOpening()
+        }
     }
 
     func acceptConsent() async throws {
@@ -981,11 +1052,10 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
         }
     }
 
-    /// The user allowed the Agent in the sheet a news discussion opened before consent asked with
+    /// The user allowed the Agent in the consent sheet
     func markConsentGiven() {
+        guard !hasOpeningConsent else { return }
         hasOpeningConsent = true
-        guard needsConsentToSend else { return }
-        needsConsentToSend = false
         statusRefreshTask?.cancel()
         statusRefreshTask = nil
         if isDeferredDiscussion || hostContextProvider.isAuthorityContextCurrent {
@@ -1001,17 +1071,21 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
             do {
                 try await self.client.acceptConsent()
                 guard !Task.isCancelled, !self.isStopped else { return }
-                self.hasOpeningConsent = true
+                self.markConsentGiven()
                 self.needsOpeningConsent = false
                 self.isAcceptingOpeningConsent = false
                 self.startupTask = nil
-                self.startOpening()
+                if self.hasPendingConsentRun {
+                    self.resumePendingConsentRun()
+                } else {
+                    self.startOpening()
+                }
             } catch {
                 guard !Task.isCancelled, !self.isStopped else { return }
                 self.isAcceptingOpeningConsent = false
                 self.startupTask = nil
                 if let displayError = AgentV2Copy.displayError(error) {
-                    if self.opening?.isQuestion == true {
+                    if self.opening?.isQuestion == true, !self.hasPendingConsentRun {
                         self.needsOpeningConsent = false
                         self.errorSource = .agentUnavailable
                     } else {
@@ -1022,6 +1096,85 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
             }
         }
         notifyObservers()
+    }
+
+    private func waitForRunConsent(_ command: ApiAgentV2RunCommand) {
+        pendingConsentRun = PendingConsentRun(
+            command: command,
+            localInputMessageId: activeRun?.localInputMessageId,
+            accountId: activeAccountID
+        )
+        invalidateRunLifecycle(clearsActiveRun: false)
+        limitRetry = nil
+        scheduleLimitExpiryUpdate()
+        errorSource = nil
+        runActivity = nil
+        needsOpeningConsent = true
+        notifyObservers(.runTerminated(.cancelled))
+    }
+
+    private func resumePendingConsentRun() {
+        guard var pending = pendingConsentRun, !isStopped else { return }
+        pendingConsentRun = nil
+        if isOpening { openingFinished = true }
+        let isSent = pending.accountId == activeAccountID && send(
+            input: pending.command.input,
+            entryPoint: pending.command.entryPoint,
+            followup: pending.command.followupOf,
+            localInputMessageId: pending.localInputMessageId
+        )
+        guard !isSent else { return }
+        pending.isUnsent = true
+        pendingConsentRun = pending
+        notifyObservers()
+    }
+
+    @discardableResult
+    func cancelPendingConsentRun() -> String? {
+        guard let pending = pendingConsentRun else { return nil }
+        releasePendingConsentRun(pending)
+        notifyObservers()
+        switch pending.command.input {
+        case .append(let text, _), .edit(_, let text): return text
+        case .regenerate: return nil
+        }
+    }
+
+    /// Takes the message held for the consent that can no longer go as it is, as its wallet is gone or the chat could
+    /// not send it once allowed, for the backend to fail it with Retry. Only a message to append is kept. A message with
+    /// files waits with them as a failed upload instead, which the backend has nothing to do with.
+    func takeUnsentPendingConsentRun() -> (text: String, localInputMessageId: String?)? {
+        guard let pending = pendingConsentRun, pending.isUnsent || pending.accountId != activeAccountID else {
+            return nil
+        }
+        if let messageId = pending.localInputMessageId,
+           let message = messages.first(where: { $0.id == messageId }),
+           let attachments = outgoingAttachmentsByMessageId.removeValue(forKey: messageId),
+           let kind = attachments.first?.kind {
+            failedUploads.append(FailedUpload(
+                message: message,
+                attachments: attachments,
+                failure: AgentSupportUploadFailure(reason: .other, kind: kind)
+            ))
+            releasePendingConsentRun(pending)
+            return nil
+        }
+        releasePendingConsentRun(pending)
+        guard case .append(let text, _) = pending.command.input else { return nil }
+        return (text, pending.localInputMessageId)
+    }
+
+    private func releasePendingConsentRun(_ pending: PendingConsentRun) {
+        pendingConsentRun = nil
+        needsOpeningConsent = false
+        if case .append = pending.command.input, let id = pending.localInputMessageId {
+            conversation.removeMessage(id: id)
+            outgoingAttachmentsByMessageId.removeValue(forKey: id)?.forEach(AgentSupportAttachmentFiles.delete)
+        }
+        if isOpening { openingFinished = true }
+        invalidateRunLifecycle(clearsActiveRun: true)
+        // An opening that came while the message waited goes on
+        startNextOpeningIfPossible()
     }
 
     func retryOpening() {
@@ -1108,6 +1261,7 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
                 onCompletion(true)
             } catch {
                 isDeletingChat = false
+                updateSupportDelivery()
                 onCompletion(false)
                 throw error
             }
@@ -1127,17 +1281,51 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
             needsSupportRefresh = true
             isSupportRefreshDeferred = false
         }
-        updateSupportPolling()
+        updateSupportDelivery()
         if thread?.support != nil { notifyObservers() }
         if isVisible {
+            if !wasVisible {
+                refreshSupportAvailability()
+                refreshSupportAttachmentsStatus()
+            }
             refreshProblemReportAvailability()
         }
     }
 
+    /// The SDK caches the server's capabilities, so each showing of the chat asks again cheaply
+    private func refreshSupportAttachmentsStatus() {
+        guard !isStopped, supportAttachmentsStatusTask == nil else { return }
+        supportAttachmentsStatusTask = Task { [weak self, client] in
+            let status: ApiAgentV2SupportAttachmentsStatus?
+            var isChecked = true
+            do {
+                status = try await client.supportAttachmentsStatus()
+            } catch {
+                status = nil
+                isChecked = false
+            }
+            guard let self, !self.isStopped else { return }
+            self.supportAttachmentsStatusTask = nil
+            // A check that failed, as over a bridge error, keeps the status and the files picked for it
+            guard isChecked, status != self.supportAttachmentsStatus else { return }
+            self.supportAttachmentsStatus = status
+            self.notifyObservers()
+        }
+    }
+
+    private func refreshSupportAvailability() {
+        guard !isStopped else { return }
+        let couldRequestSupport = supportAvailability.canRequest
+        supportAvailability.refresh(client: client) { [weak self] in
+            self?.notifyObservers()
+        }
+        if couldRequestSupport != supportAvailability.canRequest {
+            notifyObservers()
+        }
+    }
+
     private func refreshProblemReportAvailability() {
-        // A loaded thread means consent, which the SDK requires for the check, unless it is a news discussion's
-        // opened before consent
-        guard !isStopped, thread != nil, !needsConsentToSend else { return }
+        guard !isStopped, thread != nil, hasConsent else { return }
         problemReportAvailabilityTask?.cancel()
         problemReportAvailabilityTask = Task { [weak self, client] in
             let isAvailable = await client.problemReportAvailability()
@@ -1174,6 +1362,7 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
             sendChatActivity(false)
         }
         isStopped = true
+        updateSupportDelivery()
         isDiscussionSupportRequest = false
         supportPollingTimer?.invalidate()
         supportPollingTimer = nil
@@ -1190,6 +1379,11 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
         statusRefreshTask = nil
         problemReportAvailabilityTask?.cancel()
         problemReportAvailabilityTask = nil
+        supportAvailability.cancel()
+        supportAttachmentsStatusTask?.cancel()
+        supportAttachmentsStatusTask = nil
+        dropFailedUploads()
+        dropOutgoingAttachments()
         resumeThreadWaiters()
         WalletCoreData.remove(observer: self)
         hostContextProvider.stop()
@@ -1257,6 +1451,9 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
         hydrationGeneration += 1
         invalidateActionPresentations(threadId: thread.id)
         conversation.removeAllMessages()
+        // The messages left whose files waited, as one a limit held back for Retry
+        dropOutgoingAttachments()
+        dropFailedUploads()
         loadedOperatorMessageAt = nil
         stoppedAnswers.removeAll()
         unloadedMessageCount = 0
@@ -1324,6 +1521,79 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
         for waiter in waiters { waiter.resume() }
     }
 
+    /// Closes the chat's open support request; `false` when the server did not take it
+    func closeSupport() async -> Bool {
+        guard !isStopped, isSupportActive, let threadId = thread?.id else { return false }
+        do {
+            let updated = try await client.closeSupport(threadId: threadId)
+            guard !isStopped else { return false }
+            try bindThread(updated)
+            return true
+        } catch {
+            log.error("support close failed error=\(agentFailureSummary(error), .public)")
+            return false
+        }
+    }
+
+    /// The line of the closing of the chat's latest request, which asks for its rating while the request stays closed,
+    /// until the server has nothing to rate any more. A closing followed by a request belongs to an earlier one, as
+    /// while the history has yet to bring the closing of a reopened request.
+    var supportRatingMessageId: String? {
+        guard thread?.support?.state == .closed, !isShowingCachedMessages,
+              let lifecycleEvent = messages.last(where: { message in
+                  switch message.supportEvent {
+                  case .supportRequested, .supportClosed: true
+                  default: false
+                  }
+              }),
+              case .supportClosed = lifecycleEvent.supportEvent,
+              lifecycleEvent.id != unratableSupportClosingId else { return nil }
+        return lifecycleEvent.id
+    }
+
+    /// The rating of the latest closed request: the one being sent, or the server's
+    var supportRating: ApiAgentV2AnswerFeedback? {
+        supportRatingRequest?.value ?? thread?.support?.rating
+    }
+
+    private var supportRatingRequest: SupportRatingRequest?
+    private var unratableSupportClosingId: String?
+
+    /// Rates the latest closed request, which shows at once; only the latest rating settles it. Returns `false` when
+    /// the server did not take it. Once the server has nothing to rate, as after a reopening, the line no longer asks.
+    func rateSupport(_ value: ApiAgentV2AnswerFeedback) async -> Bool {
+        guard !isStopped, let closingId = supportRatingMessageId, let threadId = thread?.id else { return false }
+        let request = SupportRatingRequest(value: value)
+        supportRatingRequest = request
+        notifyObservers()
+        var updated: ApiAgentV2ThreadSummary?
+        var isUnavailable = false
+        do {
+            updated = try await client.rateSupport(threadId: threadId, value: value)
+        } catch {
+            isUnavailable = (error as? ApiAgentV2MutationError)?.code == .supportRatingUnavailable
+            if !isUnavailable { log.error("support rating failed error=\(agentFailureSummary(error), .public)") }
+        }
+        guard supportRatingRequest === request, !isStopped else { return true }
+        supportRatingRequest = nil
+        if let updated { try? bindThread(updated, notify: false) }
+        if isUnavailable {
+            unratableSupportClosingId = closingId
+            needsSupportRefresh = true
+            isSupportRefreshDeferred = false
+        }
+        notifyObservers()
+        return updated != nil || isUnavailable
+    }
+
+    private final class SupportRatingRequest {
+        let value: ApiAgentV2AnswerFeedback
+
+        init(value: ApiAgentV2AnswerFeedback) {
+            self.value = value
+        }
+    }
+
     /// Sets the rating of the complete answer `messageId`, or withdraws it with `nil`. The rating shows at once, and
     /// only the latest request of the answer settles it. Returns `false` when saving failed and the rating the server
     /// keeps shows again.
@@ -1375,7 +1645,7 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
             && (isSupportActive || activeRun?.isRunning == true && activeRun?.isSupportAppend == true)
         let fetchLifecycleGeneration = runGeneration
         historyReadCount += 1
-        updateSupportPolling()
+        updateSupportDelivery()
         var isHistoryReadEnded = false
         // The read ends before the chat hears of its result, so the chat reads a state without it, as the support it
         // offers again once a failed load is retried
@@ -1383,7 +1653,7 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
             guard !isHistoryReadEnded else { return }
             isHistoryReadEnded = true
             historyReadCount -= 1
-            updateSupportPolling()
+            updateSupportDelivery()
         }
         defer { endHistoryRead() }
         let isCacheable = canShowCachedHistory()
@@ -1472,6 +1742,7 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
             applyPendingFeedback()
             if !isMergingSupportHistory { nextMessageCursor = supportPages.gapCursor ?? page.nextCursor }
             hasHydratedMessages = true
+            lastHistoryLoadedAt = supportNow()
             scheduleLimitExpiryUpdate()
             let isHistoryCacheable = !page.messages.isEmpty && page.thread.news == nil && page.thread.digest == nil
             onCachedHistoryChange?(
@@ -1528,23 +1799,47 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
             && thread != nil && activeRun?.isRunning != true && !isLoadingHistory
     }
 
-    private func updateSupportPolling() {
-        let shouldPoll = !isStopped && !isDeletingChat && isChatForegroundVisible
-            && hasHydratedMessages && isSupportActive
-        if shouldPoll, supportPollingTimer == nil {
-            let timer = Timer(timeInterval: supportPollingInterval, repeats: true) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    guard let self, self.isSupportActive else { return }
-                    self.needsSupportRefresh = true
-                    self.isSupportRefreshDeferred = false
-                    self.updateSupportPolling()
-                }
-            }
-            supportPollingTimer = timer
-            RunLoop.main.add(timer, forMode: .common)
-        } else if !shouldPoll {
+    func updateSupportDelivery(_ event: AgentV2SupportDeliveryEvent? = nil, now: TimeInterval? = nil) {
+        let now = now ?? supportNow()
+        let previous = supportDeliveryState
+        var delivery = reduceAgentV2SupportDeliveryState(previous, event: .context(
+            threadId: thread?.id,
+            isActive: !isStopped && !isDeletingChat && hasHydratedMessages,
+            isVisible: isChatForegroundVisible,
+            hasSupport: isSupportActive,
+            lastHistoryLoadedAt: lastHistoryLoadedAt
+        ), now: now, pollingInterval: supportPollingInterval)
+        if let event {
+            delivery = reduceAgentV2SupportDeliveryState(
+                delivery, event: event, now: now, pollingInterval: supportPollingInterval
+            )
+        }
+        supportDeliveryState = delivery
+        if previous.isRequested != delivery.isRequested {
+            sendSupportEventsRequest(delivery.isRequested)
+        }
+        if delivery.refreshKind != nil {
+            needsSupportRefresh = true
+            isSupportRefreshDeferred = false
+        }
+        let nextRefreshAt = [delivery.nextPollAt, delivery.signalRefreshAt].compactMap { $0 }.min()
+        if nextRefreshAt != supportPollingDeadline {
             supportPollingTimer?.invalidate()
             supportPollingTimer = nil
+            supportPollingDeadline = nextRefreshAt
+            if let nextRefreshAt {
+                let timer = Timer(timeInterval: max(0, nextRefreshAt - now), repeats: true) { [weak self] timer in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.supportPollingTimer === timer else { return }
+                        self.supportPollingTimer?.invalidate()
+                        self.supportPollingTimer = nil
+                        self.supportPollingDeadline = nil
+                        self.updateSupportDelivery(.tick, now: max(self.supportNow(), nextRefreshAt))
+                    }
+                }
+                supportPollingTimer = timer
+                RunLoop.main.add(timer, forMode: .common)
+            }
         }
         if !isChatForegroundVisible || isStopped {
             supportRefreshTask?.cancel()
@@ -1555,7 +1850,16 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
             guard let self else { return }
             _ = await self.refreshSupportHistory()
             self.supportRefreshTask = nil
-            self.updateSupportPolling()
+            self.updateSupportDelivery()
+        }
+    }
+
+    private func sendSupportEventsRequest(_ isRequested: Bool) {
+        let previous = supportRequestTask
+        let consumerId = supportConsumerId
+        supportRequestTask = Task { [client] in
+            await previous?.value
+            await client.setSupportEventsRequested(consumerId: consumerId, isRequested: isRequested)
         }
     }
 
@@ -1570,12 +1874,12 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
         hydrationGeneration += 1
         let generation = hydrationGeneration
         let fetchRunGeneration = runGeneration
-        updateSupportPolling()
+        updateSupportDelivery()
         var hasAppliedHistory = false
         defer {
             historyReadCount -= 1
             isRefreshingSupportHistory = false
-            updateSupportPolling()
+            updateSupportDelivery()
             // The chat hears of the history once its read has ended, as a support that closed offers its request again
             if hasAppliedHistory { notifyObservers() }
         }
@@ -1614,6 +1918,7 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
             if previousThread != thread || previousMessages != messages {
                 AgentSearchProvider.shared.notifyConversationChanged()
             }
+            lastHistoryLoadedAt = supportNow()
             hasAppliedHistory = true
             return true
         } catch {
@@ -1624,6 +1929,26 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
                 needsSupportRefresh = true
             }
             return false
+        }
+    }
+
+    /// Reads the files of `messageId` with new links, which the chat then shows; nil when the read failed or the files
+    /// differ from those shown
+    func refreshAttachments(messageId: String) async -> [AgentSupportAttachment]? {
+        guard !isStopped, !isShowingCachedMessages, let threadId = thread?.id else { return nil }
+        do {
+            // The message's files alone, however far back it is
+            let attachments = try await client.messageAttachments(threadId: threadId, messageId: messageId)
+                .compactMap(AgentSupportAttachment.init)
+            guard !isStopped, isBoundThread(threadId) else { return nil }
+            let shown = messages.first { $0.id == messageId }?.attachments
+            guard attachments.map(\.id) == shown?.map(\.id) else { return nil }
+            conversation.setAttachments(id: messageId, attachments: attachments)
+            notifyObservers(.messageUpdated(id: messageId))
+            return attachments
+        } catch {
+            log.error("attachment links refresh failed error=\(agentFailureSummary(error), .public)")
+            return nil
         }
     }
 
@@ -1741,11 +2066,11 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
     func loadOlderMessages() async -> Bool {
         guard !isStopped, !isRefreshingSupportHistory, let threadId = thread?.id, let cursor = nextMessageCursor else { return false }
         historyReadCount += 1
-        updateSupportPolling()
+        updateSupportDelivery()
         var hasPrependedMessages = false
         defer {
             historyReadCount -= 1
-            updateSupportPolling()
+            updateSupportDelivery()
             // The chat hears of the older messages once their read has ended
             if hasPrependedMessages { notifyObservers() }
         }
@@ -1776,9 +2101,16 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
         entryPoint: ApiAgentV2EntryPoint? = .agentTab,
         followup: ApiAgentV2RunCommand.FollowUpReference? = nil,
         visibleText: String? = nil,
-        localInputMessageId: String? = nil
+        localInputMessageId: String? = nil,
+        attachments: [AgentSupportOutgoingAttachment] = []
     ) -> Bool {
         let isSupportRequest = Self.isSupportRequest(entryPoint)
+        if !attachments.isEmpty {
+            guard canAttachToSupport, case .append = input, followup == nil else {
+                holdUnsentAttachments(attachments, text: visibleText, localInputMessageId: localInputMessageId)
+                return false
+            }
+        }
         guard !isStopped,
               let threadId = thread?.id,
               activeRun?.isRunning != true,
@@ -1806,27 +2138,31 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
         }
         failedSupportRequest = nil
         let optimisticInputMessageId: String?
-        if let visibleText, !visibleText.isEmpty {
+        if let visibleText, !visibleText.isEmpty || !attachments.isEmpty {
             let messageId: String
             if case .append = input, let localInputMessageId {
                 messageId = localInputMessageId
             } else {
                 messageId = "local-\(UUID().uuidString.lowercased())"
             }
-            conversation.appendMessage(AgentV2NativeMessage(
+            var message = AgentV2NativeMessage(
                 id: messageId,
                 threadId: threadId,
                 role: .user,
                 text: visibleText
-            ))
+            )
+            message.attachments = attachments.map(\.displayAttachment)
+            conversation.appendMessage(message)
             optimisticInputMessageId = messageId
+            // The bubble shows its files as waiting to upload from its first frame
+            if !attachments.isEmpty {
+                outgoingAttachmentsByMessageId[messageId] = attachments
+            }
         } else {
             optimisticInputMessageId = localInputMessageId
         }
         let clientRunId = client.makeClientRunId()
-        if isSupportActive, case .append = input {
-            supportResendClientRunId = clientRunId
-        }
+        let isSupportAppend = if case .append = input { isSupportActive } else { false }
         replacedStoppedAnswers = replacedStoppedAnswerIds.isEmpty ? nil : (clientRunId, replacedStoppedAnswerIds)
         activeRun = RunState(
             generation: generation,
@@ -1836,7 +2172,7 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
             threadId: threadId,
             localInputMessageId: optimisticInputMessageId,
             isRunning: true,
-            isSupportAppend: supportResendClientRunId == clientRunId,
+            isSupportAppend: isSupportAppend,
             isSupportRequest: isSupportRequest
         )
         runActivity = nil
@@ -1851,6 +2187,11 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
             entryPoint: entryPoint,
             followupOf: followup
         )
+        activeRun?.command = command
+        if !isSupportRequest, !isSupportActive, !hasConsent {
+            waitForRunConsent(command)
+            return true
+        }
         runTask = Task { [weak self] in
             guard let self else { return }
             let terminalState: ApiAgentV2RunResultState
@@ -1877,36 +2218,66 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
                     return
                 }
                 self.activeRun?.isUnsubmittedDiscussionSupportRequest = false
-                var result = try await self.client.startRun(command)
-                guard !Task.isCancelled, self.isCurrentRun(generation), self.isBoundThread(threadId) else { return }
-                if self.supportRevisionConflictClientRunId == clientRunId, result.state != .cancelled {
-                    self.supportRevisionConflictClientRunId = nil
-                    guard self.activeRun?.isRunning == true else { return }
-                    let didHydrate = await self.hydrate(preservingLiveActions: true, isFailureSilent: true)
-                    guard !Task.isCancelled, self.isCurrentRun(generation), self.isBoundThread(threadId),
-                          self.activeRun?.isRunning == true else { return }
-                    guard didHydrate else {
-                        self.errorSource = .run(.threadRevisionConflict)
-                        self.settleRun(generation: generation, clientRunId: clientRunId, outcome: .failed)
-                        return
+                var command = command
+                var result: ApiAgentV2RunResult
+                let accountId = self.activeAccountID
+                repeat {
+                    if !attachments.isEmpty, let messageId = optimisticInputMessageId,
+                       case .append(let text, _) = command.input {
+                        guard let attachmentIds = await self.uploadAttachments(
+                            attachments,
+                            messageId: messageId,
+                            threadId: threadId,
+                            generation: generation,
+                            clientRunId: clientRunId
+                        ) else { return }
+                        // A video takes long to upload, and the wallet may have changed meanwhile: the message then
+                        // waits with its uploaded files as a failure to send again or drop, rather than going for
+                        // another wallet
+                        guard self.activeAccountID == accountId else {
+                            self.holdFailedUpload(
+                                messageId: messageId,
+                                failure: AgentSupportUploadFailure(reason: .other, kind: attachments[0].kind),
+                                generation: generation,
+                                clientRunId: clientRunId
+                            )
+                            return
+                        }
+                        command = ApiAgentV2RunCommand(
+                            clientRunId: command.clientRunId,
+                            threadId: command.threadId,
+                            expectedThreadRevision: command.expectedThreadRevision,
+                            input: .append(text: text, attachmentIds: attachmentIds),
+                            entryPoint: command.entryPoint,
+                            followupOf: command.followupOf
+                        )
+                        self.activeRun?.command = command
                     }
-                    result = try await self.client.startRun(ApiAgentV2RunCommand(
-                        clientRunId: clientRunId,
-                        threadId: threadId,
-                        expectedThreadRevision: self.currentRevision(),
-                        input: command.input,
-                        entryPoint: command.entryPoint,
-                        followupOf: command.followupOf
-                    ))
-                }
-                guard !Task.isCancelled,
-                      self.bindRunResult(result, generation: generation, threadId: threadId) else { return }
+                    result = try await self.client.startRun(command)
+                    guard !Task.isCancelled else { return }
+                } while self.forgetStaleAttachments(attachments, generation: generation)
+                guard self.bindRunResult(result, generation: generation, threadId: threadId) else { return }
                 self.reconcileRunInput(result)
                 terminalState = result.state
                 resultClientRunId = result.clientRunId
             } catch {
                 guard !Task.isCancelled, self.isCurrentRun(generation) else { return }
+                if AgentV2Copy.isConsentRequired(error) {
+                    // The run's command names the files uploaded already
+                    self.waitForRunConsent(self.activeRun?.command ?? command)
+                    return
+                }
                 log.error("run start failed error=\(agentFailureSummary(error), .public)")
+                // A message with files waits with them as a failure to send again or drop, rather than vanishing
+                if let messageId = optimisticInputMessageId, let kind = attachments.first?.kind {
+                    self.holdFailedUpload(
+                        messageId: messageId,
+                        failure: AgentSupportUploadFailure(reason: .other, kind: kind),
+                        generation: generation,
+                        clientRunId: clientRunId
+                    )
+                    return
+                }
                 let activeClientRunId = self.activeRun?.clientRunId
                 if self.replacedStoppedAnswers?.clientRunId == activeClientRunId {
                     self.replacedStoppedAnswers = nil
@@ -1943,6 +2314,197 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
         return true
     }
 
+    /// The ids of `attachments`, of which a message sent again uploaded some before; nil when one failed or the run
+    /// ended meanwhile. A failed message stays at the chat's end with its files and why they failed, until sent again.
+    private func uploadAttachments(
+        _ attachments: [AgentSupportOutgoingAttachment],
+        messageId: String,
+        threadId: String,
+        generation: Int,
+        clientRunId: String
+    ) async -> [String]? {
+        var attachmentIds: [String] = []
+        for attachment in attachments {
+            guard !Task.isCancelled, isCurrentRun(generation) else { return nil }
+            if let attachmentId = attachment.attachmentId {
+                attachmentIds.append(attachmentId)
+                continue
+            }
+            uploadingAttachment = attachment
+            notifyObservers(.messageUpdated(id: messageId))
+            do {
+                let attachmentId = try await uploadAgentSupportAttachment(
+                    client: client,
+                    threadId: threadId,
+                    attachment: attachment
+                ) { [weak self] in
+                    self?.notifyObservers(.messageUpdated(id: messageId))
+                }
+                attachment.attachmentId = attachmentId
+                AgentSupportMediaCache.adopt(attachment, as: attachmentId)
+                attachmentIds.append(attachmentId)
+                // A message dropped while its file uploaded goes no further
+                guard !Task.isCancelled, isCurrentRun(generation) else { return nil }
+            } catch {
+                if uploadingAttachment === attachment { uploadingAttachment = nil }
+                guard !Task.isCancelled, isCurrentRun(generation) else { return nil }
+                log.error("support upload failed error=\(agentFailureSummary(error), .public)")
+                holdFailedUpload(
+                    messageId: messageId,
+                    failure: AgentSupportUploadFailure(error: error, kind: attachment.kind),
+                    generation: generation,
+                    clientRunId: clientRunId
+                )
+                return nil
+            }
+        }
+        if attachments.contains(where: { $0 === uploadingAttachment }) { uploadingAttachment = nil }
+        notifyObservers(.messageUpdated(id: messageId))
+        return attachmentIds
+    }
+
+    /// The server drops a file no message took within an hour of its upload and refuses a message naming it. A run
+    /// refused so marks its files to upload again, once per send and only while each is still on the device; false
+    /// when the refusal fails the run instead.
+    private func markAttachmentsStale(clientRunId: String) -> Bool {
+        guard let run = activeRun, run.clientRunId == clientRunId, !run.hasRenewedAttachments,
+              let messageId = run.localInputMessageId,
+              let attachments = outgoingAttachmentsByMessageId[messageId], !attachments.isEmpty,
+              attachments.allSatisfy({ FileManager.default.fileExists(atPath: $0.fileURL.path) }) else { return false }
+        activeRun?.hasStaleAttachments = true
+        return true
+    }
+
+    /// Whether the run's message goes again: its files the server dropped forget their uploads, to upload anew
+    private func forgetStaleAttachments(_ attachments: [AgentSupportOutgoingAttachment], generation: Int) -> Bool {
+        guard isCurrentRun(generation), activeRun?.hasStaleAttachments == true else { return false }
+        activeRun?.hasStaleAttachments = false
+        activeRun?.hasRenewedAttachments = true
+        // The cross on a file stops its upload until the server takes the message
+        activeRun?.isConfirmed = false
+        for attachment in attachments {
+            attachment.attachmentId = nil
+            attachment.chunkedUpload = nil
+        }
+        return true
+    }
+
+    /// A message with files that support no longer takes, as one queued while support closed, stays with its files as
+    /// a failure to drop rather than vanishing
+    private func holdUnsentAttachments(
+        _ attachments: [AgentSupportOutgoingAttachment],
+        text: String?,
+        localInputMessageId: String?
+    ) {
+        guard let messageId = localInputMessageId, let threadId = thread?.id, let kind = attachments.first?.kind,
+              !failedUploads.contains(where: { $0.message.id == messageId }) else { return }
+        var message = AgentV2NativeMessage(id: messageId, threadId: threadId, role: .user, text: text ?? "")
+        message.attachments = attachments.map(\.displayAttachment)
+        failedUploads.append(FailedUpload(
+            message: message,
+            attachments: attachments,
+            failure: AgentSupportUploadFailure(reason: .supportClosed, kind: kind)
+        ))
+        notifyObservers()
+    }
+
+    private func holdFailedUpload(
+        messageId: String,
+        failure: AgentSupportUploadFailure,
+        generation: Int,
+        clientRunId: String
+    ) {
+        if let message = messages.first(where: { $0.id == messageId }),
+           let attachments = outgoingAttachmentsByMessageId.removeValue(forKey: messageId) {
+            failedUploads.append(FailedUpload(message: message, attachments: attachments, failure: failure))
+        }
+        conversation.removeMessage(id: messageId)
+        settleRun(generation: generation, clientRunId: clientRunId, outcome: .cancelled)
+    }
+
+    /// How the files of `messageId` upload, or why they failed; nil for a message with none on their way
+    func getAttachmentUpload(messageId: String) -> AgentAttachmentUploadState? {
+        if let failed = failedUploads.first(where: { $0.message.id == messageId }) {
+            return AgentAttachmentUploadState(progress: getUploadProgress(failed.attachments), failure: failed.failure)
+        }
+        guard let attachments = outgoingAttachmentsByMessageId[messageId],
+              attachments.contains(where: { $0.attachmentId == nil }) else { return nil }
+        return AgentAttachmentUploadState(progress: getUploadProgress(attachments))
+    }
+
+    private func getUploadProgress(_ attachments: [AgentSupportOutgoingAttachment]) -> [String: Double?] {
+        Dictionary(uniqueKeysWithValues: attachments.map { attachment in
+            (attachment.displayAttachment.id, getAgentAttachmentUploadProgress(
+                attachment,
+                isUploading: attachment === uploadingAttachment
+            ))
+        })
+    }
+
+    /// Drops the message `messageId` whose files upload or failed to: its upload stops, and its bubble and its files go.
+    /// The server forgets an upload left unfinished by itself.
+    func discardAttachmentMessage(messageId: String) {
+        if let index = failedUploads.firstIndex(where: { $0.message.id == messageId }) {
+            failedUploads.remove(at: index).attachments.forEach(AgentSupportAttachmentFiles.delete)
+            notifyObservers()
+            return
+        }
+        guard let run = activeRun, run.isRunning, run.localInputMessageId == messageId, !run.isConfirmed,
+              let attachments = outgoingAttachmentsByMessageId.removeValue(forKey: messageId),
+              attachments.contains(where: { $0.attachmentId == nil }) else { return }
+        if attachments.contains(where: { $0 === uploadingAttachment }) { uploadingAttachment = nil }
+        invalidateRunLifecycle(clearsActiveRun: false)
+        conversation.removeMessage(id: messageId)
+        attachments.forEach(AgentSupportAttachmentFiles.delete)
+        hostContextProvider.flushDeferredDynamicUpdate()
+        notifyObservers(.runTerminated(.cancelled))
+        startNextOpeningIfPossible()
+    }
+
+    /// The message `messageId` whose files failed to upload, as the user sends it again: its text and files, which keep
+    /// what they uploaded. Nil when it cannot go again.
+    func takeFailedUpload(messageId: String) -> FailedUpload? {
+        guard let index = failedUploads.firstIndex(where: { $0.message.id == messageId }),
+              failedUploads[index].failure.canRetry else { return nil }
+        let failed = failedUploads.remove(at: index)
+        notifyObservers()
+        return failed
+    }
+
+    /// Prepares the app's logs with `prepare` and gives them, while the chat shows the request's card as sharing; nil
+    /// when they could not be prepared, support no longer takes them or the user switched wallets meanwhile, as the
+    /// logs read the wallet they started in and would go in the name of another
+    func prepareSupportLogs(
+        _ prepare: @MainActor () async throws -> AgentSupportOutgoingAttachment
+    ) async -> AgentSupportOutgoingAttachment? {
+        guard !isPreparingSupportLogs, canAttachToSupport else { return nil }
+        isPreparingSupportLogs = true
+        notifyObservers()
+        defer {
+            isPreparingSupportLogs = false
+            notifyObservers()
+        }
+        let accountId = activeAccountID
+        guard let logs = try? await prepare() else { return nil }
+        guard !isStopped, canAttachToSupport, activeAccountID == accountId else {
+            AgentSupportAttachmentFiles.delete(logs)
+            return nil
+        }
+        return logs
+    }
+
+    private func dropFailedUploads() {
+        failedUploads.flatMap(\.attachments).forEach(AgentSupportAttachmentFiles.delete)
+        failedUploads.removeAll()
+    }
+
+    /// The files of the messages that wait to upload, are on their way or wait for the history's copy leave with them
+    private func dropOutgoingAttachments() {
+        outgoingAttachmentsByMessageId.values.joined().forEach(AgentSupportAttachmentFiles.delete)
+        outgoingAttachmentsByMessageId.removeAll()
+        uploadingAttachment = nil
+    }
+
     func bindDiscussionSupportRun(accountId: String?) {
         guard activeRun?.isSupportRequest == true, activeRun?.isConfirmed == false,
               activeRun?.isRunning == true else { return }
@@ -1968,6 +2530,8 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
     private func dropLocalSupportInput() {
         guard let run = activeRun, let localId = getLocalSupportInputId(of: run) else { return }
         conversation.removeMessage(id: localId)
+        // The history's copy of the message shows the server's files, so the local ones go
+        outgoingAttachmentsByMessageId.removeValue(forKey: localId)?.forEach(AgentSupportAttachmentFiles.delete)
     }
 
     /// The bubble of a message to support that `run` left under its local id, unless a limit holds it back for Retry
@@ -2017,6 +2581,7 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
 
     private func retryRun(clientRunId: String, threadId: String) {
         let retry = limitRetry
+        let command = retry?.command ?? (activeRun?.clientRunId == clientRunId ? activeRun?.command : nil)
         let generation = beginRunLifecycle(reusingClientRunId: clientRunId)
         if isOpening { errorSource = nil }
         activeRun = RunState(
@@ -2029,6 +2594,11 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
             isRunning: true,
             isSupportAppend: retry?.isSupportAppend == true
         )
+        activeRun?.command = command
+        if !hasConsent, !isSupportActive, let command, !Self.isSupportRequest(command.entryPoint) {
+            waitForRunConsent(command)
+            return
+        }
         scheduleLimitExpiryUpdate()
         notifyObservers()
 
@@ -2053,6 +2623,10 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
                 resultClientRunId = result.clientRunId
             } catch {
                 guard !Task.isCancelled, self.isCurrentRun(generation) else { return }
+                if AgentV2Copy.isConsentRequired(error), let command {
+                    self.waitForRunConsent(command)
+                    return
+                }
                 log.error("run retry failed error=\(agentFailureSummary(error), .public)")
                 let activeClientRunId = self.activeRun?.clientRunId
                 if !self.isOpening {
@@ -2112,6 +2686,7 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
         case .agentV2(let update):
             handle(update)
         case .configChanged:
+            refreshSupportAvailability()
             notifyObservers()
         case .accountChanged(let accountId, _):
             if activeRun?.discussionSupportAccountId != accountId {
@@ -2124,16 +2699,17 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
         case .applicationDidEnterBackground:
             isInBackground = true
             updateChatActivity()
-            updateSupportPolling()
+            updateSupportDelivery()
             if thread?.support != nil { notifyObservers() }
         case .applicationWillEnterForeground:
             isInBackground = false
+            if isChatVisible { refreshSupportAvailability() }
             updateChatActivity()
             if isSupportActive || needsSupportRefresh {
                 needsSupportRefresh = true
                 isSupportRefreshDeferred = false
             }
-            updateSupportPolling()
+            updateSupportDelivery()
             if thread?.support != nil { notifyObservers() }
         default:
             break
@@ -2145,9 +2721,21 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
         let change: AgentV2CoordinatorChange
         switch update {
         case .runtimeReady:
+            supportAvailability.cancel()
+            if isChatForegroundVisible { refreshSupportAvailability() }
             // A new SDK runtime starts with the chat inactive.
             updateChatActivity(resending: true)
+            updateSupportDelivery(.streamState(isOpen: false))
+            if supportDeliveryState.isRequested { sendSupportEventsRequest(true) }
             change = .reload
+        case .supportChanged(let threadId):
+            updateSupportDelivery(.supportChanged(threadId: threadId))
+            return
+        case .supportEventsState(let isOpen):
+            updateSupportDelivery(.streamState(isOpen: isOpen))
+            return
+        case .unknown:
+            return
         case .runStarted(let bound, let threadRevision, let inputMessageId):
             guard isBoundThread(bound.threadId),
                   !retiredClientRunIds.contains(bound.clientRunId),
@@ -2279,20 +2867,16 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
         case .runFailed(let bound, let clientRunId, let threadId, let messageId, let code, let retryable, let resetAt):
             let target = bound?.threadId ?? threadId
             guard let target, isBoundThread(target) else { return }
-            if code == .threadRevisionConflict, bound == nil, messageId == nil,
-               supportResendClientRunId == clientRunId,
-               let run = activeRun, run.generation == runGeneration, run.isRunning,
-               !run.isConfirmed, run.runId == nil,
-               run.clientRunId == clientRunId, run.threadId == target {
-                supportResendClientRunId = nil
-                supportRevisionConflictClientRunId = clientRunId
-                return
-            }
             guard let disposition = matchRunUpdate(
                     clientRunId: clientRunId,
                     runId: bound?.runId,
                     threadId: target
                   ) else { return }
+            // The run's task uploads the files again and starts the run once more, so the refusal shows nothing
+            if code == .attachmentInvalid, bound == nil, disposition == .active,
+               markAttachmentsStale(clientRunId: clientRunId) {
+                return
+            }
             let errorSource: ErrorSource = .run(code)
             let supportRequest = activeRun.flatMap { $0.clientRunId == clientRunId && $0.isSupportRequest ? $0 : nil }
             if let supportRequest, bound == nil {
@@ -2340,10 +2924,15 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
             }
             hostContextProvider.flushDeferredDynamicUpdate()
             if code == .threadRevisionConflict || code == .runReplayExpired {
+                let willHydrateOnResult = code == .threadRevisionConflict && !isOpening
+                    && disposition == .active && runTask != nil
                 if isOpening {
                     invalidateRunLifecycle(clearsActiveRun: true)
                 }
-                Task { [weak self] in await self?.hydrate() }
+                // The local run reads history before it presents the error. A second read can clear that error.
+                if !willHydrateOnResult {
+                    Task { [weak self] in await self?.hydrate() }
+                }
             }
             change = .runTerminated(.failed)
         case .runCancelled(let bound):
@@ -2598,15 +3187,14 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
             resetAt: resetAt,
             accountId: activeAccountID,
             isSupportAppend: isSupportAppend,
-            localInputMessageId: isSupportAppend ? run?.localInputMessageId : nil
+            localInputMessageId: isSupportAppend ? run?.localInputMessageId : nil,
+            command: run?.command
         )
     }
 
     private func beginRunLifecycle(reusingClientRunId: String? = nil) -> Int {
         runTask?.cancel()
         runTask = nil
-        supportResendClientRunId = nil
-        supportRevisionConflictClientRunId = nil
         stoppedThreadRevision = nil
         if let runId = activeRun?.runId {
             retiredRunIds.insert(runId)
@@ -2627,8 +3215,6 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
     private func invalidateRunLifecycle(clearsActiveRun: Bool) {
         runTask?.cancel()
         runTask = nil
-        supportResendClientRunId = nil
-        supportRevisionConflictClientRunId = nil
         if let runId = activeRun?.runId {
             retiredRunIds.insert(runId)
         }
@@ -2773,8 +3359,6 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
     ) {
         guard isCurrentRun(generation) else { return }
         runTask = nil
-        supportResendClientRunId = nil
-        supportRevisionConflictClientRunId = nil
         activeRun?.isRunning = false
         hostContextProvider.flushDeferredDynamicUpdate()
         let terminalErrorSource = clientRunId.flatMap {
@@ -2886,8 +3470,12 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
         if let boundThread = self.thread, boundThread.id != thread.id {
             throw AgentV2NativeContractError.threadBindingMismatch
         }
-        if self.thread?.support != thread.support,
-           self.thread?.support != nil || thread.support != nil {
+        // Support moves on while a request is under way, so an older thread, such as the answer to a close or a rating
+        // that a reply overtook, keeps the chat as it is, as on Android
+        if self.thread?.support != nil || thread.support != nil, thread.revision < currentRevision() { return }
+        // A rating changes nothing of the chat's support but the line that asks for it
+        if self.thread?.support?.state != thread.support?.state
+            || self.thread?.support?.lastOperatorMessageAt != thread.support?.lastOperatorMessageAt {
             needsSupportRefresh = true
             isSupportRefreshDeferred = false
         }
@@ -2905,7 +3493,7 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
             needsSupportRefresh = true
             isSupportRefreshDeferred = false
         }
-        updateSupportPolling()
+        updateSupportDelivery()
         // Reports waiting for the thread look again: it is there, or there is none to come
         resumeThreadWaiters()
         guard !isStopped else { return }

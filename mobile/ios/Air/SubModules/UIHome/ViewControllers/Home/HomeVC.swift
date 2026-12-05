@@ -38,7 +38,6 @@ public class HomeVC: ActivityListViewController, WSensitiveDataProtocol, HomeVMD
     let homeVM: HomeViewModel
     let headerViewModel: HomeHeaderViewModel
     let rootNavigationStyle: HomeRootNavigationStyle
-    private let showsActionsRow: Bool
     private let bodyAccountSource: AccountSource
     private struct AccountPresentation {
         let activities: ActivityPreviewViewModel
@@ -97,21 +96,31 @@ public class HomeVC: ActivityListViewController, WSensitiveDataProtocol, HomeVMD
     private let activitySectionDataProvider = HomeActivitySectionDataProvider()
     private let bannersSection = HomeBannersSection(topSpacing: 16, bottomSpacing: 0)
     private let perpsSections = HomePerpsSections()
+    /// Banners of the long operations the toast doesn't follow, such as a Deposit and Buy left running, under the actions
+    private let operationsSection = OperationsSectionDataProvider(id: "home-operations", topSpacing: 16)
+    private var operationsAccountId: String?
+    private var exploreAccountId: String?
     private var hasLivePerpsSections = false
     /// The account whose positions were read because none were known; cleared once they arrive.
     private var perpsReadAccountId: String?
     private var pendingPerpsUpdate: (accountID: String, apply: () -> Void)?
+    private var pendingAddonUpdates: [String: (accountID: String, apply: () -> Void)] = [:]
+    private(set) var isInView = false {
+        didSet { addonControllers.forEach { $0.visibilityDidChange() } }
+    }
+    private lazy var addonControllers: [any HomeSectionAddonController] = HomeSectionAddons.hooks.all.map { $0.makeController(self) }
 
     /// The SDK adapter supplies snapshots only for this home controller's currently selected account.
     /// Sections stay absent until configured; switching wallets cannot display the previous wallet's positions.
     public func updatePerpsSections(data: PerpsPositionsDisplayData?,
-                                   exploreDestinations: [HomeExploreDestination] = HomeExploreDestination.allCases,
+                                   exploreDestinations: [HomeExploreDestination]? = nil,
                                    onPositionAction: @escaping (PerpsHomeAction) -> Void,
                                    onExplore: @escaping (HomeExploreDestination) -> Void) {
         guard data == nil || data?.accountID == homeVM.account.id else { return }
-        if let data, data.accountID != displayedActivitiesAccountId {
+        let accountId = data?.accountID ?? (exploreDestinations == nil ? nil : homeVM.account.id)
+        if let accountId, accountId != displayedActivitiesAccountId {
             // Keep the old wallet's visible content intact until its replacement snapshot commits.
-            pendingPerpsUpdate = (data.accountID, { [weak self] in
+            pendingPerpsUpdate = (accountId, { [weak self] in
                 self?.updatePerpsSections(data: data, exploreDestinations: exploreDestinations,
                                           onPositionAction: onPositionAction, onExplore: onExplore)
             })
@@ -121,7 +130,8 @@ public class HomeVC: ActivityListViewController, WSensitiveDataProtocol, HomeVMD
         let animatePositions = data?.shouldAnimatePositionsChange(from: perpsSections.data) == true
             && viewIfLoaded?.window != nil && AppStorageHelper.animations && !UIAccessibility.isReduceMotionEnabled
         perpsSections.data = data
-        perpsSections.destinations = data == nil ? [] : exploreDestinations
+        exploreAccountId = accountId
+        perpsSections.destinations = exploreDestinations ?? (data == nil ? [] : HomeExploreDestination.allCases)
         perpsSections.onPositionAction = { [weak self] action in
             guard let self, let snapshot = perpsSections.data,
                   snapshot.accountID == displayedActivitiesAccountId, snapshot.accountID == homeVM.account.id else { return }
@@ -131,8 +141,8 @@ public class HomeVC: ActivityListViewController, WSensitiveDataProtocol, HomeVMD
             onPositionAction(action)
         }
         perpsSections.onExplore = { [weak self] destination in
-            guard let self, perpsSections.data?.accountID == displayedActivitiesAccountId,
-                  perpsSections.data?.accountID == homeVM.account.id,
+            guard let self, exploreAccountId == displayedActivitiesAccountId,
+                  exploreAccountId == homeVM.account.id,
                   perpsSections.destinations.contains(destination) else { return }
             onExplore(destination)
         }
@@ -140,9 +150,52 @@ public class HomeVC: ActivityListViewController, WSensitiveDataProtocol, HomeVMD
             applySnapshot(makeSnapshot(reconfiguringCustomSections: [perpsSections.positionsID, perpsSections.exploreID]), animatingDifferences: animatePositions)
         }
     }
+    /// The positions of an add-on's section in the selected wallet. Like the positions above, a section waits for its
+    /// wallet's snapshot to commit.
+    public func updateAddonPositionsSection(id: String, data: PerpsPositionsDisplayData?, onAction: @escaping (PerpsHomeAction) -> Void) {
+        guard let section = perpsSections.addonSection(id: id), data == nil || data?.accountID == homeVM.account.id else { return }
+        let accountId = data?.accountID ?? homeVM.account.id
+        if accountId != displayedActivitiesAccountId {
+            pendingAddonUpdates[id] = (accountId, { [weak self] in self?.updateAddonPositionsSection(id: id, data: data, onAction: onAction) })
+            return
+        }
+        pendingAddonUpdates[id] = nil
+        let animate = data?.shouldAnimatePositionsChange(from: section.descriptor.data) == true
+            && viewIfLoaded?.window != nil && AppStorageHelper.animations && !UIAccessibility.isReduceMotionEnabled
+        section.descriptor.data = data
+        section.descriptor.onAction = { [weak self, weak section] action in
+            guard let self, let snapshot = section?.descriptor.data,
+                  snapshot.accountID == displayedActivitiesAccountId, snapshot.accountID == homeVM.account.id else { return }
+            if case .position(let id) = action, !snapshot.positions.contains(where: { $0.id == id }) { return }
+            onAction(action)
+        }
+        if isViewLoaded, !isCommittingAccount {
+            applySnapshot(makeSnapshot(reconfiguringCustomSections: [id]), animatingDifferences: animate)
+        }
+    }
+
+    @objc private func addonFlagsDidChange() {
+        renderLivePerpsSections()
+    }
+
+    private func renderOperationsSection() {
+        let accountId = homeVM.account.id
+        OperationsStore.shared.load(accountId: accountId)
+        let cards = OperationsPresentation.shared.makeBanners(accountId: accountId)
+        let isStructureChanged = operationsAccountId != accountId || cards.map(\.id) != operationsSection.cards.map(\.id)
+        operationsAccountId = accountId
+        operationsSection.cards = cards
+        guard isViewLoaded, !isCommittingAccount, accountId == displayedActivitiesAccountId else { return }
+        if isStructureChanged {
+            applySnapshot(makeSnapshot(reconfiguringCustomSections: [operationsSection.id]), animatingDifferences: true)
+        } else {
+            reconfigureCustomSection(id: operationsSection.id, animated: true)
+        }
+    }
+
     private func renderLivePerpsSections() {
         let account = homeVM.account
-        guard PerpsAvailability.canRead(account) else {
+        guard account.network == .mainnet, account.byChain["arbitrum"] != nil else {
             // Leave explicit Lab injection alone while the live feature is disabled.
             if hasLivePerpsSections {
                 updatePerpsSections(data: nil, onPositionAction: { _ in }, onExplore: { _ in })
@@ -154,20 +207,26 @@ public class HomeVC: ActivityListViewController, WSensitiveDataProtocol, HomeVMD
         let store = PerpsStore.shared
         // The SDK pushes the active account's positions when they change. Read them here only while none are known,
         // as for an account without cached data or after caches were cleared.
-        if store.snapshots[account.id] != nil {
+        if !store.isSupported || store.snapshots[account.id] != nil {
             if perpsReadAccountId == account.id { perpsReadAccountId = nil }
         } else if perpsReadAccountId != account.id {
             perpsReadAccountId = account.id
             Task {
-                await store.loadCapabilities()
                 guard PerpsAvailability.canRead(account, store: store), store.snapshots[account.id] == nil else { return }
                 await store.refresh(accountId: account.id, includesHistory: false)
             }
         }
-        updatePerpsSections(data: PerpsHomeAdapter.positions(store: store, accountId: account.id),
+        updatePerpsSections(data: store.isSupported ? PerpsHomeAdapter.positions(store: store, accountId: account.id, isViewOnly: account.isView) : nil,
+            exploreDestinations: HomeExploreDestination.allCases.filter {
+                switch $0 {
+                case .futures: store.isSupported
+                case .market, .agent, .apps: true
+                default: HomeExploreAddons.addon(for: $0)?.isAvailable() == true
+                }
+            },
             onPositionAction: { action in
                 switch action {
-                case .position(let id): AppActions.showPerps(accountId: account.id, positionId: id)
+                case .position(let id): AppActions.showPerpsPosition(accountId: account.id, positionId: id)
                 case .refresh: Task { await store.refresh(accountId: account.id, includesHistory: false) }
                 case .allPositions: AppActions.showPerps(accountId: account.id, showsAllPositions: true)
                 default: break
@@ -178,6 +237,7 @@ public class HomeVC: ActivityListViewController, WSensitiveDataProtocol, HomeVMD
                 case .agent: AppActions.showAgentTab()
                 case .futures: AppActions.showPerps(accountId: account.id)
                 case .apps: AppActions.showExplore()
+                default: HomeExploreAddons.addon(for: destination)?.open(account.id)
                 }
             })
     }
@@ -187,6 +247,19 @@ public class HomeVC: ActivityListViewController, WSensitiveDataProtocol, HomeVMD
 
     public var onWalletAssetsEditingStateChange: (() -> Void)?
     public var onUpdateStatusChange: ((UpdateStatusView.State, Bool) -> Void)?
+    /// The row of actions under the card, where the toolbar's editor drops actions and lifts them off
+    public var cardActionsRow: any HomeToolbarEditorCardRow { actionsVC }
+    /// A held action under the card, for the toolbar's editor to lift: each state of the hold with its point in window
+    /// coordinates, the action, a view that draws its button, and whether the hold also opens the button's menu
+    public var onCardActionHold: ((UIGestureRecognizer.State, CGPoint, HomeToolbarItem, @escaping () -> UIView?, Bool) -> Void)? {
+        get { actionsVC.onHold }
+        set { actionsVC.onHold = newValue }
+    }
+    /// Whether the toolbar's editor can lift an action under the card now
+    public var canHoldCardAction: (() -> Bool)? {
+        get { actionsVC.canHold }
+        set { actionsVC.canHold = newValue }
+    }
     public private(set) var updateStatus: UpdateStatusView.State = .updated
 
     public var walletAssetsEditingNavigator: NftsEditingNavigator? {
@@ -219,8 +292,7 @@ public class HomeVC: ActivityListViewController, WSensitiveDataProtocol, HomeVMD
 
     public init(
         accountSource: AccountSource = .current,
-        rootNavigationStyle: HomeRootNavigationStyle = .standard,
-        showsActionsRow: Bool = true
+        rootNavigationStyle: HomeRootNavigationStyle = .standard
     ) {
         let homeVM = HomeViewModel(accountSource: accountSource)
         self.homeVM = homeVM
@@ -236,7 +308,6 @@ public class HomeVC: ActivityListViewController, WSensitiveDataProtocol, HomeVMD
             accountSource: bodyAccountSource
         )
         self.rootNavigationStyle = rootNavigationStyle
-        self.showsActionsRow = showsActionsRow
         headerViewModel = HomeHeaderViewModel(
             accountSource: accountSource,
             rootNavigationStyle: rootNavigationStyle
@@ -430,8 +501,6 @@ public class HomeVC: ActivityListViewController, WSensitiveDataProtocol, HomeVMD
         }
         collectionView.addSubview(actionsHostView)
         self.actionsHostView = actionsHostView
-        actionsHostView.isHidden = !showsActionsRow
-        actionsHostView.isUserInteractionEnabled = showsActionsRow
         updateScrollingHeaderTransforms()
         let actionsBottomConstraint = actionsHostView.bottomAnchor.constraint(equalTo: collectionView.contentLayoutGuide.topAnchor, constant: headerPlaceholderHeight).withPriority(.init(950))
         self.actionsBottomConstraint = actionsBottomConstraint
@@ -541,8 +610,13 @@ public class HomeVC: ActivityListViewController, WSensitiveDataProtocol, HomeVMD
 
         updateNavigationItem()
         observe { [weak self] in self?.renderLivePerpsSections() }
+        NotificationCenter.default.addObserver(self, selector: #selector(addonFlagsDidChange),
+                                               name: ConfigStore.addonFlagsDidChange, object: nil)
+        addonControllers.forEach { $0.start() }
+        observe { [weak self] in self?.renderOperationsSection() }
         observeCurrentAccount()
         observeActionsRowHeight()
+        actionsVC.onAnimatedHeightChange = { [weak self] in self?.actionsRowHeightChanged() }
         observe { [weak self] in
             guard let self else { return }
             let context = AccountContext(accountId: displayedActivitiesAccountId)
@@ -582,7 +656,7 @@ public class HomeVC: ActivityListViewController, WSensitiveDataProtocol, HomeVMD
 
     public override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-
+        isInView = true
         if appearedOneTime {
             return
         }
@@ -604,7 +678,6 @@ public class HomeVC: ActivityListViewController, WSensitiveDataProtocol, HomeVMD
     public override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         headerViewModel.isVisible = true
-        Task { await PerpsStore.shared.loadCapabilities() }
         collectionView.traceHome("home.appeared", "account=\(homeVM.account.id)")
         if rootNavigationStyle.usesTopTabs, !hasCompletedInitialTopTabsAppearance {
             updateSafeAreaInsets()
@@ -620,6 +693,7 @@ public class HomeVC: ActivityListViewController, WSensitiveDataProtocol, HomeVMD
 
     public override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        isInView = false
         headerViewModel.isVisible = false
     }
 
@@ -809,7 +883,7 @@ public class HomeVC: ActivityListViewController, WSensitiveDataProtocol, HomeVMD
         balanceHeaderView.calculatedHeight
     }
     var actionsHeight: CGFloat {
-        showsActionsRow ? actionsVC.calculatedHeight : 0
+        actionsVC.calculatedHeight
     }
     var actionsHeightWithSpacer: CGFloat {
         let actionsHeight = self.actionsHeight
@@ -837,7 +911,9 @@ public class HomeVC: ActivityListViewController, WSensitiveDataProtocol, HomeVMD
         ].compactMap { $0 }
         dataProviders.append(tokensSectionDataProvider)
         dataProviders.insert(bannersSection.descriptor, at: 0)
+        dataProviders.insert(operationsSection, at: 0)
         dataProviders.append(perpsSections.positionsDescriptor)
+        dataProviders.append(contentsOf: perpsSections.addonSections.map(\.descriptor) as [any CustomSectionDataProvider])
         if let assetsCustomSectionDescriptor {
             dataProviders.append(assetsCustomSectionDescriptor)
         }
@@ -862,6 +938,7 @@ public class HomeVC: ActivityListViewController, WSensitiveDataProtocol, HomeVMD
     private func customSectionIDs(for accountId: String) -> [String] {
         let account = AccountStore.get(accountId: accountId)
         var ids: [String] = []
+        if operationsAccountId == accountId, !operationsSection.cards.isEmpty { ids.append(operationsSection.id) }
         if bannersSection.isVisible { ids.append(bannersSection.id) }
         if account.byChain.values.contains(where: { $0.isMultisig == true }) {
             ids.append(multisigWalletWarningCustomSectionID)
@@ -870,11 +947,16 @@ public class HomeVC: ActivityListViewController, WSensitiveDataProtocol, HomeVMD
         if let data = perpsSections.data, data.accountID == accountId, !data.positions.isEmpty {
             ids.append(perpsSections.positionsID)
         }
+        for section in perpsSections.addonSections {
+            if let data = section.descriptor.data, data.accountID == accountId, !data.positions.isEmpty { ids.append(section.id) }
+        }
         if walletAssetsVC?.hasVisibleContent == true {
             ids.append(assetsCustomSectionID)
         }
-        ids.append(activityCustomSectionID)
-        if perpsSections.data?.accountID == accountId, !perpsSections.destinations.isEmpty { ids.append(perpsSections.exploreID) }
+        if !activitySectionDataProvider.hasEmptyHistory {
+            ids.append(activityCustomSectionID)
+        }
+        if exploreAccountId == accountId, !perpsSections.destinations.isEmpty { ids.append(perpsSections.exploreID) }
         return ids
     }
     public override var activeCustomSectionIDs: [String] {
@@ -1273,6 +1355,9 @@ public class HomeVC: ActivityListViewController, WSensitiveDataProtocol, HomeVMD
             let perpsUpdate = pendingPerpsUpdate
             pendingPerpsUpdate = nil
             if perpsUpdate?.accountID == accountId { perpsUpdate?.apply() }
+            let addonUpdates = pendingAddonUpdates
+            pendingAddonUpdates = [:]
+            for update in addonUpdates.values where update.accountID == accountId { update.apply() }
             _ = bannersSection.update(
                 accountContext: AccountContext(accountId: accountId),
                 canFloat: homeVM.isTrackingActiveAccount

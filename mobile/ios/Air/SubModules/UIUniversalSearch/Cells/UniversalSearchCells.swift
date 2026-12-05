@@ -109,6 +109,33 @@ final class UniversalSearchResolvingDomainCell: UniversalSearchBaseCell {
     }
 }
 
+/// A message under the results, whose text takes up to two lines
+@MainActor
+final class UniversalSearchNoteCell: UniversalSearchBaseCell {
+    override var usesDefaultSelectedAppearance: Bool { false }
+
+    func configure(text: String) {
+        contentConfiguration = UIHostingConfiguration {
+            HStack(spacing: 8) {
+                Image(systemName: "lock")
+                    .font(.system(size: 17))
+                    .foregroundStyle(Color.air.secondaryLabel)
+                    .frame(width: 24)
+                Text(text)
+                    .textStyle(.callout)
+                    .foregroundStyle(Color.air.primaryLabel)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        }
+        .margins(.all, 0)
+        .background(Color.clear)
+        accessibilityLabel = text
+        accessibilityTraits = .staticText
+    }
+}
+
 @MainActor
 final class UniversalSearchTextResultCell: UniversalSearchBaseCell {
     enum TitleStyle {

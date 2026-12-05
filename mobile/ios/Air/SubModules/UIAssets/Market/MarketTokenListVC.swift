@@ -16,7 +16,7 @@ public final class MarketTokenListVC: WViewController, UICollectionViewDelegate 
     private var dataSource: UICollectionViewDiffableDataSource<Section, String>!
 
     convenience init(title: String, tokens: [MarketToken]) {
-        self.init(title: title, tokens: tokens.map(\.presentation)) { AppActions.showTokenBySlug($0.token.slug) }
+        self.init(title: title, tokens: tokens.map(\.presentation)) { AppActions.showTokenByTokenId($0.token.tokenId) }
     }
 
     public init(title: String, tokens: [MarketItemDisplayData], onSelect: @escaping (MarketItemDisplayData) -> Void) {

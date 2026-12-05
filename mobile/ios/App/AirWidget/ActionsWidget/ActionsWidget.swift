@@ -34,7 +34,7 @@ struct ActionsWidgetView: View {
             case .neutral:
                 Color(UIColor(hex: "#F5F5F5"))
             case .vivid:
-                CardBackground(tokenSlug: TONCOIN_SLUG, tokenColor: nil)
+                CardBackground(tokenId: TONCOIN_TOKEN_ID, tokenColor: nil)
             }
         }
     }

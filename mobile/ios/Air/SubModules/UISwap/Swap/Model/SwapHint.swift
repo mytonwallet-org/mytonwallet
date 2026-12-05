@@ -12,9 +12,9 @@ enum SwapHint: Equatable {
         guard let hint, let sellingToken, let buyingToken else { return nil }
         switch hint.type {
         case "intermediate":
-            guard let slug = hint.token,
-                  let token = TokenStore.getToken(slug: slug),
-                  token.slug != sellingToken.slug, token.slug != buyingToken.slug else { return nil }
+            guard let tokenId = hint.token,
+                  let token = TokenStore.getToken(tokenId: tokenId),
+                  token.tokenId != sellingToken.tokenId, token.tokenId != buyingToken.tokenId else { return nil }
             return .intermediate(token: token, buyingToken: buyingToken)
         case "external":
             guard let providerName = hint.providerName, !providerName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -34,14 +34,14 @@ enum SwapHint: Equatable {
         guard let buyingToken, accountContext.account.supports(chain: buyingToken.chain) else { return nil }
         let balances = accountContext.balances
         if let sellingToken, accountContext.account.supports(chain: sellingToken.chain), case .cex(let estimate) = estimate,
-           balances[sellingToken.slug, default: 0] < estimate.fromMin.bigintAmount(decimals: sellingToken.decimals) {
+           balances[sellingToken.tokenId, default: 0] < estimate.fromMin.bigintAmount(decimals: sellingToken.decimals) {
             return .belowMinimum(chain: buyingToken.chain)
         }
-        if let sellingToken, sellingToken.slug != buyingToken.slug, balances[sellingToken.slug, default: 0] > 0 {
+        if let sellingToken, sellingToken.tokenId != buyingToken.tokenId, balances[sellingToken.tokenId, default: 0] > 0 {
             return nil
         }
-        let hasAlternativeToken = balances.contains { slug, balance in
-            slug != buyingToken.slug && balance > 0 && TokenStore.getToken(slug: slug)?.type != .lp_token
+        let hasAlternativeToken = balances.contains { tokenId, balance in
+            tokenId != buyingToken.tokenId && balance > 0 && TokenStore.getToken(tokenId: tokenId)?.type != .lp_token
         }
         return .receive(chain: buyingToken.chain, hasAlternativeToken: hasAlternativeToken)
     }

@@ -12,11 +12,11 @@ import type {
 } from '../agent/hooks/useAgentV2Dictation';
 
 import buildClassName from '../../util/buildClassName';
+import { getMicrophoneDeniedLangKey } from '../agent/helpers/dictationSupport';
 import { getAgentV2ErrorText } from './agentV2Copy';
 
 import useForceUpdate from '../../hooks/useForceUpdate';
 import useLang from '../../hooks/useLang';
-import { getMicrophoneDeniedLangKey } from '../agent/hooks/useAgentV2Dictation';
 
 import styles from './AgentStatusNotice.module.scss';
 

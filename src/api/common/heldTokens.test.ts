@@ -2,7 +2,7 @@ import {
   forgetAllHeldTokens,
   forgetHeldTokens,
   forgetOtherNetworksHeldTokens,
-  getHeldSlugs,
+  getHeldTokenIds,
   recordHeldTokens,
 } from './heldTokens';
 
@@ -16,17 +16,17 @@ describe('held tokens', () => {
   it('ignores the token accounts left with no balance', () => {
     recordHeldTokens(MAINNET_ACCOUNT, { 'ton-held': 5n, 'ton-spent': 0n });
 
-    expect(getHeldSlugs()).toEqual(new Set(['ton-held']));
+    expect(getHeldTokenIds()).toEqual(new Set(['ton-held']));
   });
 
   it('keeps the tokens a partial update says nothing about', () => {
     recordHeldTokens(MAINNET_ACCOUNT, { 'ton-a': 1n, 'ton-b': 2n });
     recordHeldTokens(MAINNET_ACCOUNT, { 'ton-a': 3n });
 
-    expect(getHeldSlugs()).toEqual(new Set(['ton-a', 'ton-b']));
+    expect(getHeldTokenIds()).toEqual(new Set(['ton-a', 'ton-b']));
   });
 
-  it('reports new slugs once, across accounts', () => {
+  it('reports new tokenIds once, across accounts', () => {
     expect(recordHeldTokens(MAINNET_ACCOUNT, { 'ton-a': 1n })).toBe(true);
     expect(recordHeldTokens(MAINNET_ACCOUNT, { 'ton-a': 2n })).toBe(false);
     expect(recordHeldTokens(OTHER_MAINNET_ACCOUNT, { 'ton-a': 1n })).toBe(false);
@@ -35,7 +35,7 @@ describe('held tokens', () => {
 
   it('reports nothing new for a balance that never was held', () => {
     expect(recordHeldTokens(MAINNET_ACCOUNT, { 'ton-spent': 0n })).toBe(false);
-    expect(getHeldSlugs().size).toBe(0);
+    expect(getHeldTokenIds().size).toBe(0);
   });
 
   it('drops an account on removal and leaves the others alone', () => {
@@ -43,7 +43,7 @@ describe('held tokens', () => {
     recordHeldTokens(OTHER_MAINNET_ACCOUNT, { 'ton-b': 1n });
     forgetHeldTokens(MAINNET_ACCOUNT);
 
-    expect(getHeldSlugs()).toEqual(new Set(['ton-b']));
+    expect(getHeldTokenIds()).toEqual(new Set(['ton-b']));
   });
 
   it('keeps a token another account still holds', () => {
@@ -51,7 +51,7 @@ describe('held tokens', () => {
     recordHeldTokens(OTHER_MAINNET_ACCOUNT, { 'ton-shared': 2n });
     forgetHeldTokens(MAINNET_ACCOUNT);
 
-    expect(getHeldSlugs()).toEqual(new Set(['ton-shared']));
+    expect(getHeldTokenIds()).toEqual(new Set(['ton-shared']));
   });
 
   it('keeps a token an account of the polled network still holds', () => {
@@ -59,7 +59,7 @@ describe('held tokens', () => {
     recordHeldTokens(MAINNET_ACCOUNT, { 'ton-shared': 2n });
     forgetOtherNetworksHeldTokens('mainnet');
 
-    expect(getHeldSlugs()).toEqual(new Set(['ton-shared']));
+    expect(getHeldTokenIds()).toEqual(new Set(['ton-shared']));
   });
 
   it('drops the networks that are no longer polled', () => {
@@ -67,6 +67,6 @@ describe('held tokens', () => {
     recordHeldTokens(TESTNET_ACCOUNT, { 'ton-b': 1n });
     forgetOtherNetworksHeldTokens('testnet');
 
-    expect(getHeldSlugs()).toEqual(new Set(['ton-b']));
+    expect(getHeldTokenIds()).toEqual(new Set(['ton-b']));
   });
 });

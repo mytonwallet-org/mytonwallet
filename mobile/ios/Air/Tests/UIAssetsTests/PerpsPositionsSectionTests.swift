@@ -9,7 +9,7 @@ struct PerpsPositionsSectionTests {
     private func data(account: String = "a", count: Int = 7) -> PerpsPositionsDisplayData {
         .init(accountID: account, totalValue: .fromDouble(130, .USD), profitLoss: .init("+$30 · 30%"),
               positions: (0..<count).map { .init(id: "position-\($0)", token: .TONCOIN,
-                directionAndLeverage: "Long 5x", value: "$130", profitLoss: .init("+$30 (30%)")) })
+                detail: "Long 5x", value: "$130", profitLoss: .init("+$30 (30%)")) })
     }
 
     @Test func previewHasSharedShowAllAndNoSeparatorAboveIt() {

@@ -3,7 +3,7 @@ import React, {
 } from '../../lib/teact/teact';
 import { getActions, withGlobal } from '../../global';
 
-import type { ApiCardInfo, ApiCardsInfo, ApiMtwCardType, ApiTokenWithPrice } from '../../api/types';
+import type { ApiCardInfo, ApiCardsInfo, ApiMwCardType, ApiTokenWithPrice } from '../../api/types';
 import type { LangFn } from '../../hooks/useLang';
 
 import { MW_CARDS_MINT_BASE_URL } from '../../config';
@@ -196,7 +196,7 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
   const mycoin = selectMycoin(global);
 
   return {
-    mycoinBalance: mycoin ? selectCurrentAccountTokenBalance(global, mycoin.slug) : 0n,
+    mycoinBalance: mycoin ? selectCurrentAccountTokenBalance(global, mycoin.tokenId) : 0n,
     toncoinBalance: selectCurrentToncoinBalance(global),
     mycoin,
   };
@@ -215,7 +215,7 @@ function renderMediaCard({
 }: {
   lang: LangFn;
   title: string;
-  type: ApiMtwCardType;
+  type: ApiMwCardType;
   cardInfo?: ApiCardInfo;
   mycoin?: ApiTokenWithPrice;
   mycoinBalance?: bigint;

@@ -51,7 +51,7 @@ struct TokenTradeMaxAmountTests {
     func `100% for a card becomes the card maximum, while a larger typed amount stays an error`() async throws {
         let model = makeSale(balance: TokenAmount.fromDouble(3_000, .TONCOIN).amount)
         defer { model.swap.estimate.pause() }
-        let cardMaximum = TokenAmount.fromDouble(try #require(Moonpay.Offramp.limitsBySlug[TONCOIN_SLUG]), .TONCOIN).amount
+        let cardMaximum = TokenAmount.fromDouble(try #require(Moonpay.Offramp.limitsByTokenId[TONCOIN_TOKEN_ID]), .TONCOIN).amount
         model.useFraction(100)
 
         model.selectCard(.EUR)
@@ -92,7 +92,7 @@ struct TokenTradeMaxAmountTests {
 private func makeSale(balance: BigInt, response: ApiSwapEstimateResponse? = nil) -> TokenTradeModel {
     let id = "trade-max-\(UUID().uuidString)-mainnet"
     let store = _BalancesStore.liveValue
-    store.for(accountId: id).replaceAll(byChain: [.ton: [TONCOIN_SLUG: balance]])
+    store.for(accountId: id).replaceAll(byChain: [.ton: [TONCOIN_TOKEN_ID: balance]])
     return withDependencies {
         $0[_TokenStore.self] = TokenStore
         $0[_BalancesStore.self] = store
@@ -114,7 +114,7 @@ private func makeSale(balance: BigInt, response: ApiSwapEstimateResponse? = nil)
 /// A quote whose network fee lowers the swap maximum below the balance.
 private func feeResponse() throws -> ApiSwapEstimateResponse {
     try JSONDecoder().decode(ApiSwapEstimateResponse.self, from: JSONSerialization.data(withJSONObject: [
-        "route": "dex", "from": TONCOIN_SLUG, "to": TON_USDT_SLUG,
+        "route": "dex", "from": TONCOIN_TOKEN_ID, "to": TON_USDT_TOKEN_ID,
         "fromAmount": "2.5", "toAmount": "12.5", "swapFee": "0", "toMinAmount": "12.4",
         "impact": 0.1, "dieselStatus": DieselStatus.notAvailable.rawValue,
         "networkFee": "0.1", "realNetworkFee": "0.05", "swapFeePercent": 0,

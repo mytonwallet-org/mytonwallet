@@ -125,7 +125,7 @@ final class SplitHomeAccountCrossfadeTests: XCTestCase {
         try await db.write { db in
             try account.insert(db)
             try _ActivityStore.AccountState(accountId: account.id, byId: [:], idsMain: [],
-                idsBySlug: [:], isMainHistoryEndReached: true, isHistoryEndReachedBySlug: [:]).insert(db)
+                idsByTokenId: [:], isMainHistoryEndReached: true, isHistoryEndReachedByTokenId: [:]).insert(db)
         }
         SettingsStore.liveValue.use(db: db)
         await _ActivityStore.shared.use(db: db)

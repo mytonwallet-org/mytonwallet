@@ -145,7 +145,7 @@ function canonicalFilterSet(filters: AgentWalletFilterSetV1): AgentWalletFilterS
 
 function canonicalAssetSelector(selector: AgentAssetSelector): AgentAssetSelector {
   return {
-    ...(selector.slug ? { slug: selector.slug } : {}),
+    ...(selector.tokenId ? { tokenId: selector.tokenId } : {}),
     ...(selector.chain ? { chain: selector.chain } : {}),
     ...(selector.tokenAddress ? { tokenAddress: selector.tokenAddress } : {}),
     ...(selector.symbol ? { symbol: selector.symbol.toLocaleUpperCase('en-US') } : {}),

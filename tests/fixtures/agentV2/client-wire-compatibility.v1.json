@@ -6,7 +6,7 @@
       "values": [
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 2,
@@ -14,7 +14,7 @@
         },
         {
           "type": "action",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 3,
@@ -30,7 +30,7 @@
         },
         {
           "type": "message_content_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 4,
@@ -38,7 +38,7 @@
         },
         {
           "type": "message_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 5,
@@ -46,7 +46,7 @@
         },
         {
           "type": "semantic_content",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 2,
@@ -58,7 +58,7 @@
         },
         {
           "type": "semantic_content",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 2,
@@ -70,7 +70,7 @@
         },
         {
           "type": "run_start",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "clientRunId": "44444444-4444-4444-8444-444444444444",
           "threadId": "33333333-3333-4333-8333-333333333333",
@@ -79,7 +79,7 @@
         },
         {
           "type": "thread",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "sequence": 6,
           "thread": {
@@ -95,7 +95,7 @@
         },
         {
           "type": "thread",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "sequence": 6,
           "thread": {
@@ -119,7 +119,7 @@
         },
         {
           "type": "tool_call",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "71717171-7171-4171-8171-717171717171",
           "sequence": 3,
           "toolCall": {
@@ -156,7 +156,7 @@
         },
         {
           "type": "semantic_content",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 2,
@@ -168,7 +168,7 @@
         },
         {
           "type": "text_draft",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 2,
@@ -177,7 +177,7 @@
         },
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 3,
@@ -191,7 +191,7 @@
       "values": [
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 2,
@@ -199,7 +199,7 @@
         },
         {
           "type": "action",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 3,
@@ -215,7 +215,7 @@
         },
         {
           "type": "message_content_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 4,
@@ -223,7 +223,7 @@
         },
         {
           "type": "message_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 5,
@@ -237,7 +237,7 @@
         {
           "type": "run_activity",
           "ephemeral": true,
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "sequence": 2,
           "code": "web.searching",
@@ -245,7 +245,7 @@
         },
         {
           "type": "run_activity",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "sequence": 3,
           "code": "web.reading_sources",
@@ -253,7 +253,7 @@
         },
         {
           "type": "tool_call",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "sequence": 3,
           "toolCall": {
@@ -295,7 +295,7 @@
         },
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "sequence": 4,
           "messageId": "22222222-2222-4222-8222-222222222222",
@@ -303,7 +303,7 @@
         },
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "sequence": 4,
           "messageId": "22222222-2222-4222-8222-222222222222",
@@ -311,7 +311,7 @@
         },
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "sequence": 5,
           "messageId": "22222222-2222-4222-8222-222222222222",
@@ -319,7 +319,7 @@
         },
         {
           "type": "action",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "sequence": 6,
           "messageId": "22222222-2222-4222-8222-222222222222",
@@ -335,7 +335,7 @@
         },
         {
           "type": "message_content_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "sequence": 5,
           "messageId": "22222222-2222-4222-8222-222222222222",
@@ -343,7 +343,7 @@
         },
         {
           "type": "message_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "sequence": 6,
           "messageId": "22222222-2222-4222-8222-222222222222",
@@ -356,7 +356,7 @@
       "values": [
         {
           "type": "tool_status",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "c1c1c1c1-c1c1-41c1-81c1-c1c1c1c1c1c1",
           "sequence": 4,
           "toolCallId": "c3c3c3c3-c3c3-43c3-83c3-c3c3c3c3c3c3",
@@ -364,7 +364,7 @@
         },
         {
           "type": "action",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "c1c1c1c1-c1c1-41c1-81c1-c1c1c1c1c1c1",
           "sequence": 6,
           "messageId": "c2c2c2c2-c2c2-42c2-82c2-c2c2c2c2c2c2",
@@ -380,13 +380,13 @@
               "activeAccountRef": "account_current"
             },
             "sourceAsset": {
-              "slug": "toncoin",
+              "tokenId": "ton:native",
               "chain": "ton",
               "symbol": "TON",
               "name": "Toncoin"
             },
             "destinationAsset": {
-              "slug": "usdton",
+              "tokenId": "ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs",
               "chain": "ton",
               "symbol": "USDT",
               "name": "Tether USD"
@@ -404,7 +404,7 @@
         },
         {
           "type": "message_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "c1c1c1c1-c1c1-41c1-81c1-c1c1c1c1c1c1",
           "sequence": 7,
           "messageId": "c2c2c2c2-c2c2-42c2-82c2-c2c2c2c2c2c2",
@@ -417,7 +417,7 @@
       "values": [
         {
           "type": "tool_status",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "d1d1d1d1-d1d1-41d1-81d1-d1d1d1d1d1d1",
           "sequence": 4,
           "toolCallId": "d3d3d3d3-d3d3-43d3-83d3-d3d3d3d3d3d3",
@@ -425,7 +425,7 @@
         },
         {
           "type": "action",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "d1d1d1d1-d1d1-41d1-81d1-d1d1d1d1d1d1",
           "sequence": 6,
           "messageId": "d2d2d2d2-d2d2-42d2-82d2-d2d2d2d2d2d2",
@@ -441,13 +441,13 @@
               "activeAccountRef": "account_current"
             },
             "sourceAsset": {
-              "slug": "usdton",
+              "tokenId": "ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs",
               "chain": "ton",
               "symbol": "USDT",
               "name": "Tether USD"
             },
             "destinationAsset": {
-              "slug": "toncoin",
+              "tokenId": "ton:native",
               "chain": "ton",
               "symbol": "TON",
               "name": "Toncoin"
@@ -465,7 +465,7 @@
         },
         {
           "type": "message_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "d1d1d1d1-d1d1-41d1-81d1-d1d1d1d1d1d1",
           "sequence": 7,
           "messageId": "d2d2d2d2-d2d2-42d2-82d2-d2d2d2d2d2d2",
@@ -478,7 +478,7 @@
       "values": [
         {
           "type": "followups",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "71717171-7171-4171-8171-717171717171",
           "sequence": 4,
           "messageId": "72727272-7272-4272-8272-727272727272",
@@ -502,7 +502,7 @@
         },
         {
           "type": "followups",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "76767676-7676-4676-8676-767676767676",
           "sequence": 4,
           "messageId": "77777777-7777-4777-8777-777777777777",
@@ -526,7 +526,7 @@
         },
         {
           "type": "followups",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "7b7b7b7b-7b7b-4b7b-8b7b-7b7b7b7b7b7b",
           "sequence": 4,
           "messageId": "7c7c7c7c-7c7c-4c7c-8c7c-7c7c7c7c7c7c",
@@ -540,7 +540,7 @@
         },
         {
           "type": "followups",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "80808080-8080-4080-8080-808080808080",
           "sequence": 4,
           "messageId": "81818181-8181-4181-8181-818181818181",
@@ -564,7 +564,7 @@
         },
         {
           "type": "followups",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "85858585-8585-4585-8585-858585858585",
           "sequence": 4,
           "messageId": "86868686-8686-4686-8686-868686868686",
@@ -592,7 +592,7 @@
       "schema": "AgentThreadMessagesPageV2",
       "values": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "thread": {
             "id": "56565656-5656-4656-8656-565656565656",
             "revision": 1,
@@ -629,7 +629,7 @@
           ]
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "thread": {
             "id": "56565656-5656-4656-8656-565656565656",
             "revision": 1,
@@ -704,7 +704,7 @@
       "values": [
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "41414141-4141-4141-8141-414141414141",
           "sequence": 4,
           "messageId": "45454545-4545-4545-8545-454545454545",
@@ -712,7 +712,7 @@
         },
         {
           "type": "message_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "41414141-4141-4141-8141-414141414141",
           "sequence": 6,
           "messageId": "45454545-4545-4545-8545-454545454545",
@@ -725,7 +725,7 @@
       "values": [
         {
           "type": "tool_call",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "31313131-3131-4131-8131-313131313131",
           "sequence": 3,
           "toolCall": {
@@ -763,7 +763,7 @@
         },
         {
           "type": "tool_call",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "71717171-7171-4171-8171-717171717171",
           "sequence": 3,
           "toolCall": {
@@ -797,7 +797,7 @@
         },
         {
           "type": "tool_call",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "75757575-7575-4575-8575-757575757575",
           "sequence": 3,
           "toolCall": {
@@ -831,7 +831,7 @@
               "chains": [],
               "assetSelectors": [
                 {
-                  "slug": "toncoin",
+                  "tokenId": "ton:native",
                   "chain": "ton"
                 }
               ],
@@ -848,7 +848,7 @@
         },
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "31313131-3131-4131-8131-313131313131",
           "sequence": 4,
           "messageId": "35353535-3535-4535-8535-353535353535",
@@ -856,7 +856,7 @@
         },
         {
           "type": "message_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "31313131-3131-4131-8131-313131313131",
           "sequence": 5,
           "messageId": "35353535-3535-4535-8535-353535353535",
@@ -869,7 +869,7 @@
       "values": [
         {
           "type": "action",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "51515151-5151-4151-8151-515151515151",
           "sequence": 3,
           "messageId": "52525252-5252-4252-8252-525252525252",
@@ -893,7 +893,7 @@
         },
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "51515151-5151-4151-8151-515151515151",
           "sequence": 4,
           "messageId": "52525252-5252-4252-8252-525252525252",
@@ -901,7 +901,7 @@
         },
         {
           "type": "message_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "51515151-5151-4151-8151-515151515151",
           "sequence": 5,
           "messageId": "52525252-5252-4252-8252-525252525252",
@@ -914,7 +914,7 @@
       "values": [
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "14141414-1414-4414-8414-141414141414",
           "sequence": 3,
           "messageId": "15151515-1515-4515-8515-151515151515",
@@ -922,7 +922,7 @@
         },
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "41414141-4141-4141-8141-414141414141",
           "sequence": 3,
           "messageId": "42424242-4242-4242-8242-424242424242",
@@ -930,7 +930,7 @@
         },
         {
           "type": "message_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "41414141-4141-4141-8141-414141414141",
           "sequence": 4,
           "messageId": "42424242-4242-4242-8242-424242424242",
@@ -943,7 +943,7 @@
       "values": [
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "22222222-2222-4222-8222-222222222222",
           "sequence": 3,
           "messageId": "23232323-2323-4323-8323-232323232323",
@@ -951,7 +951,7 @@
         },
         {
           "type": "message_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "22222222-2222-4222-8222-222222222222",
           "sequence": 4,
           "messageId": "23232323-2323-4323-8323-232323232323",
@@ -964,7 +964,7 @@
       "values": [
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "66666666-6666-4666-8666-666666666666",
           "sequence": 2,
           "messageId": "77777777-7777-4777-8777-777777777777",
@@ -977,7 +977,7 @@
       "values": [
         {
           "type": "tool_call",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "88888888-8888-4888-8888-888888888888",
           "sequence": 3,
           "toolCall": {
@@ -1016,7 +1016,7 @@
         },
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "88888888-8888-4888-8888-888888888888",
           "sequence": 4,
           "messageId": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
@@ -1024,7 +1024,7 @@
         },
         {
           "type": "message_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "88888888-8888-4888-8888-888888888888",
           "sequence": 5,
           "messageId": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
@@ -1037,7 +1037,7 @@
       "values": [
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
           "sequence": 4,
           "messageId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
@@ -1045,7 +1045,7 @@
         },
         {
           "type": "message_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
           "sequence": 5,
           "messageId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
@@ -1058,7 +1058,7 @@
       "values": [
         {
           "type": "action",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "12121212-1212-4212-8212-121212121212",
           "sequence": 3,
           "messageId": "13131313-1313-4313-8313-131313131313",
@@ -1074,7 +1074,7 @@
               "activeNetwork": "ton"
             },
             "asset": {
-              "slug": "gram",
+              "tokenId": "ton:native",
               "chain": "ton"
             },
             "localDraftRequired": false,
@@ -1086,7 +1086,7 @@
         },
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "12121212-1212-4212-8212-121212121212",
           "sequence": 4,
           "messageId": "13131313-1313-4313-8313-131313131313",
@@ -1094,7 +1094,7 @@
         },
         {
           "type": "message_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "12121212-1212-4212-8212-121212121212",
           "sequence": 5,
           "messageId": "13131313-1313-4313-8313-131313131313",
@@ -1107,7 +1107,7 @@
       "values": [
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "16161616-1616-4616-8616-161616161616",
           "sequence": 3,
           "messageId": "17171717-1717-4717-8717-171717171717",
@@ -1115,7 +1115,7 @@
         },
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "18181818-1818-4818-8818-181818181818",
           "sequence": 3,
           "messageId": "19191919-1919-4919-8919-191919191919",
@@ -1123,7 +1123,7 @@
         },
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "20202020-2020-4020-8020-202020202020",
           "sequence": 3,
           "messageId": "21212121-2121-4121-8121-212121212121",
@@ -1131,7 +1131,7 @@
         },
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "24242424-2424-4424-8424-242424242424",
           "sequence": 3,
           "messageId": "25252525-2525-4525-8525-252525252525",
@@ -1139,7 +1139,7 @@
         },
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "28282828-2828-4828-8828-282828282828",
           "sequence": 3,
           "messageId": "29292929-2929-4929-8929-292929292929",
@@ -1147,7 +1147,7 @@
         },
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "26262626-2626-4626-8626-262626262626",
           "sequence": 3,
           "messageId": "27272727-2727-4727-8727-272727272727",
@@ -1160,7 +1160,7 @@
       "values": [
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "22222222-2222-4222-8222-222222222222",
           "sequence": 3,
           "messageId": "23232323-2323-4323-8323-232323232323",
@@ -1168,7 +1168,7 @@
         },
         {
           "type": "message_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "22222222-2222-4222-8222-222222222222",
           "sequence": 4,
           "messageId": "23232323-2323-4323-8323-232323232323",
@@ -1176,7 +1176,7 @@
         },
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "24242424-2424-4424-8424-242424242424",
           "sequence": 3,
           "messageId": "25252525-2525-4525-8525-252525252525",
@@ -1184,7 +1184,7 @@
         },
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "26262626-2626-4626-8626-262626262626",
           "sequence": 3,
           "messageId": "27272727-2727-4727-8727-272727272727",
@@ -1192,7 +1192,7 @@
         },
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "28282828-2828-4828-8828-282828282828",
           "sequence": 3,
           "messageId": "29292929-2929-4929-8929-292929292929",
@@ -1200,7 +1200,7 @@
         },
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "30303030-3030-4030-8030-303030303030",
           "sequence": 3,
           "messageId": "31313131-3131-4131-8131-313131313131",
@@ -1208,7 +1208,7 @@
         },
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "32323232-3232-4232-8232-323232323232",
           "sequence": 3,
           "messageId": "33333333-3333-4333-8333-333333333333",
@@ -1221,7 +1221,7 @@
       "values": [
         {
           "type": "message_start",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "abababab-abab-4bab-8bab-abababababab",
           "sequence": 3,
           "messageId": "acacacac-acac-4cac-8cac-acacacacacac",
@@ -1231,7 +1231,7 @@
         },
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "abababab-abab-4bab-8bab-abababababab",
           "sequence": 4,
           "messageId": "acacacac-acac-4cac-8cac-acacacacacac",
@@ -1239,7 +1239,7 @@
         },
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "abababab-abab-4bab-8bab-abababababab",
           "sequence": 5,
           "messageId": "acacacac-acac-4cac-8cac-acacacacacac",
@@ -1247,7 +1247,7 @@
         },
         {
           "type": "message_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "abababab-abab-4bab-8bab-abababababab",
           "sequence": 6,
           "messageId": "acacacac-acac-4cac-8cac-acacacacacac",
@@ -1259,7 +1259,7 @@
       "schema": "AgentThreadMessagesPageV2",
       "values": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "thread": {
             "id": "aeaeaeae-aeae-4eae-8eae-aeaeaeaeaeae",
             "revision": 1,
@@ -1290,7 +1290,7 @@
       "values": [
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "b1b1b1b1-b1b1-41b1-81b1-b1b1b1b1b1b1",
           "sequence": 2,
           "messageId": "b2b2b2b2-b2b2-42b2-82b2-b2b2b2b2b2b2",
@@ -1298,7 +1298,7 @@
         },
         {
           "type": "action",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "b1b1b1b1-b1b1-41b1-81b1-b1b1b1b1b1b1",
           "sequence": 3,
           "messageId": "b2b2b2b2-b2b2-42b2-82b2-b2b2b2b2b2b2",
@@ -1315,7 +1315,7 @@
             },
             "productId": "liquid",
             "asset": {
-              "slug": "toncoin",
+              "tokenId": "ton:native",
               "chain": "ton",
               "symbol": "TON",
               "name": "Toncoin",
@@ -1332,7 +1332,7 @@
         },
         {
           "type": "message_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "b1b1b1b1-b1b1-41b1-81b1-b1b1b1b1b1b1",
           "sequence": 4,
           "messageId": "b2b2b2b2-b2b2-42b2-82b2-b2b2b2b2b2b2",
@@ -1344,7 +1344,7 @@
       "schema": "AgentThreadMessagesPageV2",
       "values": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "thread": {
             "id": "b5b5b5b5-b5b5-45b5-85b5-b5b5b5b5b5b5",
             "revision": 1,
@@ -1373,7 +1373,7 @@
                   "effect": "open_staking",
                   "productId": "liquid",
                   "asset": {
-                    "slug": "toncoin",
+                    "tokenId": "ton:native",
                     "chain": "ton",
                     "symbol": "TON",
                     "name": "Toncoin",
@@ -1398,7 +1398,7 @@
       "values": [
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
           "sequence": 4,
           "messageId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
@@ -1411,7 +1411,7 @@
       "values": [
         {
           "type": "tool_call",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "61616161-6161-4161-8161-616161616161",
           "sequence": 3,
           "toolCall": {
@@ -1447,7 +1447,7 @@
         },
         {
           "type": "tool_status",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "61616161-6161-4161-8161-616161616161",
           "sequence": 4,
           "toolCallId": "62626262-6262-4262-8262-626262626262",
@@ -1455,7 +1455,7 @@
         },
         {
           "type": "tool_status",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "61616161-6161-4161-8161-616161616161",
           "sequence": 4,
           "toolCallId": "62626262-6262-4262-8262-626262626262",
@@ -1463,7 +1463,7 @@
         },
         {
           "type": "tool_status",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "61616161-6161-4161-8161-616161616161",
           "sequence": 4,
           "toolCallId": "62626262-6262-4262-8262-626262626262",
@@ -1471,7 +1471,7 @@
         },
         {
           "type": "tool_status",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "61616161-6161-4161-8161-616161616161",
           "sequence": 4,
           "toolCallId": "62626262-6262-4262-8262-626262626262",
@@ -1479,7 +1479,7 @@
         },
         {
           "type": "message_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "61616161-6161-4161-8161-616161616161",
           "sequence": 5,
           "messageId": "64646464-6464-4464-8464-646464646464",
@@ -1492,7 +1492,7 @@
       "values": [
         {
           "type": "message_start",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "sequence": 2,
           "messageId": "22222222-2222-4222-8222-222222222222",
@@ -1501,7 +1501,7 @@
         },
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "sequence": 3,
           "messageId": "22222222-2222-4222-8222-222222222222",
@@ -1509,7 +1509,7 @@
         },
         {
           "type": "message_content_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "sequence": 4,
           "messageId": "22222222-2222-4222-8222-222222222222",
@@ -1517,7 +1517,7 @@
         },
         {
           "type": "message_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "sequence": 5,
           "messageId": "22222222-2222-4222-8222-222222222222",
@@ -1529,7 +1529,7 @@
       "schema": "AgentThreadMessagesPageV2",
       "values": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "thread": {
             "id": "33333333-3333-4333-8333-333333333333",
             "revision": 1,
@@ -1559,7 +1559,7 @@
       "values": [
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 2,
@@ -1567,7 +1567,7 @@
         },
         {
           "type": "action",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 3,
@@ -1583,7 +1583,7 @@
         },
         {
           "type": "message_content_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 4,
@@ -1591,7 +1591,7 @@
         },
         {
           "type": "message_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 5,
@@ -1604,7 +1604,7 @@
       "values": [
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 2,
@@ -1612,7 +1612,7 @@
         },
         {
           "type": "action",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 3,
@@ -1628,7 +1628,7 @@
         },
         {
           "type": "message_content_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 4,
@@ -1636,7 +1636,7 @@
         },
         {
           "type": "message_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 5,
@@ -1649,7 +1649,7 @@
       "values": [
         {
           "type": "tool_call",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "sequence": 2,
           "toolCall": {
@@ -1691,7 +1691,7 @@
         },
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 3,
@@ -1699,7 +1699,7 @@
         },
         {
           "type": "message_content_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 4,
@@ -1707,7 +1707,7 @@
         },
         {
           "type": "message_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 5,
@@ -1720,7 +1720,7 @@
       "values": [
         {
           "type": "tool_call",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "sequence": 2,
           "toolCall": {
@@ -1762,7 +1762,7 @@
         },
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 3,
@@ -1770,7 +1770,7 @@
         },
         {
           "type": "message_content_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 4,
@@ -1778,7 +1778,7 @@
         },
         {
           "type": "message_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 5,
@@ -1791,7 +1791,7 @@
       "values": [
         {
           "type": "tool_call",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "sequence": 2,
           "toolCall": {
@@ -1833,7 +1833,7 @@
         },
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 3,
@@ -1841,7 +1841,7 @@
         },
         {
           "type": "message_content_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 4,
@@ -1849,7 +1849,7 @@
         },
         {
           "type": "message_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 5,
@@ -1861,7 +1861,7 @@
       "schema": "AgentStreamEventV2",
       "values": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "createdAt": "2026-09-08T12:00:00.000Z",
@@ -1871,7 +1871,7 @@
           "contentKind": "markdown"
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "createdAt": "2026-09-08T12:00:00.000Z",
@@ -1900,7 +1900,7 @@
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "createdAt": "2026-09-08T12:00:00.000Z",
@@ -1909,7 +1909,7 @@
           "delta": "Before\n\n"
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "createdAt": "2026-09-08T12:00:00.000Z",
@@ -1921,7 +1921,7 @@
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "createdAt": "2026-09-08T12:00:00.000Z",
@@ -1930,7 +1930,7 @@
           "delta": "\n\nAfter"
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "createdAt": "2026-09-08T12:00:00.000Z",
@@ -1938,7 +1938,7 @@
           "sequence": 7
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "createdAt": "2026-09-08T12:00:00.000Z",
@@ -1952,7 +1952,7 @@
       "schema": "AgentThreadMessagesPageV2",
       "values": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "thread": {
             "id": "56565656-5656-4656-8656-565656565656",
             "revision": 1,
@@ -2010,7 +2010,7 @@
       "schema": "AgentStreamEventV2",
       "values": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "createdAt": "2026-09-08T12:00:00.000Z",
@@ -2020,7 +2020,7 @@
           "contentKind": "markdown"
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "createdAt": "2026-09-08T12:00:00.000Z",
@@ -2049,7 +2049,7 @@
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "createdAt": "2026-09-08T12:00:00.000Z",
@@ -2058,7 +2058,7 @@
           "delta": "Before\n\n"
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "createdAt": "2026-09-08T12:00:00.000Z",
@@ -2070,7 +2070,7 @@
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "createdAt": "2026-09-08T12:00:00.000Z",
@@ -2079,7 +2079,7 @@
           "delta": "\n\nAfter"
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "createdAt": "2026-09-08T12:00:00.000Z",
@@ -2088,7 +2088,7 @@
         },
         {
           "type": "action",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 8,
@@ -2103,7 +2103,7 @@
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "createdAt": "2026-09-08T12:00:00.000Z",
@@ -2117,7 +2117,7 @@
       "schema": "AgentThreadMessagesPageV2",
       "values": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "thread": {
             "id": "56565656-5656-4656-8656-565656565656",
             "revision": 1,
@@ -2187,7 +2187,7 @@
       "values": [
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 2,
@@ -2195,7 +2195,7 @@
         },
         {
           "type": "message_content_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 3,
@@ -2203,7 +2203,7 @@
         },
         {
           "type": "message_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 4,
@@ -2216,7 +2216,7 @@
       "values": [
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 2,
@@ -2224,7 +2224,7 @@
         },
         {
           "type": "message_content_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 3,
@@ -2232,7 +2232,7 @@
         },
         {
           "type": "message_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 4,
@@ -2245,7 +2245,7 @@
       "values": [
         {
           "type": "text_delta",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 2,
@@ -2258,7 +2258,7 @@
       "values": [
         {
           "type": "tool_call",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "88888888-8888-4888-8888-888888888888",
           "sequence": 3,
           "toolCall": {
@@ -2299,7 +2299,7 @@
       "values": [
         {
           "type": "tool_call",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "89898989-8989-4989-8989-898989898989",
           "sequence": 3,
           "toolCall": {
@@ -2338,7 +2338,7 @@
         },
         {
           "type": "tool_call",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "91919191-9191-4191-8191-919191919191",
           "sequence": 3,
           "toolCall": {
@@ -2379,7 +2379,7 @@
       "values": [
         {
           "type": "action",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "12121212-1212-4212-8212-121212121212",
           "sequence": 3,
           "messageId": "13131313-1313-4313-8313-131313131313",
@@ -2409,7 +2409,7 @@
       "values": [
         {
           "type": "action",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "12121212-1212-4212-8212-121212121212",
           "sequence": 4,
           "messageId": "13131313-1313-4313-8313-131313131313",
@@ -2440,7 +2440,7 @@
       "schema": "AgentStreamEventV2",
       "values": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "71717171-7171-4171-8171-717171717171",
           "messageId": "72727272-7272-4272-8272-727272727272",
           "createdAt": "2026-10-01T12:00:00.000Z",
@@ -2450,7 +2450,7 @@
           "contentKind": "markdown"
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "71717171-7171-4171-8171-717171717171",
           "messageId": "72727272-7272-4272-8272-727272727272",
           "createdAt": "2026-10-01T12:00:00.000Z",
@@ -2460,7 +2460,7 @@
           "delta": "See "
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "71717171-7171-4171-8171-717171717171",
           "messageId": "72727272-7272-4272-8272-727272727272",
           "createdAt": "2026-10-01T12:00:00.000Z",
@@ -2473,7 +2473,7 @@
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "71717171-7171-4171-8171-717171717171",
           "messageId": "72727272-7272-4272-8272-727272727272",
           "createdAt": "2026-10-01T12:00:00.000Z",
@@ -2483,7 +2483,7 @@
           "delta": "Help Center for details."
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "71717171-7171-4171-8171-717171717171",
           "messageId": "72727272-7272-4272-8272-727272727272",
           "createdAt": "2026-10-01T12:00:00.000Z",
@@ -2493,7 +2493,7 @@
           "delta": "See Help Center for details."
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "71717171-7171-4171-8171-717171717171",
           "messageId": "72727272-7272-4272-8272-727272727272",
           "createdAt": "2026-10-01T12:00:00.000Z",
@@ -2501,7 +2501,7 @@
           "sequence": 5
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "71717171-7171-4171-8171-717171717171",
           "messageId": "72727272-7272-4272-8272-727272727272",
           "createdAt": "2026-10-01T12:00:00.000Z",
@@ -2515,7 +2515,7 @@
       "schema": "AgentThreadMessagesPageV2",
       "values": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "thread": {
             "id": "73737373-7373-4373-8373-737373737373",
             "revision": 1,
@@ -2552,7 +2552,7 @@
       "schema": "AgentStreamEventV2",
       "values": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "71717171-7171-4171-8171-717171717171",
           "messageId": "72727272-7272-4272-8272-727272727272",
           "createdAt": "2026-10-01T12:00:00.000Z",
@@ -2567,10 +2567,65 @@
       ]
     },
     {
+      "schema": "AgentStreamEventV2",
+      "values": [
+        {
+          "protocolVersion": 4,
+          "runId": "71717171-7171-4171-8171-717171717171",
+          "messageId": "72727272-7272-4272-8272-727272727272",
+          "createdAt": "2026-10-01T12:00:00.000Z",
+          "type": "text_link",
+          "sequence": 3,
+          "link": {
+            "textOffset": 4,
+            "textLength": 10,
+            "url": "mtw://futures/open/hyperliquid%3Ahl%3AETH?side=short&session=71717171-7171-4171-8171-717171717171&account=account_72727272-7272-4272-8272-727272727272&collateralUsdc=42.75&leverage=3"
+          }
+        }
+      ],
+      "requiresFeatures": [
+        "futuresOpenLink"
+      ]
+    },
+    {
+      "schema": "AgentStreamEventV2",
+      "values": [
+        {
+          "protocolVersion": 4,
+          "runId": "71717171-7171-4171-8171-717171717171",
+          "messageId": "72727272-7272-4272-8272-727272727272",
+          "createdAt": "2026-10-01T12:00:00.000Z",
+          "type": "text_link",
+          "sequence": 3,
+          "link": {
+            "textOffset": 4,
+            "textLength": 10,
+            "url": "mtw://futures/close/hyperliquid%3Ahl%3AETH?session=71717171-7171-4171-8171-717171717171&account=account_72727272-7272-4272-8272-727272727272&side=short"
+          }
+        },
+        {
+          "protocolVersion": 4,
+          "runId": "71717171-7171-4171-8171-717171717171",
+          "messageId": "72727272-7272-4272-8272-727272727272",
+          "createdAt": "2026-10-01T12:00:00.000Z",
+          "type": "text_link",
+          "sequence": 3,
+          "link": {
+            "textOffset": 4,
+            "textLength": 10,
+            "url": "mtw://futures/edit/hyperliquid%3Ahl%3AETH?session=71717171-7171-4171-8171-717171717171&account=account_72727272-7272-4272-8272-727272727272"
+          }
+        }
+      ],
+      "requiresFeatures": [
+        "futuresPositionLink"
+      ]
+    },
+    {
       "schema": "AgentThreadMessagesPageV2",
       "values": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "thread": {
             "id": "73737373-7373-4373-8373-737373737373",
             "revision": 1,
@@ -2608,7 +2663,7 @@
       "values": [
         {
           "type": "tool_call",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "71717171-7171-4171-8171-717171717171",
           "sequence": 3,
           "toolCall": {
@@ -2650,7 +2705,7 @@
         },
         {
           "type": "message_content_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "71717171-7171-4171-8171-717171717171",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 5,
@@ -2658,7 +2713,7 @@
         },
         {
           "type": "message_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "71717171-7171-4171-8171-717171717171",
           "messageId": "22222222-2222-4222-8222-222222222222",
           "sequence": 6,
@@ -2670,21 +2725,47 @@
       "schema": "AgentFeatureCapabilitiesResponseV2",
       "values": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "walletQuery": {
             "status": "disabled"
           },
           "problemReport": {
             "status": "available"
+          },
+          "supportHandoff": {
+            "status": "disabled"
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "walletQuery": {
             "status": "disabled"
           },
           "problemReport": {
             "status": "disabled"
+          },
+          "supportHandoff": {
+            "status": "available"
+          },
+          "supportAttachments": {
+            "status": "available"
+          }
+        },
+        {
+          "protocolVersion": 4,
+          "walletQuery": {
+            "status": "disabled"
+          },
+          "problemReport": {
+            "status": "available"
+          },
+          "supportHandoff": {
+            "status": "available",
+            "replyTime": {
+              "isOnShift": false,
+              "typicalFirstReplySeconds": 540,
+              "nextShiftStartsAt": "2026-12-01T06:00:00.000Z"
+            }
           }
         }
       ]
@@ -2693,7 +2774,7 @@
       "schema": "AgentHintsResponseV2",
       "values": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "catalogVersion": "agent-starter-hints-v1",
           "items": [
             {
@@ -2722,7 +2803,7 @@
       "schema": "AgentHintPoolResponseV2",
       "values": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "catalogVersion": "agent-starter-hints-v2",
           "items": [
             {
@@ -2783,6 +2864,14 @@
               "group": "learn"
             },
             {
+              "id": "learn.tips",
+              "group": "learn"
+            },
+            {
+              "id": "learn.fun_fact",
+              "group": "learn"
+            },
+            {
               "id": "action.swap",
               "group": "action",
               "requiredActions": [
@@ -2832,7 +2921,7 @@
       "values": [
         {
           "type": "tool_call",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "sequence": 3,
           "toolCall": {
@@ -2892,7 +2981,7 @@
         },
         {
           "type": "tool_call",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "sequence": 3,
           "toolCall": {
@@ -2968,7 +3057,7 @@
         },
         {
           "type": "tool_call",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "sequence": 3,
           "toolCall": {
@@ -3076,7 +3165,7 @@
         },
         {
           "type": "tool_call",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "sequence": 3,
           "toolCall": {
@@ -3192,7 +3281,7 @@
       "schema": "AgentStreamEventV2",
       "values": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "c1c1c1c1-c1c1-41c1-81c1-c1c1c1c1c1c1",
           "messageId": "c2c2c2c2-c2c2-42c2-82c2-c2c2c2c2c2c2",
           "type": "message_start",
@@ -3201,7 +3290,7 @@
           "contentKind": "markdown"
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "c1c1c1c1-c1c1-41c1-81c1-c1c1c1c1c1c1",
           "messageId": "c2c2c2c2-c2c2-42c2-82c2-c2c2c2c2c2c2",
           "type": "text_delta",
@@ -3209,7 +3298,7 @@
           "delta": "Use the button to choose the payment asset and amount."
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "c1c1c1c1-c1c1-41c1-81c1-c1c1c1c1c1c1",
           "messageId": "c2c2c2c2-c2c2-42c2-82c2-c2c2c2c2c2c2",
           "type": "action",
@@ -3226,7 +3315,7 @@
               "activeAccountRef": "account_current"
             },
             "destinationAsset": {
-              "slug": "trx",
+              "tokenId": "tron:native",
               "chain": "tron",
               "symbol": "TRX",
               "name": "Tron",
@@ -3239,7 +3328,7 @@
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "c1c1c1c1-c1c1-41c1-81c1-c1c1c1c1c1c1",
           "messageId": "c2c2c2c2-c2c2-42c2-82c2-c2c2c2c2c2c2",
           "type": "message_content_end",
@@ -3247,7 +3336,7 @@
           "createdAt": "2026-10-07T07:48:53.000Z"
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "c1c1c1c1-c1c1-41c1-81c1-c1c1c1c1c1c1",
           "messageId": "c2c2c2c2-c2c2-42c2-82c2-c2c2c2c2c2c2",
           "type": "message_end",
@@ -3260,7 +3349,7 @@
       "schema": "AgentThreadMessagesPageV2",
       "values": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "thread": {
             "id": "56565656-5656-4656-8656-565656565656",
             "revision": 1,
@@ -3288,7 +3377,7 @@
                   "labelCode": "open_swap",
                   "effect": "open_swap",
                   "destinationAsset": {
-                    "slug": "trx",
+                    "tokenId": "tron:native",
                     "chain": "tron",
                     "symbol": "TRX",
                     "name": "Tron",
@@ -3309,7 +3398,7 @@
       "schema": "AgentThreadMessagesPageV2",
       "values": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "thread": {
             "id": "33333333-3333-4333-8333-333333333333",
             "revision": 4,
@@ -3329,7 +3418,7 @@
       "schema": "AgentThreadMessagesPageV2",
       "values": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "thread": {
             "id": "34343434-3434-4434-8434-343434343434",
             "revision": 2,
@@ -3372,7 +3461,7 @@
       "values": [
         {
           "type": "action",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "12121212-1212-4212-8212-121212121212",
           "sequence": 4,
           "messageId": "13131313-1313-4313-8313-131313131313",
@@ -3395,7 +3484,7 @@
               "addressRef": "address-current-contact"
             },
             "asset": {
-              "slug": "toncoin",
+              "tokenId": "ton:native",
               "chain": "ton"
             },
             "isMaxAmount": true
@@ -3411,7 +3500,7 @@
       "values": [
         {
           "type": "tool_call",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "91919191-9191-4919-9191-919191919191",
           "sequence": 3,
           "toolCall": {
@@ -3452,7 +3541,7 @@
       "values": [
         {
           "type": "tool_call",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "91919191-9191-4919-9191-919191919191",
           "sequence": 3,
           "toolCall": {
@@ -3489,7 +3578,7 @@
       "schema": "AgentThreadMessagesPageV2",
       "values": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "thread": {
             "id": "33333333-3333-4333-8333-333333333333",
             "revision": 2,
@@ -3538,7 +3627,7 @@
       "schema": "AgentThreadMessagesPageV2",
       "values": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "thread": {
             "id": "39393939-3939-4939-8939-393939393939",
             "revision": 2,
@@ -3587,7 +3676,7 @@
       ],
       "values": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "thread": {
             "id": "33333333-3333-4333-8333-333333333333",
             "revision": 5,
@@ -3657,7 +3746,7 @@
       "values": [
         {
           "type": "thread",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "sequence": 2,
           "thread": {
@@ -3674,11 +3763,446 @@
         },
         {
           "type": "message_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "44444444-4444-4444-8444-000000000005",
           "sequence": 3,
           "finishReason": "delivered_to_support"
+        }
+      ]
+    },
+    {
+      "schema": "AgentApiErrorV2",
+      "values": [
+        {
+          "protocolVersion": 4,
+          "error": {
+            "code": "client_update_required",
+            "retryable": false
+          }
+        }
+      ]
+    },
+    {
+      "schema": "AgentApiErrorV2",
+      "requiresFeatures": [
+        "supportTicketOpenElsewhere"
+      ],
+      "values": [
+        {
+          "protocolVersion": 4,
+          "error": {
+            "code": "support_ticket_open_elsewhere",
+            "retryable": false,
+            "threadId": "33333333-3333-4333-8333-333333333333"
+          }
+        }
+      ]
+    },
+    {
+      "schema": "AgentThreadMessagesPageV2",
+      "requiresFeatures": [
+        "supportHandoff"
+      ],
+      "values": [
+        {
+          "protocolVersion": 4,
+          "thread": {
+            "id": "33333333-3333-4333-8333-333333333333",
+            "revision": 7,
+            "createdAt": "2026-07-12T00:00:00.000Z",
+            "updatedAt": "2026-07-12T00:00:00.000Z",
+            "lastActivityAt": "2026-07-12T00:00:00.000Z",
+            "messageCount": 2,
+            "support": {
+              "state": "operator",
+              "lastOperatorMessageAt": "2026-11-20T09:05:00.000Z"
+            }
+          },
+          "messages": [
+            {
+              "id": "44444444-4444-4444-8444-000000000011",
+              "threadId": "33333333-3333-4333-8333-333333333333",
+              "role": "user",
+              "status": "complete",
+              "createdAt": "2026-11-20T09:00:00.000Z",
+              "content": {
+                "kind": "markdown",
+                "text": "Photos"
+              }
+            },
+            {
+              "id": "44444444-4444-4444-8444-000000000012",
+              "threadId": "33333333-3333-4333-8333-333333333333",
+              "role": "operator",
+              "status": "complete",
+              "createdAt": "2026-11-20T09:05:00.000Z",
+              "text": "Photo",
+              "author": {
+                "operatorId": "support-42",
+                "name": "Alex",
+                "avatarUrl": "/api/v2/support/operators/support-42/avatar?v=abc123"
+              }
+            },
+            {
+              "id": "44444444-4444-4444-8444-000000000013",
+              "threadId": "33333333-3333-4333-8333-333333333333",
+              "role": "user",
+              "status": "complete",
+              "createdAt": "2026-11-20T09:06:00.000Z",
+              "content": {
+                "kind": "markdown",
+                "text": "Log file"
+              }
+            },
+            {
+              "id": "44444444-4444-4444-8444-000000000015",
+              "threadId": "33333333-3333-4333-8333-333333333333",
+              "role": "user",
+              "status": "complete",
+              "createdAt": "2026-11-20T09:07:00.000Z",
+              "content": {
+                "kind": "markdown",
+                "text": "Videos"
+              }
+            },
+            {
+              "id": "44444444-4444-4444-8444-000000000016",
+              "threadId": "33333333-3333-4333-8333-333333333333",
+              "role": "operator",
+              "status": "complete",
+              "createdAt": "2026-11-20T09:08:00.000Z",
+              "text": "Photo, Video",
+              "author": {
+                "operatorId": "support-42",
+                "name": "Alex",
+                "avatarUrl": "/api/v2/support/operators/support-42/avatar?v=abc123"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "schema": "AgentThreadMessagesPageV2",
+      "requiresFeatures": [
+        "supportAttachments"
+      ],
+      "values": [
+        {
+          "protocolVersion": 4,
+          "thread": {
+            "id": "33333333-3333-4333-8333-333333333333",
+            "revision": 7,
+            "createdAt": "2026-07-12T00:00:00.000Z",
+            "updatedAt": "2026-07-12T00:00:00.000Z",
+            "lastActivityAt": "2026-07-12T00:00:00.000Z",
+            "messageCount": 2,
+            "support": {
+              "state": "operator",
+              "lastOperatorMessageAt": "2026-11-20T09:05:00.000Z"
+            }
+          },
+          "messages": [
+            {
+              "id": "44444444-4444-4444-8444-000000000011",
+              "threadId": "33333333-3333-4333-8333-333333333333",
+              "role": "user",
+              "status": "complete",
+              "createdAt": "2026-11-20T09:00:00.000Z",
+              "content": {
+                "kind": "markdown",
+                "text": ""
+              },
+              "attachments": [
+                {
+                  "id": "55555555-5555-4555-8555-000000000001",
+                  "kind": "image",
+                  "mime": "image/jpeg",
+                  "width": 1280,
+                  "height": 960,
+                  "byteSize": 183244,
+                  "url": "/api/v2/attachments/55555555-5555-4555-8555-000000000001?exp=1795683600&sig=abababababababababababababababababababababababababababababababab",
+                  "urlExpiresAt": "2026-11-26T09:00:00.000Z"
+                },
+                {
+                  "id": "55555555-5555-4555-8555-000000000002",
+                  "kind": "image",
+                  "mime": "image/png",
+                  "width": 1080,
+                  "height": 2340,
+                  "byteSize": 90211,
+                  "url": "/api/v2/attachments/55555555-5555-4555-8555-000000000002?exp=1795683600&sig=abababababababababababababababababababababababababababababababab",
+                  "urlExpiresAt": "2026-11-26T09:00:00.000Z"
+                }
+              ]
+            },
+            {
+              "id": "44444444-4444-4444-8444-000000000012",
+              "threadId": "33333333-3333-4333-8333-333333333333",
+              "role": "operator",
+              "status": "complete",
+              "createdAt": "2026-11-20T09:05:00.000Z",
+              "text": "Here is where to find it.",
+              "attachments": [
+                {
+                  "id": "55555555-5555-4555-8555-000000000003",
+                  "kind": "image",
+                  "mime": "image/webp",
+                  "width": 800,
+                  "height": 600,
+                  "byteSize": 40210,
+                  "url": "/api/v2/attachments/55555555-5555-4555-8555-000000000003?exp=1795683600&sig=abababababababababababababababababababababababababababababababab",
+                  "urlExpiresAt": "2026-11-26T09:00:00.000Z"
+                }
+              ],
+              "author": {
+                "operatorId": "support-42",
+                "name": "Alex",
+                "avatarUrl": "/api/v2/support/operators/support-42/avatar?v=abc123"
+              }
+            },
+            {
+              "id": "44444444-4444-4444-8444-000000000014",
+              "threadId": "33333333-3333-4333-8333-333333333333",
+              "role": "event",
+              "status": "complete",
+              "createdAt": "2026-11-20T09:05:30.000Z",
+              "code": "logs_requested",
+              "author": {
+                "operatorId": "support-42",
+                "name": "Alex",
+                "avatarUrl": "/api/v2/support/operators/support-42/avatar?v=abc123"
+              }
+            },
+            {
+              "id": "44444444-4444-4444-8444-000000000013",
+              "threadId": "33333333-3333-4333-8333-333333333333",
+              "role": "user",
+              "status": "complete",
+              "createdAt": "2026-11-20T09:06:00.000Z",
+              "content": {
+                "kind": "markdown",
+                "text": ""
+              },
+              "attachments": [
+                {
+                  "id": "55555555-5555-4555-8555-000000000004",
+                  "kind": "logs",
+                  "mime": "application/zip",
+                  "fileName": "mytonwallet-logs.zip",
+                  "byteSize": 512000,
+                  "url": "/api/v2/attachments/55555555-5555-4555-8555-000000000004?exp=1795683600&sig=abababababababababababababababababababababababababababababababab",
+                  "urlExpiresAt": "2026-11-26T09:00:00.000Z"
+                }
+              ]
+            },
+            {
+              "id": "44444444-4444-4444-8444-000000000015",
+              "threadId": "33333333-3333-4333-8333-333333333333",
+              "role": "user",
+              "status": "complete",
+              "createdAt": "2026-11-20T09:07:00.000Z",
+              "content": {
+                "kind": "markdown",
+                "text": "It freezes here."
+              },
+              "attachments": [
+                {
+                  "id": "55555555-5555-4555-8555-000000000005",
+                  "kind": "video",
+                  "mime": "video/mp4",
+                  "fileName": "screen-recording.mp4",
+                  "width": 1080,
+                  "height": 2340,
+                  "durationMs": 14250,
+                  "byteSize": 18350080,
+                  "url": "/api/v2/attachments/55555555-5555-4555-8555-000000000005?exp=1795683600&sig=abababababababababababababababababababababababababababababababab",
+                  "urlExpiresAt": "2026-11-26T09:00:00.000Z"
+                }
+              ]
+            },
+            {
+              "id": "44444444-4444-4444-8444-000000000016",
+              "threadId": "33333333-3333-4333-8333-333333333333",
+              "role": "operator",
+              "status": "complete",
+              "createdAt": "2026-11-20T09:08:00.000Z",
+              "text": "",
+              "attachments": [
+                {
+                  "id": "55555555-5555-4555-8555-000000000006",
+                  "kind": "video",
+                  "mime": "video/quicktime",
+                  "byteSize": 3145728,
+                  "url": "/api/v2/attachments/55555555-5555-4555-8555-000000000006?exp=1795683600&sig=abababababababababababababababababababababababababababababababab",
+                  "urlExpiresAt": "2026-11-26T09:00:00.000Z"
+                }
+              ],
+              "author": {
+                "operatorId": "support-42",
+                "name": "Alex",
+                "avatarUrl": "/api/v2/support/operators/support-42/avatar?v=abc123"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "schema": "AgentApiErrorV2",
+      "requiresFeatures": [
+        "supportAttachments"
+      ],
+      "values": [
+        {
+          "protocolVersion": 4,
+          "error": {
+            "code": "support_ticket_not_open",
+            "retryable": false
+          }
+        },
+        {
+          "protocolVersion": 4,
+          "error": {
+            "code": "attachment_too_large",
+            "retryable": false
+          }
+        },
+        {
+          "protocolVersion": 4,
+          "error": {
+            "code": "attachment_type_unsupported",
+            "retryable": false
+          }
+        },
+        {
+          "protocolVersion": 4,
+          "error": {
+            "code": "attachments_not_allowed",
+            "retryable": false
+          }
+        },
+        {
+          "protocolVersion": 4,
+          "error": {
+            "code": "attachment_invalid",
+            "retryable": false
+          }
+        },
+        {
+          "protocolVersion": 4,
+          "error": {
+            "code": "support_upload_not_found",
+            "retryable": false
+          }
+        },
+        {
+          "protocolVersion": 4,
+          "error": {
+            "code": "support_upload_incomplete",
+            "retryable": false
+          }
+        },
+        {
+          "protocolVersion": 4,
+          "error": {
+            "code": "message_not_found",
+            "retryable": false
+          }
+        }
+      ]
+    },
+    {
+      "schema": "AgentThreadMessagesPageV2",
+      "requiresFeatures": [
+        "supportUserClose"
+      ],
+      "values": [
+        {
+          "protocolVersion": 4,
+          "thread": {
+            "id": "33333333-3333-4333-8333-333333333333",
+            "revision": 8,
+            "createdAt": "2026-07-12T00:00:00.000Z",
+            "updatedAt": "2026-07-12T00:00:00.000Z",
+            "lastActivityAt": "2026-07-12T00:00:00.000Z",
+            "messageCount": 1,
+            "support": {
+              "state": "closed",
+              "lastOperatorMessageAt": "2026-11-20T09:05:00.000Z"
+            }
+          },
+          "messages": [
+            {
+              "id": "44444444-4444-4444-8444-000000000021",
+              "threadId": "33333333-3333-4333-8333-333333333333",
+              "role": "operator",
+              "status": "complete",
+              "createdAt": "2026-11-20T09:05:00.000Z",
+              "text": "Is there anything else?",
+              "author": {
+                "operatorId": "support-42",
+                "name": "Alex"
+              }
+            },
+            {
+              "id": "44444444-4444-4444-8444-000000000022",
+              "threadId": "33333333-3333-4333-8333-333333333333",
+              "role": "event",
+              "status": "complete",
+              "createdAt": "2026-11-20T09:06:00.000Z",
+              "code": "support_closed",
+              "reason": "user"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "schema": "AgentThreadMessagesPageV2",
+      "requiresFeatures": [
+        "supportHandoff"
+      ],
+      "values": [
+        {
+          "protocolVersion": 4,
+          "thread": {
+            "id": "33333333-3333-4333-8333-333333333333",
+            "revision": 8,
+            "createdAt": "2026-07-12T00:00:00.000Z",
+            "updatedAt": "2026-07-12T00:00:00.000Z",
+            "lastActivityAt": "2026-07-12T00:00:00.000Z",
+            "messageCount": 1,
+            "support": {
+              "state": "closed",
+              "lastOperatorMessageAt": "2026-11-20T09:05:00.000Z",
+              "rating": "like"
+            }
+          },
+          "messages": [
+            {
+              "id": "44444444-4444-4444-8444-000000000031",
+              "threadId": "33333333-3333-4333-8333-333333333333",
+              "role": "operator",
+              "status": "complete",
+              "createdAt": "2026-11-20T09:05:00.000Z",
+              "text": "Glad it works now.",
+              "author": {
+                "operatorId": "support-42",
+                "name": "Alex"
+              }
+            },
+            {
+              "id": "44444444-4444-4444-8444-000000000032",
+              "threadId": "33333333-3333-4333-8333-333333333333",
+              "role": "event",
+              "status": "complete",
+              "createdAt": "2026-11-20T09:06:00.000Z",
+              "code": "support_closed",
+              "reason": "operator"
+            }
+          ]
         }
       ]
     }

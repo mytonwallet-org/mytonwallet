@@ -105,8 +105,8 @@ private let log = Log("HomeVM")
         }
     }
     
-    // called on pull to refresh / selected slug change / after network reconnection / when retrying failed tries
-    func refreshTransactions(slugChanged: Bool = false) {
+    // called on pull to refresh / selected tokenId change / after network reconnection / when retrying failed tries
+    func refreshTransactions(tokenIdChanged: Bool = false) {
         // init requests
         initWalletInfo()
     }

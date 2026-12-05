@@ -5,8 +5,9 @@
 import type { DieselStatus } from '../../global/types';
 import type { ExplainedTransferFee } from '../../util/fee/transferFee';
 import type { SignedMfaRequest } from '../chains/ton/util/signer';
+import type { ApiTransactionActivity } from './activities';
 import type { ApiAnyDisplayError } from './errors';
-import type { ApiLocalTransactionParams } from './misc';
+import type { ApiLocalTransactionParams, ApiTransactionType } from './misc';
 
 export type ApiTransferPayload =
   | { type: 'comment'; text: string; shouldEncrypt?: boolean }
@@ -47,6 +48,10 @@ export interface ApiSubmitTransferOptions extends ApiSubmitGasfullTransferOption
    * The transaction to be signed and sent. Only used for gasless transfers in Solana.
    */
   gaslessTransaction?: string;
+  /** The local activity keeps this type until chain history replaces the row. */
+  activityType?: ApiTransactionType;
+  /** Added to the `extra` of the local activity */
+  activityExtra?: ApiTransactionActivity['extra'];
 }
 
 export interface ApiSubmitGasfullTransferOptions extends ApiTransactionCommonOptions {
@@ -55,6 +60,14 @@ export interface ApiSubmitGasfullTransferOptions extends ApiTransactionCommonOpt
   amount: bigint;
   /** To cap the fee in TRON transfers. EVM transfers ignore it and price the real transaction before signing. */
   fee?: bigint;
+  /**
+   * The most the signed transaction may pay the network. EVM and UTXO transfers, which price the fee again before
+   * signing, refuse with `FeeTooHigh` above it; on the other chains the network fixes the fee or `fee` caps it. A Solana
+   * token transfer opens the recipient's missing token account, whose rent its quote counts in the fee, only when
+   * `maxFee` is unset or at least that rent. The L1 data fee that OP Stack chains such as Base and Optimism charge on
+   * top is neither estimated nor capped.
+   */
+  maxFee?: bigint;
   noFeeCheck?: boolean;
 }
 
@@ -72,6 +85,11 @@ export interface ApiCheckTransactionDraftResult {
   isToAddressNew?: boolean;
   isBounceable?: boolean;
   isMemoRequired?: boolean;
+  /**
+   * The backend's known-address list has not loaded in this process, so `isScam` and `isMemoRequired` are unknown
+   * rather than false. Only chains that take these flags from the list report it.
+   */
+  isKnownAddressListMissing?: boolean;
   error?: ApiAnyDisplayError;
   /**
    * Describes a possibility to use diesel for this transfer. The UI should prefer diesel when this field is defined,
@@ -140,9 +158,17 @@ export interface ApiSubmitGasfullTransferResult {
   msgHashForCexSwap?: string;
 }
 
+/** What became of a transfer that was sent before its transaction existed. `txHash` is absent when it never ran */
+export type ApiSentTransferOutcome = {
+  txHash?: string;
+  isFailed?: boolean;
+};
+
 export interface ApiSubmitGaslessTransferResult extends ApiSubmitGasfullTransferResult {
   paymentLink?: string;
   withW5Gasless?: boolean;
+  /** Set when `txId` is not a transaction hash yet. Resolves with `undefined` while the outcome stays unknown */
+  outcome?: Promise<ApiSentTransferOutcome | undefined>;
 }
 
 export type ApiNftTransfer = {

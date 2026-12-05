@@ -22,6 +22,16 @@ export type ApiMfa = {
   user?: ApiMfaUser;
 };
 
+export type ApiMfaRecoveryPhase = 'idle' | 'cooldown' | 'inProgress' | 'readyToFinish' | 'removed' | 'unknown';
+
+export type ApiMfaRecoveryState = {
+  phase: ApiMfaRecoveryPhase;
+  extensionAddress?: string;
+  blockedUntil: number;
+  isGasSufficient: boolean;
+  isStartedHere?: boolean;
+};
+
 export type ApiTonWallet = ApiBaseWallet & {
   /** Missing when the address holds a contract this app cannot name, which is possible for a view wallet */
   version?: ApiTonWalletVersion;
@@ -29,6 +39,8 @@ export type ApiTonWallet = ApiBaseWallet & {
   isInitialized?: boolean;
   authToken?: string;
   mfa?: ApiMfa;
+  /** Deadline of the recovery started on this installation; identifies that process across restarts */
+  mfaRecoveryStartedHereUntil?: number;
 };
 
 export type ApiTronWallet = ApiBaseWallet;

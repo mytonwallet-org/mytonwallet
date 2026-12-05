@@ -13,7 +13,6 @@ import buildClassName from '../../util/buildClassName';
 import captureKeyboardListeners from '../../util/captureKeyboardListeners';
 import { toDecimal } from '../../util/decimals';
 import { formatCurrency } from '../../util/formatNumber';
-import { pick } from '../../util/iteratees';
 import resolveSlideTransitionName from '../../util/resolveSlideTransitionName';
 import { ANIMATED_STICKERS_PATHS } from '../ui/helpers/animatedAssets';
 
@@ -42,7 +41,7 @@ type StateProps = Pick<
   'state' | 'operation' | 'isLoading' | 'error' | 'merchant' | 'paymentAmount'
   | 'paymentOption' | 'isSignOnly'
 > & {
-  tokensBySlug: Record<string, ApiToken>;
+  tokensByTokenId: Record<string, ApiToken>;
   accountId?: string;
   accountTitle?: string;
   hasMultipleAccounts?: boolean;
@@ -57,7 +56,7 @@ function WalletConnectPayModal({
   paymentAmount,
   paymentOption,
   isSignOnly,
-  tokensBySlug,
+  tokensByTokenId,
   accountId,
   accountTitle,
   hasMultipleAccounts,
@@ -79,9 +78,9 @@ function WalletConnectPayModal({
   const submitLabel = isSignData ? lang('Sign') : lang(isSignOnly ? 'Sign' : 'Send');
 
   const paymentToken = useMemo(() => {
-    const slug = paymentOption?.slug;
-    return slug ? tokensBySlug[slug] : undefined;
-  }, [paymentOption?.slug, tokensBySlug]);
+    const tokenId = paymentOption?.tokenId;
+    return tokenId ? tokensByTokenId[tokenId] : undefined;
+  }, [paymentOption?.tokenId, tokensByTokenId]);
 
   const paymentAmountText = useMemo(() => {
     if (!paymentOption) {
@@ -308,20 +307,21 @@ function formatPayOptionAmount(option: WcPayPaymentOption): string {
 }
 
 export default memo(withGlobal((global): StateProps => {
+  const {
+    state, operation, isLoading, error, merchant, paymentAmount, paymentOption, isSignOnly,
+  } = global.currentWalletConnectPay;
   const accountId = global.currentWalletConnectPay.accountId ?? selectCurrentAccountId(global);
 
   return {
-    ...pick(global.currentWalletConnectPay, [
-      'state',
-      'operation',
-      'isLoading',
-      'error',
-      'merchant',
-      'paymentAmount',
-      'paymentOption',
-      'isSignOnly',
-    ]),
-    tokensBySlug: global.tokenInfo.bySlug,
+    state,
+    operation,
+    isLoading,
+    error,
+    merchant,
+    paymentAmount,
+    paymentOption,
+    isSignOnly,
+    tokensByTokenId: global.tokenInfo.byTokenId,
     accountId,
     accountTitle: accountId ? global.accounts?.byId[accountId]?.title : undefined,
     hasMultipleAccounts: selectHasMultipleAccounts(global),

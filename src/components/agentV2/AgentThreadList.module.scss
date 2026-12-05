@@ -1,3 +1,5 @@
+@use "sass:math";
+
 @use "../../styles/mixins";
 
 @use "../agent/agentHeader";
@@ -9,6 +11,8 @@
 @use "../agent/agentMenu";
 
 $rowHeight: 4.75rem;
+// The chats start 8 px under the safe area, which takes in the home toolbar on a phone, as Explore's content does there
+$listTop: calc(var(--header-padding-top) + 0.5rem);
 $avatarSize: var(--agent-avatar-size);
 // The text column starts after the avatar, and so does the line under a row
 $separatorInset: calc(1.375rem + var(--agent-avatar-size));
@@ -82,8 +86,8 @@ $swipeCardRadius: 1.625rem;
   flex: 1;
 
   min-height: 0;
-  // Room for the header and for the input bar, which float over the ends of the list
-  padding: calc(var(--header-padding-top) + var(--header-title-height)) 0 6rem;
+  // Room for the input bar, which floats over the end of the list
+  padding: $listTop 0 6rem;
 
   :global(html.with-bottombar) & {
     padding-bottom: calc(6rem + var(--bottombar-height));
@@ -102,6 +106,10 @@ $swipeCardRadius: 1.625rem;
 .compose {
   pointer-events: none;
 
+  // A scroller nested in `custom-scroll` gets no thumb color from it. The class itself would turn on the pointer
+  // events that the inactive suggestions turn off, so the colors are set here.
+  scrollbar-color: rgba(90, 90, 90, 0) transparent;
+
   position: absolute;
   z-index: 1;
   top: calc(var(--header-padding-top) + var(--header-title-height));
@@ -114,6 +122,11 @@ $swipeCardRadius: 1.625rem;
   flex-direction: column;
 
   padding: 0 0.5rem 1rem;
+
+  &:hover,
+  &:focus-within {
+    scrollbar-color: rgba(90, 90, 90, 0.3) transparent;
+  }
 }
 
 // Pushes the suggestions down to the field
@@ -126,15 +139,14 @@ $swipeCardRadius: 1.625rem;
 }
 
 .composeEmpty {
-  top: calc(var(--header-padding-top) + var(--header-title-height) + #{$rowHeight});
+  top: $listTop;
 }
 
-// Chats that failed to load leave the News row, with the failure in the middle of the list under it, where an empty
-// list has its suggestions
+// Chats that failed to load show the failure in the middle of the list, where an empty list has its suggestions
 .loadFailure {
   position: absolute;
   z-index: 1;
-  top: calc(var(--header-padding-top) + var(--header-title-height) + #{$rowHeight});
+  top: $listTop;
   right: 0;
   bottom: var(--agent-input-bar-height, 3.5rem);
   left: 0;
@@ -223,11 +235,6 @@ $swipeCardRadius: 1.625rem;
   .item:has(+ .item:hover)::after {
     opacity: 0;
   }
-}
-
-// The News row is a section of its own, with no line under it
-.item.newsItem::after {
-  display: none;
 }
 
 // Vertical drags scroll the list; horizontal ones reveal the actions under the row
@@ -385,13 +392,19 @@ $swipeCardRadius: 1.625rem;
 }
 
 .avatar {
-  display: flex;
+  position: relative;
   flex-shrink: 0;
+  width: $avatarSize;
+  height: $avatarSize;
+}
+
+.avatarFace {
+  display: flex;
   align-items: center;
   justify-content: center;
 
-  width: $avatarSize;
-  height: $avatarSize;
+  width: 100%;
+  height: 100%;
   border-radius: 50%;
 
   // An emoji takes four sevenths of the avatar, as on mobile
@@ -402,15 +415,56 @@ $swipeCardRadius: 1.625rem;
   background: linear-gradient(to bottom, var(--start-color) 0%, var(--end-color) 100%);
 }
 
-.newsAvatar {
-  width: $avatarSize;
-  height: $avatarSize;
-}
-
 // The mark's design box is 0.6 of the avatar, as on mobile
 .avatarMark {
   width: calc(var(--agent-avatar-size) * 0.6);
   height: calc(var(--agent-avatar-size) * 0.6);
+}
+
+// Telegram's online marker: a 10 px green dot in a 2 px gap cut out of the avatar, centered on the avatar's edge at its
+// bottom end corner, (1 − 1/√2) / 2 of the avatar in from each side. It grows in and out on 0.2 s, and the gap with it.
+$onlineDotInset: calc(var(--agent-avatar-size) * 0.1464);
+$onlineDotSize: 0.625rem;
+
+// A registered length animates. A browser without `@property` cuts the gap at once, and closes it at once too.
+
+@property --agent-online-cutout-radius {
+  inherits: false;
+  initial-value: 0px;
+  syntax: "<length>";
+}
+
+.avatar:global(.shown) > .avatarFace {
+  @include mixins.badgeCutout(
+    calc(100% - #{$onlineDotInset}),
+    calc(100% - #{$onlineDotInset}),
+    var(--agent-online-cutout-radius)
+  );
+
+  @include mixins.transition("--agent-online-cutout-radius 200ms");
+}
+
+.avatar:global(.open) > .avatarFace {
+  --agent-online-cutout-radius: 0.4375rem;
+}
+
+.onlineDot {
+  position: absolute;
+  bottom: calc(#{$onlineDotInset} - #{math.div($onlineDotSize, 2)});
+  inset-inline-end: calc(#{$onlineDotInset} - #{math.div($onlineDotSize, 2)});
+  transform: scale(0);
+
+  width: $onlineDotSize;
+  height: $onlineDotSize;
+  border-radius: 50%;
+
+  background-color: var(--color-green);
+
+  @include mixins.transition("transform 200ms");
+}
+
+.onlineDot:global(.open) {
+  transform: scale(1);
 }
 
 .itemText,
@@ -615,33 +669,13 @@ $swipeCardRadius: 1.625rem;
   background: agentMark.$radialGradient;
 }
 
-// The News row counts its unread news in Telegram's 20 px counter, 5 px either side of the digits, in the colors of
-// the dot, as on mobile
-.unreadCount {
-  flex-shrink: 0;
-
-  min-width: 1.25rem;
-  height: 1.25rem;
-  padding: 0 0.3125rem;
-  border-radius: 0.625rem;
-
-  font-size: 0.75rem;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.25rem;
-  color: #FFFFFF;
-  text-align: center;
-
-  background: agentMark.$radialGradient;
-}
-
-// Every row, including News, is a placeholder until the first page is ready
+// Every row is a placeholder until the first page is ready
 .skeleton {
   pointer-events: none;
 
   position: absolute;
   z-index: 1;
-  top: calc(var(--header-padding-top) + var(--header-title-height));
+  top: $listTop;
   right: 0;
   bottom: 0;
   left: 0;

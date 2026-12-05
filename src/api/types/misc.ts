@@ -12,20 +12,17 @@ import type { ApiParsedPayload } from './payload';
 import type { ApiSseOptions, ApiWalletByChain } from './storage';
 import type { ApiUpdatingStatus } from './updates';
 
-export type EVMChain =
-  'ethereum'
-  | 'base'
-  | 'bnb'
-  | 'polygon'
-  | 'arbitrum'
-  | 'optimism'
-  | 'monad'
-  | 'avalanche'
-  | 'hyperliquid'
-  | 'robinhood'
-  | 'arc';
+export const EVM_CHAINS = [
+  'ethereum', 'base', 'bnb', 'polygon', 'arbitrum', 'optimism', 'monad', 'avalanche',
+  'hyperliquid', 'robinhood', 'arc',
+] as const;
+export type EVMChain = typeof EVM_CHAINS[number];
 export type UTXOChain = 'bitcoin' | 'litecoin' | 'bitcoincash' | 'dogecoin' | 'zcash';
 export type ApiChain = 'ton' | 'tron' | 'solana' | UTXOChain | EVMChain;
+export const TOKEN_ADDRESS_FORMAT_BY_CHAIN: Partial<Record<ApiChain, 'ton' | 'evm' | 'base58check' | 'base58'>> = {
+  ton: 'ton', tron: 'base58check', solana: 'base58',
+  ...Object.fromEntries(EVM_CHAINS.map((chain) => [chain, 'evm' as const])),
+};
 export type ApiNetwork = 'mainnet' | 'testnet';
 export type ApiLedgerDriver = 'HID' | 'USB';
 export type ApiTokenType = 'lp_token' | 'legacy_token' | 'token_2022';
@@ -65,7 +62,7 @@ export interface ApiToken {
   name: string;
   localizedName?: string;
   symbol: string;
-  slug: string;
+  tokenId: string;
   decimals: number;
   precision?: number;
   chain: ApiChain;
@@ -156,7 +153,7 @@ export interface BaseApiTransaction {
   amount: bigint;
   fromAddress: string;
   toAddress: string;
-  slug: string;
+  tokenId: string;
   isIncoming: boolean;
   normalizedAddress: string; // Only for TON now
   /**
@@ -168,9 +165,9 @@ export interface BaseApiTransaction {
 
 export type ApiTransactionMetadata = ApiKnownAddressInfo;
 
-export type ApiMtwCardType = 'black' | 'platinum' | 'gold' | 'silver' | 'standard';
-export type ApiMtwCardTextType = 'light' | 'dark';
-export type ApiMtwCardBorderShineType = 'up' | 'down' | 'left' | 'right' | 'radioactive';
+export type ApiMwCardType = 'black' | 'platinum' | 'gold' | 'silver' | 'standard';
+export type ApiMwCardTextType = 'light' | 'dark';
+export type ApiMwCardBorderShineType = 'up' | 'down' | 'left' | 'right' | 'radioactive';
 
 export interface ApiNftAttribute {
   trait_type: string;
@@ -183,9 +180,9 @@ export interface ApiNftMetadata {
   imageUrl?: string;
   fragmentUrl?: string;
   mtwCardId?: number;
-  mtwCardType?: ApiMtwCardType;
-  mtwCardTextType?: ApiMtwCardTextType;
-  mtwCardBorderShineType?: ApiMtwCardBorderShineType;
+  mtwCardType?: ApiMwCardType;
+  mtwCardTextType?: ApiMwCardTextType;
+  mtwCardBorderShineType?: ApiMwCardBorderShineType;
 }
 
 export type EvmNftInterface = 'ERC721' | 'ERC1155';
@@ -273,7 +270,7 @@ export type ApiBackendStakingType = 'nominators' | 'liquid';
 
 type BaseStakingState = {
   id: string;
-  tokenSlug: string;
+  tokenId: string;
   annualYield: number;
   yieldType: ApiYieldType;
   balance: bigint;
@@ -489,7 +486,7 @@ export enum ApiLiquidUnstakeMode {
 
 export type ApiLoyaltyType = 'black' | 'platinum' | 'gold' | 'silver' | 'standard';
 
-export type ApiBalanceBySlug = Record<string, bigint>;
+export type ApiBalanceByTokenId = Record<string, bigint>;
 
 /**
  * A balance snapshot together with the instant its source observed the values, in unix ms. A
@@ -498,10 +495,10 @@ export type ApiBalanceBySlug = Record<string, bigint>;
  * that predates the header), and such a snapshot is ordered by arrival as before.
  */
 export interface StampedBalances {
-  balances: ApiBalanceBySlug;
+  balances: ApiBalanceByTokenId;
   asOf?: number;
   /** The block where the source last observed a balance change, when it reports blocks */
-  blockBySlug?: Record<string, number>;
+  blockByTokenId?: Record<string, number>;
 }
 
 export type ApiWalletInfo = {
@@ -511,6 +508,12 @@ export type ApiWalletInfo = {
   version?: ApiTonWalletVersion;
   balance: bigint;
   isInitialized: boolean;
+  /**
+   * The W5 `is_signature_allowed` flag. `false` while an MFA extension is installed, which makes it the wallet-side
+   * ground truth for "the second factor is gone" - unlike the absence of an extension, which is also what a failed
+   * lookup looks like. `undefined` when the address is not an active wallet.
+   */
+  isSignatureAllowed?: boolean;
   seqno: number;
   lastTxId?: string;
   domain?: string;
@@ -575,7 +578,7 @@ export type ApiTokenApproval = {
   kind: 'approval';
   chain: ApiChain;
   tokenAddress: string;
-  tokenSlug: string;
+  tokenId: string;
   tokenName: string;
   tokenSymbol: string;
   tokenDecimals: number;
@@ -616,7 +619,7 @@ export type ApiGroupedWalletVariant = {
   index: number;
   byChain: Partial<Record<ApiChain, {
     wallet: Omit<ApiWalletByChain[ApiChain], 'index'>;
-    balancesBySlug: ApiBalanceBySlug;
+    balancesByTokenId: ApiBalanceByTokenId;
     hasDerivation: boolean;
   }>>;
 };

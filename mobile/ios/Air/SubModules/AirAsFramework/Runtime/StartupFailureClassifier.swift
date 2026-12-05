@@ -1,15 +1,25 @@
 import Foundation
 import GRDB
+import Security
 import WalletCore
 import WalletContext
+import WalletKeychain
 
 enum StartupFailureClassifier {
     private static let lowDiskSpaceThresholdBytes: Int64 = 100 * 1024 * 1024
 
-    static func classify(_ error: any Error, phase: StartupFailurePhase) -> StartupFailure {
+    static func classify(
+        _ error: any Error,
+        phase: StartupFailurePhase,
+        isProtectedDataAvailable: Bool
+    ) -> StartupFailure {
         let rootError = StartupFailureDiagnostics.rootCause(error)
         let kind: StartupFailureKind
-        if isOutOfDiskSpace(rootError) {
+        if hasKeychainLockStatus(error) {
+            kind = isProtectedDataAvailable ? .keychainUnavailable : .keychainLocked
+        } else if isKeychainFailure(rootError) {
+            kind = .keychainUnavailable
+        } else if isOutOfDiskSpace(rootError) {
             kind = .outOfDiskSpace
         } else if isLegacyDataCorruption(rootError) {
             kind = .legacyDataCorruption
@@ -37,6 +47,10 @@ enum StartupFailureClassifier {
             message = "\(APP_NAME) couldn't open its local wallet database safely. If this keeps happening, please export logs and contact support."
         case .bridgeFailure:
             message = "\(APP_NAME) couldn't finish wallet startup safely. If this keeps happening, please export logs and contact support."
+        case .keychainUnavailable:
+            message = "\(APP_NAME) couldn't reach your wallet keys safely. Your wallets weren't changed. If this keeps happening, please export logs and contact support."
+        case .keychainLocked:
+            message = "\(APP_NAME) can't reach your wallet keys while your iPhone is locked. Unlock it and try again."
         case .unknown:
             message = "\(APP_NAME) couldn't start safely. If this keeps happening, please export logs and contact support."
         }
@@ -108,6 +122,28 @@ enum StartupFailureClassifier {
         default:
             return false
         }
+    }
+
+    /// Whether the failure carries the status that the Keychain gives on a locked device. Other refusals
+    /// share that status, so only the device's lock state tells which one it was.
+    static func hasKeychainLockStatus(_ error: any Error) -> Bool {
+        switch StartupFailureDiagnostics.rootCause(error) {
+        case WalletKeychainMigrationError.keychainLocked,
+            KeychainStorageProviderError.keychain(errSecInteractionNotAllowed):
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func isKeychainFailure(_ error: any Error) -> Bool {
+        if error is WalletKeychainMigrationError {
+            return true
+        }
+        if case KeychainStorageProviderError.keychain = error {
+            return true
+        }
+        return false
     }
 
     private static func isStorageWriteFailure(_ error: any Error) -> Bool {

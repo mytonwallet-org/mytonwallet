@@ -1,12 +1,32 @@
 import type { GlobalState } from '../../global/types';
 
 import { DEFAULT_STAKING_STATE, MYCOIN_MAINNET, MYCOIN_TESTNET } from '../../config';
-import { buildAgentV2HostContext, createAgentV2HostContextSelector } from './buildHostContext';
+import * as windowEnvironment from '../../util/windowEnvironment';
+import {
+  buildAgentV2HostAuthority,
+  buildAgentV2HostContext,
+  createAgentV2HostContextSelector,
+} from './buildHostContext';
+
+const TON_USDT_TOKEN_ID = 'ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs';
 
 let mockIsLandscape = true;
 jest.mock('../../hooks/useDeviceScreen', () => ({ getIsLandscape: () => mockIsLandscape }));
 
 describe('buildAgentV2HostContext', () => {
+  it('offers prepared Futures links in a browser but not in Electron loading the same web bundle', () => {
+    const global = stakingGlobal();
+    global.isFuturesEnabled = true;
+    global.accounts!.byId[global.currentAccountId!].byChain.arbitrum = { address: '0x1' };
+    expect(buildAgentV2HostContext(global).uiCapabilities.supportsFuturesOpenLink).toBe(true);
+    const electron = jest.replaceProperty(windowEnvironment, 'IS_ELECTRON', true);
+    try {
+      expect(buildAgentV2HostContext(global).uiCapabilities.supportsFuturesOpenLink).toBeFalsy();
+    } finally {
+      electron.restore();
+    }
+  });
+
   it.each([
     ['TON when the account has it', ['bitcoin', 'ethereum', 'ton'], 'ton', ['bitcoin', 'ethereum', 'ton']],
     ['the first network in the app\'s order without TON', ['tron', 'solana', 'ethereum'], 'ethereum',
@@ -24,9 +44,9 @@ describe('buildAgentV2HostContext', () => {
         },
       },
       byAccountId: {
-        'mainnet-account': { balances: { bySlug: {} } },
+        'mainnet-account': { balances: { byTokenId: {} } },
       },
-      tokenInfo: { bySlug: {} },
+      tokenInfo: { byTokenId: {} },
       settings: {
         langCode: 'en', baseCurrency: 'USD', theme: 'light', byAccountId: {},
       },
@@ -79,7 +99,7 @@ describe('buildAgentV2HostContext', () => {
       },
       byAccountId: {
         'mainnet-account': {
-          balances: { bySlug: { toncoin: 1_250_000_000n, trx: 2_000_000n } },
+          balances: { byTokenId: { 'ton:native': 1_250_000_000n, 'tron:native': 2_000_000n } },
           nfts: {
             byAddress: {
               'nft-address': {
@@ -93,12 +113,12 @@ describe('buildAgentV2HostContext', () => {
         },
       },
       tokenInfo: {
-        bySlug: {
-          toncoin: {
-            slug: 'toncoin', chain: 'ton', symbol: 'GRAM', name: 'Gram', decimals: 9, priceUsd: 2,
+        byTokenId: {
+          'ton:native': {
+            tokenId: 'ton:native', chain: 'ton', symbol: 'GRAM', name: 'Gram', decimals: 9, priceUsd: 2,
           },
-          trx: {
-            slug: 'trx', chain: 'tron', symbol: 'TRX', name: 'TRON', decimals: 6, priceUsd: 1,
+          'tron:native': {
+            tokenId: 'tron:native', chain: 'tron', symbol: 'TRX', name: 'TRON', decimals: 6, priceUsd: 1,
           },
         },
       },
@@ -106,7 +126,7 @@ describe('buildAgentV2HostContext', () => {
         langCode: 'en',
         baseCurrency: 'USD',
         theme: 'light',
-        byAccountId: { 'mainnet-account': { alwaysHiddenSlugs: ['toncoin'] } },
+        byAccountId: { 'mainnet-account': { alwaysHiddenItemIds: ['ton:native'] } },
       },
       portfolio: {
         activeRange: '3M',
@@ -120,6 +140,13 @@ describe('buildAgentV2HostContext', () => {
 
     const result = buildAgentV2HostContext(global);
 
+    const authority = buildAgentV2HostAuthority(global);
+    expect(authority.accounts[0]).toMatchObject({
+      addresses: result.accounts[0].addresses, savedAddresses: result.accounts[0].savedAddresses, holdings: [],
+    });
+    expect(authority.accounts[0]).not.toHaveProperty('positions');
+    expect(authority).not.toHaveProperty('assetCatalog');
+    expect(buildAgentV2HostAuthority(global, true).savedAddresses).toEqual([]);
     expect(result.activeNetwork).toBe('ton');
     expect(result.accounts[0]).toMatchObject({
       accountType: 'viewOnly',
@@ -136,20 +163,20 @@ describe('buildAgentV2HostContext', () => {
       ]),
       holdings: [{ balance: '1.25', visibility: 'hidden' }],
       positions: [{
-        kind: 'nft', visibility: 'hidden', riskVerdict: 'spam', label: 'Unsafe NFT',
+        kind: 'nft', nftAddress: 'nft-address', visibility: 'hidden', riskVerdict: 'spam', label: 'Unsafe NFT',
       }],
     });
     expect(result.accounts[0].portfolioWalletKeys).toHaveLength(4);
     expect(result.accounts[0].addresses).not.toHaveProperty('retired');
     expect(result.assetCatalog).toEqual([{
-      slug: 'toncoin',
+      tokenId: 'ton:native',
       chain: 'ton',
       symbol: 'GRAM',
       name: 'Gram',
       decimals: 9,
       priceUsd: '2',
     }, {
-      slug: 'trx', chain: 'tron', symbol: 'TRX', name: 'TRON', decimals: 6, priceUsd: '1',
+      tokenId: 'tron:native', chain: 'tron', symbol: 'TRX', name: 'TRON', decimals: 6, priceUsd: '1',
     }]);
     expect(result.currencyRate).toBe('1');
     expect(JSON.stringify(result)).not.toContain('mnemonic');
@@ -171,10 +198,10 @@ describe('buildAgentV2HostContext', () => {
         },
       },
       byAccountId: {
-        '1-mainnet': { balances: { bySlug: {} } },
-        '1-testnet': { balances: { bySlug: {} } },
+        '1-mainnet': { balances: { byTokenId: {} } },
+        '1-testnet': { balances: { byTokenId: {} } },
       },
-      tokenInfo: { bySlug: {} },
+      tokenInfo: { byTokenId: {} },
       settings: {
         langCode: 'en', baseCurrency: 'USD', theme: 'light', byAccountId: {},
       },
@@ -206,9 +233,9 @@ describe('buildAgentV2HostContext', () => {
         },
       },
       byAccountId: {
-        'mainnet-account': { balances: { bySlug: {} } },
+        'mainnet-account': { balances: { byTokenId: {} } },
       },
-      tokenInfo: { bySlug: {} },
+      tokenInfo: { byTokenId: {} },
       settings: {
         langCode: 'en', baseCurrency: 'USD', theme: 'light', byAccountId: {},
       },
@@ -228,23 +255,28 @@ describe('buildAgentV2HostContext', () => {
       accounts: { byId: { '0-ton-mainnet': {
         type: 'view', byChain: { ton: { address: 'EQ-address' } },
       } } },
-      byAccountId: { '0-ton-mainnet': { balances: { bySlug: {} } } },
-      tokenInfo: { bySlug: {} },
+      byAccountId: { '0-ton-mainnet': { balances: { byTokenId: {} } } },
+      tokenInfo: { byTokenId: {} },
       settings: { langCode: 'en', baseCurrency: 'USD', theme: 'light', byAccountId: {} },
       restrictions: {}, currencyRates: { USD: 1 },
     } as unknown as GlobalState;
-    const account = global.byAccountId['0-ton-mainnet'];
+    const withAccountState = (update: Partial<GlobalState['byAccountId'][string]>) => ({
+      ...global,
+      byAccountId: { '0-ton-mainnet': { ...global.byAccountId['0-ton-mainnet'], ...update } },
+    });
     expect(buildAgentV2HostContext(global).accounts[0]).toMatchObject({
       nftLoadedChains: [],
       domainStates: { fungible: { state: 'fresh' }, staking: { state: 'notLoaded' }, vesting: { state: 'notLoaded' } },
     });
 
-    account.nfts = { byAddress: {}, isFullLoadingByChain: { ton: false } };
-    expect(buildAgentV2HostContext(global).accounts[0].nftLoadedChains).toEqual([]);
-    account.nfts.isFullLoadCompleteByChain = { ton: true };
-    account.staking = { stateById: {} };
-    account.vesting = { info: [] };
-    expect(buildAgentV2HostContext(global).accounts[0]).toMatchObject({
+    expect(buildAgentV2HostContext(withAccountState({
+      nfts: { byAddress: {}, isFullLoadingByChain: { ton: false } },
+    })).accounts[0].nftLoadedChains).toEqual([]);
+    expect(buildAgentV2HostContext(withAccountState({
+      nfts: { byAddress: {}, isFullLoadingByChain: { ton: false }, isFullLoadCompleteByChain: { ton: true } },
+      staking: { stateById: {} },
+      vesting: { info: [] },
+    })).accounts[0]).toMatchObject({
       nftLoadedChains: ['ton'],
       domainStates: { staking: { state: 'fresh' }, vesting: { state: 'fresh' } },
     });
@@ -274,7 +306,7 @@ describe('buildAgentV2HostContext', () => {
       }],
     };
     const mainnetToken = {
-      slug: MYCOIN_MAINNET.slug, chain: 'ton', symbol: 'MY', name: 'Backend MY', decimals: 9,
+      tokenId: MYCOIN_MAINNET.tokenId, chain: 'ton', symbol: 'MY', name: 'Backend MY', decimals: 9,
     };
     const global = {
       currentAccountId: '0-mainnet',
@@ -285,10 +317,10 @@ describe('buildAgentV2HostContext', () => {
         },
       },
       byAccountId: {
-        '0-mainnet': { balances: { bySlug: {} }, vesting },
-        '0-testnet': { balances: { bySlug: {} }, vesting },
+        '0-mainnet': { balances: { byTokenId: {} }, vesting },
+        '0-testnet': { balances: { byTokenId: {} }, vesting },
       },
-      tokenInfo: { bySlug: { [MYCOIN_MAINNET.slug]: mainnetToken } },
+      tokenInfo: { byTokenId: { [MYCOIN_MAINNET.tokenId]: mainnetToken } },
       settings: { langCode: 'en', baseCurrency: 'USD', theme: 'light', byAccountId: {} },
       restrictions: {},
       currencyRates: { USD: 1 },
@@ -318,7 +350,7 @@ describe('buildAgentV2HostContext', () => {
     }]);
     expect(testnet.positions?.[0]).toMatchObject({
       asset: {
-        slug: MYCOIN_TESTNET.slug,
+        tokenId: MYCOIN_TESTNET.tokenId,
         symbol: 'MY',
         name: MYCOIN_TESTNET.name,
         tokenAddress: MYCOIN_TESTNET.minterAddress,
@@ -345,9 +377,9 @@ describe('buildAgentV2HostContext', () => {
         },
       },
       byAccountId: {
-        'mainnet-account': { balances: { bySlug: {} }, savedAddresses },
+        'mainnet-account': { balances: { byTokenId: {} }, savedAddresses },
       },
-      tokenInfo: { bySlug: {} },
+      tokenInfo: { byTokenId: {} },
       settings: {
         langCode: 'en', baseCurrency: 'USD', theme: 'light', byAccountId: {},
       },
@@ -359,7 +391,7 @@ describe('buildAgentV2HostContext', () => {
     const reordered = buildAgentV2HostContext({
       ...global,
       byAccountId: {
-        'mainnet-account': { balances: { bySlug: {} }, savedAddresses: [...savedAddresses].reverse() },
+        'mainnet-account': { balances: { byTokenId: {} }, savedAddresses: [...savedAddresses].reverse() },
       },
     } as unknown as GlobalState).accounts[0].savedAddresses!;
 
@@ -373,35 +405,35 @@ describe('buildAgentV2HostContext', () => {
       ...stakingGlobal(),
       swapTokenInfo: {
         isLoaded: true,
-        bySlug: {
-          toncoin: {
-            slug: 'toncoin', chain: 'ton', symbol: 'TON', name: 'Toncoin', decimals: 9, priceUsd: 2.5,
+        byTokenId: {
+          'ton:native': {
+            tokenId: 'ton:native', chain: 'ton', symbol: 'TON', name: 'Toncoin', decimals: 9, priceUsd: 2.5,
           },
           usdton: {
-            slug: 'usdton', chain: 'ton', symbol: 'USDT', name: 'Tether USD', decimals: 6, priceUsd: 1,
-            tokenAddress: 'EQ-usdt',
+            tokenId: TON_USDT_TOKEN_ID, chain: 'ton', symbol: 'USDT', name: 'Tether USD', decimals: 6, priceUsd: 1,
+            tokenAddress: 'EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs',
           },
           invalidPrice: {
-            slug: 'invalid-price', chain: 'ton', symbol: 'BAD', name: 'Bad Price', decimals: 9, priceUsd: 0,
+            tokenId: 'invalid-price', chain: 'ton', symbol: 'BAD', name: 'Bad Price', decimals: 9, priceUsd: 0,
           },
           baseToken: {
-            slug: 'base-token', chain: 'base', symbol: 'BASE', name: 'Base Token', decimals: 18, priceUsd: 1,
+            tokenId: 'base-token', chain: 'base', symbol: 'BASE', name: 'Base Token', decimals: 18, priceUsd: 1,
           },
           retiredChain: {
-            slug: 'retired-token', chain: 'retired', symbol: 'OLD', name: 'Retired Token', decimals: 9, priceUsd: 1,
+            tokenId: 'retired-token', chain: 'retired', symbol: 'OLD', name: 'Retired Token', decimals: 9, priceUsd: 1,
           },
         },
       },
     } as unknown as GlobalState;
 
     expect(buildAgentV2HostContext(global).swapAssetCatalog).toEqual([
-      { slug: 'base-token', chain: 'base', symbol: 'BASE', name: 'Base Token', decimals: 18, priceUsd: '1' },
-      { slug: 'invalid-price', chain: 'ton', symbol: 'BAD', name: 'Bad Price', decimals: 9 },
-      { slug: 'toncoin', chain: 'ton', symbol: 'TON', name: 'Toncoin', decimals: 9, priceUsd: '2.5' },
+      { tokenId: 'base-token', chain: 'base', symbol: 'BASE', name: 'Base Token', decimals: 18, priceUsd: '1' },
+      { tokenId: 'invalid-price', chain: 'ton', symbol: 'BAD', name: 'Bad Price', decimals: 9 },
       {
-        slug: 'usdton', chain: 'ton', symbol: 'USDT', name: 'Tether USD', decimals: 6,
-        tokenAddress: 'EQ-usdt', priceUsd: '1',
+        tokenId: TON_USDT_TOKEN_ID, chain: 'ton', symbol: 'USDT', name: 'Tether USD', decimals: 6,
+        tokenAddress: 'EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs', priceUsd: '1',
       },
+      { tokenId: 'ton:native', chain: 'ton', symbol: 'TON', name: 'Toncoin', decimals: 9, priceUsd: '2.5' },
     ]);
     expect(buildAgentV2HostContext({
       ...global,
@@ -409,39 +441,39 @@ describe('buildAgentV2HostContext', () => {
     } as unknown as GlobalState).swapAssetCatalog).toBeUndefined();
   });
 
-  it('keeps the first assets by slug when the catalog is over its limit', () => {
+  it('keeps the first assets by tokenId when the catalog is over its limit', () => {
     const global = stakingGlobal();
-    const slugs = Array.from({ length: 10_001 }, (_, index) => `token-${String(index).padStart(5, '0')}`);
+    const tokenIds = Array.from({ length: 10_001 }, (_, index) => `token-${String(index).padStart(5, '0')}`);
     // Inserted last first, so the kept assets do not depend on the store's order
-    global.tokenInfo.bySlug = Object.fromEntries([...slugs].reverse().map((slug) => [slug, {
-      slug, chain: 'ton', symbol: 'TKN', name: 'Token', decimals: 9,
-    }])) as GlobalState['tokenInfo']['bySlug'];
+    global.tokenInfo.byTokenId = Object.fromEntries([...tokenIds].reverse().map((tokenId) => [tokenId, {
+      tokenId, chain: 'ton', symbol: 'TKN', name: 'Token', decimals: 9,
+    }])) as GlobalState['tokenInfo']['byTokenId'];
 
     const catalog = buildAgentV2HostContext(global).assetCatalog!;
     expect(catalog).toHaveLength(10_000);
-    expect(catalog[0].slug).toBe('token-00000');
-    expect(catalog.at(-1)!.slug).toBe('token-09999');
+    expect(catalog[0].tokenId).toBe('token-00000');
+    expect(catalog.at(-1)!.tokenId).toBe('token-09999');
   });
 
   it('omits malformed assets without discarding valid catalog entries', () => {
     const global = stakingGlobal();
-    global.byAccountId['mainnet-account'].balances!.bySlug = {
-      toncoin: 1_000_000_000n,
+    global.byAccountId['mainnet-account'].balances!.byTokenId = {
+      'ton:native': 1_000_000_000n,
       invalid: 1_000_000_000n,
     };
-    global.tokenInfo.bySlug.invalid = {
-      slug: 'invalid', chain: 'ton', symbol: '', name: 'Invalid', decimals: 9,
+    global.tokenInfo.byTokenId.invalid = {
+      tokenId: 'invalid', chain: 'ton', symbol: '', name: 'Invalid', decimals: 9,
       priceUsd: 0, percentChange24h: 0,
     };
     global.swapTokenInfo = {
       isLoaded: true,
-      bySlug: {
+      byTokenId: {
         valid: {
-          slug: 'valid', chain: 'ton', symbol: 'VALID', name: 'Valid', decimals: 9,
+          tokenId: 'valid', chain: 'ton', symbol: 'VALID', name: 'Valid', decimals: 9,
           isPopular: false, priceUsd: 0,
         },
         invalid: {
-          slug: 'invalid', chain: 'ton', symbol: '', name: 'Invalid', decimals: 9,
+          tokenId: 'invalid', chain: 'ton', symbol: '', name: 'Invalid', decimals: 9,
           isPopular: false, priceUsd: 0,
         },
       },
@@ -449,9 +481,9 @@ describe('buildAgentV2HostContext', () => {
 
     const result = buildAgentV2HostContext(global);
 
-    expect(result.assetCatalog?.map(({ slug }) => slug)).toEqual(['toncoin']);
-    expect(result.swapAssetCatalog?.map(({ slug }) => slug)).toEqual(['valid']);
-    expect(result.accounts[0].holdings.map(({ asset }) => asset.slug)).toEqual(['toncoin']);
+    expect(result.assetCatalog?.map(({ tokenId }) => tokenId)).toEqual(['ton:native']);
+    expect(result.swapAssetCatalog?.map(({ tokenId }) => tokenId)).toEqual(['valid']);
+    expect(result.accounts[0].holdings.map(({ asset }) => asset.tokenId)).toEqual(['ton:native']);
     expect(result.activeAccountId).toBe('mainnet-account');
   });
 
@@ -467,12 +499,12 @@ describe('buildAgentV2HostContext', () => {
         },
       },
       byAccountId: {
-        'mainnet-account': { balances: { bySlug: { toncoin: 1_000_000_000n } } },
+        'mainnet-account': { balances: { byTokenId: { 'ton:native': 1_000_000_000n } } },
       },
       tokenInfo: {
-        bySlug: {
-          toncoin: {
-            slug: 'toncoin', chain: 'ton', symbol: 'TON', name: 'Toncoin', decimals: 9, priceUsd: 1,
+        byTokenId: {
+          'ton:native': {
+            tokenId: 'ton:native', chain: 'ton', symbol: 'TON', name: 'Toncoin', decimals: 9, priceUsd: 1,
           },
         },
       },
@@ -507,7 +539,7 @@ describe('buildAgentV2HostContext', () => {
       ...unrelatedUpdate,
       tokenInfo: {
         ...unrelatedUpdate.tokenInfo,
-        bySlug: { ...unrelatedUpdate.tokenInfo.bySlug },
+        byTokenId: { ...unrelatedUpdate.tokenInfo.byTokenId },
       },
     });
     expect(buildHostContext).toHaveBeenCalledTimes(2);
@@ -518,9 +550,9 @@ describe('buildAgentV2HostContext', () => {
       ...stakingGlobal(),
       swapTokenInfo: {
         isLoaded: true,
-        bySlug: {
-          toncoin: {
-            slug: 'toncoin', chain: 'ton', symbol: 'TON', name: 'Toncoin', decimals: 9, priceUsd: 2.5,
+        byTokenId: {
+          'ton:native': {
+            tokenId: 'ton:native', chain: 'ton', symbol: 'TON', name: 'Toncoin', decimals: 9, priceUsd: 2.5,
           },
         },
       },
@@ -533,9 +565,9 @@ describe('buildAgentV2HostContext', () => {
       ...global,
       swapTokenInfo: {
         ...global.swapTokenInfo,
-        bySlug: {
-          ...global.swapTokenInfo.bySlug,
-          toncoin: { ...global.swapTokenInfo.bySlug.toncoin, priceUsd: 3 },
+        byTokenId: {
+          ...global.swapTokenInfo.byTokenId,
+          'ton:native': { ...global.swapTokenInfo.byTokenId['ton:native'], priceUsd: 3 },
         },
       },
     } as GlobalState);
@@ -585,12 +617,12 @@ function stakingGlobal(): GlobalState {
       },
     },
     byAccountId: {
-      'mainnet-account': { balances: { bySlug: {} } },
+      'mainnet-account': { balances: { byTokenId: {} } },
     },
     tokenInfo: {
-      bySlug: {
-        toncoin: {
-          slug: 'toncoin', chain: 'ton', symbol: 'TON', name: 'Toncoin', decimals: 9,
+      byTokenId: {
+        'ton:native': {
+          tokenId: 'ton:native', chain: 'ton', symbol: 'TON', name: 'Toncoin', decimals: 9,
         },
       },
     },

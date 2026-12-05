@@ -17,6 +17,14 @@ public enum StartupTrace {
         category: "Startup"
     )
     private static let state = UnfairLock(initialState: State())
+    #if DEBUG
+    // `Log` keeps its lines in memory until the app resigns active, so a launch stuck in the foreground, as on an E2E
+    // lock screen, shows its steps only in the system log
+    private static let systemLog = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "org.mytonwallet.app",
+        category: "Startup"
+    )
+    #endif
 
     public static func reset(flow: String, origin: Date = .now, fileID: String = #fileID, function: String = #function, line: Int = #line) {
         let sequence = state.withLock { state in
@@ -36,6 +44,9 @@ public enum StartupTrace {
             line: line
         )
         signposter.emitEvent("StartupReset", "startup[\(sequence):\(flow)] reset")
+        #if DEBUG
+        systemLog.notice("startup[\(sequence, privacy: .public):\(flow, privacy: .public)] reset")
+        #endif
     }
 
     public static func mark(_ step: String, details: String? = nil, fileID: String = #fileID, function: String = #function, line: Int = #line) {
@@ -77,6 +88,9 @@ public enum StartupTrace {
             line: line
         )
         signposter.emitEvent("StartupStep", "\(message)")
+        #if DEBUG
+        systemLog.notice("\(message, privacy: .public)")
+        #endif
     }
 
     public static func beginInterval(_ name: String, details: String? = nil) {

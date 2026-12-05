@@ -25,11 +25,10 @@ import {
   TONCOIN,
 } from '../config';
 import { buildAccountId, parseAccountId } from '../util/account';
-import { getActivityTokenSlugs, getIsActivityPending, getIsTxIdLocal } from '../util/activities';
+import { getActivityTokenIds, getIsActivityPending, getIsTxIdLocal } from '../util/activities';
 import { bigintReviver } from '../util/bigint';
 import { getTokenInfo } from '../util/chain';
 import { sanitizeCurrencyRates } from '../util/currencyRates';
-import { getIsBackendAssetId } from '../util/isBackendAssetId';
 import isEmptyObject from '../util/isEmptyObject';
 import {
   cloneDeep, filterValues, mapValues, omit, pick, pickTruthy, unique,
@@ -43,7 +42,13 @@ import { TIME_RANGES } from '../util/portfolio/timeRange';
 import { DEFAULT_PRICE_HISTORY_PERIOD, isPriceHistoryFresh } from '../util/priceHistory';
 import { onBeforeUnload, throttle } from '../util/schedulers';
 import { getIsActiveStakingState } from '../util/staking';
+import { parseTokenId } from '../util/tokenId';
+import {
+  buildLegacyTokenAliases, type DeferredTokenReference, migrateTokenIdentifiers, resolveLegacyTokenIdentifier,
+  restoreDeferredTokenReferences,
+} from '../util/tokenIdMigration';
 import { IS_ELECTRON } from '../util/windowEnvironment';
+import { getUiAddon } from '../addons';
 import { getIsTokenDetailsFresh } from './helpers/tokenDetails';
 import { addActionHandler, getGlobal } from './index';
 import { INITIAL_STATE, STATE_VERSION } from './initialState';
@@ -76,6 +81,7 @@ export function initCache() {
       preloadedData = pick(global, ['swapTokenInfo', 'tokenInfo', 'restrictions']);
       clearCaching();
       localStorage.removeItem(GLOBAL_STATE_CACHE_KEY);
+      localStorage.removeItem(TOKEN_MIGRATION_JOURNAL_KEY);
     }
   });
 
@@ -104,6 +110,81 @@ function clearCaching() {
   isCaching = false;
 }
 
+// The aliases read for the launch, or undefined when it goes without them
+let legacyAliases: Record<string, string> | undefined;
+const TOKEN_MIGRATION_JOURNAL_KEY = `${GLOBAL_STATE_CACHE_KEY}:token-id-migration`;
+// The token ID migration takes the cache to this version
+const TOKEN_ID_MIGRATION_STATE_VERSION = 68;
+const STATE_VERSION_REGEX = /"stateVersion":(\d+)/;
+
+/**
+ * Reads the aliases of legacy token IDs that the SDK keeps in IndexedDB, when `loadCache` is to migrate the token IDs
+ * of the cache or to restore the references that the migration deferred. Other launches go without them, and without
+ * the database code that reads them.
+ */
+export async function prepareTokenIdMigration() {
+  legacyAliases = getIsTokenIdMigrationDue() ? await readLegacyTokenAliases() : undefined;
+}
+
+function getIsTokenIdMigrationDue() {
+  if (GLOBAL_STATE_CACHE_DISABLED) return false;
+
+  try {
+    if (readDeferredTokenReferences().length) return true;
+  } catch {
+    // `loadCache` recovers from a journal it cannot read
+    return true;
+  }
+
+  const json = localStorage.getItem(GLOBAL_STATE_CACHE_KEY);
+  if (!json) return false;
+
+  // `loadCache` parses the cache, so its version is read from the text. A cache without one is migrated.
+  const version = Number(STATE_VERSION_REGEX.exec(json)?.[1]);
+
+  return !(version >= TOKEN_ID_MIGRATION_STATE_VERSION);
+}
+
+async function readLegacyTokenAliases(): Promise<Record<string, string>> {
+  try {
+    const { loadLegacyTokenAliases } = await import('../api/db/dexie');
+
+    return await loadLegacyTokenAliases();
+  } catch {
+    // IndexedDB can be unavailable; full metadata in the UI cache still migrates offline
+    return {};
+  }
+}
+
+export function readDeferredTokenReferences(): DeferredTokenReference[] {
+  const journal = localStorage.getItem(TOKEN_MIGRATION_JOURNAL_KEY);
+  return journal ? JSON.parse(journal, bigintReviver) : [];
+}
+
+/**
+ * The aliases that resolving these legacy token IDs takes, such as the IDs of an old link. A canonical ID, another
+ * spelling of one and a legacy ID of the built-in map need none. Any other one takes the aliases in the database,
+ * read unless the launch has them, as they take precedence over the aliases that the token metadata implies.
+ */
+export async function loadLegacyTokenAliasesFor(identifiers: (string | undefined)[]) {
+  const isDatabaseNeeded = identifiers.some((identifier) => identifier && !getIsResolvedWithoutAliases(identifier));
+
+  return isDatabaseNeeded ? legacyAliases ?? await readLegacyTokenAliases() : legacyAliases;
+}
+
+/** Resolves a legacy token ID with the aliases that `loadLegacyTokenAliasesFor` gave for it */
+export function resolveCachedTokenIdentifier(
+  identifier: string, global: GlobalState, aliases: Record<string, string> | undefined,
+) {
+  if (getIsResolvedWithoutAliases(identifier)) return resolveLegacyTokenIdentifier(identifier);
+
+  return resolveLegacyTokenIdentifier(identifier, [global.tokenInfo, global.swapTokenInfo], aliases);
+}
+
+function getIsResolvedWithoutAliases(identifier: string) {
+  return Boolean(parseTokenId(identifier)) || resolveLegacyTokenIdentifier(identifier) !== identifier;
+}
+
 export function loadCache(initialState: GlobalState): GlobalState {
   if (GLOBAL_STATE_CACHE_DISABLED) {
     return initialState;
@@ -125,11 +206,24 @@ export function loadCache(initialState: GlobalState): GlobalState {
   if (cached) {
     try {
       migrateCache(cached, initialState);
+      const pending = readDeferredTokenReferences();
+      if (cached.stateVersion === 67 || pending.length) {
+        const migration = cached.stateVersion === 67
+          ? migrateTokenIdentifiers(cached, [], legacyAliases)
+          : { value: cached, aliases: buildLegacyTokenAliases([cached], legacyAliases), deferred: [] };
+        const restored = restoreDeferredTokenReferences(migration.value, pending, migration.aliases);
+        const deferred = [...restored.deferred, ...migration.deferred];
+        localStorage.setItem(TOKEN_MIGRATION_JOURNAL_KEY, JSON.stringify(
+          [...new Map(deferred.map((entry) => [JSON.stringify(entry), entry])).values()],
+        ));
+        cached = restored.value as GlobalState;
+        cached.stateVersion = 68;
+      }
       cached.tokenPriceHistory = {
-        bySlug: {},
-        restoredBySlug: reduceTokenPriceHistory([cached.tokenPriceHistory?.bySlug ?? {}], TIME_RANGES),
+        byTokenId: {},
+        restoredByTokenId: reduceTokenPriceHistory([cached.tokenPriceHistory?.byTokenId ?? {}], TIME_RANGES),
       };
-      cached.tokenDetails = reduceTokenDetails(cached.tokenDetails?.bySlug ?? {}, cached.settings.langCode);
+      cached.tokenDetails = reduceTokenDetails(cached.tokenDetails?.byTokenId ?? {}, cached.settings.langCode);
       loadMemoryCache(cached);
     } catch (err) {
       // eslint-disable-next-line no-console
@@ -149,7 +243,7 @@ export function loadCache(initialState: GlobalState): GlobalState {
   return clearCurrentTransfer(merged);
 }
 
-function migrateCache(cached: GlobalState, initialState: GlobalState) {
+function migrateCache(cached: any, initialState: GlobalState) {
   // Pre-fill settings and Perps state with defaults
   cached.settings = {
     ...initialState.settings,
@@ -164,52 +258,50 @@ function migrateCache(cached: GlobalState, initialState: GlobalState) {
   // carried it and would break the first render of the session it is restored into.
   cached.currencyRates = sanitizeCurrencyRates(cached.currencyRates);
 
-  if (cached.stateVersion === STATE_VERSION) {
-    return;
-  }
+  if (cached.stateVersion === STATE_VERSION) return;
 
   // Migration to multi-accounts
   if (!cached.byAccountId) {
-    (cached as any).accounts = {
+    cached.accounts = {
       byId: {
         [MAIN_ACCOUNT_ID]: {
-          address: (cached as any).addresses.byAccountId[MAIN_ACCOUNT_ID],
+          address: cached.addresses.byAccountId[MAIN_ACCOUNT_ID],
           title: 'Main Account',
         },
       },
     };
 
-    delete (cached as any).addresses;
+    delete cached.addresses;
 
     cached.byAccountId = {};
     cached.byAccountId[MAIN_ACCOUNT_ID] = {
-      isBackupRequired: Boolean((cached as any).isBackupRequired),
-      currentTokenSlug: (cached as any).currentTokenSlug as string,
-      currentTokenPeriod: (cached as any).currentTokenPeriod as TokenPeriod,
+      isBackupRequired: Boolean(cached.isBackupRequired),
+      currentTokenSlug: cached.currentTokenSlug as string,
+      currentTokenPeriod: cached.currentTokenPeriod as TokenPeriod,
     };
 
     if ('balances' in cached) {
-      cached.byAccountId[MAIN_ACCOUNT_ID].balances = (cached as any).balances.byAccountId[MAIN_ACCOUNT_ID];
-      delete (cached as any).balances;
+      cached.byAccountId[MAIN_ACCOUNT_ID].balances = cached.balances.byAccountId[MAIN_ACCOUNT_ID];
+      delete cached.balances;
     }
 
     if ('transactions' in cached) {
-      (cached.byAccountId[MAIN_ACCOUNT_ID] as any).transactions = (cached as any).transactions;
-      delete (cached as any).transactions;
+      cached.byAccountId[MAIN_ACCOUNT_ID].transactions = cached.transactions;
+      delete cached.transactions;
     }
 
     if ('nfts' in cached) {
-      cached.byAccountId[MAIN_ACCOUNT_ID].nfts = (cached as any).nfts;
-      delete (cached as any).nfts;
+      cached.byAccountId[MAIN_ACCOUNT_ID].nfts = cached.nfts;
+      delete cached.nfts;
     }
 
     if ('savedAddresses' in cached) {
-      cached.byAccountId[MAIN_ACCOUNT_ID].savedAddresses = (cached as any).savedAddresses;
-      delete (cached as any).savedAddresses;
+      cached.byAccountId[MAIN_ACCOUNT_ID].savedAddresses = cached.savedAddresses;
+      delete cached.savedAddresses;
     }
 
     if ('backupWallet' in cached) {
-      delete (cached as any).backupWallet;
+      delete cached.backupWallet;
     }
   }
 
@@ -237,12 +329,12 @@ function migrateCache(cached: GlobalState, initialState: GlobalState) {
     }
 
     if (cached.byAccountId) {
-      Object.values(cached.byAccountId).forEach((accountState) => {
+      Object.values<any>(cached.byAccountId).forEach((accountState) => {
         if (accountState.balances?.bySlug) {
           accountState.balances.bySlug = pick(accountState.balances.bySlug, ['toncoin']);
         }
-        if ((accountState as any).transactions) {
-          delete (accountState as any).transactions;
+        if (accountState.transactions) {
+          delete accountState.transactions;
         }
       });
     }
@@ -282,7 +374,7 @@ function migrateCache(cached: GlobalState, initialState: GlobalState) {
 
     if (cached.byAccountId) {
       for (const accountId of Object.keys(cached.byAccountId)) {
-        delete (cached.byAccountId[accountId] as any).transactions;
+        delete cached.byAccountId[accountId].transactions;
       }
     }
   }
@@ -290,7 +382,7 @@ function migrateCache(cached: GlobalState, initialState: GlobalState) {
   if (cached.stateVersion === 4) {
     cached.stateVersion = 5;
 
-    (cached as any).staking = {
+    cached.staking = {
       state: StakingState.None,
     };
   }
@@ -300,7 +392,7 @@ function migrateCache(cached: GlobalState, initialState: GlobalState) {
 
     if (cached.byAccountId) {
       for (const accountId of Object.keys(cached.byAccountId)) {
-        delete (cached.byAccountId[accountId] as any).transactions;
+        delete cached.byAccountId[accountId].transactions;
       }
     }
   }
@@ -310,7 +402,7 @@ function migrateCache(cached: GlobalState, initialState: GlobalState) {
 
     if (cached.byAccountId) {
       for (const accountId of Object.keys(cached.byAccountId)) {
-        delete (cached.byAccountId[accountId] as any).transactions;
+        delete cached.byAccountId[accountId].transactions;
       }
     }
   }
@@ -318,7 +410,7 @@ function migrateCache(cached: GlobalState, initialState: GlobalState) {
   if (cached.stateVersion === 7) {
     if (cached.byAccountId) {
       for (const accountId of Object.keys(cached.byAccountId)) {
-        delete (cached.byAccountId[accountId] as any).backupWallet;
+        delete cached.byAccountId[accountId].backupWallet;
       }
     }
 
@@ -336,7 +428,7 @@ function migrateCache(cached: GlobalState, initialState: GlobalState) {
   function clearActivities() {
     if (cached.byAccountId) {
       for (const accountId of Object.keys(cached.byAccountId)) {
-        delete (cached.byAccountId[accountId] as any).activities;
+        delete cached.byAccountId[accountId].activities;
       }
     }
   }
@@ -347,8 +439,8 @@ function migrateCache(cached: GlobalState, initialState: GlobalState) {
   }
 
   if (cached.stateVersion === 10) {
-    if ((cached.settings as any).areTokensWithNoBalanceHidden === undefined) {
-      (cached.settings as any).areTokensWithNoBalanceHidden = true;
+    if (cached.settings.areTokensWithNoBalanceHidden === undefined) {
+      cached.settings.areTokensWithNoBalanceHidden = true;
     }
     cached.stateVersion = 11;
   }
@@ -366,7 +458,7 @@ function migrateCache(cached: GlobalState, initialState: GlobalState) {
         const { balances } = cached.byAccountId[accountId];
         if (balances) {
           balances.bySlug = Object.entries(balances.bySlug).reduce((acc, [slug, balance]) => {
-            acc[slug] = BigInt(balance);
+            acc[slug] = BigInt(balance as string);
             return acc;
           }, {} as Record<string, bigint>);
         }
@@ -376,7 +468,7 @@ function migrateCache(cached: GlobalState, initialState: GlobalState) {
   }
 
   if (cached.stateVersion === 13) {
-    const { areTokensWithNoPriceHidden, areTokensWithNoBalanceHidden } = cached.settings as any as {
+    const { areTokensWithNoPriceHidden, areTokensWithNoBalanceHidden } = cached.settings as {
       areTokensWithNoPriceHidden?: boolean;
       areTokensWithNoBalanceHidden?: boolean;
     };
@@ -410,9 +502,9 @@ function migrateCache(cached: GlobalState, initialState: GlobalState) {
   if (cached.stateVersion === 24) {
     if (cached.accounts) {
       clearActivities();
-      for (const account of Object.values(cached.accounts.byId)) {
-        (account as any).addressByChain = { ton: (account as any).address };
-        delete (account as any).address;
+      for (const account of Object.values<any>(cached.accounts.byId)) {
+        account.addressByChain = { ton: account.address };
+        delete account.address;
       }
     }
     cached.stateVersion = 25;
@@ -441,14 +533,14 @@ function migrateCache(cached: GlobalState, initialState: GlobalState) {
   }
 
   if (cached.stateVersion === 27) {
-    delete (cached.settings as any).dapps;
+    delete cached.settings.dapps;
     cached.stateVersion = 28;
   }
 
   if (cached.stateVersion === 28) {
     const accountIds = Object.keys(cached.settings.byAccountId);
     for (const accountId of accountIds) {
-      const exceptionSlugs = (cached.settings.byAccountId[accountId] as any).exceptionSlugs as string[] | undefined;
+      const exceptionSlugs = cached.settings.byAccountId[accountId].exceptionSlugs as string[] | undefined;
       if (cached.settings.areTokensWithNoCostHidden) {
         cached.settings.byAccountId[accountId].alwaysShownSlugs = exceptionSlugs;
       } else {
@@ -459,7 +551,7 @@ function migrateCache(cached: GlobalState, initialState: GlobalState) {
   }
 
   if (cached.stateVersion === 29) {
-    cached.currentTransfer.tokenSlug = TONCOIN.slug;
+    cached.currentTransfer.tokenSlug = 'toncoin';
     cached.stateVersion = 30;
   }
 
@@ -481,7 +573,7 @@ function migrateCache(cached: GlobalState, initialState: GlobalState) {
   }
 
   if (cached.stateVersion === 36) {
-    for (const account of Object.values(cached.accounts?.byId ?? {})) {
+    for (const account of Object.values<any>(cached.accounts?.byId ?? {})) {
       account.type = (account as { isHardware?: boolean }).isHardware ? 'hardware' : 'mnemonic';
       delete (account as { isHardware?: boolean }).isHardware;
     }
@@ -489,7 +581,7 @@ function migrateCache(cached: GlobalState, initialState: GlobalState) {
   }
 
   if (cached.stateVersion === 37) {
-    for (const token of Object.values(cached.tokenInfo.bySlug) as any[]) {
+    for (const token of Object.values<any>(cached.tokenInfo.bySlug)) {
       if (!token.price) token.price = 0;
       if (!token.percentChange24h) token.percentChange24h = 0;
       if (!token.priceUsd) token.priceUsd = 0;
@@ -506,9 +598,9 @@ function migrateCache(cached: GlobalState, initialState: GlobalState) {
   if (cached.stateVersion === 41) {
     for (const accountId of Object.keys(cached.byAccountId)) {
       const accountState = cached.byAccountId[accountId];
-      if ((accountState as any).dappLastOpenedDatesByOrigin) {
-        accountState.dappLastOpenedDatesByUrl = (accountState as any).dappLastOpenedDatesByOrigin;
-        delete (accountState as any).dappLastOpenedDatesByOrigin;
+      if (accountState.dappLastOpenedDatesByOrigin) {
+        accountState.dappLastOpenedDatesByUrl = accountState.dappLastOpenedDatesByOrigin;
+        delete accountState.dappLastOpenedDatesByOrigin;
       }
     }
     cached.stateVersion = 42;
@@ -523,7 +615,7 @@ function migrateCache(cached: GlobalState, initialState: GlobalState) {
     clearActivities();
 
     if (cached.accounts) {
-      for (const _account of Object.values(cached.accounts.byId)) {
+      for (const _account of Object.values<any>(cached.accounts.byId)) {
         const account = _account as Account & {
           addressByChain?: Partial<Record<ApiChain, string>>;
           domainByChain?: Partial<Record<ApiChain, string>>;
@@ -549,7 +641,7 @@ function migrateCache(cached: GlobalState, initialState: GlobalState) {
 
   if (cached.stateVersion === 46) {
     if (cached.accounts) {
-      for (const _account of Object.values(cached.accounts.byId)) {
+      for (const _account of Object.values<any>(cached.accounts.byId)) {
         const account = _account as Account & {
           ledger?: { index: number };
           byChain: { ton?: { ledgerIndex?: number } };
@@ -582,7 +674,7 @@ function migrateCache(cached: GlobalState, initialState: GlobalState) {
   if (cached.stateVersion === 49) {
     // Initialize pinnedSlugs for all accounts
     if (cached.settings?.byAccountId) {
-      Object.values(cached.settings.byAccountId).forEach((accountSettings) => {
+      Object.values<any>(cached.settings.byAccountId).forEach((accountSettings) => {
         if (accountSettings && !accountSettings.pinnedSlugs) {
           accountSettings.pinnedSlugs = [];
         }
@@ -591,7 +683,7 @@ function migrateCache(cached: GlobalState, initialState: GlobalState) {
 
     // Remove global isSortByValueEnabled
     if (cached.settings && 'isSortByValueEnabled' in cached.settings) {
-      const { isSortByValueEnabled: _, ...restSettings } = cached.settings as any;
+      const { isSortByValueEnabled: _, ...restSettings } = cached.settings;
       cached.settings = restSettings;
     }
 
@@ -610,7 +702,7 @@ function migrateCache(cached: GlobalState, initialState: GlobalState) {
         const stateById = accountState.staking?.stateById;
         if (!stateById) continue;
 
-        const stakingSlugs = Object.values(stateById)
+        const stakingSlugs = (Object.values<any>(stateById))
           .filter((state: any) => state?.tokenSlug)
           .map((state: any) => `staking-${state.tokenSlug}`);
 
@@ -629,7 +721,7 @@ function migrateCache(cached: GlobalState, initialState: GlobalState) {
       for (const accountId of Object.keys(cached.byAccountId)) {
         if (cached.byAccountId[accountId]?.nfts?.collectionTabs) {
           cached.byAccountId[accountId].nfts.collectionTabs = cached.byAccountId[accountId].nfts.collectionTabs
-            ?.map((e) => typeof e === 'string' ? { address: e, chain: 'ton' } : e) || [];
+            ?.map((e: any) => typeof e === 'string' ? { address: e, chain: 'ton' } : e) || [];
         }
       }
     }
@@ -645,8 +737,8 @@ function migrateCache(cached: GlobalState, initialState: GlobalState) {
     // so persisted numeric values now point to the wrong tabs. Clear them to let the layout-aware
     // default in `Content.tsx` (`useEffectOnce`) pick `Overview`/`Assets` based on orientation.
     for (const accountId of Object.keys(cached.byAccountId)) {
-      delete (cached.byAccountId[accountId] as any).landscapeActionsActiveTabIndex;
-      delete (cached.byAccountId[accountId] as any).activeContentTab;
+      delete cached.byAccountId[accountId].landscapeActionsActiveTabIndex;
+      delete cached.byAccountId[accountId].activeContentTab;
     }
     cached.stateVersion = 55;
   }
@@ -654,12 +746,12 @@ function migrateCache(cached: GlobalState, initialState: GlobalState) {
   if (cached.stateVersion === 55) {
     // `walletTokensLimit` (numeric Top-N preset) replaced by `overviewCellSize` enum.
     if (cached.settings?.byAccountId) {
-      for (const accountSettings of Object.values(cached.settings.byAccountId)) {
-        const limit = (accountSettings as any).walletTokensLimit as number | undefined;
+      for (const accountSettings of Object.values<any>(cached.settings.byAccountId)) {
+        const limit = accountSettings.walletTokensLimit as number | undefined;
         if (limit !== undefined && accountSettings.overviewCellSize === undefined) {
           accountSettings.overviewCellSize = limit <= 7 ? 'small' : limit < 30 ? 'medium' : 'big';
         }
-        delete (accountSettings as any).walletTokensLimit;
+        delete accountSettings.walletTokensLimit;
       }
     }
     cached.stateVersion = 56;
@@ -669,9 +761,9 @@ function migrateCache(cached: GlobalState, initialState: GlobalState) {
     // `nfts.ownedMtwCardAddresses` renamed to `ownedMwCardAddresses` (MTW -> MW rebrand)
     for (const accountId of Object.keys(cached.byAccountId)) {
       const accountNfts = cached.byAccountId[accountId].nfts;
-      if (accountNfts && (accountNfts as any).ownedMtwCardAddresses !== undefined) {
-        accountNfts.ownedMwCardAddresses = (accountNfts as any).ownedMtwCardAddresses;
-        delete (accountNfts as any).ownedMtwCardAddresses;
+      if (accountNfts && accountNfts.ownedMtwCardAddresses !== undefined) {
+        accountNfts.ownedMwCardAddresses = accountNfts.ownedMtwCardAddresses;
+        delete accountNfts.ownedMtwCardAddresses;
       }
     }
     cached.stateVersion = 57;
@@ -680,7 +772,7 @@ function migrateCache(cached: GlobalState, initialState: GlobalState) {
   if (cached.stateVersion === 57) {
     // Net Change was replaced by PnL Change
     if (cached.portfolio) {
-      delete (cached.portfolio as any).netChangeByAccountId;
+      delete cached.portfolio.netChangeByAccountId;
     }
     cached.stateVersion = 58;
   }
@@ -691,25 +783,25 @@ function migrateCache(cached: GlobalState, initialState: GlobalState) {
   }
   if (cached.stateVersion === 59 || cached.stateVersion === 60) {
     const hasMnemonicAccounts = cached.accounts
-      && Object.values(cached.accounts.byId).some((account) => account.type === 'mnemonic');
-    const authConfig = (cached.settings as any).authConfig as { kind?: string } | undefined;
+      && Object.values<any>(cached.accounts.byId).some((account) => account.type === 'mnemonic');
+    const authConfig = cached.settings.authConfig as { kind?: string } | undefined;
     const isLegacyBiometricActivated = authConfig && authConfig.kind !== 'password';
 
     if (!hasMnemonicAccounts || !isLegacyBiometricActivated) {
       // Ensure no unnecessary biometric settings are stored
-      delete (cached.settings as any).authConfig;
+      delete cached.settings.authConfig;
     }
 
     // The flat `hiddenChains` list moves into `chainDisplayConfiguration`, the shape the native apps read.
     // The mode becomes `manual`, the same way the native apps interpret a configuration that carries hidden chains
     // but no mode: the user picked the visibility by hand, so the app must not start picking it by balance instead.
     if (cached.settings?.byAccountId) {
-      for (const accountSettings of Object.values(cached.settings.byAccountId)) {
-        const hiddenChains = (accountSettings as any).hiddenChains as ApiChain[] | undefined;
+      for (const accountSettings of Object.values<any>(cached.settings.byAccountId)) {
+        const hiddenChains = accountSettings.hiddenChains as ApiChain[] | undefined;
         if (hiddenChains?.length) {
           accountSettings.chainDisplayConfiguration = { displayMode: 'manual', hiddenChains };
         }
-        delete (accountSettings as any).hiddenChains;
+        delete accountSettings.hiddenChains;
       }
     }
     cached.stateVersion = 61;
@@ -718,7 +810,7 @@ function migrateCache(cached: GlobalState, initialState: GlobalState) {
   if (cached.stateVersion === 61) {
     // A cached jetton image may be a direct link to the host chosen by the token issuer, which exposes the user's
     // IP address. The next token update replaces it with a Toncenter proxy link, or with no image at all.
-    for (const token of Object.values(cached.tokenInfo?.bySlug ?? {})) {
+    for (const token of Object.values<any>(cached.tokenInfo?.bySlug ?? {})) {
       if (token.chain === 'ton' && !token.isFromBackend) delete token.image;
     }
     cached.stateVersion = 62;
@@ -726,8 +818,8 @@ function migrateCache(cached: GlobalState, initialState: GlobalState) {
   if (cached.stateVersion === 62) {
     // Tapping such a card stored a backend id here, and the field outlives the cards: the token
     // screen renders nothing, and the app reopens on it.
-    for (const state of Object.values(cached.byAccountId ?? {})) {
-      if (state.currentTokenSlug && getIsBackendAssetId(state.currentTokenSlug)) {
+    for (const state of Object.values<any>(cached.byAccountId ?? {})) {
+      if (state.currentTokenSlug && state.currentTokenSlug.includes(':')) {
         delete state.currentTokenSlug;
       }
     }
@@ -743,10 +835,10 @@ function migrateCache(cached: GlobalState, initialState: GlobalState) {
     cached.stateVersion = 65;
   }
   if (cached.stateVersion === 65) {
-    for (const state of Object.values(cached.byAccountId ?? {})) {
+    for (const state of Object.values<any>(cached.byAccountId ?? {})) {
       state.blacklistedNftAddresses = state.blacklistedNftAddresses?.map(normalizeNftAddress);
       state.whitelistedNftAddresses = state.whitelistedNftAddresses?.map(normalizeNftAddress);
-      for (const activity of Object.values(state.activities?.byId ?? {})) {
+      for (const activity of Object.values<any>(state.activities?.byId ?? {})) {
         if (activity.kind === 'transaction' && activity.nft) {
           activity.nft.address = normalizeNftAddress(activity.nft.address);
         }
@@ -756,7 +848,7 @@ function migrateCache(cached: GlobalState, initialState: GlobalState) {
   }
   if (cached.stateVersion === 66) {
     // A stored content tab must not replace the overview on launch
-    for (const state of Object.values(cached.byAccountId ?? {})) {
+    for (const state of Object.values<any>(cached.byAccountId ?? {})) {
       delete state.activeContentTab;
     }
     cached.stateVersion = 67;
@@ -768,70 +860,71 @@ function loadMemoryCache(cached: GlobalState) {
   updatePoisoningCacheFromGlobalState(cached);
 }
 
-const getUsedTokenSlugs = (reducedGlobal: GlobalState): string[] => {
-  const usedTokenSlugs = new Set<string>(Object.keys(getTokenInfo()));
+const getUsedTokenIds = (reducedGlobal: GlobalState): string[] => {
+  const usedTokenIds = new Set<string>(Object.keys(getTokenInfo()));
 
   if (reducedGlobal.currentAccountId) {
-    const currentTokenSlug = reducedGlobal.byAccountId[reducedGlobal.currentAccountId]?.currentTokenSlug;
-    if (currentTokenSlug) {
-      usedTokenSlugs.add(currentTokenSlug);
+    const currentTokenId = reducedGlobal.byAccountId[reducedGlobal.currentAccountId]?.currentTokenId;
+    if (currentTokenId) {
+      usedTokenIds.add(currentTokenId);
     }
   }
 
   Object.values(reducedGlobal.byAccountId).forEach((state) => {
-    const { balances, activities, staking } = state;
+    const { balances, activities, staking, recentTokenIds } = state;
 
-    Object.keys(balances?.bySlug ?? {}).forEach((slug) => usedTokenSlugs.add(slug));
+    Object.keys(balances?.byTokenId ?? {}).forEach((tokenId) => usedTokenIds.add(tokenId));
+    recentTokenIds?.forEach((tokenId) => usedTokenIds.add(tokenId));
     Object.keys(activities?.byId ?? {}).forEach((transactionId) => {
-      getActivityTokenSlugs(activities!.byId[transactionId]).forEach((slug) => usedTokenSlugs.add(slug));
+      getActivityTokenIds(activities!.byId[transactionId]).forEach((tokenId) => usedTokenIds.add(tokenId));
     });
-    Object.keys(activities?.idsBySlug ?? {}).forEach((slug) => usedTokenSlugs.add(slug));
+    Object.keys(activities?.idsByTokenId ?? {}).forEach((tokenId) => usedTokenIds.add(tokenId));
     Object.keys(staking?.stateById ?? {}).forEach((id) => {
-      usedTokenSlugs.add(staking!.stateById![id].tokenSlug);
+      usedTokenIds.add(staking!.stateById![id].tokenId);
     });
   });
 
-  return Array.from(usedTokenSlugs);
+  return Array.from(usedTokenIds);
 };
 
-function getAccountTokenSlugs(global: GlobalState, accountId: string) {
+function getAccountTokenIds(global: GlobalState, accountId: string) {
   const accountState = selectAccountState(global, accountId);
-  const balancesBySlug = accountState?.balances?.bySlug;
-  const { bySlug: tokenInfoBySlug } = global.tokenInfo;
-  const { deletedSlugs, pinnedSlugs } = selectAccountSettings(global, accountId) ?? {};
-  const pinnedIndexBySlug = new Map((pinnedSlugs ?? []).map((slug, index) => [slug, index] as const));
+  const balancesByTokenId = accountState?.balances?.byTokenId;
+  const { byTokenId: tokenInfoByTokenId } = global.tokenInfo;
+  const { deletedTokenIds, pinnedItemIds } = selectAccountSettings(global, accountId) ?? {};
+  const pinnedIndexByTokenId = new Map((pinnedItemIds ?? []).map((tokenId, index) => [tokenId, index] as const));
 
   // The activity cache holds a limited number of tokens, so it keeps the ones the user is most likely to open:
   // pinned first, then the most valuable. The value is approximate, in plain numbers - only the order matters here.
-  const candidateSlugs = Object.keys(balancesBySlug ?? {})
-    .filter((slug) => slug in tokenInfoBySlug && !deletedSlugs?.includes(slug));
+  const candidateTokenIds = Object.keys(balancesByTokenId ?? {})
+    .filter((tokenId) => tokenId in tokenInfoByTokenId && !deletedTokenIds?.includes(tokenId));
 
-  const valueBySlug = new Map(candidateSlugs.map((slug) => {
-    const { decimals, priceUsd = 0 } = tokenInfoBySlug[slug];
-    return [slug, (Number(balancesBySlug![slug]) / 10 ** decimals) * priceUsd] as const;
+  const valueByTokenId = new Map(candidateTokenIds.map((tokenId) => {
+    const { decimals, priceUsd = 0 } = tokenInfoByTokenId[tokenId];
+    return [tokenId, (Number(balancesByTokenId![tokenId]) / 10 ** decimals) * priceUsd] as const;
   }));
 
-  const tokenSlugs = candidateSlugs
-    .sort((slugA, slugB) => {
-      const pinnedA = pinnedIndexBySlug.get(slugA) ?? -1;
-      const pinnedB = pinnedIndexBySlug.get(slugB) ?? -1;
+  const tokenIds = candidateTokenIds
+    .sort((tokenIdA, tokenIdB) => {
+      const pinnedA = pinnedIndexByTokenId.get(tokenIdA) ?? -1;
+      const pinnedB = pinnedIndexByTokenId.get(tokenIdB) ?? -1;
       if (pinnedA !== -1 && pinnedB !== -1) return pinnedA - pinnedB;
       if (pinnedA !== -1) return -1;
       if (pinnedB !== -1) return 1;
-      return valueBySlug.get(slugB)! - valueBySlug.get(slugA)!;
+      return valueByTokenId.get(tokenIdB)! - valueByTokenId.get(tokenIdA)!;
     })
     .slice(0, ACTIVITY_TOKENS_LIMIT);
 
-  if (!tokenSlugs.includes(TONCOIN.slug)) {
-    tokenSlugs.push(TONCOIN.slug);
+  if (!tokenIds.includes(TONCOIN.tokenId)) {
+    tokenIds.push(TONCOIN.tokenId);
   }
 
-  const { currentTokenSlug } = accountState ?? {};
-  if (currentTokenSlug && !tokenSlugs.includes(currentTokenSlug)) {
-    tokenSlugs.push(currentTokenSlug);
+  const { currentTokenId } = accountState ?? {};
+  if (currentTokenId && !tokenIds.includes(currentTokenId)) {
+    tokenIds.push(currentTokenId);
   }
 
-  return tokenSlugs;
+  return tokenIds;
 }
 
 function updateCache(force?: boolean) {
@@ -843,7 +936,15 @@ function updateCache(force?: boolean) {
 
   const accountsById = global.accounts?.byId || {};
   const accountIds = Object.keys(accountsById);
-  const reducedGlobal: GlobalState = {
+  const deferred = readDeferredTokenReferences();
+  const retained = deferred.filter(({ path }) => {
+    const accountKey = path.indexOf('byAccountId');
+    return accountKey < 0 || accountIds.includes(path[accountKey + 1]);
+  });
+  if (retained.length !== deferred.length) {
+    localStorage.setItem(TOKEN_MIGRATION_JOURNAL_KEY, JSON.stringify(retained));
+  }
+  let reducedGlobal: GlobalState = {
     ...INITIAL_STATE,
     ...pick(global, [
       'authTypes',
@@ -873,24 +974,28 @@ function updateCache(force?: boolean) {
     perps: reducePerps(global),
   };
 
-  const usedTokenSlugs = getUsedTokenSlugs(reducedGlobal);
+  const addon = getUiAddon();
+  if (addon?.cachedKeys) reducedGlobal = { ...reducedGlobal, ...pick(global, addon.cachedKeys) };
+  if (addon?.reduceCache) reducedGlobal = addon.reduceCache(reducedGlobal, global);
+
+  const usedTokenIds = getUsedTokenIds(reducedGlobal);
 
   reducedGlobal.tokenInfo = {
-    bySlug: pickTruthy(global.tokenInfo.bySlug, usedTokenSlugs),
+    byTokenId: pickTruthy(global.tokenInfo.byTokenId, usedTokenIds),
   };
-  const { bySlug: priceHistory, restoredBySlug: restoredPriceHistory } = global.tokenPriceHistory;
+  const { byTokenId: priceHistory, restoredByTokenId: restoredPriceHistory } = global.tokenPriceHistory;
   // The token screen opens on the selected period, so other periods are not worth the storage
   const shownPeriods = unique(
     Object.values(reducedGlobal.byAccountId).map((state) => state.currentTokenPeriod ?? DEFAULT_PRICE_HISTORY_PERIOD),
   );
   reducedGlobal.tokenPriceHistory = {
-    bySlug: reduceTokenPriceHistory([
-      pickTruthy(priceHistory, usedTokenSlugs),
-      pickTruthy(restoredPriceHistory, usedTokenSlugs),
+    byTokenId: reduceTokenPriceHistory([
+      pickTruthy(priceHistory, usedTokenIds),
+      pickTruthy(restoredPriceHistory, usedTokenIds),
     ], shownPeriods),
-    restoredBySlug: {},
+    restoredByTokenId: {},
   };
-  reducedGlobal.tokenDetails = reduceTokenDetails(global.tokenDetails.bySlug, global.settings.langCode);
+  reducedGlobal.tokenDetails = reduceTokenDetails(global.tokenDetails.byTokenId, global.settings.langCode);
 
   const json = JSON.stringify(reducedGlobal);
   localStorage.setItem(GLOBAL_STATE_CACHE_KEY, json);
@@ -902,16 +1007,16 @@ function reduceTokenPriceHistory(
   periods: readonly ApiPriceHistoryPeriod[],
 ) {
   const result: Record<string, PriceHistoryPeriods> = {};
-  const slugs = unique(sources.flatMap((bySlug) => Object.keys(bySlug)));
+  const tokenIds = unique(sources.flatMap((byTokenId) => Object.keys(byTokenId)));
 
-  slugs.forEach((slug) => {
+  tokenIds.forEach((tokenId) => {
     periods.forEach((period) => {
       const history = sources
-        .map((bySlug) => bySlug[slug]?.[period])
+        .map((byTokenId) => byTokenId[tokenId]?.[period])
         .find((series) => series?.length && isPriceHistoryFresh(series, period));
 
       if (history) {
-        result[slug] = { ...result[slug], [period]: history };
+        result[tokenId] = { ...result[tokenId], [period]: history };
       }
     });
   });
@@ -920,9 +1025,9 @@ function reduceTokenPriceHistory(
 }
 
 // The token screen opened after a long break shows the loading state rather than outdated market data
-function reduceTokenDetails(bySlug: Record<string, TokenDetailsState>, langCode: LangCode) {
+function reduceTokenDetails(byTokenId: Record<string, TokenDetailsState>, langCode: LangCode) {
   const now = Date.now();
-  return { bySlug: filterValues(bySlug, (details) => getIsTokenDetailsFresh(details, langCode, now)) };
+  return { byTokenId: filterValues(byTokenId, (details) => getIsTokenDetailsFresh(details, langCode, now)) };
 }
 
 function getGlobalWithoutTemporaryAccount(): GlobalState {
@@ -964,19 +1069,23 @@ function reduceByAccountId(global: GlobalState) {
 
     acc[accountId] = pick(state, [
       'isBackupRequired',
-      'currentTokenSlug',
+      'currentTokenId',
       'currentTokenPeriod',
       'savedAddresses',
       'staking',
       'browserHistory',
+      'browserHistoryDatesByUrl',
       'blacklistedNftAddresses',
       'whitelistedNftAddresses',
       'dappLastOpenedDatesByUrl',
       'dapps',
-      'tradeCounterTokenSlugs',
-      'lastSwapPairsBySlug',
+      'tradeCounterTokenIds',
+      'lastSwapPairsByTokenId',
       'perpsOperations',
       'perpsReceipts',
+      'mfaRecovery',
+      'recentTokenIds',
+      'searchHistory',
     ]);
 
     if (state.perps?.snapshot || state.perps?.hasActivityHistory !== undefined) {
@@ -991,9 +1100,9 @@ function reduceByAccountId(global: GlobalState) {
       };
     }
 
-    const accountTokenSlugs = getAccountTokenSlugs(global, accountId);
-    acc[accountId].balances = reduceAccountBalances(state.balances, accountTokenSlugs);
-    acc[accountId].activities = reduceAccountActivities(state.activities, accountTokenSlugs);
+    const accountTokenIds = getAccountTokenIds(global, accountId);
+    acc[accountId].balances = reduceAccountBalances(state.balances, accountTokenIds);
+    acc[accountId].activities = reduceAccountActivities(state.activities, accountTokenIds);
     acc[accountId].staking = reduceAccountStaking(state.staking);
     acc[accountId].stakingHistory = state.stakingHistory?.length
       ? state.stakingHistory.slice(0, STAKING_HISTORY_LIMIT)
@@ -1027,36 +1136,36 @@ function reducePortfolio(portfolio: PortfolioState, accountIds: string[]): Portf
   };
 }
 
-function reduceAccountBalances(balances?: AccountState['balances'], tokenSlugs?: string[]) {
-  if (!balances?.bySlug || !tokenSlugs) return balances;
+function reduceAccountBalances(balances?: AccountState['balances'], tokenIds?: string[]) {
+  if (!balances?.byTokenId || !tokenIds) return balances;
 
   return {
     ...balances,
-    bySlug: pick(balances.bySlug, tokenSlugs),
+    byTokenId: pick(balances.byTokenId, tokenIds),
   };
 }
 
-function reduceAccountActivities(activities?: AccountState['activities'], tokenSlugs?: string[]) {
+function reduceAccountActivities(activities?: AccountState['activities'], tokenIds?: string[]) {
   const {
-    idsBySlug, newestActivitiesBySlug, byId, idsMain,
+    idsByTokenId, newestActivitiesByTokenId, byId, idsMain,
   } = activities || {};
-  if (!tokenSlugs || !idsBySlug || !byId || !idsMain) return undefined;
+  if (!tokenIds || !idsByTokenId || !byId || !idsMain) return undefined;
 
   const reducedIdsMain = pickVisibleActivities(idsMain, byId);
-  const reducedIdsBySlug = mapValues(pickTruthy(idsBySlug, tokenSlugs), (ids) => pickVisibleActivities(ids, byId));
+  const reducedIdsByTokenId = mapValues(pickTruthy(idsByTokenId, tokenIds), (ids) => pickVisibleActivities(ids, byId));
 
-  const reducedNewestActivitiesBySlug = newestActivitiesBySlug
-    ? pick(newestActivitiesBySlug, tokenSlugs)
+  const reducedNewestActivitiesByTokenId = newestActivitiesByTokenId
+    ? pick(newestActivitiesByTokenId, tokenIds)
     : undefined;
 
-  const reducedIds = Object.values(reducedIdsBySlug).concat(reducedIdsMain).flat();
+  const reducedIds = Object.values(reducedIdsByTokenId).concat(reducedIdsMain).flat();
   const reducedById = pick(byId, reducedIds);
 
   return {
     byId: reducedById,
     idsMain: reducedIdsMain,
-    idsBySlug: reducedIdsBySlug,
-    newestActivitiesBySlug: reducedNewestActivitiesBySlug,
+    idsByTokenId: reducedIdsByTokenId,
+    newestActivitiesByTokenId: reducedNewestActivitiesByTokenId,
   };
 }
 

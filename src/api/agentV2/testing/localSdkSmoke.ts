@@ -17,6 +17,8 @@ import { AgentV2WalletSession } from '../walletSession';
 import { AgentV2WalletToolDispatcher } from '../walletTools';
 import { hostUiCapabilities } from './hostUiCapabilities';
 
+const TON_USDT_TOKEN_ID = 'ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs';
+
 const originA = process.env.AGENT_V2_LOCAL_BASE_URL_A ?? 'http://127.0.0.1:3001';
 const originB = process.env.AGENT_V2_LOCAL_BASE_URL_B ?? 'http://127.0.0.1:3002';
 const baseUrl = `${originA}/api/v2`;
@@ -282,12 +284,12 @@ function hostContext(): AgentV2HostContextSnapshot {
     activeAccountId: 'sdk-account-one',
     activeNetwork: 'ton',
     assetCatalog: [
-      { slug: 'toncoin', chain: 'ton', symbol: 'TON', name: 'Toncoin', decimals: 9, priceUsd: '2.5' },
-      { slug: 'usdton', chain: 'ton', symbol: 'USDT', name: 'Tether USD', decimals: 6, priceUsd: '1' },
+      { tokenId: 'ton:native', chain: 'ton', symbol: 'TON', name: 'Toncoin', decimals: 9, priceUsd: '2.5' },
+      { tokenId: TON_USDT_TOKEN_ID, chain: 'ton', symbol: 'USDT', name: 'Tether USD', decimals: 6, priceUsd: '1' },
     ],
     swapAssetCatalog: [
-      { slug: 'toncoin', chain: 'ton', symbol: 'TON', name: 'Toncoin', decimals: 9, priceUsd: '2.5' },
-      { slug: 'usdton', chain: 'ton', symbol: 'USDT', name: 'Tether USD', decimals: 6, priceUsd: '1' },
+      { tokenId: 'ton:native', chain: 'ton', symbol: 'TON', name: 'Toncoin', decimals: 9, priceUsd: '2.5' },
+      { tokenId: TON_USDT_TOKEN_ID, chain: 'ton', symbol: 'USDT', name: 'Tether USD', decimals: 6, priceUsd: '1' },
     ],
     accounts: [
       {
@@ -311,7 +313,7 @@ function hostContext(): AgentV2HostContextSnapshot {
           contacts: { state: 'fresh' },
         },
         holdings: [{
-          asset: { slug: 'toncoin', chain: 'ton', symbol: 'TON', name: 'Toncoin', decimals: 9 },
+          asset: { tokenId: 'ton:native', chain: 'ton', symbol: 'TON', name: 'Toncoin', decimals: 9 },
           balance: PRIVATE_CURRENT_BALANCE,
           availableBalance: PRIVATE_CURRENT_BALANCE,
           fiatValue: '25',
@@ -338,7 +340,7 @@ function hostContext(): AgentV2HostContextSnapshot {
           contacts: { state: 'fresh' },
         },
         holdings: [{
-          asset: { slug: 'toncoin', chain: 'ton', symbol: 'TON', name: 'Toncoin', decimals: 9 },
+          asset: { tokenId: 'ton:native', chain: 'ton', symbol: 'TON', name: 'Toncoin', decimals: 9 },
           balance: PRIVATE_WATCH_BALANCE,
           availableBalance: PRIVATE_WATCH_BALANCE,
           fiatValue: '0.3125',

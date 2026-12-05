@@ -94,6 +94,9 @@ for extension in "$app"/PlugIns/*.appex; do
   esac
 done
 [ -n "$found_widget" ] && [ -n "$found_notification" ] || fail "the app lacks its widget or notification extension"
+outsiders=("widget=$work/widget.entitlements.plist" "notification=$work/notification.entitlements.plist")
+refusal=$(python3 -I "$here/wallet_keychain_groups.py" "$(plist_value "$app/Info.plist" CFBundleIdentifier)" \
+  "$work/app.entitlements.plist" "${outsiders[@]}" 2>&1) || fail "$refusal"
 
 # rcodesign prints names and values from the archive, so nothing it prints may act as a workflow command.
 resume=$(openssl rand -hex 16)

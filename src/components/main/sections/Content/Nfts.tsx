@@ -22,7 +22,7 @@ import {
   selectCurrentAccountId,
   selectCurrentAccountState,
   selectHasAccountAddresses,
-  selectIsCurrentAccountViewMode,
+  selectIsCurrentAccountReadOnly,
   selectIsMultichainAccount,
 } from '../../../../global/selectors';
 import buildClassName from '../../../../util/buildClassName';
@@ -40,6 +40,7 @@ import { usePrevDuringAnimationSimple } from '../../../../hooks/usePrevDuringAni
 import useScrolledState from '../../../../hooks/useScrolledState';
 
 import Spinner from '../../../ui/Spinner';
+import { NftsSkeleton } from '../../MainSkeleton';
 import EmptyListPlaceholder from './EmptyListPlaceholder';
 import NftList from './NftList';
 
@@ -195,6 +196,8 @@ function Nfts({
   );
 
   if (nftAddresses === undefined || (!isWidget && nftAddresses.length === 0 && isLoading)) {
+    if (isWidget) return <NftsSkeleton />;
+
     return <div className={buildClassName(styles.loading, 'content-centered')}><Spinner /></div>;
   }
 
@@ -296,7 +299,7 @@ export default memo(
         areUnverifiedNftsHidden: global.settings.areUnverifiedNftsHidden,
         isNftBuyingDisabled,
         dnsExpiration,
-        isViewAccount: selectIsCurrentAccountViewMode(global),
+        isViewAccount: selectIsCurrentAccountReadOnly(global),
         isMultichainAccount: accountId ? selectIsMultichainAccount(global, accountId) : undefined,
         hasAddresses: accountId ? selectHasAccountAddresses(global, accountId) : false,
         isLoading: isFullLoadingByChain ? Object.values(isFullLoadingByChain).some(Boolean) : undefined,

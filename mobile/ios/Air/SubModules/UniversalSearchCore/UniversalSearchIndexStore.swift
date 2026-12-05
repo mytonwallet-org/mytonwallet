@@ -3,7 +3,8 @@ import Foundation
 /// Durable, rebuildable storage for source snapshots and their searchable projection.
 ///
 /// Providers remain the source of truth. The store may be deleted at any time and
-/// reconstructed from fresh provider snapshots.
+/// reconstructed from fresh provider snapshots, and it may drop the snapshots of scopes
+/// it has not used recently.
 ///
 /// Rows are keyed by the scope key a snapshot was built for (see
 /// `UniversalSearchSourceScoping.scopeKey(for:)`), so data shared between accounts is stored

@@ -16,7 +16,7 @@ struct NativeCacheTests {
                 byId: [:],
                 idsMain: ["old-activity"],
                 isMainHistoryEndReached: true,
-                isHistoryEndReachedBySlug: [TONCOIN_SLUG: true]
+                isHistoryEndReachedByTokenId: [TONCOIN_TOKEN_ID: true]
             ).insert(db)
         }
         let store = _ActivityStore()
@@ -27,7 +27,7 @@ struct NativeCacheTests {
         let state = await store.getAccountState("cache-test")
         #expect(state.idsMain == nil)
         #expect(state.isMainHistoryEndReached == nil)
-        #expect(state.isHistoryEndReachedBySlug == nil)
+        #expect(state.isHistoryEndReachedByTokenId == nil)
         let counts = try await db.read { db in
             (try _ActivityStore.AccountState.fetchCount(db), try MAccount.fetchCount(db))
         }
@@ -85,7 +85,7 @@ struct NativeCacheTests {
         let transaction = ApiTransactionActivity(
             id: "test", kind: "transaction", externalMsgHashNorm: nil, timestamp: 0,
             amount: 0, fromAddress: "from", toAddress: "to", comment: nil,
-            encryptedComment: nil, fee: 0, slug: TONCOIN_SLUG, isIncoming: true,
+            encryptedComment: nil, fee: 0, tokenId: TONCOIN_TOKEN_ID, isIncoming: true,
             normalizedAddress: nil, type: nil, metadata: nil, nft: nft, status: .completed
         )
         #expect(!restoredStore.shouldHideTransaction(
@@ -98,7 +98,7 @@ struct NativeCacheTests {
     @Test
     func `token cleanup restores bundled defaults and preserves unrelated settings`() async throws {
         let defaults = UserDefaults.standard
-        let keys = ["cache.tokens", "cache.currencyRates", "cache.swapAssets", "cache.tokens.currency", "cache-test.setting"]
+        let keys = ["cache.tokensById", "cache.currencyRates", "cache.swapAssetsById", "cache.tokens.currency", "cache-test.setting"]
         let originalValues = keys.map { ($0, defaults.object(forKey: $0)) }
         defer {
             TokenStore.clean()
@@ -111,8 +111,8 @@ struct NativeCacheTests {
             }
         }
         defaults.set("keep", forKey: "cache-test.setting")
-        defaults.set(Data("stale".utf8), forKey: "cache.tokens")
-        defaults.set(Data("stale".utf8), forKey: "cache.swapAssets")
+        defaults.set(Data("stale".utf8), forKey: "cache.tokensById")
+        defaults.set(Data("stale".utf8), forKey: "cache.swapAssetsById")
         TokenStore.swapPairs = ["old": []]
 
         await TokenStore.clearCache()
@@ -123,10 +123,10 @@ struct NativeCacheTests {
         #expect(TokenStore.currencyRates.isEmpty)
         let persisted = try JSONDecoder().decode(
             [String: ApiToken].self,
-            from: #require(defaults.data(forKey: "cache.tokens"))
+            from: #require(defaults.data(forKey: "cache.tokensById"))
         )
         #expect(persisted == _TokenStore.defaultTokens)
-        #expect(defaults.object(forKey: "cache.swapAssets") == nil)
+        #expect(defaults.object(forKey: "cache.swapAssetsById") == nil)
         #expect(defaults.string(forKey: "cache-test.setting") == "keep")
     }
 

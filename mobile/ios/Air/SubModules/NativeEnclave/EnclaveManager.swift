@@ -1,7 +1,11 @@
+import CryptoKit
 import Foundation
 
 public actor EnclaveManager {
     public static let shared = EnclaveManager()
+
+    /// The lifetime a caller gets when it says nothing about how long its grant may sit unspent.
+    public static let defaultShortSessionLifetimeMs = SessionManager.defaultShortSessionLifetimeMs
 
     public static func configuredAuthTypes() -> Set<AuthType> {
         let storage = EnclaveStorage()
@@ -40,14 +44,18 @@ public actor EnclaveManager {
 
     /// Replacement is reserved for setup after the caller verifies that no local
     /// software wallets remain. It also clears secrets orphaned by device restore.
+    /// The lifetime is required rather than defaulted: the grant this mints is never spent by the
+    /// call that asked for it, it continues into whatever the caller does next, so there is no
+    /// lifetime that is right unless the caller says which one.
     public func setupAuth(
         authType: AuthType,
         passcode: String?,
+        shortSessionLifetimeMs: Int64,
         replacingOrphanedAuth: Bool = false
     ) async throws -> SessionResult {
         try ensureStorageCanBeInitialized(replacingOrphanedAuth: replacingOrphanedAuth)
         try await resetForInitialization()
-        let masterKey = try KeyDerivation.generateMasterKey()
+        let masterKey = SymmetricKey(size: .bits256)
 
         guard let auth = auths[authType] else {
             throw EnclaveError.unknownAuthType(authType.rawValue)
@@ -58,6 +66,7 @@ public actor EnclaveManager {
             let session = try await sessionManager.createSession(
                 authType: authType,
                 isLong: false,
+                shortSessionLifetimeMs: shortSessionLifetimeMs,
                 masterKey: masterKey
             )
             try storage.storeCurrentVersion()
@@ -72,6 +81,7 @@ public actor EnclaveManager {
         authType: AuthType,
         isLong: Bool,
         usageCount: Int = 1,
+        shortSessionLifetimeMs: Int64 = EnclaveManager.defaultShortSessionLifetimeMs,
         remember: Bool = false,
         passcode: String?
     ) async throws -> SessionResult? {
@@ -88,6 +98,7 @@ public actor EnclaveManager {
                 authType: authType,
                 isLong: isLong,
                 usageCount: usageCount,
+                shortSessionLifetimeMs: shortSessionLifetimeMs,
                 remember: remember,
                 expectedRevision: revision,
                 masterKey: masterKey
@@ -104,6 +115,7 @@ public actor EnclaveManager {
         shouldReplace: Bool,
         isLong: Bool = false,
         usageCount: Int = 1,
+        shortSessionLifetimeMs: Int64 = EnclaveManager.defaultShortSessionLifetimeMs,
         remember: Bool = false
     ) async throws -> SessionResult {
         try requireCurrentStorageVersion()
@@ -132,6 +144,7 @@ public actor EnclaveManager {
             authType: newAuthType,
             isLong: isLong,
             usageCount: usageCount,
+            shortSessionLifetimeMs: shortSessionLifetimeMs,
             remember: remember,
             masterKey: masterKey
         )
@@ -272,7 +285,7 @@ public actor EnclaveManager {
         try await resetForInitialization()
 
         do {
-            let masterKey = try KeyDerivation.generateMasterKey()
+            let masterKey = SymmetricKey(size: .bits256)
             guard let auth = auths[authType] else {
                 throw EnclaveError.unknownAuthType(authType.rawValue)
             }
@@ -328,13 +341,13 @@ public actor EnclaveManager {
         }
     }
 
-    private func encryptForStorage(_ data: Data, masterKey: Data) throws -> String {
-        let encrypted = try AesGcm.encrypt(data, keyData: masterKey)
+    private func encryptForStorage(_ data: Data, masterKey: SymmetricKey) throws -> String {
+        let encrypted = try AesGcm.encrypt(data, key: masterKey)
         return try HardwareKeyManager.encrypt(encrypted)
     }
 
-    private func decryptFromStorage(_ stored: String, masterKey: Data) throws -> Data {
+    private func decryptFromStorage(_ stored: String, masterKey: SymmetricKey) throws -> Data {
         let encrypted = try HardwareKeyManager.decrypt(stored)
-        return try AesGcm.decrypt(encrypted, keyData: masterKey)
+        return try AesGcm.decrypt(encrypted, key: masterKey)
     }
 }

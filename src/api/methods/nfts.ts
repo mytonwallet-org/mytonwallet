@@ -91,7 +91,7 @@ export async function submitNftTransfers(
         comment,
         fee: realFeePerNft,
         normalizedAddress: nft.address,
-        slug: getChainConfig(chain).nativeToken.slug,
+        tokenId: getChainConfig(chain).nativeToken.tokenId,
         externalMsgHashNorm: txHash,
         nft,
       })));
@@ -120,7 +120,7 @@ export async function submitNftTransfers(
     comment,
     fee: realFeePerNft,
     normalizedAddress: transfer.toAddress,
-    slug: getChainConfig(chain).nativeToken.slug,
+    tokenId: getChainConfig(chain).nativeToken.tokenId,
     externalMsgHashNorm: transfer.msgHashNormalized,
     nft: nfts?.[index],
   })));

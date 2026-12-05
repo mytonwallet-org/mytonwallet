@@ -15,7 +15,7 @@ final class PerpsPositionActivitySectionView: UIView, UICollectionViewDelegate {
     private lazy var dateRefreshController = ActivityDateRefreshController(collectionView: collectionView)
     private lazy var registration = UICollectionView.CellRegistration<PerpsTradeActivityCell, PerpsTradeActivity> {
         [weak self] cell, _, activity in
-        cell.configure(activity, isStale: self?.isStale == true, accessibilityPrefix: "perps.position.activity.")
+        cell.configure(activity, isStale: self?.isStale == true, accessibilityPrefix: "futures_position_activity_")
     }
     private lazy var dataSource = UICollectionViewDiffableDataSource<Int, String>(collectionView: collectionView) { [weak self] collection, index, id in
         guard let self, let activity = activities[id] else { return nil }

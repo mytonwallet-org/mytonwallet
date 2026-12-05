@@ -61,7 +61,7 @@ final class PerpsOrderNetworkErrorTests: XCTestCase {
             defer { window.isHidden = true }
             controller.loadViewIfNeeded()
             let notice = try XCTUnwrap(findDescendants(controller.view).first {
-                $0.accessibilityIdentifier == "perps.order.unavailable"
+                $0.accessibilityIdentifier == "futures_order_unavailable"
             } as? NativeTradeNoticeView)
             try await waitUntil { notice.configuration?.actionTitle == lang("Retry") }
             XCTAssertEqual(fundingRequests, 1)

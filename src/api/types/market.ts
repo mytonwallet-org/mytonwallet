@@ -3,7 +3,7 @@ import type { ApiChain } from './misc';
 export type ApiMarketSectionLayout = 'largeHorizontal' | 'grid' | 'rows';
 
 export type ApiMarketAsset = {
-  newBackendId: string;
+  tokenId: string;
   name: string;
   symbol: string;
   /** Any chain the backend knows, including ones this app cannot open; narrowed by `fetchMarketAssets` */
@@ -33,15 +33,15 @@ export type ApiMarketAssetsResponse = {
   sections: ApiMarketSection[];
 };
 
-export type ApiMarketAssetWithSlug = Omit<ApiMarketAsset, 'chain'> & {
+export type ApiMarketAssetWithTokenId = Omit<ApiMarketAsset, 'chain'> & {
   chain: ApiChain;
-  slug: string;
+  tokenId: string;
 };
 
-export type ApiMarketSectionWithSlug = Omit<ApiMarketSection, 'assets'> & {
-  assets: ApiMarketAssetWithSlug[];
+export type ApiMarketSectionWithTokenId = Omit<ApiMarketSection, 'assets'> & {
+  assets: ApiMarketAssetWithTokenId[];
 };
 
-export type ApiMarketAssetsResponseWithSlug = {
-  sections: ApiMarketSectionWithSlug[];
+export type ApiMarketAssetsResponseWithTokenId = {
+  sections: ApiMarketSectionWithTokenId[];
 };

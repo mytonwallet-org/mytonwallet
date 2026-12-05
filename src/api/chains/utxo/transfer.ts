@@ -51,11 +51,7 @@ const ZCASH_TRANSFER_OUTPUT_COUNT = 2;
 
 const ZCASH_SWEEP_OUTPUT_COUNT = 1;
 
-function getWireTransferFee(tx: Transaction, reportedFee?: bigint) {
-  if (reportedFee !== undefined && reportedFee > 0n) {
-    return reportedFee;
-  }
-
+function getWireTransferFee(tx: Transaction) {
   let inputTotal = 0n;
   let outputTotal = 0n;
 
@@ -134,19 +130,19 @@ export async function checkTransactionDraft(
       addressType,
     );
 
-    const tokenSlug = getNativeToken(chain).slug;
+    const tokenId = getNativeToken(chain).tokenId;
 
     if (fee !== undefined) {
       result.explainedFee = explainApiTransferFee({
         fee,
         realFee: fee,
-        tokenSlug,
+        tokenId,
       });
     }
 
     const isFullBalanceTransfer = transferAmount > 0n && (
       transferAmount >= spendableBalance
-      || (fee !== undefined && transferAmount + fee >= spendableBalance)
+      || (fee !== undefined && transferAmount + fee === spendableBalance)
     );
     const isEnoughBalance = fee !== undefined && (
       isFullBalanceTransfer
@@ -174,7 +170,7 @@ export async function submitGasfullTransfer(
   options: ApiSubmitGasfullTransferOptions,
 ): Promise<ApiSubmitGasfullTransferResult | { error: string }> {
   const {
-    accountId, enclaveToken = '', toAddress, amount, fee = 0n, tokenAddress, payload, noFeeCheck,
+    accountId, enclaveToken = '', toAddress, amount, fee = 0n, tokenAddress, payload, noFeeCheck, maxFee,
   } = options;
 
   const { network } = parseAccountId(accountId);
@@ -199,32 +195,39 @@ export async function submitGasfullTransfer(
     const spendable = await fetchSpendableUtxos(chain, network, address, publicKey, addressType);
     const spendableBalance = getSpendableBalance(spendable.sourceUtxos);
     const feeRate = await fetchFeeRate(network, chain);
-    const maxTransfer = selectMaxTransferAmount(
-      chain,
-      network,
-      address,
-      toAddress,
-      addressType,
-      feeRate,
-      spendable.inputs,
-      spendableBalance,
-    );
 
-    const isFullBalanceTransfer = amount > 0n && (
-      amount >= spendableBalance
-      || (maxTransfer !== undefined && amount >= maxTransfer.amount)
-      || (fee > 0n && amount + fee >= spendableBalance)
-    );
-    let transferAmount = amount;
+    // An amount below the balance spends all of it only together with the confirmed fee that covers the rest, and the
+    // recipient then gets exactly that amount whatever the rate is now
+    const isConfirmedSweep = amount > 0n && fee > 0n && amount + fee === spendableBalance;
+    const isFullBalanceTransfer = amount > 0n && (amount >= spendableBalance || isConfirmedSweep);
 
-    if (isFullBalanceTransfer) {
-      if (!maxTransfer) {
-        return { error: ApiTransactionError.InsufficientBalance };
-      }
-
-      transferAmount = maxTransfer.amount;
-    } else if (!noFeeCheck && spendableBalance < amount + fee) {
+    if (!isFullBalanceTransfer && !noFeeCheck && spendableBalance < amount + fee) {
       return { error: ApiTransactionError.InsufficientBalance };
+    }
+
+    const sweep = isFullBalanceTransfer
+      ? buildSweepTransfer(chain, network, toAddress, addressType, feeRate, spendable.inputs, {
+        createTx: true,
+        amount: isConfirmedSweep ? amount : undefined,
+      })
+      : undefined;
+    // An amount whose fee cannot pay for every input, such as a swap deposit priced by a quote, goes out exactly
+    const transfer = sweep ?? (amount < spendableBalance
+      ? selectTransfer(chain, network, address, toAddress, addressType, feeRate, spendable.inputs, amount)
+      : undefined);
+
+    if (!transfer?.tx) {
+      return { error: ApiTransactionError.InsufficientBalance };
+    }
+
+    // Quoted fee (e.g. swap buildTransaction) may use a lighter estimate than createTx signing.
+    if (!noFeeCheck && !sweep && spendableBalance < amount + transfer.fee) {
+      return { error: ApiTransactionError.InsufficientBalance };
+    }
+
+    // The rate and the inputs are picked again here, so the fee may differ from the one the caller showed
+    if (maxFee !== undefined && transfer.fee > maxFee) {
+      return { error: ApiTransactionError.FeeTooHigh };
     }
 
     const privateKey = await fetchPrivateKeyString(chain, accountId, enclaveToken, account);
@@ -234,30 +237,8 @@ export async function submitGasfullTransfer(
     }
 
     const signer = getSignerFromPrivateKey(network, privateKey);
-
-    const built = await buildSignedTransfer({
-      network,
-      chain,
-      fromAddress: address,
-      toAddress,
-      amount: transferAmount,
-      signer,
-      addressType,
-      inputs: spendable.inputs,
-      useAllInputs: isFullBalanceTransfer,
-      zcashSigning: chain === 'zcash' ? await fetchZcashSigningParams(network, chain) : undefined,
-    });
-
-    if (!built) {
-      return { error: ApiTransactionError.InsufficientBalance };
-    }
-
-    const { tx, rawTxHex, fee: actualFee } = built;
-
-    // Quoted fee (e.g. swap buildTransaction) may use a lighter estimate than createTx signing.
-    if (!noFeeCheck && !isFullBalanceTransfer && spendableBalance < transferAmount + actualFee) {
-      return { error: ApiTransactionError.InsufficientBalance };
-    }
+    const zcashSigning = chain === 'zcash' ? await fetchZcashSigningParams(network, chain) : undefined;
+    const { tx, rawTxHex } = signTransfer(chain, network, transfer.tx, signer, zcashSigning);
 
     const endpoint = UTXO_RPC_URLS[network](chain);
     const broadcastPayload = rawTxHex ?? tx?.hex;
@@ -326,57 +307,6 @@ function mapUtxoToInput(
   };
 }
 
-function selectMaxTransferAmount(
-  chain: UTXOChain,
-  network: ApiNetwork,
-  fromAddress: string,
-  toAddress: string,
-  addressType: UtxoAddressType,
-  feeRate: bigint,
-  inputs: ReturnType<typeof mapUtxoToInput>[],
-  spendableBalance: bigint,
-) {
-  const signerToAddress = toUtxoSignerAddress(chain, network, toAddress);
-  const selectOptions = getSelectUtxoOptions(
-    chain, network, feeRate, fromAddress, addressType, true, inputs.length, ZCASH_SWEEP_OUTPUT_COUNT,
-  );
-  const zcashSweepMinFee = chain === 'zcash'
-    ? estimateZcashConventionalFee(inputs.length, ZCASH_SWEEP_OUTPUT_COUNT)
-    : 0n;
-
-  let recipientAmount = spendableBalance;
-
-  while (recipientAmount > 0n) {
-    const selected = selectUTXO(
-      inputs,
-      [{ address: signerToAddress, amount: recipientAmount }],
-      'all',
-      selectOptions,
-    );
-
-    if (selected?.fee === undefined) {
-      return undefined;
-    }
-
-    const selectedFee = chain === 'zcash' && selected.fee < zcashSweepMinFee
-      ? zcashSweepMinFee
-      : selected.fee;
-
-    const nextAmount = spendableBalance - selectedFee;
-    if (nextAmount <= 0n) {
-      return undefined;
-    }
-
-    if (nextAmount === recipientAmount) {
-      return { amount: nextAmount, fee: selectedFee };
-    }
-
-    recipientAmount = nextAmount;
-  }
-
-  return undefined;
-}
-
 async function estimateTransferFee(
   chain: UTXOChain,
   network: ApiNetwork,
@@ -391,62 +321,60 @@ async function estimateTransferFee(
   );
   const spendableBalance = getSpendableBalance(sourceUtxos);
   const feeRate = await fetchFeeRate(network, chain);
+  const sweep = buildSweepTransfer(chain, network, toAddress, addressType, feeRate, inputs);
 
-  if (amount >= spendableBalance && spendableBalance > 0n) {
-    const maxTransfer = selectMaxTransferAmount(
-      chain, network, fromAddress, toAddress, addressType, feeRate, inputs, spendableBalance,
-    );
-
-    if (!maxTransfer) {
-      return { spendableBalance };
-    }
-
-    return {
-      fee: maxTransfer.fee,
-      spendableBalance,
-    };
+  if (amount >= spendableBalance || amount === sweep?.amount) {
+    return { fee: sweep?.fee, spendableBalance };
   }
 
-  const signerToAddress = toUtxoSignerAddress(chain, network, toAddress);
-  const selectOptions = getSelectUtxoOptions(
-    chain, network, feeRate, fromAddress, addressType, true, inputs.length,
+  const selected = selectTransfer(chain, network, fromAddress, toAddress, addressType, feeRate, inputs, amount);
+
+  if (!selected) {
+    // The sweep fee lets the form derive `balance - fee` as the maximum for an amount the inputs cannot pay
+    return sweep && amount > sweep.amount ? { fee: sweep.fee, spendableBalance } : { spendableBalance };
+  }
+
+  return { fee: selected.fee, spendableBalance };
+}
+
+// The recipient takes the change of an output-free selection: a zero rate keeps inputs that cost more to spend than
+// they hold, a zero dust limit keeps the change of a small balance, and the fee is priced here from the weight
+function buildSweepTransfer(
+  chain: UTXOChain,
+  network: ApiNetwork,
+  toAddress: string,
+  addressType: UtxoAddressType,
+  feeRate: bigint,
+  inputs: ReturnType<typeof mapUtxoToInput>[],
+  options: { createTx?: boolean; amount?: bigint } = {},
+) {
+  const { createTx = false, amount: confirmedAmount } = options;
+  const { feePerByte, ...selectOptions } = getSelectUtxoOptions(
+    chain, network, feeRate, toAddress, addressType, createTx, inputs.length, ZCASH_SWEEP_OUTPUT_COUNT,
   );
-  const select = (strategy: typeof UTXO_SELECTION_STRATEGY | 'all', outputAmount: bigint) => selectUTXO(
-    inputs,
-    [{ address: signerToAddress, amount: outputAmount }],
-    strategy,
-    selectOptions,
-  );
+  const selected = selectUTXO(inputs, [], 'all', { ...selectOptions, feePerByte: 0n, dustRelayFeeRate: 0n });
 
-  const maxTransfer = spendableBalance > 0n
-    ? selectMaxTransferAmount(
-      chain, network, fromAddress, toAddress, addressType, feeRate, inputs, spendableBalance,
-    )
-    : undefined;
-
-  const selected = select(UTXO_SELECTION_STRATEGY, amount);
-  if (selected) {
-    const partialFee = selected.fee ?? feeRate * 250n;
-
-    if (maxTransfer && amount >= maxTransfer.amount) {
-      return { fee: maxTransfer.fee, spendableBalance };
-    }
-
-    if (amount + partialFee >= spendableBalance && maxTransfer) {
-      return { fee: maxTransfer.fee, spendableBalance };
-    }
-
-    return { fee: partialFee, spendableBalance };
+  if (!selected || selected.outputs.length !== 1) {
+    return undefined;
   }
 
-  // The sweep fee lets the UI derive `balance - fee` as the maximum, but only when that amount re-estimates at the same fee
-  const sweepFee = select('all', amount)?.fee;
-  const maxAmount = sweepFee === undefined ? 0n : spendableBalance - sweepFee;
-  if (maxAmount <= 0n || select(UTXO_SELECTION_STRATEGY, maxAmount)?.fee !== sweepFee) {
-    return { spendableBalance };
+  const inputTotal = selected.inputs.reduce((total, input) => total + (input.witnessUtxo?.amount ?? 0n), 0n);
+  const byteFee = feePerByte * BigInt(Math.ceil(selected.weight / 4));
+  const minFee = chain === 'zcash'
+    ? estimateZcashConventionalFee(selected.inputs.length, ZCASH_SWEEP_OUTPUT_COUNT)
+    : 0n;
+  const fee = confirmedAmount === undefined
+    ? (byteFee > minFee ? byteFee : minFee)
+    : inputTotal - confirmedAmount;
+  const amount = inputTotal - fee;
+
+  if (amount <= 0n || fee <= 0n || fee < minFee) {
+    return undefined;
   }
 
-  return { fee: maxTransfer?.fee ?? sweepFee, spendableBalance };
+  selected.tx?.updateOutput(0, { amount });
+
+  return { tx: selected.tx, amount, fee };
 }
 
 type ZcashSigningParams = {
@@ -454,69 +382,45 @@ type ZcashSigningParams = {
   consensusBranchId: number;
 };
 
-async function buildSignedTransfer(options: {
-  network: ApiNetwork;
-  chain: UTXOChain;
-  fromAddress: string;
-  toAddress: string;
-  amount: bigint;
-  signer: Uint8Array;
-  addressType: UtxoAddressType;
-  inputs: ReturnType<typeof mapUtxoToInput>[];
-  useAllInputs?: boolean;
-  zcashSigning?: ZcashSigningParams;
-}) {
-  const {
-    network, chain, fromAddress, toAddress, amount, signer, addressType, inputs, useAllInputs, zcashSigning,
-  } = options;
-
-  const feeRate = await fetchFeeRate(network, chain);
-
+function selectTransfer(
+  chain: UTXOChain,
+  network: ApiNetwork,
+  fromAddress: string,
+  toAddress: string,
+  addressType: UtxoAddressType,
+  feeRate: bigint,
+  inputs: ReturnType<typeof mapUtxoToInput>[],
+  amount: bigint,
+) {
   const signerToAddress = toUtxoSignerAddress(chain, network, toAddress);
-  const zcashOutputCount = useAllInputs ? ZCASH_SWEEP_OUTPUT_COUNT : ZCASH_TRANSFER_OUTPUT_COUNT;
-  let recipientAmount = amount;
+  const selectOptions = getSelectUtxoOptions(
+    chain, network, feeRate, fromAddress, addressType, true, inputs.length,
+  );
 
   let selected = selectUTXO(
     inputs,
-    [{ address: signerToAddress, amount: recipientAmount }],
-    useAllInputs ? 'all' : UTXO_SELECTION_STRATEGY,
-    getSelectUtxoOptions(
-      chain, network, feeRate, fromAddress, addressType, true, inputs.length, zcashOutputCount,
-    ),
+    [{ address: signerToAddress, amount }],
+    UTXO_SELECTION_STRATEGY,
+    selectOptions,
   );
 
   if (chain === 'zcash' && selected?.tx) {
-    let feePerByte = getSelectUtxoOptions(
-      chain, network, feeRate, fromAddress, addressType, true, inputs.length, zcashOutputCount,
-    ).feePerByte;
+    let { feePerByte } = selectOptions;
 
     for (let attempt = 0; attempt < 8 && selected?.tx; attempt++) {
       const zip317MinFee = estimateZcashConventionalFee(selected.tx.inputsLength, selected.tx.outputsLength);
-      const selectedFee = getWireTransferFee(selected.tx, selected.fee);
+      const selectedFee = getWireTransferFee(selected.tx);
 
       if (selectedFee >= zip317MinFee) {
         break;
       }
 
-      if (useAllInputs) {
-        let inputTotal = 0n;
-        for (let i = 0; i < inputs.length; i++) {
-          inputTotal += inputs[i].witnessUtxo.amount;
-        }
-
-        recipientAmount = inputTotal - zip317MinFee;
-        if (recipientAmount <= 0n) {
-          selected = undefined;
-          break;
-        }
-      } else {
-        feePerByte = bumpZcashFeePerByteForZip317(feePerByte, selectedFee, zip317MinFee);
-      }
+      feePerByte = bumpZcashFeePerByteForZip317(feePerByte, selectedFee, zip317MinFee);
 
       selected = selectUTXO(
         inputs,
-        [{ address: signerToAddress, amount: recipientAmount }],
-        useAllInputs ? 'all' : UTXO_SELECTION_STRATEGY,
+        [{ address: signerToAddress, amount }],
+        UTXO_SELECTION_STRATEGY,
         {
           ...getSelectUtxoOptions(
             chain,
@@ -526,7 +430,7 @@ async function buildSignedTransfer(options: {
             addressType,
             true,
             selected.tx.inputsLength,
-            useAllInputs ? ZCASH_SWEEP_OUTPUT_COUNT : selected.tx.outputsLength,
+            selected.tx.outputsLength,
           ),
           feePerByte,
         },
@@ -538,37 +442,42 @@ async function buildSignedTransfer(options: {
     return undefined;
   }
 
-  if (chain === 'bitcoincash') {
-    signBitcoinCashTransaction(selected.tx, signer);
-    selected.tx.finalize();
+  const fee = getWireTransferFee(selected.tx);
 
-    return {
-      tx: selected.tx,
-      fee: selected.fee ?? 0n,
-    };
+  if (chain === 'zcash' && fee < estimateZcashConventionalFee(selected.tx.inputsLength, selected.tx.outputsLength)) {
+    return undefined;
   }
 
+  return { tx: selected.tx, fee };
+}
+
+function signTransfer(
+  chain: UTXOChain,
+  network: ApiNetwork,
+  tx: Transaction,
+  signer: Uint8Array,
+  zcashSigning?: ZcashSigningParams,
+) {
   if (chain === 'zcash') {
     if (!zcashSigning) {
       throw new Error('Zcash transfer requires signing parameters');
     }
 
     const { expiryHeight, consensusBranchId } = zcashSigning;
-    const rawTx = signZcashTransaction(selected.tx, network, signer, expiryHeight, consensusBranchId);
+    const rawTx = signZcashTransaction(tx, network, signer, expiryHeight, consensusBranchId);
 
-    return {
-      rawTxHex: bytesToHexLower(rawTx),
-      fee: getWireTransferFee(selected.tx, selected.fee),
-    };
+    return { rawTxHex: bytesToHexLower(rawTx) };
   }
 
-  selected.tx.sign(signer);
-  selected.tx.finalize();
+  if (chain === 'bitcoincash') {
+    signBitcoinCashTransaction(tx, signer);
+  } else {
+    tx.sign(signer);
+  }
 
-  return {
-    tx: selected.tx,
-    fee: getWireTransferFee(selected.tx, selected.fee),
-  };
+  tx.finalize();
+
+  return { tx };
 }
 
 async function fetchZcashSigningParams(

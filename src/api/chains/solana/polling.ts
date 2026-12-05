@@ -103,7 +103,7 @@ function setupBalancePolling(
       accountId,
       chain: 'solana',
       balances: {
-        [getChainConfig('solana').nativeToken.slug]: 0n,
+        [getChainConfig('solana').nativeToken.tokenId]: 0n,
       },
     });
   }
@@ -289,7 +289,7 @@ async function loadInitialActivities(accountId: string, onUpdate: OnApiUpdate) {
     const { network } = parseAccountId(accountId);
     const { address } = await fetchStoredWallet(accountId, 'solana');
     const result: ApiActivityTimestamps = {};
-    const bySlug: Record<string, ApiActivity[]> = {};
+    const byTokenId: Record<string, ApiActivity[]> = {};
 
     const { activities: slice, hasMore: mainHistoryHasMore } = await getTokenActivitySlice(
       network,
@@ -303,14 +303,14 @@ async function loadInitialActivities(accountId: string, onUpdate: OnApiUpdate) {
 
     for (const tx of activities) {
       if (tx.kind === 'transaction') {
-        bySlug[tx.slug] = [...(bySlug[tx.slug] || []), tx];
-        result[tx.slug] = bySlug[tx.slug][0].timestamp;
+        byTokenId[tx.tokenId] = [...(byTokenId[tx.tokenId] || []), tx];
+        result[tx.tokenId] = byTokenId[tx.tokenId][0].timestamp;
       } else {
-        bySlug[tx.from] = [...(bySlug[tx.from] || []), tx];
-        bySlug[tx.to] = [...(bySlug[tx.to] || []), tx];
+        byTokenId[tx.from] = [...(byTokenId[tx.from] || []), tx];
+        byTokenId[tx.to] = [...(byTokenId[tx.to] || []), tx];
 
-        result[tx.from] = bySlug[tx.from][0].timestamp;
-        result[tx.to] = bySlug[tx.to][0].timestamp;
+        result[tx.from] = byTokenId[tx.from][0].timestamp;
+        result[tx.to] = byTokenId[tx.to][0].timestamp;
       }
     }
 
@@ -329,7 +329,7 @@ async function loadInitialActivities(accountId: string, onUpdate: OnApiUpdate) {
       accountId,
       mainActivities,
       mainHistoryHasMore,
-      bySlug,
+      byTokenId,
     });
 
     return result;
@@ -341,7 +341,7 @@ async function loadInitialActivities(accountId: string, onUpdate: OnApiUpdate) {
       chain: 'solana',
       accountId,
       mainActivities: [],
-      bySlug: {},
+      byTokenId: {},
     });
     throw err;
   }
@@ -355,7 +355,7 @@ async function loadNewActivities(
   const { network } = parseAccountId(accountId);
   const { address } = await fetchStoredWallet(accountId, 'solana');
   const result: ApiActivityTimestamps = {};
-  const bySlug: Record<string, ApiActivity[]> = {};
+  const byTokenId: Record<string, ApiActivity[]> = {};
 
   const { activities: slice } = await getTokenActivitySlice(
     network,
@@ -366,19 +366,19 @@ async function loadNewActivities(
     FIRST_TRANSACTIONS_LIMIT,
   );
 
-  const rawActivities = await swapReplaceActivities(accountId, slice, undefined, true);
+  const rawActivities = await swapReplaceActivities(accountId, slice, undefined, true, undefined, 'live');
 
   for (const tx of rawActivities) {
     if (tx.kind === 'transaction') {
-      bySlug[tx.slug] = [...(bySlug[tx.slug] || []), tx];
+      byTokenId[tx.tokenId] = [...(byTokenId[tx.tokenId] || []), tx];
 
-      result[tx.slug] = bySlug[tx.slug][0].timestamp;
+      result[tx.tokenId] = byTokenId[tx.tokenId][0].timestamp;
     } else {
-      bySlug[tx.from] = [...(bySlug[tx.from] || []), tx];
-      bySlug[tx.to] = [...(bySlug[tx.to] || []), tx];
+      byTokenId[tx.from] = [...(byTokenId[tx.from] || []), tx];
+      byTokenId[tx.to] = [...(byTokenId[tx.to] || []), tx];
 
-      result[tx.from] = bySlug[tx.from][0].timestamp;
-      result[tx.to] = bySlug[tx.to][0].timestamp;
+      result[tx.from] = byTokenId[tx.from][0].timestamp;
+      result[tx.to] = byTokenId[tx.to][0].timestamp;
     }
   }
 

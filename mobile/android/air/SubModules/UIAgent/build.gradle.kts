@@ -1,9 +1,9 @@
 plugins {
-    id("org.mytonwallet.android.library")
+    id("io.mywallet.android.library")
 }
 
 android {
-    namespace = "org.mytonwallet.app_air.uiagent"
+    namespace = "io.mywallet.app_air.uiagent"
     testOptions.unitTests.isReturnDefaultValues = true
 }
 
@@ -16,6 +16,7 @@ dependencies {
     implementation(libs.androidx.appcompat)
     implementation(libs.material)
     implementation(libs.androidx.activity)
+    implementation(libs.androidx.exifinterface)
     implementation(libs.androidx.constraintlayout)
     implementation(libs.fresco)
     implementation(libs.lottie)

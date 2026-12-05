@@ -52,6 +52,8 @@ struct SdkErrorHandlingTests {
             ("EvmBundlerNotConfigured", .evmBundlerNotConfigured, lang("Unexpected error. Please let the support know.")),
             ("EvmUserOperationFailed", .evmUserOperationFailed, lang("Transfer was unsuccessful. Try again later.")),
             ("EvmUserOperationMismatch", .evmUserOperationMismatch, lang("EvmUserOperationMismatch")),
+            ("EvmUserOperationPending", .evmUserOperationPending, lang("EvmUserOperationPending")),
+            ("EvmGaslessFeeAboveLimit", .evmGaslessFeeAboveLimit, lang("EvmGaslessFeeAboveLimit")),
         ]
 
         for (code, displayError, message) in messages {

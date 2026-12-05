@@ -25,6 +25,7 @@ public class GeneralLinesChartController: BaseLinesChartController {
     private let verticalScalesRenderer = VerticalScalesRenderer()
     private let verticalLineRenderer = VerticalLinesRenderer()
     private let lineBulletsRenderer = LineBulletsRenderer()
+    private let lineEndLabelsRenderer = LineEndLabelsRenderer()
 
     private let previewLinesRenderer = LinesChartRenderer()
 
@@ -63,6 +64,7 @@ public class GeneralLinesChartController: BaseLinesChartController {
         self.totalHorizontalRange = LinesChartRenderer.LineData.horizontalRange(lines: chartLines) ?? Constants.defaultRange
         self.lineBulletsRenderer.bullets = self.chartLines.map { LineBulletsRenderer.Bullet(coordinate: $0.points.first ?? .zero, offset: .zero,
                                                                                           color: $0.color)}
+        applyLineEndLabels()
 
         let chartRange: ClosedRange<CGFloat>
         if isZoomed {
@@ -96,6 +98,7 @@ public class GeneralLinesChartController: BaseLinesChartController {
                 mainLinesRenderer,
                 horizontalScalesRenderer,
                 verticalScalesRenderer,
+                lineEndLabelsRenderer,
                 verticalLineRenderer,
                 lineBulletsRenderer
         ]
@@ -116,6 +119,7 @@ public class GeneralLinesChartController: BaseLinesChartController {
             mainLinesRenderer.setLineVisible(isVisible, at: index, animated: animated)
             previewLinesRenderer.setLineVisible(isVisible, at: index, animated: animated)
             lineBulletsRenderer.setLineVisible(isVisible, at: index, animated: animated)
+            lineEndLabelsRenderer.setLineVisible(isVisible, at: index, animated: animated)
         }
         
         updateVerticalLimitsAndRange(horizontalRange: currentHorizontalRange, animated: true)
@@ -210,6 +214,7 @@ public class GeneralLinesChartController: BaseLinesChartController {
         verticalScalesRenderer.setup(horizontalRange: range, animated: animated)
         verticalLineRenderer.setup(horizontalRange: range, animated: animated)
         lineBulletsRenderer.setup(horizontalRange: range, animated: animated)
+        lineEndLabelsRenderer.setup(horizontalRange: range, animated: animated)
     }
 
     func updateMainChartVerticalRange(range: ClosedRange<CGFloat>, animated: Bool) {
@@ -218,6 +223,16 @@ public class GeneralLinesChartController: BaseLinesChartController {
         verticalScalesRenderer.setup(verticalRange: range, animated: animated)
         verticalLineRenderer.setup(verticalRange: range, animated: animated)
         lineBulletsRenderer.setup(verticalRange: range, animated: animated)
+        lineEndLabelsRenderer.setup(verticalRange: range, animated: animated)
+    }
+
+    override func applyLineEndLabels() {
+        let names = actualChartsCollection.chartValues.map(\.name)
+        lineEndLabelsRenderer.labels = zip(chartLines, names).map { line, name in
+            let end = line.points.last ?? .zero
+            return LineEndLabelsRenderer.Label(point: end, text: lineEndLabelTextProvider?(name, Double(end.y)) ?? "", color: line.color)
+        }
+        lineEndLabelsRenderer.isEnabled = lineEndLabelTextProvider != nil
     }
     
     func updateHorizontalLimits(horizontalRange: ClosedRange<CGFloat>, animated: Bool) {
@@ -236,7 +251,8 @@ public class GeneralLinesChartController: BaseLinesChartController {
             
             let (range, labels) = verticalLimitsLabels(verticalRange: verticalRange)
             
-            if verticalScalesRenderer.verticalRange.end != range {
+            // The renderer starts at 0...1, and values that round to that range still need their first labels
+            if verticalScalesRenderer.verticalRange.end != range || !verticalScalesRenderer.hasLabels {
                 verticalScalesRenderer.setup(verticalLimitsLabels: labels, animated: animated)
                 updateMainChartVerticalRange(range: range, animated: animated)
             }

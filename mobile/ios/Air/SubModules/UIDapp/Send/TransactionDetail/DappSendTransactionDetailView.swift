@@ -197,14 +197,13 @@ private extension ApiDappTransfer {
         case .comment(let payload):
             return payload.comment
         case .dedustNativeSwap(let payload):
-            let input = TokenAmount(payload.amount, TokenStore.getNativeToken(chain: .ton)).formatted(.defaultAdaptive)
+            let input = TokenAmount(payload.amount, TokenStore.getNativeToken(chain: .ton)).formatted(.defaultAdaptive, roundHalfUp: false)
             let output = payload.minimumReceived.formatted(.defaultAdaptive, roundHalfUp: false)
             return "\(input) → \(lang("Minimum Received")): \(output)"
         case .tokensBurn(let payload):
             return L10n.dappTransferTokensBurn(amount: formattedAmount(
                 payload.amount,
-                token: TokenStore.getToken(slug: payload.slug) ?? .unknown(slug: payload.slug, chain: .ton),
-                maxDecimals: 2
+                token: TokenStore.getToken(tokenId: payload.tokenId) ?? .unknown(tokenId: payload.tokenId, chain: .ton)
             ))
         case .dnsChangeRecord(let payload):
             let category = payload.record.type != "unknown" ? payload.record.type : (payload.record.key ?? "")
@@ -227,11 +226,9 @@ private extension ApiDappTransfer {
         case .singleNominatorChangeValidator(let payload):
             return L10n.dappSingleNominatorChangeValidatorPayload(address: payload.address)
         case .singleNominatorWithdraw(let payload):
-            return L10n.dappSingleNominatorWithdrawPayload(amount: formattedAmount(
-                payload.amount,
-                token: TokenStore.getNativeToken(chain: .ton),
-                maxDecimals: ApiChain.ton.nativeToken.decimals
-            ))
+            let amount = TokenAmount(payload.amount, TokenStore.getNativeToken(chain: .ton))
+                .formatted(nil, maxDecimals: ApiChain.ton.nativeToken.decimals, roundHalfUp: false)
+            return L10n.dappSingleNominatorWithdrawPayload(amount: amount)
         case .vestingAddWhitelist(let payload):
             return L10n.dappVestingAddWhitelistPayload(address: payload.address)
         case .teleitemStartAuction(let payload):
@@ -261,11 +258,11 @@ private extension ApiDappTransfer {
         }
     }
 
-    private func formattedAmount(_ amount: BigInt, token: ApiToken, maxDecimals: Int) -> String {
-        TokenAmount(amount, token).formatted(.defaultAdaptive, maxDecimals: maxDecimals)
+    private func formattedAmount(_ amount: BigInt, token: ApiToken) -> String {
+        TokenAmount(amount, token).formatted(.defaultAdaptive, roundHalfUp: false)
     }
 
     private func formattedTonAmount(_ amount: BigInt) -> String {
-        formattedAmount(amount, token: TokenStore.getNativeToken(chain: .ton), maxDecimals: 2)
+        formattedAmount(amount, token: TokenStore.getNativeToken(chain: .ton))
     }
 }

@@ -234,7 +234,7 @@ describe('parseActionsToActivities', () => {
     });
   });
 
-  it('preserves a jetton transfer counterparty domain and token slug', () => {
+  it('preserves a jetton transfer counterparty domain and token tokenId', () => {
     const walletAddress = 'UQB-anbTtZhmf-KztXAQVWyrlUBC04Ah60ao_ar9rthihczy';
     const recipientAddress = 'EQANEViM3AKQzi6Aj3sEeyqFu8pXqhy9Q9xGoId_0qp3CNVJ';
     const tokenAddress = 'EQDQ5UUyPHrLcQJlPAczd_fjxn8SLrlNQwolBznxCdSlfQwr';
@@ -293,7 +293,7 @@ describe('parseActionsToActivities', () => {
 
     expect(activity).toMatchObject({
       kind: 'transaction',
-      slug: 'ton-eqdq5uuyph',
+      tokenId: 'ton:EQDQ5UUyPHrLcQJlPAczd_fjxn8SLrlNQwolBznxCdSlfQwr',
       toAddress: recipientAddress,
       metadata: {
         name: 'near-intents-1.ton',
@@ -1056,7 +1056,7 @@ describe('parseToncenterNft', () => {
     expect(nft?.metadata.attributes).toBeUndefined();
   });
 
-  it('serves MyTonWallet cards from our own CDN, since Toncenter cannot proxy them', () => {
+  it('serves My Wallet cards from our own CDN, since Toncenter cannot proxy them', () => {
     const CARD_IMAGE = 'https://static.mytonwallet.org/cards/v4/preview/178-02a4c.jpg';
     const nft = parseNftFromTransfer(
       { image: CARD_IMAGE, extra: { _image_medium: PROXIED_MEDIUM } },
@@ -1221,7 +1221,7 @@ describe('parseTrace + calculateActivityDetails', () => {
           isIncoming: false,
           normalizedAddress: 'EQDxO-azxmbgK2vb_FMPE2y7PMCGeMal0wXqCt9w797d1dyU',
           amount: -5000000000n,
-          slug: 'toncoin',
+          tokenId: 'ton:native',
         },
         // eslint-disable-next-line @typescript-eslint/no-require-imports
         traceResponse: require('./testData/tonTransferTraceResponse.json'),
@@ -1239,7 +1239,7 @@ describe('parseTrace + calculateActivityDetails', () => {
           isIncoming: false,
           normalizedAddress: 'EQBGDiFhz7JAEYSe7gSYgic5az5ynJnzvL3BcEGMO-M-3n06',
           amount: -90000000n,
-          slug: 'ton-eqcxe6mutq',
+          tokenId: 'ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs',
         },
         // eslint-disable-next-line @typescript-eslint/no-require-imports
         traceResponse: require('./testData/usdtTransferTraceResponse.json'),
@@ -1257,7 +1257,7 @@ describe('parseTrace + calculateActivityDetails', () => {
           isIncoming: false,
           normalizedAddress: 'EQBS114FhHMAASOdTNjHPWUbIG6sZ9tVFTW2ttUF5tQcd-kx',
           amount: -1014280000n,
-          slug: 'toncoin',
+          tokenId: 'ton:native',
           type: 'callContract',
         },
         // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -1277,7 +1277,7 @@ describe('parseTrace + calculateActivityDetails', () => {
           normalizedAddress: 'EQCAHa2hBlZBAFcgYDsBh6KqnUbwKP70I3PbXe_RkJVJLwmq',
           amount: 0n,
           status: 'completed',
-          slug: 'toncoin',
+          tokenId: 'ton:native',
           nft: {
             interface: 'default',
             chain: 'ton',
@@ -1314,7 +1314,7 @@ describe('parseTrace + calculateActivityDetails', () => {
           normalizedAddress: 'EQDvONrVcvB3ykXkGUhJsdwLgvgBlz_RFKRxmEktZCgwkSaB',
           amount: -75000000000n,
           status: 'failed',
-          slug: 'toncoin',
+          tokenId: 'ton:native',
           comment: '106776',
         },
         // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -1334,7 +1334,7 @@ describe('parseTrace + calculateActivityDetails', () => {
           normalizedAddress: 'EQA9rS9sWBSGCbvXLummsfADZ6ZR5MLVE6cc0g3Kk8ZdvObE',
           amount: -4850000n,
           status: 'failed',
-          slug: 'ton-eqcxe6mutq',
+          tokenId: 'ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs',
         },
         // eslint-disable-next-line @typescript-eslint/no-require-imports
         traceResponse: require('./testData/failedUsdtTransferTraceResponse.json'),
@@ -1353,7 +1353,7 @@ describe('parseTrace + calculateActivityDetails', () => {
           normalizedAddress: 'EQCAHa2hBlZBAFcgYDsBh6KqnUbwKP70I3PbXe_RkJVJLwmq',
           amount: 0n,
           status: 'failed',
-          slug: 'toncoin',
+          tokenId: 'ton:native',
           nft: {
             interface: 'default',
             chain: 'ton',
@@ -1411,9 +1411,9 @@ describe('parseTrace + calculateActivityDetails', () => {
             + ':61381078000002-HPEZBwAgCEAXuQebK+MFrFFHFzsQAMa3hnrUGO0aVVQ=',
           kind: 'swap',
           timestamp: 1757491121000,
-          from: 'ton-eqbacguwoo',
+          from: 'ton:EQBaCgUwOoc6gHCNln_oJzb0mVs79YG7wYoavh-o1ItaneLA',
           fromAmount: '196.803411472',
-          to: 'toncoin',
+          to: 'ton:native',
           toAmount: '1.031388991',
           networkFee: '0.045536041',
           swapFee: '0',

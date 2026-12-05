@@ -3,6 +3,7 @@ import React, { memo } from '../../lib/teact/teact';
 import type { ApiSwapAsset, ApiToken } from '../../api/types';
 import type { UserSwapToken } from '../../global/types';
 
+import { getAssetAmountFractionDigits } from '../../util/assetPrecision';
 import buildClassName from '../../util/buildClassName';
 import { formatCurrencyExtended } from '../../util/formatNumber';
 import getChainNetworkName from '../../util/swap/getChainNetworkName';
@@ -24,7 +25,7 @@ interface OwnProps {
   tokenOut?: UserSwapToken | ApiSwapAsset | ApiToken;
   amountOut?: string;
   isError?: boolean;
-  onTokenClick?: (slug: string) => void;
+  onTokenClick?: (tokenId: string) => void;
 }
 
 function SwapTokensInfo({
@@ -33,8 +34,8 @@ function SwapTokensInfo({
   const lang = useLang();
 
   function handleTokenClick(token?: UserSwapToken | ApiSwapAsset | ApiToken) {
-    if (onTokenClick && token?.slug) {
-      onTokenClick(token.slug);
+    if (onTokenClick && token?.tokenId) {
+      onTokenClick(token.tokenId);
     }
   }
 
@@ -45,7 +46,7 @@ function SwapTokensInfo({
     isReceived = false,
   ) {
     const amountWithSign = isReceived ? amount : `-${Math.abs(Number(amount)).toString()}`;
-    const isClickable = Boolean(onTokenClick && token?.slug);
+    const isClickable = Boolean(onTokenClick && token?.tokenId);
 
     return (
       <div
@@ -83,7 +84,12 @@ function SwapTokensInfo({
             isError && styles.infoRowAmountError,
           )}
         >
-          {formatCurrencyExtended(amountWithSign, token?.symbol ?? '')}
+          {formatCurrencyExtended(
+            amountWithSign,
+            token?.symbol ?? '',
+            false,
+            getAssetAmountFractionDigits(token ?? {}, Math.abs(Number(amountWithSign))),
+          )}
         </SensitiveData>
         <span className={styles.infoRowChain}>{getChainNetworkName(token?.chain)}</span>
         {!isReceived && renderCurrency(

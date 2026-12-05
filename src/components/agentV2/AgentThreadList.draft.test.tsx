@@ -98,21 +98,24 @@ it.each(['typing', 'dictation', 'clear', 'send', 'immediate send'] as const)(
 );
 
 it.each([
-  ['flies a question into the new chat\'s bubble', 'A question', true],
+  ['flies a question into the new chat\'s bubble', 'A question', true, true],
+  // A recording sent from the field goes before the field shows it
+  ['does not fly a question the field does not show yet', 'A question', false, false],
   // Its bubble shows it without the secret words the field holds
   [
     'does not fly a question with secret words',
     'Hi! abandon ability able about above absent absorb abstract absurd abuse access accident',
+    true,
     false,
   ],
-] as const)('%s', async (_, question, isFlying) => {
+] as const)('%s', async (_, question, isInField, isFlying) => {
   jest.mocked(startOpeningTextFlight).mockClear();
   renderList();
   await flushUi();
-  const input = document.createElement('textarea');
-  mockComposer.inputRef.current = input;
   mockComposer.onInput(question);
   await flushUi();
+  const input = mockComposer.inputRef.current!;
+  if (isInField) input.value = question;
   mockComposer.onSend();
 
   if (isFlying) {
@@ -186,6 +189,22 @@ describe('field focus', () => {
   });
 });
 
+it('has no header over the chats, and one with Back over a new chat the user composes', async () => {
+  renderList();
+  await flushUi();
+  expect(root.querySelector('[data-agent-header]')).toBeNull();
+
+  getField()!.dispatchEvent(new Event('click', { bubbles: true }));
+  await flushUi();
+  const header = root.querySelector('[data-agent-header]')!;
+  expect(header.textContent).toContain('New Chat');
+  expect(header.classList).toContain('open');
+
+  header.querySelector('button')!.click();
+  await flushUi();
+  expect(root.querySelector('[data-agent-header]')).toBeNull();
+});
+
 function renderList({ isActive = true, isAgentActive = true, composerStatus }: {
   isActive?: boolean;
   isAgentActive?: boolean;
@@ -198,10 +217,8 @@ function renderList({ isActive = true, isAgentActive = true, composerStatus }: {
       composerStatus={composerStatus}
       hasMore={false}
       isRetrying={false}
-      newsUnreadCount={0}
       activityLangKeys={{}}
       onSelect={jest.fn()}
-      onOpenNews={jest.fn()}
       onStartChat={onStartChat}
       onRequestConsent={jest.fn()}
       onLoadMore={jest.fn()}

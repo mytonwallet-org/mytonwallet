@@ -1,8 +1,10 @@
-import React, { memo, useEffect } from '../../lib/teact/teact';
+import React, { memo, useEffect, useMemo } from '../../lib/teact/teact';
 import { getActions, withGlobal } from '../../global';
 
 import type { GlobalState } from '../../global/types';
+import type { Eip712HintContext } from '../../util/eip712Hints';
 
+import { selectAccountState, selectDappSignDataNetworkAccounts } from '../../global/selectors';
 import buildClassName from '../../util/buildClassName';
 import captureKeyboardListeners from '../../util/captureKeyboardListeners';
 import { getSignDataWarningKinds } from './signDataWarningPolicy';
@@ -29,7 +31,7 @@ interface OwnProps {
 type StateProps = Pick<
   GlobalState['currentDappSignData'],
   'dapp' | 'isLoading' | 'payloadToSign' | 'parsedPayloadToSign'
-> & {
+> & Partial<Eip712HintContext> & {
   isAppLocked?: boolean;
 };
 
@@ -46,6 +48,11 @@ function DappSignDataInitial({
   payloadToSign,
   parsedPayloadToSign,
   isAppLocked,
+  tokensByTokenId,
+  operationChain,
+  currentAccountId,
+  accounts,
+  savedAddresses,
 }: OwnProps & StateProps) {
   const { closeDappSignData, submitDappSignDataConfirm } = getActions();
 
@@ -55,6 +62,10 @@ function DappSignDataInitial({
     true,
   );
   const renderingPayloadToSign = renderingSignData?.payloadToSign;
+  const hintContext = useMemo<Eip712HintContext | undefined>(() => (tokensByTokenId && {
+    tokensByTokenId, operationChain, currentAccountId, accounts, savedAddresses,
+  }), [tokensByTokenId, operationChain, currentAccountId, accounts, savedAddresses]);
+  const renderingHintContext = useCurrentOrPrev(hintContext, true);
   const renderingParsedPayloadToSign = renderingSignData?.parsedPayloadToSign;
 
   const isDappLoading = dapp === undefined;
@@ -177,6 +188,7 @@ function DappSignDataInitial({
             types={types}
             primaryType={primaryType}
             message={message}
+            hintContext={renderingHintContext}
           />
         );
       }
@@ -210,7 +222,10 @@ function DappSignDataInitial({
 }
 
 export default memo(withGlobal<OwnProps>((global): StateProps => {
-  const { dapp, isLoading, payloadToSign, parsedPayloadToSign } = global.currentDappSignData;
+  const {
+    dapp, isLoading, payloadToSign, parsedPayloadToSign, operationChain, accountId,
+  } = global.currentDappSignData;
+  const isTypedData = payloadToSign?.type === 'eip712';
 
   return {
     dapp,
@@ -218,5 +233,12 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
     payloadToSign,
     parsedPayloadToSign,
     isAppLocked: global.isAppLockActive,
+    // The token list changes with every price update, so only a typed data request subscribes to it
+    tokensByTokenId: isTypedData ? global.tokenInfo.byTokenId : undefined,
+    operationChain: isTypedData ? operationChain : undefined,
+    // The request's own account, not the current one: a replacing request switches the account before this one leaves
+    currentAccountId: isTypedData ? accountId : undefined,
+    accounts: isTypedData ? selectDappSignDataNetworkAccounts(global) : undefined,
+    savedAddresses: isTypedData && accountId ? selectAccountState(global, accountId)?.savedAddresses : undefined,
   };
 })(DappSignDataInitial));

@@ -1,6 +1,6 @@
 //
 //  TonOperationFees.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by nikstar on 18.07.2025.
 //

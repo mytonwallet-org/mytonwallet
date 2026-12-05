@@ -9,7 +9,7 @@ public struct TokenEntity: AppEntity, Identifiable, Sendable, Hashable, Codable 
     public static let defaultQuery = TokenEntityQuery()
 
     public let id: String
-    public var tokenSlug: String
+    public var tokenId: String
 
     @Property(indexingKey: \.displayName)
     public var name: String
@@ -36,21 +36,21 @@ public struct TokenEntity: AppEntity, Identifiable, Sendable, Hashable, Codable 
     public var searchableKeywords: [String]
 
     public var displayRepresentation: DisplayRepresentation {
-        if let data = indexedThumbnailData ?? TokenEntityImage.bundledData(tokenSlug: tokenSlug) {
+        if let data = indexedThumbnailData ?? TokenEntityImage.bundledData(tokenId: tokenId) {
             return .init(title: "\(name)", subtitle: "\(contentDescription)", image: .init(data: data))
         }
         if #available(iOS 27.0, *) {
             let imageURL = imageURL
-            let tokenSlug = tokenSlug
+            let tokenId = tokenId
             return .init(title: "\(name)", subtitle: "\(contentDescription)") {
-                await TokenEntityImage.load(imageURL, tokenSlug: tokenSlug)
+                await TokenEntityImage.load(imageURL, tokenId: tokenId)
             }
         }
         return .init(title: "\(name)", subtitle: "\(contentDescription)", image: .init(systemName: "circle.hexagongrid"))
     }
 
     public init(
-        tokenSlug: String,
+        tokenId: String,
         name: String,
         symbol: String,
         chainRawValue: String,
@@ -61,8 +61,8 @@ public struct TokenEntity: AppEntity, Identifiable, Sendable, Hashable, Codable 
         imageURL: String? = nil
     ) {
         self.imageURL = imageURL
-        self.id = tokenSlug
-        self.tokenSlug = tokenSlug
+        self.id = tokenId
+        self.tokenId = tokenId
         self.chainRawValue = chainRawValue
         self.chainTitle = chainTitle
         self.tokenAddress = tokenAddress
@@ -78,13 +78,13 @@ public struct TokenEntity: AppEntity, Identifiable, Sendable, Hashable, Codable 
     }
 
     public init(token: ApiToken) {
-        let name = token.name.nilIfEmpty ?? token.slug
-        let symbol = token.symbol.nilIfEmpty ?? token.slug
+        let name = token.name.nilIfEmpty ?? token.tokenId
+        let symbol = token.symbol.nilIfEmpty ?? token.tokenId
         let chainTitle = token.chain.title.nilIfEmpty ?? token.chain.rawValue.uppercased()
         let searchableKeywords = Array(Set(TokenSearchMetadata.fields(for: token).map(\.value))).sorted()
 
         self.init(
-            tokenSlug: token.slug,
+            tokenId: token.tokenId,
             name: name,
             symbol: symbol,
             chainRawValue: token.chain.rawValue,
@@ -102,12 +102,12 @@ public struct TokenEntity: AppEntity, Identifiable, Sendable, Hashable, Codable 
 
     public var apiTokenFallback: ApiToken {
         ApiToken(
-            slug: tokenSlug,
+            tokenId: tokenId,
             name: name,
             localizedName: localizedName,
             symbol: symbol,
             decimals: decimals,
-            chain: ApiChain(rawValue: chainRawValue) ?? getChainBySlug(tokenSlug) ?? FALLBACK_CHAIN,
+            chain: ApiChain(rawValue: chainRawValue) ?? getChainByTokenId(tokenId) ?? FALLBACK_CHAIN,
             type: tokenType,
             tokenAddress: tokenAddress,
             image: imageURL,
@@ -123,13 +123,23 @@ public struct TokenEntity: AppEntity, Identifiable, Sendable, Hashable, Codable 
 
     // Persist the metadata values, not App Intents' process-local @Property containers.
     private enum CodingKeys: String, CodingKey {
-        case tokenSlug, name, symbol, chainRawValue, chainTitle, decimals, contentDescription, searchableKeywords, tokenAddress, imageURL, localizedName, label, tokenKeywords, tokenType
+        case tokenId, tokenSlug, name, symbol, chainRawValue, chainTitle, decimals, contentDescription, searchableKeywords, tokenAddress, imageURL, localizedName, label, tokenKeywords, tokenType
     }
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        let tokenId: String
+        if let value = try values.decodeIfPresent(String.self, forKey: .tokenId) {
+            tokenId = value
+        } else {
+            // Saved before token IDs. A legacy ID whose alias is not saved yet is not passed off as a token ID.
+            tokenId = LegacyTokenReference.resolve(try values.decode(String.self, forKey: .tokenSlug))
+            guard tokenId.contains(":") else {
+                throw DecodingError.dataCorruptedError(forKey: .tokenSlug, in: values, debugDescription: "Unresolved legacy token ID")
+            }
+        }
         self.init(
-            tokenSlug: try values.decode(String.self, forKey: .tokenSlug),
+            tokenId: tokenId,
             name: try values.decode(String.self, forKey: .name),
             symbol: try values.decode(String.self, forKey: .symbol),
             chainRawValue: try values.decode(String.self, forKey: .chainRawValue),
@@ -147,7 +157,7 @@ public struct TokenEntity: AppEntity, Identifiable, Sendable, Hashable, Codable 
 
     public func encode(to encoder: any Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
-        try values.encode(tokenSlug, forKey: .tokenSlug)
+        try values.encode(tokenId, forKey: .tokenId)
         try values.encode(name, forKey: .name)
         try values.encode(symbol, forKey: .symbol)
         try values.encode(chainRawValue, forKey: .chainRawValue)
@@ -177,9 +187,9 @@ public struct TokenEntityQuery: EntityStringQuery {
     public init() {}
 
     public func entities(for identifiers: [TokenEntity.ID]) async throws -> [TokenEntity] {
-        let tokensBySlug = await loadTokens()
+        let tokensByTokenId = await loadTokens()
         return identifiers.compactMap { identifier in
-            tokensBySlug[identifier].map(TokenEntity.init(token:))
+            tokensByTokenId[LegacyTokenReference.resolve(identifier)].map(TokenEntity.init(token:))
         }
     }
 
@@ -205,8 +215,8 @@ public struct TokenEntityQuery: EntityStringQuery {
         for entity in await TokenSpotlightStore.shared.entities() where tokens[entity.id] == nil {
             tokens[entity.id] = entity.apiTokenFallback
         }
-        for chain in ApiChain.allCases where tokens[chain.nativeToken.slug] == nil {
-            tokens[chain.nativeToken.slug] = chain.nativeToken
+        for chain in ApiChain.allCases where tokens[chain.nativeToken.tokenId] == nil {
+            tokens[chain.nativeToken.tokenId] = chain.nativeToken
         }
         return tokens
     }
@@ -215,17 +225,17 @@ public struct TokenEntityQuery: EntityStringQuery {
 @available(iOS 18.4, *)
 public extension TokenEntity {
     static func resolve(
-        tokenSlug: String,
-        tokensBySlug: [String: ApiToken] = [:]
+        tokenId: String,
+        tokensByTokenId: [String: ApiToken] = [:]
     ) -> TokenEntity {
-        if let token = tokensBySlug[tokenSlug] ?? ApiToken.defaultTokens[tokenSlug] ?? nativeToken(slug: tokenSlug) {
+        if let token = tokensByTokenId[tokenId] ?? ApiToken.defaultTokens[tokenId] ?? nativeToken(tokenId: tokenId) {
             return TokenEntity(token: token)
         }
-        return TokenEntity(token: .unknown(slug: tokenSlug))
+        return TokenEntity(token: .unknown(tokenId: tokenId))
     }
 
-    static func nativeToken(slug: String) -> ApiToken? {
-        ApiChain.allCases.first { $0.nativeToken.slug == slug }?.nativeToken
+    static func nativeToken(tokenId: String) -> ApiToken? {
+        ApiChain.allCases.first { $0.nativeToken.tokenId == tokenId }?.nativeToken
     }
 }
 
@@ -236,7 +246,7 @@ extension TokenEntity: IndexedEntity {
         attributes.title = name
         attributes.contentDescription = contentDescription
         attributes.keywords = searchableKeywords
-        if let data = indexedThumbnailData ?? TokenEntityImage.bundledData(tokenSlug: tokenSlug) {
+        if let data = indexedThumbnailData ?? TokenEntityImage.bundledData(tokenId: tokenId) {
             attributes.thumbnailData = data
         }
         return attributes

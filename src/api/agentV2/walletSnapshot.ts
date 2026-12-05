@@ -51,7 +51,7 @@ export function projectWalletSnapshot(
           // A cached balance without an observation time cannot establish source freshness
           status: !positions ? 'unavailable' : positions.invalidRows ? 'partial' : 'complete',
           items: (positions && !positions.invalidRows ? positions.candidates : []).map(({ row, visibility }) => ({
-            row: { ...row, assetRef: session.getAssetRef(account.accountId, row.asset.slug, row.chain) }, visibility,
+            row: { ...row, assetRef: session.getAssetRef(account.accountId, row.asset.tokenId, row.chain) }, visibility,
           })),
         },
       };

@@ -78,12 +78,16 @@ export function decodeError({ name, message, stack, code, fields }: WorkerMessag
   return error;
 }
 
-// Only the fields the Perps screens read cross the boundary, and only as primitives, which survive both the structured
-// clone of a worker and the JSON of an extension port. The decoding side filters them again, since a JSON message
-// turns `NaN` into `null` and a prefixed string into a bigint.
+/** A refusal of a region names its mode, since a close-only region still sells */
+const REGION_ERROR_FIELD_KEYS = ['mode'];
+const ERROR_FIELD_KEYS = new Set([...PERPS_ERROR_FIELD_KEYS, ...REGION_ERROR_FIELD_KEYS]);
+
+// Only the fields the trading screens read cross the boundary, and only as primitives, which survive both the
+// structured clone of a worker and the JSON of an extension port. The decoding side filters them again, since a JSON
+// message turns `NaN` into `null` and a prefixed string into a bigint.
 function pickErrorFields(source: object): WorkerMessageError['fields'] {
   const entries = Object.entries(source)
-    .filter(([key, value]) => PERPS_ERROR_FIELD_KEYS.has(key) && ERROR_FIELD_TYPES.has(typeof value));
+    .filter(([key, value]) => ERROR_FIELD_KEYS.has(key) && ERROR_FIELD_TYPES.has(typeof value));
 
   return entries.length ? Object.fromEntries(entries) : undefined;
 }

@@ -104,7 +104,7 @@ export function captureProductionText(target: HTMLElement, profile: CardTextPale
 
       // The baseline marker goes into one inline wrapper with the text. Added straight to a flex parent, as with
       // the dot of the balance change, it would become a separate flex item and miss the text's baseline.
-      const line = document.createElement('mtw-text-line');
+      const line = document.createElement('mw-text-line');
       const marker = document.createElement('span');
       marker.style.cssText = BASELINE_MARKER_CSS;
       text.replaceWith(line);

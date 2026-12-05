@@ -12,7 +12,7 @@ import { ROOT_DIR } from './viteBase';
  */
 export function bundleManifest(): Plugin {
   return {
-    name: 'mtw:bundle-manifest',
+    name: 'mw:bundle-manifest',
     apply: 'build',
 
     generateBundle(_, bundle) {

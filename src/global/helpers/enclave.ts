@@ -21,6 +21,11 @@ export function holdEnclaveSession(token: string) {
   holdersByToken.set(token, (holdersByToken.get(token) ?? 0) + 1);
 }
 
+/** Whether a flow is still reading with this token */
+export function getIsEnclaveSessionHeld(token: string) {
+  return holdersByToken.has(token);
+}
+
 /** Whether that was the last flow reading with this token. */
 export function dropEnclaveSessionHold(token: string) {
   const holders = (holdersByToken.get(token) ?? 1) - 1;

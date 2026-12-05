@@ -27,8 +27,8 @@ export const APP_ENV_MARKER = APP_ENV === 'staging' ? 'Beta' : APP_ENV === 'deve
 export const EXTENSION_NAME = IS_GRAM_WALLET ? 'Gram Wallet' : 'My Wallet • Crypto & Web3';
 export const EXTENSION_DESCRIPTION = IS_GRAM_WALLET
   ? 'Set up your own Gram Wallet on The Open Network'
-  : 'Self-custodial wallet for TON, TRON, Solana, Ethereum and more. '
-    + 'Swap, stake, buy crypto, manage NFTs and explore dapps.';
+  : 'Self-custodial wallet for Bitcoin, Ethereum, Solana, TON & more. '
+    + 'Connect to dapps, track your portfolio, swap tokens and buy crypto.';
 
 export const DEBUG = APP_ENV !== 'production' && APP_ENV !== 'perf' && APP_ENV !== 'test';
 export const DEBUG_MORE = false;
@@ -244,6 +244,13 @@ export const APP_TERMS_OF_USE_URL = IS_GRAM_WALLET
 export const APP_PRIVACY_POLICY_URL = IS_GRAM_WALLET
   ? 'https://gramwallet.io/privacy-policy/'
   : 'https://mywallet.io/privacy-policy';
+// Increasing it asks every user to accept the third-party provider terms again
+export const THIRD_PARTY_PROVIDERS_TERMS_VERSION = 1;
+// Increasing it asks every user to accept the Futures risks again before the next opening, increase or leverage change
+export const FUTURES_TERMS_VERSION = 1;
+export const APP_THIRD_PARTY_PROVIDERS_URL = IS_GRAM_WALLET
+  ? 'https://gramwallet.io/third-party-providers/'
+  : 'https://mywallet.io/third-party-providers/';
 export const MY_WALLET_BLOG: Partial<Record<LangCode, string>> = {
   en: 'https://mywallet.io/en/blog/',
   ru: 'https://mywallet.io/ru/blog/',
@@ -280,10 +287,10 @@ export const NEAR_INTENTS_EXPLORER_URL = 'https://explorer.near-intents.org/tran
 export const PROXY_HOSTS = process.env.PROXY_HOSTS;
 
 export const TINY_TRANSFER_MAX_COST = 0.01;
+export const TOKEN_CHANGE_THRESHOLDS = [0, 0.5, 1, 2, 5];
+export const DEFAULT_TOKEN_CHANGE_THRESHOLD = 2;
 
 export const IMAGE_CACHE_NAME = IS_EXPLORER ? 'explorer-image' : 'mtw-image';
-
-export const LANG_CACHE_NAME = 'mtw-lang-404';
 
 export const LANG_LIST: LangItem[] = [{
   langCode: 'en',
@@ -372,10 +379,11 @@ export const NO_UTXO = process.env.NO_UTXO === '1';
  * `NO_LEDGER` stays a separate axis: hardware wallet support is orthogonal to the extras.
  */
 export const NO_EXTRA_FEATURES = process.env.NO_EXTRA_FEATURES === '1';
-// Perps ships closed on this release train. Closing the SDK capability closes it for every client.
-export const IS_PERPS_ENABLED: boolean = false;
 export const NO_LEDGER = process.env.NO_LEDGER === '1';
-export const IS_PERPS_SUPPORTED = IS_PERPS_ENABLED && !NO_EXTRA_FEATURES && !NO_EVM && !IS_GRAM_WALLET && !IS_EXPLORER;
+// Gram Wallet's web and extension builds leave Futures out, while its native apps follow `enabledFeatures`
+export const IS_PERPS_SUPPORTED = !NO_EXTRA_FEATURES && !NO_EVM && (!IS_GRAM_WALLET || IS_AIR_APP) && !IS_EXPLORER;
+/** Hyperliquid `/info`. Position and activity reads call it directly; the host rate-limits by IP. */
+export const HYPERLIQUID_INFO_URL = process.env.HYPERLIQUID_INFO_URL || 'https://api.hyperliquid.xyz/info';
 export const VALIDATION_PERIOD_MS = 65_536_000; // 18.2 h.
 export const ONE_TON = 1_000_000_000n;
 export const DEFAULT_FEE = 15_000_000n; // 0.015 TON
@@ -410,7 +418,7 @@ export const STAKING_MIN_AMOUNT = ONE_TON;
 export const NOMINATORS_STAKING_MIN_AMOUNT = 10_000n * ONE_TON;
 export const MIN_ACTIVE_STAKING_REWARDS = 100_000_000n; // 0.1 MY
 // Staked tokens now showing with all other tokens, so we need to add a prefix to avoid collisions
-export const STAKING_SLUG_PREFIX = 'staking-';
+export const STAKING_POSITION_ID_PREFIX = 'staking-';
 
 export const TONCONNECT_PROTOCOL_VERSION = 2;
 export const TONCONNECT_WALLET_JSBRIDGE_KEY = IS_GRAM_WALLET ? 'gramwallet' : 'mytonwallet';
@@ -432,7 +440,7 @@ export const TON_DNS_RENEWAL_NFT_WARNING_DAYS = 30;
 export const TONCOIN = {
   name: 'Gram',
   symbol: 'GRAM',
-  slug: 'toncoin',
+  tokenId: 'ton:native',
   decimals: 9,
   chain: 'ton',
   cmcSlug: 'toncoin',
@@ -442,7 +450,7 @@ export const TONCOIN = {
 export const TRX = {
   name: 'TRON',
   symbol: 'TRX',
-  slug: 'trx',
+  tokenId: 'tron:native',
   decimals: 6,
   chain: 'tron',
   cmcSlug: 'tron',
@@ -451,7 +459,7 @@ export const TRX = {
 export const SOLANA = {
   name: 'Solana',
   symbol: 'SOL',
-  slug: 'sol',
+  tokenId: 'solana:native',
   decimals: 9,
   chain: 'solana',
   cmcSlug: 'solana',
@@ -460,7 +468,7 @@ export const SOLANA = {
 export const BITCOIN = {
   name: 'Bitcoin',
   symbol: 'BTC',
-  slug: 'btc',
+  tokenId: 'bitcoin:native',
   decimals: 8,
   chain: 'bitcoin',
   cmcSlug: 'bitcoin',
@@ -469,7 +477,7 @@ export const BITCOIN = {
 export const LITECOIN = {
   name: 'Litecoin',
   symbol: 'LTC',
-  slug: 'ltc',
+  tokenId: 'litecoin:native',
   decimals: 8,
   chain: 'litecoin',
   cmcSlug: 'litecoin',
@@ -478,7 +486,7 @@ export const LITECOIN = {
 export const BITCOINCASH = {
   name: 'Bitcoin Cash',
   symbol: 'BCH',
-  slug: 'bch',
+  tokenId: 'bitcoincash:native',
   decimals: 8,
   chain: 'bitcoincash',
   cmcSlug: 'bitcoin-cash',
@@ -487,7 +495,7 @@ export const BITCOINCASH = {
 export const DOGECOIN = {
   name: 'Dogecoin',
   symbol: 'DOGE',
-  slug: 'doge',
+  tokenId: 'dogecoin:native',
   decimals: 8,
   chain: 'dogecoin',
   cmcSlug: 'dogecoin',
@@ -496,7 +504,7 @@ export const DOGECOIN = {
 export const ZCASH = {
   name: 'Zcash',
   symbol: 'ZEC',
-  slug: 'zec',
+  tokenId: 'zcash:native',
   decimals: 8,
   chain: 'zcash',
   cmcSlug: 'zcash',
@@ -505,7 +513,7 @@ export const ZCASH = {
 export const ETH = {
   name: 'Ethereum',
   symbol: 'ETH',
-  slug: 'eth',
+  tokenId: 'ethereum:native',
   decimals: 18,
   chain: 'ethereum',
 } as const;
@@ -513,7 +521,7 @@ export const ETH = {
 export const BASE = {
   name: 'Base',
   symbol: 'ETH',
-  slug: 'base',
+  tokenId: 'base:native',
   decimals: 18,
   chain: 'base',
   label: 'Base',
@@ -522,7 +530,7 @@ export const BASE = {
 export const BNB = {
   name: 'BNB',
   symbol: 'BNB',
-  slug: 'bnb',
+  tokenId: 'bnb:native',
   decimals: 18,
   chain: 'bnb',
 } as const;
@@ -530,7 +538,7 @@ export const BNB = {
 export const POLYGON = {
   name: 'Polygon',
   symbol: 'POL',
-  slug: 'pol',
+  tokenId: 'polygon:native',
   decimals: 18,
   chain: 'polygon',
 } as const;
@@ -538,7 +546,7 @@ export const POLYGON = {
 export const ARBITRUM = {
   name: 'Arbitrum',
   symbol: 'ETH',
-  slug: 'arb',
+  tokenId: 'arbitrum:native',
   decimals: 18,
   chain: 'arbitrum',
   label: 'Arbitrum',
@@ -547,7 +555,7 @@ export const ARBITRUM = {
 export const OPTIMISM = {
   name: 'Optimism',
   symbol: 'ETH',
-  slug: 'op',
+  tokenId: 'optimism:native',
   decimals: 18,
   chain: 'optimism',
   label: 'Optimism',
@@ -556,7 +564,7 @@ export const OPTIMISM = {
 export const MONAD = {
   name: 'Monad',
   symbol: 'MON',
-  slug: 'mon',
+  tokenId: 'monad:native',
   decimals: 18,
   chain: 'monad',
 } as const;
@@ -564,7 +572,7 @@ export const MONAD = {
 export const AVALANCHE = {
   name: 'Avalanche',
   symbol: 'AVAX',
-  slug: 'ava',
+  tokenId: 'avalanche:native',
   decimals: 18,
   chain: 'avalanche',
 } as const;
@@ -572,7 +580,7 @@ export const AVALANCHE = {
 export const HYPERLIQUID = {
   name: 'Hyperliquid',
   symbol: 'HYPE',
-  slug: 'hyperliquid',
+  tokenId: 'hyperliquid:native',
   decimals: 18,
   chain: 'hyperliquid',
 } as const;
@@ -580,7 +588,7 @@ export const HYPERLIQUID = {
 export const ROBINHOOD = {
   name: 'Robinhood',
   symbol: 'ETH',
-  slug: 'robinhood',
+  tokenId: 'robinhood:native',
   decimals: 18,
   chain: 'robinhood',
   label: 'Robinhood',
@@ -590,7 +598,7 @@ export const ROBINHOOD = {
 export const ARC = {
   name: 'Arc',
   symbol: 'USDC',
-  slug: 'arc',
+  tokenId: 'arc:native',
   decimals: 18,
   chain: 'arc',
   label: 'Arc',
@@ -599,7 +607,7 @@ export const ARC = {
 export const MYCOIN_MAINNET = {
   name: 'My Wallet Coin',
   symbol: 'MY',
-  slug: 'ton-eqcfvnlrbn',
+  tokenId: 'ton:EQCFVNlRb-NHHDQfv3Q9xvDXBLJlay855_xREsq5ZDX6KN-w',
   decimals: 9,
   chain: 'ton',
   minterAddress: 'EQCFVNlRb-NHHDQfv3Q9xvDXBLJlay855_xREsq5ZDX6KN-w',
@@ -608,13 +616,13 @@ export const MYCOIN_MAINNET = {
 
 export const MYCOIN_TESTNET = {
   ...MYCOIN_MAINNET,
-  slug: 'ton-kqawlxpebw',
+  tokenId: 'ton:EQAWlxpEbwhCDFX9gp824ee2xVBhAh5VRSGWfbNFDddAbbGa',
   minterAddress: 'kQAWlxpEbwhCDFX9gp824ee2xVBhAh5VRSGWfbNFDddAbQoQ',
   image: undefined,
 } as const;
 
-export const STAKED_TON_SLUG = 'ton-eqcqc6ehrj';
-export const STAKED_MYCOIN_SLUG = 'ton-eqcbzvsfwq';
+export const STAKED_TON_TOKEN_ID = 'ton:EQCqC6EhRJ_tpWngKxL6dV0k6DSnRUrs9GSVkLbfdCqsj6TE';
+export const STAKED_MYCOIN_TOKEN_ID = 'ton:EQCbZVsfwQY_1eW8W6Uv60eWwoFYGOXXkkphdBFIk5Uizy7l';
 export const MYCOIN_STAKING_POOL = 'EQC3roTiRRsoLzfYVK7yVVoIZjTEqAjQU3ju7aQ7HWTVL5o5';
 // The only jetton staking pools the wallet sends to, each mapped to the jetton it accepts
 export const JETTON_STAKING_POOLS: Readonly<Record<string, string>> = {
@@ -622,14 +630,14 @@ export const JETTON_STAKING_POOLS: Readonly<Record<string, string>> = {
 };
 
 // Tokens that do not accept new stakes; existing positions stay fully withdrawable
-export const NEW_STAKE_DISABLED_TOKEN_SLUGS: ReadonlySet<string> = new Set([MYCOIN_MAINNET.slug, MYCOIN_TESTNET.slug]);
+export const NEW_STAKE_DISABLED_TOKEN_IDS: ReadonlySet<string> = new Set([MYCOIN_MAINNET.tokenId, MYCOIN_TESTNET.tokenId]);
 
 export const ETHENA_STAKING_VAULT = 'EQChGuD1u0e7KUWHH5FaYh_ygcLXhsdG2nSHPXHW8qqnpZXW';
 export const ETHENA_STAKING_MIN_AMOUNT = 1_000_000; // 1 USDe
 export const ETHENA_ELIGIBILITY_CHECK_URL = 'https://t.me/id_app/start?startapp=cQeewNnc3pVphUcwY63WruKMQDpgePd1E7eMVoqphMZAdGoU9jwS4qRqrM1kSeaqrAiiDiC3EYAJPwZDGWqxZpw5vtGxmHma59XEt';
 
 export const STON_PTON_ADDRESS = 'EQCM3B12QK1e4yZSf8GtBRT0aLMNyEsBc_DhVfRRtOEffLez';
-export const STON_PTON_SLUG = 'ton-eqcm3b12qk';
+export const STON_PTON_TOKEN_ID = 'ton:EQCM3B12QK1e4yZSf8GtBRT0aLMNyEsBc_DhVfRRtOEffLez';
 
 export const DNS_IMAGE_GEN_URL = 'https://dns-image.mytonwallet.org/img?d=';
 
@@ -638,14 +646,14 @@ export const TRC20_USDT_MAINNET = {
   symbol: 'USDT',
   decimals: 6,
   chain: 'tron',
-  slug: 'tron-tr7nhqjekq',
+  tokenId: 'tron:TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
   tokenAddress: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
   label: 'TRC-20',
 } as const;
 
 export const TRC20_USDT_TESTNET = {
   ...TRC20_USDT_MAINNET,
-  slug: 'tron-tg3xxyexbk',
+  tokenId: 'tron:TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs',
   tokenAddress: 'TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs',
 };
 
@@ -653,7 +661,7 @@ export const TON_USDT_MAINNET = {
   name: 'Tether USD',
   symbol: 'USD₮',
   chain: 'ton',
-  slug: 'ton-eqcxe6mutq',
+  tokenId: 'ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs',
   decimals: 6,
   tokenAddress: 'EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs',
   image: 'https://imgproxy.mytonwallet.org/imgproxy/T3PB4s7oprNVaJkwqbGg54nexKE0zzKhcrPv8jcWYzU/rs:fill:200:200:1/g:no/aHR0cHM6Ly90ZXRoZXIudG8vaW1hZ2VzL2xvZ29DaXJjbGUucG5n.webp',
@@ -664,7 +672,7 @@ export const TON_USDT_MAINNET = {
 // Where to get this token: https://t.me/testgiver_ton_usdt_bot
 export const TON_USDT_TESTNET = {
   ...TON_USDT_MAINNET,
-  slug: 'ton-kqd0gkbm8z',
+  tokenId: 'ton:EQD0GKBM8ZbryVk2aESmzfU6b9b_8era_IkvBSELujFZPnc4',
   tokenAddress: 'kQD0GKBM8ZbryVk2aESmzfU6b9b_8era_IkvBSELujFZPsyy',
   image: undefined,
 } as const;
@@ -674,7 +682,7 @@ export const TON_USDE = {
   symbol: 'USDe',
   chain: 'ton',
   tokenAddress: 'EQAIb6KmdfdDR7CN1GBqVJuP25iCnLKCvBlJ07Evuu2dzP5f',
-  slug: 'ton-eqaib6kmdf',
+  tokenId: 'ton:EQAIb6KmdfdDR7CN1GBqVJuP25iCnLKCvBlJ07Evuu2dzP5f',
   decimals: 6,
   image: 'https://imgproxy.toncenter.com/binMwUmcnFtjvgjp4wSEbsECXwfXUwbPkhVvsvpubNw/pr:small/aHR0cHM6Ly9tZXRhZGF0YS5sYXllcnplcm8tYXBpLmNvbS9hc3NldHMvVVNEZS5wbmc',
 } as const;
@@ -684,7 +692,7 @@ export const TON_TSUSDE = {
   symbol: 'tsUSDe',
   chain: 'ton',
   tokenAddress: 'EQDQ5UUyPHrLcQJlPAczd_fjxn8SLrlNQwolBznxCdSlfQwr',
-  slug: 'ton-eqdq5uuyph',
+  tokenId: 'ton:EQDQ5UUyPHrLcQJlPAczd_fjxn8SLrlNQwolBznxCdSlfQwr',
   decimals: 6,
   image: 'https://cache.tonapi.io/imgproxy/vGZJ7erwsWPo7DpVG_V7ygNn7VGs0szZXcNLHB_l0ms/rs:fill:200:200:1/g:no/aHR0cHM6Ly9tZXRhZGF0YS5sYXllcnplcm8tYXBpLmNvbS9hc3NldHMvdHNVU0RlLnBuZw.webp',
 } as const;
@@ -694,7 +702,7 @@ export const SOLANA_USDT_MAINNET = {
   symbol: 'USDT',
   decimals: 6,
   chain: 'solana',
-  slug: 'solana-es9vmfrzac',
+  tokenId: 'solana:Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
   tokenAddress: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
   label: 'SOL',
   image: 'https://imgproxy.mytonwallet.org/imgproxy/T3PB4s7oprNVaJkwqbGg54nexKE0zzKhcrPv8jcWYzU/rs:fill:200:200:1/g:no/aHR0cHM6Ly90ZXRoZXIudG8vaW1hZ2VzL2xvZ29DaXJjbGUucG5n.webp',
@@ -706,7 +714,7 @@ export const SOLANA_USDC_MAINNET = {
   symbol: 'USDC',
   decimals: 6,
   chain: 'solana',
-  slug: 'solana-epjfwdd5au',
+  tokenId: 'solana:EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
   tokenAddress: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
   label: 'SOL',
   image: 'https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v/logo.png',
@@ -718,7 +726,7 @@ export const ETH_USDT_MAINNET = {
   symbol: 'USDT',
   decimals: 6,
   chain: 'ethereum',
-  slug: 'ethereum-0xdac17f95',
+  tokenId: 'ethereum:0xdAC17F958D2ee523a2206206994597C13D831ec7',
   tokenAddress: '0xdAC17F958D2ee523a2206206994597C13D831ec7',
   label: 'ERC-20',
   image: 'https://imgproxy.mytonwallet.org/imgproxy/T3PB4s7oprNVaJkwqbGg54nexKE0zzKhcrPv8jcWYzU/rs:fill:200:200:1/g:no/aHR0cHM6Ly90ZXRoZXIudG8vaW1hZ2VzL2xvZ29DaXJjbGUucG5n.webp',
@@ -730,7 +738,7 @@ export const ETH_USDC_MAINNET = {
   symbol: 'USDC',
   decimals: 6,
   chain: 'ethereum',
-  slug: 'ethereum-0xa0b86991',
+  tokenId: 'ethereum:0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
   tokenAddress: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
   label: 'ERC-20',
   image: 'https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v/logo.png',
@@ -742,7 +750,7 @@ export const BASE_USDT_MAINNET = {
   symbol: 'USDT',
   decimals: 6,
   chain: 'base',
-  slug: 'base-0xfde4c96c',
+  tokenId: 'base:0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2',
   tokenAddress: '0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2',
   label: 'ERC-20',
   image: 'https://imgproxy.mytonwallet.org/imgproxy/T3PB4s7oprNVaJkwqbGg54nexKE0zzKhcrPv8jcWYzU/rs:fill:200:200:1/g:no/aHR0cHM6Ly90ZXRoZXIudG8vaW1hZ2VzL2xvZ29DaXJjbGUucG5n.webp',
@@ -754,7 +762,7 @@ export const BASE_USDC_MAINNET = {
   symbol: 'USDC',
   decimals: 6,
   chain: 'base',
-  slug: 'base-0x833589fc',
+  tokenId: 'base:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
   tokenAddress: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
   label: 'ERC-20',
   image: 'https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v/logo.png',
@@ -766,7 +774,7 @@ export const ARBITRUM_USDC_MAINNET = {
   symbol: 'USDC',
   decimals: 6,
   chain: 'arbitrum',
-  slug: 'arbitrum-0xaf88d065',
+  tokenId: 'arbitrum:0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
   tokenAddress: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
   label: 'ERC-20',
   image: 'https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v/logo.png',
@@ -778,7 +786,7 @@ export const BSC_USDT_MAINNET = {
   symbol: 'USDT',
   decimals: 18,
   chain: 'bnb',
-  slug: 'bnb-0x55d39832',
+  tokenId: 'bnb:0x55d398326f99059fF775485246999027B3197955',
   tokenAddress: '0x55d398326f99059ff775485246999027b3197955',
   label: 'BEP-20',
   image: 'https://imgproxy.mytonwallet.org/imgproxy/T3PB4s7oprNVaJkwqbGg54nexKE0zzKhcrPv8jcWYzU/rs:fill:200:200:1/g:no/aHR0cHM6Ly90ZXRoZXIudG8vaW1hZ2VzL2xvZ29DaXJjbGUucG5n.webp',
@@ -790,7 +798,7 @@ export const AVALANCHE_USDT_MAINNET = {
   symbol: 'USDT',
   decimals: 6,
   chain: 'avalanche',
-  slug: 'avalanche-0x9702230a',
+  tokenId: 'avalanche:0x9702230A8Ea53601f5cD2dc00fDBc13d4dF4A8c7',
   tokenAddress: '0x9702230A8Ea53601f5cD2dc00fDBc13d4dF4A8c7',
   label: 'ERC-20',
   image: 'https://imgproxy.mytonwallet.org/imgproxy/T3PB4s7oprNVaJkwqbGg54nexKE0zzKhcrPv8jcWYzU/rs:fill:200:200:1/g:no/aHR0cHM6Ly90ZXRoZXIudG8vaW1hZ2VzL2xvZ29DaXJjbGUucG5n.webp',
@@ -802,7 +810,7 @@ export const HYPERLIQUID_USDC_MAINNET = {
   symbol: 'USDC',
   decimals: 6,
   chain: 'hyperliquid',
-  slug: 'hyperliquid-0xb88339cb',
+  tokenId: 'hyperliquid:0xb88339CB7199b77E23DB6E890353E22632Ba630f',
   tokenAddress: '0xb88339CB7199b77E23DB6E890353E22632Ba630f',
   label: 'ERC-20',
   image: 'https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v/logo.png',
@@ -814,56 +822,56 @@ export const TOKEN_CUSTOM_STYLES: Partial<Record<string, {
   fontIcon?: string;
   cardColor?: keyof typeof TOKEN_CARD_COLORS;
 }>> = {
-  [TONCOIN.slug]: {
+  [TONCOIN.tokenId]: {
     fontIcon: 'icon-chain-ton',
     cardColor: 'blue',
   },
-  [TRX.slug]: {
+  [TRX.tokenId]: {
     fontIcon: 'icon-chain-tron',
     cardColor: 'red',
   },
-  [SOLANA.slug]: {
+  [SOLANA.tokenId]: {
     fontIcon: 'icon-chain-solana',
     cardColor: 'purple',
   },
-  [BITCOIN.slug]: {
+  [BITCOIN.tokenId]: {
     fontIcon: 'icon-chain-bitcoin',
     cardColor: 'orange',
   },
-  [LITECOIN.slug]: {
+  [LITECOIN.tokenId]: {
     cardColor: 'silver',
   },
-  [BITCOINCASH.slug]: {
+  [BITCOINCASH.tokenId]: {
     cardColor: 'green',
   },
-  [DOGECOIN.slug]: {
+  [DOGECOIN.tokenId]: {
     cardColor: 'gold',
   },
-  [ZCASH.slug]: {
+  [ZCASH.tokenId]: {
     fontIcon: 'icon-chain-zcash',
     cardColor: 'gold',
   },
-  [ETH.slug]: {
+  [ETH.tokenId]: {
     fontIcon: 'icon-chain-ethereum',
     cardColor: 'purple',
   },
-  [BASE.slug]: {
+  [BASE.tokenId]: {
     fontIcon: 'icon-chain-base',
     cardColor: 'blue',
   },
-  [ROBINHOOD.slug]: {
+  [ROBINHOOD.tokenId]: {
     fontIcon: 'icon-chain-robinhood',
     cardColor: 'green',
   },
-  [ARC.slug]: {
+  [ARC.tokenId]: {
     fontIcon: 'icon-chain-arc',
     cardColor: 'blue',
   },
-  [OPTIMISM.slug]: {
+  [OPTIMISM.tokenId]: {
     fontIcon: 'icon-chain-optimism',
     cardColor: 'red',
   },
-  [STAKED_TON_SLUG]: {
+  [STAKED_TON_TOKEN_ID]: {
     cardColor: 'green',
   },
 };
@@ -910,10 +918,10 @@ export const INIT_SWAP_ASSETS: Record<'in' | 'out', ApiSwapAsset> = {
   },
 };
 
-export const DEFAULT_SWAP_FIRST_TOKEN_SLUG = TONCOIN.slug;
-export const DEFAULT_SWAP_SECOND_TOKEN_SLUG = TON_USDT_MAINNET.slug;
+export const DEFAULT_SWAP_FIRST_TOKEN_ID = TONCOIN.tokenId;
+export const DEFAULT_SWAP_SECOND_TOKEN_ID = TON_USDT_MAINNET.tokenId;
 export const DEFAULT_SWAP_AMOUNT = '10';
-export const DEFAULT_TRANSFER_TOKEN_SLUG = TONCOIN.slug;
+export const DEFAULT_TRANSFER_TOKEN_ID = TONCOIN.tokenId;
 
 export const SWAP_DEX_LABELS: Record<ApiSwapDexLabel, string> = {
   dedust: 'DeDust',
@@ -1068,10 +1076,10 @@ export const PRICELESS_TOKEN_HASHES = new Set([
   'bca42dbdcbc0d885aaffb1eeeb027d9f338c2dd68701a05641c1d1c3171a7400', // Affluent TON Multiply Vault EQDtxQqkgIRQQR5hWlrQxiJMtLwjR3rEYNUBbEcvPDwCs1Ng
 ]);
 
-export const STAKED_TOKEN_SLUGS = new Set([
-  STAKED_TON_SLUG,
-  STAKED_MYCOIN_SLUG,
-  TON_TSUSDE.slug,
+export const STAKED_TOKEN_IDS = new Set([
+  STAKED_TON_TOKEN_ID,
+  STAKED_MYCOIN_TOKEN_ID,
+  TON_TSUSDE.tokenId,
 ]);
 
 export const DEFAULT_OUR_SWAP_FEE = 0.875;
@@ -1080,7 +1088,7 @@ export const MW_AGGREGATOR_QUERY_ID = '4246015164496276000';
 export const DEFAULT_STAKING_STATE: ApiLiquidStakingState = {
   type: 'liquid',
   id: 'liquid',
-  tokenSlug: TONCOIN.slug,
+  tokenId: TONCOIN.tokenId,
   annualYield: 14.09,
   yieldType: 'APY',
   balance: 0n,
@@ -1098,7 +1106,7 @@ export const DEFAULT_STAKING_STATE: ApiLiquidStakingState = {
 export const DEFAULT_NOMINATORS_STAKING_STATE: ApiNominatorsStakingState = {
   type: 'nominators',
   id: 'nominators',
-  tokenSlug: TONCOIN.slug,
+  tokenId: TONCOIN.tokenId,
   annualYield: 10.37,
   yieldType: 'APY',
   balance: 0n,
@@ -1188,3 +1196,11 @@ export const MFA_BOT_URL = process.env.MFA_BOT_URL || 'https://t.me/tgmfabot/aut
 export const MFA_API_BASE_URL = process.env.MFA_API_BASE_URL || 'https://mfa-server.mytonwallet.org';
 export const MFA_MASTER_ADDRESS = 'UQCIoyc951J4hQwboW1-Gbt0kK0z920N2y8GbNXqCzWqe2ds';
 export const MFA_EXTENSION_CODE_HASH = '701eede652337f699550cc51cb15263259aae6fc6eba976237945f142dda982d';
+// Allow for device/chain clock skew before offering the final request
+export const MFA_RECOVERY_FINISH_MARGIN_SEC = 60;
+// Keep enough gas for the finish cascade: clearing the countdown alone must not look like successful removal
+export const MFA_RECOVERY_GAS_THRESHOLD = 20000000n;
+
+export function getIsFuturesEnabled(enabledFeatures?: string[]) {
+  return IS_PERPS_SUPPORTED && (enabledFeatures?.includes('futures') ?? false);
+}

@@ -1,0 +1,7 @@
+{
+  "name": "publish-tools-firefox",
+  "private": true,
+  "dependencies": {
+    "web-ext-submit": "7.8.0"
+  }
+}

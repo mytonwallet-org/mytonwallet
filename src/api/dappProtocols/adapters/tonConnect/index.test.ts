@@ -1,9 +1,12 @@
 import { Address, beginCell } from '@ton/core';
 import nacl from 'tweetnacl';
 
-import { ApiCommonError, type ApiUpdate, type ApiUpdateDappSendTransactions } from '../../../types';
+import {
+  ApiCommonError, ApiTransactionDraftError, type ApiUpdate, type ApiUpdateDappSendTransactions,
+} from '../../../types';
 import { DappProtocolType } from '../../types';
 
+import { STON_PTON_TOKEN_ID } from '../../../../config';
 import { FetchDemand } from '../../../../util/fetchDemand';
 import { SEND_TRANSACTION_ERROR_CODES } from './errors';
 import { createTonConnectAdapter } from './index';
@@ -21,12 +24,24 @@ const mockTonConnectGetDeviceInfo = jest.fn();
 const mockGetWalletStateInit = jest.fn();
 const mockToRawAddress = jest.fn();
 const mockParsePayloadBase64 = jest.fn();
+const mockGetTokenById = jest.fn();
+let mockTokensPreload = Promise.resolve();
 
 jest.mock('../../../../config', () => ({
   ...jest.requireActual('../../../../config'),
   IS_AIR_APP: false,
   IS_EXTENSION: false,
   SSE_BRIDGE_URL: 'https://bridge.example/',
+}));
+
+jest.mock('../../../common/tokens', () => ({
+  ...jest.requireActual('../../../common/tokens'),
+  getTokenById: (...args: unknown[]) => mockGetTokenById(...args),
+  tokensPreload: {
+    get promise() {
+      return mockTokensPreload;
+    },
+  },
 }));
 
 jest.mock('../../../../util/fetch', () => ({
@@ -458,7 +473,7 @@ describe('TonConnectAdapter.sendTransaction', () => {
         destination: 'unvalidated-recipient',
         responseDestination: walletAddress,
         forwardAmount: 0n,
-        slug: 'ton-token',
+        tokenId: 'ton-token',
         tokenAddress: 'token-address',
       }],
     });
@@ -469,7 +484,7 @@ describe('TonConnectAdapter.sendTransaction', () => {
       destination: payloadRecipientAddress,
       responseDestination: walletAddress,
       forwardAmount: 0n,
-      slug: 'ton-token',
+      tokenId: 'ton-token',
       tokenAddress: 'token-address',
     });
     mockCreateDappPromise.mockReturnValue({
@@ -477,6 +492,117 @@ describe('TonConnectAdapter.sendTransaction', () => {
       promise: new Promise(() => {}),
     });
     mockSetSseDelivery.mockResolvedValue(undefined);
+    mockGetTokenById.mockReturnValue({ tokenId: 'ton-token', decimals: 6 });
+    mockTokensPreload = Promise.resolve();
+  });
+
+  async function sendTokenTransaction(onUpdate: (update: ApiUpdate) => void) {
+    const adapter = createTonConnectAdapter();
+    await adapter.init({
+      onUpdate,
+      env: {
+        agentOverride: 'v1', isAgentV2Enabled: false, isSseSupported: false, byNetwork: { mainnet: {}, testnet: {} },
+      },
+      chainDappSupports: {},
+    });
+
+    return adapter.sendTransaction({ url: 'https://example.com', accountId }, {
+      id: 'token-request',
+      chain: 'ton',
+      payload: {
+        messages: [{
+          address: contractAddress,
+          amount: '1',
+          payload: beginCell().endCell().toBoc().toString('base64'),
+        }],
+      },
+    });
+  }
+
+  function waitForConsent() {
+    let onUpdate!: (update: ApiUpdate) => void;
+    const consent = new Promise<ApiUpdateDappSendTransactions>((resolve) => {
+      onUpdate = (update) => {
+        if (update.type === 'dappSendTransactions') resolve(update);
+      };
+    });
+
+    return { onUpdate, consent };
+  }
+
+  it.each([
+    ['tokens:transfer', { tokenAddress: 'unknown-address', responseDestination: walletAddress, forwardAmount: 0n }],
+    ['tokens:transfer-non-standard', {}],
+    ['tokens:burn', { address: walletAddress, isLiquidUnstakeRequest: false }],
+  ] as const)('refuses %s of a token missing from the token cache before the confirmation', async (type, fields) => {
+    mockGetTokenById.mockReturnValue(undefined);
+    mockParsePayloadBase64.mockResolvedValue({
+      type, queryId: 1n, amount: 2n, destination: payloadRecipientAddress, tokenId: 'ton-unknown', ...fields,
+    });
+    const onUpdate = jest.fn();
+
+    const result = await sendTokenTransaction(onUpdate);
+
+    expect(result).toMatchObject({ success: false, error: { code: SEND_TRANSACTION_ERROR_CODES.BAD_REQUEST_ERROR } });
+    expect(onUpdate).toHaveBeenCalledWith({ type: 'showError', error: ApiTransactionDraftError.InsufficientBalance });
+    expect(onUpdate.mock.calls.map(([update]) => update.type)).not.toContain('dappSendTransactions');
+  });
+
+  it('waits for the stored token cache before judging a token missing', async () => {
+    let isCacheLoaded = false;
+    let resolvePreload!: () => void;
+    mockTokensPreload = new Promise<void>((resolve) => {
+      resolvePreload = resolve;
+    });
+    mockGetTokenById.mockImplementation(() => (isCacheLoaded ? { tokenId: 'ton-token', decimals: 6 } : undefined));
+    const updateTypes: ApiUpdate['type'][] = [];
+    const { onUpdate, consent } = waitForConsent();
+
+    void sendTokenTransaction((update) => {
+      updateTypes.push(update.type);
+      onUpdate(update);
+    });
+    while (!mockGetTokenById.mock.calls.length) {
+      await new Promise((resolve) => setTimeout(resolve));
+    }
+    await new Promise((resolve) => setTimeout(resolve));
+
+    expect(updateTypes).not.toContain('showError');
+    expect(updateTypes).not.toContain('dappSendTransactions');
+
+    isCacheLoaded = true;
+    resolvePreload();
+
+    expect((await consent).transactions[0].payload).toMatchObject({ tokenId: 'ton-token' });
+  });
+
+  it('leaves a token missing from the SDK cache to the native token store of Air', async () => {
+    jest.replaceProperty(jest.requireMock('../../../../config'), 'IS_AIR_APP', true);
+    mockGetTokenById.mockReturnValue(undefined);
+    const { onUpdate, consent } = waitForConsent();
+
+    void sendTokenTransaction(onUpdate);
+
+    expect((await consent).transactions[0].payload).toMatchObject({ tokenId: 'ton-token' });
+  });
+
+  it('shows a STON.fi proxy TON deposit that the token cache does not hold', async () => {
+    mockGetTokenById.mockReturnValue(undefined);
+    mockParsePayloadBase64.mockResolvedValue({
+      type: 'tokens:transfer',
+      queryId: 1n,
+      amount: 2n,
+      destination: payloadRecipientAddress,
+      responseDestination: walletAddress,
+      forwardAmount: 0n,
+      tokenId: STON_PTON_TOKEN_ID,
+      tokenAddress: 'pton-address',
+    });
+    const { onUpdate, consent } = waitForConsent();
+
+    void sendTokenTransaction(onUpdate);
+
+    expect((await consent).transactions[0].payload).toMatchObject({ tokenId: STON_PTON_TOKEN_ID });
   });
 
   it('shows one full refill before multi-recipient consent without counting it as network fee', async () => {

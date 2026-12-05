@@ -29,7 +29,7 @@ function Summary({
   // The balance follows the point under the cursor, so the chart reports the change up to here
   const [balanceChange, setBalanceChange] = useState<TokenBalanceChange>();
 
-  const { slug } = token;
+  const { tokenId } = token;
 
   useHeightChange(rootRef, onHeightChange);
 
@@ -37,7 +37,7 @@ function Summary({
     <div ref={rootRef} className={buildClassName(styles.root, className)}>
       <Balance token={token} change={balanceChange} />
 
-      <TopActions tokenSlug={slug} isActive={isActive} className={styles.actions} />
+      <TopActions tokenId={tokenId} isActive={isActive} className={styles.actions} />
 
       <div className={styles.panels}>
         <Chart
@@ -48,7 +48,7 @@ function Summary({
           onChartModeChange={setChartMode}
           onBalanceChangeUpdate={setBalanceChange}
         />
-        <Info tokenSlug={slug} isActive={isActive} className={styles.panel} />
+        <Info tokenId={tokenId} isActive={isActive} className={styles.panel} />
       </div>
     </div>
   );

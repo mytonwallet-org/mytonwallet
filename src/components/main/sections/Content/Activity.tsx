@@ -24,9 +24,11 @@ interface OwnProps {
   isFuture?: boolean;
   withChainIcon?: boolean;
   className?: string;
-  tokensBySlug: Record<string, ApiTokenWithPrice>;
-  swapTokensBySlug: Record<string, ApiSwapAsset> | undefined;
+  tokensByTokenId: Record<string, ApiTokenWithPrice>;
+  swapTokensByTokenId: Record<string, ApiSwapAsset> | undefined;
   appTheme: AppTheme;
+  isFuturesEnabled?: boolean;
+  addonTransferData?: unknown;
   nftsByAddress: Record<string, ApiNft> | undefined;
   currentAccountId: string;
   stakingStateByPool: Record<string, ApiStakingState>;
@@ -46,9 +48,11 @@ export default function Activity({
   isFuture,
   withChainIcon,
   className,
-  tokensBySlug,
-  swapTokensBySlug,
+  tokensByTokenId,
+  swapTokensByTokenId,
   appTheme,
+  isFuturesEnabled,
+  addonTransferData,
   nftsByAddress,
   currentAccountId,
   stakingStateByPool,
@@ -63,8 +67,8 @@ export default function Activity({
     return (
       <Swap
         activity={activity}
-        tokensBySlug={tokensBySlug}
-        swapTokensBySlug={swapTokensBySlug}
+        tokensByTokenId={tokensByTokenId}
+        swapTokensByTokenId={swapTokensByTokenId}
         isLast={isLast}
         isActive={isActive}
         className={className}
@@ -83,7 +87,7 @@ export default function Activity({
       <Transaction
         currentAccountId={currentAccountId}
         transaction={activity}
-        tokensBySlug={tokensBySlug}
+        tokensByTokenId={tokensByTokenId}
         isActive={isActive}
         className={className}
         annualYield={annualYield}
@@ -91,6 +95,8 @@ export default function Activity({
         isLast={isLast}
         savedAddresses={savedAddresses}
         withChainIcon={withChainIcon}
+        isFuturesEnabled={isFuturesEnabled}
+        addonTransferData={addonTransferData}
         appTheme={appTheme}
         doesNftExist={doesNftExist}
         isSensitiveDataHidden={isSensitiveDataHidden}

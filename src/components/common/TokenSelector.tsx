@@ -1,4 +1,3 @@
-import type { TeactNode } from '../../lib/teact/teact';
 import React, {
   memo,
   useCallback,
@@ -13,33 +12,31 @@ import { getActions, withGlobal } from '../../global';
 import type { ApiBaseCurrency, ApiChain, ApiCurrencyRates, ApiSwapVersion } from '../../api/types';
 import type { TradeDirection } from '../../global/types';
 import type { TokenType } from '../../util/tokenSearch';
-import type { TabWithProperties } from '../ui/TabList';
 import type { TradeCategory } from './helpers/buildTradeSections';
-import { type AssetPairs, SettingsState, type UserSwapToken } from '../../global/types';
+import { type AssetPairs, SettingsState, type UserToken } from '../../global/types';
 
 import { ANIMATED_STICKER_MIDDLE_SIZE_PX, CURRENCIES } from '../../config';
+import { requestForcedReflow } from '../../lib/fasterdom/fasterdom';
 import {
   selectAvailableUserForSwapTokens,
   selectCurrentAccount,
   selectCurrentAccountSettings,
   selectPopularTokens,
   selectSwapTokens,
+  selectTokenInfoUserTokens,
 } from '../../global/selectors';
-import { getAssetAmountPrecision } from '../../util/assetPrecision';
 import buildClassName from '../../util/buildClassName';
-import { calculateTokenPrice } from '../../util/calculatePrice';
-import { getChainConfig, getStablecoinSlugs } from '../../util/chain';
-import { toDecimal } from '../../util/decimals';
+import { getStablecoinTokenIds } from '../../util/chain';
 import { formatCurrency, getShortCurrencySymbol } from '../../util/formatNumber';
 import getTestId from '../../util/getTestId';
-import { getChainFromAddress } from '../../util/isValidAddress';
+import { getImportChainByAddress } from '../../util/isValidAddress';
+import memoize from '../../util/memoize';
 import { disableSwipeToClose, enableSwipeToClose } from '../../util/modalSwipeManager';
 import getChainNetworkName from '../../util/swap/getChainNetworkName';
-import { isSwapPairValid } from '../../util/swap/isSwapPairValid';
-import { getIsRwaStockToken, getTokenName } from '../../util/tokens';
 import { findTokensByQuery } from '../../util/tokenSearch';
 import { ANIMATED_STICKERS_PATHS } from '../ui/helpers/animatedAssets';
-import { buildTradeSections, MIN_OWNED_TOKENS_FOR_CATEGORIES, TRADE_CATEGORIES } from './helpers/buildTradeSections';
+import { buildTradeSections, MIN_OWNED_TOKENS_FOR_CATEGORIES } from './helpers/buildTradeSections';
+import { filterAndSortTokens, filterSupportedTokens } from './helpers/tokenSelectorFilters';
 
 import useDebouncedValue from '../../hooks/useDebouncedValue';
 import useFocusAfterAnimation from '../../hooks/useFocusAfterAnimation';
@@ -51,13 +48,13 @@ import useSyncEffect from '../../hooks/useSyncEffect';
 
 import AnimatedIconWithPreview from '../ui/AnimatedIconWithPreview';
 import ModalHeader from '../ui/ModalHeader';
-import SensitiveData from '../ui/SensitiveData';
-import TabList from '../ui/TabList';
 import Transition from '../ui/Transition';
-import FiatCurrencyIcon from './FiatCurrencyIcon';
-import TokenIcon from './TokenIcon';
-import TokenTitle from './TokenTitle';
+import CategoryTabs from './tokenSelector/CategoryTabs';
+import FiatCurrencyRow from './tokenSelector/FiatCurrencyRow';
+import TokenRow from './tokenSelector/TokenRow';
+import TokenRowSkeleton from './tokenSelector/TokenRowSkeleton';
 
+import modalStyles from '../ui/Modal.module.scss';
 import styles from './TokenSelector.module.scss';
 
 interface OwnProps {
@@ -74,6 +71,18 @@ interface OwnProps {
   /** Turns the picker into the Buy / Sell asset browser: category tabs, fiat currencies and the trade grouping */
   tradeDirection?: TradeDirection;
   fiatCurrencies?: ApiBaseCurrency[];
+  /**
+   * Lists only these tokens, taken from every token the app knows rather than from the swap tokens. They stand in for
+   * the account's, popular and swap tokens alike.
+   */
+  tokenIds?: string[];
+  /**
+   * Lists only these tokens of the account, hidden ones and those without a balance included, as the Send and Futures
+   * forms do. They keep their order, except that the Buy / Sell browser lists them by value.
+   */
+  accountTokens?: UserToken[];
+  /** A balance held outside the wallet, such as an addon's, listed above the wallet's tokens under its own title */
+  externalBalance?: { title: string; token: TokenType };
   onClose: NoneToVoidFunction;
   onBack: NoneToVoidFunction;
   onTokenSelect: (token: TokenType) => void;
@@ -84,17 +93,17 @@ interface StateProps {
   token?: TokenType;
   userTokens?: TokenType[];
   popularTokens?: TokenType[];
-  swapTokens?: UserSwapToken[];
-  tokenInSlug?: string;
-  tokenOutSlug?: string;
-  pairsBySlug?: Record<string, AssetPairs>;
+  swapTokens?: TokenType[];
+  tokenInId?: string;
+  tokenOutId?: string;
+  pairsByTokenId?: Record<string, AssetPairs>;
   swapVersion: ApiSwapVersion;
   baseCurrency: ApiBaseCurrency;
   currencyRates: ApiCurrencyRates;
   isLoading?: boolean;
   error?: string;
   availableChains?: Partial<Record<ApiChain, unknown>>;
-  importedSlugs?: string[];
+  importedTokenIds?: string[];
   isSensitiveDataHidden?: true;
 }
 
@@ -121,9 +130,9 @@ function TokenSelector({
   shouldUseSwapTokens,
   baseCurrency,
   currencyRates,
-  tokenInSlug,
-  tokenOutSlug,
-  pairsBySlug,
+  tokenInId,
+  tokenOutId,
+  pairsByTokenId,
   swapVersion,
   isActive,
   isLoading,
@@ -135,7 +144,10 @@ function TokenSelector({
   searchTokens,
   tradeDirection,
   fiatCurrencies = EMPTY_ARRAY,
-  importedSlugs,
+  tokenIds,
+  accountTokens,
+  externalBalance,
+  importedTokenIds,
   isSensitiveDataHidden,
   onTokenSelect,
   onFiatSelect,
@@ -149,11 +161,6 @@ function TokenSelector({
   const scrollContainerRef = useRef<HTMLDivElement>();
   const searchInputRef = useRef<HTMLInputElement>();
   const isTradeMode = Boolean(tradeDirection);
-
-  useHistoryBack({
-    isActive,
-    onBack,
-  });
 
   useEffect(() => {
     if (!isActive) return undefined;
@@ -184,9 +191,9 @@ function TokenSelector({
   // It is necessary to use useCallback instead of useLastCallback here
   const filterTokens = useCallback((tokens: TokenType[]) => {
     return shouldFilter
-      ? filterAndSortTokens(tokens, availableChains, tokenInSlug, pairsBySlug, swapVersion)
+      ? filterAndSortTokens(tokens, availableChains, tokenInId, pairsByTokenId, swapVersion)
       : tokens;
-  }, [shouldFilter, availableChains, tokenInSlug, pairsBySlug, swapVersion]);
+  }, [shouldFilter, availableChains, tokenInId, pairsByTokenId, swapVersion]);
 
   const token = useMemo(
     () => tokenProp ? filterTokens([tokenProp])[0] : undefined,
@@ -217,51 +224,65 @@ function TokenSelector({
   const popularTokensWithFilter = useMemo(() => filterTokens(popularTokens), [filterTokens, popularTokens]);
   const swapTokensWithFilter = useMemo(() => filterTokens(swapTokens), [filterTokens, swapTokens]);
 
+  const isAccountList = Boolean(accountTokens);
+  const isFixedList = Boolean(tokenIds || isAccountList);
+
   // The token being bought or sold cannot be its own counterpart
-  const screenTokenSlug = tradeDirection === 'buy' ? tokenOutSlug : tradeDirection === 'sell' ? tokenInSlug : undefined;
+  const screenTokenId = isFixedList ? undefined
+    : tradeDirection === 'buy' ? tokenOutId : tradeDirection === 'sell' ? tokenInId : undefined;
 
   // While searching, the browser keeps its sections and lists every match in the order of the search ranking
   const tradeQuery = debouncedSearchValue.trim();
   const tradeSections = useMemo(() => {
     if (!tradeDirection) return undefined;
 
-    const matches = tradeQuery ? findTokensByQuery(lang, swapTokensWithFilter, tradeQuery, importedSlugs) : undefined;
+    const matches = tradeQuery ? findTokensByQuery(
+      lang,
+      swapTokensWithFilter,
+      tradeQuery,
+      importedTokenIds,
+    ) : undefined;
 
     return buildTradeSections({
       direction: tradeDirection,
       category,
-      screenTokenSlug,
+      screenTokenId,
       userTokens: tradeQuery
-        ? findTokensByQuery(lang, userTokensWithFilter, tradeQuery, importedSlugs)
+        ? findTokensByQuery(lang, userTokensWithFilter, tradeQuery, importedTokenIds)
         : userTokensWithFilter,
+      shouldListEmptyTokens: isAccountList,
       popularTokens: matches ?? popularTokensWithFilter,
       swapTokens: matches ?? swapTokensWithFilter,
       isStablecoin: getIsStablecoin,
       isSearch: Boolean(matches),
     });
   }, [
-    tradeDirection, category, screenTokenSlug, userTokensWithFilter, popularTokensWithFilter, swapTokensWithFilter,
-    tradeQuery, lang, importedSlugs,
+    tradeDirection, category, screenTokenId, userTokensWithFilter, isAccountList, popularTokensWithFilter,
+    swapTokensWithFilter, tradeQuery, lang, importedTokenIds,
   ]);
 
-  // "Pay With" offers the owned tokens only, so the search is limited to them as well
+  // The tokens "Pay With" offers, which limit its search as well
   const ownedTokens = useMemo(
-    () => userTokensWithFilter.filter(({ amount, slug }) => amount > 0n && slug !== screenTokenSlug),
-    [userTokensWithFilter, screenTokenSlug],
+    () => userTokensWithFilter.filter(({ amount, tokenId }) => (
+      (isAccountList || amount > 0n) && tokenId !== screenTokenId
+    )),
+    [userTokensWithFilter, isAccountList, screenTokenId],
   );
 
   const filteredTokenList = useMemo(() => {
     const tokensToFilter = tradeDirection === 'buy'
       ? ownedTokens
       : shouldUseSwapTokens ? swapTokensWithFilter : allTokens;
-    const enabledTokens = tokensToFilter.filter(({ isDisabled, slug }) => !isDisabled && slug !== screenTokenSlug);
+    const enabledTokens = tokensToFilter.filter(({ isDisabled, tokenId }) => (
+      (isFixedList || !isDisabled) && tokenId !== screenTokenId
+    ));
 
     return debouncedSearchValue
-      ? findTokensByQuery(lang, enabledTokens, debouncedSearchValue, importedSlugs)
+      ? findTokensByQuery(lang, enabledTokens, debouncedSearchValue, importedTokenIds)
       : enabledTokens;
   }, [
-    allTokens, ownedTokens, tradeDirection, screenTokenSlug, shouldUseSwapTokens, debouncedSearchValue,
-    swapTokensWithFilter, lang, importedSlugs,
+    allTokens, ownedTokens, tradeDirection, screenTokenId, shouldUseSwapTokens, isFixedList, debouncedSearchValue,
+    swapTokensWithFilter, lang, importedTokenIds,
   ]);
 
   const visibleFiatCurrencies = useMemo(() => {
@@ -279,9 +300,23 @@ function TokenSelector({
     ));
   }, [fiatCurrencies, category, debouncedSearchValue, lang]);
 
+  // As on iOS, the external balance is matched by its title, name or symbol, and only the All tab shows it
+  const visibleExternalBalance = useMemo(() => {
+    if (!externalBalance || (category !== 'all')) return undefined;
+
+    const query = debouncedSearchValue.trim().toLowerCase();
+    const { title, token: { name, symbol } } = externalBalance;
+
+    return !query || [title, name, symbol].some((text) => text.toLowerCase().includes(query))
+      ? externalBalance
+      : undefined;
+  }, [externalBalance, category, debouncedSearchValue]);
+
   const areCategoriesShown = tradeSections !== undefined && (
     tradeDirection === 'sell' || ownedTokens.length > MIN_OWNED_TOKENS_FOR_CATEGORIES
   );
+
+  const importChain = isFixedList ? undefined : getImportChainByAddress(searchValue, availableChains);
 
   const resetSearch = () => {
     setSearchValue('');
@@ -290,11 +325,11 @@ function TokenSelector({
   useSyncEffect(() => {
     setIsResetButtonVisible(Boolean(searchValue.length));
 
-    const isValidAddress = !!getImportChainByAddress(searchValue, availableChains);
+    const isValidAddress = Boolean(importChain);
     const hasSearchResults = tradeSections
       ? Boolean(
         tradeSections.my.length || tradeSections.stablecoins.length || tradeSections.tokens.length
-        || visibleFiatCurrencies.length,
+        || visibleFiatCurrencies.length || visibleExternalBalance,
       )
       : filteredTokenList.length !== 0 || visibleFiatCurrencies.length !== 0;
     let newRenderingKey = SearchState.Initial;
@@ -316,43 +351,47 @@ function TokenSelector({
     }
   }, [
     searchTokenList.length, isLoading, searchValue, debouncedSearchValue, token, filteredTokenList,
-    visibleFiatCurrencies, availableChains, tradeSections,
+    visibleFiatCurrencies, visibleExternalBalance, importChain, tradeSections,
   ]);
 
   useEffect(() => {
-    const chain = getImportChainByAddress(searchValue, availableChains);
-    if (chain) {
-      importToken({ chain, address: searchValue });
+    if (importChain) {
+      importToken({ chain: importChain, address: searchValue });
       setRenderingKey(SearchState.Loading);
     } else {
       resetImportToken();
     }
-  }, [searchValue, availableChains]);
+  }, [importChain, searchValue]);
 
+  // A selector that stays mounted is shown by its `Transition` in the layout effect that runs after this one, and a hidden
+  // list drops a scroll, so the list opens from its top once the layout effects of the frame are done
   useLayoutEffect(() => {
-    if (!isActive || !scrollContainerRef.current) return;
+    if (!isActive) return;
 
-    scrollContainerRef.current.scrollTop = 0;
+    requestForcedReflow(() => () => {
+      if (scrollContainerRef.current) scrollContainerRef.current.scrollTop = 0;
+    });
   }, [isActive]);
 
-  const handleTokenClick = useLastCallback((selectedToken: TokenType) => {
+  const handleBack = useLastCallback(() => {
     searchInputRef.current?.blur();
-
-    onTokenSelect(selectedToken);
-
     resetSearch();
-
     onBack();
   });
 
+  const handleTokenClick = useLastCallback((selectedToken: TokenType) => {
+    onTokenSelect(selectedToken);
+    handleBack();
+  });
+
   const handleFiatClick = useLastCallback((currency: ApiBaseCurrency) => {
-    searchInputRef.current?.blur();
-
     onFiatSelect?.(currency);
+    handleBack();
+  });
 
-    resetSearch();
-
-    onBack();
+  useHistoryBack({
+    isActive,
+    onBack: handleBack,
   });
 
   const handleOpenSettings = useLastCallback(() => {
@@ -405,21 +444,21 @@ function TokenSelector({
 
   function renderToken(currentToken: TokenType, isContentActive: boolean) {
     const isAvailable = Boolean(!shouldFilter || currentToken.canSwap);
-    // The trade browser shows the chain as a label next to the name, so the network line is left out
-    const descriptionText = !isAvailable
-      ? lang('Unavailable')
-      : isTradeMode ? undefined : getChainNetworkName(currentToken.chain);
+    const descriptionText = isAvailable ? getChainNetworkName(currentToken.chain) : lang('Unavailable');
 
     const valueText = Number(currentToken.totalValue) > 0
       ? formatCurrency(currentToken.totalValue, shortBaseSymbol)
       : currentToken.price === 0
         ? lang('No Price')
-        : lang('$token_price_value', { value: formatCurrency(currentToken.price, shortBaseSymbol, undefined, true) });
+        : lang('$token_price_value', {
+          value: formatCurrency(currentToken.price, shortBaseSymbol, undefined, true),
+        });
 
     return (
-      <Token
-        key={currentToken.slug}
+      <TokenRow
+        key={currentToken.tokenId}
         isAvailable={isAvailable}
+        isInactive={!isContentActive}
         isSensitiveDataHidden={isSensitiveDataHidden}
         isTradeMode={isTradeMode}
         withChainIcon
@@ -463,7 +502,7 @@ function TokenSelector({
       : renderAllTokens(tokens, isContentActive);
   }
 
-  function renderFiatGroup() {
+  function renderFiatGroup(isContentActive: boolean) {
     if (!visibleFiatCurrencies.length) return undefined;
 
     return (
@@ -477,6 +516,7 @@ function TokenSelector({
             currency={currency}
             baseCurrency={baseCurrency}
             currencyRates={currencyRates}
+            isInactive={!isContentActive}
             onSelect={handleFiatClick}
           />
         ))}
@@ -488,27 +528,6 @@ function TokenSelector({
     return (
       <div className={buildClassName(styles.tokenGroupContainer, isTradeMode && styles.tokenGroupContainerTrade)}>
         {tokens.map((currentToken) => renderToken(currentToken, isContentActive))}
-      </div>
-    );
-  }
-
-  function renderTokenSkeleton() {
-    return (
-      <div className={buildClassName(styles.tokenContainer, styles.tokenContainerDisabled)}>
-        <div className={styles.tokenLogoContainer}>
-          <div className={styles.logoContainer}>
-            <div className={styles.tokenLogoSkeleton} />
-            <div className={styles.tokenNetworkLogoSkeleton} />
-          </div>
-          <div className={styles.nameContainer}>
-            <span className={styles.tokenNameSkeleton} />
-            <span className={styles.tokenValueSkeleton} />
-          </div>
-        </div>
-        <div className={styles.tokenPriceContainer}>
-          <span className={buildClassName(styles.tokenNameSkeleton, styles.rotateSkeleton)} />
-          <span className={styles.tokenValueSkeleton} />
-        </div>
       </div>
     );
   }
@@ -541,11 +560,11 @@ function TokenSelector({
 
     return (
       <>
-        {renderTokenSkeleton()}
-        {renderTokenSkeleton()}
-        {renderTokenSkeleton()}
-        {renderTokenSkeleton()}
-        {renderTokenSkeleton()}
+        <TokenRowSkeleton />
+        <TokenRowSkeleton />
+        <TokenRowSkeleton />
+        <TokenRowSkeleton />
+        <TokenRowSkeleton />
       </>
     );
   }
@@ -553,11 +572,15 @@ function TokenSelector({
   function renderTokenGroups(isContentActive: boolean) {
     if (tradeSections) {
       const myGroup = renderTradeGroup(tradeSections.my, isContentActive, lang('My'));
+      const externalGroup = visibleExternalBalance && renderTokenGroup(
+        [visibleExternalBalance.token], isContentActive, visibleExternalBalance.title,
+      );
 
       if (tradeDirection === 'buy') {
         return (
           <>
-            {renderFiatGroup()}
+            {externalGroup}
+            {renderFiatGroup(isContentActive)}
             {myGroup}
           </>
         );
@@ -565,8 +588,9 @@ function TokenSelector({
 
       return (
         <>
+          {externalGroup}
           {myGroup}
-          {renderFiatGroup()}
+          {renderFiatGroup(isContentActive)}
           {renderTradeGroup(tradeSections.stablecoins, isContentActive, lang('Stablecoins'))}
           {/* The remaining search matches go without a title, as in the native apps */}
           {renderTradeGroup(tradeSections.tokens, isContentActive, tradeQuery ? undefined : lang('Tokens'))}
@@ -576,8 +600,8 @@ function TokenSelector({
 
     return (
       <>
-        {!shouldHideMyTokens && renderTokenGroup(userTokensWithFilter, isContentActive, lang('MY'), true)}
-        {renderTokenGroup(popularTokensWithFilter, isContentActive, lang('Popular'))}
+        {!shouldHideMyTokens && renderTokenGroup(userTokensWithFilter, isContentActive, lang('MY'), !isFixedList)}
+        {!isFixedList && renderTokenGroup(popularTokensWithFilter, isContentActive, lang('Popular'))}
       </>
     );
   }
@@ -602,18 +626,26 @@ function TokenSelector({
       {!noHeader && (
         <ModalHeader
           title={lang(isTradeMode ? (tradeDirection === 'buy' ? 'Pay With' : 'You Receive') : 'Select Token')}
-          onBackButtonClick={onBack}
+          titleTestId={isActive ? getTestId('token_selector_title') : undefined}
+          onBackButtonClick={handleBack}
           onClose={onClose}
         />
       )}
 
       <div
         ref={scrollContainerRef}
-        className={buildClassName(styles.tokenSelectContent, 'custom-scroll')}
+        className={buildClassName(styles.tokenSelectContent, modalStyles.transitionFullWidth, 'custom-scroll')}
         onScroll={handleContentScroll}
       >
         {renderSearch()}
-        {areCategoriesShown && <CategoryTabs isActive={isActive} category={category} onChange={setCategory} />}
+        {areCategoriesShown && (
+          <CategoryTabs
+            isActive={isActive}
+            category={category}
+            hasFiat={fiatCurrencies.length > 0}
+            onChange={setCategory}
+          />
+        )}
         <Transition name="fade" activeKey={renderingKey}>
           {renderContent}
         </Transition>
@@ -625,14 +657,16 @@ function TokenSelector({
 export default memo(withGlobal<OwnProps>((global, ownProps): StateProps => {
   const { baseCurrency, isSensitiveDataHidden } = global.settings;
   const { isLoading, token, error } = global.settings.importToken ?? {};
-  const { tokenInSlug, tokenOutSlug } = global.currentSwap ?? {};
+  const { tokenInId, tokenOutId } = global.currentSwap ?? {};
   const { swapVersion } = global;
-  const pairsBySlug = global.swapPairs?.bySlug;
-  const userTokens = selectAvailableUserForSwapTokens(global, ownProps.isSwapOut);
-  const popularTokens = selectPopularTokens(global);
-  const swapTokens = selectSwapTokens(global);
+  const pairsByTokenId = global.swapPairs?.byTokenId;
+  const listedTokens = ownProps.accountTokens
+    ?? (ownProps.tokenIds && selectListedTokens(selectTokenInfoUserTokens(global), ownProps.tokenIds));
+  const userTokens = listedTokens ?? selectAvailableUserForSwapTokens(global, ownProps.isSwapOut);
+  const popularTokens = listedTokens ?? selectPopularTokens(global);
+  const swapTokens = listedTokens ?? selectSwapTokens(global);
   const availableChains = selectCurrentAccount(global)?.byChain;
-  const importedSlugs = selectCurrentAccountSettings(global)?.importedSlugs;
+  const importedTokenIds = selectCurrentAccountSettings(global)?.importedTokenIds;
 
   return {
     baseCurrency,
@@ -640,242 +674,26 @@ export default memo(withGlobal<OwnProps>((global, ownProps): StateProps => {
     isLoading,
     token,
     error,
-    pairsBySlug,
+    pairsByTokenId,
     swapVersion,
-    tokenInSlug,
-    tokenOutSlug,
+    tokenInId,
+    tokenOutId,
     userTokens,
     popularTokens,
     swapTokens,
     availableChains,
-    importedSlugs,
+    importedTokenIds,
     isSensitiveDataHidden,
   };
 })(TokenSelector));
 
-function Token({
-  token,
-  isAvailable,
-  isSensitiveDataHidden,
-  isTradeMode,
-  withChainIcon,
-  descriptionText,
-  valueText,
-  testId,
-  onSelect,
-}: {
-  token: TokenType;
-  isAvailable: boolean;
-  isSensitiveDataHidden?: true;
-  isTradeMode?: boolean;
-  withChainIcon: boolean;
-  descriptionText?: string;
-  valueText: TeactNode;
-  testId?: string;
-  onSelect: (token: TokenType) => void;
-}) {
-  const lang = useLang();
+/** The known tokens a caller lists, kept in the known tokens' order, which is by name */
+const selectListedTokens = memoize((tokens: UserToken[] | undefined, tokenIds: string[]) => {
+  const listed = new Set(tokenIds);
 
-  const handleClick = isAvailable ? () => onSelect(token) : undefined;
-  const tokenName = getTokenName(lang, token);
-
-  return (
-    <div
-      className={buildClassName(
-        styles.tokenContainer,
-        isTradeMode && styles.tokenContainerTrade,
-        !isAvailable && styles.tokenContainerDisabled,
-      )}
-      data-testid={testId}
-      onClick={handleClick}
-    >
-      <div className={styles.tokenLogoContainer}>
-        <TokenIcon
-          token={token}
-          withChainIcon={withChainIcon}
-          size={isTradeMode ? 'large' : undefined}
-          className={!isAvailable ? styles.tokenLogoDisabled : undefined}
-        />
-
-        <div className={styles.nameContainer}>
-          <TokenTitle
-            tokenName={tokenName}
-            tokenLabel={token.label}
-            isRwaStock={getIsRwaStockToken(token)}
-            isDisabled={!isAvailable}
-          />
-          {descriptionText && (
-            <span
-              className={buildClassName(
-                styles.tokenNetwork,
-                !isAvailable && styles.tokenTextDisabled,
-              )}
-            >
-              {descriptionText}
-            </span>
-          )}
-        </div>
-      </div>
-      <div className={buildClassName(styles.tokenPriceContainer, isTradeMode && styles.tokenPriceContainerTrade)}>
-        <SensitiveData
-          isActive={isSensitiveDataHidden}
-          min={4}
-          max={10}
-          seed={token.slug}
-          rows={2}
-          cellSize={8}
-          align="right"
-          className={buildClassName(
-            styles.tokenAmount,
-            !isAvailable && styles.tokenTextDisabled,
-          )}
-        >
-          {formatCurrency(
-            toDecimal(token.amount, token?.decimals),
-            token.symbol,
-            getAssetAmountPrecision(token),
-          )}
-        </SensitiveData>
-        <SensitiveData
-          isActive={isSensitiveDataHidden}
-          min={4}
-          max={10}
-          seed={token.slug}
-          rows={2}
-          cellSize={8}
-          align="right"
-          className={buildClassName(
-            styles.tokenValue,
-            !isAvailable && styles.tokenTextDisabled,
-          )}
-        >
-          {valueText}
-        </SensitiveData>
-      </div>
-    </div>
-  );
-}
-
-interface FiatCurrencyRowProps {
-  currency: ApiBaseCurrency;
-  baseCurrency: ApiBaseCurrency;
-  currencyRates: ApiCurrencyRates;
-  onSelect: (currency: ApiBaseCurrency) => void;
-}
-
-const FiatCurrencyRow = memo(({
-  currency,
-  baseCurrency,
-  currencyRates,
-  onSelect,
-}: FiatCurrencyRowProps) => {
-  const lang = useLang();
-
-  // The rates are per US dollar, so one unit of the currency costs the inverse of its rate
-  const rate = Number(currencyRates[currency]);
-  const price = rate ? calculateTokenPrice(1 / rate, baseCurrency, currencyRates) : 0;
-  const priceText = price
-    ? lang('$token_price_value', {
-      value: formatCurrency(price, getShortCurrencySymbol(baseCurrency), undefined, true),
-    })
-    : lang('No Price');
-
-  return (
-    <div
-      className={buildClassName(styles.tokenContainer, styles.tokenContainerTrade)}
-      onClick={() => onSelect(currency)}
-    >
-      <div className={styles.tokenLogoContainer}>
-        <FiatCurrencyIcon currency={currency} size="large" />
-        <div className={styles.nameContainer}>
-          <TokenTitle tokenName={lang(CURRENCIES[currency].name)} />
-        </div>
-      </div>
-      <div className={buildClassName(styles.tokenPriceContainer, styles.tokenPriceContainerTrade)}>
-        <span className={styles.tokenAmount}>{formatCurrency(0, currency)}</span>
-        <span className={styles.tokenValue}>{priceText}</span>
-      </div>
-    </div>
-  );
+  return tokens?.filter(({ tokenId }) => listed.has(tokenId));
 });
 
-interface CategoryTabsProps {
-  isActive?: boolean;
-  category: TradeCategory;
-  onChange: (value: TradeCategory) => void;
-}
-
-const CategoryTabs = memo(({ isActive, category, onChange }: CategoryTabsProps) => {
-  const lang = useLang();
-
-  const tabs = useMemo<TabWithProperties[]>(
-    () => TRADE_CATEGORIES.map(({ title }, index) => ({ id: index, title: lang(title) })),
-    [lang],
-  );
-  const activeTab = TRADE_CATEGORIES.findIndex(({ value }) => value === category);
-
-  const handleSwitchTab = useLastCallback((index: number) => {
-    onChange(TRADE_CATEGORIES[index].value);
-  });
-
-  return (
-    <TabList
-      isActive={isActive}
-      tabs={tabs}
-      activeTab={activeTab}
-      className={styles.categoryTabs}
-      overlayClassName={styles.categoryTabsOverlay}
-      onSwitchTab={handleSwitchTab}
-    />
-  );
-});
-
-function getIsStablecoin(slug: string) {
-  return getStablecoinSlugs().has(slug);
-}
-
-function filterAndSortTokens(
-  tokens: TokenType[],
-  availableChains: Partial<Record<ApiChain, unknown>>,
-  tokenInSlug: string | undefined,
-  pairsBySlug: Record<string, AssetPairs> | undefined,
-  swapVersion: ApiSwapVersion,
-) {
-  if (!tokens.length || !tokenInSlug) return [];
-
-  return tokens
-    .map((token) => ({
-      ...token,
-      canSwap: isSwapPairValid(tokenInSlug, token.slug, pairsBySlug, swapVersion, availableChains),
-    }))
-    .sort((a, b) => Number(b.canSwap) - Number(a.canSwap));
-}
-
-function filterSupportedTokens<T extends TokenType>(
-  tokens: T[],
-  isFilterActive: boolean,
-  availableChains: Partial<Record<ApiChain, unknown>>,
-  selectedChains?: Set<ApiChain>,
-): T[] {
-  if (!isFilterActive && !selectedChains) {
-    return tokens;
-  }
-
-  return tokens.filter((token) => {
-    if (isFilterActive && !(token.chain in availableChains)) {
-      return false;
-    }
-
-    return !selectedChains || selectedChains.has(token.chain as ApiChain);
-  });
-}
-
-function getImportChainByAddress(address: string, availableChains: Partial<Record<ApiChain, unknown>>) {
-  const availableChainsSupportingImport = Object.fromEntries(
-    (Object.keys(availableChains) as ApiChain[])
-      .filter((chain) => getChainConfig(chain).canImportTokens)
-      .map((chain) => [chain, undefined]),
-  ) as Record<ApiChain, unknown>;
-
-  return getChainFromAddress(address, availableChainsSupportingImport);
+function getIsStablecoin(tokenId: string) {
+  return getStablecoinTokenIds().has(tokenId);
 }

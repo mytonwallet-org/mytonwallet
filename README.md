@@ -1,17 +1,17 @@
 # **My Wallet** · [mywallet.io](https://mywallet.io)
 
-**All you need to enjoy crypto.** A safe, self-custodial **multichain wallet** for 11 blockchains, including [**Ethereum**](https://ethereum.org/), [**Solana**](https://solana.com/), [**Hyperliquid**](https://hyperliquid.xyz/), [**TON**](https://ton.org), [**TRON**](https://trondao.org/), [**Base**](https://base.org/), and more — native mobile (iOS & Android), desktop, web, and **Telegram Mini App**. One account, any device.
+**All you need to enjoy crypto.** A safe, self-custodial **multichain wallet** for 19 networks, including [**Bitcoin**](https://bitcoin.org/), [**Ethereum**](https://ethereum.org/), [**Solana**](https://solana.com/), [**Hyperliquid**](https://hyperliquid.xyz/), [**TON**](https://ton.org), [**TRON**](https://trondao.org/), [**Base**](https://base.org/), and more — native mobile (iOS & Android), desktop, web, and **Telegram Mini App**. One account, any device.
 
 <img src="https://mywallet.io/img/og-image.png" width="600" alt="My Wallet — All You Need to Enjoy Crypto" />
 
-You keep full control: we **do not** have access to your funds, keys, or data. **My Wallet** is built for **speed** and **reliability**, with a minimal dependency footprint for maximum safety.
+You keep full control of your funds: we **do not** have access to your recovery phrase, private keys, or passwords. **My Wallet** is built for **speed** and **reliability**, with a minimal dependency footprint for maximum safety.
 
 ---
 
 ## Why **My Wallet**?
 
 **🌐 One wallet for everything**  
-Keep Ethereum, Solana, Hyperliquid, TON, TRON, Base, BNB Chain, Polygon, Avalanche, Arbitrum, and Monad in one place. You can send, receive, and swap across chains without jumping between different apps.
+Keep Bitcoin, Ethereum, Solana, Hyperliquid, TON, TRON, BNB, Base, Robinhood, Arc, Monad, Arbitrum, Polygon, Avalanche, Optimism, Dogecoin, Litecoin, Bitcoin Cash, and Zcash in one place. You can send, receive, and swap across chains without jumping between different apps.
 
 **📱 Use it wherever you are**  
 **My Wallet** works as a native mobile app, desktop app, web app, Telegram Mini App, and browser extension for all major browsers, so your wallet is always within reach.
@@ -20,10 +20,10 @@ Keep Ethereum, Solana, Hyperliquid, TON, TRON, Base, BNB Chain, Polygon, Avalanc
 Transfers and swaps feel almost instant across supported chains, so you can send crypto and other assets in less than a second in typical conditions.
 
 **🤖 Built-in smart Agent**  
-Talk to Agent in natural language to send assets, swap, stake, open Explore, and jump to token pages. It is non-custodial by design: you always review and confirm every action.
+Talk to Agent in natural language to send assets, swap, stake, open Explore, and jump to token pages, or ask it about prices, your portfolio, and the market. It is non-custodial by design: you always review and confirm every action.
 
 **🪙 Gasless transfers**  
-Send supported tokens on TON and Solana without holding native gas tokens, with fees covered from the transferred token where available.
+Send supported tokens on TON, Solana, and EVM chains without holding native gas tokens, with fees covered from the transferred token where available.
 
 **💳 Easy on-ramp and off-ramp**  
 Buy crypto with a bank card and withdraw back to card where supported, via providers like MoonPay.
@@ -31,20 +31,26 @@ Buy crypto with a bank card and withdraw back to card where supported, via provi
 **🔄 Smart swaps**  
 Swap inside the app with an aggregator that finds efficient routes across supported chains.
 
+**💵 Stablecoins at a fixed rate**  
+Swap USDT, USDC, USDe, and USDS between each other at a fixed 1:1 rate on eligible routes, even across networks, with no spread, slippage, or **My Wallet** commission; you only pay network fees.
+
 **📊 Portfolio tracking**  
-Follow your portfolio and net worth over time in the base fiat currency you choose.
+Follow your portfolio and net worth over time in the base fiat currency you choose, with daily profit and loss, flexible date ranges, token filters, and breakdowns by asset, chain, and staking.
 
 **💰 High-yield staking**  
-Stake TON and other supported assets, including options like USDe, directly in the wallet.
+Stake GRAM and USDe directly in the wallet and earn daily rewards.
+
+**🌍 Explore Web3**  
+Connect to hundreds of decentralized apps, explore DeFi, and manage your NFTs and Telegram Gifts.
 
 **🛡️ Industry-leading security**  
-**My Wallet** uses advanced security practices audited by CertiK. We also run a [bug bounty on CertiK SkyShield](https://skyshield.certik.com/bounties/mytonwallet) with **$100K** in reserved funds and rewards of up to **$5,000**. The program has been live since **March 23, 2024**, and no vulnerabilities have been found to date.
+**My Wallet** uses advanced security practices audited by CertiK and ranks in the top 5 wallets for security. We also run a [bug bounty with CertiK](https://skynet.certik.com/wallets/mytonwallet) that holds **$100K** in reserved funds and rewards of up to **$5,000**. The program has been live since **March 23, 2024**, and no vulnerabilities have been found to date.
 
 **🧰 Hundreds of handy features**  
 Connect Ledger hardware wallets, hide balances, personalize interface, send multiple transfers at once, view other wallets, use AI plugins for OpenClaw, ChatGPT, and Claude, and much more.
 
 **⭐ Trusted by millions**  
-**My Wallet** has a **4.8** rating on [Trustpilot](https://www.trustpilot.com/), strong App Store and Google Play rankings, and **9M+ users** worldwide.
+**My Wallet** has a **4.8** rating on [Trustpilot](https://www.trustpilot.com/), strong App Store and Google Play rankings, first place in the WalletConnect wallet list, and **9M+ users** worldwide.
 
 ---
 
@@ -53,8 +59,9 @@ Connect Ledger hardware wallets, hide balances, personalize interface, send mult
 - 📲 **Get the app**: [get.mywallet.io](https://get.mywallet.io/)
 - 📚 **Help Center**: [help.mywallet.io](https://help.mywallet.io)
 - 🛟 **24/7 Support**: [t.me/mysupport](https://t.me/mysupport)
-- 💬 **Telegram**: [t.me/mytonwalleten](https://t.me/mytonwalleten)
-- 🐦 **X (Twitter)**: [x.com/mytonwallet_io](https://x.com/mytonwallet_io)
+- 💬 **Telegram**: [t.me/MyWalletEng](https://t.me/MyWalletEng)
+- 👾 **Discord**: [discord.gg/DHr87xFPDw](https://discord.gg/DHr87xFPDw)
+- 🐦 **X (Twitter)**: [x.com/mywallet_io](https://x.com/mywallet_io)
 - 📰 **Blog & updates**: [mywallet.io](https://mywallet.io)
 
 ---

@@ -2,7 +2,7 @@ import type { ApiBaseCurrency, ApiChain } from '../../../api/types';
 import type { UserToken } from '../../../global/types';
 import type { LangFn } from '../../../hooks/useLang';
 
-import { getChainConfig, getChainTitle, getStablecoinSlugs } from '../../../util/chain';
+import { getChainConfig, getChainTitle, getStablecoinTokenIds } from '../../../util/chain';
 import { toBig } from '../../../util/decimals';
 import { formatCurrency, getShortCurrencySymbol } from '../../../util/formatNumber';
 import { clamp } from '../../../util/math';
@@ -37,16 +37,16 @@ export function buildSegmentsByTokenKind(
   tokens: UserToken[],
   baseCurrency: ApiBaseCurrency,
 ) {
-  const stablecoinSlugs = getStablecoinSlugs();
+  const stablecoinTokenIds = getStablecoinTokenIds();
   const totals: Record<TokenKind, number> = { native: 0, stablecoins: 0, altcoins: 0 };
 
   for (const token of tokens) {
     const value = getTokenValue(token);
     if (value <= 0) continue;
 
-    if (getIsNativeToken(token.slug)) {
+    if (getIsNativeToken(token.tokenId)) {
       totals.native += value;
-    } else if (stablecoinSlugs.has(token.slug)) {
+    } else if (stablecoinTokenIds.has(token.tokenId)) {
       totals.stablecoins += value;
     } else {
       totals.altcoins += value;

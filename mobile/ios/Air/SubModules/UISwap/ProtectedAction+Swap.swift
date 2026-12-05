@@ -1,4 +1,5 @@
 import ProtectedAction
+import UIKit
 import WalletContext
 import WalletCore
 
@@ -16,15 +17,15 @@ extension ProtectedAction where HeaderView == SwapConfirmHeaderView, Result == S
             estimate: snapshot.estimateState.dexEstimate,
             sellingToken: snapshot.confirmation.selling.token
         )
+        let context: ActivityDetailsContext = snapshot.swapType.route == .dex
+            ? .onchainSwapConfirmation
+            : .swapConfirmation
         let completion: Completion<SwapExecutionResult>
         if presentCrosschainResult {
             completion = .replace { receipt in
                 Self.makeCrosschainResultReplacement(receipt: receipt)
             }
         } else {
-            let context: ActivityDetailsContext = snapshot.swapType.route == .dex
-                ? .onchainSwapConfirmation
-                : .swapConfirmation
             completion = .activity(
                 ActivityCompletion(
                     sources: [.local, .pendingOrConfirmed],
@@ -51,7 +52,8 @@ extension ProtectedAction where HeaderView == SwapConfirmHeaderView, Result == S
                 ),
                 // The duration notice stays on this screen. Biometrics still run here.
                 requiresFreshAuthentication: isBatchTx,
-                prefersNavigationTitleWithCustomHeader: false
+                prefersNavigationTitleWithCustomHeader: false,
+                successToast: SuccessToast(colors: UIColor.air.blueGradient, title: context.displayTitle)
             ),
             completion: completion
         )

@@ -1,6 +1,8 @@
 @use "../../styles/mixins";
 
 .wrapper {
+  --checkbox-line-height: 1.375rem;
+
   cursor: var(--custom-cursor, pointer);
 
   position: relative;
@@ -9,6 +11,7 @@
   padding-inline-start: 2.25rem;
 
   font-size: 0.9375rem;
+  line-height: var(--checkbox-line-height);
 }
 
 .input {
@@ -23,7 +26,7 @@
     content: "";
 
     position: absolute;
-    top: 0.1875rem;
+    top: calc((var(--checkbox-line-height) - 1.25rem) / 2);
     inset-inline-start: 0.25rem;
 
     display: block;
@@ -63,4 +66,9 @@
   &::after {
     opacity: 1;
   }
+}
+
+.input:focus-visible ~ .content::before {
+  outline: 0.125rem solid var(--color-accent);
+  outline-offset: 0.125rem;
 }

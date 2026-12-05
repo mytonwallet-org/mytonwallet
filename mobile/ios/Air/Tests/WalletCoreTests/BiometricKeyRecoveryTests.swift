@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import LocalAuthentication
 import Security
@@ -9,12 +10,12 @@ import WalletContext
 struct BiometricKeyRecoveryTests {
     @Test
     func identifyMissingOrInvalidatedKeyAfterBiometricAuthentication() {
-        for loadData: () throws -> Data? in [
+        for loadKey: () throws -> SymmetricKey? in [
             { nil },
             { throw EnclaveError.keychainError(errSecAuthFailed) },
         ] {
             do {
-                _ = try HardwareKeyManager.loadBiometricKey(loadData: loadData)
+                _ = try HardwareKeyManager.loadBiometricKey(loadKey: loadKey)
                 Issue.record("An unavailable biometric key must require passcode recovery")
             } catch EnclaveError.biometricKeyInvalidated {
             } catch {
@@ -41,7 +42,7 @@ struct BiometricKeyRecoveryTests {
 
     @Test
     func reuseAvailableKey() throws {
-        let key = Data(repeating: 7, count: 32)
+        let key = SymmetricKey(data: Data(repeating: 7, count: 32))
         let loaded = try HardwareKeyManager.loadBiometricKeyForSetup(
             ensureKey: {},
             loadKey: { key },
@@ -52,7 +53,7 @@ struct BiometricKeyRecoveryTests {
 
     @Test
     func replaceOnlyInvalidatedKey() throws {
-        let key = Data(repeating: 9, count: 32)
+        let key = SymmetricKey(data: Data(repeating: 9, count: 32))
         var operations: [String] = []
         var hasRecreatedKey = false
         let loaded = try HardwareKeyManager.loadBiometricKeyForSetup(
@@ -108,10 +109,10 @@ struct BiometricKeyRecoveryTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let keyUrl = directory.appendingPathComponent("biometric-key")
         let wrapperUrl = directory.appendingPathComponent("biometric-wrapper")
-        let masterKey = Data(repeating: 5, count: 32)
+        let masterKey = SymmetricKey(data: Data(repeating: 5, count: 32))
         let originalKey = Data(repeating: 7, count: 32)
         let replacementKey = Data(repeating: 9, count: 32)
-        let originalWrapper = try AesGcm.encrypt(masterKey, keyData: originalKey)
+        let originalWrapper = try masterKey.withUnsafeBytes { try AesGcm.encrypt($0, key: SymmetricKey(data: originalKey)) }
         try originalKey.write(to: keyUrl)
         try originalWrapper.write(to: wrapperUrl, atomically: true, encoding: .utf8)
 
@@ -128,7 +129,7 @@ struct BiometricKeyRecoveryTests {
                         loadKey: {
                             let key = try Data(contentsOf: keyUrl)
                             guard key != originalKey else { throw EnclaveError.biometricKeyInvalidated }
-                            return key
+                            return SymmetricKey(data: key)
                         },
                         deleteKey: { try FileManager.default.removeItem(at: keyUrl) }
                     )
@@ -145,24 +146,51 @@ struct BiometricKeyRecoveryTests {
         #expect(reloadedKey == replacementKey)
         #expect(reloadedWrapper == originalWrapper)
         do {
-            _ = try BiometricAuth.authorize(encrypted: reloadedWrapper, loadBiometricKey: { reloadedKey })
+            _ = try BiometricAuth.authorize(encrypted: reloadedWrapper, loadBiometricKey: { SymmetricKey(data: reloadedKey) })
             Issue.record("A mismatched biometric wrapper must require passcode recovery")
         } catch EnclaveError.biometricKeyInvalidated {
         }
 
         try BiometricAuth.setup(
             masterKey: masterKey,
-            loadBiometricKey: { reloadedKey },
+            loadBiometricKey: { SymmetricKey(data: reloadedKey) },
             storeBiometricMasterKey: { try $0.write(to: wrapperUrl, atomically: true, encoding: .utf8) }
         )
         let recoveredWrapper = try String(contentsOf: wrapperUrl, encoding: .utf8)
-        #expect(try BiometricAuth.authorize(encrypted: recoveredWrapper, loadBiometricKey: { reloadedKey }) == masterKey)
+        #expect(try BiometricAuth.authorize(encrypted: recoveredWrapper, loadBiometricKey: { SymmetricKey(data: reloadedKey) }) == masterKey)
+    }
+
+    @Test
+    func finishTheKeyMoveAfterAuthenticationWhateverDecryptionSays() throws {
+        let masterKey = SymmetricKey(data: Data(repeating: 1, count: 32))
+        let wrappingKey = SymmetricKey(data: Data(repeating: 2, count: 32))
+        var encrypted = ""
+        try BiometricAuth.setup(
+            masterKey: masterKey, loadBiometricKey: { wrappingKey }, storeBiometricMasterKey: { encrypted = $0 }
+        )
+        var finished = 0
+
+        #expect(try BiometricAuth.authorize(
+            encrypted: encrypted, loadBiometricKey: { wrappingKey }, finishBiometricKeyMove: { finished += 1 }
+        ) == masterKey)
+        #expect(finished == 1)
+
+        do {
+            _ = try BiometricAuth.authorize(
+                encrypted: encrypted,
+                loadBiometricKey: { SymmetricKey(data: Data(repeating: 9, count: 32)) },
+                finishBiometricKeyMove: { finished += 1 }
+            )
+            Issue.record("A key from another copy must not decrypt the wrapper")
+        } catch EnclaveError.biometricKeyInvalidated {
+        }
+        #expect(finished == 2)
     }
 
     @Test(arguments: ["not-base64", "AAA="])
     func requireRecoveryForMalformedBiometricWrapper(encrypted: String) throws {
         do {
-            _ = try BiometricAuth.authorize(encrypted: encrypted, loadBiometricKey: { Data(repeating: 7, count: 32) })
+            _ = try BiometricAuth.authorize(encrypted: encrypted, loadBiometricKey: { SymmetricKey(data: Data(repeating: 7, count: 32)) })
             Issue.record("An unreadable biometric wrapper must require passcode recovery")
         } catch EnclaveError.biometricKeyInvalidated {
         }
@@ -181,7 +209,7 @@ struct BiometricKeyRecoveryTests {
     @Test(arguments: [1, 4])
     func preserveOriginalUsageBudgetAfterRecovery(originalUsages: Int) async throws {
         let manager = SessionManager()
-        let key = Data(repeating: 7, count: 32)
+        let key = SymmetricKey(data: Data(repeating: 7, count: 32))
         let session = try await manager.createSession(
             authType: .passcode, isLong: false, usageCount: originalUsages + 1, masterKey: key
         )
@@ -201,7 +229,7 @@ struct BiometricKeyRecoveryTests {
     @Test
     func rejectRecoveryWithoutReservedUsage() async throws {
         let manager = SessionManager()
-        let key = Data(repeating: 7, count: 32)
+        let key = SymmetricKey(data: Data(repeating: 7, count: 32))
         let session = try await manager.createSession(authType: .passcode, isLong: false, masterKey: key)
 
         await #expect(throws: EnclaveError.self) {
@@ -216,7 +244,7 @@ struct BiometricKeyRecoveryTests {
     func rejectBiometricSessionForRecovery() async throws {
         let manager = SessionManager()
         let session = try await manager.createSession(
-            authType: .biometric, isLong: true, masterKey: Data(repeating: 7, count: 32)
+            authType: .biometric, isLong: true, masterKey: SymmetricKey(data: Data(repeating: 7, count: 32))
         )
         await #expect(throws: EnclaveError.self) {
             try await manager.consumeBiometricRecoveryUsage(token: session.token)
@@ -226,9 +254,9 @@ struct BiometricKeyRecoveryTests {
     @Test
     func rejectExpiredRecoverySession() async throws {
         let now = UnfairLock<Int64>(initialState: 1_000)
-        let manager = SessionManager(now: { now.withLock { $0 } })
+        let manager = SessionManager(now: { now.withLock { $0 } }, wallClockMs: { now.withLock { $0 } })
         let session = try await manager.createSession(
-            authType: .passcode, isLong: true, masterKey: Data(repeating: 7, count: 32)
+            authType: .passcode, isLong: true, masterKey: SymmetricKey(data: Data(repeating: 7, count: 32))
         )
         now.withLock { $0 = session.validUntil }
         await #expect(throws: EnclaveError.self) {
@@ -239,7 +267,7 @@ struct BiometricKeyRecoveryTests {
     @Test
     func revokeOtherLongSessionsWithoutInterruptingRecoveryAction() async throws {
         let manager = SessionManager()
-        let key = Data(repeating: 7, count: 32)
+        let key = SymmetricKey(data: Data(repeating: 7, count: 32))
         let previous = try await manager.createSession(authType: .biometric, isLong: true, remember: true, masterKey: key)
         let current = try await manager.createSession(authType: .passcode, isLong: true, masterKey: key)
         let otherAction = try await manager.createSession(authType: .passcode, isLong: false, masterKey: key)

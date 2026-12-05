@@ -1,4 +1,4 @@
-import { DEFAULT_PRICE_CURRENCY, IS_AIR_APP, IS_EXTENSION, IS_GRAM_WALLET } from '../../../config';
+import { DEFAULT_PRICE_CURRENCY, IS_AIR_APP, IS_EXPLORER, IS_EXTENSION, IS_GRAM_WALLET } from '../../../config';
 import { captureBrowserWebFunnel, setupWebFunnelRetry } from '../../../util/captureWebFunnel';
 import { reportIndexedDbLoss } from '../../../util/indexedDbLoss';
 import { captureBrowserAttribution } from '../../../util/installAttribution';
@@ -7,6 +7,7 @@ import { logDebug } from '../../../util/logs';
 import { IS_ELECTRON, IS_WEB } from '../../../util/windowEnvironment';
 import { callApi, initApi } from '../../../api';
 import { removeTemporaryAccount } from '../../helpers/auth';
+import { loadStartupExploreCatalog } from '../../helpers/exploreCatalog';
 import { addActionHandler, getGlobal, setGlobal } from '../../index';
 import { selectAccount, selectCurrentAccountId, selectNewestActivityTimestamps } from '../../selectors';
 
@@ -42,6 +43,8 @@ addActionHandler('initApi', async (global, actions) => {
       isLegacyCoreMigrationCompleted: currentGlobal.isLegacyCoreMigrationCompleted,
     };
   });
+
+  if (!IS_EXPLORER) void loadStartupExploreCatalog();
 
   setupWebFunnelRetry(() => {
     void callApi('retryWebFirstLaunch');

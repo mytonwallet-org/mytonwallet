@@ -167,6 +167,7 @@ enum AuthSupportLegacy {
             authType: authType,
             isLong: sessionKind.isLong,
             usageCount: usageCount,
+            shortSessionLifetimeMs: sessionKind.shortSessionLifetimeMs,
             remember: remember,
             passcode: passcode
         )
@@ -186,6 +187,7 @@ enum AuthSupportLegacy {
             shouldReplace: false,
             isLong: sessionKind.isLong,
             usageCount: usageCount,
+            shortSessionLifetimeMs: sessionKind.shortSessionLifetimeMs,
             remember: remember
         )
     }
@@ -195,17 +197,17 @@ enum AuthSupportLegacy {
         isLong: Bool
     ) async throws -> LegacyMigrationResult? {
         let rawAccounts = try KeychainHelper.loadAccounts() ?? [:]
-        let legacyMnemonicCiphertexts = loadSupplementalLegacySource(
+        let legacyMnemonicCiphertexts = try loadSupplementalLegacySource(
             key: "mnemonicsEncrypted",
             emptyValue: [:],
             load: KeychainHelper.loadLegacyMnemonicCiphertexts(key:)
         )
-        let backupAccounts = loadSupplementalLegacySource(
+        let backupAccounts = try loadSupplementalLegacySource(
             key: "backup_accounts",
             emptyValue: [:],
             load: KeychainHelper.loadAccounts(key:)
         )
-        let backupMnemonicCiphertexts = loadSupplementalLegacySource(
+        let backupMnemonicCiphertexts = try loadSupplementalLegacySource(
             key: "backup_mnemonicsEncrypted",
             emptyValue: [:],
             load: KeychainHelper.loadLegacyMnemonicCiphertexts(key:)
@@ -264,13 +266,16 @@ enum AuthSupportLegacy {
         }
     }
 
-    private static func loadSupplementalLegacySource<Value>(
+    static func loadSupplementalLegacySource<Value>(
         key: String,
         emptyValue: Value,
         load: (String) throws -> Value?
-    ) -> Value {
+    ) throws -> Value {
         do {
             return try load(key) ?? emptyValue
+        } catch let KeychainStorageProviderError.keychain(status) {
+            // A record that may be readable later must not let the migration commit without it.
+            throw KeychainStorageProviderError.keychain(status)
         } catch {
             legacyLog.fault(
                 "ignoring unreadable supplemental legacy source key=\(key, .public) error=\(error, .public)"

@@ -86,20 +86,20 @@ final class AgentNewsPostCellTests: XCTestCase {
         let cell = AgentNewsPostCell(frame: .zero)
         let news = makeNews()
         cell.configure(with: news)
-        let bubble = try XCTUnwrap((cell.accessibilityElements as? [UIView])?.first)
+        let post = try XCTUnwrap((cell.accessibilityElements as? [UIView])?.first)
         XCTAssertFalse(cell.isAccessibilityElement)
-        XCTAssertTrue(bubble.isAccessibilityElement)
-        XCTAssertTrue(bubble.accessibilityTraits.contains(.staticText))
-        XCTAssertEqual(bubble.accessibilityIdentifier, "AgentNewsPost-3")
+        XCTAssertTrue(post.isAccessibilityElement)
+        XCTAssertTrue(post.accessibilityTraits.contains(.staticText))
+        XCTAssertEqual(post.accessibilityIdentifier, "AgentNewsPost-3")
         XCTAssertEqual(
-            bubble.accessibilityLabel,
-            "\(lang("News")), Headline, A bold report.\nSecond paragraph., \(AgentNewsMetaView.formatDiscussionTime(for: news.publishedAt))"
+            post.accessibilityLabel,
+            "Headline, A bold report.\nSecond paragraph., \(AgentNewsFeedContent.formatDiscussionTime(for: news.publishedAt))"
         )
-        XCTAssertEqual(bubble.accessibilityCustomActions?.map(\.name), [lang("$agent_news_open_source"), lang("More actions")])
+        XCTAssertEqual(post.accessibilityCustomActions?.map(\.name), [lang("$agent_news_open_source"), lang("More actions")])
         XCTAssertEqual(cell.contextMenuCopyText, "Headline\n\nA bold report.\nSecond paragraph.\n\nhttps://example.com/first")
         var openedSources = 0
         cell.openSourceAction = { openedSources += 1 }
-        let openSource = try XCTUnwrap(bubble.accessibilityCustomActions?.first)
+        let openSource = try XCTUnwrap(post.accessibilityCustomActions?.first)
         XCTAssertEqual(openSource.actionHandler?(openSource), true)
         XCTAssertEqual(openedSources, 1)
     }
@@ -107,14 +107,19 @@ final class AgentNewsPostCellTests: XCTestCase {
     func testUnsupportedSourceHasNoOpenSourceActionAndOldCardsUseExcerpt() throws {
         let cell = AgentNewsPostCell(frame: .zero)
         cell.configure(with: makeNews(body: nil, sourceURL: "ton://transfer/EQaddress"))
-        let bubble = try XCTUnwrap((cell.accessibilityElements as? [UIView])?.first)
-        XCTAssertEqual(bubble.accessibilityCustomActions?.map(\.name), [lang("More actions")])
+        let post = try XCTUnwrap((cell.accessibilityElements as? [UIView])?.first)
+        XCTAssertEqual(post.accessibilityCustomActions?.map(\.name), [lang("More actions")])
         XCTAssertEqual(cell.contextMenuCopyText, "Headline\n\nExcerpt\n\nton://transfer/EQaddress")
+
+        let noBody = makeNews(body: "", excerpt: nil)
+        cell.configure(with: noBody)
+        XCTAssertNil(cell.newsView.postView.bodyText)
+        XCTAssertEqual(post.accessibilityLabel, "Headline, \(AgentNewsFeedContent.formatDiscussionTime(for: noBody.publishedAt))")
     }
 
-    /// A digest's post is the news post with the digest's card: its time in the header, its title and its headlines
-    /// listed as on the card, each opening its news item, and the news it leaves out, without a picture or a source to
-    /// open, keeping the post's menu
+    /// A digest's post is the feed's: News's avatar with the time under it, the digest's title and its headlines listed
+    /// in its box, each opening its news item, and the news it leaves out, without a picture or a source to open,
+    /// keeping the post's menu
     func testDigestPostListsTheDigestsHeadlinesWithoutSourceOrPicture() throws {
         let digest = try JSONDecoder().decode(ApiAgentV2ThreadDigestCard.self, from: Data("""
         {"id":"en:2026-11-08T18:00:00.000Z","windowEnd":"2026-11-08T18:00:00.000Z","total":26,
@@ -123,19 +128,19 @@ final class AgentNewsPostCellTests: XCTestCase {
         let cell = AgentNewsPostCell(frame: CGRect(x: 0, y: 0, width: 402, height: 600))
         cell.configure(with: AgentNewsPostView.Content(digest: digest))
         cell.layoutIfNeeded()
-        let bubble = try XCTUnwrap((cell.accessibilityElements as? [UIView])?.first)
-        let header = lang("News")
-        let remainder = L10n.agentDigestMore(count: 24)
-        XCTAssertTrue(descendants(cell).compactMap { $0 as? UILabel }.contains { $0.text == header })
+        let post = try XCTUnwrap((cell.accessibilityElements as? [UIView])?.first)
+        let title = lang("$agent_digest_title")
+        let remainder = L10n.agentDigestMoreBelow(count: 24)
+        XCTAssertTrue(descendants(cell).compactMap { $0 as? UILabel }.contains { $0.text == title && !$0.isHidden })
         XCTAssertTrue(descendants(cell).compactMap { $0 as? UILabel }.contains { $0.text == remainder && !$0.isHidden })
-        XCTAssertEqual(bubble.accessibilityIdentifier, "AgentDigestPost-\(digest.id)")
+        XCTAssertEqual(post.accessibilityIdentifier, "AgentDigestPost-\(digest.id)")
         XCTAssertEqual(
-            bubble.accessibilityLabel,
-            "\(header), \(lang("$agent_digest_title")), Binance restored its tokens, BlackRock sold Bitcoin, \(remainder), "
-                + AgentNewsMetaView.formatDiscussionTime(for: digest.windowEnd)
+            post.accessibilityLabel,
+            "\(title), Binance restored its tokens, BlackRock sold Bitcoin, \(remainder), "
+                + AgentNewsFeedContent.formatDiscussionTime(for: digest.windowEnd)
         )
         XCTAssertEqual(
-            bubble.accessibilityCustomActions?.map(\.name),
+            post.accessibilityCustomActions?.map(\.name),
             [lang("More actions"), "Binance restored its tokens", "BlackRock sold Bitcoin"]
         )
         XCTAssertEqual(
@@ -151,13 +156,14 @@ final class AgentNewsPostCellTests: XCTestCase {
         cell.onDigestHeadlineTap = { openedEventIds.append($0) }
         headlines[1].sendActions(for: .touchUpInside)
         XCTAssertEqual(openedEventIds, [2])
-        // The arrows are gray and end as far from the bubble's edge as the Discuss strip's arrow box
-        let arrows = descendants(cell).compactMap { $0 as? UIImageView }.filter { $0.image == AgentNewsDiscussionStrip.arrowImage }
+        // The arrows are gray and end the same distance from the box's edge, which is the post's: the box's 12 pt inset
+        // less the 7 pt the rows reach past it
+        let arrows = descendants(cell).compactMap { $0 as? UIImageView }.filter { $0.image == AgentNewsDigestHeadlinesView.arrowImage }
         XCTAssertEqual(arrows.count, 2)
         for arrow in arrows {
             XCTAssertEqual(arrow.tintColor, UIColor.air.secondaryLabel)
             let frame = arrow.convert(arrow.bounds, to: cell.postView)
-            XCTAssertEqual(cell.postView.bounds.width - frame.maxX, AgentNewsDiscussionMetrics.arrowTrailingInset, accuracy: 0.5)
+            XCTAssertEqual(cell.postView.bounds.width - frame.maxX, 5, accuracy: 0.5)
         }
         // A tap on the arrow, past the text's inset, still opens its row
         let arrowCenter = arrows[0].convert(CGPoint(x: arrows[0].bounds.midX, y: arrows[0].bounds.midY), to: cell)
@@ -185,7 +191,7 @@ final class AgentNewsPostCellTests: XCTestCase {
         cell.openSourceAction = {}
         cell.contextMenuConfigurationProvider = { nil }
         cell.onPreferredHeightChanged = {}
-        let bubble = try XCTUnwrap((cell.accessibilityElements as? [UIView])?.first)
+        let post = try XCTUnwrap((cell.accessibilityElements as? [UIView])?.first)
         let image = try XCTUnwrap(descendants(cell).compactMap { $0 as? WImageView }.first)
 
         cell.prepareForReuse()
@@ -194,14 +200,12 @@ final class AgentNewsPostCellTests: XCTestCase {
         XCTAssertNil(cell.openSourceAction)
         XCTAssertNil(cell.contextMenuConfigurationProvider)
         XCTAssertNil(cell.onPreferredHeightChanged)
-        XCTAssertNil(bubble.accessibilityLabel)
-        XCTAssertNil(bubble.accessibilityIdentifier)
-        XCTAssertNil(bubble.accessibilityCustomActions)
+        XCTAssertNil(post.accessibilityLabel)
+        XCTAssertNil(post.accessibilityIdentifier)
+        XCTAssertNil(post.accessibilityCustomActions)
         XCTAssertTrue(image.isHidden)
         XCTAssertNil(image.image)
-        XCTAssertTrue(descendants(cell).compactMap { $0 as? UILabel }.allSatisfy {
-            $0.text == nil || $0.text == lang("News")
-        })
+        XCTAssertTrue(descendants(cell).compactMap { $0 as? UILabel }.allSatisfy { $0.text == nil })
     }
 
     func testFollowupsAppearUnderThePostAndAreClearedOnReuse() throws {
@@ -233,7 +237,7 @@ final class AgentNewsPostCellTests: XCTestCase {
         XCTAssertTrue(descendants(cell).compactMap { $0 as? AgentSuggestionButton }.isEmpty)
     }
 
-    func testNewsHeaderKeepsItsHeightWhenLoadingSuggestionsAreReplaced() throws {
+    func testPostKeepsItsHeightWhenLoadingSuggestionsAreReplaced() throws {
         let cell = AgentNewsPostCell(frame: CGRect(x: 0, y: 0, width: 402, height: 900))
         cell.configure(with: makeNews(imageURL: "https://example.invalid/news.png"))
         let image = try XCTUnwrap(descendants(cell).compactMap { $0 as? WImageView }.first)
@@ -241,16 +245,107 @@ final class AgentNewsPostCellTests: XCTestCase {
             AgentMessageControl(id: "followup:why", title: "Why does it matter?", isEnabled: true, kind: .followup),
             AgentMessageControl(id: "followup:next", title: "What happens next?", isEnabled: true, kind: .followup),
         ]
+        var postFrames: [CGRect] = []
         for state in 0..<3 {
             cell.configureFollowups(state == 1 ? suggestions : [], isLoading: state == 0)
-            let proposed = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: 0, section: 0))
-            proposed.size = CGSize(width: 402, height: 900)
-            cell.frame.size = cell.preferredLayoutAttributesFitting(proposed).size
-            cell.layoutIfNeeded()
-            let imageTop = image.convert(image.bounds, to: cell.postView).minY
-            XCTAssertLessThan(imageTop, 50, "The header must not absorb the row's estimated or previous height")
-            XCTAssertGreaterThan(imageTop, 30)
+            // Measured from the row's estimated height, then from the height the previous state gave it
+            layOut(cell)
+            postFrames.append(cell.postView.convert(cell.postView.bounds, to: cell))
+            // The picture takes the post's full width, 9:16, under its text
+            let imageFrame = image.convert(image.bounds, to: cell.postView)
+            XCTAssertEqual(imageFrame.width, cell.postView.bounds.width, accuracy: 0.5)
+            XCTAssertEqual(imageFrame.height, imageFrame.width * 9 / 16, accuracy: 0.5)
+            XCTAssertEqual(imageFrame.maxY, cell.postView.bounds.height, accuracy: 0.5)
         }
+        // The post never absorbs the row's estimated or previous height
+        let heights = postFrames.map(\.height)
+        for height in heights {
+            XCTAssertEqual(height, heights[0], accuracy: 0.5, "\(heights)")
+        }
+        XCTAssertEqual(postFrames[0].width, 402 - 2 * AgentMessageCellMetrics.horizontalInset, accuracy: 0.5)
+    }
+
+    /// A post flies as its avatar, time and content, each a picture at its place in the post, which a flight moves
+    /// between the feed's layout, the content beside the avatar, and a discussion's, the content under it
+    func testFlightPartsArePicturesOfThePostsPartsAtTheirPlaces() throws {
+        _ = WalletResourcesBundle.bundle.load()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 800))
+        let post = AgentNewsStreamPostView()
+        post.configure(
+            headline: "Headline", body: "A report.", pictureURL: nil, time: "21:00", avatarSeed: "news-1", avatarEmoji: nil
+        )
+        window.addSubview(post)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        func layOut() {
+            post.frame = CGRect(x: 16, y: 100, width: 370, height: 0)
+            post.updateTextWidths(forPostWidth: 370)
+            post.frame.size.height = post.systemLayoutSizeFitting(
+                CGSize(width: 370, height: UIView.layoutFittingCompressedSize.height),
+                withHorizontalFittingPriority: .required,
+                verticalFittingPriority: .fittingSizeLevel
+            ).height
+            post.layoutIfNeeded()
+        }
+        layOut()
+
+        let parts = post.makeFlightParts()
+        // Without a picture the post flies as its avatar, time and content
+        XCTAssertEqual(parts.map(\.kind), [.avatar, .time, .content])
+        let views: [UIView] = [post.avatarView, post.timeLabel, post.contentStack]
+        for (part, view) in zip(parts, views) {
+            XCTAssertEqual(part.frame, view.convert(view.bounds, to: post))
+            XCTAssertEqual(part.view.bounds.size, view.bounds.size)
+        }
+        // The post's flight picture carries them, when the post is on the screen to be pictured
+        if let picture = post.makeFlightSnapshot()?.view {
+            XCTAssertEqual((picture as? AgentNewsFlightSnapshotView)?.parts.map(\.kind), parts.map(\.kind))
+        }
+        let feedParts = parts.map(\.frame)
+        XCTAssertGreaterThan(feedParts[2].minX, feedParts[0].maxX)
+        XCTAssertGreaterThan(feedParts[1].minY, feedParts[0].maxY)
+
+        post.isHeadedByAvatar = true
+        layOut()
+        let discussionParts = post.makeFlightParts().map(\.frame)
+        XCTAssertGreaterThan(discussionParts[1].minX, discussionParts[0].maxX)
+        XCTAssertGreaterThan(discussionParts[2].minY, discussionParts[0].maxY)
+        XCTAssertEqual(discussionParts[2].minX, 0, accuracy: 0.5)
+    }
+
+    /// The picture flies on its own, as one picture filling the frames it moves through, rather than as part of the
+    /// content, whose text cross-fades between the feed's wrapping and the discussion's
+    func testFlightPictureFliesThePostsPictureOnItsOwn() throws {
+        _ = WalletResourcesBundle.bundle.load()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 800))
+        let post = AgentNewsStreamPostView()
+        post.configure(
+            headline: "Headline",
+            body: "A report.",
+            pictureURL: URL(string: "https://example.invalid/news.png"),
+            time: "21:00",
+            avatarSeed: "news-1",
+            avatarEmoji: nil
+        )
+        window.addSubview(post)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        post.frame = CGRect(x: 16, y: 100, width: 370, height: 0)
+        post.updateTextWidths(forPostWidth: 370)
+        post.frame.size.height = post.systemLayoutSizeFitting(
+            CGSize(width: 370, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel
+        ).height
+        post.layoutIfNeeded()
+
+        let parts = post.makeFlightParts()
+        XCTAssertEqual(parts.map(\.kind), [.avatar, .time, .content, .picture])
+        let picture = try XCTUnwrap(parts.last?.view as? UIImageView)
+        XCTAssertEqual(parts.last?.frame, post.pictureView.convert(post.pictureView.bounds, to: post))
+        XCTAssertEqual(picture.contentMode, post.pictureView.contentMode)
+        XCTAssertTrue(picture.clipsToBounds)
+        XCTAssertFalse(post.pictureView.layer.isHidden)
     }
 
     func testSuggestionsHangFromThePostAsFromAnAnswer() async throws {
@@ -268,9 +363,7 @@ final class AgentNewsPostCellTests: XCTestCase {
         cell.configure(with: makeNews())
         cell.configureFollowups([])
         layOut(cell)
-        let tailOverflow = AgentBubbleBackgroundView.tailBottomOverflow
-        let bodyHeight = cell.postView.bounds.height - tailOverflow
-        XCTAssertEqual(cell.postTailOverflow, tailOverflow)
+        let postHeight = cell.postView.bounds.height
 
         let followups = [
             AgentMessageControl(id: "followup:why", title: "Why does it matter?", isEnabled: true, kind: .followup),
@@ -280,13 +373,12 @@ final class AgentNewsPostCellTests: XCTestCase {
         layOut(cell)
         let buttons = descendants(cell).compactMap { $0 as? AgentSuggestionButton }
         let frames = buttons.map { $0.convert($0.bounds, to: cell) }.sorted { $0.minY < $1.minY }
-        let bubble = cell.postView.convert(cell.postView.bounds, to: cell)
+        let post = cell.newsView.convert(cell.newsView.bounds, to: cell)
 
-        // The post loses its tail, and the first suggestion stands as far below it as the next below the first
-        XCTAssertEqual(cell.postTailOverflow, 0)
-        XCTAssertEqual(bubble.height, bodyHeight, accuracy: 0.5)
+        // The post keeps its height, and the first suggestion stands as far below its room as the next below the first
+        XCTAssertEqual(cell.postView.bounds.height, postHeight, accuracy: 0.5)
         XCTAssertEqual(frames.count, 2)
-        XCTAssertEqual(frames[0].minY - bubble.maxY, AgentSuggestionButton.spacing, accuracy: 0.5)
+        XCTAssertEqual(frames[0].minY - post.maxY, AgentSuggestionButton.spacing, accuracy: 0.5)
         XCTAssertEqual(frames[1].minY - frames[0].maxY, AgentSuggestionButton.spacing, accuracy: 0.5)
         // Suggestions that arrive for the post on screen rise into place, and configuring the post again, as the chat
         // does on every update, leaves them rising
@@ -299,8 +391,7 @@ final class AgentNewsPostCellTests: XCTestCase {
 
         cell.configureFollowups([])
         layOut(cell)
-        XCTAssertEqual(cell.postTailOverflow, tailOverflow)
-        XCTAssertEqual(cell.postView.bounds.height, bodyHeight + tailOverflow, accuracy: 0.5)
+        XCTAssertEqual(cell.postView.bounds.height, postHeight, accuracy: 0.5)
 
         // The chat configures its rows in updates without animation, as a news discussion does with its post while it
         // still opens and again once it can be written in: the suggestions rise all the same, and end as enabled as
@@ -343,12 +434,10 @@ final class AgentNewsPostCellTests: XCTestCase {
     func testSuggestionsWithinASecondComeInWithoutPlaceholders() async throws {
         let (cell, window) = try makeHostedCell()
         defer { window.isHidden = true }
-        let tailOverflow = AgentBubbleBackgroundView.tailBottomOverflow
         cell.configureFollowups([], isLoading: true)
         layOut(cell)
         XCTAssertFalse(cell.showsFollowupPlaceholders)
         XCTAssertTrue(placeholders(in: cell).isEmpty)
-        XCTAssertEqual(cell.postTailOverflow, tailOverflow, "Nothing hangs from the post while the suggestions are due")
 
         try await Task.sleep(for: .seconds(AgentNewsPostCell.followupPlaceholderDelay / 2))
         cell.configureFollowups(makeFollowups(), isLoading: true)
@@ -356,7 +445,6 @@ final class AgentNewsPostCellTests: XCTestCase {
         let buttons = descendants(cell).compactMap { $0 as? AgentSuggestionButton }
         XCTAssertEqual(buttons.count, 2)
         XCTAssertTrue(placeholders(in: cell).isEmpty)
-        XCTAssertEqual(cell.postTailOverflow, 0)
         if !UIAccessibility.isReduceMotionEnabled {
             XCTAssertTrue(buttons.allSatisfy { $0.layer.animation(forKey: "agentFollowupRevealOpacity") != nil },
                           "The suggestions come in with their own entrance")
@@ -366,7 +454,7 @@ final class AgentNewsPostCellTests: XCTestCase {
         try await Task.sleep(for: .seconds(AgentNewsPostCell.followupPlaceholderDelay))
         XCTAssertTrue(placeholders(in: cell).isEmpty, "The delay ends with the wait")
 
-        // A failure before the delay: the post stops waiting and keeps its tail, with nothing coming in after it
+        // A failure before the delay: the post stops waiting, with nothing coming in after it
         let failed = AgentNewsPostCell(frame: cell.frame)
         cell.superview?.addSubview(failed)
         failed.configure(with: makeNews())
@@ -383,7 +471,6 @@ final class AgentNewsPostCellTests: XCTestCase {
         for post in [failed, left] {
             XCTAssertFalse(post.showsFollowupPlaceholders)
             XCTAssertTrue(placeholders(in: post).isEmpty)
-            XCTAssertEqual(post.postTailOverflow, tailOverflow)
         }
     }
 
@@ -419,7 +506,6 @@ final class AgentNewsPostCellTests: XCTestCase {
             XCTAssertFalse(placeholder.isUserInteractionEnabled)
             XCTAssertFalse(placeholder.isAccessibilityElement)
         }
-        XCTAssertEqual(cell.postTailOverflow, 0)
         layOut(cell)
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(heightChanges, 1, "The chat measures the post's row again for its placeholders")
@@ -455,29 +541,30 @@ final class AgentNewsPostCellTests: XCTestCase {
         XCTAssertTrue(buttons.allSatisfy { abs($0.bounds.width - $0.intrinsicContentSize.width) < 1 })
     }
 
-    /// The time alone ends the post in the bubble's trailing corner, as a chat message's time does, with no source
-    func testTimeAloneSitsInTheBubblesTrailingCorner() throws {
+    /// The post opens as Threads opens one, without a bubble: its avatar and its time head it, and its headline runs
+    /// under them as wide as the Agent's answers, without the source's name
+    func testPostIsHeadedByItsAvatarAndTimeOverItsText() throws {
         let cell = AgentNewsPostCell(frame: CGRect(x: 0, y: 0, width: 402, height: 100))
         let news = makeNews()
         cell.configure(with: news)
-        cell.frame.size.height = cell.contentView.systemLayoutSizeFitting(
-            CGSize(width: 402, height: UIView.layoutFittingCompressedSize.height),
-            withHorizontalFittingPriority: .required,
-            verticalFittingPriority: .fittingSizeLevel
-        ).height
-        cell.layoutIfNeeded()
+        layOut(cell)
 
-        let bubble = cell.postView
-        let meta = try XCTUnwrap(descendants(cell).compactMap { $0 as? AgentNewsMetaView }.first)
-        XCTAssertEqual(meta.timeLabel.text, AgentNewsMetaView.formatDiscussionTime(for: news.publishedAt))
-        XCTAssertEqual(descendants(meta).compactMap { $0 as? UILabel }, [meta.timeLabel])
+        XCTAssertTrue(descendants(cell).compactMap { $0 as? AgentBubbleBackgroundView }.isEmpty)
+        let post = cell.newsView.postView
+        XCTAssertEqual(post.timeLabel.text, AgentNewsFeedContent.formatDiscussionTime(for: news.publishedAt))
         XCTAssertFalse(descendants(cell).compactMap { $0 as? UILabel }.contains { $0.text?.contains("Market Source") == true })
-        // 12 pt from the bubble's trailing edge, as on Android and the web, nearer than the text
-        let timeFrame = meta.timeLabel.convert(meta.timeLabel.bounds, to: bubble)
-        XCTAssertEqual(AgentNewsMetaView.trailingInset, 12)
-        XCTAssertEqual(timeFrame.maxX, bubble.bounds.width - AgentNewsMetaView.trailingInset, accuracy: 0.5)
+        let avatar = post.avatarView.convert(post.avatarView.bounds, to: cell)
+        let time = post.timeLabel.convert(post.timeLabel.bounds, to: cell)
         let headline = try XCTUnwrap(descendants(cell).compactMap { $0 as? UILabel }.first { $0.text == news.headline })
-        XCTAssertEqual(headline.convert(headline.bounds, to: bubble).maxX, bubble.bounds.width - 16, accuracy: 0.5)
+        let headlineFrame = headline.convert(headline.bounds, to: cell)
+        // The 40 pt avatar 16 pt from the leading edge, as the answers' text, the time 10 pt after it, and the headline
+        // 10 pt under it, from its leading edge to 16 pt from the trailing one
+        XCTAssertEqual(avatar, CGRect(x: 16, y: avatar.minY, width: 40, height: 40))
+        XCTAssertEqual(time.minX, 66, accuracy: 0.5)
+        XCTAssertEqual(time.midY, avatar.midY, accuracy: 0.5)
+        XCTAssertEqual(headlineFrame.minX, 16, accuracy: 0.5)
+        XCTAssertEqual(headlineFrame.maxX, 402 - 16, accuracy: 0.5)
+        XCTAssertEqual(headlineFrame.minY, avatar.maxY + 10, accuracy: 0.5)
     }
 
     func testDiscussionTimeShowsTheDateForEarlierNews() {
@@ -486,24 +573,24 @@ final class AgentNewsPostCellTests: XCTestCase {
         let now = AgentV2DateParser.date("2026-10-24T12:00:00Z")
         let russian = Locale(identifier: "ru_RU")
         XCTAssertEqual(
-            AgentNewsMetaView.formatDiscussionTime(
+            AgentNewsFeedContent.formatDiscussionTime(
                 for: "2026-10-24T09:05:00Z", relativeTo: now, calendar: calendar, locale: russian, hourCycle: .zeroToTwentyThree
             ),
             "09:05"
         )
-        let earlier = AgentNewsMetaView.formatDiscussionTime(
+        let earlier = AgentNewsFeedContent.formatDiscussionTime(
             for: "2026-07-20T15:38:00Z", relativeTo: now, calendar: calendar, locale: russian, hourCycle: .zeroToTwentyThree
         )
         XCTAssertTrue(earlier.contains("20"))
         XCTAssertTrue(earlier.contains("июл"))
         XCTAssertFalse(earlier.contains("июл."))
         XCTAssertTrue(earlier.hasSuffix("15:38"))
-        let lastYear = AgentNewsMetaView.formatDiscussionTime(
+        let lastYear = AgentNewsFeedContent.formatDiscussionTime(
             for: "2025-07-20T15:38:00Z", relativeTo: now, calendar: calendar, locale: russian, hourCycle: .zeroToTwentyThree
         )
         XCTAssertTrue(lastYear.contains("2025"))
         XCTAssertFalse(lastYear.contains("г"), "The year goes without its abbreviated word")
-        let september = AgentNewsMetaView.formatDiscussionTime(
+        let september = AgentNewsFeedContent.formatDiscussionTime(
             for: "2026-09-04T15:38:00Z", relativeTo: now, calendar: calendar, locale: russian, hourCycle: .zeroToTwentyThree
         )
         XCTAssertTrue(september.hasPrefix("4 сен"))
@@ -516,7 +603,7 @@ final class AgentNewsPostCellTests: XCTestCase {
         let now = AgentV2DateParser.date("2026-10-24T18:00:00Z")
         let english = Locale(identifier: "en")
         func format(_ timestamp: String, _ hourCycle: Locale.HourCycle) -> String {
-            AgentNewsMetaView.formatDiscussionTime(
+            AgentNewsFeedContent.formatDiscussionTime(
                 for: timestamp, relativeTo: now, calendar: calendar, locale: english, hourCycle: hourCycle
             )
         }
@@ -537,8 +624,7 @@ final class AgentNewsPostCellTests: XCTestCase {
         messageCell.configure(with: AgentMessage(role: .assistant, text: "An answer", isStreaming: false), onURLTap: { _ in })
         let postCell = AgentNewsPostCell(frame: CGRect(x: 0, y: 0, width: 402, height: 300))
         postCell.configure(with: makeNews())
-        let cardCell = AgentNewsFeedCardCell(frame: CGRect(x: 0, y: 0, width: 402, height: 300))
-        for cell in [messageCell, postCell, cardCell] as [UICollectionViewCell] {
+        for cell in [messageCell, postCell] as [UICollectionViewCell] {
             XCTAssertTrue(hasPressAnimation(in: cell.contentView), "\(type(of: cell))")
         }
     }
@@ -553,6 +639,7 @@ final class AgentNewsPostCellTests: XCTestCase {
 
     private func makeNews(
         body: String? = "A **bold** report.\nSecond paragraph.",
+        excerpt: String? = "Excerpt",
         sourceURL: String = "https://example.com/first",
         imageURL: String? = nil,
         hasSecondSource: Bool = true
@@ -560,7 +647,7 @@ final class AgentNewsPostCellTests: XCTestCase {
         .init(
             eventId: 3,
             headline: "Headline",
-            excerpt: "Excerpt",
+            excerpt: excerpt,
             imageUrl: imageURL,
             publishedAt: "2026-10-20T10:30:00Z",
             source: "Old source",

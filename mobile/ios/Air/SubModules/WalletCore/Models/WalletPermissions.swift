@@ -69,7 +69,7 @@ public enum ApiWalletPermission: Equatable, Hashable, Sendable, Decodable {
     public func hasSameRevokeTarget(as other: ApiWalletPermission) -> Bool {
         switch (self, other) {
         case (.approval(let lhs), .approval(let rhs)):
-            lhs.tokenSlug == rhs.tokenSlug && lhs.spenderAddress == rhs.spenderAddress
+            lhs.tokenId == rhs.tokenId && lhs.spenderAddress == rhs.spenderAddress
         case (.delegation(let lhs), .delegation(let rhs)):
             lhs.delegateAddress == rhs.delegateAddress
         default:
@@ -83,7 +83,7 @@ public struct ApiTokenApproval: Equatable, Hashable, Sendable, Decodable {
 
     public let chain: ApiChain
     public let tokenAddress: String
-    public let tokenSlug: String
+    public let tokenId: String
     public let tokenName: String
     public let tokenSymbol: String
     public let tokenDecimals: Int
@@ -103,8 +103,8 @@ public struct ApiTokenApproval: Equatable, Hashable, Sendable, Decodable {
     }
 
     public var token: ApiToken {
-        TokenStore.getToken(slug: tokenSlug) ?? ApiToken(
-            slug: tokenSlug,
+        TokenStore.getToken(tokenId: tokenId) ?? ApiToken(
+            tokenId: tokenId,
             name: tokenName,
             symbol: tokenSymbol,
             decimals: tokenDecimals,

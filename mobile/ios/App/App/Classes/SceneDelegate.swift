@@ -31,6 +31,11 @@ final class SceneDelegate: UIResponder, UISceneDelegate, UIWindowSceneDelegate {
             return
         }
         
+        if let maintenance = UIApplication.shared.delegate as? PreviewDowngradeAppDelegate {
+            maintenance.present(in: windowScene)
+            return
+        }
+
         let window = WWindow(windowScene: windowScene)
         self.window = window
 

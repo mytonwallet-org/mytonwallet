@@ -25,7 +25,7 @@ export async function fetchActivitySlice(
   chain: UTXOChain,
   {
     accountId,
-    tokenSlug,
+    tokenId,
     toTimestamp,
     fromTimestamp,
     limit,
@@ -33,9 +33,9 @@ export async function fetchActivitySlice(
 ): Promise<ApiActivity[]> {
   const { network } = parseAccountId(accountId);
   const { address } = await fetchStoredWallet(accountId, chain);
-  const nativeTokenSlug = getNativeToken(chain).slug;
+  const nativeTokenId = getNativeToken(chain).tokenId;
 
-  if (tokenSlug && tokenSlug !== nativeTokenSlug) {
+  if (tokenId && tokenId !== nativeTokenId) {
     return [];
   }
 
@@ -198,7 +198,7 @@ export function parseUtxoTransaction(
     timestamp,
     amount: isIncoming ? transferAmount : -transferAmount,
     fee,
-    slug: getNativeToken(chain).slug,
+    tokenId: getNativeToken(chain).tokenId,
     fromAddress: isIncoming ? counterparty : activityAddress,
     toAddress: isIncoming ? activityAddress : counterparty,
     isIncoming,
@@ -352,9 +352,9 @@ export async function fetchActivityDetails(
   accountId: string,
   activity: ApiActivity,
 ): Promise<ApiActivity | undefined> {
-  const nativeTokenSlug = getNativeToken(chain).slug;
+  const nativeTokenId = getNativeToken(chain).tokenId;
 
-  if (activity.kind !== 'transaction' || activity.slug !== nativeTokenSlug) {
+  if (activity.kind !== 'transaction' || activity.tokenId !== nativeTokenId) {
     return undefined;
   }
 

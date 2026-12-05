@@ -2,6 +2,7 @@ import type { ApiChain, ApiSubmitGasfullTransferOptions, ApiSwapHistoryItem } fr
 
 import { ARBITRUM_USDC_MAINNET, BASE_USDC_MAINNET, ETH_USDT_MAINNET, TON_USDT_MAINNET } from '../../config';
 import { buildLocalTxId } from '../../util/activities';
+import { getChainConfig } from '../../util/chain';
 import {
   activitiesFromBackendRows,
   activitiesFromSocketMessage,
@@ -12,6 +13,7 @@ import {
   wallet2,
 } from '../../../tests/helpers/swapReconcilerFixtures';
 import { projectSwapActivities } from '../common/activities/swapReconciler';
+import { getTokensCache } from '../common/tokens';
 import { setEnvironment } from '../environment';
 import { ApiServerError } from '../errors';
 import {
@@ -27,6 +29,12 @@ jest.mock('../chains', () => ({
       submitGasfullTransfer: jest.fn().mockResolvedValue({ txId: '0xbase-deposit' }),
       resolveSwapNeedsBatch: jest.fn((_accountId: string, needsApprove?: boolean) => !!needsApprove),
       estimateSwapDiesel: jest.fn(),
+      estimateSwapNativeFee: jest.fn(),
+    },
+    solana: {
+      checkTransactionDraft: jest.fn(),
+      submitGasfullTransfer: jest.fn(),
+      submitGaslessTransfer: jest.fn(),
     },
     ton: {
       resolveSwapNeedsBatch: jest.fn((_accountId: string, needsApprove?: boolean) => !!needsApprove),
@@ -54,7 +62,7 @@ jest.mock('../common/cache', () => ({
 
 jest.mock('../common/swap', () => ({
   ...jest.requireActual('../common/swap'),
-  getSwapItemSlug: jest.fn(),
+  getSwapItemTokenId: jest.fn(),
   patchSwapItem: jest.fn(),
   swapGetHistoryItem: jest.fn(),
 }));
@@ -80,7 +88,9 @@ const chains = require('../chains').default as {
     submitGasfullTransfer: jest.Mock;
     resolveSwapNeedsBatch: jest.Mock;
     estimateSwapDiesel: jest.Mock;
+    estimateSwapNativeFee: jest.Mock;
   };
+  solana: { checkTransactionDraft: jest.Mock; submitGasfullTransfer: jest.Mock; submitGaslessTransfer: jest.Mock };
   ton: { submitOnchainSwapTransfer: jest.Mock; resolveSwapNeedsBatch: jest.Mock };
 };
 
@@ -94,8 +104,8 @@ const { fetchStoredAccount, fetchStoredWallet } = require('../common/accounts') 
 const { getStoredBackendAuthToken } = require('./other') as { getStoredBackendAuthToken: jest.Mock };
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { getSwapItemSlug, patchSwapItem, swapGetHistoryItem } = require('../common/swap') as {
-  getSwapItemSlug: jest.Mock;
+const { getSwapItemTokenId, patchSwapItem, swapGetHistoryItem } = require('../common/swap') as {
+  getSwapItemTokenId: jest.Mock;
   patchSwapItem: jest.Mock;
   swapGetHistoryItem: jest.Mock;
 };
@@ -119,7 +129,7 @@ describe('swap estimate hints', () => {
     jest.clearAllMocks();
     fetchStoredAccount.mockResolvedValue({ byChain: { ethereum: { address: '0xwallet' } } });
     getBackendConfigCache.mockResolvedValue({ swapVersion: 2 });
-    getSwapItemSlug.mockReturnValue('sol');
+    getSwapItemTokenId.mockReturnValue('solana:native');
   });
 
   it.each([
@@ -128,7 +138,7 @@ describe('swap estimate hints', () => {
   ])('returns an expected outage for clients to display: %s', async (message) => {
     callBackendPost.mockRejectedValueOnce(new ApiServerError(message, 503));
 
-    await expect(swapEstimate('account', { from: 'eth', to: 'wct', fromAmount: '3' }))
+    await expect(swapEstimate('account', { from: 'ethereum:native', to: 'wct', fromAmount: '3' }))
       .resolves.toEqual({ error: 'Swap routers are unavailable' });
   });
 
@@ -137,7 +147,7 @@ describe('swap estimate hints', () => {
       errors: [{ value: '0', msg: 'Invalid value', param: 'fromAmount', location: 'body' }],
     });
 
-    await expect(swapEstimate('account', { from: 'sol', to: 'usdc', fromAmount: '0' }))
+    await expect(swapEstimate('account', { from: 'solana:native', to: 'usdc', fromAmount: '0' }))
       .resolves.toEqual({ error: 'Invalid value' });
   });
 
@@ -148,14 +158,14 @@ describe('swap estimate hints', () => {
   ])('does not disguise an unknown failure as an unavailable quote: %s', async (error) => {
     callBackendPost.mockRejectedValueOnce(error);
 
-    await expect(swapEstimate('account', { from: 'eth', to: 'wct', fromAmount: '3' })).rejects.toBe(error);
+    await expect(swapEstimate('account', { from: 'ethereum:native', to: 'wct', fromAmount: '3' })).rejects.toBe(error);
   });
 
   it.each([
     { type: 'external', providerName: '1inch', url: 'https://example.com/swap?from=eth&to=usdc' },
   ])('passes through error hints without requiring a TON wallet: $type', async (hint) => {
     const response = { error: 'Pair not found', hint };
-    const request = { from: 'eth', to: 'ethereum-usdc', fromAmount: '0.1', langCode: 'ru' };
+    const request = { from: 'ethereum:native', to: 'ethereum-usdc', fromAmount: '0.1', langCode: 'ru' };
     callBackendPost.mockResolvedValue(response);
 
     expect(await swapEstimate('account-mainnet', request)).toBe(response);
@@ -167,29 +177,33 @@ describe('swap estimate hints', () => {
 
   it.each([
     { error: 'Pair not found' },
-    { route: 'dex', from: 'TON', to: 'USD₮', fromAmount: '1', toAmount: '5' },
-    { route: 'cex', from: 'eth', to: 'sol', fromAmount: '1', toAmount: '5', fromMin: '0.1' },
+    { route: 'dex', from: 'ton:native', to: TON_USDT_MAINNET.tokenId, fromAmount: '1', toAmount: '5' },
+    { route: 'cex', from: 'ethereum:native', to: 'solana:native', fromAmount: '1', toAmount: '5', fromMin: '0.1' },
   ])('normalizes intermediate hints in SDK responses for every client: %p', async (estimate) => {
     const response = { ...estimate, hint: { type: 'intermediate', token: 'solana:native' } };
     callBackendPost.mockResolvedValue(response);
 
-    const result = await swapEstimate('account-mainnet', { from: 'eth', to: 'sol', fromAmount: '1' });
+    const result = await swapEstimate(
+      'account-mainnet',
+      { from: 'ethereum:native', to: 'solana:native', fromAmount: '1' },
+    );
     expect(result).toEqual({
       ...estimate,
-      hint: { type: 'intermediate', token: 'sol' },
+      hint: { type: 'intermediate', token: 'solana:native' },
       ...('route' in estimate && estimate.route === 'dex' ? { needsBatch: false } : undefined),
     });
-    expect(getSwapItemSlug).toHaveBeenCalledWith('solana:native');
     expect(response.hint.token).toBe('solana:native');
     expect(fetchStoredWallet).not.toHaveBeenCalled();
   });
 
   it('preserves the TON wallet version and an ordinary estimate response', async () => {
     fetchStoredAccount.mockResolvedValue({ byChain: { ton: { version: 'W5' } } });
-    const response = { route: 'dex', from: 'TON', to: 'USD₮', fromAmount: '1', toAmount: '5' };
+    const response = { route: 'dex', from: 'ton:native', to: TON_USDT_MAINNET.tokenId, fromAmount: '1', toAmount: '5' };
     callBackendPost.mockResolvedValue(response);
 
-    expect(await swapEstimate('account-mainnet', { from: 'TON', to: 'USD₮', fromAmount: '1' })).toEqual({
+    expect(await swapEstimate('account-mainnet', {
+      from: 'ton:native', to: TON_USDT_MAINNET.tokenId, fromAmount: '1',
+    })).toEqual({
       ...response,
       needsBatch: false,
     });
@@ -204,7 +218,7 @@ describe('swap estimate hints', () => {
     const response = {
       route: 'dex' as const,
       chain: 'base' as const,
-      from: 'eth',
+      from: 'ethereum:native',
       to: 'usdc',
       fromAmount: '1',
       toAmount: '5',
@@ -212,7 +226,7 @@ describe('swap estimate hints', () => {
     };
     callBackendPost.mockResolvedValue(response);
 
-    expect(await swapEstimate('account-mainnet', { from: 'eth', to: 'usdc', fromAmount: '1' })).toEqual({
+    expect(await swapEstimate('account-mainnet', { from: 'ethereum:native', to: 'usdc', fromAmount: '1' })).toEqual({
       ...response,
       needsBatch: true,
     });
@@ -227,12 +241,12 @@ describe('swap estimate hints', () => {
       to: 'base:native',
       fromAmount: '1',
       toAmount: '0.0003',
-      dieselStatus: 'not-available' as const,
+      dieselStatus: 'not-requested' as const,
       networkFee: '0.001',
     };
 
     beforeEach(() => {
-      getSwapItemSlug.mockReturnValue(BASE_USDC_MAINNET.slug);
+      getSwapItemTokenId.mockReturnValue(BASE_USDC_MAINNET.tokenId);
     });
 
     it('fills the diesel of a quote whose native fee the wallet cannot pay', async () => {
@@ -243,7 +257,7 @@ describe('swap estimate hints', () => {
 
       expect(await swapEstimate('account-mainnet', { from: response.from, to: response.to, fromAmount: '1' }))
         .toEqual({ ...response, needsBatch: false, dieselStatus: 'available', dieselFee: '0.015582' });
-      expect(getSwapItemSlug).toHaveBeenCalledWith(response.from, 'base');
+      expect(getSwapItemTokenId).toHaveBeenCalledWith(response.from, 'base');
       expect(chains.base.estimateSwapDiesel).toHaveBeenCalledWith(
         'account-mainnet', BASE_USDC_MAINNET.tokenAddress, 10n ** 15n,
       );
@@ -256,7 +270,7 @@ describe('swap estimate hints', () => {
       callBackendPost.mockResolvedValue(response);
 
       expect(await swapEstimate('account-mainnet', { from: response.from, to: response.to, fromAmount: '1' }))
-        .toEqual({ ...response, needsBatch: false });
+        .toEqual({ ...response, needsBatch: false, dieselStatus: 'not-available' });
     });
 
     it('keeps the quote gasfull when the diesel quote fails', async () => {
@@ -264,7 +278,19 @@ describe('swap estimate hints', () => {
       callBackendPost.mockResolvedValue(response);
 
       expect(await swapEstimate('account-mainnet', { from: response.from, to: response.to, fromAmount: '1' }))
-        .toEqual({ ...response, needsBatch: false });
+        .toEqual({ ...response, needsBatch: false, dieselStatus: 'not-available' });
+    });
+
+    it('keeps the quote gasfull when the backend says no diesel can pay it', async () => {
+      // A LI.FI bridge sending its message fee as transaction value, which a paymaster cannot pay
+      const unpayable = { ...response, dieselStatus: 'not-available' as const, networkFee: '0.0105' };
+      chains.base.estimateSwapDiesel.mockResolvedValueOnce({
+        status: 'available', amount: 15_582n, nativeAmount: 0n, remainingFee: 0n, realFee: 10_388n,
+      });
+      callBackendPost.mockResolvedValue(unpayable);
+
+      expect(await swapEstimate('account-mainnet', { from: response.from, to: response.to, fromAmount: '1' }))
+        .toEqual({ ...unpayable, needsBatch: false });
     });
 
     it('keeps the diesel the backend quoted', async () => {
@@ -277,16 +303,116 @@ describe('swap estimate hints', () => {
     });
   });
 
+  describe('native fee of the send path', () => {
+    // Uniswap prices the swap call alone, and the wallet sends a batch
+    const response = {
+      route: 'dex' as const,
+      chain: 'base' as const,
+      dexRouterLabel: 'uniswap' as const,
+      from: `base:${BASE_USDC_MAINNET.tokenAddress}`,
+      to: 'base:native',
+      fromAmount: '1',
+      toAmount: '0.0003',
+      dieselStatus: 'not-available' as const,
+      networkFee: '0.0000072',
+      realNetworkFee: '0.0000072',
+      needsApprove: true,
+    };
+    const request = { from: response.from, to: response.to, fromAmount: '1' };
+
+    beforeEach(() => {
+      getSwapItemTokenId.mockReturnValue(BASE_USDC_MAINNET.tokenId);
+      chains.base.estimateSwapNativeFee.mockReset();
+      chains.base.estimateSwapDiesel.mockReset();
+    });
+
+    it('asks the form for what the batch needs and keeps the quoted fee as the expected one', async () => {
+      chains.base.estimateSwapNativeFee.mockResolvedValueOnce(51_600_000_000_000n);
+      callBackendPost.mockResolvedValue(response);
+
+      expect(await swapEstimate('account-mainnet', request)).toEqual({
+        ...response,
+        needsBatch: true,
+        networkFee: '0.0000516',
+        realNetworkFee: '0.0000072',
+      });
+      expect(chains.base.estimateSwapNativeFee).toHaveBeenCalledWith('account-mainnet', {
+        quotedFee: 7_200_000_000_000n,
+        tokenAddress: BASE_USDC_MAINNET.tokenAddress,
+        needsApprove: true,
+        needsBatch: true,
+      });
+    });
+
+    it('offers the diesel to a wallet that covers the quoted fee but not the batch', async () => {
+      chains.base.estimateSwapNativeFee.mockResolvedValueOnce(51_600_000_000_000n);
+      chains.base.estimateSwapDiesel.mockResolvedValueOnce({
+        status: 'available', amount: 15_582n, nativeAmount: 0n, remainingFee: 0n, realFee: 10_388n,
+      });
+      callBackendPost.mockResolvedValue({ ...response, dieselStatus: 'not-requested' });
+
+      expect(await swapEstimate('account-mainnet', request)).toMatchObject({
+        networkFee: '0.0000516', dieselStatus: 'available', dieselFee: '0.015582',
+      });
+      expect(chains.base.estimateSwapDiesel).toHaveBeenCalledWith(
+        'account-mainnet', BASE_USDC_MAINNET.tokenAddress, 51_600_000_000_000n,
+      );
+    });
+
+    it('prices an unwrap of the wrapped native coin as the plain call it is sent as', async () => {
+      const { nativeToken } = getChainConfig('base');
+      const wethAddress = '0x4200000000000000000000000000000000000006';
+      const weth = { ...BASE_USDC_MAINNET, symbol: 'WETH', tokenAddress: wethAddress, tokenId: `base:${wethAddress}` };
+      getTokensCache().byTokenId[weth.tokenId] = weth as never;
+      getSwapItemTokenId.mockImplementation((id: string) => (
+        id === response.from ? weth.tokenId : nativeToken.tokenId
+      ));
+      chains.base.estimateSwapNativeFee.mockResolvedValueOnce(10_800_000_000_000n);
+      callBackendPost.mockResolvedValue({ ...response, needsApprove: false });
+
+      await swapEstimate('account-mainnet', request);
+
+      expect(chains.base.estimateSwapNativeFee).toHaveBeenCalledWith('account-mainnet', expect.objectContaining({
+        tokenAddress: undefined,
+      }));
+      delete getTokensCache().byTokenId[weth.tokenId];
+    });
+
+    it('never asks less than the backend quoted', async () => {
+      chains.base.estimateSwapNativeFee.mockResolvedValueOnce(1n);
+      callBackendPost.mockResolvedValue(response);
+
+      expect(await swapEstimate('account-mainnet', request)).toMatchObject({ networkFee: '0.0000072' });
+    });
+
+    it('keeps the quoted fee when the send path cannot be priced', async () => {
+      chains.base.estimateSwapNativeFee.mockRejectedValueOnce(new Error('RPC unavailable'));
+      callBackendPost.mockResolvedValue(response);
+
+      expect(await swapEstimate('account-mainnet', request)).toMatchObject({ networkFee: '0.0000072' });
+    });
+
+    it.each(['lifi', 'layerzero'] as const)('keeps the fee a %s quote carries', async (dexRouterLabel) => {
+      callBackendPost.mockResolvedValue({ ...response, dexRouterLabel, vtNativeFeeBudget: '0.001' });
+      getSwapItemTokenId.mockImplementation((id: string) => (
+        id === response.from ? BASE_USDC_MAINNET.tokenId : ARBITRUM_USDC_MAINNET.tokenId
+      ));
+
+      expect(await swapEstimate('account-mainnet', request)).toMatchObject({ networkFee: '0.0000072' });
+      expect(chains.base.estimateSwapNativeFee).not.toHaveBeenCalled();
+    });
+  });
+
   it('returns below-minimum Changelly limits without retrying or switching to exact out', async () => {
     const response = {
-      route: 'cex', cexLabel: 'changelly', from: 'usdt20', to: 'btc',
+      route: 'cex', cexLabel: 'changelly', from: 'usdt20', to: 'bitcoin:native',
       fromAmount: '29.786803', toAmount: '0', fromMin: '30.03',
     };
     callBackendPost.mockImplementationOnce((_path, _request, { onHeaders }) => {
       onHeaders(200);
       return Promise.resolve(response);
     });
-    const request = { from: 'usdt20', to: 'btc', fromAmount: '29.786803' };
+    const request = { from: 'usdt20', to: 'bitcoin:native', fromAmount: '29.786803' };
 
     expect(await swapEstimate('account-mainnet', request)).toBe(response);
     expect(callBackendPost).toHaveBeenCalledTimes(1);
@@ -319,9 +445,8 @@ describe('swap estimate hints', () => {
 
 describe('swapCexCreateTransaction', () => {
   const request = {
-    from: ETH_USDT_MAINNET.tokenAddress,
-    to: ARBITRUM_USDC_MAINNET.tokenAddress,
-    fromChain: ETH_USDT_MAINNET.chain,
+    from: ETH_USDT_MAINNET.tokenId,
+    to: ARBITRUM_USDC_MAINNET.tokenId,
     fromAmount: '500.45',
     toAddress: '0x0000000000000000000000000000000000000002',
   };
@@ -350,7 +475,6 @@ describe('swapCexCreateTransaction', () => {
         toAddress: request.toAddress,
         cexLabel,
       }), { authToken: 'backend-auth-token' });
-      expect(callBackendPost.mock.calls[0][1]).not.toHaveProperty('fromChain');
     },
   );
 
@@ -483,11 +607,7 @@ describe('swapCexSubmit', () => {
       const row = fixtures.nearIntentsBackend.swapRowVersions[0];
       callBackendPost.mockResolvedValue({ route: 'cex', swap: row });
       const created = await swapCexCreateTransaction('0-mainnet', 'enclave-token', {
-        from: BASE_USDC_MAINNET.tokenAddress,
-        fromChain: BASE_USDC_MAINNET.chain,
-        to: row.to,
-        fromAmount: row.fromAmount,
-        toAddress: row.cex!.payoutAddress,
+        from: BASE_USDC_MAINNET.tokenId, to: row.to, fromAmount: row.fromAmount, toAddress: row.cex!.payoutAddress,
       });
       expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({
         activities: [expect.objectContaining({ id: created.activity.id, status: 'pendingTrusted' })],
@@ -565,6 +685,84 @@ describe('swapCexSubmit', () => {
         hashes: ['0xbase-deposit'],
       })],
     });
+  });
+});
+
+describe('swapCexSubmit without the native token', () => {
+  const usdcAddress = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+  const transferOptions = {
+    accountId: '0-mainnet',
+    enclaveToken: 'enclave-token',
+    toAddress: 'ChangellyDepositAddress',
+    amount: 355_868_776n,
+    fee: 5_000_000n,
+    tokenAddress: usdcAddress,
+  } as unknown as ApiSubmitGasfullTransferOptions;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    initSwap(jest.fn());
+    patchSwapItem.mockReset();
+    fetchStoredWallet.mockResolvedValue({ address: 'EQ-ton-history-owner' });
+    chains.solana.submitGaslessTransfer.mockResolvedValue({ txId: 'relayed-sig', msgHashForCexSwap: 'relayed-sig' });
+    chains.solana.submitGasfullTransfer.mockResolvedValue({ txId: 'gasfull-sig' });
+  });
+
+  it('relays a deposit priced for the exchange address and pays its fee in the token', async () => {
+    chains.solana.checkTransactionDraft.mockResolvedValue({
+      diesel: { status: 'available', amount: 350_000n, transaction: 'tx-with-fee-payment' },
+    });
+
+    await swapCexSubmit('solana', transferOptions, 'swap-id', 420_000n);
+
+    expect(chains.solana.checkTransactionDraft).toHaveBeenCalledWith({
+      accountId: '0-mainnet',
+      toAddress: 'ChangellyDepositAddress',
+      amount: 355_868_776n,
+      tokenAddress: usdcAddress,
+      payload: undefined,
+      allowGasless: true,
+    });
+    expect(chains.solana.submitGaslessTransfer).toHaveBeenCalledWith(expect.objectContaining({
+      toAddress: 'ChangellyDepositAddress',
+      dieselAmount: 350_000n,
+      gaslessTransaction: 'tx-with-fee-payment',
+    }));
+    expect(chains.solana.submitGasfullTransfer).not.toHaveBeenCalled();
+    expect(patchSwapItem).toHaveBeenCalledWith(expect.objectContaining({ msgHash: 'relayed-sig', swapId: 'swap-id' }));
+  });
+
+  it('sends nothing when the deposit and its fee no longer fit the balance', async () => {
+    chains.solana.checkTransactionDraft.mockResolvedValue({
+      error: 'InsufficientBalance',
+      diesel: { status: 'available', amount: 400_000n, transaction: 'tx-with-fee-payment' },
+    });
+
+    const result = await swapCexSubmit('solana', transferOptions, 'swap-id', 420_000n);
+
+    expect(result).toEqual({ error: 'InsufficientBalance' });
+    expect(chains.solana.submitGaslessTransfer).not.toHaveBeenCalled();
+    expect(chains.solana.submitGasfullTransfer).not.toHaveBeenCalled();
+  });
+
+  it('refuses a relayer fee above the one the form showed', async () => {
+    chains.solana.checkTransactionDraft.mockResolvedValue({
+      diesel: { status: 'available', amount: 420_001n, transaction: 'tx-with-fee-payment' },
+    });
+
+    const result = await swapCexSubmit('solana', transferOptions, 'swap-id', 420_000n);
+
+    expect(result).toEqual({ error: 'EvmGaslessFeeAboveLimit' });
+    expect(chains.solana.submitGaslessTransfer).not.toHaveBeenCalled();
+  });
+
+  it('pays the native fee when the relayer has no quote for the deposit', async () => {
+    chains.solana.checkTransactionDraft.mockResolvedValue({ diesel: { status: 'not-available' } });
+
+    await swapCexSubmit('solana', transferOptions, 'swap-id', 420_000n);
+
+    expect(chains.solana.submitGasfullTransfer).toHaveBeenCalledWith(transferOptions);
+    expect(chains.solana.submitGaslessTransfer).not.toHaveBeenCalled();
   });
 });
 
@@ -665,6 +863,77 @@ describe('fetchSwaps', () => {
     ].sort());
     expect(visible(result.patch.upsert).map(({ id }) => id)).toEqual(['2545651::backend-swap']);
   });
+
+  describe('of a Futures deposit', () => {
+    const hash = `0x${'ab'.repeat(32)}`;
+    const cex = {
+      payinAddress: '0xDepositAddress', payoutAddress: '0xPerpsWallet', status: 'confirming', transactionId: 'a16d2003',
+    };
+    const swapItem = {
+      id: '4242',
+      timestamp: 1_800_000_000_000,
+      status: 'pending',
+      from: 'ethereum:native',
+      fromAmount: '0.0138',
+      fromAddress: '0xPerpsWallet',
+      to: 'hypercore:0x6d1e7cde53ba9467b783cb7c530ce054',
+      toAmount: '20',
+      networkFee: '0',
+      hashes: [hash],
+      transactionIds: {},
+      cexLabel: 'near-intents',
+      cex,
+      perpsDeposit: { activityId: '22222222-2222-4222-8222-222222222222' },
+    };
+    const creditedItem = { ...swapItem, status: 'completed', cex: { ...cex, status: 'finished' } };
+    const deposit = {
+      kind: 'transaction',
+      id: hash,
+      timestamp: 1_800_000_000_500,
+      amount: -13_800_000_000_000_000n,
+      fee: 0n,
+      tokenId: 'ethereum:native',
+      fromAddress: '0xPerpsWallet',
+      toAddress: '0xDepositAddress',
+      isIncoming: false,
+      normalizedAddress: '0xdepositaddress',
+      status: 'completed',
+      type: 'perps_deposit',
+      extra: {
+        perpsDeposit: {
+          backendSwapId: '4242', swapId: 'a16d2003', depositAddress: '0xDepositAddress', status: 'pending',
+        },
+      },
+    };
+    const credited = { ...deposit, extra: { perpsDeposit: { ...deposit.extra.perpsDeposit, status: 'completed' } } };
+
+    beforeEach(() => {
+      getSwapItemTokenId.mockImplementation((asset: string) => asset);
+    });
+
+    it('ends the deposit once the swap kept for it is credited, and never shows that swap', async () => {
+      const heldSwap = {
+        ...swapItem, id: '4242::backend-swap', kind: 'swap', status: 'pendingTrusted', shouldHide: true,
+      };
+      swapGetHistoryItem.mockResolvedValue(creditedItem);
+
+      const result = await fetchSwaps(
+        '0-mainnet', [{ id: '4242', chain: 'ton' }], [heldSwap, deposit] as never,
+      );
+
+      expect(visible(result.patch.upsert)).toEqual([credited]);
+      expect(result.patch.upsert.filter(({ shouldHide }) => shouldHide).map(({ id, status }) => [id, status]))
+        .toEqual([['4242::backend-swap', 'completed']]);
+    });
+
+    it('ends the deposit by the swap its transfer names, when the backend never learned of that transfer', async () => {
+      swapGetHistoryItem.mockResolvedValue({ ...creditedItem, hashes: [] });
+
+      const result = await fetchSwaps('0-mainnet', [{ id: '4242', chain: 'ton' }], [deposit] as never);
+
+      expect(visible(result.patch.upsert)).toEqual([credited]);
+    });
+  });
 });
 
 describe('SDK-owned execution quote boundary', () => {
@@ -677,7 +946,7 @@ describe('SDK-owned execution quote boundary', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    getSwapItemSlug.mockImplementation(jest.requireActual('../common/swap').getSwapItemSlug);
+    getSwapItemTokenId.mockImplementation(jest.requireActual('../common/swap').getSwapItemTokenId);
     fetchStoredAccount.mockResolvedValue({
       byChain: { base: { address: owner }, arbitrum: { address: recipient } },
     });
@@ -692,7 +961,7 @@ describe('SDK-owned execution quote boundary', () => {
     } : { route: 'dex', chain: 'base', id: 'vt-swap', transaction: '{}' }));
   });
 
-  it('uses the existing app contract without selected-slug fields or an estimate handle', async () => {
+  it('uses the existing app contract without selected-tokenId fields or an estimate handle', async () => {
     const estimate = await swapEstimate('account', { ...request, nativeBalance: '9.007199254740993123' });
     if (!('route' in estimate) || estimate.route !== 'dex') throw new Error('Expected DEX quote');
     expect(estimate).not.toHaveProperty('vtNativeFeeBudget');
@@ -760,7 +1029,7 @@ describe('SDK-owned execution quote boundary', () => {
   });
 
   it('qualifies discovery by the selected asset without an executor capability argument', async () => {
-    await swapGetPairs(BASE_USDC_MAINNET.tokenAddress);
-    expect(callBackendGet).toHaveBeenCalledWith('/swap/pairs', { asset: `base:${BASE_USDC_MAINNET.tokenAddress}` });
+    await swapGetPairs(BASE_USDC_MAINNET.tokenId);
+    expect(callBackendGet).toHaveBeenCalledWith('/swap/pairs', { asset: BASE_USDC_MAINNET.tokenId });
   });
 });

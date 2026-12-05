@@ -1,11 +1,12 @@
-import { useCallback, useState } from '../lib/teact/teact';
+import { useRef, useState } from '../lib/teact/teact';
 
-const useForceUpdate = () => {
+export default function useForceUpdate() {
   const [, setTrigger] = useState<boolean>(false);
+  const forceUpdateRef = useRef<NoneToVoidFunction>();
 
-  return useCallback(() => {
+  forceUpdateRef.current ??= () => {
     setTrigger((trigger) => !trigger);
-  }, []);
-};
+  };
 
-export default useForceUpdate;
+  return forceUpdateRef.current;
+}

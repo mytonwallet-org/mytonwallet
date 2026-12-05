@@ -3,11 +3,10 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-  <path
-      android:pathData="M12,2.75V21.25M16.6,8C16.4,6.2 14.6,5.25 12,5.25C9.4,5.25 7.4,6.4 7.4,8.5C7.4,10.7 9.5,11.4 12,12C14.6,12.6 16.8,13.3 16.8,15.6C16.8,17.7 14.7,18.75 12,18.75C9.3,18.75 7.3,17.8 7.1,15.9"
-      android:strokeLineJoin="round"
-      android:strokeWidth="2"
-      android:fillColor="#00000000"
-      android:strokeColor="#ffffff"
-      android:strokeLineCap="round"/>
+    <path
+        android:pathData="M16.58 6.84C15.92 5.51 14.16 4.86 12.03 4.86C9.43 4.86 7.59 6.19 7.59 8C7.59 10.11 9.84 10.78 12.28 11.59C14.97 12.41 16.99 13.35 16.99 15.42C16.99 17.54 14.84 19.02 12.12 19.02C9.57 19.02 7.54 18.08 6.84 16.35M12 2.71V4.86M12 19.02V21.29"
+        android:strokeWidth="2.1"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
 </vector>

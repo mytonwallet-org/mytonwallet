@@ -47,6 +47,10 @@ class VerticalScalesRenderer: BaseChartRenderer {
         }
     }
 
+    var hasLabels: Bool {
+        !verticalLabelsAndLines.isEmpty || !animatedVerticalLabelsAndLines.isEmpty
+    }
+
     func setHorizontalLinesVisible(_ visible: Bool, animated: Bool) {
         let destinationValue: CGFloat = visible ? 1 : 0
         guard self.horizontalLinesAlphaAnimator.end != destinationValue else { return }

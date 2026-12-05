@@ -1,7 +1,7 @@
 import React, { memo, useEffect } from '../../lib/teact/teact';
 import { getActions } from '../../global';
 
-import type { ApiCardInfo, ApiMtwCardType, ApiTokenWithPrice } from '../../api/types';
+import type { ApiCardInfo, ApiMwCardType, ApiTokenWithPrice } from '../../api/types';
 
 import { TONCOIN } from '../../config';
 import buildClassName from '../../util/buildClassName';
@@ -21,7 +21,7 @@ import Button from '../ui/Button';
 import styles from './CardPros.module.scss';
 
 interface OwnProps {
-  type: ApiMtwCardType;
+  type: ApiMwCardType;
   cardName: string;
   mycoin?: ApiTokenWithPrice;
   price?: number;
@@ -97,8 +97,8 @@ function CardPros({
       const missingAmountDecimal = toDecimal(missingAmountWithReserve, mycoin.decimals);
       closeMintCardModal();
       startSwap({
-        tokenInSlug: TONCOIN.slug,
-        tokenOutSlug: mycoin.slug,
+        tokenInId: TONCOIN.tokenId,
+        tokenOutId: mycoin.tokenId,
       });
       setSwapAmountOut({ amount: missingAmountDecimal });
       return;

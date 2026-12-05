@@ -203,8 +203,12 @@ public class SettingsVC: SettingsBaseVC, Sendable, WalletCoreData.EventsObserver
         return settingsHeaderView.largeAvatarView
     }
 
-    /// The avatar at the retained scroll offset, including when the destination bar has not been laid out yet
-    public func morphAvatarState(navigationBarMidY: CGFloat) -> (frame: CGRect, alpha: CGFloat, blurRadius: CGFloat) {
+    /// The avatar at the retained scroll offset, including when the destination bar has not been laid out yet.
+    /// `islandShade` is the black over the top and the bottom of the avatar as it sinks into `island`, the Dynamic
+    /// Island, from 0 to 1.
+    public func morphAvatarState(
+        navigationBarMidY: CGFloat
+    ) -> (frame: CGRect, alpha: CGFloat, blurRadius: CGFloat, islandShade: (top: CGFloat, bottom: CGFloat), island: CGRect?) {
         loadViewIfNeeded()
         view.layoutIfNeeded()
         let offset = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
@@ -212,7 +216,13 @@ public class SettingsVC: SettingsBaseVC, Sendable, WalletCoreData.EventsObserver
             scrollOffset: offset,
             navigationCenterY: settingsHeaderView.convert(CGPoint(x: 0, y: navigationBarMidY), from: view).y
         )
-        return (settingsHeaderView.convert(state.frame, to: view), state.alpha, state.blurRadius)
+        return (
+            settingsHeaderView.convert(state.frame, to: view),
+            state.alpha,
+            state.blurRadius,
+            state.islandShade,
+            settingsHeaderView.dynamicIsland.map { settingsHeaderView.convert($0, to: view) }
+        )
     }
 
     private func configureNavigationItems() {
@@ -314,9 +324,11 @@ public class SettingsVC: SettingsBaseVC, Sendable, WalletCoreData.EventsObserver
             navigationController?.pushViewController(AssetsAndActivityVC(), animated: true)
         case .subwallets:
             Task { @MainActor in
+                // The screen behind the passcode keeps the token for as long as it is open and
+                // spends it when the user acts on it, not when it appears.
                 if let enclaveToken = await UnlockVC.presentAuthAsync(
                     on: self,
-                    sessionKind: .oneShot,
+                    sessionKind: .userPacedFlow,
                     // Loading variants and creating a subwallet each read the secret.
                     extraAuthUsages: 1
                 ) {
@@ -338,7 +350,12 @@ public class SettingsVC: SettingsBaseVC, Sendable, WalletCoreData.EventsObserver
             let url = Language.current == .ru ? HELP_CENTER_URL_RU : HELP_CENTER_URL
             navigationController?.pushPlainWebView(title: title, url: URL(string: url)!)
         case .support:
-            UIApplication.shared.open(SupportDiagnostics.supportURL)
+            // An operator answers in the Agent's chat when the config turns support on there, and the bot otherwise
+            if isAgentSupportEnabled {
+                AppActions.showAgentSupportRequest()
+            } else {
+                UIApplication.shared.open(SupportDiagnostics.supportURL)
+            }
         case .about:
             let vc = AboutVC(showLegalSection: true)
             navigationController?.pushViewController(vc, animated: true)
@@ -478,10 +495,14 @@ public class SettingsVC: SettingsBaseVC, Sendable, WalletCoreData.EventsObserver
         case .connectedApps:
             return DappsStore.dappsCount != nil ? "\(DappsStore.dappsCount!)" : ""
         case .support:
-            return "@\(SUPPORT_USERNAME)"
+            return isAgentSupportEnabled ? nil : "@\(SUPPORT_USERNAME)"
         default:
             return nil
         }
+    }
+
+    private var isAgentSupportEnabled: Bool {
+        ConfigStore.shared.config?.isAgentSupportEnabled(at: .settings) == true
     }
 
     private func currentAccountSupportsSubwallets() -> Bool {

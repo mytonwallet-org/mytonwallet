@@ -18,7 +18,7 @@ const swapRow: ApiSwapActivity = {
   kind: 'swap',
   fromAddress: 'BMmB77RxSM9NxhijYxe8Vco8UTb8QRD8xWv5HTNmnuHa',
   timestamp: 1793708030000,
-  from: 'solana-epjfwdd5au',
+  from: 'solana:EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
   fromAmount: '1',
   to: 'solana-xsqe9crrpz',
   toAmount: '0.00368102',
@@ -68,7 +68,11 @@ describe('fetchActivityDetails', () => {
   });
 
   it('does not look up a swap sent from another chain', async () => {
-    const swapFromBase = { ...swapRow, from: 'base-0x833589fc', externalMsgHashNorm: '0xabc' };
+    const swapFromBase = {
+      ...swapRow,
+      from: 'base:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+      externalMsgHashNorm: '0xabc',
+    };
 
     await expect(fetchActivityDetails('0-mainnet', swapFromBase)).resolves.toBeUndefined();
     expect(fetchJson).not.toHaveBeenCalled();

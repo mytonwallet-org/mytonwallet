@@ -1,4 +1,7 @@
-import { AgentV2StreamTransportError, parseAgentV2Ndjson } from './ndjson';
+import {
+  AgentV2StreamProtocolError, AgentV2StreamTransportError, getIsAgentV2NdjsonResponse,
+  parseAgentV2Ndjson, readAgentV2NdjsonLines,
+} from './ndjson';
 
 const RUN_ID = '11111111-1111-4111-8111-111111111111';
 const CLIENT_RUN_ID = '22222222-2222-4222-8222-222222222222';
@@ -271,8 +274,48 @@ describe('parseAgentV2Ndjson', () => {
   });
 });
 
+describe('readAgentV2NdjsonLines', () => {
+  it('reads split UTF-8, CRLF, empty lines and a final unterminated line', async () => {
+    const bytes = new TextEncoder().encode('é\r\n\r\nlast');
+    await expect(collect(readAgentV2NdjsonLines(stream([bytes.slice(0, 1), bytes.slice(1)]))))
+      .resolves.toEqual(['é', 'last']);
+  });
+
+  it('rejects an oversized unfinished line before decoding it', async () => {
+    const decode = jest.spyOn(TextDecoder.prototype, 'decode');
+    try {
+      await expect(collect(readAgentV2NdjsonLines(stream([new Uint8Array(128 * 1024 + 1).fill(97)]))))
+        .rejects.toBeInstanceOf(AgentV2StreamProtocolError);
+      expect(decode).not.toHaveBeenCalled();
+    } finally {
+      decode.mockRestore();
+    }
+  });
+
+  it('cancels a pending body read on abort', async () => {
+    const cancel = jest.fn();
+    const body = new ReadableStream<Uint8Array>({ cancel });
+    const controller = new AbortController();
+    const iterator = readAgentV2NdjsonLines(body, controller.signal);
+    const pending = iterator.next();
+    controller.abort();
+    await expect(pending).resolves.toMatchObject({ done: true });
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<[string, boolean]>([
+    ['application/x-ndjson', true],
+    ['Application/X-Ndjson; charset=utf-8', true],
+    ['application/x-ndjson-invalid', false],
+    ['application/json', false],
+  ])('validates the response content type %s', (contentType, isValid) => {
+    expect(getIsAgentV2NdjsonResponse({ headers: new Headers({ 'Content-Type': contentType }) }))
+      .toBe(isValid);
+  });
+});
+
 function event(extra: Record<string, unknown>) {
-  return { protocolVersion: 3, runId: RUN_ID, ...extra };
+  return { protocolVersion: 4, runId: RUN_ID, ...extra };
 }
 
 function stream(chunks: Uint8Array[]) {

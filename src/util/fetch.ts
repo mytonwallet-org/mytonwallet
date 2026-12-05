@@ -268,11 +268,12 @@ export function fetchWithTimeout(
 export async function handleFetchErrors(response: Response, ignoreHttpCodes?: number[]) {
   if (!response.ok && (!ignoreHttpCodes?.includes(response.status))) {
     // Error pages served by proxies and frameworks are often not JSON.
-    const body: { error?: string; errors?: { msg?: string }[] } | undefined = await response.json()
+    const body: { error?: string; code?: string; errors?: { msg?: string }[] } | undefined = await response.json()
       .catch(() => undefined);
     const error = body?.error || body?.errors?.[0]?.msg;
+    const code = typeof body?.code === 'string' ? body.code : undefined;
 
-    throw new ApiServerError(error ?? `HTTP Error ${response.status}`, response.status);
+    throw new ApiServerError(error ?? `HTTP Error ${response.status}`, response.status, code);
   }
   return response;
 }

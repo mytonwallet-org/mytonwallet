@@ -36,7 +36,7 @@ export function followupUuid(value: unknown, path: string): string {
 
 export function protocol(value: JsonObject, path: string) {
   const version = integer(value.protocolVersion, `${path}.protocolVersion`, 1);
-  if (version !== 3) throw new AgentV2CompatibilityError(`${path}.protocolVersion`, undefined, version);
+  if (version !== 4) throw new AgentV2CompatibilityError(`${path}.protocolVersion`, undefined, version);
 }
 
 export function validateEnumArray(value: unknown, path: string, limit: number, allowed: string[]) {

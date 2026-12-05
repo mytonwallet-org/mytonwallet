@@ -41,16 +41,14 @@ $landscapeSidebarWidth: 22.5rem;
   z-index: 3;
 }
 
-.withFixedHeader {
-  padding-top: 3rem;
-}
-
 .landscapeContainer {
   --card-carousel-gutter: 1rem;
   --app-padding-top: 1rem;
 
   display: grid;
-  grid-template-columns: $landscapeSidebarWidth 1fr;
+  // The main column keeps the width the window leaves it, whatever its screen holds: a wide row in News's feed would
+  // otherwise widen it past the window's edge, and change its width as the feed switches views
+  grid-template-columns: $landscapeSidebarWidth minmax(0, 1fr);
 
   height: 100%;
   max-height: calc(var(--vh, 1vh) * 100);
@@ -58,7 +56,7 @@ $landscapeSidebarWidth: 22.5rem;
   padding-inline-start: max(0rem, calc((100vw - #{$landscapeSidebarWidth} - #{v.$landscapeMainContentMaxWidth}) / 2));
 
   :global(html.is-electron) & {
-    --app-padding-top: 0;
+    --app-padding-top: 0rem;
 
     height: calc(100vh - var(--electron-header-height));
   }
@@ -72,7 +70,7 @@ $landscapeSidebarWidth: 22.5rem;
     max-width: none;
 
     @media (min-width: 1100px) and (min-height: 700px) {
-      grid-template-columns: 25.5rem 1fr;
+      grid-template-columns: 25.5rem minmax(0, 1fr);
     }
   }
 
@@ -99,19 +97,39 @@ $landscapeSidebarWidth: 22.5rem;
 }
 
 .main {
-  overflow: hidden;
+  --home-toolbar-inset: calc(#{v.$homeToolbarHeight} + #{v.$homeToolbarLandscapeBottom} + 1rem);
+
+  position: relative;
 }
 
+// Clips the screens and not the whole column, so the glow of the dictating search field can go past the column's edge.
+// As with the sections, the screens stay opaque while the search results fade in over them and hide only after, and
+// show at once when the results fade out over them.
 .mainContent {
+  // The search row hangs over the screens, so their content scrolls up from under it
+  --safe-area-bottom: var(--home-toolbar-inset);
+
+  overflow: hidden;
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
+
   min-height: 0;
 }
 
-// `HomeToolbar` already holds the column's top inset, so the screens below it must not repeat it
-.mainContentBelowToolbar {
-  --app-padding-top: 0rem;
+// The screens stay mounted under the search results, keeping their scroll, but do not show around the card.
+// `opacity` also hides descendants that set their own `visibility`, as the animated balances do.
+.mainContentUnderSearch {
+  visibility: hidden;
+  opacity: 0;
+
+  @include mixins.transition(
+    'visibility 0s #{v.$searchTransitionDuration}, opacity 0s #{v.$searchTransitionDuration}'
+  );
+}
+
+.mainContentUnderResumedSearch {
+  transition: none;
 }
 
 .sidebar {
@@ -128,6 +146,21 @@ $landscapeSidebarWidth: 22.5rem;
 // While the card shows another account, account actions must not run against the previous one.
 // The carousel restores `pointer-events` for itself.
 .isAccountPending { pointer-events: none; }
+
+// The card and its skeleton take one place, so the outgoing one fades over the incoming one
+.cardStack {
+  display: grid;
+  flex-shrink: 0;
+}
+
+.cardLayer {
+  grid-area: 1 / 1;
+  min-width: 0;
+
+  &:global(.closing) {
+    pointer-events: none;
+  }
+}
 
 .portraitContentRegion {
   display: flex;

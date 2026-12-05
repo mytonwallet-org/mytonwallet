@@ -32,9 +32,36 @@ export enum ElectronAction {
   CHANGE_APP_LAYOUT = 'change-app-layout',
 
   RESTORE_STORAGE = 'restore-storage',
+  GET_DISK_STORAGE_SNAPSHOT = 'get-disk-storage-snapshot',
 
   OPEN_WALLET_CONNECT_PAY_COLLECT = 'open-wallet-connect-pay-collect',
   CLOSE_WALLET_CONNECT_PAY_COLLECT = 'close-wallet-connect-pay-collect',
+}
+
+export interface StorageDirSnapshot {
+  name: string;
+  error?: string;
+  isTruncated?: true;
+  createdAt?: string;
+  fileCount: number;
+  bytes: number;
+  files: { name: string; bytes: number; modifiedAt: string }[];
+  log?: LogExcerpt;
+  previousLog?: LogExcerpt;
+}
+
+export interface LogExcerpt {
+  head: string[];
+  tail: string[];
+}
+
+export interface DiskStorageSnapshot {
+  isTruncated?: true;
+  indexedDb: StorageDirSnapshot[];
+  indexedDbDirCount: number;
+  indexedDbError?: string;
+  localStorage?: StorageDirSnapshot;
+  localStorageError?: string;
 }
 
 export interface ElectronApi {
@@ -63,6 +90,7 @@ export interface ElectronApi {
   changeAppLayout: (layout: AppLayout) => Promise<void>;
 
   restoreStorage: () => Promise<void>;
+  getDiskStorageSnapshot: () => Promise<DiskStorageSnapshot | { error: string }>;
 
   openWalletConnectPayCollect: (
     url: string,

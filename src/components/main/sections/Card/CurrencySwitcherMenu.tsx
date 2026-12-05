@@ -41,7 +41,7 @@ interface OwnProps {
 interface StateProps {
   currentCurrency?: ApiBaseCurrency;
   tokens?: UserToken[];
-  currencyRates: ApiCurrencyRates;
+  currencyRates?: ApiCurrencyRates;
   stakingStates?: ApiStakingState[];
 }
 
@@ -66,6 +66,7 @@ function CurrencySwitcherMenu({
   const { isRtl } = useLang();
   const menuRef = useRef<HTMLDivElement>();
 
+  // The closed menu gets no tokens, so it lists the currencies without balances
   const currencyList = useMemo<DropdownItem<ApiBaseCurrency>[]>(() => {
     const entries = Object.entries(CURRENCIES)
       .filter(([currency]) => currency !== excludedCurrency);
@@ -139,13 +140,18 @@ function CurrencySwitcherMenu({
   );
 }
 
-export default memo(withGlobal<OwnProps>((global) => {
-  const currentAccountId = selectCurrentAccountId(global);
+export default memo(withGlobal<OwnProps>(
+  (global): StateProps => {
+    const currentAccountId = selectCurrentAccountId(global);
 
-  return {
-    currentCurrency: global.settings.baseCurrency,
-    tokens: selectCurrentAccountTokens(global),
-    currencyRates: global.currencyRates,
-    stakingStates: selectAccountStakingStates(global, currentAccountId!),
-  };
-})(CurrencySwitcherMenu));
+    return {
+      currentCurrency: global.settings.baseCurrency,
+      tokens: selectCurrentAccountTokens(global),
+      currencyRates: global.currencyRates,
+      stakingStates: selectAccountStakingStates(global, currentAccountId!),
+    };
+  },
+  // The tokens and rates change with every price tick, so the closed menu follows no updates. A closing menu keeps
+  // the props it had while open.
+  (global, { isOpen }) => isOpen,
+)(CurrencySwitcherMenu));

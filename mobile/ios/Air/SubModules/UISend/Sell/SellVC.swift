@@ -23,16 +23,17 @@ public class SellVC: WViewController {
     }
     
     @AccountContext private var account: MAccount
-    private let tokenSlug: String
+    private let tokenId: String
     private let requestedAmount: TokenAmount?
     private let requestedCurrency: MBaseCurrency?
     private let webView = WKWebView()
     private let activityIndicator = WActivityIndicator()
+    private var hasRequestedConsent = false
 
     @Dependency(\.balancesStore) private var balancesStore
     
-    public init(accountContext: AccountContext, tokenSlug: String, requestedAmount: TokenAmount? = nil, requestedCurrency: MBaseCurrency? = nil) {
-        self.tokenSlug = tokenSlug
+    public init(accountContext: AccountContext, tokenId: String, requestedAmount: TokenAmount? = nil, requestedCurrency: MBaseCurrency? = nil) {
+        self.tokenId = tokenId
         self.requestedAmount = requestedAmount
         self.requestedCurrency = requestedCurrency
         self._account = accountContext
@@ -48,9 +49,38 @@ public class SellVC: WViewController {
         setupViews()
         updateState()
         
+        guard AppStorageHelper.areProviderTermsAccepted(ProviderDocuments.moonpay.terms) else { return }
         // Let's wait for screen opened a little
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
             self?.getOfframpUrl()
+        }
+    }
+
+    /// Without accepted provider terms, the widget waits for consent, and Cancel closes the screen
+    public override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        guard !AppStorageHelper.areProviderTermsAccepted(ProviderDocuments.moonpay.terms), !hasRequestedConsent else { return }
+        hasRequestedConsent = true
+        present(makeProviderTermsAlert(
+            documents: .moonpay,
+            onContinue: { [weak self] in
+                guard let self else { return }
+                // The region may become limited while the dialog is open, and the entry points then hide Sell
+                if ConfigStore.shared.shouldRestrictSell {
+                    close()
+                } else {
+                    getOfframpUrl()
+                }
+            },
+            onCancel: { [weak self] in self?.close() }
+        ), animated: true)
+    }
+
+    private func close() {
+        if navigationController?.viewControllers.first === self || navigationController == nil {
+            dismiss(animated: true)
+        } else {
+            navigationController?.popViewController(animated: true)
         }
     }
     
@@ -108,7 +138,7 @@ public class SellVC: WViewController {
     }
     
     private func getOfframpUrl() {
-        guard let chain = getChainBySlug(tokenSlug), let address = account.getAddress(chain: chain) else {
+        guard let chain = getChainByTokenId(tokenId), let address = account.getAddress(chain: chain) else {
             showDisplayErrorThenDismiss(lang("$missing_offramp_deposit_address"))
             return
         }
@@ -118,7 +148,7 @@ public class SellVC: WViewController {
             return
         }
         
-        guard let token = TokenStore.getToken(slug: tokenSlug) else {
+        guard let token = TokenStore.getToken(tokenId: tokenId) else {
             showDisplayErrorThenDismiss(lang("Token Not Found"))
             return
         }
@@ -128,24 +158,24 @@ public class SellVC: WViewController {
                 // Get max available amount to transfer
                 let amountString: String
                 do {
-                    let balance = balancesStore.getAccountBalances(accountId: account.id)[tokenSlug] ?? .zero
+                    let balance = balancesStore.getAccountBalances(accountId: account.id)[tokenId] ?? .zero
                     let estimatedAmount = try await SellFeeEstimate.maximumAmount(
                         accountId: account.id,
-                        tokenSlug: tokenSlug,
+                        tokenId: tokenId,
                         chain: chain,
                         balance: balance
                     )
                     guard var amount = estimatedAmount, amount > 0 else {
                         throw DisplayError(text: lang("Insufficient balance"))
                     }
-                    if let limit = Moonpay.Offramp.limitsBySlug[tokenSlug] {
+                    if let limit = Moonpay.Offramp.limitsByTokenId[tokenId] {
                         let limitAsBigInt = doubleToBigInt(limit, decimals: token.decimals)
                         if amount > limitAsBigInt {
                             amount = limitAsBigInt
                         }
                     }
                     if let requestedAmount {
-                        guard requestedAmount.type.slug == tokenSlug, requestedAmount.amount > 0,
+                        guard requestedAmount.type.tokenId == tokenId, requestedAmount.amount > 0,
                               requestedAmount.amount <= amount else {
                             throw DisplayError(text: lang("Insufficient balance"))
                         }

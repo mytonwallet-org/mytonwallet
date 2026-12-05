@@ -6,7 +6,7 @@ import WalletCoreTypes
 public struct ApiStakingStateNominators: MBaseStakingState, Equatable, Hashable, Codable, Sendable {
     // base staking state
     public var id: String
-    public var tokenSlug: String
+    public var tokenId: String
     public var annualYield: MDouble
     public var yieldType: ApiYieldType
     public var balance: BigInt

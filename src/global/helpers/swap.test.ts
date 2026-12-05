@@ -8,8 +8,8 @@ type CurrentSwap = GlobalState['currentSwap'];
 function makeCurrentSwap(overrides: Partial<CurrentSwap> = {}) {
   return {
     slippage: 5,
-    tokenInSlug: 'toncoin',
-    tokenOutSlug: 'ton-eqavlwfdxg',
+    tokenInId: 'ton:native',
+    tokenOutId: 'ton:EQAvlWFDxGF2lXm67y4yzC17wYKD9A0guwPkMs1gOsM__NOT',
     amountIn: '10',
     amountOut: '20',
     inputSource: SwapInputSource.In,
@@ -28,8 +28,8 @@ describe('getSwapEstimateInputKey', () => {
   });
 
   it.each<[string, Partial<CurrentSwap>]>([
-    ['token in', { tokenInSlug: 'tron-usdt' }],
-    ['token out', { tokenOutSlug: 'tron-usdt' }],
+    ['token in', { tokenInId: 'tron-usdt' }],
+    ['token out', { tokenOutId: 'tron-usdt' }],
     ['slippage', { slippage: 1 }],
     ['input source', { inputSource: SwapInputSource.Out }],
     ['maximum toggle', { isMaxAmount: true }],
@@ -50,8 +50,8 @@ describe('getSwapEstimateInputKey', () => {
   });
 
   it('tells an absent field from an empty one', () => {
-    expect(getSwapEstimateInputKey(makeCurrentSwap({ tokenInSlug: undefined })))
-      .not.toBe(getSwapEstimateInputKey(makeCurrentSwap({ tokenInSlug: '' })));
+    expect(getSwapEstimateInputKey(makeCurrentSwap({ tokenInId: undefined })))
+      .not.toBe(getSwapEstimateInputKey(makeCurrentSwap({ tokenInId: '' })));
   });
 });
 
@@ -68,13 +68,15 @@ describe('isSwapEstimateInputEqual', () => {
 describe('getUsableSwapHint', () => {
   const global = {
     ...makeGlobal(),
-    swapTokenInfo: { bySlug: { toncoin: {}, 'ton-eqavlwfdxg': {}, sol: {} } },
+    swapTokenInfo: {
+      byTokenId: { 'ton:native': {}, 'ton:EQAvlWFDxGF2lXm67y4yzC17wYKD9A0guwPkMs1gOsM__NOT': {}, 'solana:native': {} },
+    },
   } as unknown as GlobalState;
 
   it.each([
-    ['a token outside the pair', 'sol', true],
-    ['the token being paid', 'toncoin', false],
-    ['the token being received', 'ton-eqavlwfdxg', false],
+    ['a token outside the pair', 'solana:native', true],
+    ['the token being paid', 'ton:native', false],
+    ['the token being received', 'ton:EQAvlWFDxGF2lXm67y4yzC17wYKD9A0guwPkMs1gOsM__NOT', false],
     ['an unknown token', 'unknown', false],
   ])('decides on a suggestion of %s', (_name, token, isKept) => {
     const hint = { type: 'intermediate' as const, token };

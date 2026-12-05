@@ -1,0 +1,349 @@
+package io.mywallet.app_air.walletcore.moshi
+
+import android.graphics.Color
+import android.net.Uri
+import com.squareup.moshi.Json
+import com.squareup.moshi.JsonClass
+import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
+import io.mywallet.app_air.walletcontext.models.MBlockchainNetwork
+import io.mywallet.app_air.walletcontext.utils.WEquatable
+import io.mywallet.app_air.walletcore.TELEGRAM_USERNAMES_COLLECTION
+import io.mywallet.app_air.walletcore.TON_DNS_COLLECTION
+import io.mywallet.app_air.walletcore.WalletCore
+import io.mywallet.app_air.walletcore.helpers.ExplorerHelpers
+import io.mywallet.app_air.walletcore.helpers.shouldHideNft
+import io.mywallet.app_air.walletcore.models.MMarketplace
+import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
+import io.mywallet.app_air.walletcore.moshi.ApiMwCardType.BLACK
+import io.mywallet.app_air.walletcore.moshi.ApiMwCardType.GOLD
+import io.mywallet.app_air.walletcore.moshi.ApiMwCardType.PLATINUM
+import io.mywallet.app_air.walletcore.moshi.ApiMwCardType.SILVER
+import io.mywallet.app_air.walletcore.stores.AccountStore
+import io.mywallet.app_air.walletcore.stores.NftStore
+import org.json.JSONObject
+
+@JsonClass(generateAdapter = true)
+data class MApiCheckNftDraftOptions(
+    val accountId: String,
+    val nfts: List<JSONObject>,
+    val toAddress: String,
+    val comment: String?,
+    val isNftBurn: Boolean
+)
+
+@JsonClass(generateAdapter = false)
+enum class ApiMwCardType {
+    @Json(name = "black")
+    BLACK,
+
+    @Json(name = "platinum")
+    PLATINUM,
+
+    @Json(name = "gold")
+    GOLD,
+
+    @Json(name = "silver")
+    SILVER,
+
+    @Json(name = "standard")
+    STANDARD
+}
+
+@JsonClass(generateAdapter = false)
+enum class ApiMwCardTextType {
+    @Json(name = "light")
+    LIGHT,
+
+    @Json(name = "dark")
+    DARK
+}
+
+@JsonClass(generateAdapter = false)
+enum class ApiMwCardBorderShineType {
+    @Json(name = "up")
+    UP,
+
+    @Json(name = "down")
+    DOWN,
+
+    @Json(name = "left")
+    LEFT,
+
+    @Json(name = "right")
+    RIGHT,
+
+    @Json(name = "radioactive")
+    RADIOACTIVE
+}
+
+@JsonClass(generateAdapter = true)
+data class ApiNftMetadata(
+    @Json(name = "lottie") val lottie: String? = null,
+    @Json(name = "imageUrl") val imageUrl: String? = null,
+    @Json(name = "fragmentUrl") val fragmentUrl: String? = null,
+    @Json(name = "mtwCardId") val mtwCardId: Int? = null,
+    @Json(name = "mtwCardType") val mtwCardType: ApiMwCardType? = null,
+    @Json(name = "mtwCardTextType") val mtwCardTextType: ApiMwCardTextType? = null,
+    @Json(
+        name = "mtwCardBorderShineType"
+    ) val mtwCardBorderShineType: ApiMwCardBorderShineType? = null,
+    @Json(name = "attributes") val attributes: List<Attribute?>? = null
+) {
+    companion object {
+        const val MW_CARD_BASE_URL = "https://static.mytonwallet.org/cards/"
+        const val MW_CARD_V2_BASE_URL = "https://static.mytonwallet.org/cards/v2/cards/"
+    }
+
+    data class Attribute(
+        @Json(name = "trait_type") val traitType: String?,
+        @Json(name = "value") val value: String?
+    )
+
+    fun cardImageUrl(mini: Boolean): String = if (mini) {
+        "${MW_CARD_BASE_URL}mini@3x/$mtwCardId.webp"
+    } else {
+        "${MW_CARD_V2_BASE_URL}$mtwCardId.webp"
+    }
+
+    val mwCardColors: Pair<Int, Int>
+        get() {
+            return when (mtwCardType) {
+                SILVER -> {
+                    Pair(
+                        Color.rgb(39, 39, 39),
+                        Color.rgb(152, 152, 152)
+                    )
+                }
+
+                GOLD -> {
+                    Pair(
+                        Color.rgb(76, 52, 3),
+                        Color.rgb(176, 125, 29)
+                    )
+                }
+
+                PLATINUM -> {
+                    Pair(
+                        Color.rgb(255, 255, 255),
+                        Color.rgb(119, 119, 127)
+                    )
+                }
+
+                BLACK -> {
+                    Pair(
+                        Color.rgb(206, 206, 207),
+                        Color.rgb(68, 69, 70)
+                    )
+                }
+
+                else -> {
+                    return if (mtwCardTextType == ApiMwCardTextType.LIGHT) {
+                        Pair(Color.WHITE, Color.WHITE)
+                    } else {
+                        Pair(Color.BLACK, Color.BLACK)
+                    }
+                }
+            }
+        }
+
+    val overlayLabelBackground: Int?
+        get() {
+            return when (mtwCardType) {
+                SILVER -> {
+                    Color.rgb(68, 68, 68)
+                }
+
+                GOLD -> {
+                    Color.rgb(101, 71, 10)
+                }
+
+                PLATINUM -> {
+                    Color.rgb(222, 222, 224)
+                }
+
+                BLACK -> {
+                    Color.rgb(171, 172, 173)
+                }
+
+                else -> {
+                    return null
+                }
+            }
+        }
+}
+
+@JsonClass(generateAdapter = false)
+enum class ApiNftInterface {
+    @Json(name = "default")
+    DEFAULT,
+
+    @Json(name = "ERC721")
+    ERC721,
+
+    @Json(name = "ERC1155")
+    ERC1155,
+
+    @Json(name = "compressed")
+    COMPRESSED,
+
+    @Json(name = "mplCore")
+    MPL_CORE
+}
+
+@JsonClass(generateAdapter = true)
+data class ApiNftCompression(
+    val tree: String? = null,
+    val dataHash: String? = null,
+    val creatorHash: String? = null,
+    val leafId: Int? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ApiNftSpamInfo(
+    val provider: String,
+    val isSpam: Boolean? = null,
+    val classifications: List<String>? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ApiNft(
+    // val index: Int?,
+    val chain: MBlockchain? = null,
+    val ownerAddress: String? = null,
+    val name: String? = null,
+    val address: String,
+    val thumbnail: String?,
+    val image: String?,
+    val description: String? = null,
+    val collectionName: String? = null,
+    val collectionAddress: String? = null,
+    val isOnSale: Boolean,
+    val isHidden: Boolean? = null,
+    val isOnFragment: Boolean? = null,
+    val isTelegramGift: Boolean? = null,
+    val isScam: Boolean? = null,
+    val spamInfo: ApiNftSpamInfo? = null,
+    val isUnverified: Boolean? = null,
+    // The indexer already serves blurred images for these, so this flag is informational
+    val isNsfw: Boolean? = null,
+    val metadata: ApiNftMetadata? = null,
+    val `interface`: ApiNftInterface? = null,
+    val compression: ApiNftCompression? = null
+) : WEquatable<ApiNft> {
+
+    companion object {
+        fun fromJson(jsonObject: JSONObject): ApiNft? {
+            val adapter = WalletCore.moshi.adapter(ApiNft::class.java)
+            return adapter.fromJson(jsonObject.toString())
+        }
+    }
+
+    fun toDictionary(): JSONObject {
+        val adapter = WalletCore.moshi.adapter(ApiNft::class.java)
+        return JSONObject(adapter.toJson(this))
+    }
+
+    fun isStandalone() = collectionName.isNullOrBlank()
+
+    val isMwCard: Boolean
+        get() {
+            return metadata?.mtwCardId != null
+        }
+    val isInstalledMwCard: Boolean
+        get() {
+            val accountId = AccountStore.activeAccountId ?: return false
+            val installedCard = WGlobalStorage.getCardBackgroundNft(accountId)
+            installedCard?.let {
+                val installedNft = fromJson(installedCard) ?: return false
+                return metadata?.mtwCardId == installedNft.metadata?.mtwCardId
+            }
+            return false
+        }
+    val isInstalledMwCardPalette: Boolean
+        get() {
+            val accountId = AccountStore.activeAccountId ?: return false
+            val installedPaletteNft = WGlobalStorage.getAccentColorNft(accountId)
+            installedPaletteNft?.let {
+                val installedNft = fromJson(installedPaletteNft) ?: return false
+                return metadata?.mtwCardId == installedNft.metadata?.mtwCardId
+            }
+            return false
+        }
+
+    var fragmentUrl: String? = when {
+        metadata?.fragmentUrl != null -> metadata.fragmentUrl
+
+        collectionName?.lowercase()?.contains("numbers") ?: false ->
+            MMarketplace.Fragment.numberUrl(name?.replace(Regex("[^0-9]"), "") ?: "")
+
+        else ->
+            MMarketplace.Fragment.usernameUrl(
+                name?.takeIf { it.length > 1 }?.substring(1) ?: ""
+            )
+    }
+
+    val isTonDns: Boolean
+        get() {
+            return collectionAddress == TON_DNS_COLLECTION
+        }
+    val tonDnsUrl: String
+        get() {
+            return "https://dns.ton.org/#${
+                name?.replace(
+                    Regex("\\.ton$", RegexOption.IGNORE_CASE),
+                    ""
+                )
+            }"
+        }
+
+    val isTelegramUsername: Boolean
+        get() {
+            return collectionAddress == TELEGRAM_USERNAMES_COLLECTION
+        }
+
+    fun scanUrl(network: MBlockchainNetwork): String {
+        val urlBuilder = Uri.Builder()
+            .appendPath("nft")
+            .appendPath(address)
+        return ExplorerHelpers.mwScanUrl(network, urlBuilder)
+    }
+
+    val collectionUrl: String?
+        get() {
+            return when (chain) {
+                MBlockchain.ton -> {
+                    collectionAddress?.let { MMarketplace.Getgems.collectionUrl(it) }
+                }
+
+                else -> {
+                    null
+                }
+            }
+        }
+
+    fun shouldHide(): Boolean = shouldHideNft(
+        isHiddenByUser = NftStore.nftData?.blacklistedNftAddresses?.contains(address) == true,
+        isWhitelisted = NftStore.nftData?.whitelistedNftAddresses?.contains(address) == true,
+        isHidden = isHidden == true,
+        isUnverified = isUnverified == true,
+        areUnverifiedNftsHidden = WGlobalStorage.getAreUnverifiedNftsHidden()
+    )
+
+    fun canRenew(): Boolean = NftStore.nftData?.expirationByAddress?.contains(address) == true
+
+    fun canLinkToAddress(): Boolean = isTonDns || isTelegramUsername
+
+    override fun isSame(comparing: WEquatable<*>): Boolean {
+        if (comparing is ApiNft) return address == comparing.address
+        return false
+    }
+
+    override fun isChanged(comparing: WEquatable<*>): Boolean {
+        if (comparing is ApiNft) {
+            return isHidden != comparing.isHidden ||
+                isUnverified != comparing.isUnverified ||
+                isOnSale != comparing.isOnSale
+        }
+        return true
+    }
+}

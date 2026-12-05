@@ -96,9 +96,9 @@ private enum TestAuth: AuthSupportProtocol {
     }
 
     static func invalidateSessions() async {}
-    static func setPasscode(_ passcode: String) async throws -> EnclaveToken { throw UnexpectedCall.error }
+    static func setPasscode(_ passcode: String, sessionKind: AuthSessionKind) async throws -> EnclaveToken { throw UnexpectedCall.error }
     static func changePasscode(to newPasscode: String, using authorizationToken: EnclaveToken) async throws { throw UnexpectedCall.error }
-    static func enableBiometrics(using authorizationToken: EnclaveToken) async throws -> EnclaveToken { throw UnexpectedCall.error }
+    static func enableBiometrics(using authorizationToken: EnclaveToken, sessionKind: AuthSessionKind) async throws -> EnclaveToken { throw UnexpectedCall.error }
     static func disableBiometrics(using authorizationToken: EnclaveToken) async throws { throw UnexpectedCall.error }
     static func authorizeWithPasscode(_ passcode: String, sessionKind: AuthSessionKind, extraUsages: Int) async throws -> EnclaveToken? { throw UnexpectedCall.error }
 

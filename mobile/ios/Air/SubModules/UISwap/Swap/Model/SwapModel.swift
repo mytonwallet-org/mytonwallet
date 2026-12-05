@@ -67,9 +67,10 @@ func estimateTicksToWait(failedAttempts: Int) -> Int {
               let rawAmount = hint.minimumAmount, let amount = MDouble(rawAmount), amount.value.isFinite,
               let sellingToken = input.sellingToken else { return nil }
         let minimum = amount.bigintAmount(decimals: sellingToken.decimals)
-        let step = powI64(10, max(0, sellingToken.decimals - 2))
+        let precision = sellingToken.preferredDecimals ?? 2
+        let step = powI64(10, max(0, sellingToken.decimals - precision))
         let roundedMinimum = (minimum + step - 1) / step * step
-        let value = TokenAmount(roundedMinimum, sellingToken).formatted(nil)
+        let value = TokenAmount(roundedMinimum, sellingToken).formatted(.defaultAdaptive)
         return L10n.swapOneToOne(value: value)
     }
 
@@ -110,11 +111,11 @@ func estimateTicksToWait(failedAttempts: Int) -> Int {
         self._account = accountContext
         let sellingToken = defaults.tokenIn
         let buyingToken = defaults.tokenOut
-        let tokenBalance = sellingToken.map { accountContext.balances[$0.slug] ?? 0 }
+        let tokenBalance = sellingToken.map { accountContext.balances[$0.tokenId] ?? 0 }
 
         let inputModel = SwapInputModel(
-            sellingTokenSlug: sellingToken?.slug,
-            buyingTokenSlug: buyingToken?.slug,
+            sellingToken: sellingToken,
+            buyingToken: buyingToken,
             tokenBalance: tokenBalance,
             accountContext: accountContext
         )
@@ -132,15 +133,15 @@ func estimateTicksToWait(failedAttempts: Int) -> Int {
             OnchainSwapFlow(validator: onchainValidator),
             CrosschainSwapFlow(validator: crosschainValidator)
         ])
-        self.currentTokenPair = (sellingToken?.slug, buyingToken?.slug)
+        self.currentTokenPair = (sellingToken?.tokenId, buyingToken?.tokenId)
         self.estimate = DraftEngine(
             debounce: { from, to in
                 // Only a typed amount on the same pair and side debounces;
                 // picks — tokens, side, Max, slippage — estimate now.
                 guard let from,
                       from.accountId == to.accountId,
-                      from.sellingSlug == to.sellingSlug,
-                      from.buyingSlug == to.buyingSlug,
+                      from.sellingTokenId == to.sellingTokenId,
+                      from.buyingTokenId == to.buyingTokenId,
                       from.side == to.side,
                       from.slippage == to.slippage,
                       case .exact = from.amount,
@@ -154,8 +155,8 @@ func estimateTicksToWait(failedAttempts: Int) -> Int {
                 // Estimates stay displayable for the same pair; changing
                 // either token clears them.
                 $0.accountId == $1.accountId
-                    && $0.sellingSlug == $1.sellingSlug
-                    && $0.buyingSlug == $1.buyingSlug
+                    && $0.sellingTokenId == $1.sellingTokenId
+                    && $0.buyingTokenId == $1.buyingTokenId
             },
             load: { [weak self] request, previous in
                 guard let self else { throw CancellationError() }
@@ -206,7 +207,7 @@ func estimateTicksToWait(failedAttempts: Int) -> Int {
     }
 
     func updateSwapType() {
-        let pair = (input.sellingToken?.slug, input.buyingToken?.slug)
+        let pair = (input.sellingToken?.tokenId, input.buyingToken?.tokenId)
         if pair != currentTokenPair {
             currentTokenPair = pair
             isValidPair = true
@@ -244,7 +245,7 @@ func estimateTicksToWait(failedAttempts: Int) -> Int {
         switch hint {
         case .receive(let chain, _), .belowMinimum(let chain):
             let buyingToken: ApiToken? = input.buyingToken
-            AppActions.showReceive(accountContext: $account, chain: chain, buyingToken: buyingToken?.slug)
+            AppActions.showReceive(accountContext: $account, chain: chain, buyingToken: buyingToken?.tokenId)
         case .intermediate(let token, _):
             input.userSelectedToken(token, side: .buying)
         case .external(_, let url):
@@ -334,7 +335,7 @@ func estimateTicksToWait(failedAttempts: Int) -> Int {
         }
     }
 
-    func confirmationAmounts() -> SwapConfirmationAmounts? {
+    private func confirmationAmounts(estimate: ApiSwapDexEstimateResponse?) -> SwapConfirmationAmounts? {
         guard
             let sellingToken = input.sellingToken,
             let buyingToken = input.buyingToken,
@@ -344,8 +345,8 @@ func estimateTicksToWait(failedAttempts: Int) -> Int {
             return nil
         }
         return SwapConfirmationAmounts(
-            selling: TokenAmount(sellingAmount, sellingToken),
-            buying: TokenAmount(buyingAmount, buyingToken)
+            selling: TokenAmount(estimate?.fromAmount.bigintAmount(decimals: sellingToken.decimals) ?? sellingAmount, sellingToken),
+            buying: TokenAmount(estimate?.toAmount.bigintAmount(decimals: buyingToken.decimals) ?? buyingAmount, buyingToken)
         )
     }
 
@@ -492,6 +493,7 @@ private extension SwapModel {
             isMaxAmount = false
         }
         let previousResult = previous?.stateUpdate
+        let previousDex = previousResult?.dexEstimate
         return SwapEstimateInput(
             accountId: request.accountId,
             selling: selling,
@@ -500,7 +502,8 @@ private extension SwapModel {
             isMaxAmount: isMaxAmount,
             maxAmount: input.maxAmount ?? input.tokenBalance,
             slippage: request.slippage,
-            previousNetworkFee: previousResult?.dexEstimate?.networkFee,
+            previousNetworkFee: previousDex?.networkFee,
+            previousDieselFee: previousDex?.dieselStatus == .available ? previousDex?.dieselFee : nil,
             cexLabel: swapType == .onChain || swapType == .crosschainInsideWallet ? nil : previousResult?.cexEstimate?.cexLabel
         )
     }
@@ -532,6 +535,7 @@ private extension SwapModel {
     func currentPresentationContext(for state: SwapEstimateModel) -> SwapPresentationContext? {
         guard let sellingToken = input.sellingToken, let buyingToken = input.buyingToken else { return nil }
         let presented = quotedSwapType(for: state)
+        let confirmation = confirmationAmounts(estimate: state.dexEstimate)
         return SwapPresentationContext(
             swapType: presented,
             isValidPair: isValidPair,
@@ -540,11 +544,11 @@ private extension SwapModel {
             validationInput: SwapValidationInput(
                 sellingToken: sellingToken,
                 buyingToken: buyingToken,
-                sellingAmount: input.sellingAmount,
+                sellingAmount: confirmation?.selling.amount ?? input.sellingAmount,
                 maxAmount: input.maxAmount,
                 swapType: presented
             ),
-            confirmationAmounts: confirmationAmounts(),
+            confirmationAmounts: confirmation,
             account: currentAccountSnapshot()
         )
     }
@@ -555,16 +559,7 @@ private extension SwapModel {
 
     func refreshInputMaxAmountContext(notifyAmountChange: Bool = true) {
         guard let sellingToken = input.sellingToken else { return }
-        guard let nativeToken = TokenStore.tokens[sellingToken.nativeTokenSlug] else {
-            input.updateMaxAmountContext(
-                swapType: swapType,
-                fullNetworkFee: nil,
-                notifyAmountChange: notifyAmountChange
-            )
-            return
-        }
-
-        let nativeTokenInBalance = $account.balances[nativeToken.slug]
+        let nativeTokenInBalance = $account.balances[sellingToken.nativeTokenId] ?? 0
         let presented = quotedSwapType(for: estimateState)
         let context = flow(for: presented).maxAmountContext(
             swapType: presented,

@@ -1,14 +1,12 @@
 import React, { memo } from '../../lib/teact/teact';
 
-import buildClassName from '../../util/buildClassName';
+import { APP_THIRD_PARTY_PROVIDERS_URL } from '../../config';
 import getTestId from '../../util/getTestId';
 
 import useLang from '../../hooks/useLang';
 
 import TradeHeaderMenu from './TradeHeaderMenu';
 import TradeMenuRow from './TradeMenuRow';
-
-import styles from './TokenTrade.module.scss';
 
 type TokenTradeDetailsMode = 'card' | 'dex' | 'cex';
 
@@ -20,7 +18,6 @@ interface OwnProps {
   minimumReceived?: string;
   slippage: number;
   providerName?: string;
-  onProviderInfoClick: NoneToVoidFunction;
   onSlippageClick: NoneToVoidFunction;
 }
 
@@ -33,7 +30,6 @@ function TokenTradeMenu({
   minimumReceived,
   slippage,
   providerName,
-  onProviderInfoClick,
   onSlippageClick,
 }: OwnProps) {
   const lang = useLang();
@@ -44,22 +40,18 @@ function TokenTradeMenu({
       onSlippageClick();
     }
 
-    function handleProviderInfoClick() {
-      closeMenu();
-      onProviderInfoClick();
-    }
-
     const noDataText = lang('No Data');
 
     return (
       <>
         <TradeMenuRow title={lang('Exchange Rate')} value={exchangeRate} emptyValue={noDataText} />
-        {mode === 'cex' && (
+        {mode !== 'dex' && (
           <TradeMenuRow
-            title={lang('Cross-chain Provider')}
+            title={lang('Provider')}
             value={providerName}
             emptyValue={noDataText}
-            titleAddon={renderProviderHelp(handleProviderInfoClick)}
+            href={APP_THIRD_PARTY_PROVIDERS_URL}
+            onClick={closeMenu}
           />
         )}
         {mode === 'dex' && (
@@ -92,20 +84,6 @@ function TokenTradeMenu({
 
   function renderHint(messages: string[]) {
     return messages.map((message) => <span>{message}</span>);
-  }
-
-  function renderProviderHelp(onClick: NoneToVoidFunction) {
-    return (
-      <button
-        type="button"
-        className={styles.menuProviderHelp}
-        aria-label={lang('Cross-chain Provider')}
-        disabled={!providerName}
-        onClick={onClick}
-      >
-        <i className={buildClassName(styles.menuTooltipIcon, 'icon-question')} aria-hidden />
-      </button>
-    );
   }
 
   return (

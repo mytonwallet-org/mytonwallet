@@ -9,7 +9,7 @@ import { validateDexSwapTransfers } from './swap';
 
 const mockGetContractInfo = jest.fn();
 const mockResolveTokenWalletAddress = jest.fn();
-const mockGetTokenByAddress = jest.fn();
+const mockGetTokenById = jest.fn();
 
 jest.mock('./wallet', () => ({ getContractInfo: (...args: unknown[]) => mockGetContractInfo(...args) }));
 jest.mock('./util/tonCore', () => ({
@@ -18,7 +18,7 @@ jest.mock('./util/tonCore', () => ({
 }));
 jest.mock('../../common/tokens', () => ({
   ...jest.requireActual('../../common/tokens'),
-  getTokenByAddress: (...args: unknown[]) => mockGetTokenByAddress(...args),
+  getTokenById: (...args: unknown[]) => mockGetTokenById(...args),
 }));
 
 const OWNER = 'EQALlDeWN7gL49-tvhl5ZR28r8iSHKDLR78zP0F9dk6oYULB';
@@ -31,7 +31,8 @@ const ACCOUNT = { type: 'mnemonic', byChain: { ton: { version: 'W5' } } } as unk
 
 function request(overrides: Partial<ApiSwapBuildTransactionRequest> = {}) {
   return {
-    from: MASTER, to: 'TON', fromAddress: OWNER, fromAmount: '1',
+    // The real request shape: `buildSwapBuildRequest` names both assets by token ID
+    from: `ton:${MASTER}`, to: 'ton:native', fromAddress: OWNER, fromAmount: '1',
     toAmount: '0.0074', toMinAmount: '0.007326', slippage: 1,
     ourFee: '0.00875', dieselFee: '0', ...overrides,
   } as ApiSwapBuildTransactionRequest;
@@ -72,7 +73,9 @@ function transfers(main: Partial<TonTransferParams> = {}, fee: Partial<TonTransf
 describe('direct Uranus sell validation', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockGetTokenByAddress.mockReturnValue({ decimals: 9, tokenAddress: MASTER });
+    mockGetTokenById.mockImplementation((tokenId: string) => (
+      tokenId === `ton:${MASTER}` ? { decimals: 9, tokenAddress: MASTER } : undefined
+    ));
     mockResolveTokenWalletAddress.mockResolvedValue(WALLET);
     mockGetContractInfo.mockImplementation((_network, address) => Promise.resolve(
       address === MASTER

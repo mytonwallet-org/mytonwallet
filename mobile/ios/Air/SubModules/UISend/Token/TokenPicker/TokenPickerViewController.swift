@@ -16,26 +16,26 @@ final class TokenPickerViewController: WViewController {
     
     var walletTokens = [MTokenBalance]()
     private var hiddenWalletTokens = [MTokenBalance]()
-    private var walletTokensBySlug: [String: MTokenBalance] = [:]
-    private var showingTokenSlugs = [String]()
-    private var showingHiddenTokenSlugs = [String]()
+    private var walletTokensByTokenId: [String: MTokenBalance] = [:]
+    private var showingTokenIds = [String]()
+    private var showingHiddenTokenIds = [String]()
     var keyword = String()
     private var tokenSearch = WalletCoreTokenSearch()
     private var tokenSearchNeedsUpdate = true
     
     let accountId: String
     let isMultichain: Bool
-    var currentTokenSlug: String
+    var currentTokenId: String
     var onSelect: (ApiToken) -> ()
     
     public init(accountId: String,
                 isMultichain: Bool,
                 presentation: MTokenBalance.Presentation,
-                currentTokenSlug: String,
+                currentTokenId: String,
                 onSelect: @escaping (ApiToken) -> ()) {
         self.accountId = accountId
         self.isMultichain = isMultichain
-        self.currentTokenSlug = currentTokenSlug
+        self.currentTokenId = currentTokenId
         self.onSelect = onSelect
         super.init(nibName: nil, bundle: nil)
         updateWalletTokens(with: presentation)
@@ -68,7 +68,7 @@ final class TokenPickerViewController: WViewController {
         }
     }
     private struct Item: Hashable {
-        let tokenSlug: String
+        let tokenId: String
     }
 
     private var dataSources: [TokenPickerCategory: UICollectionViewDiffableDataSource<Section, Item>] = [:]
@@ -103,7 +103,7 @@ final class TokenPickerViewController: WViewController {
         contentView = TokenPickerContentView(parent: self) { [unowned self] category in
             makeCollectionView(for: category)
         }
-        contentView.searchBar.onTextChange = { [weak self] text in
+        contentView.onSearchTextChange = { [weak self] text in
             guard let self else { return }
             keyword = text
             filterWalletTokens()
@@ -116,23 +116,23 @@ final class TokenPickerViewController: WViewController {
         let collectionView = UICollectionView(frame: .zero, collectionViewLayout: makeLayout(for: category))
         let cellRegistration = UICollectionView.CellRegistration<TokenCell, Item> { [weak self] cell, _, item in
             guard let self else { return }
-            guard let walletToken = self.walletTokensBySlug[item.tokenSlug] else {
+            guard let walletToken = self.walletTokensByTokenId[item.tokenId] else {
                 cell.configure(
-                    with: .init(tokenSlug: item.tokenSlug, balance: 0, isStaking: false),
+                    with: .init(tokenId: item.tokenId, balance: 0, isStaking: false),
                     isAvailable: true,
-                    isCurrentSelection: item.tokenSlug == self.currentTokenSlug
+                    isCurrentSelection: item.tokenId == self.currentTokenId
                 ) {}
                 return
             }
             cell.configure(
                 with: walletToken,
                 isAvailable: true,
-                isCurrentSelection: item.tokenSlug == self.currentTokenSlug
+                isCurrentSelection: item.tokenId == self.currentTokenId
             ) { [weak self] in
                 guard let self else { return }
-                if let token = TokenStore.tokens[item.tokenSlug] {
+                if let token = TokenStore.tokens[item.tokenId] {
                     if !keyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        tokenSearch.recordSelection(tokenSlug: token.slug, accountID: accountId)
+                        tokenSearch.recordSelection(tokenId: token.tokenId, accountID: accountId)
                     }
                     self.view.endEditing(true)
                     self.onSelect(token)
@@ -169,40 +169,40 @@ final class TokenPickerViewController: WViewController {
 
     func filterWalletTokens() {
         contentView.updateCategories(TokenPickerCategory.getAvailableCategories(
-            tokenSlugs: selectableWalletTokens(walletTokens + hiddenWalletTokens).map(\.tokenSlug)
+            tokenIds: selectableWalletTokens(walletTokens + hiddenWalletTokens).map(\.tokenId)
         ))
         let normalizedKeyword = keyword.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalizedKeyword.isEmpty else {
-            showingTokenSlugs = selectableWalletTokens(walletTokens).map(\.tokenSlug)
-            showingHiddenTokenSlugs = []
+            showingTokenIds = selectableWalletTokens(walletTokens).map(\.tokenId)
+            showingHiddenTokenIds = []
             applySnapshot(animated: false)
             return
         }
-        let visibleSlugs = Set(selectableWalletTokens(walletTokens).map(\.tokenSlug))
-        let hiddenSlugs = Set(selectableWalletTokens(hiddenWalletTokens).map(\.tokenSlug))
+        let visibleTokenIds = Set(selectableWalletTokens(walletTokens).map(\.tokenId))
+        let hiddenTokenIds = Set(selectableWalletTokens(hiddenWalletTokens).map(\.tokenId))
         if tokenSearchNeedsUpdate {
-            let candidates = visibleSlugs.union(hiddenSlugs).compactMap { TokenStore.tokens[$0] }
+            let candidates = visibleTokenIds.union(hiddenTokenIds).compactMap { TokenStore.tokens[$0] }
             tokenSearch.update(
                 accountID: accountId,
                 tokens: candidates,
                 balances: BalanceDataStore.walletTokensData(accountId: accountId)?.allTokenBalances
                     ?? walletTokens + hiddenWalletTokens,
-                trackedTokenSlugs: AssetsAndActivityDataStore.data(accountId: accountId)?.importedSlugs ?? []
+                trackedTokenIds: AssetsAndActivityDataStore.data(accountId: accountId)?.importedTokenIds ?? []
             )
             tokenSearchNeedsUpdate = false
         }
-        let rankedSlugs = tokenSearch.search(normalizedKeyword)
-        showingTokenSlugs = rankedSlugs.filter { visibleSlugs.contains($0) }
-        showingHiddenTokenSlugs = rankedSlugs.filter { hiddenSlugs.contains($0) && !visibleSlugs.contains($0) }
+        let rankedTokenIds = tokenSearch.search(normalizedKeyword)
+        showingTokenIds = rankedTokenIds.filter { visibleTokenIds.contains($0) }
+        showingHiddenTokenIds = rankedTokenIds.filter { hiddenTokenIds.contains($0) && !visibleTokenIds.contains($0) }
         applySnapshot(animated: false)
     }
 
     private func selectableWalletTokens(_ tokens: [MTokenBalance]) -> [MTokenBalance] {
         tokens.filter { walletToken in
-            guard TokenStore.tokens[walletToken.tokenSlug]?.type == .lp_token else {
+            guard TokenStore.tokens[walletToken.tokenId]?.type == .lp_token else {
                 return true
             }
-            return walletToken.balance > 0 || walletToken.tokenSlug == currentTokenSlug
+            return walletToken.balance > 0 || walletToken.tokenId == currentTokenId
         }
     }
     
@@ -210,13 +210,13 @@ final class TokenPickerViewController: WViewController {
         for category in contentView.categories {
             guard let dataSource = dataSources[category] else { continue }
             var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
-            let visibleSlugs = showingTokenSlugs.filter { category.shouldInclude(tokenSlug: $0) }
-            let hiddenSlugs = showingHiddenTokenSlugs.filter { category.shouldInclude(tokenSlug: $0) }
+            let visibleTokenIds = showingTokenIds.filter { category.shouldInclude(tokenId: $0) }
+            let hiddenTokenIds = showingHiddenTokenIds.filter { category.shouldInclude(tokenId: $0) }
             snapshot.appendSections([.main])
-            snapshot.appendItems(visibleSlugs.map { Item(tokenSlug: $0) }, toSection: .main)
-            if !hiddenSlugs.isEmpty {
+            snapshot.appendItems(visibleTokenIds.map { Item(tokenId: $0) }, toSection: .main)
+            if !hiddenTokenIds.isEmpty {
                 snapshot.appendSections([.hidden])
-                snapshot.appendItems(hiddenSlugs.map { Item(tokenSlug: $0) }, toSection: .hidden)
+                snapshot.appendItems(hiddenTokenIds.map { Item(tokenId: $0) }, toSection: .hidden)
             }
             let existingItems = Set(dataSource.snapshot().itemIdentifiers)
             snapshot.reconfigureItems(snapshot.itemIdentifiers.filter { existingItems.contains($0) })
@@ -238,13 +238,13 @@ extension TokenPickerViewController {
     private func updateWalletTokens(with presentation: MTokenBalance.Presentation) {
         walletTokens = presentation.visible.filter { !$0.isStaking }
         hiddenWalletTokens = presentation.hidden.filter { !$0.isStaking }
-        walletTokensBySlug = Dictionary(
+        walletTokensByTokenId = Dictionary(
             uniqueKeysWithValues: (walletTokens + hiddenWalletTokens).map {
-                ($0.tokenSlug, $0)
+                ($0.tokenId, $0)
             }
         )
-        showingTokenSlugs = selectableWalletTokens(walletTokens).map(\.tokenSlug)
-        showingHiddenTokenSlugs = []
+        showingTokenIds = selectableWalletTokens(walletTokens).map(\.tokenId)
+        showingHiddenTokenIds = []
     }
 }
 

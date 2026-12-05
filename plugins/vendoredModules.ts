@@ -35,7 +35,7 @@ export function vendoredModules(libDir: string): Plugin {
   };
 
   return {
-    name: 'mtw:vendored-modules',
+    name: 'mw:vendored-modules',
     enforce: 'pre',
     transform: {
       filter: { id: { include: Object.keys(wrappers) } },

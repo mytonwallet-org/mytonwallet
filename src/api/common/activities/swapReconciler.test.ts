@@ -14,6 +14,7 @@ import {
   wallet3,
 } from '../../../../tests/helpers/swapReconcilerFixtures';
 import {
+  labelPerpsDepositActivities,
   preserveActivityStatusProgress,
   projectSwapActivities,
   reconcileActivityUpdate,
@@ -37,7 +38,7 @@ const transactionActivity = (
   timestamp: NOW,
   amount: 1n,
   fee: 0n,
-  slug: 'bitcoin',
+  tokenId: 'bitcoin',
   fromAddress: 'from',
   toAddress: 'to',
   isIncoming: true,
@@ -51,12 +52,12 @@ const swapActivity = (overrides: Partial<ApiSwapActivity> = {}): ApiSwapActivity
   id: 'swap-id::backend-swap',
   timestamp: NOW,
   status: 'pending',
-  from: 'ton-eqd0vdsane',
-  to: 'ton-eqaj8uwd7e',
+  from: 'ton:EQD0vdSA_NedR9uvbgN9EikRX-suesDxGeFg69XQMavfLqIw',
+  to: 'ton:EQAJ8uWd7EBqsmpSWaRdf_I-8R8-XHwh3gsNKhy-UrdrPcUo',
   fromAmount: '1',
   toAmount: '2',
-  fromTokenSlug: 'toncoin',
-  toTokenSlug: 'usdt',
+  fromTokenId: 'ton:native',
+  toTokenId: 'usdt',
   hashes: [],
   ...overrides,
 } as ApiSwapActivity);
@@ -127,6 +128,86 @@ describe('preserveActivityStatusProgress', () => {
     expect(preserveActivityStatusProgress(settled, stale)).toMatchObject({
       status: 'failed', toAmount: '1', lifi: { outcome: 'refunded' },
     });
+  });
+});
+
+describe('preserveActivityStatusProgress for a DEX summary settled by its chain legs', () => {
+  const reconciliation = (hiddenSourceActionIds: string[]) => ({
+    operationId: 'swap:swap-id',
+    sourceActionIds: ['swap-id::backend-swap', ...hiddenSourceActionIds],
+    hiddenSourceActionIds,
+    reason: 'ton-aggregated-swap' as const,
+  });
+  const settled = swapActivity({
+    status: 'completed', toAmount: '3', extra: { reconciliation: reconciliation(['leg-1', 'leg-2']) },
+  });
+
+  it('keeps it over a row that knows none or a part of its legs', () => {
+    const withoutLegs = swapActivity({ status: 'pendingTrusted', extra: { reconciliation: reconciliation([]) } });
+    const withOneLeg = swapActivity({ status: 'completed', extra: { reconciliation: reconciliation(['leg-2']) } });
+    const rawBackendRow = swapActivity({ status: 'failed' });
+
+    expect(preserveActivityStatusProgress(settled, withoutLegs)).toBe(settled);
+    expect(preserveActivityStatusProgress(settled, withOneLeg)).toBe(settled);
+    expect(preserveActivityStatusProgress(settled, rawBackendRow)).toBe(settled);
+  });
+
+  it('keeps it over a row that is still in progress, whatever legs that one knows', () => {
+    const inProgress = swapActivity({ status: 'pendingTrusted', extra: { reconciliation: reconciliation(['leg-3']) } });
+
+    expect(preserveActivityStatusProgress(settled, inProgress)).toBe(settled);
+  });
+
+  it('gives way to a row that knows the same legs or another one', () => {
+    const withSameLegs = swapActivity({
+      status: 'completed', extra: { reconciliation: reconciliation(['leg-1', 'leg-2']) },
+    });
+    const withAnotherLeg = swapActivity({ status: 'completed', extra: { reconciliation: reconciliation(['leg-3']) } });
+
+    expect(preserveActivityStatusProgress(settled, withSameLegs)).toBe(withSameLegs);
+    expect(preserveActivityStatusProgress(settled, withAnotherLeg)).toBe(withAnotherLeg);
+  });
+
+  it('gives way to the raw actions of a route that failed in part', () => {
+    const deaggregated = swapActivity({
+      status: 'failed',
+      shouldHide: true,
+      extra: { reconciliation: { ...reconciliation([]), reason: 'ton-partial-failure-deaggregated' } },
+    });
+
+    expect(preserveActivityStatusProgress(settled, deaggregated)).toBe(deaggregated);
+  });
+
+  it('does not hold back a summary that is still in progress', () => {
+    const inProgress = { ...settled, status: 'pendingTrusted' as const };
+    const completedByBackend = swapActivity({ status: 'completed' });
+
+    expect(preserveActivityStatusProgress(inProgress, completedByBackend)).toBe(completedByBackend);
+  });
+
+  it('gives way to a provider row when the stored copy has lost its provider details', () => {
+    const lifi = { quotedTo: 'arbitrum:native', quotedToAmount: '2', outcome: 'refunded' as const };
+    const refunded = swapActivity({ status: 'failed', toAmount: '0.975', lifi });
+    const bridged = swapActivity({ status: 'completed', toAmount: '4', layerzero: { quoteId: 'quote' } });
+
+    expect(preserveActivityStatusProgress(settled, refunded)).toBe(refunded);
+    expect(preserveActivityStatusProgress(settled, bridged)).toBe(bridged);
+  });
+
+  it('leaves the rows a provider or a bridge settles to their backend status', () => {
+    const cex = { payinAddress: 'in', payoutAddress: 'out', transactionId: 'id', status: 'finished' as const };
+    const settledCex = { ...settled, cex };
+    const incomingCex = swapActivity({ status: 'completed', toAmount: '4', cex });
+
+    expect(preserveActivityStatusProgress(settledCex, incomingCex)).toBe(incomingCex);
+
+    const lifi = { quotedTo: 'arbitrum:native', quotedToAmount: '2' };
+    const incomingLifi = swapActivity({ status: 'completed', toAmount: '4', lifi });
+    expect(preserveActivityStatusProgress({ ...settled, lifi }, incomingLifi)).toBe(incomingLifi);
+
+    const layerzero = { quoteId: 'quote' };
+    const incomingLayerzero = swapActivity({ status: 'completed', toAmount: '4', layerzero });
+    expect(preserveActivityStatusProgress({ ...settled, layerzero }, incomingLayerzero)).toBe(incomingLayerzero);
   });
 });
 
@@ -260,8 +341,8 @@ describe('projectSwapActivities', () => {
     expect(swap.extra?.mtwAggregator).toEqual({
       traceId: 'llavy3Q/XBVWY/2TFi6RXeh7N1c1bwaHMm0T43ny0O8=',
       swapIds: [chainRows[0].id],
-      from: 'ton-eqd0vdsane',
-      to: 'ton-eqaj8uwd7e',
+      from: 'ton:EQD0vdSA_NedR9uvbgN9EikRX-suesDxGeFg69XQMavfLqIw',
+      to: 'ton:EQAJ8uWd7EBqsmpSWaRdf_I-8R8-XHwh3gsNKhy-UrdrPcUo',
     });
     expect(swap.externalMsgHashNorm).toBe(chainRows[0].externalMsgHashNorm); // the details loader reads the trace by it
     expect(swap.traceId).toBe('llavy3Q/XBVWY/2TFi6RXeh7N1c1bwaHMm0T43ny0O8=');
@@ -488,6 +569,77 @@ describe('reconcileActivityUpdate', () => {
     expect(idsWithStatus(visible(result.confirmedActivities))).toEqual([[cachedId, 'completed']]);
   });
 
+  describe('a settled DEX summary the platform already holds', () => {
+    const chainRows = activitiesFromSocketMessage(socketMessage(fixtures.case2WsActions, 'finalized'));
+    const [backendRow] = activitiesFromBackendRows([case2Row]);
+    const settled = projectSwapActivities(chainRows, [backendRow], { fromTime: chainRows[0].timestamp, toTime: NOW });
+    const settledRow = settled.find(({ id }) => id === backendRow.id) as ApiSwapActivity;
+    // The backend keeps the row pending for a while after the trace is final, and a history window that reaches
+    // the row without its trace delivers it alone
+    const [rowWithoutLegs] = projectSwapActivities([], [backendRow], { fromTime: 0, toTime: NOW });
+
+    it('starts from a completed summary and a backend row that is still pending', () => {
+      expect(settledRow.status).toBe('completed');
+      expect(settledRow.extra!.reconciliation!.hiddenSourceActionIds.sort()).toEqual(ids(chainRows).sort());
+      expect(rowWithoutLegs).toMatchObject({ id: backendRow.id, status: 'pendingTrusted' });
+    });
+
+    it('stays settled when the backend row arrives again without its legs', () => {
+      const result = reconcileActivityUpdate([], [rowWithoutLegs], undefined, settled);
+
+      expect(visible(result.upsert)).toEqual([settledRow]);
+      expect(visible(result.confirmedActivities)).toEqual([settledRow]);
+      expect(hiddenIds(result.upsert)).toEqual([]);
+    });
+
+    it('stays settled when the platform sends it back as recent context of a new local row', () => {
+      const localTransfer = transactionActivity({ id: 'transfer:local', tokenId: 'toncoin' });
+
+      const result = reconcileActivityUpdate([localTransfer], [settledRow], undefined);
+
+      expect(result.upsert).toEqual([settledRow]);
+    });
+
+    it('keeps a later status of a row that never had legs', () => {
+      const [completedWithoutLegs] = projectSwapActivities(
+        [], [{ ...backendRow, status: 'completed' }], { fromTime: 0, toTime: NOW },
+      );
+
+      const result = reconcileActivityUpdate([], [rowWithoutLegs], undefined, [completedWithoutLegs]);
+
+      expect(idsWithStatus(result.upsert)).toEqual([[backendRow.id, 'completed']]);
+    });
+
+    it('gives way to the finalized legs while it is still in progress', () => {
+      const pendingLegs = activitiesFromSocketMessage(socketMessage(fixtures.case2WsActions, 'pending'));
+      const inProgress = projectSwapActivities(pendingLegs, [backendRow], { fromTime: 0, toTime: NOW });
+      expect(idsWithStatus(visible(inProgress))).toEqual([[backendRow.id, 'pendingTrusted']]);
+
+      const result = reconcileActivityUpdate([], settled, undefined, inProgress);
+
+      const [summary] = visible(result.upsert);
+      expect(summary).toMatchObject({ id: backendRow.id, status: 'completed', toAmount: settledRow.toAmount });
+      expect(summary.extra!.reconciliation!.hiddenSourceActionIds.sort()).toEqual(ids(chainRows).sort());
+    });
+
+    it('stays settled when pending rows of its trace arrive after the finalized ones', () => {
+      const pendingLegs = activitiesFromSocketMessage(socketMessage(fixtures.case2WsActions, 'pending'));
+
+      const result = reconcileActivityUpdate([], [], pendingLegs, [settledRow]);
+
+      expect(result.upsert.filter(({ id }) => id === backendRow.id)).toEqual([]);
+      expect(result.pendingActivities!.every(({ shouldHide }) => shouldHide)).toBe(true);
+    });
+
+    it('is left out of the patch when the update does not concern it', () => {
+      const transfer = transactionActivity({ id: 'transfer:chain', tokenId: 'toncoin' });
+
+      const result = reconcileActivityUpdate([], [transfer], undefined, [settledRow]);
+
+      expect(ids(result.upsert)).toEqual([transfer.id]);
+    });
+  });
+
   it('retires the local rows of a multi-action trace once the chain has finalized it', () => {
     // A dapp transaction is emulated into one local row per message under the trace's external message hash; the
     // finalized trace brings two actions under that hash, so no row pairs one to one and all of them are retired.
@@ -601,7 +753,7 @@ describe('CEX swap (Near Intents, GRAM -> SOL)', () => {
       kind: 'transaction',
       id: payoutSignature,
       timestamp: completedRow.timestamp + 60_000,
-      slug: 'sol',
+      tokenId: 'solana:native',
       amount: 12841297n,
       isIncoming: true,
       fromAddress: 'DuSs7rCr7oTLHjM29QQ8NwDViaahTU58qqxaJVyAkgbn',
@@ -663,7 +815,7 @@ describe('CEX swap (Changelly, GRAM -> HYPE)', () => {
     kind: 'transaction',
     id: completedVersion.transactionIds.incoming!.hash,
     timestamp: completedVersion.timestamp + 90_000,
-    slug: 'hyperliquid',
+    tokenId: 'hyperliquid:native',
     amount: 332327440000000000n,
     isIncoming: true,
     fromAddress: '0x0000000000000000000000000000000000000001',
@@ -704,6 +856,275 @@ describe('CEX swap (Changelly, GRAM -> HYPE)', () => {
 function parseTraceId(activityId: string) {
   return activityId.split(':')[0];
 }
+
+describe('Near Intents perps deposits', () => {
+  const hash = `0x${'ab'.repeat(32)}`;
+
+  it('labels the chain transfer that carries the backend deposit hash as a futures deposit', () => {
+    const deposit = transactionActivity({ id: hash, isIncoming: false, status: 'completed' });
+    const other = transactionActivity({ id: `0x${'cd'.repeat(32)}`, isIncoming: false, status: 'completed' });
+
+    const labeled = labelPerpsDepositActivities([deposit, other], [{ hash }]);
+
+    expect(labeled[0]).toMatchObject({ id: hash, type: 'perps_deposit' });
+    expect(labeled[1].kind === 'transaction' && labeled[1].type).toBeUndefined();
+  });
+
+  it('does not label a transfer already hidden under a swap', () => {
+    const hidden = transactionActivity({ id: hash, isIncoming: false, shouldHide: true, status: 'completed' });
+
+    const [labeled] = labelPerpsDepositActivities([hidden], [{ hash }]);
+
+    expect(labeled.shouldHide).toBe(true);
+    expect(labeled.kind === 'transaction' && labeled.type).toBeUndefined();
+  });
+
+  it('labels every outgoing row of the trace the stored hash belongs to', () => {
+    const messageHash = 'r88RK47qBJ8W2wtnyP8nOa0jNVLUfmr+Lax4yaLepZw=';
+    const transactionHash = 'l6dtlpTShFm6UcQgKl8BHynUq1EaMLuZuNAYsOKdjJ8=';
+    const transfer = transactionActivity({
+      id: `${transactionHash}:118931223000012-1`,
+      traceId: transactionHash,
+      isIncoming: false,
+      status: 'completed',
+      externalMsgHashNorm: messageHash,
+      amount: 5n,
+    });
+    const fee = transactionActivity({
+      id: `${transactionHash}:118931223000012-2`,
+      traceId: transactionHash,
+      isIncoming: false,
+      status: 'completed',
+      externalMsgHashNorm: messageHash,
+      amount: 1n,
+    });
+    const other = transactionActivity({
+      id: `0x${'cd'.repeat(32)}`,
+      isIncoming: false,
+      status: 'completed',
+    });
+
+    const labeled = labelPerpsDepositActivities([transfer, fee, other], [{ hash: messageHash }]);
+
+    expect(labeled[0]).toMatchObject({ id: transfer.id, type: 'perps_deposit' });
+    expect(labeled[1]).toMatchObject({ id: fee.id, type: 'perps_deposit' });
+    expect(labeled[2].kind === 'transaction' && labeled[2].type).toBeUndefined();
+  });
+
+  it('keeps the futures-deposit label when the chain transaction replaces the local row', () => {
+    const local = transactionActivity({
+      id: `${hash}:0:local`,
+      type: 'perps_deposit',
+      isIncoming: false,
+      status: 'pendingTrusted',
+      externalMsgHashNorm: hash,
+    });
+    const confirmed = transactionActivity({
+      id: hash,
+      isIncoming: false,
+      status: 'completed',
+      externalMsgHashNorm: hash,
+    });
+
+    const result = reconcileActivityUpdate([local], [confirmed], []);
+
+    expect(result.confirmedActivities[0]).toMatchObject({ id: hash, type: 'perps_deposit' });
+  });
+
+  it('keeps the swap of the deposit when the chain transaction replaces the local row', () => {
+    const perpsDeposit = { swapId: 'swap-1', depositAddress: 'UQDeposit' };
+    const local = transactionActivity({
+      id: `${hash}:0:local`,
+      type: 'perps_deposit',
+      isIncoming: false,
+      status: 'pendingTrusted',
+      externalMsgHashNorm: hash,
+      extra: { perpsDeposit },
+    });
+    const confirmed = transactionActivity({
+      id: hash,
+      isIncoming: false,
+      status: 'completed',
+      externalMsgHashNorm: hash,
+      extra: { queryId: '7' },
+    });
+
+    const result = reconcileActivityUpdate([local], [confirmed], []);
+
+    expect(result.confirmedActivities[0].extra).toEqual({ queryId: '7', perpsDeposit });
+  });
+
+  describe('kept by the backend as a swap', () => {
+    const cex = {
+      payinAddress: '0xDepositAddress',
+      payoutAddress: '0xPerpsWallet',
+      status: 'confirming' as const,
+      transactionId: 'a16d2003',
+    };
+    const depositSwap = swapActivity({
+      id: '4242::backend-swap',
+      status: 'pendingTrusted',
+      from: 'ethereum:native',
+      to: 'hypercore:0x6d1e7cde53ba9467b783cb7c530ce054',
+      hashes: [hash],
+      cexLabel: 'near-intents',
+      cex,
+      perpsDeposit: { activityId: '22222222-2222-4222-8222-222222222222' },
+    });
+    const local = transactionActivity({
+      id: `${hash}:0:local`,
+      type: 'perps_deposit',
+      isIncoming: false,
+      status: 'pendingTrusted',
+      externalMsgHashNorm: hash,
+    });
+    const confirmed = transactionActivity({ id: hash, isIncoming: false, status: 'completed' });
+    const pendingDeposit = {
+      backendSwapId: '4242', swapId: 'a16d2003', depositAddress: '0xDepositAddress', status: 'pending' as const,
+    };
+
+    it('stays the deposit activity, and its swap never shows', () => {
+      const result = reconcileActivityUpdate([local], [depositSwap], []);
+
+      expect(visible(result.confirmedActivities)).toEqual([]);
+      expect(hiddenIds(result.confirmedActivities)).toEqual([depositSwap.id]);
+      expect(visible(result.upsert)).toEqual([{ ...local, extra: { perpsDeposit: pendingDeposit } }]);
+      expect(result.removeIds).toEqual([]);
+    });
+
+    it('is followed from the moment its swap arrives, on a transfer that so far only named the exchange', () => {
+      const sent = { ...local, extra: { perpsDeposit: { swapId: 'a16d2003', depositAddress: '0xDepositAddress' } } };
+
+      const result = reconcileActivityUpdate([sent], [depositSwap], []);
+
+      expect(visible(result.upsert)).toEqual([{ ...sent, extra: { perpsDeposit: pendingDeposit } }]);
+    });
+
+    it('is still followed when the chain row replaces the transfer and the swap is not at hand', () => {
+      const followed = { ...local, extra: { perpsDeposit: pendingDeposit } };
+
+      const result = reconcileActivityUpdate([followed], [confirmed], []);
+
+      expect(visible(result.confirmedActivities)).toEqual([{
+        ...confirmed, type: 'perps_deposit', extra: { perpsDeposit: pendingDeposit },
+      }]);
+    });
+
+    it('is still followed when the chain row comes named by the journal alone', () => {
+      const followed = { ...local, extra: { perpsDeposit: pendingDeposit } };
+      const named = {
+        ...confirmed,
+        type: 'perps_deposit' as const,
+        extra: { perpsDeposit: { swapId: 'a16d2003', depositAddress: '0xDepositAddress' } },
+      };
+
+      const result = reconcileActivityUpdate([followed], [named], []);
+
+      expect(visible(result.confirmedActivities)).toEqual([{ ...named, extra: { perpsDeposit: pendingDeposit } }]);
+    });
+
+    it('is still pending once the chain confirms the transfer, until the exchange answers', () => {
+      const result = reconcileActivityUpdate([local], [confirmed], [], [depositSwap]);
+
+      expect(visible(result.confirmedActivities)).toEqual([{
+        ...confirmed, type: 'perps_deposit', extra: { perpsDeposit: pendingDeposit },
+      }]);
+      expect(result.removeIds).toEqual([local.id]);
+    });
+
+    it('ends once the exchange credits the Futures balance', () => {
+      const waiting = { ...confirmed, type: 'perps_deposit' as const, extra: { perpsDeposit: pendingDeposit } };
+      const credited = { ...depositSwap, status: 'completed' as const, cex: { ...cex, status: 'finished' as const } };
+
+      const result = reconcileActivityUpdate([], [credited], [], [waiting]);
+
+      expect(visible(result.upsert)).toEqual([{
+        ...waiting, extra: { perpsDeposit: { ...pendingDeposit, status: 'completed' } },
+      }]);
+    });
+
+    it.each([
+      ['refunded', 'refunded'],
+      ['failed', 'failed'],
+      ['expired', 'failed'],
+    ] as const)('reads as failed once the exchange ends as %s', (cexStatus, depositStatus) => {
+      const waiting = { ...confirmed, type: 'perps_deposit' as const, extra: { perpsDeposit: pendingDeposit } };
+      const ended = { ...depositSwap, status: 'failed' as const, cex: { ...cex, status: cexStatus } };
+
+      const result = reconcileActivityUpdate([], [ended], [], [waiting]);
+
+      expect(visible(result.upsert)).toEqual([{
+        ...waiting, status: 'failed', extra: { perpsDeposit: { ...pendingDeposit, status: depositStatus } },
+      }]);
+    });
+
+    it('has failed once the chain fails its transfer, while the exchange still waits for it', () => {
+      const failedTransfer = { ...confirmed, status: 'failed' as const };
+
+      const projected = projectSwapActivities([failedTransfer], [depositSwap], { fromTime: 0, toTime: NOW });
+
+      expect(visible(projected)).toEqual([{
+        ...failedTransfer, type: 'perps_deposit', extra: { perpsDeposit: { ...pendingDeposit, status: 'failed' } },
+      }]);
+    });
+
+    it('leaves a hidden row of the transfer\'s trace hidden', () => {
+      const hiddenRow = transactionActivity({
+        id: `0x${'cd'.repeat(32)}`, isIncoming: false, status: 'completed', externalMsgHashNorm: hash, shouldHide: true,
+      });
+
+      const projected = projectSwapActivities([confirmed, hiddenRow], [depositSwap], { fromTime: 0, toTime: NOW });
+
+      expect(projected.find(({ id }) => id === hiddenRow.id)).toEqual(hiddenRow);
+    });
+
+    it('stays failed when the chain reports its transfer again and the swap is not at hand', () => {
+      const refunded = {
+        ...confirmed,
+        type: 'perps_deposit' as const,
+        status: 'failed' as const,
+        extra: { perpsDeposit: { ...pendingDeposit, status: 'refunded' as const } },
+      };
+
+      const result = reconcileActivityUpdate([], [confirmed], [], [refunded]);
+
+      expect(visible(result.confirmedActivities)).toEqual([refunded]);
+    });
+
+    it('is not sent to the platform again while the exchange says nothing new', () => {
+      const waiting = { ...confirmed, type: 'perps_deposit' as const, extra: { perpsDeposit: pendingDeposit } };
+
+      const result = reconcileActivityUpdate([], [depositSwap], [], [waiting]);
+
+      expect(visible(result.upsert)).toEqual([]);
+    });
+
+    it('shows as the deposit in a loaded slice of the history, with its swap hidden', () => {
+      const projected = projectSwapActivities([confirmed], [depositSwap], { fromTime: 0, toTime: NOW });
+
+      expect(visible(projected)).toEqual([{
+        ...confirmed, type: 'perps_deposit', extra: { perpsDeposit: pendingDeposit },
+      }]);
+      expect(hiddenIds(projected)).toEqual([depositSwap.id]);
+    });
+
+    it('carries the memo the transfer was sent with', () => {
+      const withMemo = { ...depositSwap, cex: { ...cex, payinExtraId: 'memo-1' } };
+
+      const [deposit] = visible(projectSwapActivities([confirmed], [withMemo], { fromTime: 0, toTime: NOW }));
+
+      expect(deposit.extra?.perpsDeposit).toEqual({ ...pendingDeposit, depositMemo: 'memo-1' });
+    });
+
+    it('leaves a transfer its swap does not name as it is', () => {
+      const other = transactionActivity({ id: `0x${'cd'.repeat(32)}`, isIncoming: false, status: 'completed' });
+
+      const result = reconcileActivityUpdate([], [other], [], [depositSwap]);
+
+      expect(visible(result.confirmedActivities)).toEqual([other]);
+    });
+  });
+});
 
 describe('LayerZero settlement', () => {
   it.each(['completed', 'failed'] as const)('keeps VT pending after a %s source leg', (status) => {

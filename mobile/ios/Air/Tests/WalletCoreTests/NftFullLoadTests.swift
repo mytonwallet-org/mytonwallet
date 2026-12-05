@@ -133,19 +133,19 @@ struct NftFullLoadTests {
             let store = _NftStore(cacheUrl: temporaryCacheUrl())
             let settings = settingsStore.for(accountId: accountId)
             let installed = ApiNft(
-                chain: .ton, name: "Card", address: "installed", collectionAddress: MTW_CARDS_COLLECTION, isOnSale: false
+                chain: .ton, name: "Card", address: "installed", collectionAddress: MW_CARDS_COLLECTION, isOnSale: false
             )
             settings.setBackgroundNft(installed)
 
-            let other = ApiNft(chain: .ton, name: "Other card", address: "other", collectionAddress: MTW_CARDS_COLLECTION, isOnSale: false)
-            store.replaceInstalledMtwCard(accountId: accountId, nft: other)
+            let other = ApiNft(chain: .ton, name: "Other card", address: "other", collectionAddress: MW_CARDS_COLLECTION, isOnSale: false)
+            store.replaceInstalledMwCard(accountId: accountId, nft: other)
             #expect(settings.backgroundNft?.id == installed.id)
             #expect(settings.backgroundNft?.name == "Card")
 
             var changed = installed
             changed.name = "Renamed card"
             changed.metadata = .init(lottie: "https://example.com/card.json")
-            store.replaceInstalledMtwCard(accountId: accountId, nft: changed)
+            store.replaceInstalledMwCard(accountId: accountId, nft: changed)
             // `ApiNft` equality compares only the chain and the address
             #expect(settings.backgroundNft?.id == changed.id)
             #expect(settings.backgroundNft?.name == "Renamed card")

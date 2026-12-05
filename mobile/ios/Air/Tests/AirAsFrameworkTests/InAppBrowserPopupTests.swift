@@ -43,6 +43,34 @@ final class InAppBrowserPopupTests: XCTestCase {
         try await waitFor { browser.closedPages.count == 1 }
     }
 
+    // Only a tab the app opened may leave for Safari on its first load; a page must not open one that can
+    func testTabsAPageOpensAreMarkedAsOpenedByThePage() {
+        let browser = PopupBrowser()
+        defer { browser.close() }
+
+        XCTAssertFalse(InAppBrowserPageConfig(url: URL(string: "https://dapp.example/")!, injectDappConnect: true).isOpenedByPage)
+        XCTAssertTrue(browser.page.childConfig(url: URL(string: "https://popup.example/")!).isOpenedByPage)
+    }
+
+    func testBackRevealsTheCommittedPageAfterAProvisionalFailure() async throws {
+        let browser = PopupBrowser()
+        defer { browser.close() }
+        let pageUrl = try XCTUnwrap(URL(string: "data:text/html,Current"))
+        browser.page.navigate(to: pageUrl)
+        try await waitFor { browser.webView.backForwardList.currentItem?.url == pageUrl }
+        XCTAssertFalse(browser.page.state.canGoBack)
+
+        browser.page.webView(browser.webView, didFailProvisionalNavigation: nil, withError: URLError(.notConnectedToInternet))
+        XCTAssertTrue(browser.page.state.canGoBack)
+        XCTAssertFalse(browser.webView.allowsBackForwardNavigationGestures)
+        browser.page.goBackInHistory()
+
+        XCTAssertFalse(browser.page.state.canGoBack)
+        XCTAssertTrue(browser.webView.allowsBackForwardNavigationGestures)
+        XCTAssertEqual(browser.webView.url, pageUrl)
+        XCTAssertNil(browser.page.view.subviews.first { $0.accessibilityIdentifier == "browser_load_error" })
+    }
+
     func testSelfTargetNavigatesWithoutOpeningATab() async throws {
         let browser = try await makeBrowser()
         defer { browser.close() }
@@ -134,7 +162,7 @@ private enum PopupTestError: Error { case timeout }
 private final class PopupBrowser: NSObject, InAppBrowserPageDelegate, WalletContextDelegate {
     private let previousDelegate: WalletContextDelegate?
     private let window: UIWindow
-    private let page: InAppBrowserPageVC
+    let page: InAppBrowserPageVC
     let webView: WKWebView
     private(set) var popups: [InAppBrowserPageVC] = []
     private(set) var closedPages: [UUID] = []

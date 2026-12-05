@@ -1,13 +1,13 @@
 import { beginCell } from '@ton/core';
 
-import { ApiTransactionError } from '../../types';
+import { ApiCommonError, ApiTransactionError } from '../../types';
 
 import { sendExternal } from './util/sendExternal';
 import { getTonClient } from './util/tonCore';
 import { fetchStoredChainAccount, fetchStoredWallet } from '../../common/accounts';
 import { withoutTransferConcurrency } from '../../common/preventTransferConcurrency';
 import { ApiServerError } from '../../errors';
-import { sendSignedTransactions, submitMultiTransferWithMfa } from './transfer';
+import { resolveTransactionError, sendSignedTransactions, submitMultiTransferWithMfa } from './transfer';
 import { getTonWallet, getWalletInfo } from './wallet';
 
 jest.mock('../../common/accounts', () => ({
@@ -21,6 +21,7 @@ jest.mock('./util/sendExternal', () => ({
 
 jest.mock('./util/tonCore', () => ({
   getTonClient: jest.fn(),
+  isExpiredTransactionError: (message: string) => message.includes('expired'),
   isSeqnoMismatchError: jest.fn((message: string) => message.includes('seqno')),
 }));
 
@@ -119,4 +120,13 @@ describe('sendSignedTransactions', () => {
     expect(signTransactions).not.toHaveBeenCalled();
     expect(sendExternal).not.toHaveBeenCalled();
   });
+});
+
+it.each([
+  ['expired seqno', 400, ApiTransactionError.IncorrectDeviceTime],
+  ['seqno mismatch', 400, ApiTransactionError.ConcurrentTransaction],
+  ['rejected request', 400, 'rejected request'],
+  ['server failed', 500, ApiCommonError.ServerError],
+])('preserves server error priority for %s', (message, status, expected) => {
+  expect(resolveTransactionError(new ApiServerError(message, status))).toBe(expected);
 });

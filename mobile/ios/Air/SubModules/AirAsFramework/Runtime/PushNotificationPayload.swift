@@ -10,6 +10,7 @@ struct PushNotificationPayload {
         case jettonTx
         case staking
         case expiringDns
+        case mfaRecovery
     }
 
     let action: Action?
@@ -19,9 +20,11 @@ struct PushNotificationPayload {
     let isExternal: Bool
     let title: String?
     let txId: String?
-    let slug: String?
+    let tokenId: String?
     let stakingId: String?
     let domainAddress: String?
+    /// The chat a push of support's reply opens
+    let agentSupportThreadId: String?
 
     init(userInfo: [AnyHashable: Any]) {
         action = userInfo.string(for: "action").flatMap(Action.init(rawValue:))
@@ -31,9 +34,10 @@ struct PushNotificationPayload {
         isExternal = userInfo.bool(for: "isExternal") ?? false
         title = userInfo.string(for: "title")
         txId = userInfo.string(for: "txId")
-        slug = userInfo.string(for: "slug")
+        tokenId = userInfo.string(for: "tokenId")
         stakingId = userInfo.string(for: "stakingId")
         domainAddress = userInfo.string(for: "domainAddress")
+        agentSupportThreadId = userInfo.string(for: "type") == "agentSupportReply" ? userInfo.string(for: "threadId") : nil
     }
 }
 

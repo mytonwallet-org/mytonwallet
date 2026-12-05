@@ -77,7 +77,7 @@ public extension AccountContext {
         guard let tokens = walletTokensData?.orderedTokenBalances else { return nil }
         var chains: Set<ApiChain> = []
         for token in tokens {
-            guard let chain = getChainBySlug(token.tokenSlug) ?? token.token?.chain else {
+            guard let chain = getChainByTokenId(token.tokenId) ?? token.token?.chain else {
                 return nil
             }
             chains.insert(chain)

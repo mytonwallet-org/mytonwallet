@@ -100,7 +100,6 @@ struct PerpsReceiptPresentationTests {
         let receipt = PerpsPositionReceiptVC(data: makeReceipt().0.data, onShare: {})
         var data = receipt.data
         data.status = .submitted
-        data.isEstimated = true
         receipt.update(data: data)
         let replacement = ContentReplaceAnimationCoordinator()
         let replaced = await replacement.replaceNavigationStack(with: receipt, in: navigation,
@@ -116,16 +115,15 @@ struct PerpsReceiptPresentationTests {
         #expect(receipt.data.status == .submitted)
         #expect(receipt.data.title == receipt.data.event.title)
         let share = try #require(descendants(receipt.view).compactMap { $0 as? WScalableButton }
-            .first { $0.accessibilityIdentifier == "perps.receipt.share" })
+            .first { $0.accessibilityIdentifier == "futures_receipt_share" })
         #expect(!share.isHidden)
         data.status = .completed
-        data.isEstimated = false
         data.margin = .fromDouble(99.8, .USD)
         receipt.update(data: data)
         try await Task.sleep(for: .milliseconds(100))
         #expect(receipt.data.margin == .fromDouble(99.8, .USD))
         #expect(!share.isHidden)
-        #expect(descendants(receipt.view).first { $0.accessibilityIdentifier == "perps.receipt.share" } === share)
+        #expect(descendants(receipt.view).first { $0.accessibilityIdentifier == "futures_receipt_share" } === share)
         #expect(sheet.selectedDetentIdentifier == .init("perpsReceipt"))
         #expect(navigation.topViewController === receipt)
     }

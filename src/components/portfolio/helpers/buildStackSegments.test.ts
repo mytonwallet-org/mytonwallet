@@ -13,8 +13,8 @@ describe('buildSegmentsByTokenKind', () => {
     const tokens = [
       buildAssetToken(TONCOIN, 10),
       buildAssetToken(ARBITRUM_USDC_MAINNET, 20, 0.8),
-      buildAssetToken({ ...ARBITRUM_USDC_MAINNET, slug: 'arbitrum-unlisted-usdc' }, 30),
-      buildAssetToken({ ...ARBITRUM_USDC_MAINNET, slug: 'arbitrum-other', symbol: 'OTHER' }, 40),
+      buildAssetToken({ ...ARBITRUM_USDC_MAINNET, tokenId: 'arbitrum-unlisted-usdc' }, 30),
+      buildAssetToken({ ...ARBITRUM_USDC_MAINNET, tokenId: 'arbitrum-other', symbol: 'OTHER' }, 40),
     ];
 
     const segments = buildSegmentsByTokenKind(lang, tokens, 'USD');
@@ -60,6 +60,7 @@ function buildAssetToken(token: ApiToken, totalValue: number, priceUsd = 1): Use
     price: priceUsd,
     priceUsd,
     change24h: 0,
+    percentChange24h: 0,
     totalValue: String(totalValue),
   };
 }

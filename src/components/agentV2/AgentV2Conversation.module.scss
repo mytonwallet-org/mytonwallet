@@ -2,63 +2,13 @@
 
 @use "../agent/agentBubble";
 
+@use "../agent/agentFollowupPill";
+
+@use "../agent/agentMark";
+
 @use "../agent/agentSkeleton";
 
 @use "../agent/agentSurface";
-
-// The ring of a suggestion's pill
-/* stylelint-disable-next-line plugin/whole-pixel */
-$followupRingWidth: 0.0375rem;
-
-// A suggestion's pill: its fill and its ring, which the placeholder that stands in for it has too
-
-@mixin followup-pill {
-  --followup-base: rgba(233, 233, 234, 0.16);
-  --followup-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.6) 0%, rgba(255, 255, 255, 0) 100%);
-  --followup-glow: linear-gradient(111deg, rgba(0, 136, 255, 0.048) 0%, rgba(0, 190, 255, 0.12) 48%, rgba(182, 86, 255, 0.048) 100%);
-  --followup-ring: conic-gradient(
-    from 48deg at 50% 50%,
-    rgba(0, 136, 255, 0.6) 0deg,
-    rgba(0, 190, 255, 0.6) 46.8deg,
-    rgba(0, 136, 255, 0.6) 90deg,
-    rgba(0, 190, 255, 0.6) 135deg,
-    rgba(0, 136, 255, 0.6) 180deg,
-    rgba(0, 190, 255, 0.6) 226.8deg,
-    rgba(182, 86, 255, 0.6) 270deg,
-    rgba(0, 190, 255, 0.6) 316.8deg,
-    rgba(0, 136, 255, 0.6) 360deg
-  );
-
-  position: relative;
-  border-radius: 5rem;
-  // The layers below let the screen show through, as in the design, rather than the button's default fill
-  background-color: transparent;
-  background-image:
-    var(--followup-sheen),
-    var(--followup-glow),
-    linear-gradient(var(--followup-base), var(--followup-base));
-
-  // Trims the conic gradient down to the border ring
-  &::after {
-    pointer-events: none;
-    content: "";
-
-    position: absolute;
-    inset: 0;
-
-    padding: $followupRingWidth;
-    border-radius: inherit;
-
-    background-image: var(--followup-ring);
-
-    mask:
-      linear-gradient(#FFF 0%, #FFF 100%) content-box,
-      linear-gradient(#FFF 0%, #FFF 100%);
-
-    -webkit-mask-composite: xor;
-    mask-composite: exclude;
-  }
-}
 
 // The sheet takes the Agent's surface
 .consentDialog {
@@ -96,101 +46,6 @@ $followupRingWidth: 0.0375rem;
   }
 }
 
-// The text scrolls on its own above the Allow button, which stays at the bottom
-.consent {
-  overflow: hidden;
-}
-
-.consentScroll {
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  flex: 1 1 auto;
-
-  min-height: 0;
-  padding: 0.5rem 1rem 1rem;
-}
-
-.consentContent {
-  display: flex;
-  flex-direction: column;
-  gap: 1.75rem;
-
-  width: 100%;
-  max-width: 32rem;
-  margin: 0 auto;
-}
-
-.consentList {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-
-  margin: 0;
-  padding: 0;
-
-  list-style: none;
-}
-
-// Each icon is centred on all the lines of its item's text
-.consentFeature {
-  display: flex;
-  gap: 0.875rem;
-  align-items: center;
-}
-
-// A 28 px icon
-.consentFeatureIcon {
-  display: flex;
-  flex: 0 0 1.75rem;
-  align-items: center;
-  justify-content: center;
-
-  height: 1.75rem;
-
-  font-size: 1.75rem;
-  line-height: 1;
-  color: var(--color-accent);
-}
-
-.consentFeatureText {
-  font-size: 1rem;
-  line-height: 1.375rem;
-  color: var(--color-black);
-  text-align: start;
-}
-
-.disclosure {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-
-  padding: 1rem;
-  border-radius: 1.125rem;
-
-  text-align: start;
-
-  background: var(--color-background-second);
-}
-
-.disclosureText {
-  margin: 0;
-  font-size: 0.6875rem;
-  // The lines keep their height in proportion to the text, 16 to 12
-  line-height: calc(1rem * 11 / 12);
-  color: var(--color-gray-1);
-}
-
-.consentFooter {
-  flex: none;
-  padding: 0.75rem 1rem calc(1rem + var(--safe-area-bottom));
-}
-
-.consentButton {
-  width: 100%;
-  max-width: 32rem !important;
-  margin: 0 auto;
-}
-
 .answer {
   min-width: 0;
 }
@@ -213,14 +68,14 @@ $followupRingWidth: 0.0375rem;
   height: 2.375rem;
   animation: followup-appear 300ms ease-out var(--followup-delay, 0ms) backwards;
 
-  @include followup-pill;
+  @include agentFollowupPill.followup-pill;
 
   @include agentSkeleton.band-shimmer(transparent, rgba(0, 190, 255, 0.16));
 
   // The light, a glint of the Agent's blue on the light theme's pale pill, passes inside the ring alone
   &::before {
-    top: $followupRingWidth;
-    bottom: $followupRingWidth;
+    top: agentFollowupPill.$followupRingWidth;
+    bottom: agentFollowupPill.$followupRingWidth;
   }
 }
 
@@ -247,7 +102,7 @@ $followupRingWidth: 0.0375rem;
 // A suggestion on one line is as tall as its placeholder: 9 px over and under a 20 px line
 .followupButton {
   --followup-icon: linear-gradient(97deg, rgba(0, 136, 255, 0.6) 0%, rgba(0, 190, 255, 0.6) 48%, rgba(182, 86, 255, 0.6) 100%);
-  --followup-label: linear-gradient(90deg, #005DAF 0%, #007BA5 40%, #7D2EBA 100%);
+  --followup-label: #{agentMark.$lightLabelGradient};
 
   cursor: var(--custom-cursor, pointer);
 
@@ -267,7 +122,7 @@ $followupRingWidth: 0.0375rem;
   animation: followup-appear 300ms ease-out backwards;
   animation-delay: var(--followup-delay, 0ms);
 
-  @include followup-pill;
+  @include agentFollowupPill.followup-pill;
 
   @include mixins.transition("opacity 200ms, filter 200ms");
 
@@ -290,29 +145,45 @@ $followupRingWidth: 0.0375rem;
   mask-repeat: no-repeat;
 }
 
-.followupButton:hover {
-  opacity: 0.8;
+// A pointer's hover dims a pill, and on a touch screen, where a tapped pill would keep its hover, only a press does
+.followupButton:not(:disabled) {
+  @include mixins.is-not-mobile() {
+    &:hover {
+      opacity: 0.8;
+    }
+  }
+
+  @include mixins.is-mobile() {
+    &:active {
+      opacity: 0.8;
+    }
+  }
 }
 
 // The design composites the pills' layers over pure black, so on the dark theme the pill carries that black itself
 :global(html.theme-dark) .followupSkeleton,
 :global(html.theme-dark) .followupButton {
-  --followup-base: #000;
-  --followup-sheen: linear-gradient(180deg, rgba(32, 32, 32, 0.6) 0%, rgba(32, 32, 32, 0) 100%);
-  --followup-glow: linear-gradient(111deg, rgba(0, 136, 255, 0.096) 0%, rgba(0, 190, 255, 0.144) 48%, rgba(182, 86, 255, 0.096) 100%);
-  --followup-ring: conic-gradient(
-    from 48deg at 50% 50%,
-    rgba(0, 190, 255, 0.5) 0deg,
-    rgba(0, 190, 255, 0.5) 51.8deg,
-    rgba(0, 136, 255, 0.5) 138.6deg,
-    rgba(182, 86, 255, 0.5) 270deg,
-    rgba(0, 190, 255, 0.5) 360deg
-  );
+  @include agentFollowupPill.followup-pill-dark-colors;
 }
 
 :global(html.theme-dark) .followupButton {
   --followup-icon: linear-gradient(97deg, rgba(109, 173, 230, 0.6) 0%, rgba(94, 182, 212, 0.6) 48%, rgba(196, 140, 238, 0.6) 100%);
   --followup-label: linear-gradient(90deg, #6DADE6 0%, #5EB6D4 40%, #C48CEE 100%);
+}
+
+// Contact Support's pill runs from the suggestions' blue into the green of support instead of their purple
+$supportAccent: rgb(52, 199, 89);
+
+.followupSupport {
+  @include agentFollowupPill.followup-pill-colors($supportAccent);
+
+  --followup-label: linear-gradient(90deg, #005DAF 0%, #007BA5 40%, #138A36 100%);
+}
+
+:global(html.theme-dark) .followupSupport {
+  @include agentFollowupPill.followup-pill-dark-colors($supportAccent);
+
+  --followup-label: linear-gradient(90deg, #6DADE6 0%, #5EB6D4 40%, #6FD08B 100%);
 }
 
 // The suggestions come in one after another, each coming into focus out of a blur as it fades in and rises into

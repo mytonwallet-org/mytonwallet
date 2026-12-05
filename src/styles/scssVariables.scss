@@ -12,7 +12,14 @@ $portraitContentMaxWidth: 27rem;
 $portraitHeaderHeight: 3rem;
 $homeToolbarHeight: 2.75rem;
 $homeToolbarPortraitPadding: 0.75rem;
+$homeToolbarLandscapeMaxWidth: 37.75rem;
+$homeToolbarLandscapeBottom: max(var(--safe-area-bottom), 1rem);
 $homeToolbarPortraitOffset: calc(#{$homeToolbarHeight} + #{$homeToolbarPortraitPadding} * 2);
+// The Explorer's portrait toolbar opens the app with a button above its row
+$explorerOpenAppHeight: 2.25rem;
+$homeToolbarExplorerOffset: calc(#{$homeToolbarPortraitOffset} + #{$explorerOpenAppHeight} + #{$homeToolbarPortraitPadding});
+// Must match `SEARCH_TRANSITION_DURATION_MS` of `SearchPanelAsync`
+$searchTransitionDuration: 250ms;
 // Opera's extension window on Windows does not take clicks in its top 37 px
 $operaExtensionDeadZone: 2.3125rem;
 // There the toolbar starts below the dead zone instead of its top padding

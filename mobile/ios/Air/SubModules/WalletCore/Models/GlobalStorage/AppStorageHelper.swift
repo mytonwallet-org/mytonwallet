@@ -49,6 +49,20 @@ public enum AppStorageHelper {
         }
     }
 
+    public static func areProviderTermsAccepted(_ terms: ProviderTerms) -> Bool {
+        settingsStore.areProviderTermsAccepted(terms)
+    }
+
+    public static func acceptProviderTerms(_ terms: ProviderTerms) {
+        settingsStore.acceptProviderTerms(terms)
+    }
+
+    #if DEBUG
+    public static func resetProviderTerms() {
+        settingsStore.resetProviderTerms()
+    }
+    #endif
+
     public static var isSeasonalThemingDisabled: Bool {
         get {
             settingsStore.isSeasonalThemingDisabled
@@ -292,6 +306,34 @@ public enum AppStorageHelper {
         }
         set {
             UserDefaults.standard.set(newValue, forKey: landscapeModeKey)
+        }
+    }
+
+    // MARK: - Shake
+
+    public static var shakeAction: ShakeAction {
+        get {
+            UserDefaults.standard.string(forKey: ShakeAction.userDefaultsKey).flatMap(ShakeAction.init) ?? .reportProblem
+        }
+        set {
+            UserDefaults.standard.set(newValue.rawValue, forKey: ShakeAction.userDefaultsKey)
+        }
+    }
+}
+
+/// What a shake of the phone does: Security turns reporting on and off, the debug menu chooses among all three
+public enum ShakeAction: String, CaseIterable, Sendable {
+    case reportProblem = "report"
+    case openDebugMenu = "debugMenu"
+    case none
+
+    public static let userDefaultsKey = "settings.shakeAction"
+
+    public var title: String {
+        switch self {
+        case .reportProblem: "Report a Problem"
+        case .openDebugMenu: "Open Debug Menu"
+        case .none: "Nothing"
         }
     }
 }

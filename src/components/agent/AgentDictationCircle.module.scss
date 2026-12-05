@@ -1,15 +1,18 @@
+@use "sass:math";
+
 @use "../../styles/mixins";
+
+@use "agentField";
 
 @use "agentSurface";
 
-// Telegram's recording circle: a 99 px accent circle with voice waves, a 40 × 72 lock 122 px above its middle
-$centreSize: 6.1875rem;
-$lockWidth: 2.5rem;
-$lockHeight: 4.5rem;
-$lockOffset: 7.625rem;
+// The recording circle, as on mobile: a little taller than the field, with voice waves past it
+$centreSize: agentField.$dictationCircleSize;
 $telegramCurve: cubic-bezier(0.38, 0.7, 0.125, 1);
-// Where the circle shrinks back onto the 48 px microphone
-$microphoneScale: 0.485;
+// A hands-free recording's stop, and the microphone a failure's circle shrinks back onto, are the field's buttons
+$fieldButtonScale: math.div(agentField.$buttonSize, $centreSize);
+// A failure's circle settles at 30 px
+$failureScale: 0.5556;
 
 .root {
   pointer-events: none;
@@ -21,6 +24,11 @@ $microphoneScale: 0.485;
 
   width: 0;
   height: 0;
+}
+
+.anchoredInField {
+  position: absolute;
+  inset: 50% auto auto 50%;
 }
 
 .follow {
@@ -58,6 +66,18 @@ $microphoneScale: 0.485;
   }
 }
 
+// A hands-free recording's stop is drawn at the field's buttons' size. The scale stacks with the one `.present` grows
+// by, so the stop grows in at its own size rather than at the held circle's.
+.size {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.sizeStop {
+  transform: scale($fieldButtonScale);
+}
+
 .waves {
   position: absolute;
   top: 0;
@@ -68,16 +88,16 @@ $microphoneScale: 0.485;
 
   animation: agent-dictation-waves-presence 350ms ease-in-out;
 
-  .failed &,
-  .failedFromMicrophone & {
-    opacity: 0;
-  }
-
   @include mixins.transition(opacity 200ms);
 
   :global(html.animation-level-0) & {
     animation: none;
   }
+}
+
+// Only the held circle has waves
+.wavesHidden {
+  opacity: 0;
 }
 
 // The waves are the accent over the screen's colour rather than see-through, so the tab bar under them does not show
@@ -115,20 +135,20 @@ $microphoneScale: 0.485;
 
   @include mixins.transition(background-color 200ms);
 
-  &:disabled {
-    cursor: default;
-  }
-
-  // The locked recording finishes from the circle's check mark
-  .locked & {
-    pointer-events: auto;
-    cursor: var(--custom-cursor, pointer);
+  &:focus-visible {
+    box-shadow: 0 0 0 0.1875rem var(--color-accent-10o);
   }
 
   .failed &,
   .failedFromMicrophone & {
     background-color: var(--color-red);
   }
+}
+
+// A tap on the stop finishes the recording
+.centreStop {
+  pointer-events: auto;
+  cursor: var(--custom-cursor, pointer);
 }
 
 // The old glyph shrinks away as the new one grows in
@@ -138,8 +158,8 @@ $microphoneScale: 0.485;
   left: 50%;
   transform: translate(-50%, -50%) scale(0.001);
 
-  width: 1.875rem;
-  height: 1.875rem;
+  width: 1.5rem;
+  height: 1.5rem;
 
   opacity: 0;
 
@@ -157,176 +177,20 @@ $microphoneScale: 0.485;
   opacity: 1;
 }
 
-// The design's microphone, filled as the one in the recording circle on mobile, 32 px tall as there
+// The design's microphone, filled as the one in the recording circle on mobile
 .glyphMicrophone {
-  width: 2.25rem;
-  height: 2.25rem;
+  width: 1.625rem;
+  height: 1.625rem;
   fill: currentColor;
   stroke: none;
 }
 
-// The lock shortens as the finger goes up toward it, and closes once the recording locks
-.lock {
-  --lockness: 0;
-
-  position: absolute;
-  top: calc(-1 * #{$lockOffset});
-  left: calc(#{$lockWidth} / -2);
-  transform: translateY(-50%);
-
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  align-items: center;
-
-  width: $lockWidth;
-  height: calc(#{$lockHeight} - (#{$lockHeight} - #{$lockWidth}) * var(--lockness));
-  padding-top: 0.75rem;
-  border-radius: calc(#{$lockWidth} / 2);
-
-  color: var(--color-gray-1);
-
-  background-color: var(--color-background-lock);
-  backdrop-filter: blur(1rem);
-  box-shadow: var(--shadow-glass-capsule);
-
-  animation: agent-dictation-lock-present 250ms $telegramCurve;
-
-  .locked & {
-    transform: translateY(-50%) scale(0.01);
-    height: $lockWidth;
-    opacity: 0;
-
-    @include mixins.transition('transform 250ms ease 100ms, opacity 250ms ease 100ms');
-  }
-
-  .closing &,
-  .failed & {
-    transform: translateY(calc(-50% + 6.25rem));
-    opacity: 0;
-
-    @include mixins.transition('transform 180ms ease-in, opacity 180ms ease-in');
-  }
-
-  .startedLocked &,
-  .failedFromMicrophone & {
-    display: none;
-  }
-
-  :global(html.animation-level-0) & {
-    animation: none;
-  }
-}
-
-// Pause grows in where the lock shrinks away, and goes the lock's way when the recording ends
-.pause {
-  pointer-events: none;
-  cursor: var(--custom-cursor, pointer);
-
-  position: absolute;
-  top: calc(-1 * #{$lockOffset});
-  left: calc(#{$lockWidth} / -2);
-  transform: translateY(-50%) scale(0.01);
-
-  width: $lockWidth;
-  height: $lockWidth;
-  padding: 0;
-  border: none;
-  border-radius: 50%;
-
-  color: var(--color-gray-1);
-
-  opacity: 0;
-  background-color: var(--color-background-lock);
-  backdrop-filter: blur(1rem);
-  box-shadow: var(--shadow-glass-capsule);
-
-  @include mixins.transition('transform 250ms #{$telegramCurve} 100ms, opacity 250ms ease 100ms');
-
-  .locked & {
-    pointer-events: auto;
-    transform: translateY(-50%);
-    opacity: 1;
-  }
-
-  // A recording started hands-free has no lock, so Pause comes up from below as the lock would
-  .startedLocked & {
-    animation: agent-dictation-lock-present 250ms $telegramCurve;
-  }
-
-  .closing &,
-  .failed & {
-    pointer-events: none;
-    transform: translateY(calc(-50% + 6.25rem));
-    opacity: 0;
-
-    @include mixins.transition('transform 180ms ease-in, opacity 180ms ease-in');
-  }
-}
-
-// Pause's bars give way to the microphone while the recording is held, and back
-.pauseGlyph {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%) scale(0.5);
-
-  width: 1.25rem;
-  height: 1.25rem;
-
-  opacity: 0;
-
-  @include mixins.transition('transform 200ms ease, opacity 200ms ease');
-}
-
-.pauseBars {
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-width: 2;
-}
-
-.pauseGlyphShown {
-  transform: translate(-50%, -50%);
-  opacity: 1;
-}
-
-// The wallet's lock glyph, as large as the other small icons
-.lockIcon {
-  flex-shrink: 0;
-  width: 1rem;
-  height: 1rem;
-  fill: currentColor;
-}
-
-// The lock's shackle stands open, its left leg out of the body, and comes down as the press slides up to it, shut once
-// the recording locks, as on Telegram's mobile apps. The lift is in the glyph's units: 200 of 768, 4 px of the 16 px
-// glyph.
-.lockShackle {
-  transform: translateY(calc(-200px * (1 - var(--lockness))));
-
-  .locked & {
-    transform: none;
-
-    @include mixins.transition(transform 150ms ease);
-  }
-}
-
-.lockChevron {
-  transform: translateY(calc(-0.625rem * var(--lockness)));
-
-  flex-shrink: 0;
-
-  width: 0.75rem;
-  height: 0.75rem;
-
-  opacity: calc(1 - var(--lockness));
-
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 1.6;
+// The field's Stop square at the stop's size, with corners of about 2.7 px there
+.glyphStop {
+  width: math.div(agentField.$stopSize, $fieldButtonScale);
+  height: math.div(agentField.$stopSize, $fieldButtonScale);
+  border-radius: 0.25rem;
+  background-color: currentColor;
 }
 
 @keyframes agent-dictation-circle-present {
@@ -341,14 +205,7 @@ $microphoneScale: 0.485;
   }
 }
 
-@keyframes agent-dictation-lock-present {
-  from {
-    transform: translateY(calc(-50% + 6.25rem));
-    opacity: 0;
-  }
-}
-
-// It pops, settles and shrinks back onto the microphone, which shows through, within the 0.75 s of a failure
+// It pops, settles smaller and shrinks back onto the microphone, which shows through, within the 0.75 s of a failure
 
 @keyframes agent-dictation-circle-failed {
   0% {
@@ -361,19 +218,19 @@ $microphoneScale: 0.485;
 
   56%,
   72% {
-    transform: scale(1);
+    transform: scale($failureScale);
     opacity: 1;
   }
 
   100% {
-    transform: scale($microphoneScale);
+    transform: scale($fieldButtonScale);
     opacity: 0;
   }
 }
 
 @keyframes agent-dictation-circle-failed-pop {
   0% {
-    transform: scale($microphoneScale);
+    transform: scale($fieldButtonScale);
     opacity: 0;
   }
 
@@ -383,12 +240,12 @@ $microphoneScale: 0.485;
 
   44%,
   72% {
-    transform: scale(1);
+    transform: scale($failureScale);
     opacity: 1;
   }
 
   100% {
-    transform: scale($microphoneScale);
+    transform: scale($fieldButtonScale);
     opacity: 0;
   }
 }

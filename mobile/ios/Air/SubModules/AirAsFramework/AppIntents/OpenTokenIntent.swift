@@ -27,7 +27,7 @@ public struct OpenTokenIntent: OpenIntent {
 
     @MainActor
     public func perform() async throws -> some IntentResult {
-        AirLauncher.handle(systemAction: .openToken(accountId: account?.id, tokenSlug: target.tokenSlug))
+        AirLauncher.handle(systemAction: .openToken(accountId: account?.id, tokenId: target.tokenId))
         return .result()
     }
 }

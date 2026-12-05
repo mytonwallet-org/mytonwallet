@@ -1,4 +1,4 @@
-import type { ApiBalanceBySlug, ApiChain, ApiNetwork, ApiUpdateBalances, OnApiUpdate } from '../types';
+import type { ApiBalanceByTokenId, ApiChain, ApiNetwork, ApiUpdateBalances, OnApiUpdate } from '../types';
 
 import { parseAccountId } from '../../util/account';
 import { getChainConfig } from '../../util/chain';
@@ -35,62 +35,67 @@ export function applyPendingBalances(update: ApiUpdateBalances): ApiUpdateBalanc
     accountBalances.set(chain, chainBalances);
   }
 
-  for (const [slug, balance] of chainBalances) {
-    if (!(slug in balances)) {
+  for (const [tokenId, balance] of chainBalances) {
+    if (!(tokenId in balances)) {
       clearDebits(balance);
-      chainBalances.delete(slug);
+      chainBalances.delete(tokenId);
     }
   }
 
-  const displayedBalances: ApiBalanceBySlug = {};
-  for (const [slug, value] of Object.entries(balances)) {
-    let balance = chainBalances.get(slug);
+  const displayedBalances: ApiBalanceByTokenId = {};
+  for (const [tokenId, value] of Object.entries(balances)) {
+    let balance = chainBalances.get(tokenId);
     if (!balance) {
       balance = { value, debits: new Set() };
-      chainBalances.set(slug, balance);
+      chainBalances.set(tokenId, balance);
     } else if (balance.value !== value) {
       clearDebits(balance);
       balance.value = value;
     }
-    displayedBalances[slug] = getDisplayedBalance(balance);
+    displayedBalances[tokenId] = getDisplayedBalance(balance);
   }
 
   return { ...update, balances: displayedBalances };
 }
 
-export function capturePendingTransferBalances(accountId: string, chain: ApiChain, slug: string): ApiBalanceBySlug {
-  const balances: ApiBalanceBySlug = {};
+export function capturePendingTransferBalances(
+  accountId: string,
+  chain: ApiChain,
+  tokenId: string,
+): ApiBalanceByTokenId {
+  const balances: ApiBalanceByTokenId = {};
   if (!getChainConfig(chain).shouldUsePendingBalances) return balances;
   const chainBalances = balancesByAccount.get(accountId)?.get(chain);
 
-  for (const tokenSlug of [slug, getNativeToken(chain).slug]) {
-    const balance = chainBalances?.get(tokenSlug);
-    if (balance) balances[tokenSlug] = balance.value;
+  for (const balanceTokenId of [tokenId, getNativeToken(chain).tokenId]) {
+    const balance = chainBalances?.get(balanceTokenId);
+    if (balance) balances[balanceTokenId] = balance.value;
   }
 
   return balances;
 }
 
+/** Returns a function that takes the deduction back, for a transfer that turned out not to happen */
 export function registerPendingTransfer(
   accountId: string,
   chain: ApiChain,
-  transaction: { slug: string; amount: bigint; fee: bigint },
-  balancesBeforeTransfer: ApiBalanceBySlug,
+  transaction: { tokenId: string; amount: bigint; fee: bigint },
+  balancesBeforeTransfer: ApiBalanceByTokenId,
   onUpdate: OnApiUpdate,
-) {
-  if (!getChainConfig(chain).shouldUsePendingBalances) return;
+): NoneToVoidFunction | undefined {
+  if (!getChainConfig(chain).shouldUsePendingBalances) return undefined;
   const chainBalances = balancesByAccount.get(accountId)?.get(chain);
-  if (!chainBalances) return;
+  if (!chainBalances) return undefined;
 
-  const { slug, amount, fee } = transaction;
-  const nativeSlug = getNativeToken(chain).slug;
-  const amounts: ApiBalanceBySlug = { [slug]: amount };
-  amounts[nativeSlug] = (amounts[nativeSlug] ?? 0n) + fee;
-  let hasDebits = false;
+  const { tokenId, amount, fee } = transaction;
+  const nativeTokenId = getNativeToken(chain).tokenId;
+  const amounts: ApiBalanceByTokenId = { [tokenId]: amount };
+  amounts[nativeTokenId] = (amounts[nativeTokenId] ?? 0n) + fee;
+  const registered: [ObservedBalance, PendingDebit][] = [];
 
-  for (const [debitSlug, debitAmount] of Object.entries(amounts)) {
-    const balance = chainBalances.get(debitSlug);
-    if (!balance || balance.value !== balancesBeforeTransfer[debitSlug] || debitAmount === 0n) continue;
+  for (const [debitTokenId, debitAmount] of Object.entries(amounts)) {
+    const balance = chainBalances.get(debitTokenId);
+    if (!balance || balance.value !== balancesBeforeTransfer[debitTokenId] || debitAmount === 0n) continue;
 
     const debit: PendingDebit = {
       amount: debitAmount,
@@ -105,12 +110,21 @@ export function registerPendingTransfer(
       }, PENDING_BALANCE_TTL),
     };
     balance.debits.add(debit);
-    hasDebits = true;
+    registered.push([balance, debit]);
   }
 
-  if (hasDebits) {
+  if (!registered.length) return undefined;
+
+  onUpdate({ type: 'updateBalances', accountId, chain, balances: getDisplayedBalances(chainBalances) });
+
+  return () => {
+    // A debit a newer observation or its timeout has already dropped must not trigger another update
+    const live = registered.filter(([balance, debit]) => balance.debits.delete(debit));
+    if (!live.length) return;
+
+    live.forEach(([, debit]) => clearTimeout(debit.timeout));
     onUpdate({ type: 'updateBalances', accountId, chain, balances: getDisplayedBalances(chainBalances) });
-  }
+  };
 }
 
 export function clearPendingBalances(accountId: string) {
@@ -137,8 +151,8 @@ export function clearAllPendingBalances() {
   }
 }
 
-function getDisplayedBalances(chainBalances: Map<string, ObservedBalance>): ApiBalanceBySlug {
-  return Object.fromEntries(Array.from(chainBalances, ([slug, balance]) => [slug, getDisplayedBalance(balance)]));
+function getDisplayedBalances(chainBalances: Map<string, ObservedBalance>): ApiBalanceByTokenId {
+  return Object.fromEntries(Array.from(chainBalances, ([tokenId, balance]) => [tokenId, getDisplayedBalance(balance)]));
 }
 
 function getDisplayedBalance(balance: ObservedBalance) {

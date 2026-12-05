@@ -46,7 +46,13 @@ jest.mock('../../../api/storages', () => {
   const mockStorage = {
     getItem: jest.fn(), setItem: jest.fn(), mutateItem: jest.fn(), removeItem: jest.fn(), getMany: jest.fn(),
   };
-  return { storage: mockStorage, getCurrentStorage: () => mockStorage };
+  return {
+    storage: mockStorage,
+    getCurrentStorage: () => mockStorage,
+    mutateStorageItem: (instance: typeof mockStorage, name: string, mutate: unknown) => (
+      instance.mutateItem(name, mutate)
+    ),
+  };
 });
 jest.mock('../../../util/PostMessageConnector', () => ({
   createExtensionConnector: (_port: string, onUpdate: typeof mockUpdate) => {

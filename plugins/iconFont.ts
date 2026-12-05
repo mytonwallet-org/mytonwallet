@@ -34,7 +34,7 @@ export function iconFont(iconsDir: string): Plugin {
   }
 
   return {
-    name: 'mtw:icon-font',
+    name: 'mw:icon-font',
     apply: 'serve',
 
     configureServer(server) {

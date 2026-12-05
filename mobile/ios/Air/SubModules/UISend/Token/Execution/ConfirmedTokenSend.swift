@@ -66,7 +66,7 @@ struct ConfirmedTokenSend: Sendable {
         return Self.matchesCommittedActivity(
             activity,
             amount: amount,
-            tokenSlug: token.slug,
+            tokenId: token.tokenId,
             resolvedAddress: submission.resolvedAddress,
             fromAddress: account.getAddress(chain: token.chain),
             comment: submission.payload?.comment
@@ -76,7 +76,7 @@ struct ConfirmedTokenSend: Sendable {
     static func matchesCommittedActivity(
         _ activity: ApiActivity,
         amount: BigInt,
-        tokenSlug: String,
+        tokenId: String,
         resolvedAddress: String,
         fromAddress: String?,
         comment: String?
@@ -85,7 +85,7 @@ struct ConfirmedTokenSend: Sendable {
             return false
         }
         return transaction.isIncoming == false
-            && transaction.slug == tokenSlug
+            && transaction.tokenId == tokenId
             && transaction.amount == -amount
             && transaction.toAddress == resolvedAddress
             && transaction.fromAddress == fromAddress

@@ -69,64 +69,64 @@ struct TokenStoreMergeTests {
     }
 
     @Test
-    func `partial update keeps unchanged tokens and removes explicit slugs`() {
-        let retained = makeToken(slug: "retained", localizedName: nil, image: nil)
-        let changed = makeToken(slug: "changed", localizedName: nil, image: nil, priceUsd: 1)
-        let incoming = makeToken(slug: "changed", localizedName: nil, image: nil, priceUsd: 2)
-        let removed = makeToken(slug: "removed", localizedName: nil, image: nil)
+    func `partial update keeps unchanged tokens and removes explicit tokenIds`() {
+        let retained = makeToken(tokenId: "retained", localizedName: nil, image: nil)
+        let changed = makeToken(tokenId: "changed", localizedName: nil, image: nil, priceUsd: 1)
+        let incoming = makeToken(tokenId: "changed", localizedName: nil, image: nil, priceUsd: 2)
+        let removed = makeToken(tokenId: "removed", localizedName: nil, image: nil)
 
         let result = TokenStore._mergingTokenUpdate(
-            currentTokens: [retained.slug: retained, changed.slug: changed, removed.slug: removed],
-            newTokens: [incoming.slug: incoming],
+            currentTokens: [retained.tokenId: retained, changed.tokenId: changed, removed.tokenId: removed],
+            newTokens: [incoming.tokenId: incoming],
             kind: .partial,
-            removedSlugs: [removed.slug]
+            removedTokenIds: [removed.tokenId]
         )
 
-        #expect(result[retained.slug] == retained)
-        #expect(result[changed.slug]?.priceUsd == incoming.priceUsd)
-        #expect(result[removed.slug] == nil)
+        #expect(result[retained.tokenId] == retained)
+        #expect(result[changed.tokenId]?.priceUsd == incoming.priceUsd)
+        #expect(result[removed.tokenId] == nil)
     }
 
     @Test(arguments: [ApiUpdate.UpdateTokens.Kind.full, .fromCache])
     func `complete snapshot drops tokens omitted from the incoming list`(kind: ApiUpdate.UpdateTokens.Kind) {
-        let retained = makeToken(slug: "retained", localizedName: nil, image: nil)
-        let omitted = makeToken(slug: "omitted", localizedName: nil, image: nil)
+        let retained = makeToken(tokenId: "retained", localizedName: nil, image: nil)
+        let omitted = makeToken(tokenId: "omitted", localizedName: nil, image: nil)
 
         let result = TokenStore._mergingTokenUpdate(
-            currentTokens: [retained.slug: retained, omitted.slug: omitted],
-            newTokens: [retained.slug: retained],
+            currentTokens: [retained.tokenId: retained, omitted.tokenId: omitted],
+            newTokens: [retained.tokenId: retained],
             kind: kind,
-            removedSlugs: []
+            removedTokenIds: []
         )
 
-        #expect(result[retained.slug] == retained)
-        #expect(result[omitted.slug] == nil)
+        #expect(result[retained.tokenId] == retained)
+        #expect(result[omitted.tokenId] == nil)
     }
 
     @Test(arguments: [ApiUpdate.UpdateTokens.Kind.full, .fromCache])
     func `incomplete initial snapshot retains omitted tokens but honors explicit removals`(kind: ApiUpdate.UpdateTokens.Kind) {
-        let held = makeToken(slug: "held", localizedName: nil, image: "cached-image", priceUsd: 12.5)
-        let removed = makeToken(slug: "removed", localizedName: nil, image: nil)
+        let held = makeToken(tokenId: "held", localizedName: nil, image: "cached-image", priceUsd: 12.5)
+        let removed = makeToken(tokenId: "removed", localizedName: nil, image: nil)
 
         let result = TokenStore._mergingTokenUpdate(
-            currentTokens: [held.slug: held, removed.slug: removed, ApiToken.TONCOIN.slug: .TONCOIN],
+            currentTokens: [held.tokenId: held, removed.tokenId: removed, ApiToken.TONCOIN.tokenId: .TONCOIN],
             newTokens: [:],
             kind: kind,
-            removedSlugs: [removed.slug, ApiToken.TONCOIN.slug],
+            removedTokenIds: [removed.tokenId, ApiToken.TONCOIN.tokenId],
             isIncomplete: true
         )
 
-        #expect(result[held.slug] == held)
-        #expect(result[removed.slug] == nil)
-        #expect(result[ApiToken.TONCOIN.slug] == .TONCOIN)
+        #expect(result[held.tokenId] == held)
+        #expect(result[removed.tokenId] == nil)
+        #expect(result[ApiToken.TONCOIN.tokenId] == .TONCOIN)
 
         let complete = TokenStore._mergingTokenUpdate(
             currentTokens: result,
             newTokens: [:],
             kind: .full,
-            removedSlugs: []
+            removedTokenIds: []
         )
-        #expect(complete[held.slug] == nil)
+        #expect(complete[held.tokenId] == nil)
     }
 
     @Test(arguments: [ApiUpdate.UpdateTokens.Kind.full, .partial])
@@ -134,26 +134,26 @@ struct TokenStoreMergeTests {
         let cached = makeToken(localizedName: nil, image: nil, priceUsd: 1, percentChange24h: 2)
         let placeholder = makeToken(localizedName: nil, image: "new-image", priceUsd: 0, percentChange24h: 0)
         let initial = TokenStore._mergingTokenUpdate(
-            currentTokens: [cached.slug: cached],
-            newTokens: [placeholder.slug: placeholder],
+            currentTokens: [cached.tokenId: cached],
+            newTokens: [placeholder.tokenId: placeholder],
             kind: kind,
-            removedSlugs: [],
+            removedTokenIds: [],
             isIncomplete: kind == .full,
-            unpricedSlugs: [placeholder.slug]
+            unpricedTokenIds: [placeholder.tokenId]
         )
 
-        #expect(initial[cached.slug]?.priceUsd == 1)
-        #expect(initial[cached.slug]?.percentChange24h == 2)
-        #expect(initial[cached.slug]?.image == "new-image")
+        #expect(initial[cached.tokenId]?.priceUsd == 1)
+        #expect(initial[cached.tokenId]?.percentChange24h == 2)
+        #expect(initial[cached.tokenId]?.image == "new-image")
 
         let priced = TokenStore._mergingTokenUpdate(
             currentTokens: initial,
-            newTokens: [placeholder.slug: placeholder],
+            newTokens: [placeholder.tokenId: placeholder],
             kind: .partial,
-            removedSlugs: []
+            removedTokenIds: []
         )
-        #expect(priced[cached.slug]?.priceUsd == 0)
-        #expect(priced[cached.slug]?.percentChange24h == 0)
+        #expect(priced[cached.tokenId]?.priceUsd == 0)
+        #expect(priced[cached.tokenId]?.percentChange24h == 0)
     }
 
     @Test
@@ -170,14 +170,14 @@ struct TokenStoreMergeTests {
     @Test
     func `cache update preserves existing prices`() {
         let cached = makeToken(
-            slug: "cached",
+            tokenId: "cached",
             localizedName: nil,
             image: nil,
             priceUsd: 2.5,
             percentChange24h: 4.2
         )
         let incoming = makeToken(
-            slug: "cached",
+            tokenId: "cached",
             localizedName: nil,
             image: nil,
             priceUsd: 3.1,
@@ -185,25 +185,25 @@ struct TokenStoreMergeTests {
         )
 
         let result = TokenStore._mergingTokenUpdate(
-            currentTokens: [cached.slug: cached],
-            newTokens: [incoming.slug: incoming],
+            currentTokens: [cached.tokenId: cached],
+            newTokens: [incoming.tokenId: incoming],
             kind: .fromCache,
-            removedSlugs: []
+            removedTokenIds: []
         )
 
-        #expect(result[cached.slug]?.priceUsd == cached.priceUsd)
-        #expect(result[cached.slug]?.percentChange24h == cached.percentChange24h)
+        #expect(result[cached.tokenId]?.priceUsd == cached.priceUsd)
+        #expect(result[cached.tokenId]?.percentChange24h == cached.percentChange24h)
     }
 
     private func makeToken(
-        slug: String = "usdt",
+        tokenId: String = "usdt",
         localizedName: String?,
         image: String?,
         priceUsd: Double? = 1,
         percentChange24h: Double? = nil
     ) -> ApiToken {
         ApiToken(
-            slug: slug,
+            tokenId: tokenId,
             name: "Tether USD",
             localizedName: localizedName,
             symbol: "USDT",

@@ -76,6 +76,8 @@ const SWIPE_DOWN_FADE_SHARE = 1 / 4;
 const SWIPE_DOWN_MIN_BACKDROP_OPACITY = 0.5;
 const MAX_ZOOM = 4;
 const MIN_ZOOM = 1;
+// The rounding a zoomed picture's height may run over the window's by and still fit it
+const FIT_HEIGHT_TOLERANCE = 0.5; // px
 
 const { easeOutCubic, easeOutQuart } = timingFunctions;
 
@@ -94,6 +96,8 @@ function Slides({
   const lastTransformRef = useRef<Transform>({ x: 0, y: 0, scale: 1 });
   const swipeDirectionRef = useRef<SwipeDirection | undefined>(undefined);
   const initialContentRectRef = useRef<DOMRect | undefined>(undefined);
+  // Where a zoomed picture swiped up or down rests, while it follows the finger or springs back
+  const zoomedSwipeRestYRef = useRef<number | undefined>(undefined);
   const isReleasedRef = useRef(false);
   const [getZoomChange] = useZoomChange();
   const prevZoomChangeRef = useRef(getZoomChange());
@@ -143,8 +147,15 @@ function Slides({
     setIsZoomed(scale !== 1);
     if (isPicture && rootRef?.current) {
       const fadeDistance = windowWidth * SWIPE_DOWN_FADE_SHARE;
-      const backdropOpacity = scale === 1 && x === 0
-        ? Math.max(SWIPE_DOWN_MIN_BACKDROP_OPACITY, 1 - Math.min(Math.abs(y), fadeDistance) / fadeDistance)
+      const zoomedSwipeRestY = zoomedSwipeRestYRef.current;
+      let swipeY: number | undefined;
+      if (zoomedSwipeRestY !== undefined) {
+        swipeY = y - zoomedSwipeRestY;
+      } else if (scale === 1 && x === 0) {
+        swipeY = y;
+      }
+      const backdropOpacity = swipeY !== undefined
+        ? Math.max(SWIPE_DOWN_MIN_BACKDROP_OPACITY, 1 - Math.min(Math.abs(swipeY), fadeDistance) / fadeDistance)
         : 1;
       rootRef.current.style.setProperty('--backdrop-opacity', String(backdropOpacity));
     }
@@ -270,6 +281,8 @@ function Slides({
       y: 0,
     };
     let lastGestureTime = Date.now();
+    // A gesture over a zoomed picture either swipes it away up or down or pans it, for its whole length
+    let zoomedGesture: 'swipe' | 'pan' | undefined;
     let content: HTMLElement | null;
     const setLastGestureTime = debounce(() => {
       lastGestureTime = Date.now();
@@ -336,6 +349,12 @@ function Slides({
       return [{ x, y, scale }, inBoundsX, inBoundsY];
     };
 
+    // A zoomed picture that still leaves room above and below it swipes away up or down, as in Telegram
+    const getFitsWindowHeight = (scale: number) => {
+      const initialContentRect = initialContentRectRef.current;
+      return !initialContentRect || initialContentRect.height * scale <= windowHeight + FIT_HEIGHT_TOLERANCE;
+    };
+
     const onRelease = (e: MouseEvent | RealTouchEvent | WheelEvent) => {
       // This allows to prevent onRelease triggered by debounced wheel event
       // after onRelease was triggered manually in onDrag
@@ -353,6 +372,32 @@ function Slides({
       const absY = Math.abs(y);
 
       clearSwipeDirectionDebounced();
+
+      if (zoomedGesture === 'swipe') {
+        zoomedGesture = undefined;
+        if (Math.abs(lastDragOffset.y) >= SWIPE_Y_THRESHOLD) {
+          shouldShowControlsAfterSwipeRef.current = undefined;
+          onClose();
+          return;
+        }
+        restoreControlsAfterSwipe();
+        [lastTransform] = calculateOffsetBoundaries({ x, y, scale });
+        cancelAnimation = animateNumber({
+          from: y,
+          to: lastTransform.y,
+          duration: ANIMATION_DURATION,
+          timing: easeOutCubic,
+          onUpdate: (value) => setTransform({
+            x: lastTransform.x,
+            y: value,
+            scale,
+          }),
+          onEnd: () => {
+            zoomedSwipeRestYRef.current = undefined;
+          },
+        });
+        return;
+      }
 
       // If scale is less than 1 we need to bounce back
       if (scale < 1) {
@@ -469,7 +514,9 @@ function Slides({
     const cleanup = captureEvents(containerRef.current, {
       isNotPassive: true,
       withNativeDrag: true,
-      excludedClosestSelector: `.${styles.header}, .${styles.contentDescription}, .${styles.captionText}`,
+      // A video's own controls take the pointer, which pages through the viewer only beside the video
+      excludedClosestSelector: `.${styles.header}, .${styles.contentDescription}, .${styles.captionText}, `
+        + `.${styles.video}`,
       minZoom: MIN_ZOOM,
       maxZoom: MAX_ZOOM,
       doubleTapZoom: DOUBLE_TAP_ZOOM,
@@ -484,6 +531,8 @@ function Slides({
           }
         }
         lastGestureTime = Date.now();
+        zoomedGesture = undefined;
+        zoomedSwipeRestYRef.current = undefined;
         if (x === 0 && y === 0 && scale === 1) {
           if (!activeSlideRef.current) return;
           content = activeSlideRef.current.querySelector('img, video');
@@ -531,6 +580,20 @@ function Slides({
             return;
           }
           if ('touches' in event && event.touches.length === 1) {
+            if (!zoomedGesture && Math.max(absOffsetX, absOffsetY) > SWIPE_DIRECTION_THRESHOLD) {
+              const isVertical = absOffsetX === 0 || absOffsetY / absOffsetX > SWIPE_DIRECTION_TOLERANCE;
+              zoomedGesture = scale > 1 && isVertical && getFitsWindowHeight(scale) ? 'swipe' : 'pan';
+              if (zoomedGesture === 'swipe') zoomedSwipeRestYRef.current = lastTransform.y;
+            }
+            if (zoomedGesture === 'swipe') {
+              hideControlsForSwipe();
+              setTransform({
+                x: lastTransform.x,
+                y: y1,
+                scale,
+              });
+              return;
+            }
             setTransform({
               x: x1,
               y: y1,

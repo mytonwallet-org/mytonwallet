@@ -5,6 +5,7 @@ import React, {
   useLayoutEffect,
   useMemo,
   useRef,
+  useSignal,
   useState,
 } from '../../../../lib/teact/teact';
 import { getActions, getGlobal, withGlobal } from '../../../../global';
@@ -13,7 +14,7 @@ import type { Account } from '../../../../global/types';
 import type { CarouselScroll } from '../../../../util/card/carouselScroll';
 
 import { ANIMATION_LEVEL_MED } from '../../../../config';
-import { requestForcedReflow, suppressStrict } from '../../../../lib/fasterdom/fasterdom';
+import { requestForcedReflow } from '../../../../lib/fasterdom/fasterdom';
 import {
   selectCurrentAccount,
   selectCurrentAccountId,
@@ -68,6 +69,7 @@ function CardCarousel({
   const [settledId, setSettledId] = useState(selectedId);
   const [windowCenterId, setWindowCenterId] = useState(selectedId);
   const [isMoving, setIsMoving] = useState(false);
+  const [getCardWidth, setCardWidth] = useSignal<number | undefined>();
   const hasReducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)');
   const isCarouselMotionDisabled = Boolean(hasReducedMotion || isMotionDisabled);
 
@@ -105,18 +107,12 @@ function CardCarousel({
     if (getGlobal().shownCardAccountId !== undefined) getActions().switchToCardAccount({ accountId: id });
   });
 
-  // `Card` fits its balance to this width in its own layout effect, which runs after this one
-  useLayoutEffect(() => {
-    suppressStrict(() => {
-      viewportRef.current!.style.setProperty('--carousel-card-width', `${rootRef.current!.clientWidth}px`);
-    });
-  }, [isPortrait]);
-
   useLayoutEffect(() => {
     let carousel: CarouselScroll | undefined;
     let isCancelled = false;
 
-    // The width of the cards comes from a measurement, and it must be set before the first paint
+    // The width of the cards is measured after the layout effects of the frame, which may still change the layout, as
+    // `Transition` does when it adds its slide classes, and it must be set before the first paint
     requestForcedReflow(() => {
       if (isCancelled) return;
 
@@ -130,6 +126,8 @@ function CardCarousel({
         onSelectedChange: handleSelectedChange,
         onMovingChange: setIsMoving,
         onSettle: handleSettle,
+        // `Card` fits its balance to this width once the signal reports it
+        onCardWidthChange: setCardWidth,
       });
       carouselRef.current = carousel;
 
@@ -143,7 +141,7 @@ function CardCarousel({
       carousel?.stop();
       carouselRef.current = undefined;
     };
-  }, [accountIdsKey, getAccountIds, getIsMotionDisabled, handleSelectedChange, handleSettle, isPortrait]);
+  }, [accountIdsKey, getAccountIds, getIsMotionDisabled, handleSelectedChange, handleSettle, isPortrait, setCardWidth]);
 
   // The carousel is absent for a frame while it restarts for another account list or layout
   const getDragBounds = useLastCallback(() => carouselRef.current?.getGestureBounds());
@@ -193,6 +191,7 @@ function CardCarousel({
               accountId={id}
               isActive={isCurrent}
               isPaused={isCurrent && (isMoving || id !== selectedId)}
+              getCarouselCardWidth={getCardWidth}
               onYieldClick={onYieldClick}
             />
           )}

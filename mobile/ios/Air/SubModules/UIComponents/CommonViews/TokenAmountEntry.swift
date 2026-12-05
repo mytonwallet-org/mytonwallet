@@ -1,6 +1,6 @@
 //
 //  BaseCurrencyValueText.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by nikstar on 22.11.2024.
 //
@@ -29,6 +29,9 @@ public struct TokenAmountEntrySection: View {
     public var amountIdentifier: String?
     public var tokenPickerIdentifier: String?
     public var useAllIdentifier: String?
+    public var currencyToggleIdentifier: String?
+    public var feeDetailsIdentifier: String?
+    public var quickTokenMenu: QuickTokenMenu?
     
     public init(
         amount: Binding<BigInt?>,
@@ -47,7 +50,10 @@ public struct TokenAmountEntrySection: View {
         onUseAll: @escaping () -> Void,
         amountIdentifier: String? = nil,
         tokenPickerIdentifier: String? = nil,
-        useAllIdentifier: String? = nil
+        useAllIdentifier: String? = nil,
+        currencyToggleIdentifier: String? = nil,
+        feeDetailsIdentifier: String? = nil,
+        quickTokenMenu: QuickTokenMenu? = nil
     ) {
         self._amount = amount
         self.token = token
@@ -66,6 +72,9 @@ public struct TokenAmountEntrySection: View {
         self.amountIdentifier = amountIdentifier
         self.tokenPickerIdentifier = tokenPickerIdentifier
         self.useAllIdentifier = useAllIdentifier
+        self.currencyToggleIdentifier = currencyToggleIdentifier
+        self.feeDetailsIdentifier = feeDetailsIdentifier
+        self.quickTokenMenu = quickTokenMenu
     }
 
     public init(
@@ -91,7 +100,10 @@ public struct TokenAmountEntrySection: View {
         onUseAll: @escaping () -> Void,
         amountIdentifier: String? = nil,
         tokenPickerIdentifier: String? = nil,
-        useAllIdentifier: String? = nil
+        useAllIdentifier: String? = nil,
+        currencyToggleIdentifier: String? = nil,
+        feeDetailsIdentifier: String? = nil,
+        quickTokenMenu: QuickTokenMenu? = nil
     ) {
         self.init(
             amount: Binding(
@@ -132,7 +144,10 @@ public struct TokenAmountEntrySection: View {
             onUseAll: onUseAll,
             amountIdentifier: amountIdentifier,
             tokenPickerIdentifier: tokenPickerIdentifier,
-            useAllIdentifier: useAllIdentifier
+            useAllIdentifier: useAllIdentifier,
+            currencyToggleIdentifier: currencyToggleIdentifier,
+            feeDetailsIdentifier: feeDetailsIdentifier,
+            quickTokenMenu: quickTokenMenu
         )
     }
     
@@ -152,7 +167,8 @@ public struct TokenAmountEntrySection: View {
                         }
                     },
                     amountIdentifier: amountIdentifier,
-                    tokenPickerIdentifier: tokenPickerIdentifier
+                    tokenPickerIdentifier: tokenPickerIdentifier,
+                    quickTokenMenu: quickTokenMenu
                 )
             }
             .contentShape(.rect)
@@ -204,7 +220,7 @@ public struct TokenAmountEntrySection: View {
                 HStack(spacing: 1) {
                     Text(
                         amount: DecimalAmount(amount ?? 0, token),
-                        format: .init()
+                        format: .init(preset: .none, maxDecimals: 2, roundHalfUp: false)
                     )
                     Image("SendInCurrency", bundle: AirBundle)
                 }
@@ -231,12 +247,13 @@ public struct TokenAmountEntrySection: View {
         }
         .allowsHitTesting(allowSwitchingToBaseCurrency)
         .padding(-2)
+        .accessibilityIdentifier(ifPresent: allowSwitchingToBaseCurrency ? currencyToggleIdentifier : nil)
     }
     
     @ViewBuilder
     var feeView: some View {
         let chain = token.chain
-        if chain.isSupported, let nativeToken = TokenStore.tokens[chain.nativeToken.slug] {
+        if chain.isSupported, let nativeToken = TokenStore.tokens[chain.nativeToken.tokenId] {
             FeeView(
                 token: token,
                 nativeToken: nativeToken,
@@ -244,7 +261,8 @@ public struct TokenAmountEntrySection: View {
                 explainedTransferFee: explainedFee,
                 includeLabel: true,
                 isError: isFeeError,
-                textStyle: .footnote
+                textStyle: .footnote,
+                detailsButtonIdentifier: feeDetailsIdentifier
             )
                 .transition(.opacity)
         }
@@ -274,6 +292,7 @@ public struct TokenAmountEntry: View {
     public var onAmountChanged: ((BigInt?) -> ())?
     public var amountIdentifier: String?
     public var tokenPickerIdentifier: String?
+    public var quickTokenMenu: QuickTokenMenu?
     
     public init(
         amount: Binding<BigInt?>,
@@ -288,7 +307,8 @@ public struct TokenAmountEntry: View {
         onInputTapped: (() -> ())? = nil,
         onAmountChanged: ((BigInt?) -> ())? = nil,
         amountIdentifier: String? = nil,
-        tokenPickerIdentifier: String? = nil
+        tokenPickerIdentifier: String? = nil,
+        quickTokenMenu: QuickTokenMenu? = nil
     ) {
         self._amount = amount
         self.token = token
@@ -303,6 +323,7 @@ public struct TokenAmountEntry: View {
         self.onAmountChanged = onAmountChanged
         self.amountIdentifier = amountIdentifier
         self.tokenPickerIdentifier = tokenPickerIdentifier
+        self.quickTokenMenu = quickTokenMenu
     }
 
     private var decimals: Int? {
@@ -381,6 +402,7 @@ public struct TokenAmountEntry: View {
             token: token,
             inBaseCurrency: inBaseCurrency,
             style: style == .large ? .large : .regular,
+            quickTokenMenu: quickTokenMenu,
             onTap: onTokenPickerTapped
         )
         .offset(x: style == .large ? 0 : 8)

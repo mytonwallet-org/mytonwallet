@@ -13,7 +13,6 @@ import useFlag from '../../hooks/useFlag';
 import useFocusAfterAnimation from '../../hooks/useFocusAfterAnimation';
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
-import { usePasswordValidation } from '../../hooks/usePasswordValidation';
 
 import Button from './Button';
 import Input from './Input';
@@ -21,6 +20,9 @@ import Modal from './Modal';
 
 import styles from '../auth/Auth.module.scss';
 import modalStyles from './Modal.module.scss';
+
+const MIN_PASSWORD_LENGTH = 8;
+const SPECIAL_CHARS_REGEX = /[`!@#$%^&*()_+\-=\]{};':"\\|,.<>?~]/;
 
 interface OwnProps {
   isActive?: boolean;
@@ -43,21 +45,16 @@ function CreatePasswordForm({
   const [firstPassword, setFirstPassword] = useState<string>('');
   const [secondPassword, setSecondPassword] = useState<string>('');
   const [isPasswordFocused, markPasswordFocused, unmarkPasswordFocused] = useFlag(false);
+  const [isSecondPasswordFocused, markSecondPasswordFocused, unmarkSecondPasswordFocused] = useFlag(false);
   const [isWeakPasswordModalOpen, openWeakPasswordModal, closeWeakPasswordModal] = useFlag(false);
 
-  const [hasError, setHasError] = useState<boolean>(false);
-  const [isPasswordsNotEqual, setIsPasswordsNotEqual] = useState<boolean>(false);
-  const [isSecondPasswordFocused, markSecondPasswordFocused, unmarkSecondPasswordFocused] = useFlag(false);
+  const validation = validatePassword(firstPassword, secondPassword, isMobile);
+  const shouldShowErrors = Boolean(isActive) && firstPassword !== '' && !isPasswordFocused;
+  const isPasswordsNotEqual = shouldShowErrors && validation.noEqual && secondPassword !== ''
+    && (!isSecondPasswordFocused || isJustSubmitted);
+  const hasError = isPasswordsNotEqual
+    || (shouldShowErrors && isMobile && validation.invalidLength && !isJustSubmitted);
   const canSubmit = isActive && firstPassword.length > 0 && secondPassword.length > 0 && !hasError;
-
-  const shouldRenderError = hasError && !isPasswordFocused;
-
-  const validation = usePasswordValidation({
-    firstPassword,
-    secondPassword,
-    isOnlyNumbers: isMobile,
-    requiredLength: isMobile ? PIN_LENGTH : undefined,
-  });
 
   useFocusAfterAnimation(firstInputRef, !isActive);
 
@@ -69,29 +66,6 @@ function CreatePasswordForm({
       isSubmittedRef.current = false;
     }
   }, [isActive, isLoading]);
-
-  useEffect(() => {
-    setIsPasswordsNotEqual(false);
-    if (firstPassword === '' || !isActive || isPasswordFocused) {
-      setHasError(false);
-      return;
-    }
-
-    const { noEqual, invalidLength } = validation;
-
-    if ((!isSecondPasswordFocused || isJustSubmitted) && noEqual && secondPassword !== '') {
-      setHasError(true);
-      setIsPasswordsNotEqual(true);
-    } else if (!noEqual || secondPassword === '' || (isSecondPasswordFocused && !isJustSubmitted)) {
-      setHasError(false);
-    }
-    if (isMobile && invalidLength && !isJustSubmitted) {
-      setHasError(true);
-    }
-  }, [
-    isActive, firstPassword, secondPassword, validation, isSecondPasswordFocused, isPasswordFocused, isJustSubmitted,
-    isMobile,
-  ]);
 
   const handleFirstPasswordChange = useLastCallback((value: string) => {
     setFirstPassword(value);
@@ -123,8 +97,6 @@ function CreatePasswordForm({
 
     if (firstPassword !== secondPassword) {
       setIsJustSubmitted(true);
-      setHasError(true);
-      setIsPasswordsNotEqual(true);
       return;
     }
 
@@ -163,7 +135,7 @@ function CreatePasswordForm({
     if (isMobile) {
       return (
         <div className={styles.passwordRules}>
-          <span className={getValidationRuleClass(shouldRenderError, invalidLength || noNumber)}>
+          <span className={getValidationRuleClass(hasError, invalidLength || noNumber)}>
             {toNativeDigits(lang('Password must contain %length% digits.', { length: PIN_LENGTH }) as string)}
           </span>
         </div>
@@ -173,19 +145,19 @@ function CreatePasswordForm({
     return (
       <div className={styles.passwordRules}>
         {lang('To protect your wallet as much as possible, use a password with')}
-        <span className={getValidationRuleClass(shouldRenderError, invalidLength)}>
+        <span className={getValidationRuleClass(hasError, invalidLength)}>
           {' '}{lang('$auth_password_rule_8chars')},
         </span>
-        <span className={getValidationRuleClass(shouldRenderError, noLowerCase)}>
+        <span className={getValidationRuleClass(hasError, noLowerCase)}>
           {' '}{lang('$auth_password_rule_one_small_char')},
         </span>
-        <span className={getValidationRuleClass(shouldRenderError, noUpperCase)}>
+        <span className={getValidationRuleClass(hasError, noUpperCase)}>
           {' '}{lang('$auth_password_rule_one_capital_char')},
         </span>
-        <span className={getValidationRuleClass(shouldRenderError, noNumber)}>
+        <span className={getValidationRuleClass(hasError, noNumber)}>
           {' '}{lang('$auth_password_rule_one_digit')},
         </span>
-        <span className={getValidationRuleClass(shouldRenderError, noSpecialChar)}>
+        <span className={getValidationRuleClass(hasError, noSpecialChar)}>
           {' '}{lang('$auth_password_rule_one_special_char')}
         </span>.
       </div>
@@ -203,7 +175,7 @@ function CreatePasswordForm({
             id="first-password"
             testId={isActive ? getTestId('password_input') : undefined}
             inputMode={isMobile ? 'numeric' : undefined}
-            hasError={shouldRenderError}
+            hasError={hasError}
             placeholder={lang('Enter your password...')}
             value={firstPassword}
             autoComplete="new-password"
@@ -279,6 +251,19 @@ function CreatePasswordForm({
 }
 
 export default memo(CreatePasswordForm);
+
+function validatePassword(firstPassword: string, secondPassword: string, isOnlyNumbers: boolean) {
+  return {
+    invalidLength: isOnlyNumbers
+      ? firstPassword.length !== PIN_LENGTH
+      : firstPassword.length < MIN_PASSWORD_LENGTH,
+    noNumber: !/\d/.test(firstPassword),
+    noUpperCase: !isOnlyNumbers && firstPassword.toLowerCase() === firstPassword,
+    noLowerCase: !isOnlyNumbers && firstPassword.toUpperCase() === firstPassword,
+    noEqual: Boolean(firstPassword && firstPassword !== secondPassword),
+    noSpecialChar: !isOnlyNumbers && !SPECIAL_CHARS_REGEX.test(firstPassword),
+  };
+}
 
 function getValidationRuleClass(shouldRenderError: boolean, ruleHasError: boolean) {
   return buildClassName(

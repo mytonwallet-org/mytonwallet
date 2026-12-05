@@ -30,10 +30,10 @@ export function matchesPosition(
 }
 
 export function matchesSelector(
-  asset: Pick<AgentV2HostAsset, 'chain' | 'slug' | 'symbol' | 'tokenAddress'>,
+  asset: Pick<AgentV2HostAsset, 'chain' | 'tokenId' | 'symbol' | 'tokenAddress'>,
   selector: AgentAssetSelector,
 ) {
-  return (!selector.slug || selector.slug === asset.slug)
+  return (!selector.tokenId || selector.tokenId === asset.tokenId)
     && (!selector.chain || selector.chain === asset.chain)
     && (!selector.tokenAddress || selector.tokenAddress === asset.tokenAddress)
     && (!selector.symbol || symbolKey(selector.symbol) === symbolKey(asset.symbol));
@@ -47,13 +47,13 @@ function symbolKey(symbol: string) {
 export function resolveAsset(
   dependencies: WalletQueryMaterializationDependencies,
   account: AgentV2HostAccount,
-  slug: string,
+  tokenId: string,
 ) {
-  return dependencies.getTokenBySlug?.(slug)
-    ?? account.holdings.find(({ asset }) => asset.slug === slug)?.asset
-    ?? dependencies.session.snapshot().host?.assetCatalog?.find((asset) => asset.slug === slug);
+  return dependencies.getTokenById?.(tokenId)
+    ?? account.holdings.find(({ asset }) => asset.tokenId === tokenId)?.asset
+    ?? dependencies.session.snapshot().host?.assetCatalog?.find((asset) => asset.tokenId === tokenId);
 }
 
-export function assetKey(asset?: { chain: string; slug: string; tokenAddress?: string }) {
-  return asset ? `${asset.chain}\0${asset.slug}\0${asset.tokenAddress ?? ''}` : '';
+export function assetKey(asset?: { chain: string; tokenId: string; tokenAddress?: string }) {
+  return asset ? `${asset.chain}\0${asset.tokenId}\0${asset.tokenAddress ?? ''}` : '';
 }

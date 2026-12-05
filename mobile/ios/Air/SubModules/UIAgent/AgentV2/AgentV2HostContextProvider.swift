@@ -27,6 +27,8 @@ final class AgentV2HostContextProvider: WalletCoreData.EventsObserver, @unchecke
 
     /// The host lets an operator answer in the chat, which the support entry points need
     nonisolated static let supportsSupportHandoff = true
+    /// The host exchanges pictures, videos and logs with support, which the history then brings
+    nonisolated static let supportsSupportAttachments = true
     /// Every network the app supports, in its own order
     nonisolated private static let supportedChains: [ApiChain] = getSupportedChains()
     nonisolated private static let maxCatalogAssets = 10_000
@@ -352,7 +354,8 @@ final class AgentV2HostContextProvider: WalletCoreData.EventsObserver, @unchecke
                 supportsMessageEdit: false,
                 supportsRegenerate: true,
                 supportsSendRecipientWithoutAsset: true,
-                supportsSupportHandoff: Self.supportsSupportHandoff
+                supportsSupportHandoff: Self.supportsSupportHandoff,
+                supportsSupportAttachments: Self.supportsSupportAttachments
             ),
             lang: input.lang,
             baseCurrency: input.baseCurrency,
@@ -375,14 +378,14 @@ final class AgentV2HostContextProvider: WalletCoreData.EventsObserver, @unchecke
         tokens: [String: ApiToken],
         swapAssets: [ApiToken]?
     ) -> ([ApiAgentV2HostAsset], [ApiAgentV2HostAsset]?) {
-        // A catalog over its limit keeps its first assets by slug, the same on every platform and launch
+        // A catalog over its limit keeps its first assets by tokenId, the same on every platform and launch
         let assetCatalog = tokens.values
             .filter { supportedChains.contains($0.chain) }
-            .sorted { $0.slug < $1.slug }
+            .sorted { $0.tokenId < $1.tokenId }
             .prefix(maxCatalogAssets)
             .map { token in
                 ApiAgentV2HostAsset(
-                    slug: token.slug,
+                    tokenId: token.tokenId,
                     chain: token.chain.rawValue,
                     symbol: bounded(token.symbol, limit: 32),
                     name: bounded(token.name, limit: 80),
@@ -401,9 +404,9 @@ final class AgentV2HostContextProvider: WalletCoreData.EventsObserver, @unchecke
         guard let tokens else { return nil }
         return Array(tokens.filter { token in
             supportedChains.contains(token.chain)
-        }.sorted { $0.slug < $1.slug }.prefix(Self.maxCatalogAssets).map { token in
+        }.sorted { $0.tokenId < $1.tokenId }.prefix(Self.maxCatalogAssets).map { token in
             ApiAgentV2HostAsset(
-                slug: token.slug,
+                tokenId: token.tokenId,
                 chain: token.chain.rawValue,
                 symbol: Self.bounded(token.symbol, limit: 32),
                 name: Self.bounded(token.name, limit: 80),
@@ -439,12 +442,12 @@ final class AgentV2HostContextProvider: WalletCoreData.EventsObserver, @unchecke
         let assetPreferences = snapshot.assetPreferences
         let holdings: [ApiAgentV2HostHolding] = balances.compactMap { balance -> ApiAgentV2HostHolding? in
             guard !balance.isStaking,
-                  let token = tokens[balance.tokenSlug], Self.supportedChains.contains(token.chain) else { return nil }
+                  let token = tokens[balance.tokenId], Self.supportedChains.contains(token.chain) else { return nil }
             return Self.makeHolding(
                 tokenBalance: balance,
                 token: token,
                 visibility: assetPreferences.isTokenHidden(
-                    slug: balance.tokenSlug,
+                    tokenId: balance.tokenId,
                     isStaking: balance.isStaking
                 ) ? "hidden" : "visible"
             )
@@ -510,7 +513,7 @@ final class AgentV2HostContextProvider: WalletCoreData.EventsObserver, @unchecke
         let balance = Self.decimalString(tokenBalance.balance, decimals: token.decimals)
         return ApiAgentV2HostHolding(
             asset: ApiAgentV2HostAsset(
-                slug: token.slug,
+                tokenId: token.tokenId,
                 chain: token.chain.rawValue,
                 symbol: Self.bounded(token.symbol, limit: 32),
                 name: Self.bounded(token.name, limit: 80),
@@ -535,6 +538,7 @@ final class AgentV2HostContextProvider: WalletCoreData.EventsObserver, @unchecke
             kind: "nft",
             chain: nft.chain.rawValue,
             label: bounded(nft.name ?? nft.collectionName ?? "NFT", limit: 80),
+            nftAddress: nft.address,
             valuationStatus: "not_applicable",
             collection: nft.collectionName.map { bounded($0, limit: 80) },
             isOnSale: nft.isOnSale,
@@ -547,7 +551,7 @@ final class AgentV2HostContextProvider: WalletCoreData.EventsObserver, @unchecke
         stakingData.stateById.values.compactMap { state in
             guard state.type != .unknown,
                   state.balance > 0,
-                  let token = tokens[state.tokenSlug] ?? swapAssets?.first(where: { $0.slug == state.tokenSlug }),
+                  let token = tokens[state.tokenId] ?? swapAssets?.first(where: { $0.tokenId == state.tokenId }),
                   supportedChains.contains(token.chain) else { return nil }
             return ApiAgentV2HostPosition(
                 id: "staking-\(state.id)",
@@ -555,7 +559,7 @@ final class AgentV2HostContextProvider: WalletCoreData.EventsObserver, @unchecke
                 chain: token.chain.rawValue,
                 label: "\(bounded(token.symbol, limit: 32)) staking",
                 asset: ApiAgentV2HostAsset(
-                    slug: token.slug,
+                    tokenId: token.tokenId,
                     chain: token.chain.rawValue,
                     symbol: bounded(token.symbol, limit: 32),
                     name: bounded(token.name, limit: 80),

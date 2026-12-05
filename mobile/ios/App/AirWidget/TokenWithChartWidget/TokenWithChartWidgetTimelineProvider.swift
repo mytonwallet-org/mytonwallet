@@ -24,11 +24,11 @@ struct TokenWithChartWidgetTimelineProvider: AppIntentTimelineProvider {
         async let tokens = store.tokensDictionary()
         async let rates = store.ratesDictionary()
 
-        let selectedSlug = configuration.token.tokenSlug
+        let selectedTokenId = configuration.token.tokenId
         let loadedDisplayCurrency = await displayCurrency
         let loadedTokens = await tokens
         let loadedRates = await rates
-        let token = loadedTokens[selectedSlug] ?? configuration.token.apiTokenFallback
+        let token = loadedTokens[selectedTokenId] ?? configuration.token.apiTokenFallback
 
         var image: UIImage?
         do {

@@ -391,7 +391,7 @@ function PerpsLabModal({
       const snapshot = result.activitiesByChain.hyperliquid;
       setActivitiesSnapshot(snapshot);
       setLog((prev) => appendLog(prev, snapshot
-        ? `Loaded ${snapshot.activities.length} Hyperliquid activity row(s) from /perps/activities`
+        ? `Loaded ${snapshot.activities.length} Hyperliquid activity row(s)`
         : 'No Hyperliquid activities snapshot returned'));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -723,21 +723,6 @@ function PerpsLabModal({
     }
   });
 
-  const handleAcknowledge = useLastCallback(async (saved: ApiPerpsOperation) => {
-    if (!accountId || isBusy) return;
-    markPreparing();
-    setError(undefined);
-    try {
-      const acknowledged = await callApiWithThrow('perpsAcknowledgeOperation', accountId, saved);
-      if (!acknowledged) throw new Error('Could not acknowledge this operation. Please try again.');
-      apiUpdate({ type: 'perpsOperationUpdated', operation: acknowledged });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      unmarkPreparing();
-    }
-  });
-
   const renderAssets = () => {
     if (!listedCatalogue) {
       return (
@@ -756,7 +741,7 @@ function PerpsLabModal({
     return (
       <div className={styles.assetSection}>
         <div className={styles.assetSectionTitle}>Open from market list</div>
-        <div className={styles.assetList}>
+        <div className={buildClassName(styles.assetList, 'custom-scroll')}>
           {assets.map((entry) => {
             const isSelected = asset.trim() === entry.id;
             const mark = entry.context.markPx || entry.context.midPx || entry.context.oraclePx;
@@ -915,7 +900,7 @@ function PerpsLabModal({
     if (!activities) {
       return (
         <div className={styles.hint}>
-          No activity data yet. Refresh to load from POST /perps/activities.
+          No activity data yet. Refresh to load Hyperliquid trades.
         </div>
       );
     }
@@ -932,7 +917,7 @@ function PerpsLabModal({
         <div className={styles.assetSectionTitle}>
           Hyperliquid activities ({activities.length})
         </div>
-        <div className={styles.activityList}>
+        <div className={buildClassName(styles.activityList, 'custom-scroll')}>
           {preview.map((item) => (
             <div
               key={item.id}
@@ -1042,17 +1027,6 @@ function PerpsLabModal({
                 <Button isSecondary isDisabled={isBusy} onClick={() => handlePrepareWithdrawal(saved)}>
                   Retry withdrawal
                 </Button>
-              )}
-              {saved.state === 'unknown' && saved.acknowledgedAt === undefined && (
-                <>
-                  <div className={styles.hint}>
-                    The original request may still complete. Check your activity and balances before continuing.
-                    Acknowledging does not cancel or retry it.
-                  </div>
-                  <Button isSecondary isDisabled={isBusy} onClick={() => handleAcknowledge(saved)}>
-                    I checked my activity and understand
-                  </Button>
-                </>
               )}
             </div>
           ))}
@@ -1283,7 +1257,7 @@ function PerpsLabModal({
             </Button>
           </div>
 
-          {log && <pre className={buildClassName(styles.log)}>{log}</pre>}
+          {log && <pre className={buildClassName(styles.log, 'custom-scroll')}>{log}</pre>}
         </div>
       )}
     </Modal>

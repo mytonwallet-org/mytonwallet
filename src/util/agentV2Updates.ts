@@ -16,6 +16,9 @@ const listeners = new Set<Listener>();
 const runtimeReadyListeners = new Set<RuntimeReadyListener>();
 const activeRunReplays = new Map<string, ActiveRunReplay>();
 let latestRuntimeReadyUpdate: RuntimeReadyUpdate | undefined;
+let backgroundContextUsers = 0;
+const contextDemandListeners = new Set<NoneToVoidFunction>();
+let isChatShown = false;
 
 export function subscribeToAgentV2Updates(listener: Listener) {
   listeners.add(listener);
@@ -35,16 +38,54 @@ export function subscribeToAgentV2RuntimeReady(listener: RuntimeReadyListener) {
   return () => runtimeReadyListeners.delete(listener);
 }
 
+/**
+ * Tells the host context sync whether a chat is on screen. A chat shown gets the current context at once, before the
+ * chat asks the SDK to keep the wallet's state on the server up to date.
+ */
+export function setAgentV2ChatShown(isShown: boolean) {
+  if (isShown === isChatShown) return;
+  isChatShown = isShown;
+  contextDemandListeners.forEach((listener) => listener());
+}
+
+export function getIsAgentV2ChatShown() {
+  return isChatShown;
+}
+
+export function getIsAgentV2HostContextNeeded() {
+  return isChatShown || backgroundContextUsers > 0 || activeRunReplays.size > 0;
+}
+
+/** Tracks an admitted request or a queue that can still send after its chat is closed. */
+export function retainAgentV2BackgroundContext() {
+  const wasNeeded = getIsAgentV2HostContextNeeded();
+  backgroundContextUsers++;
+  if (!wasNeeded) contextDemandListeners.forEach((listener) => listener());
+  return () => {
+    backgroundContextUsers--;
+    if (!getIsAgentV2HostContextNeeded()) contextDemandListeners.forEach((listener) => listener());
+  };
+}
+
+export function subscribeToAgentV2ContextDemand(listener: NoneToVoidFunction) {
+  contextDemandListeners.add(listener);
+  return () => contextDemandListeners.delete(listener);
+}
+
 export function publishAgentV2Update(update: AgentV2ClientUpdate) {
   if (update.kind === 'runtimeReady') {
     latestRuntimeReadyUpdate = update;
     cancelAgentV2ActiveRunReplays();
     runtimeReadyListeners.forEach((listener) => listener(update.generation));
   }
+  const wasNeeded = getIsAgentV2HostContextNeeded();
   recordActiveRunUpdate(update);
+  if (!wasNeeded && getIsAgentV2HostContextNeeded()) contextDemandListeners.forEach((listener) => listener());
   listeners.forEach((listener) => listener(update));
   const terminalRunId = getTerminalRunId(update);
-  if (terminalRunId) activeRunReplays.delete(terminalRunId);
+  if (terminalRunId && activeRunReplays.delete(terminalRunId) && !getIsAgentV2HostContextNeeded()) {
+    contextDemandListeners.forEach((listener) => listener());
+  }
 }
 
 export function cancelAgentV2ActiveRunReplays() {
@@ -57,7 +98,9 @@ export function cancelAgentV2ActiveRunReplays() {
       threadId: started.threadId,
     }] : [];
   });
+  const hadRuns = activeRunReplays.size > 0;
   activeRunReplays.clear();
+  if (hadRuns && !getIsAgentV2HostContextNeeded()) contextDemandListeners.forEach((listener) => listener());
   cancellations.forEach((update) => {
     listeners.forEach((listener) => listener(update));
   });

@@ -1,7 +1,7 @@
 import type { ApiChain, ApiSwapActivity } from '../../api/types';
 
 import { getIsBackendSwapId, getIsTxIdLocal, parseTxId } from '../activities';
-import { getChainBySlug } from '../tokens';
+import { getChainByTokenId } from '../tokens';
 
 type SwapTransactionId = {
   hash: string;
@@ -34,7 +34,7 @@ export function getSwapTransactionIdRows(activity: ApiSwapActivity): SwapTransac
 
 function getFallbackSwapTransactionId(activity: ApiSwapActivity): SwapTransactionId | undefined {
   const { id, cex, hashes, externalMsgHashNorm, traceId, from } = activity;
-  const chain = getChainBySlug(from);
+  const chain = getChainByTokenId(from);
   if (!chain) return undefined;
 
   if (!cex) {

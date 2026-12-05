@@ -71,9 +71,12 @@ struct AgentV2NativeMessage: Equatable, Sendable, Identifiable {
     /// The server stores the answer, or an operator's reply, as complete, so the user can rate it
     private(set) var isStoredAsComplete = false
     var feedback: ApiAgentV2AnswerFeedback?
+    /// The files of a message of the user or an operator in a chat support has
+    var attachments: [AgentSupportAttachment] = []
 
     var text: String {
-        if role == .operator { return content.text }
+        // An operator's reply shows without the blank lines and spaces typed around it, as Telegram trims a message
+        if role == .operator { return content.text.trimmingCharacters(in: .whitespacesAndNewlines) }
         if let supportEvent { return supportEvent.text }
         return AgentV2AnswerTables.text(content.text, tables: tables, references: tableReferences, links: links)
     }
@@ -98,6 +101,8 @@ struct AgentV2NativeMessage: Equatable, Sendable, Identifiable {
             supportEvent = message.author.map(AgentSupportEvent.operatorJoined)
         case .supportClosed:
             supportEvent = message.reason.map(AgentSupportEvent.supportClosed)
+        case .logsRequested:
+            supportEvent = message.author.map(AgentSupportEvent.logsRequested)
         case nil:
             supportEvent = nil
         }
@@ -131,6 +136,7 @@ struct AgentV2NativeMessage: Equatable, Sendable, Identifiable {
         followups = message.followups ?? []
         isStoredAsComplete = (message.role == .assistant || message.role == .operator) && message.status == .complete
         feedback = message.feedback
+        attachments = (message.attachments ?? []).compactMap(AgentSupportAttachment.init)
     }
 
     init(
@@ -309,6 +315,10 @@ struct AgentV2ConversationState {
 
     mutating func completeMessage(id: String, finishReason: String) {
         mutateMessage(id: id) { $0.complete(finishReason: finishReason) }
+    }
+
+    mutating func setAttachments(id: String, attachments: [AgentSupportAttachment]) {
+        mutateMessage(id: id) { $0.attachments = attachments }
     }
 
     mutating func setFeedback(id: String, feedback: ApiAgentV2AnswerFeedback?) {

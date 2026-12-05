@@ -3,6 +3,7 @@ import './enclave';
 import type { GlobalState } from '../../types';
 
 import { enclave } from '../../../enclave';
+import { dropEnclaveSessionHold, holdEnclaveSession } from '../../helpers/enclave';
 import { addActionHandler } from '../../index';
 
 jest.mock('../../index', () => ({
@@ -53,5 +54,21 @@ describe('releaseEnclaveSession', () => {
     const result = release({ enclaveSession }, 'passcode:aa');
 
     expect(result.enclaveSession).toBe(enclaveSession);
+  });
+
+  // An action runs after the code that dispatched it, so a flow can take the session in between, as the multichain
+  // upgrade does when it starts right after the password form dispatches it
+  it('leaves a session to a flow that took it after the release was dispatched', () => {
+    const enclaveSession = { token: 'passcode:aa' };
+    holdEnclaveSession('passcode:aa');
+
+    try {
+      const result = release({ enclaveSession }, 'passcode:aa');
+
+      expect(enclave.releaseSession).not.toHaveBeenCalled();
+      expect(result.enclaveSession).toBe(enclaveSession);
+    } finally {
+      dropEnclaveSessionHold('passcode:aa');
+    }
   });
 });

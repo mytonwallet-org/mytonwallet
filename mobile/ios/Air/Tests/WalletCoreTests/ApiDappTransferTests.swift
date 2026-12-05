@@ -15,7 +15,7 @@ struct ApiDappTransferTests {
             forwardAmount: 0,
             forwardPayload: nil,
             forwardPayloadOpCode: nil,
-            slug: "ton-token",
+            tokenId: "ton-token",
             tokenAddress: "token-address"
         )
         let transfer = makeTransfer(payload: .tokensTransfer(payload))
@@ -55,7 +55,7 @@ struct ApiDappTransferTests {
             forwardAmount: 0,
             forwardPayload: nil,
             forwardPayloadOpCode: nil,
-            slug: "ton-token",
+            tokenId: "ton-token",
             tokenAddress: "token-address"
         )
         let transfer = makeTransfer(payload: .tokensTransfer(payload))

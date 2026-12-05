@@ -56,7 +56,12 @@ beforeEach(() => {
   jest.mocked(fetchStoredChainAccount).mockResolvedValue(makeAccount());
   jest.mocked(getSigner).mockReturnValue(SIGNER);
   jest.mocked(checkToAddress).mockResolvedValue({
-    resolvedAddress: ADDRESS, addressName: undefined, isMemoRequired: undefined, isScam: undefined, isBounceable: true,
+    resolvedAddress: ADDRESS,
+    addressName: undefined,
+    isMemoRequired: undefined,
+    isScam: undefined,
+    isKnownAddressListMissing: undefined,
+    isBounceable: true,
   });
   jest.mocked(checkMultiTransactionDraft).mockImplementation((_accountId, messages) => Promise.resolve({
     emulation: { isFallback: true, networkFee: 100n + BigInt(messages.length) * 10n },

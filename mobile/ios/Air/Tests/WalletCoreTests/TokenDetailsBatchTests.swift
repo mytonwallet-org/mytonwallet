@@ -14,21 +14,20 @@ struct TokenDetailsBatchTests {
         )
         var calls = fetcher.calls.makeAsyncIterator()
         let call = await calls.next()
-        #expect(call?.map(\.asset) == tokens.map(\.swapIdentifier))
-        #expect(call?.map(\.slug) == tokens.map(\.slug))
+        #expect(call == tokens.map(\.tokenId))
         #expect(inFlight.count == 20)
 
-        let details = Dictionary(uniqueKeysWithValues: tokens.dropLast().map { ($0.slug, makeDetails($0.slug)) })
+        let details = Dictionary(uniqueKeysWithValues: tokens.dropLast().map { ($0.tokenId, makeDetails($0.tokenId)) })
         await fetcher.finish(.success(details))
         for token in tokens {
-            let request = try #require(requests[token.slug])
-            #expect(try await request.task.value == details[token.slug])
+            let request = try #require(requests[token.tokenId])
+            #expect(try await request.task.value == details[token.tokenId])
         }
         #expect(await fetcher.callCount == 1)
     }
 
     @Test
-    func `duplicate slugs fetch the first asset once`() async throws {
+    func `duplicate tokenIds fetch the first asset once`() async throws {
         let token = makeToken(0)
         var duplicate = token
         duplicate.tokenAddress = "EQ_DUPLICATE"
@@ -40,14 +39,13 @@ struct TokenDetailsBatchTests {
         )
         var calls = fetcher.calls.makeAsyncIterator()
         let call = await calls.next()
-        #expect(call?.map(\.asset) == [token.swapIdentifier])
-        #expect(call?.map(\.slug) == [token.slug])
+        #expect(call == [token.tokenId])
         #expect(inFlight.count == 1)
         #expect(requests.count == 1)
 
-        let details = makeDetails(token.slug)
-        await fetcher.finish(.success([token.slug: details]))
-        let request = try #require(requests[token.slug])
+        let details = makeDetails(token.tokenId)
+        await fetcher.finish(.success([token.tokenId: details]))
+        let request = try #require(requests[token.tokenId])
         #expect(try await request.task.value == details)
         #expect(await fetcher.callCount == 1)
     }
@@ -83,14 +81,14 @@ struct TokenDetailsBatchTests {
             language: "en", tokens: [tokens[1]], requests: &inFlight,
             fetch: { try await fetcher.fetch($0) }
         )
-        #expect(screen[tokens[1].slug]?.id == preload[tokens[1].slug]?.id)
+        #expect(screen[tokens[1].tokenId]?.id == preload[tokens[1].tokenId]?.id)
 
-        let details = Dictionary(uniqueKeysWithValues: tokens.map { ($0.slug, makeDetails($0.slug)) })
+        let details = Dictionary(uniqueKeysWithValues: tokens.map { ($0.tokenId, makeDetails($0.tokenId)) })
         await fetcher.finish(.success(details))
-        let screenRequest = try #require(screen[tokens[1].slug])
-        #expect(try await screenRequest.task.value == details[tokens[1].slug])
-        for (slug, request) in preload {
-            #expect(try await request.task.value == details[slug])
+        let screenRequest = try #require(screen[tokens[1].tokenId])
+        #expect(try await screenRequest.task.value == details[tokens[1].tokenId])
+        for (tokenId, request) in preload {
+            #expect(try await request.task.value == details[tokenId])
         }
         #expect(await fetcher.callCount == 1)
     }
@@ -106,20 +104,20 @@ struct TokenDetailsBatchTests {
         )
         var calls = fetcher.calls.makeAsyncIterator()
         let firstCall = await calls.next()
-        #expect(firstCall?.map(\.asset) == [tokens[0].swapIdentifier])
+        #expect(firstCall == [tokens[0].tokenId])
 
         let batch = _TokenStore.startTokenDetailsRequests(
             language: "en", tokens: tokens, requests: &inFlight,
             fetch: { try await fetcher.fetch($0) }
         )
         let secondCall = await calls.next()
-        #expect(secondCall?.map(\.asset) == tokens.dropFirst().map(\.swapIdentifier))
-        #expect(batch[tokens[0].slug]?.id == existing[tokens[0].slug]?.id)
+        #expect(secondCall == tokens.dropFirst().map(\.tokenId))
+        #expect(batch[tokens[0].tokenId]?.id == existing[tokens[0].tokenId]?.id)
 
-        let details = Dictionary(uniqueKeysWithValues: tokens.map { ($0.slug, makeDetails($0.slug)) })
+        let details = Dictionary(uniqueKeysWithValues: tokens.map { ($0.tokenId, makeDetails($0.tokenId)) })
         await fetcher.finish(.success(details))
-        for (slug, request) in batch {
-            #expect(try await request.task.value == details[slug])
+        for (tokenId, request) in batch {
+            #expect(try await request.task.value == details[tokenId])
         }
         #expect(await fetcher.callCount == 2)
     }
@@ -143,14 +141,14 @@ struct TokenDetailsBatchTests {
 
     private func makeToken(_ index: Int) -> ApiToken {
         ApiToken(
-            slug: "ton-batch-\(index)", name: "Batch Token \(index)", symbol: "BATCH",
+            tokenId: "ton-batch-\(index)", name: "Batch Token \(index)", symbol: "BATCH",
             decimals: 9, chain: .ton, tokenAddress: "EQ_BATCH_\(index)"
         )
     }
 
-    private func makeDetails(_ slug: String) -> ApiTokenDetails {
+    private func makeDetails(_ tokenId: String) -> ApiTokenDetails {
         ApiTokenDetails(
-            description: slug, links: nil, marketCap: nil, circulatingSupply: nil,
+            description: tokenId, links: nil, marketCap: nil, circulatingSupply: nil,
             totalSupply: nil, createdAt: nil, volume24h: nil
         )
     }
@@ -161,19 +159,19 @@ private enum TokenDetailsBatchError: Error {
 }
 
 private actor TokenDetailsBatchFetcher {
-    nonisolated let calls: AsyncStream<[(asset: String, slug: String)]>
-    private let callContinuation: AsyncStream<[(asset: String, slug: String)]>.Continuation
+    nonisolated let calls: AsyncStream<[String]>
+    private let callContinuation: AsyncStream<[String]>.Continuation
     private var pending: [CheckedContinuation<[String: ApiTokenDetails], Error>] = []
     private var result: Result<[String: ApiTokenDetails], TokenDetailsBatchError>?
     private(set) var callCount = 0
 
     init() {
-        let stream = AsyncStream.makeStream(of: [(asset: String, slug: String)].self)
+        let stream = AsyncStream.makeStream(of: [String].self)
         calls = stream.stream
         callContinuation = stream.continuation
     }
 
-    func fetch(_ tokens: [(asset: String, slug: String)]) async throws -> [String: ApiTokenDetails] {
+    func fetch(_ tokens: [String]) async throws -> [String: ApiTokenDetails] {
         callCount += 1
         callContinuation.yield(tokens)
         if let result {

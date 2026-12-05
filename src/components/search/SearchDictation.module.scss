@@ -1,0 +1,26 @@
+@use "../agent/agentField";
+
+.hiddenWhileDictating {
+  display: none;
+}
+
+.panel {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--border-radius-default);
+
+  // The fading recording leaves the field's touches to the content coming back under it
+  &:global(.not-open) {
+    pointer-events: none;
+  }
+}
+
+.circleSlot {
+  pointer-events: none;
+
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: agentField.$buttonInset;
+
+  width: agentField.$buttonSize;
+}

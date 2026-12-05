@@ -73,7 +73,7 @@ struct SwapHintContent {
             SwapHintView(hint: .receive(chain: .solana, hasAlternativeToken: true), onAction: {})
             SwapHintView(hint: .belowMinimum(chain: .solana), onAction: {})
             SwapHintView(hint: .intermediate(token: ApiChain.solana.nativeToken, buyingToken: ApiToken(
-                slug: "solana-preview-nvdax", name: "NVIDIA", symbol: "NVDAx", decimals: 9, chain: .solana
+                tokenId: "solana-preview-nvdax", name: "NVIDIA", symbol: "NVDAx", decimals: 9, chain: .solana
             )), onAction: {})
             SwapHintView(hint: .external(providerName: "1inch", url: URL(string: "https://example.com/swap")!), onAction: {})
         }

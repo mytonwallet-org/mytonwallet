@@ -24,6 +24,7 @@ public class BaseLinesChartController: BaseChartController {
     var initialChartRange: ClosedRange<CGFloat> = BaseConstants.defaultRange
     var zoomedChartRange: ClosedRange<CGFloat> = BaseConstants.defaultRange
     var previousHorizontalLabelScaleType: ChartScaleType?
+    var horizontalLabelWidths: [ChartScaleType: CGFloat] = [:]
     
     override public init(chartsCollection: ChartsCollection) {
         self.chartVisibility = Array(repeating: true, count: chartsCollection.chartValues.count)
@@ -175,41 +176,18 @@ public class BaseLinesChartController: BaseChartController {
     func horizontalLimitsLabels(horizontalRange: ClosedRange<CGFloat>,
                                 scaleType: ChartScaleType,
                                 prevoiusHorizontalStrideInterval: Int) -> (Int, [LinesChartLabel])? {
-        let labelScaleType = ChartScaleType.axisLabelScaleType(
-            requested: scaleType,
+        guard let (strideInterval, labelScaleType, labels) = ChartScaleType.axisLabels(
+            axisValues: initialChartsCollection.axisValues,
             horizontalRange: horizontalRange,
-            axisValues: initialChartsCollection.axisValues
-        )
-        let scaleTimeInterval = ChartScaleType.axisScaleTimeInterval(
             requested: scaleType,
-            axisValues: initialChartsCollection.axisValues
-        )
-        let numberOfItems = horizontalRange.distance / CGFloat(scaleTimeInterval)
-        let maximumNumberOfItems = max(1, chartFrame().width / labelScaleType.minimumAxisXDistance)
-        let tempStride = max(1, Int((numberOfItems / maximumNumberOfItems).rounded(.up)))
-        var strideInterval = 1
-        while strideInterval < tempStride {
-            strideInterval *= 2
-        }
-        
-        if (strideInterval != prevoiusHorizontalStrideInterval || labelScaleType != previousHorizontalLabelScaleType)
-            && strideInterval > 0 {
-            var labels: [LinesChartLabel] = []
-            for index in stride(from: initialChartsCollection.axisValues.count - 1, to: -1, by: -strideInterval).reversed() {
-                let date = initialChartsCollection.axisValues[index]
-                let timestamp = date.timeIntervalSince1970
-                if timestamp <= 24 {
-                    labels.append(LinesChartLabel(value: CGFloat(timestamp),
-                                                  text: "\(Int(timestamp)):00"))
-                } else {
-                    labels.append(LinesChartLabel(value: CGFloat(timestamp),
-                                                  text: axisLabel(for: date, scaleType: labelScaleType)))
-                }
-            }
-            previousHorizontalLabelScaleType = labelScaleType
-            return (strideInterval, labels)
-        }
-        return nil
+            chartWidth: chartFrame().width,
+            minimumDistance: minimumHorizontalLabelDistance,
+            previous: (prevoiusHorizontalStrideInterval, previousHorizontalLabelScaleType),
+            labelWidths: &horizontalLabelWidths,
+            text: axisLabel(for:scaleType:)
+        ) else { return nil }
+        previousHorizontalLabelScaleType = labelScaleType
+        return (strideInterval, labels)
     }
     
     func findClosestDateTo(dateToFind: Date) -> (Date, Int)? {
@@ -275,8 +253,9 @@ public class BaseLinesChartController: BaseChartController {
         let numberFormatter = BaseConstants.chartNumberFormatter
         numberFormatter.maximumFractionDigits = maximumNumberOfDecimals
         while verticalValue < verticalRange.upperBound {
-            let text: String = numberFormatter.string(from: NSNumber(value: Double(verticalValue))) ?? ""
-            
+            let text: String = verticalAxisValueTextProvider?(Double(verticalValue))
+                ?? numberFormatter.string(from: NSNumber(value: Double(verticalValue))) ?? ""
+
             verticalLabels.append(LinesChartLabel(value: verticalValue, text: text))
             let nextValue = verticalValue + base
             guard nextValue.isFinite, nextValue > verticalValue else { return (verticalRange, []) }
@@ -284,6 +263,9 @@ public class BaseLinesChartController: BaseChartController {
         }
         let updatedDistance = verticalValue - lowerBound
         guard updatedDistance.isFinite, updatedDistance > 0 else { return (verticalRange, []) }
+        if let verticalAxisCeiling, abs(verticalValue - verticalAxisCeiling) < base / 2 {
+            verticalLabels.append(LinesChartLabel(value: verticalValue, text: ""))
+        }
         let updatedRange = lowerBound...verticalValue
         
         return (updatedRange, verticalLabels)
@@ -346,5 +328,55 @@ extension ChartScaleType {
             .filter { $0 > 0 }
 
         return intervals.min() ?? scaleType.timeInterval
+    }
+
+    /// The room between a time label's end and the start of the next one
+    private static let axisLabelSpacing: CGFloat = 8
+
+    /// The time axis labels for `horizontalRange`: every `stride`-th axis value back from the last, with the least power of two
+    /// that keeps each label clear of the next. Nil when the stride and scale match `previous`, whose labels stay.
+    /// `labelWidths` holds the widest label measured for each scale and only grows, so the stride settles.
+    static func axisLabels(
+        axisValues: [Date],
+        horizontalRange: ClosedRange<CGFloat>,
+        requested scaleType: ChartScaleType,
+        chartWidth: CGFloat,
+        minimumDistance: CGFloat?,
+        previous: (stride: Int, scaleType: ChartScaleType?)?,
+        labelWidths: inout [ChartScaleType: CGFloat],
+        text: (Date, ChartScaleType) -> String
+    ) -> (stride: Int, scaleType: ChartScaleType, labels: [LinesChartLabel])? {
+        let labelScaleType = axisLabelScaleType(requested: scaleType, horizontalRange: horizontalRange, axisValues: axisValues)
+        let numberOfItems = horizontalRange.distance / CGFloat(axisScaleTimeInterval(requested: scaleType, axisValues: axisValues))
+        func fittingStride(labelWidth: CGFloat) -> Int {
+            let labelDistance = max(minimumDistance ?? labelScaleType.minimumAxisXDistance, labelWidth + axisLabelSpacing)
+            let maximumNumberOfItems = max(1, chartWidth / labelDistance)
+            let tempStride = max(1, Int((numberOfItems / maximumNumberOfItems).rounded(.up)))
+            var strideInterval = 1
+            while strideInterval < tempStride {
+                strideInterval *= 2
+            }
+            return strideInterval
+        }
+
+        var labelWidth = labelWidths[labelScaleType] ?? 0
+        var strideInterval = fittingStride(labelWidth: labelWidth)
+        while previous?.stride != strideInterval || previous?.scaleType != labelScaleType {
+            let labels = stride(from: axisValues.count - 1, to: -1, by: -strideInterval).reversed().map { index in
+                let timestamp = axisValues[index].timeIntervalSince1970
+                return LinesChartLabel(
+                    value: CGFloat(timestamp),
+                    text: timestamp <= 24 ? "\(Int(timestamp)):00" : text(axisValues[index], labelScaleType)
+                )
+            }
+            labelWidth = labels.reduce(labelWidth) { max($0, textSize(with: $1.text, font: GraphTypography.technicalAxisFont).width) }
+            labelWidths[labelScaleType] = labelWidth
+            let widerStride = fittingStride(labelWidth: labelWidth)
+            guard widerStride != strideInterval else {
+                return (strideInterval, labelScaleType, labels)
+            }
+            strideInterval = widerStride
+        }
+        return nil
     }
 }

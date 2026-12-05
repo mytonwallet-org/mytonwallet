@@ -12,6 +12,7 @@ import {
   selectCurrentAccountState,
   selectCurrentAccountTokens,
 } from '../../global/selectors';
+import { getAssetAmountFractionDigits } from '../../util/assetPrecision';
 import { getDoesUsePinPad } from '../../util/biometrics';
 import buildClassName from '../../util/buildClassName';
 import captureKeyboardListeners from '../../util/captureKeyboardListeners';
@@ -68,7 +69,7 @@ function TransferModal({
     error,
     isLoading,
     txId,
-    tokenSlug,
+    tokenId,
     nfts,
     sentNftsCount,
     diesel,
@@ -86,7 +87,12 @@ function TransferModal({
   const lang = useLang();
   const isOpen = state !== TransferState.None;
 
-  const selectedToken = useMemo(() => tokens?.find((token) => token.slug === tokenSlug), [tokenSlug, tokens]);
+  // The closed modal maps no tokens, while its last slide still shows the token through the closing animation
+  const renderedTokens = useCurrentOrPrev(tokens, true);
+  const selectedToken = useMemo(
+    () => renderedTokens?.find((token) => token.tokenId === tokenId),
+    [tokenId, renderedTokens],
+  );
   const decimals = selectedToken?.decimals;
   const renderedTransactionAmount = usePrevious(amount, true);
   const symbol = selectedToken?.symbol || '';
@@ -214,7 +220,7 @@ function TransferModal({
             amount={renderedTransactionAmount}
             symbol={symbol}
             txId={txId}
-            tokenSlug={tokenSlug}
+            tokenId={tokenId}
             toAddress={renderedToAddress}
             comment={comment}
             onInfoClick={handleTransactionInfoClick}
@@ -245,7 +251,11 @@ function TransferModal({
               withChainIcon
               text={mfaNfts?.length
                 ? (mfaNfts.length > 1 ? lang('%amount% NFTs', mfaNfts.length, 'i') : mfaNfts[0]?.name || 'NFT')
-                : formatCurrency(toDecimal(mfaAmount!, decimals), symbol)}
+                : formatCurrency(
+                  toDecimal(mfaAmount!, decimals),
+                  symbol,
+                  getAssetAmountFractionDigits(selectedToken ?? {}, toDecimal(mfaAmount!, decimals)),
+                )}
               className={!getDoesUsePinPad() ? styles.transactionBanner : undefined}
               secondText={shortenAddress(mfaToAddress!)}
             />
@@ -278,11 +288,13 @@ function TransferModal({
 
 export default memo(withGlobal((global): StateProps => {
   const accountState = selectCurrentAccountState(global);
+  const isOpen = global.currentTransfer.state !== TransferState.None;
 
   return {
     currentTransfer: global.currentTransfer,
     currentAccountId: selectCurrentAccountId(global),
-    tokens: selectCurrentAccountTokens(global),
+    // The token list changes with every price tick, and the closed modal has no token to show
+    tokens: isOpen ? selectCurrentAccountTokens(global) : undefined,
     savedAddresses: accountState?.savedAddresses,
     isMediaViewerOpen: Boolean(global.mediaViewer.mediaId),
   };

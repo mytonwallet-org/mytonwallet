@@ -48,15 +48,15 @@ struct ActivityDetailsFeeTests {
     private func decodeTransfer(extra: String) throws -> ApiActivity {
         try JSONDecoder().decode(ApiActivity.self, from: Data("""
             {"kind":"transaction","id":"gasless-transfer","timestamp":1000,"amount":"-5000000",
-            "fromAddress":"from","toAddress":"to","fee":"31000","slug":"\(usdc.slug)","isIncoming":false,
+            "fromAddress":"from","toAddress":"to","fee":"31000","tokenId":"\(usdc.tokenId)","isIncoming":false,
             "status":"completed"\(extra)}
             """.utf8))
     }
 
     private func decodeSwap(extra: String) throws -> ApiActivity {
         try JSONDecoder().decode(ApiActivity.self, from: Data("""
-            {"kind":"swap","id":"gasless-swap","timestamp":1000,"from":"\(usdc.slug)","fromAmount":"5",
-            "to":"\(eth.slug)","toAmount":"0.001","networkFee":"0.5","status":"completed","transactionIds":{}\(extra)}
+            {"kind":"swap","id":"gasless-swap","timestamp":1000,"from":"\(usdc.tokenId)","fromAmount":"5",
+            "to":"\(eth.tokenId)","toAmount":"0.001","networkFee":"0.5","status":"completed","transactionIds":{}\(extra)}
             """.utf8))
     }
 }

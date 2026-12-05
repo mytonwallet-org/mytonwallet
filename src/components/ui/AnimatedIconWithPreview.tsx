@@ -22,6 +22,8 @@ type OwnProps =
     previewUrl?: string;
     thumbDataUri?: string;
     noPreviewTransition?: boolean;
+    testId?: string;
+    testStatus?: string;
   };
 
 interface StateProps {
@@ -40,6 +42,8 @@ function AnimatedIconWithPreview(props: OwnProps & StateProps) {
     className,
     noAnimation,
     noPreviewTransition,
+    testId,
+    testStatus,
     ...otherProps
   } = props;
 
@@ -73,6 +77,8 @@ function AnimatedIconWithPreview(props: OwnProps & StateProps) {
         size !== undefined && !otherProps.shouldStretch && `width: ${size}px; height: ${size}px;`,
       )}
       data-preview-url={previewUrl}
+      data-testid={testId}
+      data-status={testStatus}
     >
       {thumbDataUri && !previewUrl && !isAnimationReady && (
         // eslint-disable-next-line jsx-a11y/alt-text

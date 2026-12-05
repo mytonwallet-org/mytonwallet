@@ -266,6 +266,7 @@
   --z-sticky-card: 10;
   --z-suggestions: 11;
   --z-header: 12;
+  --z-account-snapshot: calc(var(--z-header) + 1);
   --z-loading-overlay: 98;
   --z-media-viewer: 99;
   --z-modal: 100;

@@ -117,22 +117,22 @@ final class AssetsAndActivityTokenCell: UICollectionViewListCell {
         
     private var onTokenVisibilityChange: ((String, Bool) -> Void)? = nil
     private var token: ApiToken? = nil
-    private var ignoreUpdatesForSlug: String? = nil
+    private var ignoreUpdatesForTokenId: String? = nil
     
     func configure(with token: ApiToken,
                    isStaking: Bool,
                    balance: BigInt,
-                   importedSlug: Bool,
+                   importedTokenId: Bool,
                    isHidden: Bool,
                    onTokenVisibilityChange: @escaping (String, Bool) -> Void) {
-        if token.slug == ignoreUpdatesForSlug { return }
+        if token.tokenId == ignoreUpdatesForTokenId { return }
         let tokenChanged = self.token != token
         self.token = token
         self.onTokenVisibilityChange = onTokenVisibilityChange
         iconImageView.config(with: token, shouldShowChain: AccountStore.account?.isMultichain == true)
         titleLabel.text = MTokenBalance.displayName(apiToken: token, isStaking: isStaking)
         symbolLabel.text = token.symbol
-        showTokenSwitch.accessibilityIdentifier = "assets_token_switch_\(token.slug)\(isStaking ? "_staking" : "")"
+        showTokenSwitch.accessibilityIdentifier = "assets_token_switch_\(token.tokenId)\(isStaking ? "_staking" : "")"
         if !tokenChanged {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                 if self.token != nil {
@@ -144,11 +144,11 @@ final class AssetsAndActivityTokenCell: UICollectionViewListCell {
         }
     }
     
-    func ignoreFutureUpdatesForSlug(_ slug: String) {
-        self.ignoreUpdatesForSlug = slug
+    func ignoreFutureUpdatesForTokenId(_ tokenId: String) {
+        self.ignoreUpdatesForTokenId = tokenId
     }
     
     @objc private func showTokenSwitched() {
-        onTokenVisibilityChange?(token!.slug, showTokenSwitch.isOn)
+        onTokenVisibilityChange?(token!.tokenId, showTokenSwitch.isOn)
     }
 }

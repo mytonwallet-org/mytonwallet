@@ -42,7 +42,7 @@ export function decodeAgentV2NewsFeed(value: unknown): AgentNewsFeedPageV2 {
     ? undefined
     : array(result.digests, '$.digests').map((digest, index) => newsFeedDigest(digest, `$.digests[${index}]`));
   return {
-    protocolVersion: 3,
+    protocolVersion: 4,
     locale,
     items,
     ...(nextCursor !== undefined && { nextCursor }),

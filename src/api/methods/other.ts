@@ -78,17 +78,6 @@ export async function getBackendAuthToken(accountId: string, enclaveToken: strin
   return authToken;
 }
 
-export async function getStoredBackendAuthToken(accountId: string) {
-  const { authToken, publicKey } = await fetchStoredWallet(accountId, 'ton');
-  if (!authToken) return undefined;
-
-  if (publicKey) {
-    return `${authToken}:${publicKey}`;
-  }
-
-  return authToken;
-}
-
 export async function fetchAccountConfigForDebugPurposesOnly() {
   try {
     const [accounts, stateVersion, mnemonicsEncrypted] = await Promise.all([
@@ -116,6 +105,7 @@ export function confirmLegacyCoreMigration() {
   return confirmLegacyCoreMigrationInStorage();
 }
 
+export { getStoredBackendAuthToken } from '../common/backendAuth';
 export { setIsAppFocused, getLogs };
 
 export function getLangCode() {

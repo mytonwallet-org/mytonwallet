@@ -122,6 +122,7 @@ let package = Package(
         airLibrary("WalletContext"),
         airLibrary("WalletCoreTypes"),
         airLibrary("WalletCore", type: .dynamic),
+        airLibrary("WalletKeychain"),
         airLibrary("WalletResources"),
     ],
     dependencies: [
@@ -200,7 +201,13 @@ let package = Package(
             swiftSettings: sharedSwiftSettings
         ),
         .target(
+            name: "WalletKeychain",
+            path: "SubModules/WalletKeychain",
+            swiftSettings: sharedSwiftSettings
+        ),
+        .target(
             name: "NativeEnclave",
+            dependencies: ["WalletKeychain"],
             path: "SubModules/NativeEnclave",
             swiftSettings: sharedSwiftSettings
         ),
@@ -222,8 +229,10 @@ let package = Package(
                 .product(name: "BigInt", package: "swift-bigint"),
                 .product(name: "ColorThiefSwift", package: "colorthiefswift"),
                 .product(name: "OrderedCollections", package: "swift-collections"),
+                "WalletKeychain",
             ],
             path: "SubModules/WalletContext",
+            resources: [.copy("Resources/legacyTokenIds.json")],
             swiftSettings: sharedSwiftSettings
         ),
         .target(
@@ -232,6 +241,7 @@ let package = Package(
                 "NativeEnclave",
                 "WalletContext",
                 "WalletCoreTypes",
+                "WalletKeychain",
                 .product(name: "Dependencies", package: "swift-dependencies"),
                 .product(name: "GRDB", package: "grdb.swift"),
                 .product(name: "Kingfisher", package: "kingfisher"),
@@ -504,6 +514,7 @@ let package = Package(
                 .product(name: "GraphKit", package: "GraphKit"),
                 .product(name: "Flow", package: "swiftui-flow"),
                 .product(name: "Perception", package: "swift-perception"),
+                .product(name: "Dependencies", package: "swift-dependencies"),
             ]
         ),
         airTarget(
@@ -514,6 +525,7 @@ let package = Package(
                 "UIComponents",
                 .product(name: "Perception", package: "swift-perception"),
                 "ProtectedAction",
+                .product(name: "Dependencies", package: "swift-dependencies"),
                 .product(name: "SwiftNavigation", package: "swift-navigation"),
                 .product(name: "OrderedCollections", package: "swift-collections"),
             ]
@@ -558,6 +570,8 @@ let package = Package(
         airTarget(
             "UISettings",
             dependencies: [
+                contextMenuKitDependency,
+                "UIAgent",
                 "UIComponents",
                 "UIUniversalSearch",
                 "UIAssets",
@@ -647,6 +661,7 @@ let package = Package(
                 "WalletCore",
                 "WalletContext",
                 "WalletCoreTypes",
+                "WalletKeychain",
                 .product(name: "GRDB", package: "grdb.swift"),
                 .product(name: "Dependencies", package: "swift-dependencies"),
                 "UISwap",
@@ -680,6 +695,7 @@ let package = Package(
                 .product(name: "Dependencies", package: "swift-dependencies"),
                 .product(name: "IssueReportingTestSupport", package: "xctest-dynamic-overlay"),
                 "AirAsFramework",
+                "WalletKeychain",
                 "ProtectedAction",
                 "UIComponents",
                 "UIToken",
@@ -687,6 +703,7 @@ let package = Package(
                 "UIInAppBrowser",
                 "UIAgent",
                 "UIReceive",
+                "UISettings",
                 "WalletCore",
                 "WalletContext",
                 "WalletResources",
@@ -728,11 +745,13 @@ let package = Package(
                 "UIUniversalSearch",
                 "UniversalSearchCore",
                 "UniversalSearchFeature",
+                "UniversalSearchPersistence",
                 "UniversalSearchWalletCore",
                 "WalletContext",
                 "WalletCoreTypes",
                 "WalletCore",
                 "WalletResources",
+                .product(name: "GRDB", package: "grdb.swift"),
             ]
         ),
         airTestTarget(
@@ -745,6 +764,7 @@ let package = Package(
             "WalletCoreTests",
             dependencies: [
                 .product(name: "Perception", package: "swift-perception"),
+                .product(name: "ZIPFoundation", package: "ZIPFoundation"),
                 "NativeEnclave",
                 "WalletCore",
                 "WalletContext",
@@ -879,6 +899,7 @@ let package = Package(
             "UITokenTests",
             dependencies: [
                 .product(name: "IssueReportingTestSupport", package: "xctest-dynamic-overlay"),
+                "UIComponents",
                 "UIToken",
                 "WalletContext",
                 "WalletCore",

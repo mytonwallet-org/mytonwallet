@@ -76,7 +76,7 @@ function Header({
 
   const handleSelect = useLastCallback((value: string) => {
     if (value === SHARE_ITEM.value) {
-      void shareUrl(getViewTokenUrl({ chain: token.chain, slug: token.slug, tokenAddress }, isTestnet));
+      void shareUrl(getViewTokenUrl({ chain: token.chain, tokenId: token.tokenId, tokenAddress }, isTestnet));
       return;
     }
 
@@ -157,8 +157,8 @@ function buildMenuItems(details?: ApiTokenDetails, explorerUrl?: string): Dropdo
 export default memo(
   withGlobal<OwnProps>((global, { token }): StateProps => {
     return {
-      details: selectTokenDetails(global, token.slug)?.data,
-      tokenAddress: global.tokenInfo.bySlug[token.slug]?.tokenAddress,
+      details: selectTokenDetails(global, token.tokenId)?.data,
+      tokenAddress: global.tokenInfo.byTokenId[token.tokenId]?.tokenAddress,
       isTestnet: global.settings.isTestnet,
       selectedExplorerIds: global.settings.selectedExplorerIds,
       areTokenNamesLocalized: global.settings.areTokenNamesLocalized,

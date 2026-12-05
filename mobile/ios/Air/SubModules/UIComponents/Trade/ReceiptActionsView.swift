@@ -7,14 +7,15 @@ import WalletContext
 public struct ReceiptActionsView: View {
     private let model: ReceiptActionsToolbar.Model
 
-    public init(onDetails: (() -> Void)? = nil, onRepeat: (() -> Void)? = nil,
+    /// `onRefresh` reads again the status of an action still under way
+    public init(onDetails: (() -> Void)? = nil, onRepeat: (() -> Void)? = nil, onRefresh: (() -> Void)? = nil,
                 onShare: (() -> Void)? = nil, onWearMenu: (() -> ContextMenuConfiguration?)? = nil,
-                detailsExpanded: Bool = false, accessibilityPrefix: String = "activityDetails",
+                detailsExpanded: Bool = false, accessibilityPrefix: String = "activityDetails.",
                 shareIconName: String = "ShareIconBold") {
         model = .init(showWear: onWearMenu != nil, showDetails: onDetails != nil,
-                      showRepeat: onRepeat != nil, showShare: onShare != nil,
+                      showRepeat: onRepeat != nil, showRefresh: onRefresh != nil, showShare: onShare != nil,
                       onWearMenu: onWearMenu ?? { nil }, onDetailsExpanded: onDetails ?? {},
-                      onRepeat: onRepeat ?? {}, onShare: onShare ?? {},
+                      onRepeat: onRepeat ?? {}, onRefresh: onRefresh ?? {}, onShare: onShare ?? {},
                       accessibilityPrefix: accessibilityPrefix, detailsExpanded: detailsExpanded, shareIconName: shareIconName)
     }
 
@@ -34,6 +35,7 @@ private final class ReceiptActionsToolbar: ButtonsToolbar {
     var wearButton: WScalableButton!
     var detailsButton: WScalableButton!
     var repeatButton: WScalableButton!
+    var refreshButton: WScalableButton!
     var shareButton: WScalableButton!
     private var model: Model!
     private var wearMenuInteraction: ContextMenuInteraction?
@@ -42,17 +44,19 @@ private final class ReceiptActionsToolbar: ButtonsToolbar {
         let showWear: Bool
         let showDetails: Bool
         let showRepeat: Bool
+        let showRefresh: Bool
         let showShare: Bool
         let onWearMenu: () -> ContextMenuConfiguration?
         let onDetailsExpanded: () -> Void
         let onRepeat: () -> Void
+        let onRefresh: () -> Void
         let onShare: () -> Void
         let accessibilityPrefix: String
         let detailsExpanded: Bool
         let shareIconName: String
 
         @MainActor var visibleCount: Int {
-            [showWear, showDetails, showRepeat, showShare].filter { $0 }.count
+            [showWear, showDetails, showRepeat, showRefresh, showShare].filter { $0 }.count
         }
 
         @MainActor func width(constrainedTo availableWidth: CGFloat) -> CGFloat {
@@ -80,10 +84,12 @@ private final class ReceiptActionsToolbar: ButtonsToolbar {
         wearButton.isHidden = !model.showWear
         detailsButton.isHidden = !model.showDetails
         repeatButton.isHidden = !model.showRepeat
+        refreshButton.isHidden = !model.showRefresh
         shareButton.isHidden = !model.showShare
-        detailsButton.accessibilityIdentifier = model.accessibilityPrefix + ".details"
-        repeatButton.accessibilityIdentifier = model.accessibilityPrefix + ".repeat"
-        shareButton.accessibilityIdentifier = model.accessibilityPrefix + ".share"
+        detailsButton.accessibilityIdentifier = model.accessibilityPrefix + "details"
+        repeatButton.accessibilityIdentifier = model.accessibilityPrefix + "repeat"
+        refreshButton.accessibilityIdentifier = model.accessibilityPrefix + "refresh"
+        shareButton.accessibilityIdentifier = model.accessibilityPrefix + "share"
         if model.detailsExpanded { detailsButton.accessibilityTraits.insert(.selected) }
         else { detailsButton.accessibilityTraits.remove(.selected) }
         update()
@@ -117,6 +123,11 @@ private final class ReceiptActionsToolbar: ButtonsToolbar {
         let repeatBtn = WScalableButton(title: lang("Repeat"), image: UIImage.airBundle("RepeatIconBold"), onTap: { [weak self] in self?.model?.onRepeat() })
         addArrangedSubview(repeatBtn)
         repeatButton = repeatBtn
+
+        let refreshImage = UIImage(systemName: "arrow.clockwise", withConfiguration: UIImage.SymbolConfiguration(weight: .semibold))
+        let refresh = WScalableButton(title: lang("Refresh"), image: refreshImage, onTap: { [weak self] in self?.model?.onRefresh() })
+        addArrangedSubview(refresh)
+        refreshButton = refresh
 
         let share = WScalableButton(title: lang("Share"), image: UIImage.airBundle(model.shareIconName), onTap: { [weak self] in  self?.model?.onShare() })
         addArrangedSubview(share)

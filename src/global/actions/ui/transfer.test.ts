@@ -22,7 +22,7 @@ function getHandler(name: string): ActionHandler {
 function confirm(shouldRequireFreshAuth: boolean) {
   const actions = { submitTransfer: jest.fn() };
   const global = {
-    currentTransfer: { state: TransferState.Confirm, tokenSlug: 'toncoin', shouldRequireFreshAuth },
+    currentTransfer: { state: TransferState.Confirm, tokenId: 'ton:native', shouldRequireFreshAuth },
     enclaveSession: { token: 'passcode:aa', validUntil: Date.now() + 60_000 },
   } as unknown as GlobalState;
 

@@ -1,14 +1,11 @@
 import type { ApiCurrencyRates, ApiTokenWithMaybePrice, ApiTokenWithPrice } from '../types';
 
 import { DEFAULT_RETRIES } from '../../config';
-import { getChainConfig, getSupportedChains } from '../../util/chain';
 import { HOUR } from '../../util/dateFormat';
 import Deferred from '../../util/Deferred';
-import { tokenRepository } from '../db';
+import { buildTokenId } from '../../util/tokenId';
 import { callBackendGet } from './backend';
 import {
-  buildTokenSlug,
-  getTokenByAddress,
   getTokensCache,
   pauseTokenUpdates,
   pickTokensForDetails,
@@ -18,9 +15,7 @@ import {
   tokensPreload,
   updateTokens,
   updateTokensFromBackend,
-  waitForTokenSlugResolver,
 } from './tokens';
-import { onTokenSlugsMove } from './tokenSlugMoves';
 
 jest.mock('../db', () => ({
   tokenRepository: {
@@ -48,27 +43,20 @@ jest.mock('../../util/abortSignal', () => ({
 jest.mock('../environment', () => ({ getEnvironment: () => ({ apiHeaders: {} }) }));
 jest.mock('./other', () => ({ getClientId: () => 'token-catalog-test' }));
 
-// The catalog lists AUSD under `ethereum-0x00000000`, the backend slug of every address that starts with eight zeros
-const AUSD_SLUG = 'ethereum-0x00000000';
-const AUSD_ADDRESS = '0x00000000efe302beaa2b3e6e1b18d08d69a9012a';
-const SPAM_ADDRESS = '0x00000000f9fd50c832d79facfe6f4e8ce90a5efb';
-const SPAM_SLUG = `ethereum-${SPAM_ADDRESS}`;
-const OTHER_SPAM_ADDRESS = '0x0000000000c39a0f674c12a5e63eb8031b550b6f';
-const OTHER_SPAM_SLUG = `ethereum-${OTHER_SPAM_ADDRESS}`;
 const CURRENCY_RATES: ApiCurrencyRates = { USD: '1', EUR: '0.9', RUB: '90', CNY: '7', BTC: '0.00001', TON: '0.3' };
 
 function makeToken(
-  slug: string,
+  tokenId: string,
   chain: ApiTokenWithPrice['chain'],
   tokenAddress: string,
   rest?: Partial<ApiTokenWithPrice>,
 ): ApiTokenWithPrice {
   return {
-    slug,
+    tokenId,
     chain,
     tokenAddress,
-    name: slug,
-    symbol: slug.toUpperCase(),
+    name: tokenId,
+    symbol: tokenId.toUpperCase(),
     decimals: 18,
     priceUsd: 0,
     percentChange24h: 0,
@@ -76,290 +64,49 @@ function makeToken(
   };
 }
 
-describe('token lookup', () => {
-  it.each([false, true])('does not resolve an address shared across chains (same-chain alias: %s)', async (
-    hasAlias,
-  ) => {
-    const cache = getTokensCache();
-    const address = '0x00000000000000000000000000000000ABCDEF12';
-    const ethereumSlug = buildTokenSlug('ethereum', address);
-    const baseSlug = buildTokenSlug('base', address);
-    const aliasSlug = `ethereum-${address.toLowerCase()}`;
-    const previousEthereumToken = cache.bySlug[ethereumSlug];
-    const previousBaseToken = cache.bySlug[baseSlug];
-    const previousAliasToken = cache.bySlug[aliasSlug];
-
-    await updateTokens([
-      makeToken(ethereumSlug, 'ethereum', address.toLowerCase()),
-      makeToken(baseSlug, 'base', address.toUpperCase()),
-      ...(hasAlias ? [makeToken(aliasSlug, 'ethereum', address.toUpperCase())] : []),
-    ]);
-
-    try {
-      expect(getTokenByAddress(address)).toBeUndefined();
-      expect(getTokenByAddress(address, 'ethereum')?.slug).toBe(ethereumSlug);
-      expect(getTokenByAddress(address, 'base')?.slug).toBe(baseSlug);
-    } finally {
-      if (previousEthereumToken) {
-        cache.bySlug[ethereumSlug] = previousEthereumToken;
-      } else {
-        delete cache.bySlug[ethereumSlug];
-      }
-
-      if (previousBaseToken) {
-        cache.bySlug[baseSlug] = previousBaseToken;
-      } else {
-        delete cache.bySlug[baseSlug];
-      }
-
-      if (previousAliasToken) {
-        cache.bySlug[aliasSlug] = previousAliasToken;
-      } else {
-        delete cache.bySlug[aliasSlug];
-      }
-    }
-  });
-
-  it('resolves a token cached only under its full slug', async () => {
-    const cache = getTokensCache();
-    await updateTokens([makeToken(SPAM_SLUG, 'ethereum', SPAM_ADDRESS)]);
-
-    try {
-      expect(getTokenByAddress(SPAM_ADDRESS)).toBe(cache.bySlug[SPAM_SLUG]);
-    } finally {
-      delete cache.bySlug[SPAM_SLUG];
-    }
-  });
-
-  it.each([false, true])('chooses the canonical token among same-chain aliases (alias first: %s)', async (
-    isAliasFirst,
-  ) => {
-    const cache = getTokensCache();
-    const canonicalToken = makeToken(AUSD_SLUG, 'ethereum', SPAM_ADDRESS, { priceUsd: 2 });
-    const aliasToken = makeToken(SPAM_SLUG, 'ethereum', SPAM_ADDRESS.toUpperCase(), { priceUsd: 1 });
-    await updateTokens(isAliasFirst ? [aliasToken, canonicalToken] : [canonicalToken, aliasToken]);
-
-    try {
-      expect(getTokenByAddress(SPAM_ADDRESS)).toBe(cache.bySlug[AUSD_SLUG]);
-      expect(getTokenByAddress(SPAM_ADDRESS, 'ethereum')).toBe(cache.bySlug[AUSD_SLUG]);
-    } finally {
-      delete cache.bySlug[AUSD_SLUG];
-      delete cache.bySlug[SPAM_SLUG];
-    }
-  });
-});
-
-describe('token slugs', () => {
-  const cache = getTokensCache();
-  const ausd = makeToken(AUSD_SLUG, 'ethereum', AUSD_ADDRESS, { symbol: 'AUSD', decimals: 6, isFromBackend: true });
-
-  afterEach(() => {
-    delete cache.bySlug[AUSD_SLUG];
-    delete cache.bySlug[SPAM_SLUG];
-    delete cache.bySlug[OTHER_SPAM_SLUG];
-  });
-
-  it('keeps the slug of every config token', () => {
-    const tokens = getSupportedChains().flatMap((chain) => getChainConfig(chain).tokenInfo)
-      .filter((token) => token.tokenAddress);
-
-    expect(tokens.map((token) => buildTokenSlug(token.chain, token.tokenAddress!)))
-      .toEqual(tokens.map((token) => token.slug));
-  });
-
-  it('gives an address its full slug when another token holds its backend slug', () => {
-    cache.bySlug[ausd.slug] = ausd;
-
-    expect(buildTokenSlug('ethereum', SPAM_ADDRESS)).toBe(SPAM_SLUG);
-    expect(buildTokenSlug('ethereum', AUSD_ADDRESS.toUpperCase())).toBe(AUSD_SLUG);
-    expect(getTokenByAddress(SPAM_ADDRESS, 'ethereum')).toBeUndefined();
-  });
-
-  it('builds a lower-case slug whatever the case of the chain', () => {
-    expect(buildTokenSlug('Ethereum' as ApiTokenWithPrice['chain'], AUSD_ADDRESS)).toBe(AUSD_SLUG);
-  });
-
-  it.each([false, true])('gives the backend slug to the smallest address found together (reversed: %s)', async (
-    isReversed,
-  ) => {
-    const resolveTokenSlugs = await waitForTokenSlugResolver();
-    const addresses = [SPAM_ADDRESS, OTHER_SPAM_ADDRESS, SPAM_ADDRESS.toUpperCase()];
-    if (isReversed) addresses.reverse();
-
-    const slugs = resolveTokenSlugs(addresses.map((address) => ({ chain: 'ethereum', address })));
-
-    expect(Object.fromEntries(addresses.map((address, i) => [address, slugs[i]]))).toEqual({
-      [SPAM_ADDRESS]: SPAM_SLUG,
-      [SPAM_ADDRESS.toUpperCase()]: SPAM_SLUG,
-      [OTHER_SPAM_ADDRESS]: AUSD_SLUG,
-    });
-  });
-
-  it('moves the token found first to its full slug when the catalog gives that slug to another token', async () => {
-    // An older copy under the full slug, from a launch where the catalog token held the backend slug
-    await updateTokens([makeToken(SPAM_SLUG, 'ethereum', SPAM_ADDRESS, {
-      symbol: 'OLD', tokenWalletAddress: '0xWallet',
-    })]);
-    await updateTokens([makeToken(AUSD_SLUG, 'ethereum', SPAM_ADDRESS, {
-      symbol: 'POL', priceUsd: 5, isPriceFromBackend: true,
-    })]);
-    await updateTokens([ausd]);
-
-    expect(cache.bySlug[AUSD_SLUG]).toMatchObject({ tokenAddress: AUSD_ADDRESS, symbol: 'AUSD', decimals: 6 });
-    expect(cache.bySlug[SPAM_SLUG]).toMatchObject({
-      tokenAddress: SPAM_ADDRESS,
-      symbol: 'POL',
-      decimals: 18,
-      isPriceFromBackend: false,
-      tokenWalletAddress: '0xWallet',
-    });
-    expect(tokenRepository.bulkPut).toHaveBeenLastCalledWith([
-      expect.objectContaining({ slug: SPAM_SLUG }),
-      expect.objectContaining({ slug: AUSD_SLUG }),
-    ]);
-
-    await updateTokens([makeToken(SPAM_SLUG, 'ethereum', SPAM_ADDRESS, { priceUsd: 7 })]);
-    expect(cache.bySlug[SPAM_SLUG]).toMatchObject({ priceUsd: 7 });
-  });
-
-  it('keeps one holder of a slug the catalog gives to two tokens, whatever their order', async () => {
-    const other = makeToken(AUSD_SLUG, 'ethereum', OTHER_SPAM_ADDRESS, { symbol: 'OTHER', isFromBackend: true });
-
-    await updateTokens([ausd, other]);
-    await updateTokens([other, ausd]);
-
-    expect(cache.bySlug[AUSD_SLUG]).toMatchObject({ tokenAddress: OTHER_SPAM_ADDRESS });
-    expect(cache.bySlug[`ethereum-${AUSD_ADDRESS}`]).toMatchObject({ tokenAddress: AUSD_ADDRESS });
-    delete cache.bySlug[`ethereum-${AUSD_ADDRESS}`];
-  });
-
-  it('keeps the holder of a slug the catalog gives to two tokens and lists on another chain too', async () => {
-    const onMove = jest.fn();
-    const removeMoveListener = onTokenSlugsMove(onMove);
-    const other = makeToken(AUSD_SLUG, 'ethereum', OTHER_SPAM_ADDRESS, { symbol: 'OTHER', isFromBackend: true });
-    const otherOnBase = makeToken('base-0x00000000', 'base', OTHER_SPAM_ADDRESS, { isFromBackend: true });
-
-    try {
-      await updateTokens([other]);
-      await updateTokens([ausd, other, otherOnBase]);
-    } finally {
-      removeMoveListener();
-      delete cache.bySlug[`ethereum-${AUSD_ADDRESS}`];
-      delete cache.bySlug[otherOnBase.slug];
-    }
-
-    expect(cache.bySlug[AUSD_SLUG]).toMatchObject({ tokenAddress: OTHER_SPAM_ADDRESS });
-    expect(cache.bySlug).not.toHaveProperty(OTHER_SPAM_SLUG);
-    expect(onMove).not.toHaveBeenCalled();
-  });
-
-  it('gives the slug to the token the catalog lists now when it no longer lists the holder', async () => {
-    const onMove = jest.fn();
-    const removeMoveListener = onTokenSlugsMove(onMove);
-    // The smaller address key, which keeps the slug only while the catalog lists both
-    const delisted = makeToken(AUSD_SLUG, 'ethereum', OTHER_SPAM_ADDRESS, {
-      symbol: 'OLD', priceUsd: 5, isFromBackend: true, isPriceFromBackend: true,
-    });
-
-    try {
-      await updateTokens([delisted]);
-      await updateTokens([ausd]);
-    } finally {
-      removeMoveListener();
-    }
-
-    expect(cache.bySlug[AUSD_SLUG]).toMatchObject({ tokenAddress: AUSD_ADDRESS, symbol: 'AUSD' });
-    expect(cache.bySlug[OTHER_SPAM_SLUG])
-      .toMatchObject({ tokenAddress: OTHER_SPAM_ADDRESS, isPriceFromBackend: false });
-    expect(onMove).toHaveBeenCalledWith([AUSD_SLUG]);
-
-    await updateTokens([makeToken(OTHER_SPAM_SLUG, 'ethereum', OTHER_SPAM_ADDRESS, { priceUsd: 7 })]);
-    expect(cache.bySlug[OTHER_SPAM_SLUG]).toMatchObject({ priceUsd: 7 });
-  });
-
-  it('keeps the chain data of a catalog token that leaves its full slug, and reports that slug', async () => {
-    const onMove = jest.fn();
-    const removeMoveListener = onTokenSlugsMove(onMove);
-
-    try {
-      await updateTokens([makeToken(AUSD_SLUG, 'ethereum', SPAM_ADDRESS, { symbol: 'POL' })]);
-      await updateTokens([makeToken(`ethereum-${AUSD_ADDRESS}`, 'ethereum', AUSD_ADDRESS, {
-        tokenWalletAddress: '0xWallet', priceUsd: 1,
-      })]);
-      await updateTokens([{ ...ausd, priceUsd: undefined }]);
-    } finally {
-      removeMoveListener();
-      delete cache.bySlug[`ethereum-${AUSD_ADDRESS}`];
-    }
-
-    expect(cache.bySlug[AUSD_SLUG]).toMatchObject({ symbol: 'AUSD', tokenWalletAddress: '0xWallet', priceUsd: 1 });
-    expect(onMove).toHaveBeenCalledWith([AUSD_SLUG, `ethereum-${AUSD_ADDRESS}`]);
-  });
-
-  it('asks no details for a token whose backend slug belongs to another token', () => {
-    const spam = makeToken(SPAM_SLUG, 'ethereum', SPAM_ADDRESS);
-
-    expect(pickTokensForDetails([spam], { backendSlugs: new Set([AUSD_SLUG]), maxCount: 100 })).toEqual([]);
-  });
-});
-
 describe('token details payload', () => {
-  const held = makeToken(buildTokenSlug('ton', 'EQHeld'), 'ton', 'EQHeld');
-  const abandoned = makeToken(buildTokenSlug('ton', 'EQAbandoned'), 'ton', 'EQAbandoned');
-  const lp = makeToken(buildTokenSlug('ton', 'EQLp'), 'ton', 'EQLp', { type: 'lp_token' });
-  const unclassifiedLp = makeToken(buildTokenSlug('ton', 'EQLpNew'), 'ton', 'EQLpNew');
-  const published = makeToken(buildTokenSlug('ton', 'EQPublished'), 'ton', 'EQPublished', { isFromBackend: true });
-  const native = makeToken('toncoin', 'ton', '', { tokenAddress: undefined });
+  const held = makeToken(buildTokenId('ton', `0:${'1'.repeat(64)}`), 'ton', `0:${'1'.repeat(64)}`);
+  const abandoned = makeToken(buildTokenId('ton', `0:${'2'.repeat(64)}`), 'ton', `0:${'2'.repeat(64)}`);
+  const lp = makeToken(buildTokenId('ton', `0:${'3'.repeat(64)}`), 'ton', `0:${'3'.repeat(64)}`, { type: 'lp_token' });
+  const unclassifiedLp = makeToken(buildTokenId('ton', `0:${'4'.repeat(64)}`), 'ton', `0:${'4'.repeat(64)}`);
+  const published = makeToken(
+    buildTokenId('ton', `0:${'5'.repeat(64)}`), 'ton', `0:${'5'.repeat(64)}`, { isFromBackend: true },
+  );
+  const native = makeToken('ton:native', 'ton', '', { tokenAddress: undefined });
 
-  const backendSlugs = new Set([published.slug]);
-  const heldSlugs = new Set([held.slug, lp.slug, unclassifiedLp.slug, native.slug]);
+  const backendTokenIds = new Set([published.tokenId]);
+  const heldTokenIds = new Set([held.tokenId, lp.tokenId, unclassifiedLp.tokenId, native.tokenId]);
   const allTokens = [held, abandoned, lp, unclassifiedLp, published, native];
 
   it('requests the held tokens only, LP aside', () => {
-    expect(pickTokensForDetails(allTokens, { backendSlugs, heldSlugs, maxCount: 100 }))
+    expect(pickTokensForDetails(allTokens, { backendTokenIds, heldTokenIds, maxCount: 100 }))
       .toEqual([held, unclassifiedLp]);
   });
 
   it('keeps requesting every non-published token when the held ones are unknown', () => {
-    expect(pickTokensForDetails(allTokens, { backendSlugs, maxCount: 100 }))
+    expect(pickTokensForDetails(allTokens, { backendTokenIds, maxCount: 100 }))
       .toEqual([held, abandoned, unclassifiedLp]);
   });
 
-  it('requests a token on a slug the backend gave it, and its details reach that token alone', async () => {
-    const cache = getTokensCache();
-    // The backend gave AUSD a longer slug of its own, while a spam token holds the slug derived from the address
-    const ausdSlug = 'ethereum-0x00000000ef';
-    const ausd = makeToken(ausdSlug, 'ethereum', AUSD_ADDRESS, { symbol: 'AUSD' });
-    const spam = makeToken(AUSD_SLUG, 'ethereum', SPAM_ADDRESS, { symbol: 'POL', priceUsd: 0 });
-
-    try {
-      await updateTokens([ausd, spam]);
-      expect(pickTokensForDetails([ausd, spam], { backendSlugs, maxCount: 100 })).toEqual([ausd, spam]);
-
-      await updateTokens([], undefined, [{ slug: ausdSlug, priceUsd: 1, isPriceFromBackend: true }]);
-      expect(cache.bySlug[ausdSlug]).toMatchObject({ symbol: 'AUSD', priceUsd: 1 });
-      expect(cache.bySlug[AUSD_SLUG]).toMatchObject({ symbol: 'POL', priceUsd: 0 });
-    } finally {
-      delete cache.bySlug[ausdSlug];
-      delete cache.bySlug[AUSD_SLUG];
-    }
-  });
-
   it('requests a token the backend used to publish but stopped', () => {
-    const delisted = { ...published, slug: buildTokenSlug('ton', 'EQDelisted'), tokenAddress: 'EQDelisted' };
+    const delisted = {
+      ...published, tokenId: buildTokenId('ton', `0:${'6'.repeat(64)}`), tokenAddress: `0:${'6'.repeat(64)}`,
+    };
 
-    expect(pickTokensForDetails([delisted], { backendSlugs, maxCount: 100 }))
+    expect(
+      pickTokensForDetails([delisted], { backendTokenIds, maxCount: 100 }),
+    )
       .toEqual([delisted]);
   });
 
   it('skips a locally imported token once the backend starts publishing it', () => {
-    const adopted = makeToken(published.slug, 'ton', 'EQAdopted');
+    const adopted = makeToken(published.tokenId, 'ton', `0:${'7'.repeat(64)}`);
 
-    expect(pickTokensForDetails([adopted], { backendSlugs, maxCount: 100 })).toEqual([]);
+    expect(pickTokensForDetails([adopted], { backendTokenIds, maxCount: 100 })).toEqual([]);
   });
 
   it('never exceeds the cap', () => {
-    expect(pickTokensForDetails(allTokens, { backendSlugs, maxCount: 1 }))
+    expect(pickTokensForDetails(allTokens, { backendTokenIds, maxCount: 1 }))
       .toEqual([held]);
   });
 });
@@ -369,12 +116,12 @@ describe('token updates', () => {
 
   it('only sends repeated updates when explicitly requested', async () => {
     const cache = getTokensCache();
-    const slug = 'ton-event-storm-regression';
-    const token = makeToken(slug, 'ton', 'EQEventStormRegression');
-    const previousToken = cache.bySlug[slug];
+    const tokenId = 'ton-event-storm-regression';
+    const token = makeToken(tokenId, 'ton', `0:${'8'.repeat(64)}`);
+    const previousToken = cache.byTokenId[tokenId];
     const sendUpdate = jest.fn();
 
-    delete cache.bySlug[slug];
+    delete cache.byTokenId[tokenId];
 
     try {
       await updateTokens([token], sendUpdate);
@@ -388,9 +135,9 @@ describe('token updates', () => {
       expect(sendUpdate).toHaveBeenCalledTimes(1);
     } finally {
       if (previousToken) {
-        cache.bySlug[slug] = previousToken;
+        cache.byTokenId[tokenId] = previousToken;
       } else {
-        delete cache.bySlug[slug];
+        delete cache.byTokenId[tokenId];
       }
     }
   });
@@ -435,25 +182,25 @@ describe('token updates', () => {
   it('sends only the tokens changed since the previous fresh-price update', async () => {
     const onUpdate = jest.fn();
     const cache = getTokensCache();
-    const slug = buildTokenSlug('ton', 'delta-token');
+    const tokenId = buildTokenId('ton', `0:${'9'.repeat(64)}`);
     const lastTokens = () => onUpdate.mock.calls[onUpdate.mock.calls.length - 1][0].tokens;
 
     tokensPreload.resolve();
     resumeTokenUpdates();
-    await updateTokens([makeToken(slug, 'ton', 'delta-token', { priceUsd: 1 })]);
+    await updateTokens([makeToken(tokenId, 'ton', `0:${'9'.repeat(64)}`, { priceUsd: 1 })]);
     await updateTokensFromBackend(onUpdate);
-    expect(lastTokens()).toBe(cache.bySlug);
+    expect(lastTokens()).toBe(cache.byTokenId);
     expect(onUpdate.mock.calls[0][0].kind).toBe('full');
 
     onUpdate.mockClear();
     await updateTokens(
-      [makeToken(slug, 'ton', 'delta-token', { priceUsd: 2 })],
+      [makeToken(tokenId, 'ton', `0:${'9'.repeat(64)}`, { priceUsd: 2 })],
       () => sendUpdateTokens(onUpdate),
       [],
       true,
     );
     expect(onUpdate).toHaveBeenCalledTimes(1);
-    expect(Object.keys(lastTokens())).toEqual([slug]);
+    expect(Object.keys(lastTokens())).toEqual([tokenId]);
     expect(onUpdate.mock.calls[0][0].kind).toBe('partial');
 
     onUpdate.mockClear();
@@ -462,23 +209,23 @@ describe('token updates', () => {
 
     resetLastTokens();
     sendUpdateTokens(onUpdate);
-    expect(lastTokens()).toBe(cache.bySlug);
+    expect(lastTokens()).toBe(cache.byTokenId);
     expect(onUpdate.mock.calls[0][0].kind).toBe('full');
   });
 
-  it('sends removed token slugs in partial updates', async () => {
+  it('sends removed token tokenIds in partial updates', async () => {
     const onUpdate = jest.fn();
     const cache = getTokensCache();
-    const slug = buildTokenSlug('ton', 'removed-token');
-    const previousToken = cache.bySlug[slug];
+    const tokenId = buildTokenId('ton', `0:${'b'.repeat(64)}`);
+    const previousToken = cache.byTokenId[tokenId];
 
     try {
       tokensPreload.resolve();
       resumeTokenUpdates();
-      await updateTokens([makeToken(slug, 'ton', 'removed-token')]);
+      await updateTokens([makeToken(tokenId, 'ton', `0:${'b'.repeat(64)}`)]);
       await updateTokensFromBackend(onUpdate);
       onUpdate.mockClear();
-      delete cache.bySlug[slug];
+      delete cache.byTokenId[tokenId];
 
       sendUpdateTokens(onUpdate);
 
@@ -486,13 +233,13 @@ describe('token updates', () => {
         type: 'updateTokens',
         kind: 'partial',
         tokens: {},
-        removedSlugs: [slug],
+        removedTokenIds: [tokenId],
       });
     } finally {
       if (previousToken) {
-        cache.bySlug[slug] = previousToken;
+        cache.byTokenId[tokenId] = previousToken;
       } else {
-        delete cache.bySlug[slug];
+        delete cache.byTokenId[tokenId];
       }
       resetLastTokens();
     }
@@ -501,12 +248,12 @@ describe('token updates', () => {
 
 describe('token updates across a UI reconnect', () => {
   const cache = getTokensCache();
-  const slug = buildTokenSlug('ton', 'reconnect-token');
-  const previousToken = cache.bySlug[slug];
+  const tokenId = buildTokenId('ton', `0:${'a'.repeat(64)}`);
+  const previousToken = cache.byTokenId[tokenId];
   const closedOnUpdate = jest.fn();
   const onUpdate = jest.fn();
   const respond = (index: number, priceUsd: number) => {
-    resolvers[index]({ catalogVersion: 'reconnect', prices: { [slug]: [priceUsd, 0] } });
+    resolvers[index]({ catalogVersion: 'reconnect', prices: { [tokenId]: [priceUsd, 0] } });
   };
   let resolvers: ((prices: { catalogVersion: string; prices: Record<string, [number, number]> }) => void)[];
   let closedRequest: Promise<void>;
@@ -516,7 +263,7 @@ describe('token updates across a UI reconnect', () => {
     resolvers = [];
     (callBackendGet as jest.Mock).mockImplementation((path: string) => {
       if (path === '/assets/prices') return new Promise((resolve) => resolvers.push(resolve));
-      return Promise.resolve({ version: 'reconnect', assets: [makeToken(slug, 'ton', 'reconnect-token')] });
+      return Promise.resolve({ version: 'reconnect', assets: [makeToken(tokenId, 'ton', `0:${'a'.repeat(64)}`)] });
     });
     tokensPreload.resolve();
     pauseTokenUpdates();
@@ -532,9 +279,9 @@ describe('token updates across a UI reconnect', () => {
     closedOnUpdate.mockClear();
     onUpdate.mockClear();
     if (previousToken) {
-      cache.bySlug[slug] = previousToken;
+      cache.byTokenId[tokenId] = previousToken;
     } else {
-      delete cache.bySlug[slug];
+      delete cache.byTokenId[tokenId];
     }
     resetLastTokens();
   });
@@ -562,9 +309,9 @@ describe('token updates across a UI reconnect', () => {
     sendUpdateTokens(onUpdate);
 
     expect(closedOnUpdate).not.toHaveBeenCalled();
-    expect(cache.bySlug[slug].priceUsd).toBe(2);
+    expect(cache.byTokenId[tokenId].priceUsd).toBe(2);
     expect(onUpdate).toHaveBeenCalledTimes(1);
-    expect(onUpdate.mock.calls[0][0].tokens[slug].priceUsd).toBe(2);
+    expect(onUpdate.mock.calls[0][0].tokens[tokenId].priceUsd).toBe(2);
   });
 });
 
@@ -586,7 +333,7 @@ describe('backend token catalog and prices', () => {
     });
     sdk.tokensPreload.resolve();
     replies = {
-      '/assets/prices': { body: { catalogVersion: 'v1', prices: { [token.slug]: [priceUsd, percentChange24h] } } },
+      '/assets/prices': { body: { catalogVersion: 'v1', prices: { [token.tokenId]: [priceUsd, percentChange24h] } } },
       '/assets/catalog': { body: { version: 'v1', assets: [catalogToken] } },
       '/assets': { body: [token] },
     };
@@ -667,7 +414,9 @@ describe('backend token catalog and prices', () => {
   });
 
   it('joins the legacy token fields and preserves UI handling of absent prices and null changes', async () => {
-    const assets = [catalogToken, { ...catalogToken, slug: 'null-change' }, { ...catalogToken, slug: 'unpriced' }];
+    const assets = [
+      catalogToken, { ...catalogToken, tokenId: 'null-change' }, { ...catalogToken, tokenId: 'unpriced' },
+    ];
     const legacyTokens: ApiTokenWithMaybePrice[] = [
       { ...token, precision: 2 },
       { ...assets[1], priceUsd: 4, percentChange24h: undefined, precision: 2 },
@@ -677,12 +426,12 @@ describe('backend token catalog and prices', () => {
     replies['/assets/prices'].body = {
       catalogVersion: 'v1',
       // eslint-disable-next-line no-null/no-null
-      prices: { [token.slug]: [2, 3], 'null-change': [4, null], 'unknown-slug': [99, 1] },
+      prices: { [token.tokenId]: [2, 3], 'null-change': [4, null], 'unknown-tokenId': [99, 1] },
     };
     // JSON null from the legacy endpoint follows the same nullish merge path as an absent change
     replies['/assets'].body = legacyTokens.map((item) => (
       // eslint-disable-next-line no-null/no-null
-      item.slug === 'null-change' ? { ...item, percentChange24h: null } : item
+      item.tokenId === 'null-change' ? { ...item, percentChange24h: null } : item
     ));
 
     const joined = await sdk.fetchBackendTokens();
@@ -694,12 +443,12 @@ describe('backend token catalog and prices', () => {
     }
     await sdk.updateTokens([makeToken('null-change', 'ton', 'catalog-address', { percentChange24h: 7 })]);
     await sdk.updateTokens(legacy);
-    const expected = legacy.map(({ slug }) => sdk.getTokensCache().bySlug[slug]);
+    const expected = legacy.map(({ tokenId }) => sdk.getTokensCache().byTokenId[tokenId]);
     await sdk.updateTokensFromBackend(jest.fn());
-    expect(legacy.map(({ slug }) => sdk.getTokensCache().bySlug[slug])).toEqual(expected);
-    expect(sdk.getTokensCache().bySlug['null-change'].percentChange24h).toBe(7);
-    expect(sdk.getTokensCache().bySlug.unpriced.isPriceFromBackend).toBe(false);
-    expect(sdk.getTokensCache().bySlug['unknown-slug']).toBeUndefined();
+    expect(legacy.map(({ tokenId }) => sdk.getTokensCache().byTokenId[tokenId])).toEqual(expected);
+    expect(sdk.getTokensCache().byTokenId['null-change'].percentChange24h).toBe(7);
+    expect(sdk.getTokensCache().byTokenId.unpriced.isPriceFromBackend).toBe(false);
+    expect(sdk.getTokensCache().byTokenId['unknown-tokenId']).toBeUndefined();
   });
 
   it.each(['/assets/prices', '/assets/catalog'])('uses legacy data for one hour after a 404 from %s', async (
@@ -734,13 +483,11 @@ describe('backend token catalog and prices', () => {
       ? { body: {}, error: new Error('Offline') }
       : { body: { error: 'Server unavailable' }, status: 500 };
     sdk.pauseTokenUpdates();
-    const resolver = sdk.waitForTokenSlugResolver();
     const onUpdate = jest.fn();
     const onCurrencyRates = jest.fn();
     await expect(sdk.updateTokensFromBackend(onUpdate, {}, onCurrencyRates)).rejects.toMatchObject({
       statusCode: failure === 'network' ? undefined : 500,
     });
-    await expect(resolver).resolves.toEqual(expect.any(Function));
     expect(onUpdate).not.toHaveBeenCalled();
     expect(onCurrencyRates).not.toHaveBeenCalled();
     expect(requestCount('/assets/prices')).toBe(DEFAULT_RETRIES);
@@ -831,7 +578,7 @@ describe('backend token catalog and prices', () => {
 
   it('uses a same-language catalog after a refresh failure and retries its version on the next call', async () => {
     await sdk.fetchBackendTokens('en');
-    replies['/assets/prices'].body = { catalogVersion: 'v2', prices: { [token.slug]: [5, 6] } };
+    replies['/assets/prices'].body = { catalogVersion: 'v2', prices: { [token.tokenId]: [5, 6] } };
     replies['/assets/catalog'].error = new Error('Offline');
     expect(await sdk.fetchBackendTokens('en')).toStrictEqual([{
       ...catalogToken, priceUsd: undefined, percentChange24h: undefined,
@@ -842,39 +589,6 @@ describe('backend token catalog and prices', () => {
     await sdk.fetchBackendTokens('en');
     expect(requestCount('/assets/catalog')).toBe(2 + DEFAULT_RETRIES);
     expect(requestCount('/assets')).toBe(0);
-  });
-
-  it.each(['failed refresh', 'different pod'])('keeps the old quote across a slug reassignment after %s', async (
-    failure,
-  ) => {
-    const { priceUsd: oldPrice, percentChange24h: oldChange, ...oldOwner } = makeToken(
-      AUSD_SLUG, 'ethereum', AUSD_ADDRESS, { priceUsd: 2, percentChange24h: 3 },
-    );
-    const newOwner = { ...oldOwner, tokenAddress: SPAM_ADDRESS, name: 'New owner' };
-    replies['/assets/catalog'].body = { version: 'v1', assets: [oldOwner] };
-    replies['/assets/prices'].body = { catalogVersion: 'v1', prices: { [AUSD_SLUG]: [oldPrice, oldChange] } };
-    const onUpdate = jest.fn();
-    await sdk.updateTokensFromBackend(onUpdate, { langCode: 'en' });
-    expect(sdk.getTokenBySlug(AUSD_SLUG)).toMatchObject({
-      tokenAddress: AUSD_ADDRESS, priceUsd: 2, percentChange24h: 3, isPriceFromBackend: true,
-    });
-
-    replies['/assets/prices'].body = { catalogVersion: 'v2', prices: { [AUSD_SLUG]: [9, 10] } };
-    if (failure === 'failed refresh') replies['/assets/catalog'].error = new Error('Offline');
-    await sdk.updateTokensFromBackend(onUpdate, { langCode: 'en' });
-    expect(sdk.getTokenBySlug(AUSD_SLUG)).toMatchObject({
-      tokenAddress: AUSD_ADDRESS, priceUsd: 2, percentChange24h: 3, isPriceFromBackend: false,
-    });
-
-    delete replies['/assets/catalog'].error;
-    replies['/assets/catalog'].body = { version: 'v2', assets: [newOwner] };
-    await sdk.updateTokensFromBackend(onUpdate, { langCode: 'en' });
-    expect(sdk.getTokenBySlug(AUSD_SLUG)).toMatchObject({
-      tokenAddress: SPAM_ADDRESS, priceUsd: 9, percentChange24h: 10, isPriceFromBackend: true,
-    });
-    expect(sdk.getTokenBySlug(`ethereum-${AUSD_ADDRESS}`)).toMatchObject({
-      tokenAddress: AUSD_ADDRESS, priceUsd: 2, percentChange24h: 3, isPriceFromBackend: false,
-    });
   });
 
   it.each([undefined, 'en'])('rejects a catalog failure without a cached ru catalog (cached language: %s)', async (

@@ -29,17 +29,17 @@ struct AgentV2TranscriptionTests {
         let transcribed = try JSONDecoder().decode(
             ApiAgentV2MutationResult<ApiAgentV2TranscriptionResponse>.self,
             from: Data("""
-            {"ok":true,"value":{"protocolVersion":3,"outcome":"transcribed","text":"Send ten TON"}}
+            {"ok":true,"value":{"protocolVersion":4,"outcome":"transcribed","text":"Send ten TON"}}
             """.utf8)
         )
-        #expect(transcribed.value?.protocolVersion == 3)
+        #expect(transcribed.value?.protocolVersion == 4)
         #expect(transcribed.value?.outcome == .transcribed)
         #expect(transcribed.value?.text == "Send ten TON")
 
         let noSpeech = try JSONDecoder().decode(
             ApiAgentV2MutationResult<ApiAgentV2TranscriptionResponse>.self,
             from: Data("""
-            {"ok":true,"value":{"protocolVersion":3,"outcome":"no_speech"}}
+            {"ok":true,"value":{"protocolVersion":4,"outcome":"no_speech"}}
             """.utf8)
         )
         #expect(noSpeech.value?.outcome == .noSpeech)

@@ -6,8 +6,8 @@ import type {
 } from '../../api/agentV2/protocol/types';
 import type { AgentMessage } from '../../global/types';
 
-import AgentNewsBubble from './AgentNewsBubble';
 import AgentNewsPost from './AgentNewsPost';
+import AgentNewsPostContent from './AgentNewsPostContent';
 
 jest.mock('../../hooks/useLang', () => ({
   __esModule: true,
@@ -15,7 +15,7 @@ jest.mock('../../hooks/useLang', () => ({
     value ? `${key} ${Object.values(value).join(' ')}` : key
   ), { code: 'en' }),
 }));
-jest.mock('./AgentNewsBubble', () => ({
+jest.mock('./AgentNewsPostContent', () => ({
   __esModule: true,
   default: jest.fn(() => undefined),
 }));
@@ -24,8 +24,6 @@ jest.mock('../../global', () => {
   const actual = jest.requireActual<typeof import('../../global')>('../../global');
   return { ...actual, getActions: () => ({ ...actual.getActions(), openMediaViewer: mockOpenMediaViewer }) };
 });
-// Every style module maps to the same stub, so its one mock names the post's tailless class
-jest.mock('../agent/MessageBubble.module.scss', () => ({ tailless: 'tailless' }));
 
 const NEWS: AgentThreadNewsCardV2 = {
   eventId: 7,
@@ -119,40 +117,26 @@ describe('AgentNewsPost', () => {
     expect(root.querySelectorAll(PLACEHOLDER_SELECTOR)).toHaveLength(3);
   });
 
-  it('keeps the post\'s tail until the placeholders or the suggestions hang from it', async () => {
-    renderPost();
-    await advance(500);
-    expect(getBubbleClassName()).toBeUndefined();
-
-    await advance(600);
-    expect(getBubbleClassName()).toBe('tailless');
-
-    renderPost(FOLLOWUPS);
-    await advance(100);
-    expect(getBubbleClassName()).toBe('tailless');
-  });
-
-  it('shows a digest\'s post: its name and time, title, the headlines as on the card, its suggestions', async () => {
+  it('shows a digest\'s post: its time, title and count, the headlines as in the feed, its suggestions', async () => {
     const onOpenDigestNews = jest.fn();
     renderPost(FOLLOWUPS, { digest: DIGEST, onOpenDigestNews });
     await advance(100);
 
-    const bubbleProps = jest.mocked(AgentNewsBubble).mock.calls.at(-1)![0];
+    const postProps = jest.mocked(AgentNewsPostContent).mock.calls.at(-1)![0];
     // The headlines are copied one per line
-    expect(bubbleProps.news).toEqual({ headline: '$agent_digest_title', body: '• News headline\n• Other headline' });
-    expect(bubbleProps.timeDateTime).toBe(DIGEST.windowEnd);
-    // A digest has no picture
-    expect(bubbleProps.pictureId).toBeUndefined();
-    const header = document.createElement('div');
-    TeactDOM.render(<div>{bubbleProps.header}</div>, header);
-    expect(header.textContent).toBe('News');
-    TeactDOM.render(undefined, header);
+    expect(postProps.news).toEqual({ headline: '$agent_digest_title', body: '• News headline\n• Other headline' });
+    expect(postProps.timeDateTime).toBe(DIGEST.windowEnd);
+    // A digest has no picture, and News's own avatar
+    expect(postProps.pictureId).toBeUndefined();
+    expect(postProps.avatar).toBeUndefined();
     // In the page, where the app's click handlers listen
     const content = document.body.appendChild(document.createElement('div'));
-    TeactDOM.render(<div>{bubbleProps.content}</div>, content);
+    TeactDOM.render(<div>{postProps.content}</div>, content);
+    expect(content.querySelector('h3')!.textContent).toBe('$agent_digest_title');
+    expect(content.textContent).toContain('$agent_digest_meta 7');
     const headlines = content.querySelectorAll<HTMLButtonElement>('[data-agent-news-digest-headline]');
     expect(Array.from(headlines, (headline) => headline.textContent)).toEqual(['News headline', 'Other headline']);
-    expect(content.textContent).toContain('$agent_digest_more 5');
+    expect(content.textContent).toContain('$agent_digest_more_below 5');
     headlines[1].click();
     expect(onOpenDigestNews).toHaveBeenCalledWith(8);
     TeactDOM.render(undefined, content);
@@ -163,10 +147,12 @@ describe('AgentNewsPost', () => {
   });
 
   it('opens its picture in the viewer, which shares it in the discussion\'s language, apart from the app\'s', () => {
+    const avatar = { seed: 'thread-1', emoji: '📈' };
     TeactDOM.render(
       <AgentNewsPost
         news={{ ...NEWS, imageUrl: 'https://pulse.mytonwallet.org/images/7.jpg' }}
         locale="ru"
+        avatar={avatar}
         message={{ id: 1, text: NEWS.headline, timestamp: 0, isOutgoing: false, isNewsPost: true }}
         isDisabled={false}
         shouldShowFollowups={false}
@@ -174,7 +160,9 @@ describe('AgentNewsPost', () => {
       root,
     );
 
-    jest.mocked(AgentNewsBubble).mock.calls.at(-1)![0].onOpenPicture!();
+    // The discussion's avatar heads the post, as on the feed's post
+    expect(jest.mocked(AgentNewsPostContent).mock.calls.at(-1)![0].avatar).toBe(avatar);
+    jest.mocked(AgentNewsPostContent).mock.calls.at(-1)![0].onOpenPicture!();
     const { pictures } = mockOpenMediaViewer.mock.calls[0][0];
     expect(pictures.byId['agent-news-post-7'].news).toMatchObject({ eventId: 7, locale: 'ru' });
   });
@@ -206,10 +194,6 @@ describe('AgentNewsPost', () => {
     );
   }
 });
-
-function getBubbleClassName() {
-  return jest.mocked(AgentNewsBubble).mock.calls.at(-1)![0].className;
-}
 
 // Runs the timers and the animation frames due within `milliseconds`
 async function advance(milliseconds: number) {

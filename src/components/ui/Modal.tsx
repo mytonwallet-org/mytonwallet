@@ -48,10 +48,12 @@ type OwnProps = {
   /** Stops the modal from taking keys and focus, e.g. while the app lock covers it */
   isKeyboardDisabled?: boolean;
   forceBottomSheet?: boolean;
+  shouldDimParent?: boolean;
   noBackdrop?: boolean;
   noBackdropClose?: boolean;
   header?: any;
   hasCloseButton?: boolean;
+  closeButtonTestId?: string;
   children: TeactNode;
   onClose: NoneToVoidFunction;
   onCloseAnimationEnd?: NoneToVoidFunction;
@@ -90,12 +92,14 @@ function Modal({
   isOpen,
   isCompact,
   forceBottomSheet,
+  shouldDimParent,
   isInAppLock,
   isKeyboardDisabled,
   noBackdrop,
   noBackdropClose,
   header,
   hasCloseButton,
+  closeButtonTestId,
   children,
   onClose: onCloseProp,
   onCloseAnimationEnd,
@@ -142,10 +146,9 @@ function Modal({
     isOpen && !isKeyboardDisabled && modalRef.current ? trapFocus(modalRef.current) : undefined
   ), [isOpen, isKeyboardDisabled]);
   useToggleClass({ className: 'is-modal-open', isActive: !isCompact && isOpen });
-  // The shared backdrop in `Modal.module.scss` stays visible as long as at least one modal holds this class.
-  // Compact modals are excluded — they usually stack on top of a bigger modal, so they paint their own
-  // backdrop (`.backdropTint`) that dims the modal beneath them instead of the single shared layer.
-  useToggleClass({ className: 'with-modal-backdrop', isActive: isOpen && !noBackdrop && !isCompact });
+  const hasOwnBackdrop = isCompact || shouldDimParent;
+  // A stacked modal paints its backdrop over the parent, which already holds the shared backdrop
+  useToggleClass({ className: 'with-modal-backdrop', isActive: isOpen && !noBackdrop && !hasOwnBackdrop });
   useToggleClass({ className: 'with-in-app-lock-backdrop', isActive: isOpen && !noBackdrop && isInAppLock });
 
   useLayoutEffect(() => (
@@ -233,7 +236,13 @@ function Modal({
           {title}
         </div>
         {hasCloseButton && (
-          <Button isRound className={styles.closeButton} ariaLabel={lang('Close')} onClick={onClose}>
+          <Button
+            isRound
+            testId={closeButtonTestId}
+            className={styles.closeButton}
+            ariaLabel={lang('Close')}
+            onClick={onClose}
+          >
             <i className={buildClassName(styles.closeIcon, 'icon-close')} aria-hidden />
           </Button>
         )}
@@ -263,7 +272,7 @@ function Modal({
       <div ref={modalRef} className={fullClassName} tabIndex={-1} role="dialog">
         <div className={styles.container}>
           <div
-            className={buildClassName(styles.backdrop, isCompact && !noBackdrop && styles.backdropTint)}
+            className={buildClassName(styles.backdrop, hasOwnBackdrop && !noBackdrop && styles.backdropTint)}
             onClick={!noBackdropClose ? onClose : undefined}
           />
           <div

@@ -2,8 +2,8 @@ import UIKit
 import UIComponents
 
 /// Telegram's chat loading placeholder: a column of bubbles from the bottom, the Agent's and the user's in turn, each
-/// with its tail, swept by a soft highlight with a brighter glint along their outlines. The news feed shows its cards
-/// the same way.
+/// with its tail, swept by a soft highlight with a brighter glint along their outlines. The news feed shows its posts
+/// as their avatars and lines from the top, as Threads shows its loading posts.
 final class AgentMessagesSkeletonView: AgentSkeletonView {
     struct Placeholder {
         let frame: CGRect
@@ -17,7 +17,8 @@ final class AgentMessagesSkeletonView: AgentSkeletonView {
     }
     enum Style {
         case messages
-        case newsCards
+        /// The feed's posts: an avatar, the headline's and the body's lines, and a picture in every other post
+        case newsPosts
         /// The passing light alone, inside a suggestion's pill that stands in for the suggestion
         case suggestion
     }
@@ -33,8 +34,9 @@ final class AgentMessagesSkeletonView: AgentSkeletonView {
     }
 
     /// Telegram's sequence from the bottom, with widths as fractions of the screen width. The Agent's answers run
-    /// several paragraphs and the user's questions a line or two, so the Agent's bubbles are tall and wide and the
-    /// user's short and narrow.
+    /// several paragraphs and the user's questions a line or two, so the Agent's placeholders are tall and the user's
+    /// bubbles short and narrow. An answer stands without a bubble, so its placeholder is its text's lines between the
+    /// sides' margins, as tall as its entry here; only the user's questions keep their bubbles.
     private static let bubbles: [Bubble] = [
         Bubble(widthFraction: 0.86, height: 248),
         Bubble(widthFraction: 0.56, height: 56),
@@ -49,15 +51,22 @@ final class AgentMessagesSkeletonView: AgentSkeletonView {
     private static let bubbleSpacing = AgentVCLayout.rowSpacing
     /// The chat's insets of a bubble: at its own side, and the most it leaves at the other
     private static let bubbleSideInset = AgentMessageCellMetrics.horizontalInset
-    private static let incomingOppositeInset = AgentMessageCellMetrics.incomingTrailingInset
     private static let outgoingOppositeInset = AgentMessageCellMetrics.outgoingOppositeInset
     private static let minimumBubbleWidth: CGFloat = 44
 
-    /// Cards with and without a picture, from the bottom, with the feed's insets and spacing: the cards' rows are a
-    /// chat's rows apart, and each card is the Agent's bubble with its tail, as the feed's cards are
-    private static let newsCardHeights: [CGFloat] = [380, 204]
-    private static let newsCardSpacing = AgentVCLayout.rowSpacing
-    private static let newsCardHorizontalInset: CGFloat = 16
+    /// An answer's lines, as tall as a line's capitals and as far apart as its text's lines, in paragraphs whose last
+    /// line is shorter
+    private static let answerLineHeight: CGFloat = 12
+    private static let answerLinePitch: CGFloat = 22
+    private static let answerLineWidths: [CGFloat] = [1, 0.94, 0.98, 0.66]
+    private static let answerParagraphSpacing: CGFloat = 10
+
+    /// The posts' lines, as tall as a line's capitals and as far apart as the text's lines
+    private static let postLineHeight: CGFloat = 12
+    private static let postLinePitch: CGFloat = 20
+    private static let postHeadlineWidths: [CGFloat] = [0.92, 0.56]
+    private static let postBodyWidths: [CGFloat] = [1, 0.96, 0.64]
+    private static let postPillSize = CGSize(width: 96, height: 32)
 
     private static let shimmerDuration: CFTimeInterval = 1.6
     private static let fillBandWidth: CGFloat = 280
@@ -67,9 +76,18 @@ final class AgentMessagesSkeletonView: AgentSkeletonView {
     var bottomInset: CGFloat = 0 {
         didSet { setNeedsLayout() }
     }
+    /// Space kept free above the first post, under the header
+    var topInset: CGFloat = 0 {
+        didSet {
+            guard topInset != oldValue else { return }
+            setNeedsLayout()
+        }
+    }
 
     private let style: Style
     private var bubbleViews: [AgentBubbleBackgroundView] = []
+    /// What the placeholders' layer fills itself: everything but the user's bubbles, which draw their own fill
+    private var drawnPath = UIBezierPath()
     private let cardsLayer = CAShapeLayer()
     private let fillShimmerLayer = CALayer()
     private let fillBandLayer = CAGradientLayer()
@@ -97,10 +115,9 @@ final class AgentMessagesSkeletonView: AgentSkeletonView {
                 addSubview(view)
                 bubbleViews.append(view)
             }
-        case .newsCards:
-            // The cards' bubbles come as the skeleton's height asks for them
-            break
-        case .suggestion:
+            // Over the bubbles' views, it draws the answers' lines
+            layer.addSublayer(cardsLayer)
+        case .newsPosts, .suggestion:
             layer.addSublayer(cardsLayer)
         }
         for (container, band, mask) in [
@@ -130,20 +147,23 @@ final class AgentMessagesSkeletonView: AgentSkeletonView {
         super.layoutSubviews()
         placeholders.removeAll()
         let path = UIBezierPath()
+        drawnPath = UIBezierPath()
         switch style {
         case .messages:
             layoutBubbles(into: path)
-        case .newsCards:
-            layoutCards(into: path)
+        case .newsPosts:
+            layoutPosts(into: path)
+            drawnPath = path
         case .suggestion:
             path.append(UIBezierPath(roundedRect: bounds, cornerRadius: AgentSuggestionButton.height / 2))
+            drawnPath = path
         }
         // One contour without the edges where a tail overlaps its bubble, so the glint follows only the outline
         let shape = path.cgPath.normalized()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         cardsLayer.frame = bounds
-        cardsLayer.path = shape
+        cardsLayer.path = drawnPath === path ? shape : drawnPath.cgPath
         for (container, band, mask, bandWidth) in [
             (fillShimmerLayer, fillBandLayer, fillMask, Self.fillBandWidth),
             (outlineShimmerLayer, outlineBandLayer, outlineMask, Self.outlineBandWidth),
@@ -162,7 +182,22 @@ final class AgentMessagesSkeletonView: AgentSkeletonView {
         var maxY = bounds.maxY - bottomInset
         for (index, (view, bubble)) in zip(bubbleViews, Self.bubbles).enumerated() {
             let isOutgoing = Self.isOutgoing(at: index)
-            let oppositeInset = isOutgoing ? Self.outgoingOppositeInset : Self.incomingOppositeInset
+            guard isOutgoing else {
+                // The answer's text runs between the sides' margins
+                view.isHidden = true
+                let frame = CGRect(
+                    x: bounds.minX + Self.bubbleSideInset,
+                    y: maxY - bubble.height,
+                    width: bounds.width - 2 * Self.bubbleSideInset,
+                    height: bubble.height
+                )
+                maxY = frame.minY - Self.bubbleSpacing
+                guard frame.maxY >= bounds.minY, frame.width > 0 else { continue }
+                placeholders.append(Placeholder(frame: frame, isOutgoing: false))
+                addAnswerLines(in: frame, isRightToLeft: isRightToLeft, into: path)
+                continue
+            }
+            let oppositeInset = Self.outgoingOppositeInset
             let maximumWidth = bounds.width - Self.bubbleSideInset - oppositeInset
             let width = min(maximumWidth, max(Self.minimumBubbleWidth, (bounds.width * bubble.widthFraction).rounded()))
             let height = bubble.height + AgentBubbleBackgroundView.tailBottomOverflow
@@ -185,41 +220,76 @@ final class AgentMessagesSkeletonView: AgentSkeletonView {
         }
     }
 
-    private func layoutCards(into path: UIBezierPath) {
-        let width = bounds.width - 2 * Self.newsCardHorizontalInset
-        var maxY = bounds.maxY - bottomInset
-        var index = 0
-        while width > 0, maxY > bounds.minY {
-            let height = Self.newsCardHeights[index % Self.newsCardHeights.count]
-                + AgentBubbleBackgroundView.tailBottomOverflow
-            let frame = CGRect(
-                x: bounds.minX + Self.newsCardHorizontalInset, y: maxY - height, width: width, height: height
+    /// An answer's lines from the top of `frame`, at its leading side, in paragraphs
+    private func addAnswerLines(in frame: CGRect, isRightToLeft: Bool, into path: UIBezierPath) {
+        let lineOffset = (Self.answerLinePitch - Self.answerLineHeight) / 2
+        var y = frame.minY
+        var lineIndex = 0
+        while y + lineOffset + Self.answerLineHeight <= frame.maxY {
+            let fraction = Self.answerLineWidths[lineIndex % Self.answerLineWidths.count]
+            let width = (frame.width * fraction).rounded()
+            let rect = CGRect(
+                x: isRightToLeft ? frame.maxX - width : frame.minX,
+                y: y + lineOffset,
+                width: width,
+                height: Self.answerLineHeight
             )
-            let view = getCardView(at: index)
-            view.isHidden = false
-            view.frame = frame
-            view.layoutIfNeeded()
-            placeholders.append(Placeholder(frame: frame, isOutgoing: false))
-            let cardPath = view.previewPath()
-            cardPath.apply(CGAffineTransform(translationX: frame.minX, y: frame.minY))
-            path.append(cardPath)
-            maxY = frame.minY - Self.newsCardSpacing
-            index += 1
-        }
-        for view in bubbleViews.dropFirst(index) {
-            view.isHidden = true
+            let line = UIBezierPath(roundedRect: rect, cornerRadius: Self.answerLineHeight / 2)
+            path.append(line)
+            drawnPath.append(line)
+            lineIndex += 1
+            y += Self.answerLinePitch
+            if lineIndex.isMultiple(of: Self.answerLineWidths.count) { y += Self.answerParagraphSpacing }
         }
     }
 
-    private func getCardView(at index: Int) -> AgentBubbleBackgroundView {
-        if index < bubbleViews.count { return bubbleViews[index] }
-        let view = AgentBubbleBackgroundView()
-        // Placed by frame: without constraints of its own, Auto Layout would collapse the body to the tail
-        view.translatesAutoresizingMaskIntoConstraints = true
-        view.configure(direction: .incoming, fillColor: .air.agentBubbleFill, showsTail: true)
-        insertSubview(view, at: bubbleViews.count)
-        bubbleViews.append(view)
-        return view
+    /// The posts from the top with the feed's insets: the avatar at the leading side, the lines beside it, a picture in
+    /// every other post, and Discuss under them
+    private func layoutPosts(into path: UIBezierPath) {
+        typealias Metrics = AgentNewsStreamMetrics
+        let isRightToLeft = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let textWidth = bounds.width - Metrics.textLeading - Metrics.trailingInset
+        guard textWidth > 0 else { return }
+        func place(_ rect: CGRect) -> CGRect {
+            guard isRightToLeft else { return rect }
+            return CGRect(x: bounds.maxX - rect.maxX, y: rect.minY, width: rect.width, height: rect.height)
+        }
+        func addLine(y: CGFloat, widthFraction: CGFloat) {
+            let rect = CGRect(x: Metrics.textLeading, y: y, width: (textWidth * widthFraction).rounded(),
+                              height: Self.postLineHeight)
+            path.append(UIBezierPath(roundedRect: place(rect), cornerRadius: Self.postLineHeight / 2))
+        }
+        let lineOffset = (Self.postLinePitch - Self.postLineHeight) / 2
+        var y = bounds.minY + topInset
+        var index = 0
+        while y < bounds.maxY - bottomInset {
+            let top = y + Metrics.topInset
+            let avatar = CGRect(x: Metrics.leadingInset, y: top, width: Metrics.avatarSize, height: Metrics.avatarSize)
+            path.append(UIBezierPath(ovalIn: place(avatar)))
+            var lineY = top
+            for width in Self.postHeadlineWidths {
+                addLine(y: lineY + lineOffset, widthFraction: width)
+                lineY += Self.postLinePitch
+            }
+            lineY += Metrics.headlineBodySpacing
+            for width in Self.postBodyWidths {
+                addLine(y: lineY + lineOffset, widthFraction: width)
+                lineY += Self.postLinePitch
+            }
+            if index.isMultiple(of: 2) {
+                let picture = CGRect(x: Metrics.textLeading, y: lineY + Metrics.pictureSpacing, width: textWidth,
+                                     height: (textWidth * Metrics.pictureAspectRatio).rounded())
+                path.append(UIBezierPath(roundedRect: place(picture), cornerRadius: Metrics.pictureCornerRadius))
+                lineY = picture.maxY
+            }
+            let pill = CGRect(origin: CGPoint(x: Metrics.textLeading, y: lineY + Metrics.pictureSpacing),
+                              size: Self.postPillSize)
+            path.append(UIBezierPath(roundedRect: place(pill), cornerRadius: Self.postPillSize.height / 2))
+            let postFrame = CGRect(x: bounds.minX, y: y, width: bounds.width, height: pill.maxY + Metrics.topInset - y)
+            placeholders.append(Placeholder(frame: postFrame, isOutgoing: false))
+            y = postFrame.maxY
+            index += 1
+        }
     }
 
     /// Telegram's highlight: a white band over the bubbles and a brighter one along their outlines. Light bubbles sit on a

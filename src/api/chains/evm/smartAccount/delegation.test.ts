@@ -1,10 +1,8 @@
 import { getEvmDelegationAddress } from '../approvals';
 import { ALCHEMY_7702_DELEGATEE_ADDRESSES } from './constants';
 import {
-  getForeignEvmDelegationAddress,
   isAlchemy7702Delegated,
   resolveBatchDelegation,
-  withForeignDelegationResetCall,
 } from './delegation';
 
 jest.mock('../approvals', () => ({
@@ -33,30 +31,6 @@ describe('isAlchemy7702Delegated', () => {
   });
 });
 
-describe('getForeignEvmDelegationAddress', () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-  });
-
-  it('returns undefined when the EOA has no delegation', async () => {
-    mockedGetEvmDelegationAddress.mockResolvedValue(undefined);
-
-    await expect(getForeignEvmDelegationAddress(CHAIN, NETWORK, ADDRESS)).resolves.toBeUndefined();
-  });
-
-  it('returns undefined when the EOA is delegated to Alchemy SemiModularAccount7702', async () => {
-    mockedGetEvmDelegationAddress.mockResolvedValue(ALCHEMY_DELEGATE);
-
-    await expect(getForeignEvmDelegationAddress(CHAIN, NETWORK, ADDRESS)).resolves.toBeUndefined();
-  });
-
-  it('returns the foreign delegate when delegation is not Alchemy SemiModularAccount7702', async () => {
-    mockedGetEvmDelegationAddress.mockResolvedValue(FOREIGN_DELEGATE);
-
-    await expect(getForeignEvmDelegationAddress(CHAIN, NETWORK, ADDRESS)).resolves.toBe(FOREIGN_DELEGATE);
-  });
-});
-
 describe('resolveBatchDelegation', () => {
   it('requests an Alchemy delegate when the EOA has none', () => {
     expect(resolveBatchDelegation(undefined)).toEqual({ shouldDelegate: true });
@@ -67,33 +41,6 @@ describe('resolveBatchDelegation', () => {
   });
 
   it('replaces a foreign delegate with Alchemy', () => {
-    expect(resolveBatchDelegation(FOREIGN_DELEGATE)).toEqual({
-      foreignDelegation: FOREIGN_DELEGATE,
-      shouldDelegate: true,
-    });
-  });
-});
-
-describe('withForeignDelegationResetCall', () => {
-  const SWAP_CALL = {
-    to: '0xRouter',
-    value: 0n,
-    data: '0xswap',
-  };
-
-  it('prepends an empty self-call when a foreign delegate is active', () => {
-    expect(withForeignDelegationResetCall(ADDRESS, [SWAP_CALL], FOREIGN_DELEGATE)).toEqual([
-      {
-        to: ADDRESS,
-        value: 0n,
-        data: '0x',
-      },
-      SWAP_CALL,
-    ]);
-  });
-
-  it('leaves calls unchanged when delegation is supported or absent', () => {
-    expect(withForeignDelegationResetCall(ADDRESS, [SWAP_CALL])).toEqual([SWAP_CALL]);
-    expect(withForeignDelegationResetCall(ADDRESS, [SWAP_CALL], undefined)).toEqual([SWAP_CALL]);
+    expect(resolveBatchDelegation(FOREIGN_DELEGATE)).toEqual({ shouldDelegate: true });
   });
 });

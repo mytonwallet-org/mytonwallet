@@ -20,15 +20,7 @@
   }
 }
 
-.ring {
-  stroke-width: 48px;
-}
-
-.bar {
-  stroke-width: 52px;
-}
-
-.dot {
-  fill: currentColor;
-  stroke: none;
+// A 24-unit icon drawn with lines as thick as the icon font's
+.lineIcon {
+  stroke-width: 1.5;
 }

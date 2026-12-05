@@ -14,6 +14,8 @@ const MADE_UP_PLACEHOLDER_INSET = REM;
 interface HistoryRevealTarget {
   frame: MotionRect;
   isOutgoing: boolean;
+  /** A bubble without a fill, as an answer's, which fades in where it is rather than growing out of a placeholder */
+  isClear?: boolean;
 }
 
 /** The list's column between the header and the field, and its sides short of its scrollbar */
@@ -26,8 +28,8 @@ interface HistoryRevealList {
 }
 
 interface HistoryRevealPlan {
-  /** Where each message grows from: the placeholder it takes, by its index, or one made up for it */
-  sources: { frame: MotionRect; placeholderIndex?: number }[];
+  /** Where each message grows from: the placeholder it takes, by its index, or one made up for it; none if clear */
+  sources: ({ frame: MotionRect; placeholderIndex?: number } | undefined)[];
   /** The placeholders no message takes, by their index, each with how far it moves up as it fades */
   leavingPlaceholders: { placeholderIndex: number; shift: number }[];
 }
@@ -38,9 +40,10 @@ interface HistoryRevealPlan {
  * consecutive answers never swap places to reach a placeholder of their own sender, and the column keeps its order as
  * it moves. A message left without a placeholder grows out of one made up in its sender's place above the last source,
  * out of sight over the column's top, so that the reveal starts from the placeholders as they show. The placeholders
- * left without a message move up above the column, each above the last, and never down.
+ * left without a message move up above the column, each above the last, and never down. A clear message, as an
+ * answer, takes no placeholder: it fades in where it is, as its placeholder's lines fade out there.
  *
- * `placeholders` and `targets` come from the bottom up.
+ * `placeholders`, those with a fill, and `targets` come from the bottom up.
  */
 export function planHistoryReveal(
   placeholders: MotionRect[],
@@ -49,19 +52,23 @@ export function planHistoryReveal(
 ): HistoryRevealPlan {
   let sourceTop = list.bottom;
   let columnTop = list.top;
-  const sources = targets.map(({ frame, isOutgoing }, index) => {
-    const placeholder = placeholders[index];
-    const source = placeholder
-      ? { frame: placeholder, placeholderIndex: index }
-      : { frame: getMadeUpPlaceholder(frame, isOutgoing, Math.min(sourceTop, list.top), list) };
-    sourceTop = source.frame.top - ROW_GAP;
+  let takenCount = 0;
+  const sources = targets.map(({ frame, isOutgoing, isClear }) => {
     columnTop = Math.min(columnTop, frame.top);
+    if (isClear) return undefined;
+
+    const placeholderIndex = takenCount < placeholders.length ? takenCount : undefined;
+    const source = placeholderIndex !== undefined
+      ? { frame: placeholders[placeholderIndex], placeholderIndex }
+      : { frame: getMadeUpPlaceholder(frame, isOutgoing, Math.min(sourceTop, list.top), list) };
+    if (placeholderIndex !== undefined) takenCount += 1;
+    sourceTop = source.frame.top - ROW_GAP;
     return source;
   });
-  const leavingPlaceholders = placeholders.slice(targets.length).map((frame, index) => {
+  const leavingPlaceholders = placeholders.slice(takenCount).map((frame, index) => {
     const top = Math.min(columnTop - ROW_GAP - frame.height, frame.top);
     columnTop = top;
-    return { placeholderIndex: targets.length + index, shift: top - frame.top };
+    return { placeholderIndex: takenCount + index, shift: top - frame.top };
   });
 
   return { sources, leavingPlaceholders };

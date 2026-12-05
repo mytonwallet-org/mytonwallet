@@ -31,6 +31,7 @@ const USDC_INTENT: EvmSwapIntent = {
   chainId: 1,
   owner: OWNER,
   sellToken: USDC,
+  isCrossChain: false,
   maxSellAmount: 2_000_000n,
   maxNativeFee: 0n,
 };
@@ -39,6 +40,7 @@ const ETH_INTENT: EvmSwapIntent = {
   chainId: 1,
   owner: OWNER,
   buyToken: USDC,
+  isCrossChain: false,
   maxSellAmount: 10n ** 16n,
   maxNativeFee: 0n,
 };
@@ -90,32 +92,69 @@ beforeEach(() => {
 
 describe('buildEvmSwapIntent', () => {
   it.each([
-    ['bounds an exact-in sale by the amount the user entered', { from: USDC, to: 'eth', fromAmount: '2.5' }, {
+    ['bounds an exact-in sale by the amount the user entered', {
+      from: USDC,
+      to: 'ethereum:native',
+      fromAmount: '2.5',
+    }, {
       sellToken: USDC, buyToken: undefined, maxSellAmount: 2_500_000n, maxNativeFee: 0n,
     }],
     ['adds the slippage to an exact-out sale, rounding up', {
-      from: USDC, to: 'eth', fromAmount: '1.000001', swapMode: 'exact_out', slippage: 0.5,
+      from: USDC, to: 'ethereum:native', fromAmount: '1.000001', swapMode: 'exact_out', slippage: 0.5,
     }, { maxSellAmount: 1_005_002n }],
     ['sells the native coin with its own decimals and keeps the network fee the user saw', {
-      from: 'eth', to: USDC, fromAmount: '0.01', networkFee: '0.0002',
+      from: 'ethereum:native', to: USDC, fromAmount: '0.01', networkFee: '0.0002',
     }, { sellToken: undefined, buyToken: USDC, maxSellAmount: 10n ** 16n, maxNativeFee: 2n * 10n ** 14n }],
     ['rounds an 18-decimal exact-out bound up without losing a unit', {
-      from: 'eth', to: USDC, fromAmount: '1.000000000000000001', swapMode: 'exact_out', slippage: 0.3,
+      from: 'ethereum:native', to: USDC, fromAmount: '1.000000000000000001', swapMode: 'exact_out', slippage: 0.3,
     }, { maxSellAmount: 1_003_000_000_000_000_002n }],
   ] as const)('%s', (_, order, expected) => {
     expect(buildEvmSwapIntent('ethereum', 1, OWNER, order))
       .toEqual(expect.objectContaining({ chainId: 1, owner: OWNER, ...expected }));
   });
 
+  it('binds canonical contract IDs to the selected chain before building an intent', () => {
+    expect(buildEvmSwapIntent('ethereum', 1, OWNER, {
+      from: `ethereum:${USDC}`, to: 'ethereum:native', fromAmount: '2.5',
+    })).toEqual(expect.objectContaining({ sellToken: USDC, buyToken: undefined, maxSellAmount: 2_500_000n }));
+    expect(() => buildEvmSwapIntent('ethereum', 1, OWNER, {
+      from: `base:${USDC}`, to: 'ethereum:native', fromAmount: '2.5',
+    })).toThrow('Asset identity does not match the swap chain');
+  });
+
+  it.each([
+    ['a coin', 'solana:native'],
+    ['a token', 'base:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'],
+    ['bitcoin', 'bitcoin:native'],
+  ])('builds a cross-chain sale that buys %s on another chain', (_, to) => {
+    expect(buildEvmSwapIntent('ethereum', 1, OWNER, { from: `ethereum:${USDC}`, to, fromAmount: '2.5' }))
+      .toEqual(expect.objectContaining({
+        sellToken: USDC, buyToken: undefined, isCrossChain: true, maxSellAmount: 2_500_000n,
+      }));
+    expect(buildEvmSwapIntent('ethereum', 1, OWNER, { from: 'ethereum:native', to, fromAmount: '0.01' }))
+      .toEqual(expect.objectContaining({
+        sellToken: undefined, buyToken: undefined, isCrossChain: true, maxSellAmount: 10n ** 16n,
+      }));
+  });
+
+  it('keeps the bought token of an on-chain swap', () => {
+    const order = { from: 'ethereum:native', to: `ethereum:${WETH}`, fromAmount: '1' };
+
+    expect(buildEvmSwapIntent('ethereum', 1, OWNER, order))
+      .toEqual(expect.objectContaining({ buyToken: WETH, isCrossChain: false }));
+    expect(buildEvmSwapIntent('ethereum', 1, OWNER, { from: USDC, to: 'ethereum:native', fromAmount: '1' }))
+      .toEqual(expect.objectContaining({ buyToken: undefined, isCrossChain: false }));
+  });
+
   it('refuses the native coin of another chain', () => {
-    expect(() => buildEvmSwapIntent('bnb', 56, OWNER, { from: 'eth', to: USDC, fromAmount: '1' }))
-      .toThrow('Sold coin is not native to the swap chain');
+    expect(() => buildEvmSwapIntent('bnb', 56, OWNER, { from: 'ethereum:native', to: USDC, fromAmount: '1' }))
+      .toThrow('Asset identity does not match the swap chain');
   });
 
   it('refuses a token it cannot price', () => {
     jest.mocked(getTokenByAddress).mockReturnValue(undefined);
 
-    expect(() => buildEvmSwapIntent('ethereum', 1, OWNER, { from: USDC, to: 'eth', fromAmount: '1' }))
+    expect(() => buildEvmSwapIntent('ethereum', 1, OWNER, { from: USDC, to: 'ethereum:native', fromAmount: '1' }))
       .toThrow('Unknown sell token');
   });
 });
@@ -245,6 +284,23 @@ describe('bindEvmSwapPayload for Uniswap', () => {
     expect(binding(wrap(wrappedNativeInterface.encodeFunctionData('deposit'), 10n ** 16n), intent)).not.toThrow();
     expect(binding(wrap(erc20Interface.encodeFunctionData('transfer', [HOSTILE, 1n]), 0n), intent))
       .toThrow('Wrap call');
+  });
+});
+
+describe('bindEvmSwapPayload across chains', () => {
+  it.each([
+    ['a classic swap', UNISWAP_APPROVAL_PERMIT_PAYLOAD, USDC_INTENT],
+    ['a wrap', { routing: 'WRAP', swap: tx(WETH, wrappedNativeInterface.encodeFunctionData('deposit'), '1') }, {
+      ...ETH_INTENT, buyToken: WETH,
+    }],
+  ] as const)('refuses %s through Uniswap for a swap that buys on another chain', (_, payload, intent) => {
+    expect(binding(payload, intent)).not.toThrow();
+    expect(binding(payload, { ...intent, buyToken: undefined, isCrossChain: true }))
+      .toThrow('Uniswap does not swap across chains');
+  });
+
+  it('binds a LI.FI sale that buys on another chain', () => {
+    expect(binding(LIFI_PERMIT2_PAYLOAD, { ...USDC_INTENT, isCrossChain: true })).not.toThrow();
   });
 });
 

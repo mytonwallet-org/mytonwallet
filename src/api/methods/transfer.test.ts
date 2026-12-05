@@ -1,20 +1,24 @@
 import { beginCell } from '@ton/core';
 
 import type {
-  ApiBalanceBySlug,
+  ApiBalanceByTokenId,
   ApiChain,
   ApiCheckTransactionDraftOptions,
   ApiCheckTransactionDraftResult,
+  ApiSentTransferOutcome,
   ApiSubmitTransferOptions,
+  ApiTransactionActivity,
   ApiUpdateBalances,
   OnApiUpdate,
 } from '../types';
 import { ApiTransactionError } from '../types';
 
 import { ETH_USDC_MAINNET, ETH_USDT_MAINNET } from '../../config';
+import { getIsActivityWithHash, getIsTxIdLocal } from '../../util/activities';
 import { getNativeToken } from '../../util/tokens';
 import chains from '../chains';
 import { fetchStoredAddress } from '../common/accounts';
+import { reconcileActivityUpdate } from '../common/activities/swapReconciler';
 import { applyPendingBalances, clearPendingBalances } from '../common/pendingBalances';
 import { checkTransactionDraft, initTransfer, submitTransfer } from './transfer';
 
@@ -192,7 +196,7 @@ describe('submitTransfer pending balances', () => {
     realFee: 25n,
   };
 
-  function observe(chain: ApiChain, balances: ApiBalanceBySlug) {
+  function observe(chain: ApiChain, balances: ApiBalanceByTokenId) {
     const update: ApiUpdateBalances = { type: 'updateBalances', accountId, chain, balances };
     onUpdate(applyPendingBalances(update));
   }
@@ -217,8 +221,8 @@ describe('submitTransfer pending balances', () => {
   });
 
   it('deducts ETH and its local activity fee only after the send succeeds', async () => {
-    const tokenSlug = ETH_USDT_MAINNET.slug;
-    observe('ethereum', { eth: 1_000n, [tokenSlug]: 500n });
+    const tokenId = ETH_USDT_MAINNET.tokenId;
+    observe('ethereum', { 'ethereum:native': 1_000n, [tokenId]: 500n });
     onUpdate.mockClear();
     const sent = createDeferred<Awaited<ReturnType<typeof chains.ethereum.submitGasfullTransfer>>>();
     mockedSubmitEvmTransfer.mockReturnValue(sent.promise);
@@ -231,7 +235,7 @@ describe('submitTransfer pending balances', () => {
     await pendingSubmit;
 
     expect(balanceUpdates()).toEqual([{
-      type: 'updateBalances', accountId, chain: 'ethereum', balances: { eth: 875n, [tokenSlug]: 500n },
+      type: 'updateBalances', accountId, chain: 'ethereum', balances: { 'ethereum:native': 875n, [tokenId]: 500n },
     }]);
     expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({
       type: 'newLocalActivities', activities: [expect.objectContaining({ amount: -100n, fee: 25n })],
@@ -242,55 +246,61 @@ describe('submitTransfer pending balances', () => {
     onUpdate.mockClear();
     await jest.advanceTimersByTimeAsync(15 * 60_000);
     expect(reconnectedOnUpdate).toHaveBeenCalledWith({
-      type: 'updateBalances', accountId, chain: 'ethereum', balances: { eth: 1_000n, [tokenSlug]: 500n },
+      type: 'updateBalances', accountId, chain: 'ethereum', balances: { 'ethereum:native': 1_000n, [tokenId]: 500n },
     });
     expect(balanceUpdates()).toEqual([]);
   });
 
   it('deducts ERC-20 and native fees independently while stale observations keep the pending balance', async () => {
-    const { slug, tokenAddress } = ETH_USDT_MAINNET;
-    const otherSlug = ETH_USDC_MAINNET.slug;
-    observe('ethereum', { eth: 1_000n, [slug]: 500n, [otherSlug]: 700n });
+    const { tokenId, tokenAddress } = ETH_USDT_MAINNET;
+    const otherTokenId = ETH_USDC_MAINNET.tokenId;
+    observe('ethereum', { 'ethereum:native': 1_000n, [tokenId]: 500n, [otherTokenId]: 700n });
     onUpdate.mockClear();
 
     await submitTransfer('ethereum', { ...evmOptions, tokenAddress });
 
     expect(balanceUpdates()).toEqual([{
       type: 'updateBalances', accountId, chain: 'ethereum',
-      balances: { eth: 975n, [slug]: 400n, [otherSlug]: 700n },
+      balances: { 'ethereum:native': 975n, [tokenId]: 400n, [otherTokenId]: 700n },
     }]);
-    observe('ethereum', { eth: 1_000n, [slug]: 500n, [otherSlug]: 700n });
-    expect(balanceUpdates().at(-1)?.balances).toEqual({ eth: 975n, [slug]: 400n, [otherSlug]: 700n });
+    observe('ethereum', { 'ethereum:native': 1_000n, [tokenId]: 500n, [otherTokenId]: 700n });
+    expect(balanceUpdates().at(-1)?.balances).toEqual(
+      { 'ethereum:native': 975n, [tokenId]: 400n, [otherTokenId]: 700n },
+    );
 
-    observe('ethereum', { eth: 1_000n, [slug]: 390n, [otherSlug]: 700n });
-    expect(balanceUpdates().at(-1)?.balances).toEqual({ eth: 975n, [slug]: 390n, [otherSlug]: 700n });
-    observe('ethereum', { eth: 1_000n, [slug]: 500n, [otherSlug]: 700n });
-    expect(balanceUpdates().at(-1)?.balances).toEqual({ eth: 975n, [slug]: 500n, [otherSlug]: 700n });
+    observe('ethereum', { 'ethereum:native': 1_000n, [tokenId]: 390n, [otherTokenId]: 700n });
+    expect(balanceUpdates().at(-1)?.balances).toEqual(
+      { 'ethereum:native': 975n, [tokenId]: 390n, [otherTokenId]: 700n },
+    );
+    observe('ethereum', { 'ethereum:native': 1_000n, [tokenId]: 500n, [otherTokenId]: 700n });
+    expect(balanceUpdates().at(-1)?.balances).toEqual(
+      { 'ethereum:native': 975n, [tokenId]: 500n, [otherTokenId]: 700n },
+    );
   });
 
   it('keeps an ETH balance observed before submission returns without deducting it again', async () => {
-    observe('ethereum', { eth: 1_000n });
+    observe('ethereum', { 'ethereum:native': 1_000n });
     const sent = createDeferred<Awaited<ReturnType<typeof chains.ethereum.submitGasfullTransfer>>>();
     mockedSubmitEvmTransfer.mockReturnValue(sent.promise);
 
     const pendingSubmit = submitTransfer('ethereum', evmOptions);
     await Promise.resolve();
     expect(mockedSubmitEvmTransfer).toHaveBeenCalledTimes(1);
-    observe('ethereum', { eth: 875n });
+    observe('ethereum', { 'ethereum:native': 875n });
     onUpdate.mockClear();
     sent.resolve({ txId: '0x-tx' });
     await pendingSubmit;
 
     expect(balanceUpdates()).toEqual([]);
-    observe('ethereum', { eth: 875n });
-    expect(balanceUpdates().at(-1)?.balances).toEqual({ eth: 875n });
+    observe('ethereum', { 'ethereum:native': 875n });
+    expect(balanceUpdates().at(-1)?.balances).toEqual({ 'ethereum:native': 875n });
   });
 
   it.each([false, true])('deducts only the fee when an ERC-20 balance arrives during a send (gasless: %s)', async (
     isGasless,
   ) => {
-    const { slug, tokenAddress } = ETH_USDT_MAINNET;
-    observe('ethereum', { eth: 1_000n, [slug]: 500n });
+    const { tokenId, tokenAddress } = ETH_USDT_MAINNET;
+    observe('ethereum', { 'ethereum:native': 1_000n, [tokenId]: 500n });
     const sent = createDeferred<Awaited<ReturnType<typeof chains.ethereum.submitGasfullTransfer>>>();
     const submit = isGasless ? jest.mocked(chains.ethereum.submitGaslessTransfer) : mockedSubmitEvmTransfer;
     submit.mockReturnValue(sent.promise);
@@ -298,16 +308,16 @@ describe('submitTransfer pending balances', () => {
     const pendingSubmit = submitTransfer('ethereum', { ...evmOptions, tokenAddress, isGasless });
     await Promise.resolve();
     expect(submit).toHaveBeenCalledTimes(1);
-    observe('ethereum', { eth: 1_000n, [slug]: 400n });
+    observe('ethereum', { 'ethereum:native': 1_000n, [tokenId]: 400n });
     onUpdate.mockClear();
     sent.resolve({ txId: '0x-tx' });
     await pendingSubmit;
 
     expect(balanceUpdates()).toEqual([{
-      type: 'updateBalances', accountId, chain: 'ethereum', balances: { eth: 975n, [slug]: 400n },
+      type: 'updateBalances', accountId, chain: 'ethereum', balances: { 'ethereum:native': 975n, [tokenId]: 400n },
     }]);
-    observe('ethereum', { eth: 1_000n, [slug]: 400n });
-    expect(balanceUpdates().at(-1)?.balances).toEqual({ eth: 975n, [slug]: 400n });
+    observe('ethereum', { 'ethereum:native': 1_000n, [tokenId]: 400n });
+    expect(balanceUpdates().at(-1)?.balances).toEqual({ 'ethereum:native': 975n, [tokenId]: 400n });
   });
 
   it('keeps a new ETH balance observed before MFA confirmation without deducting it again', async () => {
@@ -316,28 +326,28 @@ describe('submitTransfer pending balances', () => {
       mfaRequest: { transaction: cell, payload: cell, signature: Buffer.alloc(64) },
     });
     mockPublishSignedMfaRequest.mockResolvedValue({ mfaRequestHash: 'mfa-request' });
-    observe('ethereum', { eth: 1_000n });
+    observe('ethereum', { 'ethereum:native': 1_000n });
 
     await submitTransfer('ethereum', evmOptions);
     expect(mockedSubmitEvmTransfer).toHaveBeenCalledTimes(1);
-    observe('ethereum', { eth: 875n });
+    observe('ethereum', { 'ethereum:native': 875n });
     onUpdate.mockClear();
 
     const confirm = mockRegisterMfaConfirmationHandler.mock.calls[0][1] as (txHash: string) => void;
     confirm('0x-confirmed');
 
     expect(balanceUpdates()).toEqual([]);
-    observe('ethereum', { eth: 875n });
-    expect(balanceUpdates().at(-1)?.balances).toEqual({ eth: 875n });
+    observe('ethereum', { 'ethereum:native': 875n });
+    expect(balanceUpdates().at(-1)?.balances).toEqual({ 'ethereum:native': 875n });
   });
 
   it('uses a zero fee when the local activity has no real fee', async () => {
-    observe('ethereum', { eth: 1_000n });
+    observe('ethereum', { 'ethereum:native': 1_000n });
     onUpdate.mockClear();
 
     await submitTransfer('ethereum', { ...evmOptions, realFee: undefined });
 
-    expect(balanceUpdates().at(-1)?.balances).toEqual({ eth: 900n });
+    expect(balanceUpdates().at(-1)?.balances).toEqual({ 'ethereum:native': 900n });
     expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({
       type: 'newLocalActivities', activities: [expect.objectContaining({ fee: 0n })],
     }));
@@ -353,14 +363,14 @@ describe('submitTransfer pending balances', () => {
     const toAddress = normalizeAddress(fromAddress);
     expect(toAddress).not.toBe(fromAddress);
     jest.mocked(fetchStoredAddress).mockResolvedValue(fromAddress);
-    const tokenSlug = ETH_USDT_MAINNET.slug;
-    observe('ethereum', { eth: 1_000n, [tokenSlug]: 500n });
+    const tokenId = ETH_USDT_MAINNET.tokenId;
+    observe('ethereum', { 'ethereum:native': 1_000n, [tokenId]: 500n });
     onUpdate.mockClear();
 
     await submitTransfer('ethereum', { ...evmOptions, toAddress, tokenAddress });
 
     expect(balanceUpdates()).toEqual([{
-      type: 'updateBalances', accountId, chain: 'ethereum', balances: { eth: 975n, [tokenSlug]: 500n },
+      type: 'updateBalances', accountId, chain: 'ethereum', balances: { 'ethereum:native': 975n, [tokenId]: 500n },
     }]);
     expect(chains.ethereum.normalizeAddress).toHaveBeenCalledWith(fromAddress, 'mainnet');
     expect(chains.ethereum.normalizeAddress).toHaveBeenCalledWith(toAddress, 'mainnet');
@@ -371,7 +381,7 @@ describe('submitTransfer pending balances', () => {
 
   it('does not register a debit for a self-transfer with no real fee', async () => {
     jest.mocked(fetchStoredAddress).mockResolvedValue(evmOptions.toAddress);
-    observe('ethereum', { eth: 1_000n });
+    observe('ethereum', { 'ethereum:native': 1_000n });
     onUpdate.mockClear();
 
     await submitTransfer('ethereum', { ...evmOptions, realFee: undefined });
@@ -387,8 +397,8 @@ describe('submitTransfer pending balances', () => {
     });
     mockPublishSignedMfaRequest.mockResolvedValue({ mfaRequestHash: 'mfa-request' });
     jest.mocked(fetchStoredAddress).mockResolvedValue(evmOptions.toAddress);
-    const { slug, tokenAddress } = ETH_USDT_MAINNET;
-    observe('ethereum', { eth: 1_000n, [slug]: 500n });
+    const { tokenId, tokenAddress } = ETH_USDT_MAINNET;
+    observe('ethereum', { 'ethereum:native': 1_000n, [tokenId]: 500n });
     onUpdate.mockClear();
 
     await submitTransfer('ethereum', { ...evmOptions, tokenAddress });
@@ -397,7 +407,7 @@ describe('submitTransfer pending balances', () => {
     const confirm = mockRegisterMfaConfirmationHandler.mock.calls[0][1] as (txHash: string) => void;
     confirm('0x-confirmed');
 
-    expect(balanceUpdates().at(-1)?.balances).toEqual({ eth: 975n, [slug]: 500n });
+    expect(balanceUpdates().at(-1)?.balances).toEqual({ 'ethereum:native': 975n, [tokenId]: 500n });
   });
 
   it('registers MFA deductions after confirmation and never when the request is merely published', async () => {
@@ -406,20 +416,20 @@ describe('submitTransfer pending balances', () => {
       mfaRequest: { transaction: cell, payload: cell, signature: Buffer.alloc(64) },
     });
     mockPublishSignedMfaRequest.mockResolvedValue({ mfaRequestHash: 'mfa-request' });
-    observe('ethereum', { eth: 1_000n });
+    observe('ethereum', { 'ethereum:native': 1_000n });
     onUpdate.mockClear();
 
     await expect(submitTransfer('ethereum', evmOptions)).resolves.toEqual({ mfaRequestHash: 'mfa-request' });
-    observe('ethereum', { eth: 1_000n });
+    observe('ethereum', { 'ethereum:native': 1_000n });
     expect(balanceUpdates()).toEqual([{
-      type: 'updateBalances', accountId, chain: 'ethereum', balances: { eth: 1_000n },
+      type: 'updateBalances', accountId, chain: 'ethereum', balances: { 'ethereum:native': 1_000n },
     }]);
     expect(mockRegisterMfaConfirmationHandler).toHaveBeenCalledWith('mfa-request', expect.any(Function));
 
     const confirm = mockRegisterMfaConfirmationHandler.mock.calls[0][1] as (txHash: string) => void;
     confirm('0x-confirmed');
 
-    expect(balanceUpdates().at(-1)?.balances).toEqual({ eth: 875n });
+    expect(balanceUpdates().at(-1)?.balances).toEqual({ 'ethereum:native': 875n });
     expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({
       type: 'newLocalActivities', activities: [expect.objectContaining({ fee: 25n })],
     }));
@@ -427,38 +437,38 @@ describe('submitTransfer pending balances', () => {
 
   it('does not register deductions without a transaction ID', async () => {
     mockedSubmitEvmTransfer.mockResolvedValue({});
-    observe('ethereum', { eth: 1_000n });
+    observe('ethereum', { 'ethereum:native': 1_000n });
     onUpdate.mockClear();
 
     await submitTransfer('ethereum', evmOptions);
-    observe('ethereum', { eth: 1_000n });
+    observe('ethereum', { 'ethereum:native': 1_000n });
     await jest.advanceTimersByTimeAsync(15 * 60_000);
 
     expect(balanceUpdates()).toEqual([{
-      type: 'updateBalances', accountId, chain: 'ethereum', balances: { eth: 1_000n },
+      type: 'updateBalances', accountId, chain: 'ethereum', balances: { 'ethereum:native': 1_000n },
     }]);
   });
 
   it('does not register deductions after a send error', async () => {
     mockedSubmitEvmTransfer.mockResolvedValue({ error: ApiTransactionError.InsufficientBalance });
-    observe('ethereum', { eth: 1_000n });
+    observe('ethereum', { 'ethereum:native': 1_000n });
     onUpdate.mockClear();
 
     await expect(submitTransfer('ethereum', evmOptions)).resolves.toEqual({
       error: ApiTransactionError.InsufficientBalance,
     });
-    observe('ethereum', { eth: 1_000n });
+    observe('ethereum', { 'ethereum:native': 1_000n });
     await jest.advanceTimersByTimeAsync(15 * 60_000);
 
     expect(balanceUpdates()).toEqual([{
-      type: 'updateBalances', accountId, chain: 'ethereum', balances: { eth: 1_000n },
+      type: 'updateBalances', accountId, chain: 'ethereum', balances: { 'ethereum:native': 1_000n },
     }]);
   });
 
   it.each(['ton', 'solana'] as const)('keeps %s balances unchanged after transfer and polling', async (chain) => {
-    const slug = getNativeToken(chain).slug;
+    const tokenId = getNativeToken(chain).tokenId;
     jest.mocked(chains[chain].submitGasfullTransfer).mockResolvedValue({ txId: 'non-evm-tx' });
-    const poll = jest.fn().mockResolvedValue({ [slug]: 1_000n });
+    const poll = jest.fn().mockResolvedValue({ [tokenId]: 1_000n });
     observe(chain, await poll());
     onUpdate.mockClear();
 
@@ -468,7 +478,7 @@ describe('submitTransfer pending balances', () => {
 
     expect(poll).toHaveBeenCalledTimes(2);
     expect(balanceUpdates()).toEqual([{
-      type: 'updateBalances', accountId, chain, balances: { [slug]: 1_000n },
+      type: 'updateBalances', accountId, chain, balances: { [tokenId]: 1_000n },
     }]);
   });
 });
@@ -482,3 +492,156 @@ function createDeferred<T>() {
   });
   return { promise, reject, resolve };
 }
+
+describe('submitTransfer of a gasless transfer whose block comes later than the answer', () => {
+  const accountId = 'gasless-transfer-mainnet';
+  const USER_OP_HASH = `0x${'ab'.repeat(32)}`;
+  const TX_HASH = `0x${'cd'.repeat(32)}`;
+  const onUpdate = jest.fn<void, Parameters<OnApiUpdate>>();
+  const mockedSubmitGasless = jest.mocked(chains.ethereum.submitGaslessTransfer);
+  const gaslessOptions: ApiSubmitTransferOptions = {
+    accountId,
+    toAddress: '0x8146dc6ff04690b5135b14cc019f1239d49a961c',
+    tokenAddress: ETH_USDC_MAINNET.tokenAddress,
+    amount: 1_499_381_137n,
+    isGasless: true,
+  };
+  let outcome: ReturnType<typeof createDeferred<ApiSentTransferOutcome | undefined>>;
+
+  const localActivityUpdates = () => onUpdate.mock.calls
+    .map(([update]) => update)
+    .flatMap((update) => (update.type === 'newLocalActivities' ? update.activities : []));
+  const chainActivity: ApiTransactionActivity = {
+    kind: 'transaction',
+    id: TX_HASH,
+    timestamp: 0,
+    amount: -gaslessOptions.amount,
+    fee: 0n,
+    tokenId: ETH_USDC_MAINNET.tokenId,
+    fromAddress: '0x-from',
+    toAddress: gaslessOptions.toAddress,
+    isIncoming: false,
+    normalizedAddress: gaslessOptions.toAddress,
+    status: 'completed',
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    initTransfer(onUpdate);
+    jest.mocked(fetchStoredAddress).mockResolvedValue('0x-from');
+    jest.mocked(chains.ethereum.normalizeAddress).mockImplementation((address) => address);
+    outcome = createDeferred();
+    mockedSubmitGasless.mockResolvedValue({
+      txId: USER_OP_HASH,
+      localActivityParams: { extra: { isHashPending: true } },
+      outcome: outcome.promise,
+    });
+  });
+
+  it('shows the transfer in transit before its outcome is known, with no hash to open', async () => {
+    const result = await submitTransfer('ethereum', gaslessOptions);
+
+    const [local] = localActivityUpdates();
+    expect(result).toEqual({ activityId: local.id });
+    expect(local).toMatchObject({ status: 'pendingTrusted', amount: -gaslessOptions.amount });
+    expect(getIsTxIdLocal(local.id)).toBe(true);
+    expect(getIsActivityWithHash(local as ApiTransactionActivity)).toBe(false);
+    expect(localActivityUpdates()).toHaveLength(1);
+  });
+
+  it('hands the transfer over to the activity the chain reports once the block is known', async () => {
+    await submitTransfer('ethereum', gaslessOptions);
+    const [inTransit] = localActivityUpdates();
+
+    // No hash yet: the chain's activity and the local one would both stay in the list
+    expect(reconcileActivityUpdate([inTransit], [chainActivity]).replacedIds).toEqual({});
+
+    outcome.resolve({ txHash: TX_HASH });
+    await outcome.promise;
+    await Promise.resolve();
+
+    const [, settled] = localActivityUpdates();
+    expect(settled).toMatchObject({ id: inTransit.id, status: 'pendingTrusted', externalMsgHashNorm: TX_HASH });
+    const reconciliation = reconcileActivityUpdate([settled], [chainActivity]);
+    expect(reconciliation.replacedIds).toEqual({ [inTransit.id]: TX_HASH });
+    expect(reconciliation.removeIds).toEqual([inTransit.id]);
+  });
+
+  it('marks the transfer failed when the operation reverted or never ran', async () => {
+    await submitTransfer('ethereum', gaslessOptions);
+    const [inTransit] = localActivityUpdates();
+
+    outcome.resolve({ isFailed: true });
+    await outcome.promise;
+    await Promise.resolve();
+
+    expect(localActivityUpdates()[1]).toMatchObject({ id: inTransit.id, status: 'failed' });
+  });
+
+  it('leaves the transfer in transit while its outcome stays unknown', async () => {
+    await submitTransfer('ethereum', gaslessOptions);
+
+    outcome.resolve(undefined);
+    await outcome.promise;
+    await Promise.resolve();
+
+    expect(localActivityUpdates()).toHaveLength(1);
+  });
+
+  it('leaves the transfer in transit when reading its outcome throws', async () => {
+    await submitTransfer('ethereum', gaslessOptions);
+
+    outcome.reject(new Error('Worker went away'));
+    await outcome.promise.catch(() => undefined);
+    await Promise.resolve();
+
+    expect(localActivityUpdates()).toHaveLength(1);
+  });
+});
+
+describe('submitTransfer of a gasless transfer that turns out not to happen', () => {
+  const accountId = 'gasless-failed-mainnet';
+  const tokenId = ETH_USDC_MAINNET.tokenId;
+  const onUpdate = jest.fn<void, Parameters<OnApiUpdate>>();
+  const gaslessOptions: ApiSubmitTransferOptions = {
+    accountId,
+    toAddress: '0x8146dc6ff04690b5135b14cc019f1239d49a961c',
+    tokenAddress: ETH_USDC_MAINNET.tokenAddress,
+    amount: 400n,
+    isGasless: true,
+  };
+  const balanceUpdates = () => onUpdate.mock.calls
+    .map(([update]) => update)
+    .flatMap((update) => (update.type === 'updateBalances' ? [update.balances] : []));
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    clearPendingBalances(accountId);
+    initTransfer(onUpdate);
+    jest.mocked(fetchStoredAddress).mockResolvedValue('0x-from');
+    jest.mocked(chains.ethereum.normalizeAddress).mockImplementation((address) => address);
+    onUpdate(applyPendingBalances({
+      type: 'updateBalances', accountId, chain: 'ethereum', balances: { 'ethereum:native': 0n, [tokenId]: 1_000n },
+    }));
+    onUpdate.mockClear();
+  });
+
+  afterEach(() => clearPendingBalances(accountId));
+
+  it.each([
+    ['gives the amount back when the operation failed', { isFailed: true }, [600n, 1_000n]],
+    ['keeps the amount deducted when the operation executed', { txHash: '0x-tx' }, [600n]],
+  ])('%s', async (_name, settled, expectedTokenBalances) => {
+    const outcome = createDeferred<ApiSentTransferOutcome | undefined>();
+    jest.mocked(chains.ethereum.submitGaslessTransfer).mockResolvedValue({
+      txId: '0x-op', outcome: outcome.promise,
+    });
+
+    await submitTransfer('ethereum', gaslessOptions);
+    outcome.resolve(settled);
+    await outcome.promise;
+    await Promise.resolve();
+
+    expect(balanceUpdates().map((balances) => balances[tokenId])).toEqual(expectedTokenBalances);
+  });
+});

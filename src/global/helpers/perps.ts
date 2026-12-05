@@ -1,9 +1,11 @@
 import type { ApiPerpsDraftRequest, ApiPerpsFill, ApiPerpsOperation, ApiPerpsQuote } from '../../api/types';
 import type { Account, PerpsAccountSnapshot, PerpsErrorDetails, PerpsTradeState } from '../types';
+import { SWAP_ROUTERS_UNAVAILABLE_ERROR } from '../../api/types/swap';
 
 import { Big } from '../../lib/big.js';
 import { getIsViewAccountDisabled } from '../../util/isViewAccount';
 import { PERPS_ERROR_AMOUNT_KEYS } from '../../util/perpsErrorFields';
+import { getPerpsBalanceDebit } from '../../api/common/perpsPresentation';
 import { errorCodeToMessage, isApiDisplayError } from './errors';
 
 export const PERPS_DEFAULT_LEVERAGE = 2;
@@ -15,30 +17,60 @@ const PERPS_ERROR_CODE_REGEX = /\bPerps[A-Za-z]+/;
 // Digits with at most one point and no sign or exponent, as the iOS app accepts them
 const PERPS_DECIMAL_REGEX = /^(\d+(\.\d*)?|\.\d+)$/;
 const PERPS_ERROR_KEYS = [
-  'PerpsReviewChanged', 'PerpsWithdrawalPending', 'PerpsQuoteExpired', 'PerpsInsufficientUsdc', 'PerpsInsufficientGas',
-  'PerpsAmountTooSmall', 'PerpsUnchanged', 'PerpsOrderTooSmall', 'PerpsOrderNotFilled', 'PerpsInsufficientMargin',
-  'PerpsOrderRejected', 'PerpsPositionChanged', 'PerpsPositionExists', 'PerpsOperationPending',
+  'PerpsReviewChanged', 'PerpsDataOutdated', 'PerpsWithdrawalPending', 'PerpsQuoteExpired',
+  'PerpsInsufficientUsdc', 'PerpsInsufficientGas',
+  'PerpsAmountTooSmall', 'PerpsUnchanged', 'PerpsOrderTooSmall', 'PerpsOrderNotFilled',
+  'PerpsOrderNotPlaced', 'PerpsInsufficientMargin', 'PerpsOrderRejected',
+  'PerpsPositionChanged', 'PerpsPositionExists', 'PerpsOperationPending',
   'PerpsUnsupportedAccount', 'PerpsInvalidLeverage', 'PerpsInvalidAmount', 'PerpsChangeLeverageSeparately',
   'PerpsTradingUnavailable', 'PerpsIncompleteData', 'PerpsReviewUpdated', 'PerpsExecutionUnknown',
-  'PerpsInsufficientBalance', 'PerpsMarketNeedsUnifiedAccount', 'PerpsNothingToWithdraw', 'PerpsWithdrawalRejected',
+  'PerpsInsufficientBalance', 'PerpsInsufficientDeposit', 'PerpsMarketNeedsUnifiedAccount',
+  'PerpsNothingToWithdraw', 'PerpsWithdrawalRejected',
   'PerpsRequiresMultichainWallet', 'PerpsRequiresOwnWallet',
+  'PerpsRegionCloseOnly', 'PerpsRegionRestricted',
 ];
+const PERPS_SWAP_ERROR_KEYS = new Map([
+  ['Insufficient liquidity', 'Insufficient liquidity'],
+  ['Pair not found', 'Invalid Pair'],
+  ['Too small amount', '$swap_too_small_amount'],
+  ['No swap quote available', '$swap_quote_unavailable'],
+  [SWAP_ROUTERS_UNAVAILABLE_ERROR, '$swap_service_unavailable'],
+]);
+
+export const PERPS_OUTDATED_QUOTE_ERRORS = ['PerpsQuoteExpired', 'PerpsReviewChanged'];
+export const PERPS_POSITION_CHANGED_ERRORS = ['PerpsPositionChanged', 'PerpsPositionExists'];
 
 /** The wallet cannot open a Futures position: it has no Arbitrum address, or the app cannot sign with it */
 export function getIsPerpsAccountDisabled(account: Account) {
   return getIsViewAccountDisabled(account) || account.type === 'hardware' || !account.byChain.arbitrum;
 }
 
+/** A failure that only sends the user back to the review: the quote or the position changed before anything moved */
+export function getIsPerpsReviewAgainFailure({ state, error }: ApiPerpsOperation) {
+  return state === 'failed' && [...PERPS_OUTDATED_QUOTE_ERRORS, ...PERPS_POSITION_CHANGED_ERRORS]
+    .some((code) => error?.includes(code));
+}
+
+export function getDoesPerpsOperationNeedRiskDisclosure(kind: ApiPerpsQuote['kind']) {
+  return kind === 'open' || kind === 'increase' || kind === 'leverage';
+}
+
 /**
  * The SDK draft of the trade form. An edit changes only the amount and keeps the leverage. A percentage goes as
  * `fraction`, which the SDK applies to the exact balance or collateral, while the field shows the amount in cents.
+ * `depositFrom` selects the origin token of a Near Intents open or increase. `amount` stays the USDC collateral.
  */
-export function buildPerpsDraft(trade: PerpsTradeState, options?: { leverage?: number }): ApiPerpsDraftRequest {
+export function buildPerpsDraft(
+  trade: PerpsTradeState,
+  options?: { leverage?: number; depositFrom?: ApiPerpsDraftRequest['depositFrom'] },
+): ApiPerpsDraftRequest {
   const base = {
     assetId: trade.assetId,
     side: trade.side,
     leverage: options?.leverage ?? trade.leverage,
-    ...(trade.fundingSource === 'balance' && { funding: trade.fundingSource }),
+    ...(options?.depositFrom
+      ? { depositFrom: options.depositFrom }
+      : trade.fundingSource === 'balance' && { funding: trade.fundingSource }),
   };
   const fraction = trade.fraction !== undefined ? { fraction: trade.fraction } : undefined;
 
@@ -83,6 +115,13 @@ export function isPerpsAmountEqual(amount?: string, other?: string) {
   return isPerpsNumber(amount) && isPerpsNumber(other) && Big(amount).eq(other);
 }
 
+export function getPerpsChargedAmount(quote: ApiPerpsQuote) {
+  const { estimatedBalanceCharge, paymentAmount, funding } = quote;
+  if (estimatedBalanceCharge !== undefined) return estimatedBalanceCharge;
+
+  return funding === 'balance' ? getPerpsBalanceDebit(quote) ?? paymentAmount : paymentAmount;
+}
+
 export function isPerpsNumber(value?: string): value is string {
   if (value === undefined || value === '') return false;
 
@@ -96,15 +135,18 @@ export function isPerpsNumber(value?: string): value is string {
 
 /**
  * The SDK code of a failed Perps call, such as `PerpsQuoteExpired` from `PerpsQuoteExpired: …`, or a general API code
- * such as `ServerError`. Transport failures and other messages become `PerpsUnavailable`, so the screens never show
- * raw English text.
+ * such as `ServerError`. Known swap errors keep their message for translation. Other messages become `PerpsUnavailable`.
  */
 export function getPerpsErrorCode(error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
   const code = message.match(PERPS_ERROR_CODE_REGEX)?.[0];
   if (code) return code;
 
-  return isApiDisplayError(message) ? message : 'PerpsUnavailable';
+  return PERPS_SWAP_ERROR_KEYS.has(message) || isApiDisplayError(message) ? message : 'PerpsUnavailable';
+}
+
+export function isRetryablePerpsPreviewError(error?: string) {
+  return error === 'PerpsUnavailable' || error === SWAP_ROUTERS_UNAVAILABLE_ERROR;
 }
 
 /**
@@ -123,14 +165,22 @@ export function getPerpsErrorDetails(error: unknown): PerpsErrorDetails | undefi
   if (details.minimumAmount !== undefined && typeof fields.isMinimumExclusive === 'boolean') {
     details.isMinimumExclusive = fields.isMinimumExclusive;
   }
+  if (typeof fields.symbol === 'string' && /^[^\s%]{1,32}$/.test(fields.symbol)) {
+    details.symbol = fields.symbol;
+  }
 
   return Object.keys(details).length ? details : undefined;
 }
 
 /** The text key of an SDK or API error code. A code the app does not know gets the generic unavailability text. */
 export function getPerpsErrorKey(code?: string) {
+  const swapKey = code === undefined ? undefined : PERPS_SWAP_ERROR_KEYS.get(code);
+  if (swapKey) return swapKey;
+
   const key = code && PERPS_ERROR_KEYS.find((errorKey) => code.includes(errorKey));
   if (key) return key;
+  // Hyperliquid refused the signed order. That is a rejected order, not an outage of the futures API.
+  if (code?.includes('[HL_EXCHANGE_ERROR]')) return 'PerpsOrderRejected';
 
   return code && isApiDisplayError(code) ? errorCodeToMessage(code) : 'PerpsUnavailable';
 }
@@ -138,6 +188,18 @@ export function getPerpsErrorKey(code?: string) {
 /** A trade whose proceeds Hyperliquid refused to withdraw, so the USDC stayed on the Hyperliquid balance */
 export function isPerpsWithdrawalRejected(operation: ApiPerpsOperation) {
   return operation.kind !== 'withdraw' && Boolean(operation.error?.startsWith('PerpsWithdrawalRejected'));
+}
+
+/** A filled trade can finish before its separate withdrawal */
+export function isPerpsTradeFilled(operation: ApiPerpsOperation) {
+  if (operation.kind === 'withdraw' || operation.kind === 'leverage'
+    || operation.error === 'PerpsPartialFill') return false;
+  if (isPerpsNumber(operation.filledSize) && isPerpsNumber(operation.submittedOrderSize)
+    && Big(operation.filledSize).lt(operation.submittedOrderSize)) return false;
+
+  return (operation.state === 'completed' && !operation.error)
+    || ((operation.kind === 'close' || operation.kind === 'reduce')
+      && operation.orderId !== undefined && operation.orderStatus === 'filled');
 }
 
 /** Trades without `activityId` are told apart by their time, market and order */
@@ -171,7 +233,7 @@ export function findPerpsReceiptPosition(
 
   // A trade changes the size, so the position shows the trade only when its size is the size after the fill. The sizes
   // are compared by value without sign, since `position.size` has none and one size may come as `0.20` and `0.2`.
-  const sizeAfterFill = fill && (operation.positionSize ?? fill.positionSize);
+  const sizeAfterFill = fill && (operation.positionSize ?? fill.sizeAfter);
   const isPositionAfterFill = isPerpsNumber(sizeAfterFill) && Big(sizeAfterFill).abs().eq(position.size);
   if (operation.kind !== 'leverage' && !isPositionAfterFill) return undefined;
 

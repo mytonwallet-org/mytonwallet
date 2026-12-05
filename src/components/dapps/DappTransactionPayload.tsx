@@ -3,6 +3,7 @@ import React, { memo, useEffect, useRef } from '../../lib/teact/teact';
 import type { ApiDappTransfer, ApiToken } from '../../api/types';
 
 import { TONCOIN } from '../../config';
+import { getAssetAmountFractionDigits } from '../../util/assetPrecision';
 import { BIGINT_PREFIX } from '../../util/bigint';
 import buildClassName from '../../util/buildClassName';
 import { toDecimal } from '../../util/decimals';
@@ -17,12 +18,10 @@ import styles from './Dapp.module.scss';
 
 interface OwnProps {
   transaction: ApiDappTransfer;
-  tokensBySlug: Record<string, ApiToken>;
+  tokensByTokenId: Record<string, ApiToken>;
 }
 
-const FRACTION_DIGITS = 2;
-
-function DappTransactionPayload({ transaction, tokensBySlug }: OwnProps) {
+function DappTransactionPayload({ transaction, tokensByTokenId }: OwnProps) {
   const lang = useLang();
   const payloadRef = useRef<HTMLDivElement>();
   const [isPayloadExpanded, expandPayload] = useFlag(false);
@@ -46,13 +45,17 @@ function DappTransactionPayload({ transaction, tokensBySlug }: OwnProps) {
         return payload.comment;
 
       case 'tokens:burn': {
-        const { slug: tokenSlug, amount } = payload;
-        const token = tokensBySlug[tokenSlug];
+        const { tokenId: tokenId, amount } = payload;
+        const token = tokensByTokenId[tokenId];
         const decimals = token?.decimals ?? DEFAULT_DECIMALS;
         const symbol = token?.symbol ?? '';
 
         return lang('$dapp_transfer_tokens_burn', {
-          amount: formatCurrency(toDecimal(amount, decimals), symbol, FRACTION_DIGITS),
+          amount: formatCurrency(
+            toDecimal(amount, decimals),
+            symbol,
+            getAssetAmountFractionDigits(token ?? {}, toDecimal(amount, decimals)),
+          ),
         });
       }
 
@@ -103,7 +106,7 @@ function DappTransactionPayload({ transaction, tokensBySlug }: OwnProps) {
 
       case 'single-nominator:withdraw': {
         return lang('$dapp_single_nominator_withdraw_payload', {
-          amount: formatCurrency(toDecimal(payload.amount, TONCOIN.decimals), TONCOIN.symbol, TONCOIN.decimals),
+          amount: formatToncoinAmount(payload.amount),
         });
       }
 
@@ -116,7 +119,7 @@ function DappTransactionPayload({ transaction, tokensBySlug }: OwnProps) {
       case 'teleitem:start-auction': {
         return lang('$dapp_teleitem_start_auction_payload', {
           name: payload.nftName || payload.nftAddress,
-          amount: formatCurrency(toDecimal(payload.initialMinBid, TONCOIN.decimals), TONCOIN.symbol, FRACTION_DIGITS),
+          amount: formatToncoinAmount(payload.initialMinBid),
         });
       }
 
@@ -129,13 +132,13 @@ function DappTransactionPayload({ transaction, tokensBySlug }: OwnProps) {
       case 'teleitem:deploy': {
         return lang('$dapp_teleitem_deploy_payload', {
           name: payload.tokenName,
-          amount: formatCurrency(toDecimal(payload.initialMinBid, TONCOIN.decimals), TONCOIN.symbol, FRACTION_DIGITS),
+          amount: formatToncoinAmount(payload.initialMinBid),
         });
       }
 
       case 'teleitem:bid-info': {
         return lang('$dapp_teleitem_bid_info_payload', {
-          amount: formatCurrency(toDecimal(payload.amount, TONCOIN.decimals), TONCOIN.symbol, FRACTION_DIGITS),
+          amount: formatToncoinAmount(payload.amount),
         });
       }
 
@@ -162,6 +165,12 @@ function DappTransactionPayload({ transaction, tokensBySlug }: OwnProps) {
       default:
         return lang('Nested Transaction');
     }
+  }
+
+  function formatToncoinAmount(amount: bigint) {
+    const value = toDecimal(amount, TONCOIN.decimals);
+    const token = tokensByTokenId[TONCOIN.tokenId] ?? TONCOIN;
+    return formatCurrency(value, TONCOIN.symbol, getAssetAmountFractionDigits(token, value));
   }
 
   const payloadElement = renderPayload();

@@ -22,6 +22,7 @@ public struct FeeView: View {
     private let isError: Bool
     private let textStyle: WTextStyle
     private let textScaling: WTextScaling
+    private let detailsButtonIdentifier: String?
     
     @Dependency(\.tokenStore.baseCurrency) private var baseCurrency
     @State private var showInBaseCurrency = false
@@ -41,7 +42,8 @@ public struct FeeView: View {
         isLoading: Bool = false,
         isError: Bool = false,
         textStyle: WTextStyle = .body,
-        textScaling: WTextScaling = .dynamic
+        textScaling: WTextScaling = .dynamic,
+        detailsButtonIdentifier: String? = nil
     ) {
         self.token = token
         self.nativeToken = nativeToken
@@ -53,6 +55,7 @@ public struct FeeView: View {
         self.isError = isError
         self.textStyle = textStyle
         self.textScaling = textScaling
+        self.detailsButtonIdentifier = detailsButtonIdentifier
     }
     
     public var body: some View {
@@ -95,6 +98,7 @@ public struct FeeView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(lang("Blockchain Fee Details"))
                 .accessibilityHint(lang("Shows more information"))
+                .accessibilityIdentifier(ifPresent: detailsButtonIdentifier)
             }
         }
         .textStyle(textStyle, scaling: textScaling)

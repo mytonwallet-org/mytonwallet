@@ -16,7 +16,7 @@ const CHUNK_RETRY_DELAY = 5 * SECOND;
 
 // Vite dispatches `vite:preloadError` only for imports on the main thread, so the API connector reports
 // the failed chunks of the worker with this event
-const API_CHUNK_LOAD_ERROR_EVENT = 'mtw:apiChunkLoadError';
+const API_CHUNK_LOAD_ERROR_EVENT = 'mw:apiChunkLoadError';
 
 type VitePreloadErrorEvent = Event & { payload?: unknown };
 

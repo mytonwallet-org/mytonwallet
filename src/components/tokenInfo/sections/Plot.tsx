@@ -1,8 +1,10 @@
+import type { TeactNode } from '../../../lib/teact/teact';
 import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from '../../../lib/teact/teact';
 
 import type { ApiHistoryList } from '../../../api/types';
 
 import buildClassName from '../../../util/buildClassName';
+import { toNativeDigits } from '../../../util/nativeDigits';
 import useTelegramMiniAppSwipeToClose from '../../../util/telegram/hooks/useTelegramMiniAppSwipeToClose';
 
 import useLastCallback from '../../../hooks/useLastCallback';
@@ -15,26 +17,80 @@ interface Point {
   y: number;
 }
 
+export interface PlotMarker {
+  key: string;
+  /** Unix seconds, as in `prices` */
+  time: number;
+  price: number;
+  icon: string;
+  tone: 'positive' | 'negative';
+}
+
+export interface PlotLevel {
+  key: string;
+  price: number;
+  label: string;
+  tone?: 'negative';
+}
+
+export interface PlotAnnotations {
+  markers: PlotMarker[];
+  levels: PlotLevel[];
+}
+
 interface OwnProps {
   prices: ApiHistoryList;
   /** How many leading prices belong to the underlying stock rather than the token */
   backfillCount?: number;
   /** `-1` when the pointer is away from the plot */
   selectedIndex: number;
+  annotations?: PlotAnnotations;
+  /** Fills the bubble that opens next to the selection with the markers of `keys`, the newest first */
+  renderMarkerDetails?: (keys: string[]) => TeactNode;
   className?: string;
   onSelectIndex: (index: number) => void;
+}
+
+interface Scale {
+  minValue: number;
+  maxValue: number;
+  valueRange: number;
+  firstTimestamp: number;
+  lastTimestamp: number;
+  timeSpan: number;
+  plotWidth: number;
+}
+
+type PlacedMarker = PlotMarker & Point;
+
+type PlacedLevel = PlotLevel & {
+  lineY?: number;
+  labelY: number;
+  pinnedDirection?: 'up' | 'down';
+};
+
+interface PlacedAnnotations {
+  markers: PlacedMarker[];
+  levels: PlacedLevel[];
 }
 
 const HEIGHT = 94;
 // Keeps the end dot and its stroke inside the viewport
 const EDGE_PADDING = 4;
+const PLOT_HEIGHT = HEIGHT - EDGE_PADDING * 2;
 const DOT_RADIUS = 3;
 const SMOOTHING = 0.0001;
 const MIN_VALUE_RANGE = 1e-9;
 const DIMMED_OPACITY = 0.25;
 const BACKFILL_OPACITY = 0.4;
+const LEVEL_LABEL_SPACING = 18; // 1.125 rem
+const MARKER_HIT_RADIUS = 10; // 0.625 rem
+const DETAILS_GAP = 20; // 1.25 rem
+const MAX_DETAILED_MARKERS = 3;
 
-function Plot({ prices, backfillCount = 0, selectedIndex, className, onSelectIndex }: OwnProps) {
+function Plot({
+  prices, backfillCount = 0, selectedIndex, annotations, renderMarkerDetails, className, onSelectIndex,
+}: OwnProps) {
   const containerRef = useRef<HTMLDivElement>();
   const [width, setWidth] = useState(0);
 
@@ -62,7 +118,12 @@ function Plot({ prices, backfillCount = 0, selectedIndex, className, onSelectInd
     return () => observer.disconnect();
   }, []);
 
-  const points = useMemo(() => buildPoints(prices, width), [prices, width]);
+  const markers = annotations?.markers;
+  const scale = useMemo(
+    () => (prices.length && width ? buildScale(prices, width, markers) : undefined),
+    [prices, width, markers],
+  );
+  const points = useMemo(() => scale && buildPoints(prices, scale), [prices, scale]);
 
   // The paths depend on the data alone, while scrubbing only moves the clips and the dot
   const paths = useMemo(() => {
@@ -73,6 +134,12 @@ function Plot({ prices, backfillCount = 0, selectedIndex, className, onSelectInd
 
     return { line, area: `${line} L ${lastPoint.x} ${HEIGHT} L ${points[0].x} ${HEIGHT} Z` };
   }, [points]);
+
+  const placedAnnotations = useMemo((): PlacedAnnotations | undefined => {
+    if (!annotations || !scale) return undefined;
+
+    return { markers: placeMarkers(annotations.markers, scale), levels: placeLevels(annotations.levels, scale) };
+  }, [annotations, scale]);
 
   const handleMove = useLastCallback((e: React.MouseEvent<HTMLDivElement> | React.TouchEvent<HTMLDivElement>) => {
     if (!points || points.length < 2) return;
@@ -123,65 +190,146 @@ function Plot({ prices, backfillCount = 0, selectedIndex, className, onSelectInd
     const launchX = backfillCount > 0 && backfillCount < allPoints.length ? allPoints[backfillCount].x : undefined;
     // A token without prices of its own in the period shows only the stock, which stays dimmed as a whole
     const seriesOpacity = backfillCount >= allPoints.length ? BACKFILL_OPACITY : undefined;
+    const detailedMarkers = isScrubbing && renderMarkerDetails && placedAnnotations
+      ? findMarkersNear(placedAnnotations.markers, activePoint.x, getMarkerHitRadius(scale!, allPoints.length))
+      : undefined;
 
     return (
-      <svg
-        width={width}
-        height={HEIGHT}
-        viewBox={`0 0 ${width} ${HEIGHT}`}
-        xmlns="http://www.w3.org/2000/svg"
-        role="presentation"
-      >
-        <defs>
-          <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" style="stop-color: var(--color-accent); stop-opacity: 0.1" />
-            <stop offset="1" style="stop-color: var(--color-accent); stop-opacity: 0" />
-          </linearGradient>
-          {isScrubbing && (
-            <clipPath id={pastClipId}>
-              <rect x="0" y="0" width={activePoint.x} height={HEIGHT} />
-            </clipPath>
-          )}
-          {isScrubbing && (
-            <clipPath id={restClipId}>
-              <rect x={activePoint.x} y="0" width={Math.max(0, width - activePoint.x)} height={HEIGHT} />
-            </clipPath>
-          )}
-          {launchX !== undefined && (
-            <clipPath id={backfillClipId}>
-              <rect x="0" y="0" width={launchX} height={HEIGHT} />
-            </clipPath>
-          )}
-          {launchX !== undefined && (
-            <clipPath id={tokenClipId}>
-              <rect x={launchX} y="0" width={Math.max(0, width - launchX)} height={HEIGHT} />
-            </clipPath>
-          )}
-        </defs>
+      <>
+        <svg
+          width={width}
+          height={HEIGHT}
+          viewBox={`0 0 ${width} ${HEIGHT}`}
+          xmlns="http://www.w3.org/2000/svg"
+          role="presentation"
+        >
+          <defs>
+            <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" style="stop-color: var(--color-accent); stop-opacity: 0.1" />
+              <stop offset="1" style="stop-color: var(--color-accent); stop-opacity: 0" />
+            </linearGradient>
+            {isScrubbing && (
+              <clipPath id={pastClipId}>
+                <rect x="0" y="0" width={activePoint.x} height={HEIGHT} />
+              </clipPath>
+            )}
+            {isScrubbing && (
+              <clipPath id={restClipId}>
+                <rect x={activePoint.x} y="0" width={Math.max(0, width - activePoint.x)} height={HEIGHT} />
+              </clipPath>
+            )}
+            {launchX !== undefined && (
+              <clipPath id={backfillClipId}>
+                <rect x="0" y="0" width={launchX} height={HEIGHT} />
+              </clipPath>
+            )}
+            {launchX !== undefined && (
+              <clipPath id={tokenClipId}>
+                <rect x={launchX} y="0" width={Math.max(0, width - launchX)} height={HEIGHT} />
+              </clipPath>
+            )}
+          </defs>
 
-        {launchX === undefined ? (
-          <g opacity={seriesOpacity}>
-            {renderSeries(plotPaths, isScrubbing)}
-          </g>
-        ) : (
-          <>
-            <g clip-path={`url(#${backfillClipId})`} opacity={BACKFILL_OPACITY}>
+          {placedAnnotations?.levels.map((level) => level.lineY !== undefined && (
+            <line
+              key={level.key}
+              className={buildClassName(styles.levelLine, level.tone === 'negative' && styles.levelLineNegative)}
+              x1="0"
+              y1={level.lineY}
+              x2={width}
+              y2={level.lineY}
+            />
+          ))}
+
+          {launchX === undefined ? (
+            <g opacity={seriesOpacity}>
               {renderSeries(plotPaths, isScrubbing)}
             </g>
-            <g clip-path={`url(#${tokenClipId})`}>
-              {renderSeries(plotPaths, isScrubbing)}
-            </g>
-          </>
+          ) : (
+            <>
+              <g clip-path={`url(#${backfillClipId})`} opacity={BACKFILL_OPACITY}>
+                {renderSeries(plotPaths, isScrubbing)}
+              </g>
+              <g clip-path={`url(#${tokenClipId})`}>
+                {renderSeries(plotPaths, isScrubbing)}
+              </g>
+            </>
+          )}
+
+          <circle
+            className={styles.dot}
+            cx={activePoint.x}
+            cy={activePoint.y}
+            r={DOT_RADIUS}
+            opacity={activeIndex < backfillCount ? BACKFILL_OPACITY : undefined}
+          />
+        </svg>
+
+        {placedAnnotations && renderAnnotations(
+          placedAnnotations,
+          isScrubbing ? activePoint.x : undefined,
+          detailedMarkers,
         )}
+        {Boolean(detailedMarkers?.length) && renderDetails(detailedMarkers, activePoint.x)}
+      </>
+    );
+  }
 
-        <circle
-          className={styles.dot}
-          cx={activePoint.x}
-          cy={activePoint.y}
-          r={DOT_RADIUS}
-          opacity={activeIndex < backfillCount ? BACKFILL_OPACITY : undefined}
-        />
-      </svg>
+  function renderAnnotations(
+    { markers, levels }: PlacedAnnotations, dimmedAfterX?: number, detailedMarkers?: PlacedMarker[],
+  ) {
+    return (
+      <>
+        {levels.map((level) => (
+          <span
+            key={level.key}
+            className={buildClassName(styles.levelLabel, level.tone === 'negative' && styles.levelLabelNegative)}
+            style={`top: ${level.labelY}px`}
+            aria-hidden
+          >
+            {level.pinnedDirection && (
+              <i
+                className={buildClassName('icon-chevron-down', level.pinnedDirection === 'up' && styles.levelChevronUp)}
+              />
+            )}
+            {level.label}
+          </span>
+        ))}
+        {markers.map((marker) => (
+          <span
+            key={marker.key}
+            className={buildClassName(
+              styles.marker,
+              marker.tone === 'positive' && styles.markerPositive,
+              marker.tone === 'negative' && styles.markerNegative,
+              dimmedAfterX !== undefined && marker.x > dimmedAfterX && !detailedMarkers?.includes(marker)
+              && styles.markerDimmed,
+            )}
+            style={`left: ${marker.x}px; top: ${marker.y}px`}
+            aria-hidden
+          >
+            <i className={buildClassName(marker.icon, styles.markerIcon)} />
+          </span>
+        ))}
+      </>
+    );
+  }
+
+  function renderDetails(markers: PlacedMarker[], x: number) {
+    const shownKeys = markers
+      .slice(0, MAX_DETAILED_MARKERS)
+      .sort((a, b) => b.time - a.time)
+      .map(({ key }) => key);
+    const hiddenCount = markers.length - shownKeys.length;
+    const style = x < width / 2
+      ? `left: ${x + DETAILS_GAP}px; transform: translateX(min(0px, calc(${width - x - DETAILS_GAP}px - 100%)))`
+      : `right: ${width - x + DETAILS_GAP}px; transform: translateX(max(0px, calc(100% - ${x - DETAILS_GAP}px)))`;
+
+    return (
+      <div className={styles.details} style={style} aria-hidden>
+        {renderMarkerDetails!(shownKeys)}
+        {hiddenCount > 0 && <div className={styles.detailsMore}>{toNativeDigits(`+${hiddenCount}`)}</div>}
+      </div>
     );
   }
 
@@ -201,27 +349,84 @@ function Plot({ prices, backfillCount = 0, selectedIndex, className, onSelectInd
   );
 }
 
-function buildPoints(prices: ApiHistoryList, width: number) {
-  if (!prices.length || !width) return undefined;
+function buildScale(prices: ApiHistoryList, width: number, markers?: PlotMarker[]): Scale {
+  const firstTimestamp = prices[0][0];
+  const lastTimestamp = prices[prices.length - 1][0];
 
-  let min = Infinity;
-  let max = -Infinity;
+  let minValue = Infinity;
+  let maxValue = -Infinity;
   for (const [, value] of prices) {
-    if (value < min) min = value;
-    if (value > max) max = value;
+    if (value < minValue) minValue = value;
+    if (value > maxValue) maxValue = value;
+  }
+  for (const { time, price } of markers ?? []) {
+    if (time < firstTimestamp) continue;
+    if (price < minValue) minValue = price;
+    if (price > maxValue) maxValue = price;
   }
 
-  const valueRange = Math.max(MIN_VALUE_RANGE, max - min);
-  const plotWidth = Math.max(0, width - EDGE_PADDING * 2);
-  const plotHeight = HEIGHT - EDGE_PADDING * 2;
-  // Points are spaced by time, so a stock backfill of trading days and a daily token series share one scale
-  const firstTimestamp = prices[0][0];
-  const timeSpan = prices[prices.length - 1][0] - firstTimestamp;
+  return {
+    minValue,
+    maxValue,
+    valueRange: Math.max(MIN_VALUE_RANGE, maxValue - minValue),
+    firstTimestamp,
+    lastTimestamp,
+    // Points are spaced by time, so a stock backfill of trading days and a daily token series share one scale
+    timeSpan: lastTimestamp - firstTimestamp,
+    plotWidth: Math.max(0, width - EDGE_PADDING * 2),
+  };
+}
 
-  return prices.map(([timestamp, value]): Point => ({
-    x: EDGE_PADDING + (timeSpan ? ((timestamp - firstTimestamp) / timeSpan) * plotWidth : 0),
-    y: EDGE_PADDING + plotHeight - ((value - min) / valueRange) * plotHeight,
-  }));
+function buildPoints(prices: ApiHistoryList, scale: Scale) {
+  return prices.map(([timestamp, value]): Point => ({ x: getX(scale, timestamp), y: getY(scale, value) }));
+}
+
+function placeMarkers(markers: PlotMarker[], scale: Scale) {
+  return markers
+    .filter(({ time }) => time >= scale.firstTimestamp)
+    .sort((a, b) => a.time - b.time)
+    .map((marker): PlacedMarker => ({
+      ...marker,
+      x: getX(scale, Math.min(marker.time, scale.lastTimestamp)),
+      y: getY(scale, marker.price),
+    }));
+}
+
+function placeLevels(levels: PlotLevel[], scale: Scale) {
+  const middleValue = (scale.minValue + scale.maxValue) / 2;
+  const byDistance = [...levels].sort((a, b) => Math.abs(b.price - middleValue) - Math.abs(a.price - middleValue));
+  const placed: PlacedLevel[] = [];
+
+  for (const level of byDistance) {
+    const pinnedDirection = getPinnedDirection(level.price, scale);
+    const y = pinnedDirection === 'up'
+      ? EDGE_PADDING
+      : pinnedDirection === 'down' ? EDGE_PADDING + PLOT_HEIGHT : getY(scale, level.price);
+    let labelY = y;
+    for (const other of placed) {
+      if (Math.abs(other.labelY - labelY) < LEVEL_LABEL_SPACING) {
+        labelY = labelY > HEIGHT / 2 ? other.labelY - LEVEL_LABEL_SPACING : other.labelY + LEVEL_LABEL_SPACING;
+      }
+    }
+
+    placed.push({ ...level, lineY: pinnedDirection ? undefined : y, labelY, pinnedDirection });
+  }
+
+  return placed.reverse();
+}
+
+function getPinnedDirection(price: number, scale: Scale) {
+  if (price > scale.maxValue) return 'up';
+  if (price < scale.minValue) return 'down';
+  return undefined;
+}
+
+function getX(scale: Scale, timestamp: number) {
+  return EDGE_PADDING + (scale.timeSpan ? ((timestamp - scale.firstTimestamp) / scale.timeSpan) * scale.plotWidth : 0);
+}
+
+function getY(scale: Scale, value: number) {
+  return EDGE_PADDING + PLOT_HEIGHT - ((value - scale.minValue) / scale.valueRange) * PLOT_HEIGHT;
 }
 
 function findClosestIndex(points: Point[], x: number) {
@@ -234,6 +439,16 @@ function findClosestIndex(points: Point[], x: number) {
   }
 
   return low > 0 && x - points[low - 1].x < points[low].x - x ? low - 1 : low;
+}
+
+function findMarkersNear(markers: PlacedMarker[], x: number, radius: number) {
+  return markers
+    .filter((marker) => Math.abs(marker.x - x) <= radius)
+    .sort((a, b) => Math.abs(a.x - x) - Math.abs(b.x - x) || b.time - a.time);
+}
+
+function getMarkerHitRadius(scale: Scale, pointCount: number) {
+  return Math.max(MARKER_HIT_RADIUS, scale.plotWidth / Math.max(1, pointCount - 1) / 2);
 }
 
 /**

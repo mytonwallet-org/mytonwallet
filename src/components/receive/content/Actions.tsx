@@ -3,7 +3,9 @@ import { getActions, withGlobal } from '../../../global';
 
 import type { ApiChain, ApiCountryCode } from '../../../api/types';
 
-import { selectIsCurrentAccountViewMode, selectIsOnRampAllowed } from '../../../global/selectors';
+import {
+  selectIsCurrentAccountReadOnly, selectIsCurrentAccountViewMode, selectIsOnRampAllowed,
+} from '../../../global/selectors';
 import buildClassName from '../../../util/buildClassName';
 import { getChainConfig } from '../../../util/chain';
 import getTestId from '../../../util/getTestId';
@@ -66,13 +68,13 @@ function Actions({
   });
 
   const handleSwapClick = useLastCallback(() => {
-    startSwap({ tokenOutSlug: getNativeToken(chain).slug });
+    startSwap({ tokenOutId: getNativeToken(chain).tokenId });
     onClose?.();
   });
 
   const handleReceiveClick = useLastCallback(() => {
     closeReceiveModal();
-    openInvoiceModal({ tokenSlug: getNativeToken(chain).slug });
+    openInvoiceModal({ tokenId: getNativeToken(chain).tokenId });
     onClose?.();
   });
 
@@ -132,7 +134,7 @@ export default memo(withGlobal<OwnProps>((global, { chain }): StateProps => {
 
   return {
     isTestnet: global.settings.isTestnet,
-    isSwapDisabled,
+    isSwapDisabled: isSwapDisabled || selectIsCurrentAccountReadOnly(global),
     isOnRampDisabled: !selectIsOnRampAllowed(global, chain),
     isViewMode: selectIsCurrentAccountViewMode(global),
     countryCode,

@@ -91,6 +91,7 @@ function buildWalletInfo(state: WalletState, addressBook: AddressBook): ApiWalle
     version: 'wallet_type' in state ? VERSION_MAP[state.wallet_type] : undefined,
     balance: BigInt(state.balance),
     isInitialized: state.status === 'active',
+    isSignatureAllowed: 'is_signature_allowed' in state ? state.is_signature_allowed : undefined,
     seqno: 'seqno' in state ? state.seqno : 0,
     lastTxId: state.last_transaction_hash ? buildTxId(state.last_transaction_hash) : undefined,
     domain: addressBook[state.address].domain ?? undefined,

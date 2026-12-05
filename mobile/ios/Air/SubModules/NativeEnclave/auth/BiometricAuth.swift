@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import LocalAuthentication
 
@@ -9,7 +10,7 @@ final class BiometricAuth: EnclaveAuth {
         self.storage = storage
     }
 
-    func setup(masterKey: Data, passcode: String?) async throws {
+    func setup(masterKey: SymmetricKey, passcode: String?) async throws {
         _ = passcode
 
         let context = try await Self.authenticateForSetup()
@@ -21,15 +22,16 @@ final class BiometricAuth: EnclaveAuth {
         try await BiometricAuthenticator.authenticate(reason: "Use biometrics to protect your wallet")
     }
 
-    func setup(masterKey: Data, context: LAContext) throws {
+    func setup(masterKey: SymmetricKey, context: LAContext) throws {
         try Self.setup(
             masterKey: masterKey,
             loadBiometricKey: { try HardwareKeyManager.loadBiometricKeyForSetup(context: context) },
             storeBiometricMasterKey: storage.storeBiometricMasterKey
         )
+        HardwareKeyManager.finishBiometricKeyMove(context: context)
     }
 
-    func authorize(passcode: String?) async throws -> Data {
+    func authorize(passcode: String?) async throws -> SymmetricKey {
         _ = passcode
 
         guard let encrypted = storage.loadBiometricMasterKey() else {
@@ -38,7 +40,8 @@ final class BiometricAuth: EnclaveAuth {
         let context = try await BiometricAuthenticator.authenticate(reason: authReason)
         return try Self.authorize(
             encrypted: encrypted,
-            loadBiometricKey: { try HardwareKeyManager.loadBiometricKey(context: context) }
+            loadBiometricKey: { try HardwareKeyManager.loadBiometricKey(context: context) },
+            finishBiometricKeyMove: { HardwareKeyManager.finishBiometricKeyMove(context: context) }
         )
     }
 
@@ -48,19 +51,26 @@ final class BiometricAuth: EnclaveAuth {
     }
 
     static func setup(
-        masterKey: Data,
-        loadBiometricKey: () throws -> Data,
+        masterKey: SymmetricKey,
+        loadBiometricKey: () throws -> SymmetricKey,
         storeBiometricMasterKey: (String) throws -> Void
     ) throws {
         let biometricKey = try loadBiometricKey()
-        let encrypted = try AesGcm.encrypt(masterKey, keyData: biometricKey)
+        let encrypted = try masterKey.withUnsafeBytes { try AesGcm.encrypt($0, key: biometricKey) }
         try storeBiometricMasterKey(encrypted)
     }
 
-    static func authorize(encrypted: String, loadBiometricKey: () throws -> Data) throws -> Data {
+    static func authorize(
+        encrypted: String,
+        loadBiometricKey: () throws -> SymmetricKey,
+        finishBiometricKeyMove: () -> Void = {}
+    ) throws -> SymmetricKey {
+        // A copy of the key in another group fails decryption too, and only this context can see both
+        defer { finishBiometricKeyMove() }
         let biometricKey = try loadBiometricKey()
         do {
-            return try AesGcm.decrypt(encrypted, keyData: biometricKey)
+            var masterKeyBytes = try AesGcm.decrypt(encrypted, key: biometricKey)
+            return SymmetricKey(consuming: &masterKeyBytes)
         } catch {
             throw EnclaveError.biometricKeyInvalidated
         }

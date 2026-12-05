@@ -16,8 +16,6 @@ export interface AgentMessagesSkeletonLayout {
 
 interface OwnProps {
   isOpen: boolean;
-  /** The news feed's cards in place of a chat's bubbles */
-  isNewsFeed?: boolean;
   /** The chat's own rows, each on its sender's side, in place of the alternating bubbles */
   layout?: AgentMessagesSkeletonLayout;
   onClosed?: NoneToVoidFunction;
@@ -27,6 +25,8 @@ interface SkeletonRow {
   isOutgoing: boolean;
   isNewsCard?: boolean;
   style: string;
+  /** An answer's height in rem, which its text's lines fill */
+  height?: number;
 }
 
 // Loaded messages grow out of the placeholders over this time. Placeholders left without a message fade out over the
@@ -41,20 +41,26 @@ const BUBBLES: SkeletonRow[] = [
 ].map(([widthShare, height], index) => ({
   isOutgoing: index % 2 === 1,
   style: buildBubbleStyle(widthShare, height),
+  height,
 }));
 const INCOMING_BUBBLES = BUBBLES.filter(({ isOutgoing }) => !isOutgoing);
 const OUTGOING_BUBBLES = BUBBLES.filter(({ isOutgoing }) => isOutgoing);
-// The news feed's cards from the bottom up, tall and short in turn, as on mobile
-const NEWS_CARD_HEIGHTS = [23.75, 12.75, 23.75, 12.75];
 // A news discussion's post, as tall as the feed's tall card
-const NEWS_POST_ROW: SkeletonRow = { isOutgoing: false, isNewsCard: true, style: `height: ${NEWS_CARD_HEIGHTS[0]}rem` };
+const NEWS_POST_ROW: SkeletonRow = { isOutgoing: false, isNewsCard: true, style: 'height: 23.75rem' };
+// An answer's lines, as tall as a line's capitals and as far apart as its text's lines, in paragraphs whose last line
+// is shorter, as on iOS and Android. In rem.
+const ANSWER_LINE_HEIGHT = 0.75;
+const ANSWER_LINE_PITCH = 1.375;
+const ANSWER_PARAGRAPH_SPACING = 0.625;
+const ANSWER_LINE_WIDTHS = [1, 0.94, 0.98, 0.66];
+const ANSWER_LINE_OFFSET = (ANSWER_LINE_PITCH - ANSWER_LINE_HEIGHT) / 2;
 
 /**
  * The outlines of a chat's bubbles with a shimmer, shown until its history loads, as on mobile. A chat whose list row
  * tells what it holds shows its own rows: the user's on the user's side and a news discussion's post as a card.
  */
 function AgentMessagesSkeleton({
-  isOpen, isNewsFeed, layout, onClosed,
+  isOpen, layout, onClosed,
 }: OwnProps) {
   const lang = useLang();
   // The outlines show at once, as on iOS
@@ -72,19 +78,27 @@ function AgentMessagesSkeleton({
   return (
     <div
       ref={ref}
-      className={buildClassName(styles.root, isNewsFeed && styles.rootNewsFeed)}
+      className={styles.root}
       role="status"
       data-agent-skeleton
       aria-label={lang('Loading...')}
     >
-      {isNewsFeed ? NEWS_CARD_HEIGHTS.map((height, index) => (
+      {buildRows(layout).map(({
+        isOutgoing, isNewsCard, style, height,
+      }, index) => (!isOutgoing && !isNewsCard && height !== undefined ? (
+        // An answer stands without a bubble, as the Agent's answers do, so its placeholder is its text's lines
         <div
           key={index}
           data-agent-skeleton-role="assistant"
-          className={buildClassName(styles.bubble, styles.incoming, styles.newsCard)}
+          data-agent-skeleton-lines
+          className={styles.answer}
           style={`height: ${height}rem`}
-        />
-      )) : buildRows(layout).map(({ isOutgoing, isNewsCard, style }, index) => (
+        >
+          {buildAnswerLines(height).map((line) => (
+            <div key={line.top} className={styles.answerLine} style={line.style} />
+          ))}
+        </div>
+      ) : (
         <div
           key={index}
           data-agent-skeleton-role={isOutgoing ? 'user' : 'assistant'}
@@ -93,7 +107,7 @@ function AgentMessagesSkeleton({
           )}
           style={style}
         />
-      ))}
+      )))}
     </div>
   );
 }
@@ -112,6 +126,19 @@ function buildRows(layout?: AgentMessagesSkeletonLayout) {
     const count = isOutgoing ? counts.outgoing++ : counts.incoming++;
     return bubbles[count % bubbles.length];
   });
+}
+
+function buildAnswerLines(height: number) {
+  const lines: { top: number; style: string }[] = [];
+  let top = 0;
+  while (top + ANSWER_LINE_OFFSET + ANSWER_LINE_HEIGHT <= height) {
+    const width = ANSWER_LINE_WIDTHS[lines.length % ANSWER_LINE_WIDTHS.length];
+    lines.push({ top, style: `top: ${top + ANSWER_LINE_OFFSET}rem; width: ${width * 100}%` });
+    top += ANSWER_LINE_PITCH;
+    if (lines.length % ANSWER_LINE_WIDTHS.length === 0) top += ANSWER_PARAGRAPH_SPACING;
+  }
+
+  return lines;
 }
 
 function buildBubbleStyle(widthShare: number, height: number) {

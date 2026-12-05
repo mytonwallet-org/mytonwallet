@@ -75,7 +75,7 @@ function ConfirmationHeader({
     if (assets.length === 1) {
       const [asset] = assets;
 
-      if (isGramDiamondEnabled && asset.type === 'token' && asset.token.slug === TONCOIN.slug) {
+      if (isGramDiamondEnabled && asset.type === 'token' && asset.token.tokenId === TONCOIN.tokenId) {
         return <GramDiamond className={styles.diamond} />;
       }
 

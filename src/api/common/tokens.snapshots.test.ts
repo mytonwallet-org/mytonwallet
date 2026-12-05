@@ -61,17 +61,17 @@ describe('initial token snapshots and quote availability', () => {
     await sdk.updateTokensFromBackend(onUpdate);
     expect(onUpdate).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'full', isIncomplete: true }));
 
-    delete sdk.getTokensCache().bySlug[token.slug];
+    delete sdk.getTokensCache().byTokenId[token.tokenId];
     sdk.sendUpdateTokens(onUpdate);
     expect(onUpdate).toHaveBeenLastCalledWith({
-      type: 'updateTokens', kind: 'partial', tokens: {}, removedSlugs: [token.slug],
+      type: 'updateTokens', kind: 'partial', tokens: {}, removedTokenIds: [token.tokenId],
     });
 
     sdk.resetLastTokens();
     sdk.sendUpdateTokens(onUpdate);
     expect(onUpdate.mock.lastCall![0].kind).toBe('full');
     expect(onUpdate.mock.lastCall![0].isIncomplete).toBeUndefined();
-    expect(onUpdate.mock.lastCall![0].tokens[token.slug]).toBeUndefined();
+    expect(onUpdate.mock.lastCall![0].tokens[token.tokenId]).toBeUndefined();
 
     sdk.pauseTokenUpdates();
     sdk.sendUpdateTokens(onUpdate);
@@ -84,18 +84,18 @@ describe('initial token snapshots and quote availability', () => {
 
   it('keeps an unfetched default quote marked until a genuine zero quote arrives', async () => {
     const onUpdate = jest.fn();
-    const slug = TRC20_USDT_MAINNET.slug;
+    const tokenId = TRC20_USDT_MAINNET.tokenId;
     await sdk.updateTokensFromBackend(onUpdate);
 
-    expect(onUpdate.mock.lastCall![0].tokens[slug].priceUsd).toBe(0);
-    expect(onUpdate.mock.lastCall![0].unpricedSlugs).toContain(slug);
+    expect(onUpdate.mock.lastCall![0].tokens[tokenId].priceUsd).toBe(0);
+    expect(onUpdate.mock.lastCall![0].unpricedTokenIds).toContain(tokenId);
 
     // Resolving a placeholder to a real zero must send a delta even when the numeric token fields match.
-    const token = { ...sdk.getTokensCache().bySlug[slug], isPriceFromBackend: true };
-    jest.mocked(backend.callBackendPost).mockResolvedValueOnce([{ slug, priceUsd: 0, percentChange24h: 0 }]);
+    const token = { ...sdk.getTokensCache().byTokenId[tokenId], isPriceFromBackend: true };
+    jest.mocked(backend.callBackendPost).mockResolvedValueOnce([{ tokenId, priceUsd: 0, percentChange24h: 0 }]);
     await sdk.updateTokensFromBackend(onUpdate);
 
-    expect(onUpdate.mock.lastCall![0]).toEqual({ type: 'updateTokens', kind: 'partial', tokens: { [slug]: token } });
+    expect(onUpdate.mock.lastCall![0]).toEqual({ type: 'updateTokens', kind: 'partial', tokens: { [tokenId]: token } });
     onUpdate.mockClear();
     sdk.sendUpdateTokens(onUpdate);
     expect(onUpdate).not.toHaveBeenCalled();
@@ -106,19 +106,19 @@ describe('initial token snapshots and quote availability', () => {
     await sdk.updateTokensFromBackend(onUpdate);
     const token = makeToken();
     await sdk.updateTokens([token], () => sdk.sendUpdateTokens(onUpdate));
-    expect(onUpdate.mock.lastCall![0].unpricedSlugs).toEqual([token.slug]);
+    expect(onUpdate.mock.lastCall![0].unpricedTokenIds).toEqual([token.tokenId]);
 
     await sdk.updateTokens([{ ...token, name: 'Discovered name' }], () => sdk.sendUpdateTokens(onUpdate), [], true);
-    expect(onUpdate.mock.lastCall![0].unpricedSlugs).toEqual([token.slug]);
+    expect(onUpdate.mock.lastCall![0].unpricedTokenIds).toEqual([token.tokenId]);
 
     await sdk.updateTokens([], () => sdk.sendUpdateTokens(onUpdate), [{
-      slug: token.slug, priceUsd: 0, percentChange24h: 0,
+      tokenId: token.tokenId, priceUsd: 0, percentChange24h: 0,
     }], true);
-    expect(onUpdate.mock.lastCall![0].tokens[token.slug].priceUsd).toBe(0);
-    expect(onUpdate.mock.lastCall![0].unpricedSlugs).toBeUndefined();
+    expect(onUpdate.mock.lastCall![0].tokens[token.tokenId].priceUsd).toBe(0);
+    expect(onUpdate.mock.lastCall![0].unpricedTokenIds).toBeUndefined();
 
     await sdk.updateTokens([token], () => sdk.sendUpdateTokens(onUpdate), [], true);
-    expect(onUpdate.mock.lastCall![0].unpricedSlugs).toBeUndefined();
+    expect(onUpdate.mock.lastCall![0].unpricedTokenIds).toBeUndefined();
   });
 
   it('does not lose an available quote when later discovery omits its price', async () => {
@@ -128,9 +128,9 @@ describe('initial token snapshots and quote availability', () => {
     await sdk.updateTokens([token], () => sdk.sendUpdateTokens(onUpdate));
     await sdk.updateTokens([makeToken({ name: 'Updated name' })], () => sdk.sendUpdateTokens(onUpdate), [], true);
 
-    expect(onUpdate.mock.lastCall![0].tokens[token.slug])
+    expect(onUpdate.mock.lastCall![0].tokens[token.tokenId])
       .toEqual(expect.objectContaining({ priceUsd: 2, percentChange24h: 3 }));
-    expect(onUpdate.mock.lastCall![0].unpricedSlugs).toBeUndefined();
+    expect(onUpdate.mock.lastCall![0].unpricedTokenIds).toBeUndefined();
   });
 
   it('keeps backend quotes through balance responses and failures, then accepts a backend refresh', async () => {
@@ -143,48 +143,48 @@ describe('initial token snapshots and quote availability', () => {
     await sdk.updateTokens([makeToken({ priceUsd: 2526, percentChange24h: 7 })],
       () => sdk.sendUpdateTokens(onUpdate), [], true);
     expect(onUpdate).not.toHaveBeenCalled();
-    expect(sdk.getTokensCache().bySlug[token.slug]).toMatchObject({ priceUsd: 2390, percentChange24h: 2 });
+    expect(sdk.getTokensCache().byTokenId[token.tokenId]).toMatchObject({ priceUsd: 2390, percentChange24h: 2 });
 
     backendReplies['/assets/prices'] = new Error('offline');
     await expect(sdk.updateTokensFromBackend(onUpdate)).rejects.toThrow('offline');
     await sdk.updateTokens([makeToken({ priceUsd: 2500, tokenWalletAddress: 'new-wallet' })]);
-    expect(sdk.getTokensCache().bySlug[token.slug]).toMatchObject({
+    expect(sdk.getTokensCache().byTokenId[token.tokenId]).toMatchObject({
       priceUsd: 2390, percentChange24h: 2, tokenWalletAddress: 'new-wallet',
     });
 
     mockBackendTokens([{ ...token, priceUsd: 2400, percentChange24h: 3 }]);
     await sdk.updateTokensFromBackend(onUpdate);
-    expect(onUpdate.mock.lastCall![0].tokens[token.slug]).toMatchObject({ priceUsd: 2400, percentChange24h: 3 });
+    expect(onUpdate.mock.lastCall![0].tokens[token.tokenId]).toMatchObject({ priceUsd: 2400, percentChange24h: 3 });
   });
 
   it('uses balance quotes as fallback until POST /assets supplies a quote, including zero', async () => {
     const token = makeToken({ priceUsd: 2, percentChange24h: 1 });
     await sdk.updateTokens([token]);
     await sdk.updateTokens([makeToken({ priceUsd: 3, percentChange24h: 2 })]);
-    expect(sdk.getTokensCache().bySlug[token.slug]).toMatchObject({ priceUsd: 3, percentChange24h: 2 });
+    expect(sdk.getTokensCache().byTokenId[token.tokenId]).toMatchObject({ priceUsd: 3, percentChange24h: 2 });
 
     for (const priceUsd of [4, 0]) {
-      await sdk.updateTokens([], undefined, [{ slug: token.slug, priceUsd, percentChange24h: -1 }]);
+      await sdk.updateTokens([], undefined, [{ tokenId: token.tokenId, priceUsd, percentChange24h: -1 }]);
       await sdk.updateTokens([makeToken({ priceUsd: 5, percentChange24h: 3 })]);
-      expect(sdk.getTokensCache().bySlug[token.slug]).toMatchObject({
+      expect(sdk.getTokensCache().byTokenId[token.tokenId]).toMatchObject({
         priceUsd, percentChange24h: -1, isPriceFromBackend: true,
       });
-      expect(sdk.getTokensCache().bySlug[token.slug].isFromBackend).toBeUndefined();
+      expect(sdk.getTokensCache().byTokenId[token.tokenId].isFromBackend).toBeUndefined();
     }
   });
 
   it('preserves backend price ownership when a token and its details arrive together', async () => {
     const token = makeToken({ priceUsd: 5 });
-    await sdk.updateTokens([token], undefined, [{ slug: token.slug, priceUsd: 0, percentChange24h: 0 }]);
+    await sdk.updateTokens([token], undefined, [{ tokenId: token.tokenId, priceUsd: 0, percentChange24h: 0 }]);
     await sdk.updateTokens([token]);
-    expect(sdk.getTokensCache().bySlug[token.slug]).toMatchObject({ priceUsd: 0, isPriceFromBackend: true });
+    expect(sdk.getTokensCache().byTokenId[token.tokenId]).toMatchObject({ priceUsd: 0, isPriceFromBackend: true });
   });
 
   it('retains a POST /assets quote after reloading the persisted SDK cache', async () => {
     const token = makeToken({ priceUsd: 5 });
     await sdk.updateTokens([token]);
-    await sdk.updateTokens([], undefined, [{ slug: token.slug, priceUsd: 4, percentChange24h: 2 }]);
-    const storedToken = { ...sdk.getTokensCache().bySlug[token.slug] };
+    await sdk.updateTokens([], undefined, [{ tokenId: token.tokenId, priceUsd: 4, percentChange24h: 2 }]);
+    const storedToken = { ...sdk.getTokensCache().byTokenId[token.tokenId] };
 
     jest.resetModules();
     const { tokenRepository } = await import('../db');
@@ -192,7 +192,7 @@ describe('initial token snapshots and quote availability', () => {
     sdk = await import('./tokens');
     await sdk.loadTokensCache();
     await sdk.updateTokens([makeToken({ priceUsd: 6, percentChange24h: 3 })]);
-    expect(sdk.getTokensCache().bySlug[token.slug]).toMatchObject({
+    expect(sdk.getTokensCache().byTokenId[token.tokenId]).toMatchObject({
       priceUsd: 4, percentChange24h: 2, isPriceFromBackend: true,
     });
   });
@@ -200,28 +200,30 @@ describe('initial token snapshots and quote availability', () => {
   it('releases omitted requested quotes while retaining quotes outside the request', async () => {
     const onUpdate = jest.fn();
     const token = makeToken({ priceUsd: 4, percentChange24h: 2 }) as ApiTokenWithPrice;
-    const unrequested = { ...token, slug: 'base-unrequested', chain: 'base' as const };
+    const unrequested = { ...token, tokenId: 'base-unrequested', chain: 'base' as const };
     mockBackendTokens([token, unrequested]);
     await sdk.updateTokensFromBackend(onUpdate);
 
     const heldTokens = await import('./heldTokens');
-    jest.spyOn(heldTokens, 'getHeldSlugs').mockReturnValue(new Set([token.slug]));
+    jest.spyOn(heldTokens, 'getHeldTokenIds').mockReturnValue(new Set([token.tokenId]));
     // The next GET no longer lists either asset, and POST successfully returns no details for the requested one.
     await sdk.updateTokensFromBackend(onUpdate, { shouldNarrowToHeldTokens: true });
-    expect(backend.callBackendPost).toHaveBeenLastCalledWith('/assets', { assets: [token.tokenAddress] });
-    expect(sdk.getTokensCache().bySlug[token.slug]).toMatchObject({ priceUsd: 4, isPriceFromBackend: false });
+    expect(backend.callBackendPost).toHaveBeenLastCalledWith('/assets', { assets: [token.tokenId] });
+    expect(sdk.getTokensCache().byTokenId[token.tokenId]).toMatchObject({ priceUsd: 4, isPriceFromBackend: false });
 
     const { tokenRepository } = await import('../db');
     expect(tokenRepository.bulkPut).toHaveBeenLastCalledWith(expect.arrayContaining([
-      expect.objectContaining({ slug: token.slug, priceUsd: 4, isPriceFromBackend: false }),
+      expect.objectContaining({ tokenId: token.tokenId, priceUsd: 4, isPriceFromBackend: false }),
     ]));
 
     await sdk.updateTokens([
       makeToken({ priceUsd: 6, percentChange24h: 3 }),
       { ...unrequested, priceUsd: 6, isFromBackend: undefined, isPriceFromBackend: undefined },
     ]);
-    expect(sdk.getTokensCache().bySlug[token.slug]).toMatchObject({ priceUsd: 6, percentChange24h: 3 });
-    expect(sdk.getTokensCache().bySlug[unrequested.slug]).toMatchObject({ priceUsd: 4, isPriceFromBackend: true });
+    expect(sdk.getTokensCache().byTokenId[token.tokenId]).toMatchObject({ priceUsd: 6, percentChange24h: 3 });
+    expect(sdk.getTokensCache().byTokenId[unrequested.tokenId]).toMatchObject(
+      { priceUsd: 4, isPriceFromBackend: true },
+    );
   });
 
   it('does not claim a quote for backend metadata without a price', async () => {
@@ -229,7 +231,7 @@ describe('initial token snapshots and quote availability', () => {
     await sdk.updateTokensFromBackend(jest.fn());
     await sdk.updateTokens([makeToken({ priceUsd: 6, percentChange24h: 3 })]);
 
-    expect(sdk.getTokensCache().bySlug['ethereum-0xsnapshot']).toMatchObject({
+    expect(sdk.getTokensCache().byTokenId['ethereum-0xsnapshot']).toMatchObject({
       priceUsd: 6, percentChange24h: 3, isPriceFromBackend: false,
     });
   });
@@ -244,12 +246,12 @@ describe('initial token snapshots and quote availability', () => {
       jest.mocked(backend.callBackendPost).mockRejectedValueOnce(new Error('timeout'));
     } else {
       jest.mocked(backend.callBackendPost).mockResolvedValueOnce([
-        { slug: token.slug, priceUsd: 0, percentChange24h: 0 },
+        { tokenId: token.tokenId, priceUsd: 0, percentChange24h: 0 },
       ]);
     }
     await sdk.updateTokensFromBackend(onUpdate);
     await sdk.updateTokens([makeToken({ priceUsd: 6, percentChange24h: 3 })]);
-    expect(sdk.getTokensCache().bySlug[token.slug]).toMatchObject({
+    expect(sdk.getTokensCache().byTokenId[token.tokenId]).toMatchObject({
       priceUsd: response === 'timeout' ? 4 : 0, isPriceFromBackend: true,
     });
   });
@@ -259,7 +261,7 @@ describe('initial token snapshots and quote availability', () => {
     const assets = tokens.map(({ priceUsd, percentChange24h, ...token }) => token);
     const prices = Object.fromEntries(tokens.filter((token) => token.priceUsd! > 0)
       // eslint-disable-next-line no-null/no-null
-      .map(({ slug, priceUsd, percentChange24h }) => [slug, [priceUsd, percentChange24h ?? null]]));
+      .map(({ tokenId, priceUsd, percentChange24h }) => [tokenId, [priceUsd, percentChange24h ?? null]]));
     backendReplies['/assets/prices'] = { catalogVersion: version, prices };
     backendReplies['/assets/catalog'] = { version, assets };
   }
@@ -267,7 +269,7 @@ describe('initial token snapshots and quote availability', () => {
 
 function makeToken(rest?: Partial<ApiTokenWithPrice>): ApiTokenWithMaybePrice {
   return {
-    slug: 'ethereum-0xsnapshot', chain: 'ethereum', tokenAddress: '0xSnapshot',
+    tokenId: 'ethereum-0xsnapshot', chain: 'ethereum', tokenAddress: '0xSnapshot',
     name: 'Snapshot', symbol: 'SNAP', decimals: 18,
     priceUsd: undefined, percentChange24h: undefined, ...rest,
   };

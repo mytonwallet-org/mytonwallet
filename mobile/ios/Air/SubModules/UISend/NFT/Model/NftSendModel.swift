@@ -73,7 +73,7 @@ final class NftSendModel: Sendable {
             configuration.initialComment
         )
         self._feeToken = TokenProvider(
-            tokenSlug: configuration.chain.nativeToken.slug
+            tokenId: configuration.chain.nativeToken.tokenId
         )
         self.recipient = SendRecipientModel(
             account: accountContext,
@@ -178,10 +178,10 @@ final class NftSendModel: Sendable {
     }
 
     var balanceStatus: SendBalanceStatus {
-        let nativeBalance = $account.balances[feeToken.slug]
+        let nativeBalance = $account.balances[feeToken.tokenId]
         return SendBalancePolicy.evaluate(
             tokenBalance: nativeBalance,
-            tokenSlug: feeToken.slug,
+            tokenId: feeToken.tokenId,
             nativeTokenBalance: nativeBalance,
             transferAmount: 0,
             fullFee:
@@ -259,7 +259,7 @@ final class NftSendModel: Sendable {
         let explainedFee = draft.displayed?.explainedFee
         let fullFee = explainedFee?.fullFee
         let fullNativeFee = fullFee?.nativeSum
-        let nativeBalance = $account.balances[feeToken.slug] ?? 0
+        let nativeBalance = $account.balances[feeToken.tokenId] ?? 0
         if let fullNativeFee, fullNativeFee > nativeBalance {
             return fullFee
         }
@@ -325,7 +325,7 @@ final class NftSendModel: Sendable {
         // request itself is observed by the draft engine.
         observers += observe { [weak self] in
             guard let self else { return }
-            _ = $account.balances[feeToken.slug]
+            _ = $account.balances[feeToken.tokenId]
             draft.refresh()
         }
         observers += observe { [weak self] in

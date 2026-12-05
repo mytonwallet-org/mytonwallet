@@ -65,14 +65,16 @@ struct LinkDomainAuthHeader: ConfirmationContent {
     let snapshot: LinkDomainConfirmationSnapshot
 
     var body: some View {
-        VStack(spacing: 16) {
-            NftPreviewSection(nfts: [snapshot.nft], maxItems: 1, maxRows: 1)
-
+        ConfirmationHero {
+            ConfirmationAssetIcons([.nft(snapshot.nft)])
+        } title: {
+            ConfirmationTitle(nftName: snapshot.nft.name?.nilIfEmpty ?? lang("Domain"))
+        } caption: {
             if let destination {
-                CompactActionSummary {
-                    Text(destination)
-                        .textStyle(.bodyEmphasized, content: destinationContent)
-                }
+                Text(lang("to") + " ").textStyle(.body)
+                    + Text(destination)
+                        .textStyle(.body, content: destinationContent)
+                        .foregroundColor(Color.air.secondaryLabel)
             }
         }
     }

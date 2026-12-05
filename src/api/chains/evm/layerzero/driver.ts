@@ -12,7 +12,7 @@ import { EvmSmartAccountError } from '../../../types';
 
 import { fromDecimal } from '../../../../util/decimals';
 import { logDebugError } from '../../../../util/logs';
-import { findNativeToken, getChainBySlug } from '../../../../util/tokens';
+import { findNativeToken, getChainByTokenId } from '../../../../util/tokens';
 import { fetchEvmWallet } from '../util/account';
 import { getEvmProvider } from '../util/client';
 import { fetchStoredChainAccount } from '../../../common/accounts';
@@ -21,7 +21,7 @@ import { patchSwapItem } from '../../../common/swap';
 import { getSwapExecutionQuote } from '../../../common/swapExecutionQuote';
 import { getCurrentStorage, storage } from '../../../storages';
 import { fetchPrivateKeyString, getSignerFromPrivateKey } from '../auth';
-import { estimateBatchUserOpFee, submitBatchUserOp } from '../smartAccount/batch';
+import { estimateBatchUserOpFee, getBatchUserOpOutcome, submitBatchUserOp } from '../smartAccount/batch';
 import { validateVtPlan, VT_CHAINS, VT_NATIVE_TOKEN } from './validation';
 
 const TOKEN = new Interface([
@@ -35,6 +35,10 @@ type Journal = {
   transactions: { kind: 'reset' | 'approval' | 'bridge'; raw: string; hash: string }[];
   /** Source hash of an approval + bridge account batch; such a swap is never submitted again */
   batchHash?: string;
+  /** A signed batch whose outcome is not known yet; its maximum cost is already counted in `gasSpent` */
+  batch?: { callId?: string };
+  /** Set once a batch reverted on chain: the swap finishes with separate transactions */
+  isBatchDisabled?: boolean;
 };
 const LOCKS = new Set<string>();
 const JOURNAL_WRITES = new WeakMap<Storage, Promise<void>>();
@@ -65,8 +69,8 @@ export async function buildVtTransfer(
   if (
     !sourceToken
     || !destinationToken
-    || getChainBySlug(sourceToken.slug) !== chain
-    || getChainBySlug(destinationToken.slug) !== destinationChain
+    || getChainByTokenId(sourceToken.tokenId) !== chain
+    || getChainByTokenId(destinationToken.tokenId) !== destinationChain
     || !request.toMinAmount
     || request.ourFee === undefined
   ) {
@@ -121,7 +125,11 @@ export async function submitVtTransfer(
     if (!journal || journal.intent.owner.toLowerCase() !== address.toLowerCase()) {
       throw new Error('VT intent not found');
     }
-    if (journal.batchHash) return { activityId: localSwap.id, submittedHashes: [journal.batchHash] };
+    if (journal.batchHash) {
+      // A confirmed batch is final; only its record in history is repeated, as a lost patch would leave it untracked
+      await recordConfirmedBatch(journal.batchHash);
+      return { activityId: localSwap.id, submittedHashes: [journal.batchHash] };
+    }
     await assertWrapperCode(chain, network);
     const account = await fetchStoredChainAccount(accountId, chain);
     if (account.type === 'ledger' || account.type === 'view') {
@@ -150,6 +158,10 @@ export async function submitVtTransfer(
       });
       await patchSwapItem({ address: historyAddress, swapId, authToken, msgHash: hash, msgHashNormalized: hash });
     }
+    /** A failed record must not report an executed swap as failed, which would invite a second one */
+    async function recordConfirmedBatch(hash: string) {
+      await recordBridge(hash).catch((error: unknown) => logDebugError('submitVtTransfer:recordBatch', error));
+    }
     async function refresh() {
       const refreshed = await callBackendPost<VtPlan>(
         `/swap/layerzero/${historyAddress}/${swapId}/refresh`,
@@ -163,6 +175,7 @@ export async function submitVtTransfer(
     /** Approval and bridge as one atomic account batch. Undefined when the chain has no batch support or the
      * batch exceeds the confirmed fee budget: the swap then uses separate transactions */
     const submitBatch = async (approvals: VtTransaction[]) => {
+      if (journal.isBatchDisabled) return undefined;
       // No receipt wait precedes a batched bridge, so the confirmed quote is used unless it is about to expire
       if (journal.plan.expiresAt < Date.now() + 15000) await refresh();
       const bridge = validateVtPlan(journal.plan, journal.intent);
@@ -173,16 +186,29 @@ export async function submitVtTransfer(
       if ('error' in estimate || estimate.maxCost > maxCostLimit) {
         return undefined;
       }
-      const result = await submitBatchUserOp(
-        chain, network, address, privateKey, calls, { needsGasless: false, maxCostLimit },
-      );
+      const result = await submitBatchUserOp(chain, network, address, privateKey, calls, {
+        needsGasless: false,
+        maxCostLimit,
+        onSigned: async (maxCost) => {
+          journal.batch = {};
+          journal.gasSpent = String(BigInt(journal.gasSpent) + maxCost);
+          await persist();
+        },
+        onSent: async (callId) => {
+          journal.batch = { callId };
+          await persist();
+        },
+      });
       if ('error' in result) {
+        // The signed batch may still execute, so it is resolved by its id and never signed again
+        if (journal.batch) throw new Error('VT batch outcome is not known yet; open the swap again later');
         if (result.error === EvmSmartAccountError.UserOperationMismatch) {
           throw new Error('VT fee increased; a fresh confirmation is required');
         }
         throw new Error(`VT batch failed: ${result.error}`);
       }
       journal.batchHash = result.txHash;
+      journal.batch = undefined;
       await persist();
       await recordBridge(result.txHash);
       return result.txHash;
@@ -244,6 +270,21 @@ export async function submitVtTransfer(
       const receipt = await provider.waitForTransaction(entry.hash, 1, 120000);
       if (!receipt || receipt.status !== 1) throw new Error('VT approval pending or reverted');
       return entry.hash;
+    }
+    if (journal.batch) {
+      const outcome = journal.batch.callId ? await getBatchUserOpOutcome(network, journal.batch.callId) : 'pending';
+      if (outcome === 'pending') throw new Error('VT batch outcome is not known yet; open the swap again later');
+      // Alchemy will not retry a dropped batch, yet its signed operation stays valid until the account nonce moves
+      if (outcome === 'dropped') throw new Error('VT batch was dropped while still signed; the swap is not sent again');
+      journal.batch = undefined;
+      if (typeof outcome === 'object') {
+        journal.batchHash = outcome.txHash;
+        await persist();
+        await recordConfirmedBatch(outcome.txHash);
+        return { activityId: localSwap.id, submittedHashes: [outcome.txHash] };
+      }
+      journal.isBatchDisabled = true;
+      await persist();
     }
     const signedBridge = journal.transactions.find((entry) => entry.kind === 'bridge');
     if (!signedBridge) {
@@ -313,7 +354,7 @@ async function readJournals(): Promise<Record<string, Journal>> {
 
 function resolveVtToken(token: ApiTokenWithPrice, chain: EVMChain) {
   const config = VT_CHAINS[chain];
-  const isNative = token.slug === findNativeToken(chain)!.slug;
+  const isNative = token.tokenId === findNativeToken(chain)!.tokenId;
   return isNative && config.nativeGasToken
     ? { address: config.nativeGasToken, decimals: config.nativeGasTokenDecimals! }
     : { address: isNative ? VT_NATIVE_TOKEN : token.tokenAddress!, decimals: token.decimals };

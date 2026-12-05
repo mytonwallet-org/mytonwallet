@@ -88,7 +88,7 @@ extension WalletVersionCell {
         UICollectionView.CellRegistration<UICollectionViewListCell, MWalletVersionsData.Version.ID> { cell, _, versionId in
             guard let version = versions.first(where: { $0.id == versionId }) else { return }
             let value: String
-            if let balance = MTokenBalance(tokenSlug: "toncoin", balance: version.balance, isStaking: false).toBaseCurrency {
+            if let balance = MTokenBalance(tokenId: "ton:native", balance: version.balance, isStaking: false).toBaseCurrency {
                 let baseCurrencyAmount = BaseCurrencyAmount.fromDouble(balance, TokenStore.baseCurrency)
                 value = baseCurrencyAmount.formatted(.baseCurrencyEquivalent, roundHalfUp: true)
             } else {

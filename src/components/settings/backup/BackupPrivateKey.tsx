@@ -68,7 +68,7 @@ function BackupPrivateKey({
     <div className={settingsStyles.slide}>
       <SettingsHeader title={lang('Private Key')} isScrolled={isScrolled} onBackClick={onBackClick} />
       <div
-        className={buildClassName(settingsStyles.content, styles.content)}
+        className={buildClassName(settingsStyles.content, styles.content, 'custom-scroll')}
         onScroll={handleContentScroll}
       >
         <PrivateKeyContent

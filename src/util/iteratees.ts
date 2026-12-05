@@ -118,6 +118,26 @@ export function orderBy<T>(
   });
 }
 
+/**
+ * Sorts a copy of the items in the order that comparing their keys with `localeCompare`, one after another, gives.
+ * Each item gets its keys once rather than in every comparison. `localeCompare` stays faster than `Intl.Collator`,
+ * as V8 compares one-byte strings without ICU.
+ */
+export function sortByLocaleKeys<T>(items: readonly T[], getKeys: (item: T) => readonly string[]): T[] {
+  const keyed = items.map((item) => ({ item, keys: getKeys(item) }));
+
+  keyed.sort((a, b) => {
+    for (let i = 0; i < a.keys.length; i++) {
+      const result = a.keys[i].localeCompare(b.keys[i]);
+      if (result) return result;
+    }
+
+    return 0;
+  });
+
+  return keyed.map(({ item }) => item);
+}
+
 export function unique<T>(array: readonly T[]): T[] {
   return Array.from(new Set(array));
 }

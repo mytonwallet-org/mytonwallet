@@ -99,8 +99,18 @@ final class AgentV2Model: AgentModel {
         v2Backend.hasSupportWalletAddresses
     }
 
+    /// When support replies, which the support sheet tells
+    var supportReplyTime: ApiAgentV2SupportReplyTime? {
+        coordinator.supportAvailability.replyTime
+    }
+
     var isAgentSupportEnabled: Bool {
-        coordinator.client.isAgentSupportEnabled
+        coordinator.client.isAgentSupportEnabled && !coordinator.supportAvailability.isUnavailable
+    }
+
+    /// In-app support opens from `entryPoint` as the config has it now
+    func isSupportEntryPointEnabled(_ entryPoint: AgentSupportEntryPoint) -> Bool {
+        AgentSupportRequest.isEntryPointVisible(entryPoint, client: coordinator.client)
     }
 
     /// Sends the support request a new chat opened with from the starter hints, now or once the chat's history has
@@ -114,7 +124,7 @@ final class AgentV2Model: AgentModel {
         guard coordinator.isDeferredDiscussion, coordinator.thread == nil else {
             return super.requestSupport(source: source)
         }
-        guard source == .header, v2Backend.requestDiscussionSupport() else { return false }
+        guard source == .menu, v2Backend.requestDiscussionSupport() else { return false }
         onDiscussionMessageQueued?()
         return true
     }
@@ -154,8 +164,11 @@ final class AgentV2Model: AgentModel {
     var isShowingCachedMessages: Bool { coordinator.isShowingCachedMessages }
 
     /// A question's conversation can be deleted even while its thread is being created
+    /// The SDK deletes a chat's thread only once the user has allowed the Agent; an opening without one just closes,
+    /// before it starts creating one
     var canDeleteChat: Bool {
         !didStop && !isDeletingChat
+            && (coordinator.hasConsent || (coordinator.thread == nil && !coordinator.isCreatingThread))
             && (!coordinator.isDeferredDiscussion || coordinator.thread != nil)
             && (coordinator.hasPendingOpenings || coordinator.thread != nil)
     }
@@ -270,8 +283,11 @@ final class AgentV2Model: AgentModel {
     }
     var needsOpeningConsent: Bool { coordinator.needsOpeningConsent }
     var isAcceptingOpeningConsent: Bool { coordinator.isAcceptingOpeningConsent }
-    /// A news discussion opened before consent asks for it at its first message, suggestion or recording
+    /// A message to the Agent asks for consent; active support accepts messages without it
     var needsConsentToSend: Bool { coordinator.needsConsentToSend }
+    var hasConsent: Bool { coordinator.hasConsent }
+    var hasPendingConsentRun: Bool { coordinator.hasPendingConsentRun }
+    func cancelPendingConsentRun() -> String? { v2Backend.cancelPendingConsentRun() }
     var isConsentToSendUnknown: Bool { coordinator.isConsentToSendUnknown }
 
     func acceptOpeningConsent() { coordinator.acceptOpeningConsent() }
@@ -302,14 +318,27 @@ final class AgentV2Model: AgentModel {
     }
 
     /// What the post at the top of a news or digest discussion shows, for its message
-    func newsPostContent(for message: AgentMessage) -> AgentNewsPostView.Content? {
-        message.id == newsPostItemID ? newsPostContent : nil
+    func newsPostContent(
+        for message: AgentMessage, feedDigest: ApiAgentV2ThreadDigestCard? = nil
+    ) -> AgentNewsPostView.Content? {
+        message.id == newsPostItemID ? makeNewsPostContent(feedDigest: feedDigest) : nil
     }
 
-    /// What the post at the top of a news or digest discussion shows
     var newsPostContent: AgentNewsPostView.Content? {
+        makeNewsPostContent(feedDigest: nil)
+    }
+
+    /// A discussion opened from the feed keeps its card's headlines for that presentation.
+    func makeNewsPostContent(feedDigest: ApiAgentV2ThreadDigestCard?) -> AgentNewsPostView.Content? {
         guard newsPostItemID != nil else { return nil }
-        return news.map(AgentNewsPostView.Content.init(news:)) ?? coordinator.digest.map(AgentNewsPostView.Content.init(digest:))
+        if let news {
+            return AgentNewsPostView.Content(news: news, threadId: coordinator.thread?.id, avatarEmoji: chatIcon)
+        }
+        guard let digest = coordinator.digest else { return nil }
+        if let feedDigest, feedDigest.id == digest.id {
+            return AgentNewsPostView.Content(digest: feedDigest)
+        }
+        return AgentNewsPostView.Content(digest: digest)
     }
 
     override var chatTitleText: String {
@@ -320,18 +349,24 @@ final class AgentV2Model: AgentModel {
         if coordinator.isDeferredDiscussion, let naming = coordinator.discussionNaming { return naming.title }
         return Self.chatTitleText(
             thread: coordinator.thread,
+            hasSupport: coordinator.supportState != .none,
             firstUserMessage: coordinator.news?.headline ?? coordinator.messages.first(where: { $0.role == .user })?.text
         )
     }
 
-    override var chatIcon: String? {
-        if coordinator.digest != nil {
-            return coordinator.thread == nil ? "🗓" : Self.chatIcon(thread: coordinator.thread)
-        }
-        return coordinator.isDeferredDiscussion ? coordinator.discussionNaming?.icon : Self.chatIcon(thread: coordinator.thread)
+    override var chatIcon: String? { v2Backend.chatIcon }
+
+    /// A chat with support goes by that name, without its emoji, unless the user named it, as in the chat list
+    static func checkSupportChatTitled(thread: ApiAgentV2ThreadSummary?, hasSupport: Bool = false) -> Bool {
+        (hasSupport || thread?.support != nil) && thread?.hasCustomTitle != true
     }
 
-    static func chatTitleText(thread: ApiAgentV2ThreadSummary?, firstUserMessage: String? = nil) -> String {
+    static func chatTitleText(
+        thread: ApiAgentV2ThreadSummary?,
+        hasSupport: Bool = false,
+        firstUserMessage: String? = nil
+    ) -> String {
+        if checkSupportChatTitled(thread: thread, hasSupport: hasSupport) { return lang("$agent_support_chat_title") }
         let title = thread?.title?.trimmingCharacters(in: .whitespacesAndNewlines)
         let firstMessage = firstUserMessage?.trimmingCharacters(in: .whitespacesAndNewlines)
         if title?.isEmpty == false { return title! }
@@ -351,7 +386,8 @@ final class AgentV2Model: AgentModel {
         return langFormat("$agent_digest_discussion_title", date)
     }
 
-    static func chatIcon(thread: ApiAgentV2ThreadSummary?) -> String? {
+    static func chatIcon(thread: ApiAgentV2ThreadSummary?, hasSupport: Bool = false) -> String? {
+        guard !checkSupportChatTitled(thread: thread, hasSupport: hasSupport) else { return nil }
         let icon = thread?.icon?.trimmingCharacters(in: .whitespacesAndNewlines)
         return icon?.isEmpty == false ? icon : nil
     }
@@ -583,15 +619,53 @@ final class AgentV2Model: AgentModel {
         onStop = nil
     }
 
-    override func send(text: String?, editingMessageID: AgentItemID? = nil, source: AgentBackendSendSource = .composer) {
+    override func send(
+        text: String?,
+        editingMessageID: AgentItemID? = nil,
+        source: AgentBackendSendSource = .composer,
+        attachments: [AgentSupportOutgoingAttachment] = []
+    ) {
         guard !didStop, editingMessageID == nil || editingMessageID != newsPostItemID,
               !coordinator.isDeferredDiscussion || v2Backend.canAcceptMessages else { return }
         if coordinator.isSupportActive {
             if editingMessageID != nil { return }
             if case .followup = source { return }
         }
-        super.send(text: text, editingMessageID: editingMessageID, source: source)
+        guard attachments.isEmpty || canAttachToSupport else { return }
+        super.send(text: text, editingMessageID: editingMessageID, source: source, attachments: attachments)
         if hasPendingDiscussionMessage { onDiscussionMessageQueued?() }
+    }
+
+    /// The user can attach files to a message: support has the chat and the server takes them
+    var canAttachToSupport: Bool {
+        coordinator.canAttachToSupport
+    }
+
+    /// The message `messageID`, whose files upload or failed to, leaves the chat with its files
+    func discardAttachmentMessage(_ messageID: AgentItemID) {
+        v2Backend.discardAttachmentMessage(messageID)
+    }
+
+    /// Sends again the message `messageID` whose files failed to upload, with the files that uploaded keeping their ids
+    func retryAttachmentMessage(_ messageID: AgentItemID) {
+        v2Backend.retryAttachmentMessage(messageID)
+    }
+
+    /// Sends the app's logs, which `prepare` makes, to support as a message of the archive alone; false when they could
+    /// not be made or sent
+    /// The files of `messageID` with new links, which its tiles show too; nil when they could not be read
+    func refreshAttachments(of messageID: AgentItemID) async -> [AgentSupportAttachment]? {
+        await v2Backend.refreshAttachments(messageID: messageID)
+    }
+
+    func shareSupportLogs(prepare: @escaping @MainActor () async throws -> AgentSupportOutgoingAttachment) async -> Bool {
+        guard let logs = await coordinator.prepareSupportLogs(prepare) else { return false }
+        guard !didStop, canAttachToSupport, v2Backend.canAcceptMessages else {
+            AgentSupportAttachmentFiles.delete(logs)
+            return false
+        }
+        send(text: nil, attachments: [logs])
+        return true
     }
 }
 
@@ -630,6 +704,7 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
     /// which takes a moment
     private func canSend(ignoringDiscussionStatus: Bool) -> Bool {
         isTimelineReady
+            && !coordinator.hasPendingConsentRun
             && (!coordinator.hasPendingOpenings || coordinator.isWaitingForFirstDiscussionMessage)
             && coordinator.activeRun?.isRunning != true
             && (ignoringDiscussionStatus || !coordinator.isAwaitingDiscussionStatus)
@@ -656,13 +731,20 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
         coordinator.isWaitingForFirstDiscussionMessage && canSendMessages || !canSendMessages && canAcceptMessages
     }
 
+    var isAwaitingDiscussionThread: Bool {
+        coordinator.isDeferredDiscussion && coordinator.thread == nil
+    }
+
     var trailingItemIDs: [AgentItemID] {
         let failedIDs = trailingFailedQuestions.map { group in group.questions.map(\.userMessageID) + [group.failureID] }
         return (failedIDs ?? []) + queuedQuestions.map(\.userMessageID)
     }
 
+    /// A run that takes a message to support, a support request or a message in a chat support has, gets no answer from
+    /// the Agent, so it has nothing to stop
     var canStopAnswer: Bool {
-        !didStop && coordinator.activeRun?.isRunning == true
+        guard !didStop, let run = coordinator.activeRun, run.isRunning else { return false }
+        return !run.isSupportRequest && !run.isSupportAppend
     }
 
     var seenMessageCount: Int? {
@@ -701,18 +783,35 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
 
     /// Contact Support shows in a chat the host lets an operator answer, unless support already has it
     var isSupportRequestVisible: Bool {
+        isSupportEntryEligible && coordinator.supportAvailability.isAllowed == true
+    }
+
+    /// Contact Support shows in the chat's menu where the config opens in-app support from it
+    var isMenuSupportRequestVisible: Bool {
+        isSupportRequestVisible && AgentSupportRequest.isEntryPointVisible(.agentChatMenu, client: coordinator.client)
+    }
+
+    private var isSupportEntryEligible: Bool {
         !didStop
             && AgentSupportRequest.isEntryVisible(client: coordinator.client, support: coordinator.thread?.support)
     }
 
+    private var isSupportRequestUnavailable: Bool {
+        !isSupportEntryEligible || coordinator.supportAvailability.isUnavailable
+    }
+
     /// A support request goes once the chat's history has loaded and nothing runs, waits or clears in it. Only a rate
     /// limit holds it back: the server takes it beyond the daily quota and capacity.
+    var canCloseSupport: Bool {
+        coordinator.isSupportActive && !coordinator.isShowingCachedMessages
+    }
+
     var canRequestSupport: Bool {
         let isWaitingForFirstDiscussionMessage = coordinator.isWaitingForFirstDiscussionMessage
         return isSupportRequestVisible
-            && coordinator.hasConsent
+            && coordinator.supportAvailability.canRequest
             && (coordinator.thread != nil && coordinator.hasHydratedMessages
-                || isWaitingForFirstDiscussionMessage && coordinator.hasLoadedDiscussionStatus)
+                || isWaitingForFirstDiscussionMessage && (coordinator.hasLoadedDiscussionStatus || !coordinator.hasConsent))
             && !coordinator.isShowingCachedMessages
             && !coordinator.isLoadingHistory
             && (!coordinator.hasPendingOpenings || isWaitingForFirstDiscussionMessage)
@@ -747,11 +846,12 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
         }
         guard hasHydratedMessages, !coordinator.isLoadingHistory, !coordinator.isAwaitingAuthorityContext else { return }
         if coordinator.hasPendingOpenings, coordinator.isDiscussionSupportRequest { return }
+        if !isSupportRequestUnavailable && !coordinator.supportAvailability.canRequest { return }
         let accountId = discussionSupportAccountId
         isDiscussionSupportRequestPending = false
         discussionSupportAccountId = nil
         guard canRequestSupport, let context else { return }
-        context.sendMessage(lang("$agent_support_request_message"), source: .supportRequest(.header))
+        context.sendMessage(AgentSupportRequest.messageText, source: .supportRequest(.menu))
         coordinator.bindDiscussionSupportRun(accountId: accountId)
     }
 
@@ -778,13 +878,13 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
     private func sendPendingSupportRequestIfPossible() {
         guard isSupportRequestPending else { return }
         // A chat support already has takes no request
-        guard isSupportRequestVisible else {
+        guard !isSupportRequestUnavailable else {
             isSupportRequestPending = false
             return
         }
         guard canRequestSupport, let context else { return }
         isSupportRequestPending = false
-        context.sendMessage(lang("$agent_support_request_message"), source: .supportRequest(.starterHint))
+        context.sendMessage(AgentSupportRequest.messageText, source: .supportRequest(.starterHint))
     }
 
     private func loadSupportHintThreadsIfNeeded() {
@@ -823,13 +923,23 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
         coordinator.supportState
     }
 
+    var chatIcon: String? {
+        let hasSupport = coordinator.supportState != .none
+        if coordinator.digest != nil {
+            return coordinator.thread == nil ? "🗓" : AgentV2Model.chatIcon(thread: coordinator.thread, hasSupport: hasSupport)
+        }
+        if coordinator.isDeferredDiscussion { return coordinator.discussionNaming?.icon }
+        return AgentV2Model.chatIcon(thread: coordinator.thread, hasSupport: hasSupport)
+    }
+
     private weak var context: AgentBackendContext?
     private let coordinator: AgentV2Coordinator
     private let actionExecutor: AgentV2ActionExecutor
     private var uiIDByNativeID: [String: AgentItemID] = [:]
     private var nativeIDByUIID: [AgentItemID: String] = [:]
-    /// An operator has joined the chat, so its answers name their authors
-    private var shouldShowAuthors = false
+    /// The answers that name their authors, once an operator has joined the chat
+    private var authorHeadNativeIDs: Set<String> = []
+    private var runJoins: (continued: Set<String>, continuing: Set<String>) = ([], [])
     private var presentedKeys: [String] = []
     private var interactionsByMessageID: [AgentItemID: [String: Interaction]] = [:]
     private var messageReplacement = AgentV2MessageReplacement()
@@ -853,6 +963,7 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
     private var didStop = false
     private var lastSettledRunGeneration: Int?
     private var presentedNews: ApiAgentV2ThreadNewsCard?
+    private var presentedNewsAvatar: (threadId: String?, emoji: String?) = (nil, nil)
     private var presentedDigest: ApiAgentV2ThreadDigestCard?
     private let postItemID = AgentItemID()
     private var postTimestamp: Date?
@@ -883,6 +994,8 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
         let timestamp: Date
         /// The wallet the question is asked for
         var accountID: String?
+        /// The files of a message to support
+        var attachments: [AgentSupportOutgoingAttachment] = []
     }
 
     private struct FailedQuestionGroup {
@@ -944,6 +1057,16 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
         source: AgentBackendSendSource,
         editContext: AgentBackendEditContext?
     ) {
+        didSendUserMessage(text, userMessageID: userMessageID, source: source, editContext: editContext, attachments: [])
+    }
+
+    func didSendUserMessage(
+        _ text: String,
+        userMessageID: AgentItemID,
+        source: AgentBackendSendSource,
+        editContext: AgentBackendEditContext?,
+        attachments: [AgentSupportOutgoingAttachment]
+    ) {
         if case .supportRequest = source {
             guard editContext == nil, canRequestSupport, let context else { return }
             startRun(text: text, userMessageID: userMessageID, source: source, editContext: nil, in: context)
@@ -959,7 +1082,8 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
                 nativeID: nativeID,
                 source: source,
                 timestamp: context?.message(for: userMessageID)?.timestamp ?? Date(),
-                accountID: coordinator.activeAccountID
+                accountID: coordinator.activeAccountID,
+                attachments: attachments
             ))
             if shouldCreateDiscussionThread {
                 let followup: String? = if case .followup = source { text } else { nil }
@@ -970,7 +1094,14 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
             return
         }
         guard canSendMessages, let context else { return }
-        startRun(text: text, userMessageID: userMessageID, source: source, editContext: editContext, in: context)
+        startRun(
+            text: text,
+            userMessageID: userMessageID,
+            source: source,
+            editContext: editContext,
+            attachments: attachments,
+            in: context
+        )
     }
 
     private func startRun(
@@ -978,6 +1109,7 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
         userMessageID: AgentItemID,
         source: AgentBackendSendSource,
         editContext: AgentBackendEditContext?,
+        attachments: [AgentSupportOutgoingAttachment] = [],
         in context: AgentBackendContext
     ) {
         let input: ApiAgentV2RunInput
@@ -1023,16 +1155,81 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
             }
         }
 
-        // The model puts the typing row before the questions that still wait at the chat's end
-        let typingIndicator = AgentTypingIndicator()
-        pendingTypingIndicatorID = typingIndicator.id
-        context.append(.typingIndicator(typingIndicator), animated: true)
+        // The model puts the typing row before the questions that still wait at the chat's end. A message to support,
+        // which a support request or a chat that support has sends, gets no answer from the Agent, so no row shows it
+        // thinking.
+        if !checkIsSendingToSupport(source: source) {
+            let typingIndicator = AgentTypingIndicator()
+            pendingTypingIndicatorID = typingIndicator.id
+            context.append(.typingIndicator(typingIndicator), animated: true)
+        }
         coordinator.send(
             input: input,
             entryPoint: entryPoint,
             followup: followup,
             visibleText: editContext == nil ? text : nil,
-            localInputMessageId: localInputMessageID
+            localInputMessageId: localInputMessageID,
+            attachments: attachments
+        )
+    }
+
+    /// The message `messageID`, whose files upload or failed to, leaves the chat with its files; one still waiting in
+    /// the queue leaves it
+    func discardAttachmentMessage(_ messageID: AgentItemID) {
+        if let index = queuedQuestions.firstIndex(where: { $0.userMessageID == messageID }) {
+            queuedQuestions.remove(at: index).attachments.forEach(AgentSupportAttachmentFiles.delete)
+            context?.removeItem(id: messageID, animated: true)
+            synchronizeMessages()
+            notifyStateChanged()
+            return
+        }
+        // A queued message a wallet switch failed leaves its group, and a group left empty takes its failure along
+        for groupIndex in failedQuestionGroups.indices {
+            let group = failedQuestionGroups[groupIndex]
+            guard let index = group.questions.firstIndex(where: { $0.userMessageID == messageID }) else { continue }
+            var questions = group.questions
+            questions.remove(at: index).attachments.forEach(AgentSupportAttachmentFiles.delete)
+            if questions.isEmpty {
+                failedQuestionGroups.remove(at: groupIndex)
+            } else {
+                failedQuestionGroups[groupIndex] = FailedQuestionGroup(
+                    questions: questions, failureID: group.failureID, anchorNativeID: group.anchorNativeID
+                )
+            }
+            context?.removeItem(id: messageID, animated: true)
+            synchronizeMessages()
+            notifyStateChanged()
+            return
+        }
+        guard let nativeID = nativeIDByUIID[messageID] else { return }
+        coordinator.discardAttachmentMessage(messageId: nativeID)
+    }
+
+    /// Sends again the message `messageID` whose files failed to upload, as the same bubble, at the chat's end
+    func retryAttachmentMessage(_ messageID: AgentItemID) {
+        guard canSendMessages, let nativeID = nativeIDByUIID[messageID],
+              let failed = coordinator.takeFailedUpload(messageId: nativeID) else { return }
+        anchorFailedQuestions()
+        coordinator.send(
+            input: .append(text: failed.message.text),
+            entryPoint: coordinator.isDiscussion ? nil : .agentTab,
+            visibleText: failed.message.text,
+            localInputMessageId: nativeID,
+            attachments: failed.attachments
+        )
+    }
+
+    /// How the request for logs `eventMessageID` offers to share them: done once logs went after it, waiting while
+    /// they are prepared, wait in the queue or go
+    private func getLogsRequestState(eventMessageID: String) -> AgentLogsRequestState {
+        let run = coordinator.activeRun
+        return AgentSupportPresentation.getLogsRequestState(
+            messages: coordinator.messages,
+            eventMessageID: eventMessageID,
+            canShare: coordinator.canAttachToSupport,
+            isPreparing: coordinator.isPreparingSupportLogs
+                || queuedQuestions.contains { $0.attachments.contains { $0.kind == .logs } },
+            isSending: { run?.isRunning == true && run?.localInputMessageId == $0 }
         )
     }
 
@@ -1055,6 +1252,7 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
                 userMessageID: next.userMessageID,
                 source: next.source,
                 editContext: nil,
+                attachments: next.attachments,
                 in: context
             )
         }
@@ -1062,14 +1260,32 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
 
     /// The questions that wait for a wallet the user switched from fail together, as a failed send does: their bubbles
     /// stay at the chat's end, with one failure after them, whose Retry asks them again for the current wallet. A
-    /// wallet whose authority is only published again keeps its questions waiting.
+    /// wallet whose authority is only published again keeps its questions waiting. A message held for the consent
+    /// fails so as well once the user switched from its wallet, or once a limit kept it from going as they allowed the
+    /// Agent.
     private func failQuestionsOfPreviousWallet() {
         let accountID = coordinator.activeAccountID
         if isDiscussionSupportRequestPending, discussionSupportAccountId != accountID {
             isDiscussionSupportRequestPending = false
             discussionSupportAccountId = nil
         }
-        let failed = queuedQuestions.filter { $0.accountID != accountID }
+        // The message held for the consent that can no longer go as it is fails first, as it was sent first
+        var failed: [QueuedQuestion] = []
+        if let held = coordinator.takeUnsentPendingConsentRun() {
+            let nativeID = held.localInputMessageId ?? "local-ios-\(UUID().uuidString.lowercased())"
+            let userMessageID = itemID(nativeID: nativeID) ?? UUID()
+            bind(nativeID: nativeID, to: userMessageID)
+            failed.append(QueuedQuestion(
+                text: held.text,
+                userMessageID: userMessageID,
+                nativeID: nativeID,
+                source: .composer,
+                timestamp: context?.message(for: userMessageID)?.timestamp ?? Date(),
+                // Retry asks it for the wallet the user is in then
+                accountID: nil
+            ))
+        }
+        failed += queuedQuestions.filter { $0.accountID != accountID }
         guard !failed.isEmpty else { return }
         queuedQuestions.removeAll { $0.accountID != accountID }
         // They join the questions failed before that stay last, under one failure after them all
@@ -1108,7 +1324,7 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
     private func anchorFailedQuestions() {
         guard let index = failedQuestionGroups.firstIndex(where: { $0.anchorNativeID == nil }) else { return }
         guard let lastNativeID = coordinator.messages.last?.id else {
-            failedQuestionGroups.remove(at: index)
+            deleteAttachments(of: failedQuestionGroups.remove(at: index).questions)
             return
         }
         failedQuestionGroups[index].anchorNativeID = lastNativeID
@@ -1116,7 +1332,22 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
 
     /// An edit or a regeneration from the message `nativeID` replaces the questions a wallet switch failed after it
     private func removeFailedQuestions(from nativeID: String) {
+        let removed = failedQuestionGroups.filter { isFailedQuestionGroup($0, after: nativeID) }
+        guard !removed.isEmpty else { return }
+        deleteAttachments(of: removed.flatMap(\.questions))
         failedQuestionGroups.removeAll { isFailedQuestionGroup($0, after: nativeID) }
+    }
+
+    /// The files of `questions`, which leave the chat
+    private func deleteAttachments(of questions: [QueuedQuestion]) {
+        questions.flatMap(\.attachments).forEach(AgentSupportAttachmentFiles.delete)
+    }
+
+    /// The questions that wait and those a wallet switch failed leave the chat, with their files
+    private func dropQueuedAndFailedQuestions() {
+        deleteAttachments(of: queuedQuestions + failedQuestionGroups.flatMap(\.questions))
+        queuedQuestions.removeAll()
+        failedQuestionGroups.removeAll()
     }
 
     /// The questions of `group` stand after the message `nativeID`: last in the chat, or after it or a later message
@@ -1126,6 +1357,18 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
         guard let index = messages.firstIndex(where: { $0.id == nativeID }),
               let anchorIndex = messages.firstIndex(where: { $0.id == anchorNativeID }) else { return false }
         return anchorIndex >= index
+    }
+
+    /// The declined message leaves the chat with the questions queued behind it, which would only ask again, and
+    /// their texts go back to the field, one per line in the order they were sent
+    func cancelPendingConsentRun() -> String? {
+        let queuedTexts = queuedQuestions.map(\.text)
+        deleteAttachments(of: queuedQuestions)
+        queuedQuestions.removeAll()
+        let texts = [coordinator.cancelPendingConsentRun()].compactMap { $0 } + queuedTexts
+        synchronizeMessages()
+        notifyStateChanged()
+        return texts.isEmpty ? nil : texts.joined(separator: "\n")
     }
 
     func holdQueuedQuestions() {
@@ -1142,8 +1385,7 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
     /// The questions that wait in the chat, and those a wallet switch failed, go after the chat is deleted
     func dropQueuedQuestions() {
         guard !queuedQuestions.isEmpty || !failedQuestionGroups.isEmpty else { return }
-        queuedQuestions.removeAll()
-        failedQuestionGroups.removeAll()
+        dropQueuedAndFailedQuestions()
         synchronizeMessages()
         notifyStateChanged()
     }
@@ -1182,8 +1424,7 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
         guard canClearConversation else { return }
         // The chat cleared is empty again, with a new pick of hints
         coordinator.discardHints()
-        queuedQuestions.removeAll()
-        failedQuestionGroups.removeAll()
+        dropQueuedAndFailedQuestions()
         isClearing = true
         // The answer being written stops, as the cleared thread can't keep it
         coordinator.stopRun()
@@ -1229,6 +1470,11 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
         return replacedNativeIDs.compactMap { uiIDByNativeID[$0] } + failedIDs
     }
 
+    private func checkIsSendingToSupport(source: AgentBackendSendSource) -> Bool {
+        if case .supportRequest = source { return true }
+        return coordinator.isSupportActive
+    }
+
     func regenerateMessage(messageID: AgentItemID) {
         let replacedNativeIDs = getNativeIDsReplacedByRegenerating(messageID: messageID)
         guard let nativeID = replacedNativeIDs.first, let context else { return }
@@ -1261,6 +1507,19 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
             nativeMessageID = nativeID
         }
         return await coordinator.reportProblem(messageId: nativeMessageID, comment: comment)
+    }
+
+    func refreshAttachments(messageID: AgentItemID) async -> [AgentSupportAttachment]? {
+        guard let nativeID = nativeIDByUIID[messageID] else { return nil }
+        return await coordinator.refreshAttachments(messageId: nativeID)
+    }
+
+    func closeSupport() async -> Bool {
+        await coordinator.closeSupport()
+    }
+
+    func rateSupport(_ value: ApiAgentV2AnswerFeedback) async -> Bool {
+        await coordinator.rateSupport(value)
     }
 
     func rateMessage(messageID: AgentItemID, feedback: ApiAgentV2AnswerFeedback?) async -> Bool {
@@ -1367,8 +1626,7 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
         didStop = true
         isDiscussionSupportRequestPending = false
         discussionSupportAccountId = nil
-        queuedQuestions.removeAll()
-        failedQuestionGroups.removeAll()
+        dropQueuedAndFailedQuestions()
         detach()
         coordinator.stop()
     }
@@ -1440,22 +1698,15 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
     private func synchronizeHints(force: Bool = false) {
         let canShowHints = coordinator.hasHydratedMessages && !coordinator.isDiscussion
         let response = canShowHints ? coordinator.hints : nil
-        var hints: [AgentHint] = response?.items.map { item in
-            let copy = AgentV2Copy.hint(item.id)
-            return AgentHint(
-                id: item.id.rawValue,
-                title: copy.title,
-                subtitle: copy.prompt,
-                prompt: copy.prompt,
-                catalogVersion: response?.catalogVersion
-            )
-        } ?? []
         // Contact Support follows the server's suggestions, drawn by the client, once the server's chats it chooses
         // from start to load. It stays when the suggestions fail to load.
-        if response != nil || canShowHints && coordinator.hasHintsLoadFailed, isSupportRequestVisible {
-            hints.append(.supportRequest)
+        let isSupportVisible = (response != nil || canShowHints && coordinator.hasHintsLoadFailed)
+            && isSupportRequestVisible
+            && AgentSupportRequest.isEntryPointVisible(.agentStarterHint, client: coordinator.client)
+        if isSupportVisible && coordinator.supportAvailability.canRequest {
             loadSupportHintThreadsIfNeeded()
         }
+        let hints = AgentSupportRequest.makeStarterHints(AgentV2Copy.starterHints(response), isSupportVisible: isSupportVisible)
         guard force || hints != lastHints else { return }
         lastHints = hints
         context?.setHints(hints, animated: hintsAnimated)
@@ -1473,15 +1724,17 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
                 || !queuedQuestions.isEmpty
                 || coordinator.hasPendingOpenings && !coordinator.messages.isEmpty else { return }
         defer { synchronizeOpeningTypingIndicator() }
-        let needsMessageUpdates = forceMessageUpdates || presentedNews != coordinator.news || presentedDigest != coordinator.digest
-        presentedNews = coordinator.news
-        presentedDigest = coordinator.digest
-        messageReplacement.prune(messages: coordinator.messages)
-
-        var nextInteractions: [AgentItemID: [String: Interaction]] = [:]
         let news = coordinator.nextMessageCursor == nil ? coordinator.news : nil
         // A digest's post stands where a news item's does, with the digest's card in place of the news
         let digest = coordinator.nextMessageCursor == nil ? coordinator.digest : nil
+        let newsAvatar = (news == nil ? nil : coordinator.thread?.id, news == nil ? nil : chatIcon)
+        let needsPostUpdate = presentedNews != news || presentedDigest != digest || presentedNewsAvatar != newsAvatar
+        presentedNews = news
+        presentedDigest = digest
+        presentedNewsAvatar = newsAvatar
+        messageReplacement.prune(messages: coordinator.messages)
+
+        var nextInteractions: [AgentItemID: [String: Interaction]] = [:]
         let nativePost = news.flatMap { news in
             coordinator.messages.first(where: \.newsPost)
                 ?? coordinator.messages.first(where: { $0.role == .user }).flatMap { $0.text == news.headline ? $0 : nil }
@@ -1543,9 +1796,11 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
             ))
         }
         let failedSupportRequest = coordinator.failedSupportRequest
+        // The line of an operator's joining is left out: the header's subtitle names the operator, and their replies do
         let shownMessages = coordinator.messages.filter {
             $0.id != nativePost?.id && $0.id != failedSupportRequest?.message.id
                 && !messageReplacement.ignoredNativeIDs.contains($0.id)
+                && $0.supportEvent?.isOperatorJoined != true
         }
         // A failure shows once: the status row at the end takes the place of the last answer's caption when both show
         // the same failure, the latest run's or that of the limit that blocks sending
@@ -1554,7 +1809,10 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
             ? coordinator.isRunFailure
             : lastFailedAnswer?.error?.code != nil && lastFailedAnswer?.error?.code == coordinator.inputLimitErrorCode
         let failureShownByStatus = isLastFailureShownByStatus ? lastFailedAnswer?.id : nil
-        shouldShowAuthors = AgentSupportPresentation.checkAuthorsShown(in: coordinator.messages)
+        authorHeadNativeIDs = AgentSupportPresentation.checkAuthorsShown(in: coordinator.messages)
+            ? AgentSupportPresentation.getAuthorHeadIDs(in: shownMessages)
+            : []
+        runJoins = AgentSupportPresentation.getRunJoins(in: shownMessages)
         for nativeMessage in shownMessages {
             desired += presentedMessages(
                 nativeMessage,
@@ -1573,6 +1831,10 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
         }
         if let status = statusMessage(interactions: &nextInteractions) {
             desired.append(status)
+        }
+        // Messages whose files failed to upload stay after the answer, each with why under it, until sent again
+        for failed in coordinator.failedUploads {
+            desired += presentedMessages(failed.message, showsFailure: false, interactions: &nextInteractions)
         }
         // The questions a wallet switch failed, their failure, then the questions that wait stay last, below the answer
         // and its failure
@@ -1646,6 +1908,7 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
         }
 
         for item in desired {
+            let needsMessageUpdates = forceMessageUpdates || (item.key == newsPostPresentationKey && needsPostUpdate)
             let wasPresented = previousKeySet.contains(item.key)
             if !wasPresented {
                 if let existing = context.message(for: item.message.id) {
@@ -1708,6 +1971,7 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
         } : nil
         let hasContent = nativeMessage.role == .user
             || !text.isEmpty
+            || !nativeMessage.attachments.isEmpty
             || semanticContent != nil
             || !nativeMessage.actions.isEmpty
             || !getShownFollowups(of: nativeMessage).isEmpty
@@ -1772,7 +2036,9 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
         message.supportEvent = nativeMessage.supportEvent
         message.isPlainText = nativeMessage.role == .operator
         message.isEditingDisabled = coordinator.isSupportActive
-        message.shouldShowAuthor = shouldShowAuthors && nativeMessage.role != .user && nativeMessage.role != .event
+        message.shouldShowAuthor = authorHeadNativeIDs.contains(nativeMessage.id)
+        message.isContinuedInRun = runJoins.continued.contains(nativeMessage.id)
+        message.isContinuingRun = runJoins.continuing.contains(nativeMessage.id)
         if !nativeMessage.tableReferences.isEmpty {
             message.answerBlocks = AgentV2AnswerTables.blocks(
                 nativeMessage.content.text,
@@ -1783,6 +2049,14 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
         }
         message.canRate = nativeMessage.isStoredAsComplete && !nativeMessage.newsPost && !coordinator.isShowingCachedMessages
         message.feedback = nativeMessage.feedback
+        message.attachments = nativeMessage.attachments
+        message.attachmentUpload = coordinator.getAttachmentUpload(messageId: nativeMessage.id)
+        if nativeMessage.supportEvent?.isLogsRequest == true {
+            message.logsRequestState = getLogsRequestState(eventMessageID: nativeMessage.id)
+        }
+        if nativeMessage.id == coordinator.supportRatingMessageId {
+            message.supportRating = AgentSupportRatingPrompt(value: coordinator.supportRating)
+        }
         var presented = [PresentedMessage(key: key, message: message, replacedItemID: replacedItemID)]
         if let failureText {
             presented.append(PresentedMessage(
@@ -2094,6 +2368,8 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
             && lhs.isPlainText == rhs.isPlainText
             && lhs.isEditingDisabled == rhs.isEditingDisabled
             && lhs.shouldShowAuthor == rhs.shouldShowAuthor
+            && lhs.isContinuedInRun == rhs.isContinuedInRun
+            && lhs.isContinuingRun == rhs.isContinuingRun
             && lhs.text == rhs.text
             && lhs.isStreaming == rhs.isStreaming
             && lhs.semanticContent == rhs.semanticContent
@@ -2103,6 +2379,10 @@ private final class AgentV2Backend: AgentBackend, AgentV2CoordinatorObserver {
             && lhs.canRate == rhs.canRate
             && lhs.newsPost == rhs.newsPost
             && lhs.feedback == rhs.feedback
+            && lhs.attachments == rhs.attachments
+            && lhs.attachmentUpload == rhs.attachmentUpload
+            && lhs.logsRequestState == rhs.logsRequestState
+            && lhs.supportRating == rhs.supportRating
     }
 
     private let messagePresentationPrefix = "message:"

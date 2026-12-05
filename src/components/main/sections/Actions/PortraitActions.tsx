@@ -21,6 +21,7 @@ import styles from './PortraitActions.module.scss';
 
 interface OwnProps {
   isTestnet?: boolean;
+  isReadOnly?: boolean;
   isLedger?: boolean;
   stakingStatus: StakingStateStatus;
   isSwapDisabled?: boolean;
@@ -33,6 +34,7 @@ interface OwnProps {
 
 function PortraitActions({
   isTestnet,
+  isReadOnly,
   stakingStatus,
   isStakingDisabled,
   isSwapDisabled,
@@ -91,48 +93,52 @@ function PortraitActions({
           <i className={buildClassName(styles.buttonIcon, 'icon-action-add')} aria-hidden />
           {addBuyButtonName}
         </Button>
-        <WithContextMenu
-          rootRef={containerRef}
-          items={isOffRampDisabled ? SEND_CONTEXT_MENU_ITEMS_WITHOUT_SELL : SEND_CONTEXT_MENU_ITEMS}
-          withBackdrop
-          menuClassName={styles.menu}
-          onItemClick={handleSendMenuItemClick}
-        >
-          {(buttonProps, isMenuOpen) => (
-            <Button
-              {...buttonProps}
-              isSimple
-              className={buildClassName(styles.button, isMenuOpen && styles.buttonActive)}
-              testId={getTestId('header_action_send')}
-              onClick={handleStartTransfer}
-              ref={buttonProps.ref as ElementRef<HTMLButtonElement>}
+        {!isReadOnly && (
+          <>
+            <WithContextMenu
+              rootRef={containerRef}
+              items={isOffRampDisabled ? SEND_CONTEXT_MENU_ITEMS_WITHOUT_SELL : SEND_CONTEXT_MENU_ITEMS}
+              withBackdrop
+              menuClassName={styles.menu}
+              onItemClick={handleSendMenuItemClick}
             >
-              <i className={buildClassName(styles.buttonIcon, 'icon-action-send')} aria-hidden />
-              {sendButtonName}
-            </Button>
-          )}
-        </WithContextMenu>
-        {!isSwapDisabled && (
-          <Button
-            isSimple
-            className={styles.button}
-            testId={getTestId('header_action_swap')}
-            onClick={handleStartSwap}
-          >
-            <i className={buildClassName(styles.buttonIcon, 'icon-action-swap')} aria-hidden />
-            {lang('Trade')}
-          </Button>
-        )}
-        {!isStakingDisabled && (
-          <Button
-            isSimple
-            className={buildClassName(styles.button, stakingStatus !== 'inactive' && styles.button_purple)}
-            testId={getTestId('header_action_earn')}
-            onClick={handleEarnClick}
-          >
-            <i className={buildClassName(styles.buttonIcon, 'icon-action-earn')} aria-hidden />
-            {lang(STAKING_TAB_TEXT_VARIANTS[stakingStatus])}
-          </Button>
+              {(buttonProps, isMenuOpen) => (
+                <Button
+                  {...buttonProps}
+                  isSimple
+                  className={buildClassName(styles.button, isMenuOpen && styles.buttonActive)}
+                  testId={getTestId('header_action_send')}
+                  onClick={handleStartTransfer}
+                  ref={buttonProps.ref as ElementRef<HTMLButtonElement>}
+                >
+                  <i className={buildClassName(styles.buttonIcon, 'icon-action-send')} aria-hidden />
+                  {sendButtonName}
+                </Button>
+              )}
+            </WithContextMenu>
+            {!isSwapDisabled && (
+              <Button
+                isSimple
+                className={styles.button}
+                testId={getTestId('header_action_swap')}
+                onClick={handleStartSwap}
+              >
+                <i className={buildClassName(styles.buttonIcon, 'icon-action-swap')} aria-hidden />
+                {lang('Trade')}
+              </Button>
+            )}
+            {!isStakingDisabled && (
+              <Button
+                isSimple
+                className={buildClassName(styles.button, stakingStatus !== 'inactive' && styles.button_purple)}
+                testId={getTestId('header_action_earn')}
+                onClick={handleEarnClick}
+              >
+                <i className={buildClassName(styles.buttonIcon, 'icon-action-earn')} aria-hidden />
+                {lang(STAKING_TAB_TEXT_VARIANTS[stakingStatus])}
+              </Button>
+            )}
+          </>
         )}
       </div>
     </div>

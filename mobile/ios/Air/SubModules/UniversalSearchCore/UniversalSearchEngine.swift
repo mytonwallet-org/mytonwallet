@@ -350,6 +350,9 @@ public struct UniversalSearchEngine: Sendable {
             return -100
         case .futuresMarket:
             return -200
+        // Below futures too: an add-on's item only names what it is about
+        case .addonItem:
+            return -300
         default:
             return 0
         }
@@ -390,6 +393,8 @@ public struct UniversalSearchEngine: Sendable {
             return 400
         case .futuresMarket:
             return 350
+        case .addonItem:
+            return 325
         case .site where traits.contains(.fromHistory):
             return 300
         case .site:

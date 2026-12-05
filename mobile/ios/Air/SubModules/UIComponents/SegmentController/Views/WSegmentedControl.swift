@@ -384,7 +384,7 @@ public final class WSegmentedControl: UIView, UIScrollViewDelegate {
             let primaryView = UIView()
             primaryView.isUserInteractionEnabled = false
             primaryContainer.addSubview(primaryView)
-            let primaryLabel = makeLabel(title: item.title, color: model.primaryColor, font: selectedFont)
+            let primaryLabel = makeLabel(title: item.title, color: item.selectedColor ?? model.primaryColor, font: selectedFont)
             primaryLabel.isAccessibilityElement = false
             primaryView.addSubview(primaryLabel)
 
@@ -420,12 +420,13 @@ public final class WSegmentedControl: UIView, UIScrollViewDelegate {
     private func applyColors() {
         let primaryColor = model.primaryColor.resolvedColor(with: traitCollection)
         let secondaryColor = model.secondaryColor
-        for views in itemViews {
+        for (views, item) in zip(itemViews, renderedItems) {
             if views.secondaryLabel.textColor != secondaryColor {
                 views.secondaryLabel.textColor = secondaryColor
             }
-            if views.primaryLabel.textColor != primaryColor {
-                views.primaryLabel.textColor = primaryColor
+            let selectedColor = item.selectedColor?.resolvedColor(with: traitCollection) ?? primaryColor
+            if views.primaryLabel.textColor != selectedColor {
+                views.primaryLabel.textColor = selectedColor
             }
             if let arrow = views.arrow, arrow.tintColor != primaryColor {
                 arrow.tintColor = primaryColor

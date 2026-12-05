@@ -17,7 +17,14 @@ jest.mock('../common/accounts', () => ({
   ...jest.requireActual('../common/accounts'),
   fetchStoredChainAccount: jest.fn(),
 }));
-jest.mock('../chains', () => ({ chains: {} }));
+jest.mock('../chains', () => {
+  const chains = {
+    arbitrum: {
+      normalizeAddress: (address: string) => address.toLowerCase(),
+    },
+  };
+  return { __esModule: true, chains, default: chains };
+});
 jest.mock('./perps', () => ({
   getPerpsWallet: jest.requireActual('./perps').getPerpsWallet,
   perpsGetAssets: jest.fn(),
@@ -72,6 +79,16 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
+test('publishes positive USDC at the withdrawal threshold without preparing a withdrawal', async () => {
+  jest.mocked(perpsGetPositions).mockResolvedValue({
+    positionsByChain: { hyperliquid: { spotUsdcAvailable: '0.25', withdrawable: '0', assetPositions: [] } },
+  } as any);
+  const snapshot = await perpsRefreshPositions(accountId);
+
+  expect(snapshot.belowMinimumWithdrawalBalance).toBe('0.25');
+  expect(snapshot.balanceWithdrawal).toBeUndefined();
+});
+
 test('a read is published only when something but its read time changed', async () => {
   await perpsRefreshPositions(accountId);
   jest.setSystemTime(Date.now() + 5 * SEC);
@@ -88,6 +105,21 @@ test('a read is published only when something but its read time changed', async 
   await perpsRefreshPositions(accountId);
   expect(publishedUpdates()).toHaveLength(2);
   expect(publishedUpdates()[1]).toMatchObject({ accountId, totalPnl: '12' });
+});
+
+test('positions are listed by their value, largest first', async () => {
+  const eth = { ...asset, id: 'hyperliquid:hl:ETH', index: 1, wireAssetIndex: 1, name: 'ETH', symbol: 'ETH' };
+  jest.mocked(perpsGetAssets).mockResolvedValue({
+    assetsByChain: { hyperliquid: [asset, eth] }, sections: [], limitsByChain: {},
+  } as any);
+  respondWith(position('10'), { ...position('40'), coin: 'ETH', marginUsed: '300' });
+
+  const { positions } = await perpsRefreshPositions(accountId);
+
+  expect(positions.map(({ assetId, equity }) => ({ assetId, equity }))).toEqual([
+    { assetId: eth.id, equity: '300' },
+    { assetId: asset.id, equity: '55' },
+  ]);
 });
 
 test('a withdrawal that empties the balance publishes the snapshot without its preview', async () => {

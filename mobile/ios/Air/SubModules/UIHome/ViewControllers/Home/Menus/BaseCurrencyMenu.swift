@@ -1,6 +1,6 @@
 //
 //  CurrencyMenu.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by nikstar on 12.09.2025.
 //

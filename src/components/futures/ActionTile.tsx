@@ -4,6 +4,8 @@ import { withGlobal } from '../../global';
 import type { Theme } from '../../global/types';
 
 import { ANIMATED_STICKER_ICON_PX, ANIMATED_STICKER_ICON_SPEED } from '../../config';
+import { selectCurrentAccountSettings } from '../../global/selectors';
+import { ACCENT_COLORS } from '../../util/accentColor/constants';
 import { IS_TOUCH_ENV } from '../../util/windowEnvironment';
 import { ANIMATED_STICKERS_PATHS } from '../ui/helpers/animatedAssets';
 
@@ -30,14 +32,15 @@ interface OwnProps {
 
 interface StateProps {
   theme: Theme;
+  accentColorIndex?: number;
 }
 
-/** The icon keeps the default accent of its animation file, as the whole Perps section does */
 function ActionTile({
-  icon, label, isDisabled, isLoading, theme, onClick,
+  icon, label, isDisabled, isLoading, theme, accentColorIndex, onClick,
 }: OwnProps & StateProps) {
   const appTheme = useAppTheme(theme);
   const stickerPaths = ANIMATED_STICKERS_PATHS[appTheme];
+  const accentColor = accentColorIndex !== undefined ? ACCENT_COLORS[appTheme][accentColorIndex] : undefined;
   const [isAnimating, play, stop] = useFlag();
 
   // The spinner unmounts a playing icon before it reports the end, which would replay it once the spinner hides
@@ -66,6 +69,7 @@ function ActionTile({
           size={ANIMATED_STICKER_ICON_PX}
           speed={ANIMATED_STICKER_ICON_SPEED}
           className={styles.icon}
+          color={accentColor}
           nonInteractive
           forceOnHeavyAnimation
           tgsUrl={stickerPaths[icon]}
@@ -81,5 +85,6 @@ function ActionTile({
 export default memo(withGlobal<OwnProps>((global): StateProps => {
   return {
     theme: global.settings.theme,
+    accentColorIndex: selectCurrentAccountSettings(global)?.accentColorIndex,
   };
 })(ActionTile));

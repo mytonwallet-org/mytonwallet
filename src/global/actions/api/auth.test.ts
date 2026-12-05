@@ -1,9 +1,9 @@
-import type { GlobalState } from '../../types';
+import type { AccountType, GlobalState } from '../../types';
 import {
   AppState, AuthState, SignDataState, TransferState, WalletConnectPayState,
 } from '../../types';
 
-import { callApi } from '../../../api';
+import { callApi, callApiWithThrow } from '../../../api';
 import { enclave, legacyAuth } from '../../../enclave';
 import { holdAccountCreationSession } from '../../helpers/auth';
 import { addActionHandler, getActions, getGlobal, setGlobal } from '../../index';
@@ -19,6 +19,7 @@ jest.mock('../../index', () => ({
 
 jest.mock('../../../api', () => ({
   callApi: jest.fn(() => Promise.resolve(true)),
+  callApiWithThrow: jest.fn(),
 }));
 
 jest.mock('../../../enclave', () => ({
@@ -82,6 +83,44 @@ describe('add-account routing', () => {
     await getHandler(name)(store, actions, payload);
     return store;
   }
+
+  it('removes an imported preview when the user switches accounts during import', async () => {
+    (callApi as jest.Mock).mockImplementationOnce(() => {
+      store = { ...store, isTemporaryViewAccountOpening: undefined };
+      return Promise.resolve({ accountId: 'preview', byChain: {} });
+    });
+
+    await run('openTemporaryViewAccount', makeGlobal({ currentAccountId: ACCOUNT_ID }), {}, {
+      addressByChain: { ton: 'preview-address' },
+    });
+
+    expect(callApiWithThrow).toHaveBeenCalledWith('removeAccount', 'preview', undefined);
+    expect(store.currentTemporaryViewAccountId).toBeUndefined();
+  });
+
+  it('returns to search and restores the wallet if the preview activation reply is lost', async () => {
+    const actions = { showError: jest.fn(), resumeSearch: jest.fn() };
+    let workerAccount = ACCOUNT_ID;
+    (callApi as jest.Mock).mockResolvedValueOnce({ accountId: 'preview', byChain: {} });
+    (callApiWithThrow as jest.Mock).mockImplementation((method, accountId, _, __, expectedId) => {
+      if (method === 'activateAccount' && accountId === 'preview') {
+        workerAccount = accountId;
+        return Promise.reject(new Error('Lost reply'));
+      }
+      if (method === 'activateAccount' && workerAccount === expectedId) workerAccount = accountId;
+      return Promise.resolve();
+    });
+
+    await run('openTemporaryViewAccount', makeGlobal({ currentAccountId: ACCOUNT_ID }), actions, {
+      addressByChain: { ton: 'preview-address' },
+    });
+
+    expect(workerAccount).toBe(ACCOUNT_ID);
+    expect(store.currentTemporaryViewAccountId).toBeUndefined();
+    expect(store.isTemporaryViewAccountOpening).toBeUndefined();
+    expect(actions.resumeSearch).toHaveBeenCalled();
+    (callApiWithThrow as jest.Mock).mockReset();
+  });
 
   // A password entered in the "Add Wallet" modal yields a usage-counted session, which global state
   // cannot recognise as valid. The token it produced is what proves the flow is already authorized.
@@ -771,5 +810,80 @@ describe('account of the card carousel', () => {
 
     expect(store.currentAccountId).toBe(THIRD_ID);
     expect(store.shownCardAccountId).toBeUndefined();
+  });
+});
+
+describe('saving a view wallet', () => {
+  const saveTemporaryAccount = getHandler('saveTemporaryAccount');
+
+  it('drops a search suspended under the wallet, which stays on screen', () => {
+    const VIEW_ID = '1-ton-mainnet';
+    const store = makeGlobal({
+      currentAccountId: ACCOUNT_ID,
+      currentTemporaryViewAccountId: VIEW_ID,
+      accounts: { byId: { [VIEW_ID]: { title: 'View', type: 'view', byChain: {}, isTemporary: true } } },
+      byAccountId: {},
+      search: { isOpen: false, query: 'wallet', suspendedAt: 1 },
+    } as Partial<GlobalState>);
+    const actions = { tryAddNotificationAccount: jest.fn(), showToast: jest.fn() };
+
+    saveTemporaryAccount(store, actions);
+
+    const saved = (setGlobal as jest.Mock).mock.lastCall![0] as GlobalState;
+    expect(saved.currentAccountId).toBe(VIEW_ID);
+    expect(saved.search).toBeUndefined();
+  });
+});
+
+describe('importing another version of a wallet', () => {
+  const importAccountByVersion = getHandler('importAccountByVersion');
+  const ACCOUNT_ID = '1-ton-mainnet';
+  const VERSION_ID = '2-ton-mainnet';
+
+  afterEach(() => {
+    // A view wallet never reaches the queued rejection, which would otherwise fail a later test
+    (enclave.duplicateSecret as jest.Mock).mockReset();
+  });
+
+  async function importVersionOf(type: AccountType) {
+    let store = makeGlobal({
+      currentAccountId: ACCOUNT_ID,
+      accounts: { byId: { [ACCOUNT_ID]: { title: 'Wallet', type, byChain: { ton: { address: 'wallet-address' } } } } },
+      byAccountId: {},
+    } as Partial<GlobalState>);
+    (getGlobal as jest.Mock).mockImplementation(() => store);
+    (setGlobal as jest.Mock).mockImplementation((next: GlobalState) => {
+      store = next;
+    });
+    const showError = jest.fn();
+    (getActions as jest.Mock).mockReturnValue({ showError });
+    (callApi as jest.Mock).mockResolvedValueOnce({
+      isNew: true,
+      accountId: VERSION_ID,
+      byChain: { ton: { address: 'v4-address' } },
+    });
+    // Like the real enclave, which holds no secret for a view or Ledger wallet
+    (enclave.duplicateSecret as jest.Mock).mockRejectedValueOnce(new Error('Enclave: no secret'));
+
+    await importAccountByVersion(store, { showError, tryAddNotificationAccount: jest.fn() }, {
+      version: 'v4R2',
+    });
+
+    return { store, showError };
+  }
+
+  it('switches to another version of a view wallet', async () => {
+    const { store, showError } = await importVersionOf('view');
+
+    expect(showError).not.toHaveBeenCalled();
+    expect(store.currentAccountId).toBe(VERSION_ID);
+    expect(store.accounts!.byId[VERSION_ID]).toMatchObject({ title: 'Wallet v4R2', type: 'view' });
+  });
+
+  it('does not add another version of a Ledger wallet', async () => {
+    const { store, showError } = await importVersionOf('hardware');
+
+    expect(showError).toHaveBeenCalled();
+    expect(store.accounts!.byId[VERSION_ID]).toBeUndefined();
   });
 });

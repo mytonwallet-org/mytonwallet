@@ -50,7 +50,7 @@ jobs:
       build_ios: ${{ steps.plan.outputs.build_ios }}
     steps:
       - name: Checkout the planner
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           sparse-checkout: |
             dev/iosCadenceBuild.mjs
@@ -60,7 +60,7 @@ jobs:
 
       - name: Plan the build
         id: plan
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           SINCE_SHA: ${{ inputs.since_sha }}
           ARCHIVE_ON_HOSTED: ${{ inputs.archive_on_hosted }}
@@ -90,7 +90,7 @@ jobs:
       BUILD_NUMBER: ${{ needs.plan.outputs.build }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
@@ -172,6 +172,7 @@ jobs:
             -derivedDataPath "$GYM_DERIVED_DATA_PATH" \
             -archivePath "$RUNNER_TEMP/Preview.xcarchive" \
             -skipMacroValidation \
+            CRASHLYTICS_COLLECTION_ENABLED=YES \
             CODE_SIGNING_ALLOWED=NO \
             MARKETING_VERSION="$BUILD_VERSION" \
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
@@ -181,10 +182,27 @@ jobs:
           mkdir -p "$RUNNER_TEMP/preview"
           (cd "$RUNNER_TEMP/Preview.xcarchive/Products/Applications" && tar -cf "$RUNNER_TEMP/preview/app.tar" ./*.app)
 
+      - name: Verify and upload Preview dSYMs to Crashlytics
+        id: symbols
+        run: |
+          bash deploy/upload_ios_symbols.sh "$RUNNER_TEMP/Preview.xcarchive" \
+            "$GYM_DERIVED_DATA_PATH/SourcePackages/checkouts/firebase-ios-sdk/Crashlytics/upload-symbols" \
+            "$RUNNER_TEMP/crashlytics/dSYMs.zip"
+
+      - name: Retain Preview dSYMs
+        if: ${{ !cancelled() && steps.symbols.outputs.symbols-packaged == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ios-preview-dsyms-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/crashlytics/dSYMs.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
       # A tar keeps the executable bits of the bundle, which an artifact alone drops.
       - name: Upload the unsigned build
         id: upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ios-preview-unsigned-${{ github.run_attempt }}
           path: ${{ runner.temp }}/preview
@@ -210,7 +228,7 @@ jobs:
       ARCHIVE_ID: ${{ needs.archive.outputs.artifact-id }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 4
           persist-credentials: false
@@ -224,7 +242,7 @@ jobs:
           fi
 
       - name: Download the unsigned build
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           artifact-ids: ${{ env.ARCHIVE_ID }}
           path: ${{ runner.temp }}/unsigned
@@ -309,7 +327,7 @@ jobs:
 
       # setup-ruby's bundler cache is the same shared cache, and this job holds the signing identity.
       - name: Use Ruby
-        uses: ruby/setup-ruby@v1
+        uses: ruby/setup-ruby@dded702b094698505298fa97dd589e6cd7f0db38 # v1.347.0
         with:
           ruby-version: 3.2
           bundler-cache: false
@@ -343,7 +361,7 @@ jobs:
 
       - name: Upload the TestFlight distribution handoff
         id: handoff
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ios-preview-handoff-${{ github.run_attempt }}
           path: ${{ runner.temp }}/signed/testflight-handoff.json
@@ -364,7 +382,7 @@ jobs:
       HANDOFF_ID: ${{ needs.sign-upload.outputs.handoff-id }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
@@ -376,7 +394,7 @@ jobs:
           fi
 
       - name: Download the TestFlight distribution handoff
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           artifact-ids: ${{ env.HANDOFF_ID }}
           path: mobile/ios/App
@@ -390,7 +408,7 @@ jobs:
         run: bash deploy/configure_ios_variant.sh >> "$GITHUB_ENV"
 
       - name: Use Ruby
-        uses: ruby/setup-ruby@v1
+        uses: ruby/setup-ruby@dded702b094698505298fa97dd589e6cd7f0db38 # v1.347.0
         with:
           ruby-version: 3.2
           bundler-cache: false
@@ -425,14 +443,14 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Checkout the anchor
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           sparse-checkout: dev/cadenceAnchor.mjs
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
       - name: Move the anchor tag
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const { moveAnchor } = await import(`${process.env.GITHUB_WORKSPACE}/dev/cadenceAnchor.mjs`);

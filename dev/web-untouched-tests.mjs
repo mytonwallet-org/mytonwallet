@@ -25,6 +25,7 @@ const CASES = {
   'docs only': [{ 'docs/guide.md': '# Guide v2\n' }, 0, 0],
   'native sources only': [{ 'mobile/android/App.kt': 'class App2\n' }, 0, 0],
   'agent tooling only': [{ '.agents/skills/x/SKILL.md': 'x\n', '.claude/commands/x.md': 'x\n' }, 0, 0],
+  'test skills only': [{ 'tests/skills/x/SKILL.md': 'x\n', 'tests/skills/x/agents/openai.yaml': 'x\n' }, 0, 0],
   'root markdown only': [{ 'README.md': '# Readme v2\n' }, 0, 0],
   'a workflow': [{ '.github/workflows/test.yml': 'name: Test 2\n' }, 0, 1],
   'web sources': [{ 'src/index.ts': 'export const a = 1;\n' }, 1, 1],

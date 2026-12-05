@@ -11,8 +11,15 @@ struct AgentSentMessageSource {
         /// The question's text in the chat list's field, drawn from its layers, and the text's font size, for the new
         /// chat's first bubble to grow out of as the chat comes in
         case textPicture(UIImage, fontSize: CGFloat)
-        /// The suggestion tapped: a picture of its title, where the title stood, and the title's font size
-        case suggestion(title: UIImage, titleFrame: CGRect, titleFontSize: CGFloat)
+        /// The suggestion tapped: a picture of its title, where the title stood, and the title's font size, with the
+        /// icon before the title, if it has one, and the colour of its pill
+        case suggestion(
+            title: UIImage,
+            titleFrame: CGRect,
+            titleFontSize: CGFloat,
+            icon: (image: UIImage, frame: CGRect)?,
+            tint: AgentSuggestionTint
+        )
     }
 
     let kind: Kind
@@ -55,7 +62,13 @@ struct AgentSentMessageSource {
         guard button.window != nil, !button.bounds.isEmpty, !UIAccessibility.isReduceMotionEnabled,
               let title = button.makeTitlePicture(in: container) else { return nil }
         return AgentSentMessageSource(
-            kind: .suggestion(title: title.image, titleFrame: title.frame, titleFontSize: AgentSuggestionButton.titleFont.pointSize),
+            kind: .suggestion(
+                title: title.image,
+                titleFrame: title.frame,
+                titleFontSize: AgentSuggestionButton.titleFont.pointSize,
+                icon: button.makeIconPicture(in: container),
+                tint: button.tint
+            ),
             frame: button.convert(button.bounds, to: container),
             time: CACurrentMediaTime()
         )

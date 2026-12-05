@@ -1,7 +1,5 @@
 import React, { memo } from '../../lib/teact/teact';
 
-import type { MediaViewerPictureNews } from '../../global/types';
-
 import formatAgentChatDate from '../agent/helpers/formatAgentChatDate';
 
 import useLang from '../../hooks/useLang';
@@ -9,7 +7,8 @@ import useLang from '../../hooks/useLang';
 import styles from './MediaViewer.module.scss';
 
 interface OwnProps {
-  news: MediaViewerPictureNews;
+  /** When the picture was sent */
+  timestamp: number;
   /** The picture's place among those the viewer pages through, counted from 1 */
   position: number;
   count: number;
@@ -18,13 +17,13 @@ interface OwnProps {
 
 /**
  * Where Telegram shows a photo's sender: the picture's place among several over its date and time, or the date and
- * time alone for a single picture. A click goes back to the news, as Telegram's goes to the message.
+ * time alone for a single picture. A click goes back to the chat, as Telegram's goes to the message.
  */
 function PictureInfo({
-  news, position, count, onClick,
+  timestamp, position, count, onClick,
 }: OwnProps) {
   const lang = useLang();
-  const date = formatAgentChatDate(lang, news.timestamp);
+  const date = formatAgentChatDate(lang, timestamp);
   const dateText = `${date.day}, ${date.time}`;
   const hasCounter = count > 1;
 

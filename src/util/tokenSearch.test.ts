@@ -2,15 +2,15 @@ import type { UserSwapToken } from '../global/types';
 import type { LangFn } from './langProvider';
 
 import { TON_USDT_MAINNET, TRC20_USDT_MAINNET } from '../config';
-import { findTokensByQuery } from './tokenSearch';
+import { findTokensByQuery, getTokenSearchFields } from './tokenSearch';
 
 const lang = ((key: string) => key) as unknown as LangFn;
 
-function makeToken(slug: string, overrides: Partial<UserSwapToken> = {}): UserSwapToken {
+function makeToken(tokenId: string, overrides: Partial<UserSwapToken> = {}): UserSwapToken {
   return {
-    slug,
-    name: slug,
-    symbol: slug.toUpperCase(),
+    tokenId,
+    name: tokenId,
+    symbol: tokenId.toUpperCase(),
     chain: 'ethereum',
     amount: 0n,
     price: 0,
@@ -22,19 +22,31 @@ function makeToken(slug: string, overrides: Partial<UserSwapToken> = {}): UserSw
   };
 }
 
-function findSlugs(tokens: UserSwapToken[], query: string, trackedSlugs?: string[]) {
-  return findTokensByQuery(lang, tokens, query, trackedSlugs).map(({ slug }) => slug);
+function findTokenIds(tokens: UserSwapToken[], query: string, trackedTokenIds?: string[]) {
+  return findTokensByQuery(lang, tokens, query, trackedTokenIds).map(({ tokenId }) => tokenId);
 }
 
-it('ranks an exact slug, then an exact name, then a name prefix, then a substring', () => {
+it('ranks a coin, then an exact name, then a name prefix, then a substring', () => {
   const tokens = [
     makeToken('robinhood-coin', { name: 'Coinbase', symbol: 'COIN', chain: 'robinhood' }),
     makeToken('ethereum-based1', { name: 'Based one', symbol: 'BASED1' }),
     makeToken('base-cbeth', { name: 'Coinbase Wrapped Staked ETH', symbol: 'cbETH', chain: 'base', label: 'Base' }),
-    makeToken('base', { name: 'Ethereum', symbol: 'ETH', chain: 'base', label: 'Base' }),
+    makeToken('base:native', { name: 'Ethereum', symbol: 'ETH', chain: 'base', label: 'Base' }),
   ];
 
-  expect(findSlugs(tokens, 'Base')).toEqual(['base', 'base-cbeth', 'ethereum-based1', 'robinhood-coin']);
+  expect(findTokenIds(tokens, 'Base')).toEqual(['base:native', 'base-cbeth', 'ethereum-based1', 'robinhood-coin']);
+});
+
+it('puts a coin above an equally relevant held look-alike', () => {
+  const tokens = [
+    makeToken('ton-lookalike-eth', { name: 'Ether', symbol: 'ETH', chain: 'ton', amount: 1n }),
+    makeToken('ethereum:native', { name: 'Ethereum', symbol: 'ETH', chain: 'ethereum' }),
+    makeToken('ton-lookalike-toncoin', { name: 'Toncoin', symbol: 'TONCOIN', chain: 'ton', amount: 1n }),
+    makeToken('ton:native', { name: 'Toncoin', symbol: 'TON', chain: 'ton' }),
+  ];
+
+  expect(findTokenIds(tokens, 'eth')[0]).toBe('ethereum:native');
+  expect(findTokenIds(tokens, 'toncoin')[0]).toBe('ton:native');
 });
 
 it('puts held, then tracked, then popular tokens first among equal matches', () => {
@@ -45,64 +57,81 @@ it('puts held, then tracked, then popular tokens first among equal matches', () 
     makeToken('d-usdt', { symbol: 'USDT', amount: 1n }),
   ];
 
-  expect(findSlugs(tokens, 'usdt', ['c-usdt'])).toEqual(['d-usdt', 'c-usdt', 'b-usdt', 'a-usdt']);
+  expect(findTokenIds(tokens, 'usdt', ['c-usdt'])).toEqual(['d-usdt', 'c-usdt', 'b-usdt', 'a-usdt']);
 });
 
 it('puts trusted USDT in the display chain order above an equally relevant held look-alike', () => {
   const tokens = [
     makeToken('ton-lookalike', { symbol: 'USDT', chain: 'ton', amount: 1n }),
-    makeToken(TRC20_USDT_MAINNET.slug, { symbol: 'USDT', chain: 'tron' }),
-    makeToken(TON_USDT_MAINNET.slug, { symbol: 'USDT', chain: 'ton' }),
-    makeToken('toncoin', { name: 'Toncoin', symbol: 'TON', chain: 'ton' }),
+    makeToken(TRC20_USDT_MAINNET.tokenId, { symbol: 'USDT', chain: 'tron' }),
+    makeToken(TON_USDT_MAINNET.tokenId, { symbol: 'USDT', chain: 'ton' }),
+    makeToken('ton:native', { name: 'Toncoin', symbol: 'TON', chain: 'ton' }),
   ];
 
-  expect(findSlugs(tokens, 'usdt')).toEqual([TON_USDT_MAINNET.slug, TRC20_USDT_MAINNET.slug, 'ton-lookalike']);
-  expect(findSlugs(tokens, 'ton')[0]).toBe('toncoin');
+  expect(findTokenIds(tokens, 'usdt')).toEqual([TON_USDT_MAINNET.tokenId, TRC20_USDT_MAINNET.tokenId, 'ton-lookalike']);
+  expect(findTokenIds(tokens, 'ton')[0]).toBe('ton:native');
 });
 
-it('breaks full ties by slug', () => {
-  const tokens = ['c-dai', 'a-dai', 'b-dai'].map((slug) => makeToken(slug, { symbol: 'DAI' }));
+it('finds the trusted USD₮ by `usdt` and puts it above a held look-alike', () => {
+  const tokens = [
+    makeToken('ton-lookalike', { symbol: 'USDT', chain: 'ton', amount: 1n }),
+    makeToken(TON_USDT_MAINNET.tokenId, { symbol: TON_USDT_MAINNET.symbol, chain: 'ton' }),
+  ];
 
-  expect(findSlugs(tokens, 'dai')).toEqual(['a-dai', 'b-dai', 'c-dai']);
+  expect(findTokenIds(tokens, 'usdt')).toEqual([TON_USDT_MAINNET.tokenId, 'ton-lookalike']);
+});
+
+it('breaks full ties by tokenId', () => {
+  const tokens = ['c-dai', 'a-dai', 'b-dai'].map((tokenId) => makeToken(tokenId, { symbol: 'DAI' }));
+
+  expect(findTokenIds(tokens, 'dai')).toEqual(['a-dai', 'b-dai', 'c-dai']);
 });
 
 it('recovers one typo, including in the leading characters', () => {
   const tokens = [makeToken('bitcoin', { name: 'Bitcoin', symbol: 'BTC' })];
 
-  expect(findSlugs(tokens, 'xitcoin')).toEqual(['bitcoin']);
-  expect(findSlugs(tokens, 'bitcon')).toEqual(['bitcoin']);
-  expect(findSlugs(tokens, 'bitcoiin')).toEqual(['bitcoin']);
-  expect(findSlugs(tokens, 'bitocin')).toEqual([]);
+  expect(findTokenIds(tokens, 'xitcoin')).toEqual(['bitcoin']);
+  expect(findTokenIds(tokens, 'bitcon')).toEqual(['bitcoin']);
+  expect(findTokenIds(tokens, 'bitcoiin')).toEqual(['bitcoin']);
+  expect(findTokenIds(tokens, 'bitocin')).toEqual([]);
 });
 
 it('requires stop words of a multiword query to match whole words', () => {
   const tokens = [
-    makeToken('toncoin', { name: 'Toncoin', symbol: 'TON', chain: 'ton' }),
+    makeToken('ton:native', { name: 'Toncoin', symbol: 'TON', chain: 'ton' }),
     makeToken('isle', { name: 'Isle', symbol: 'ISL' }),
   ];
 
-  expect(findSlugs(tokens, 'what is toncoin')).toEqual(['toncoin']);
-  expect(findSlugs(tokens, 'is')).toEqual(['isle']);
+  expect(findTokenIds(tokens, 'what is toncoin')).toEqual(['ton:native']);
+  expect(findTokenIds(tokens, 'is')).toEqual(['isle']);
 });
 
 it('matches a long unbroken query only as an exact address', () => {
   const address = 'EQBynBO23ywHy_CgarY9NK9FTz0yDsG82PtcbSTQgGoXwiuA';
   const tokens = [makeToken('ton-jetton', { name: 'Jetton', chain: 'ton', tokenAddress: address })];
 
-  expect(findSlugs(tokens, address)).toEqual(['ton-jetton']);
-  expect(findSlugs(tokens, address.slice(0, 30))).toEqual([]);
+  expect(findTokenIds(tokens, address)).toEqual(['ton-jetton']);
+  expect(findTokenIds(tokens, address.slice(0, 30))).toEqual([]);
 });
 
 it('matches Cyrillic queries through transliteration', () => {
   const tokens = [
-    makeToken('toncoin', { name: 'Toncoin', symbol: 'TON', chain: 'ton' }),
+    makeToken('ton:native', { name: 'Toncoin', symbol: 'TON', chain: 'ton' }),
     makeToken('bitcoin', { name: 'Bitcoin', symbol: 'BTC' }),
   ];
 
-  expect(findSlugs(tokens, 'тон')).toEqual(['toncoin']);
-  expect(findSlugs(tokens, 'биткоин')).toEqual(['bitcoin']);
+  expect(findTokenIds(tokens, 'тон')).toEqual(['ton:native']);
+  expect(findTokenIds(tokens, 'биткоин')).toEqual(['bitcoin']);
 });
 
 it('finds nothing for a query without letters or digits', () => {
-  expect(findSlugs([makeToken('toncoin')], ' $ ')).toEqual([]);
+  expect(findTokenIds([makeToken('ton:native')], ' $ ')).toEqual([]);
+});
+
+it('keeps the fields of a token whose price or balance update replaces the token object', () => {
+  const token = makeToken('ton:native', { name: 'Toncoin', symbol: 'TON', chain: 'ton' });
+  const fields = getTokenSearchFields(lang, token);
+
+  expect(getTokenSearchFields(lang, { ...token, price: 3.2, amount: 5n })).toBe(fields);
+  expect(getTokenSearchFields(lang, { ...token, name: 'Gram' })).not.toBe(fields);
 });

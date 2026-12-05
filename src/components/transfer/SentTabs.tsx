@@ -10,7 +10,7 @@ import getTestId from '../../util/getTestId';
 import { vibrate } from '../../util/haptics';
 import { compact } from '../../util/iteratees';
 import { openMultisend } from '../../util/openMultisend';
-import { getChainBySlug } from '../../util/tokens';
+import { getChainByTokenId } from '../../util/tokens';
 
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
@@ -90,7 +90,7 @@ function SentTabs({ className, isActive, isOffRampAllowed }: OwnProps & StatePro
 }
 
 export default memo(withGlobal((global): StateProps => {
-  const chain = getChainBySlug(global.currentTransfer.tokenSlug);
+  const chain = getChainByTokenId(global.currentTransfer.tokenId);
 
   return {
     isOffRampAllowed: selectIsOffRampAllowed(global, chain),

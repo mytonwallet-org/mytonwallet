@@ -3,7 +3,7 @@ import Dependencies
 import GRDB
 import UIKit
 import XCTest
-import UIComponents
+@testable import UIComponents
 import UIReceive
 import UISettings
 import UIUniversalSearch
@@ -15,6 +15,7 @@ import WalletResources
 
 @MainActor
 final class RootSearchRestorationTests: XCTestCase {
+    private var previousConfig: ApiUpdate.UpdateConfig?
     private var previousTabIds: [AppTabId] = []
 
     override func invokeTest() {
@@ -29,7 +30,11 @@ final class RootSearchRestorationTests: XCTestCase {
             try makeMigrator().migrate(db)
             SettingsStore.liveValue.use(db: db)
             UIView.setAnimationsEnabled(false)
-            previousTabIds = AppTabManager.shared.orderedTabIds
+            previousConfig = ConfigStore.shared.config
+            ConfigStore.shared.config = try JSONDecoder().decode(ApiUpdate.UpdateConfig.self, from: Data(#"{"isFuturesEnabled":true}"#.utf8))
+            AppTabManager.shared.updateFuturesAvailability()
+            AppTabManager.shared.updateAddonAvailability()
+            previousTabIds = AppTabManager.shared.configuredTabIds
             AppTabManager.shared.resetToDefault()
         }
     }
@@ -37,6 +42,9 @@ final class RootSearchRestorationTests: XCTestCase {
     override func tearDown() {
         MainActor.assumeIsolated {
             AppTabManager.shared.setTabIds(previousTabIds)
+            ConfigStore.shared.config = previousConfig
+            AppTabManager.shared.updateFuturesAvailability()
+            AppTabManager.shared.updateAddonAvailability()
             SettingsStore.liveValue.clean()
             UIView.setAnimationsEnabled(true)
         }
@@ -45,7 +53,7 @@ final class RootSearchRestorationTests: XCTestCase {
 
     @available(iOS 17.0, *)
     func testClosingSearchCrossfadesPlaceholderAtDestinationWidth() async throws {
-        let keys = [ToolbarSettings.accountsKey, ToolbarSettings.scanKey, ToolbarSettings.sharedBackgroundKey]
+        let keys = [ToolbarSettings.accountsKey, ToolbarSettings.scanKey]
         let previous = keys.map { ($0, UserDefaults.standard.object(forKey: $0)) }
         defer {
             previous.forEach { UserDefaults.standard.set($0.1, forKey: $0.0) }
@@ -88,7 +96,7 @@ final class RootSearchRestorationTests: XCTestCase {
 
     @available(iOS 17.0, *)
     func testToolbarPreferencesSurviveIPadWindowLayoutAndSearchChanges() async throws {
-        let keys = [ToolbarSettings.accountsKey, ToolbarSettings.scanKey, ToolbarSettings.sharedBackgroundKey]
+        let keys = [ToolbarSettings.accountsKey, ToolbarSettings.scanKey]
         let previous = keys.map { ($0, UserDefaults.standard.object(forKey: $0)) }
         defer {
             previous.forEach { UserDefaults.standard.set($0.1, forKey: $0.0) }
@@ -99,27 +107,29 @@ final class RootSearchRestorationTests: XCTestCase {
         defer { window.isHidden = true }
         let controller = root.searchController
         let toolbar = controller.searchToolbar
-        for shared in [true, false] {
-            UserDefaults.standard.set(shared, forKey: ToolbarSettings.sharedBackgroundKey)
-            ToolbarSettings.notifyDidChange()
-            for sizeClass: UIUserInterfaceSizeClass in [.regular, .compact, .regular] {
-                window.frame.size.width = sizeClass == .regular ? 1024 : 500
-                changeLayout(root, to: sizeClass)
-                try await settle(window)
-                let scan = try XCTUnwrap(toolbar.scanButtonPresentationSourceView)
-                XCTAssertFalse(toolbar.accountsButton.isHidden)
-                XCTAssertEqual(toolbar.homeConfiguration, .init(showsAccounts: true, showsScan: true, sharesBackground: shared))
-                for control in [toolbar.searchButtonPresentationSourceView, toolbar.accountsButton, scan, toolbar.trailingButtonView] {
-                    XCTAssertTrue(toolbar.bounds.contains(control.convert(control.bounds, to: toolbar)))
-                }
-                controller.openSearch()
-                try await settle(window)
-                XCTAssertNil(toolbar.scanButtonPresentationSourceView)
-                controller.closeSearch()
-                try await settle(window)
-                XCTAssertTrue(toolbar.scanButtonPresentationSourceView === scan)
-                XCTAssertFalse(toolbar.accountsButton.isHidden)
+        ToolbarSettings.notifyDidChange()
+        let configuration = HomeToolbarConfiguration(showsAccounts: true, showsScan: true)
+        for sizeClass: UIUserInterfaceSizeClass in [.regular, .compact, .regular] {
+            window.frame.size.width = sizeClass == .regular ? 1024 : 500
+            changeLayout(root, to: sizeClass)
+            try await settle(window)
+            // The split layout keeps the settings in its sidebar, so its toolbar has no account button
+            let isSplit = sizeClass == .regular
+            let scan = try XCTUnwrap(toolbar.scanButtonPresentationSourceView)
+            XCTAssertEqual(toolbar.accountsButton.isHidden, isSplit)
+            XCTAssertEqual(toolbar.homeConfiguration, isSplit ? configuration.hiding([.accounts]) : configuration)
+            let controls = [toolbar.searchButtonPresentationSourceView, scan, toolbar.trailingButtonView]
+                + (isSplit ? [] : [toolbar.accountsButton as UIView])
+            for control in controls {
+                XCTAssertTrue(toolbar.bounds.contains(control.convert(control.bounds, to: toolbar)))
             }
+            controller.openSearch()
+            try await settle(window)
+            XCTAssertNil(toolbar.scanButtonPresentationSourceView)
+            controller.closeSearch()
+            try await settle(window)
+            XCTAssertTrue(toolbar.scanButtonPresentationSourceView === scan)
+            XCTAssertEqual(toolbar.accountsButton.isHidden, isSplit)
         }
     }
 
@@ -327,7 +337,10 @@ final class RootSearchRestorationTests: XCTestCase {
 
     func testAgentIsAnOptionalDefaultTabIncludingSavedOrders() {
         let tabs = AppTabManager.shared
-        XCTAssertEqual(AppTabManager.defaultTabIds, [.wallet, .market, .agent, .explore, .settings])
+        XCTAssertEqual(
+            AppTabManager.defaultTabIds.filter { AppTabAddons.addon(for: $0) == nil },
+            [.wallet, .market, .news, .futures, .agent, .explore, .settings]
+        )
         XCTAssertTrue(tabs.registeredTabIds.contains(.agent))
         XCTAssertFalse(AppTabId.agent.isRequired)
         XCTAssertEqual(tabs.validatedTabOrder(from: ["market", "agent", "wallet", "settings"]),
@@ -335,12 +348,12 @@ final class RootSearchRestorationTests: XCTestCase {
         XCTAssertEqual(tabs.validatedTabOrder(from: ["market", "wallet", "settings"]),
                        [.market, .wallet, .settings])
         XCTAssertEqual(tabs.validatedTabOrder(from: ["agent", "agent", "wallet", "unknown", "settings"]),
-                       [.agent, .wallet, .settings])
+                       [.agent, .wallet, .market, .settings])
     }
 
     @available(iOS 17.0, *)
     func testBothLayoutsOpenOnTheFirstTabInTheUserOrder() async throws {
-        AppTabManager.shared.setTabIds([.market, .wallet, .agent, .explore, .settings])
+        AppTabManager.shared.setTabIds([.market, .wallet, .futures, .agent, .explore, .settings])
         for sizeClass in [UIUserInterfaceSizeClass.compact, .regular] {
             let (root, window) = host(sizeClass)
             try await settle(window)
@@ -363,7 +376,7 @@ final class RootSearchRestorationTests: XCTestCase {
             findDescendants(of: sidebar.view).lazy.compactMap { $0 as? UICollectionView }.first { $0.delegate === sidebar }
         )
         let tabIds = AppTabManager.shared.orderedTabIds.filter { !sidebar.hiddenTabIds.contains($0) }
-        XCTAssertEqual(tabIds, AppTabManager.defaultTabIds)
+        XCTAssertEqual(tabIds, AppTabManager.defaultTabIds.filter(AppTabManager.shared.isAvailable))
         // No other section of the sidebar has as many rows as the tabs
         let section = try XCTUnwrap((0..<collectionView.numberOfSections).first {
             collectionView.numberOfItems(inSection: $0) == tabIds.count
@@ -382,9 +395,15 @@ final class RootSearchRestorationTests: XCTestCase {
         }
 
         try await drag(from: 1, to: tabIds.count - 1)
-        XCTAssertEqual(AppTabManager.shared.orderedTabIds, [.wallet, .agent, .explore, .settings, .market])
+        XCTAssertEqual(
+            AppTabManager.shared.orderedTabIds,
+            [.wallet, .news, .futures, .agent, .explore, .settings, .market]
+        )
         try await drag(from: tabIds.count - 1, to: 0)
-        XCTAssertEqual(AppTabManager.shared.orderedTabIds, [.market, .wallet, .agent, .explore, .settings])
+        XCTAssertEqual(
+            AppTabManager.shared.orderedTabIds,
+            [.market, .wallet, .news, .futures, .agent, .explore, .settings]
+        )
         XCTAssertEqual(collectionView.numberOfItems(inSection: section), tabIds.count)
     }
 
@@ -448,7 +467,8 @@ final class RootSearchRestorationTests: XCTestCase {
         let pop = AgentBarTransitionCoordinator(style: .none, from: UIViewController(), to: root)
         host.navigation.stubTransitionCoordinator = pop
         controller.updateForNavigation(showing: root, isShowingRoot: true, in: host.navigation)
-        XCTAssertEqual(bar.alpha, 0, "A navigation pop still carries the field back onto the root")
+        // A glass bar keeps its look under any alpha, so it stays as it is through a pop and doesn't fade in
+        XCTAssertEqual(bar.alpha, IOS_26_MODE_ENABLED ? 1 : 0, "A navigation pop still carries the field back onto the root")
         pop.completeTransition()
         XCTAssertEqual(pop.animationCount, 1)
         XCTAssertFalse(bar.isHidden)
@@ -691,83 +711,6 @@ final class RootSearchRestorationTests: XCTestCase {
         }
     }
 
-    @available(iOS 17.0, *)
-    func testOpeningNewsKeepsEmptyListSuggestionsInPlaceThroughPushAndPop() async throws {
-        try XCTSkipIf(UIAccessibility.isReduceMotionEnabled, "This checks UIKit navigation in motion")
-        let (root, window) = host(.compact)
-        defer { window.isHidden = true }
-        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
-            window.windowScene = scene
-            window.frame = scene.coordinateSpace.bounds
-            window.makeKeyAndVisible()
-        } else {
-            window.frame.size = CGSize(width: 402, height: 874)
-        }
-        let hints = ["What can you do?", "How swaps work", "What is staking", "Wallet security"].enumerated().map {
-            AgentHint(id: "hint:\($0.offset)", title: $0.element, subtitle: "", prompt: $0.element)
-        }
-        installAgentList(in: root, hasConsent: true, suggestions: hints)
-        selectTab(.agent, in: root)
-        try await settle(window)
-        let navigation = try navigation(root)
-        let tabs = try XCTUnwrap(navigation.viewControllers.first as? TopTabsRootViewController)
-        let list = try XCTUnwrap(tabs.visibleContentProviderViewController as? AgentThreadListVC)
-        let suggestions = try XCTUnwrap(findView(in: list.view, accessibilityIdentifier: "agent_suggestions"))
-        let collection = try XCTUnwrap(findView(in: list.view, accessibilityIdentifier: "AgentThreadList") as? UICollectionView)
-        for _ in 0..<50 where suggestions.isHidden || suggestions.bounds.height == 0 || collection.numberOfSections == 0 {
-            try await Task.sleep(for: .milliseconds(20))
-            window.layoutIfNeeded()
-        }
-        XCTAssertFalse(suggestions.isHidden)
-        XCTAssertGreaterThan(suggestions.bounds.height, 100)
-        XCTAssertEqual(collection.numberOfItems(inSection: 0), 1)
-        XCTAssertFalse(list.bottomBar.isDescendant(of: list.view), "The real root owns the list's question field")
-        let restingBottomInset = list.view.bounds.maxY - suggestions.frame.maxY
-        UIView.setAnimationsEnabled(true)
-
-        func sampleTransition(_ name: String) async throws {
-            var maximumDrift: CGFloat = 0
-            var sampleCount = 0
-            var image: UIImage?
-            let deadline = ContinuousClock.now.advanced(by: .seconds(3))
-            while navigation.transitionCoordinator != nil, ContinuousClock.now < deadline {
-                try await Task.sleep(for: .milliseconds(16))
-                window.layoutIfNeeded()
-                guard suggestions.window === window else { continue }
-                let shown = suggestions.convertAsShown(to: list.view)
-                let bounds = list.view.layer.presentation()?.bounds ?? list.view.bounds
-                let drift = abs(bounds.maxY - shown.maxY - restingBottomInset)
-                maximumDrift = max(maximumDrift, drift)
-                sampleCount += 1
-                if sampleCount == 6 {
-                    image = UIGraphicsImageRenderer(size: window.bounds.size).image { _ in
-                        window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
-                    }
-                }
-            }
-            XCTAssertNil(navigation.transitionCoordinator, "Navigation must finish")
-            XCTAssertGreaterThan(sampleCount, 2, "The test must inspect the moving screen")
-            XCTAssertLessThanOrEqual(maximumDrift, 1, "\(name): suggestions moved vertically inside the departing list")
-            if let image {
-                let attachment = XCTAttachment(image: image)
-                attachment.name = "\(name) — suggestions keep their place in the moving list"
-                attachment.lifetime = .keepAlways
-                add(attachment)
-            }
-        }
-
-        for attempt in 1...2 {
-            list.collectionView(collection, didSelectItemAt: IndexPath(item: 0, section: 0))
-            XCTAssertTrue(navigation.topViewController is AgentNewsFeedVC)
-            try await sampleTransition("News push \(attempt)")
-            navigation.popViewController(animated: true)
-            try await sampleTransition("News pop \(attempt)")
-            try await settle(window)
-            XCTAssertEqual(suggestions.frame.maxY, list.bottomBar.convert(list.bottomBar.bounds, to: list.view).minY - 26,
-                           accuracy: 0.5, "Returning to the list restores its spacing above the field")
-        }
-    }
-
     func testDeletingTheTopChatRestoresTheAgentToolbar() async throws {
         for initial: UIUserInterfaceSizeClass in [.compact, .regular] {
             let (root, window) = host(initial)
@@ -827,7 +770,7 @@ final class RootSearchRestorationTests: XCTestCase {
     }
 
     @available(iOS 17.0, *)
-    func testHiddenAgentPushLinksOpenTheirTargetsModally() throws {
+    func testHiddenNewsPushLinksOpenTheirTargetsModally() throws {
         AppTabManager.shared.setTabIds([.wallet, .market, .explore, .settings])
         let urls = [
             "https://my.tt/agent?news=307",
@@ -837,12 +780,12 @@ final class RootSearchRestorationTests: XCTestCase {
             for url in urls {
                 let link = try XCTUnwrap(Deeplink(url: XCTUnwrap(URL(string: url))))
                 let newsTarget = UIViewController()
-                let list = AgentThreadListVC()
+                let news = AgentNewsTabVC(userDefaults: try XCTUnwrap(UserDefaults(suiteName: "news-links-\(UUID())")))
                 var requestedTabs: [AppTabId] = []
                 var path: [UIViewController] = []
                 func recordModalRequest(_ id: AppTabId, from _: UIViewController, makePath: (UIViewController) -> [UIViewController]) {
                     requestedTabs.append(id)
-                    path = makePath(list)
+                    path = makePath(news)
                 }
                 if sizeClass == .compact {
                     let compact = TopTabsRootViewController()
@@ -861,18 +804,19 @@ final class RootSearchRestorationTests: XCTestCase {
                     default: return XCTFail("Expected an Agent push link")
                     }
                 }
-                XCTAssertEqual(requestedTabs, [.agent])
-                XCTAssertEqual(path.count, 1)
+                XCTAssertEqual(requestedTabs, [.news])
                 switch link {
                 case .agentNews:
+                    XCTAssertEqual(path.count, 1)
                     XCTAssertTrue(path.first === newsTarget)
                 case .agentDigest(let id):
-                    let feed = try XCTUnwrap(path.first as? AgentNewsFeedVC)
-                    let model = try XCTUnwrap(Mirror(reflecting: feed).children.first { $0.label == "model" }?.value as? AgentNewsFeedModel)
-                    XCTAssertEqual(model.requestedDigestId, id)
+                    // The tab opens at the digest itself, with nothing over it
+                    XCTAssertTrue(path.isEmpty)
+                    let requested = Mirror(reflecting: news).children.first { $0.label == "requestedDigestId" }?.value
+                    XCTAssertEqual(requested as? String, id)
                 default: break
                 }
-                XCTAssertFalse(AppTabManager.shared.contains(.agent))
+                XCTAssertFalse(AppTabManager.shared.contains(.news))
             }
         }
     }
@@ -928,7 +872,7 @@ final class RootSearchRestorationTests: XCTestCase {
     }
 
     @available(iOS 17.0, *)
-    func testHiddenAgentListSelectsVisibleTabAcrossLayoutChanges() async throws {
+    func testHiddenAgentLeavesTheVisibleTabAcrossLayoutChanges() async throws {
         AppTabManager.shared.setTabIds([.wallet, .market, .explore, .settings])
         let (root, window) = host(.compact)
         defer { window.isHidden = true }
@@ -936,7 +880,7 @@ final class RootSearchRestorationTests: XCTestCase {
         for _ in 0..<2 {
             selectTab(.agent, in: root)
             try await settle(window)
-            XCTAssertEqual(currentTab(root), .agent)
+            XCTAssertEqual(currentTab(root), .wallet)
             XCTAssertEqual(try navigation(root).viewControllers.count, 1)
 
             changeLayout(root, to: .regular)
@@ -950,81 +894,6 @@ final class RootSearchRestorationTests: XCTestCase {
             changeLayout(root, to: .compact)
             try await settle(window)
             XCTAssertEqual(currentTab(root), .wallet)
-            XCTAssertEqual(try navigation(root).viewControllers.count, 1)
-        }
-    }
-
-    @available(iOS 17.0, *)
-    func testHiddenAgentChatPreservesVisibleBackStackAndSearchAcrossLayoutChanges() async throws {
-        AppTabManager.shared.setTabIds([.wallet, .market, .explore, .settings])
-        let thread = try JSONDecoder().decode(ApiAgentV2ThreadSummary.self, from: Data(#"""
-        {"id":"hidden-agent-thread","revision":2,"title":"Hidden chat","createdAt":"2026-10-01T00:00:00.000Z","updatedAt":"2026-10-02T00:00:00.000Z","lastActivityAt":"2026-10-02T00:00:00.000Z","messageCount":2}
-        """#.utf8))
-
-        let scenarios: [(hasSearch: Bool, visibleTab: AppTabId)] = [
-            (false, .wallet),
-            (true, .wallet),
-            (false, .market),
-        ]
-        for (hasSearch, visibleTab) in scenarios {
-            let (root, window) = host(.compact)
-            defer { window.isHidden = true }
-            selectTab(visibleTab, in: root)
-            try await settle(window)
-            let detail = UIViewController()
-            try navigation(root).pushViewController(detail, animated: false)
-            try await settle(window)
-            selectTab(.agent, in: root)
-            try await settle(window)
-            if hasSearch {
-                root.searchController.openSearch()
-                try await settle(window)
-                root.searchController.universalSearchViewController?.restoresKeyboard = false
-                root.searchController.searchToolbar.endEditing()
-                root.searchController.searchToolbar.onTextChange?("ton")
-            }
-            let search = root.searchController.universalSearchViewController
-            let chat = AgentEntryPoint.makeRootViewController(thread: thread)
-            if hasSearch {
-                XCTAssertTrue(root.searchController.pushFromSearch(chat))
-            } else {
-                try navigation(root).pushViewController(chat, animated: false)
-            }
-            try await settle(window)
-            if visibleTab != .wallet {
-                selectTab(visibleTab, in: root)
-                try await settle(window)
-            }
-            let deadline = search?.returnDeadline
-            var expectedPath: [UIViewController] = [detail]
-            if let search { expectedPath.append(search) }
-            expectedPath.append(chat)
-
-            for sizeClass: UIUserInterfaceSizeClass in [.regular, .compact, .regular, .compact] {
-                changeLayout(root, to: sizeClass)
-                try await settle(window)
-                let navigation = try navigation(root)
-                XCTAssertEqual(currentTab(root), visibleTab)
-                XCTAssertTrue(navigation.topViewController === chat)
-                XCTAssertTrue(navigation.viewControllers.dropFirst().elementsEqual(expectedPath, by: { $0 === $1 }))
-                XCTAssertTrue(root.searchController.universalSearchViewController === search)
-                XCTAssertEqual(search?.returnDeadline, deadline)
-                if let split = root.children.first as? SplitRootViewController {
-                    XCTAssertTrue(split.searchNavigationController === navigation)
-                }
-            }
-
-            try navigation(root).popViewController(animated: false)
-            try await settle(window)
-            if hasSearch {
-                XCTAssertTrue(root.searchController.isSearchVisible)
-                XCTAssertEqual(search?.fieldConfiguration.text, "ton")
-                root.searchController.closeSearch()
-                try await settle(window)
-            }
-            XCTAssertTrue(try navigation(root).topViewController === detail)
-            try navigation(root).popViewController(animated: false)
-            try await settle(window)
             XCTAssertEqual(try navigation(root).viewControllers.count, 1)
         }
     }
@@ -1172,6 +1041,18 @@ final class RootSearchRestorationTests: XCTestCase {
             XCTAssertEqual(search.fieldConfiguration.text, "ton")
             XCTAssertEqual(split.currentTabId, .market)
         }
+
+        root.searchController.closeSearch()
+        try await settle(window)
+        selectTab(.news, in: root)
+        try await settle(window)
+        let news = try XCTUnwrap(split.searchNavigationController?.viewControllers.first as? AgentNewsTabVC)
+        XCTAssertTrue(news.makeToolbarScrollButton().isDescendant(of: window))
+        XCTAssertEqual(root.searchController.searchToolbar.homeActionsContentSwap, 1)
+
+        selectTab(.market, in: root)
+        try await settle(window)
+        XCTAssertEqual(root.searchController.searchToolbar.homeActionsContentSwap, 0)
     }
 
     @available(iOS 17.0, *)
@@ -1464,7 +1345,7 @@ private final class AgentBarTransitionCoordinator: NSObject, UIViewControllerTra
 @MainActor
 private final class RootAgentListClient: AgentThreadListClient, AgentNewsFeedClient {
     func listThreads(cursor: String?, limit: Int?, query: String?) async throws -> ApiAgentV2ThreadListResponse {
-        .init(protocolVersion: 3, threads: [], nextCursor: nil)
+        .init(protocolVersion: 4, threads: [], nextCursor: nil)
     }
 
     func cachedThreads() async -> [ApiAgentV2ThreadListItem]? { nil }

@@ -1,6 +1,6 @@
 //
 //  PaletteSection.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by nikstar on 17.10.2025.
 //
@@ -84,13 +84,13 @@ struct _CardMiniature: View {
 
     var body: some View {
         WithPerceptionTracking {
-            MtwCardBackground(nft: accountContext.nft, hideBorder: true)
+            MwCardBackground(nft: accountContext.nft, hideBorder: true)
                 .clipShape(.rect(cornerRadius: 3))
                 .frame(width: 22, height: 14)
                 .overlay {
-                    MtwCardMiniPlaceholders()
+                    MwCardMiniPlaceholders()
                         .sourceAtop {
-                            MtwCardInverseCenteredGradient(nft: accountContext.nft)
+                            MwCardInverseCenteredGradient(nft: accountContext.nft)
                         }
                 }
         }

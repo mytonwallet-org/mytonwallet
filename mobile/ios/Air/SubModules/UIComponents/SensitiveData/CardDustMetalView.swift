@@ -83,7 +83,7 @@ final class CardDustMetalView: MTKView, MTKViewDelegate {
             return SIMD4(Float(c[0]), Float(c[1]), Float(c[2]), Float(c[3]))
         }
         if colors.isEmpty { colors = [.init(1, 1, 1, 1)] }
-        let radial = MtwCardForegroundView.radialGeometry(in: frame, style: .balance)
+        let radial = MwCardForegroundView.radialGeometry(in: frame, style: .balance)
         geometry = SIMD4(Float(radial.center.x), Float(radial.center.y), Float(max(1, radial.radius)), Float(colors.count))
     }
 

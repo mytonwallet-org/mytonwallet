@@ -49,10 +49,12 @@ class NftDetailsImageProcessor: @unchecked Sendable {
     static let atmosphereBlurRamp: CGFloat = atmosphereOverlap + 11.5
     static let atmosphereSourceBandHeight: CGFloat = 80
 
-    static func reflectedBand(from source: CIImage, height: CGFloat) -> CIImage {
-        source.clampedToExtent().transformed(by: CGAffineTransform(a: 1, b: 0, c: 0,
+    static func reflectedBand(from source: CIImage, height: CGFloat, gradient: CIImage?) -> CIImage {
+        let reflection = source.clampedToExtent().transformed(by: CGAffineTransform(a: 1, b: 0, c: 0,
             d: -4, tx: 0, ty: height))
             .cropped(to: CGRect(x: 0, y: 0, width: source.extent.width, height: height))
+        guard let gradient else { return reflection }
+        return gradient.cropped(to: reflection.extent).composited(over: reflection)
     }
 
     /// Production pipeline: color gradient over the reflection, then a tinted
@@ -64,13 +66,12 @@ class NftDetailsImageProcessor: @unchecked Sendable {
                             height: height + atmosphereOverlap * scale)
         let bottomBand = min(height, 60 * scale)
         let mirrorHeight = height - bottomBand
-        var mirror = reflectedBand(from: source, height: mirrorHeight)
         let gradient = CIFilter.linearGradient()
         gradient.point0 = CGPoint(x: extent.midX, y: 0)
         gradient.color0 = CIColor(color: color)
         gradient.point1 = CGPoint(x: extent.midX, y: max(1, mirrorHeight))
         gradient.color1 = CIColor(color: color.withAlphaComponent(0))
-        mirror = gradient.outputImage!.cropped(to: mirror.extent).composited(over: mirror)
+        let mirror = reflectedBand(from: source, height: mirrorHeight, gradient: gradient.outputImage)
         let solid = solidColorImage(color: color, extent: CGRect(x: 0, y: 0, width: extent.width, height: bottomBand))
         let composed = source.transformed(by: CGAffineTransform(translationX: 0, y: height))
             .composited(over: mirror.transformed(by: CGAffineTransform(translationX: 0, y: bottomBand)))

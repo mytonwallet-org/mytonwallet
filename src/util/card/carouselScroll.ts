@@ -45,6 +45,8 @@ interface CarouselScrollOptions {
   onSelectedChange: (accountId: string) => void;
   onMovingChange: (isMoving: boolean) => void;
   onSettle: (accountId: string) => void;
+  /** Reports the width of the cards once `--carousel-card-width` has it */
+  onCardWidthChange: (width: number) => void;
 }
 
 export type CarouselScroll = ReturnType<typeof startCarouselScroll>;
@@ -59,6 +61,7 @@ export function startCarouselScroll({
   onSelectedChange,
   onMovingChange,
   onSettle,
+  onCardWidthChange,
 }: CarouselScrollOptions) {
   const portraitContainer = root.closest<HTMLElement>(PORTRAIT_CONTAINER_SELECTOR);
   const items = Array.from(viewport.querySelectorAll<HTMLElement>(ITEM_SELECTOR)).map((item) => ({
@@ -78,6 +81,9 @@ export function startCarouselScroll({
   let snapFrame = 0;
   let lockedWheelDirection = 0;
   let jumpAccountId: string | undefined;
+  // The card follows the current account, so a card it passes is not one the user chose, even when another flow
+  // switches the account on the way
+  let isAligning = false;
 
   // One gesture moves at most one card away from this index, so it never reaches an unmounted card
   let centerIndex = Math.max(0, getAccountIds().indexOf(selectedId));
@@ -100,6 +106,7 @@ export function startCarouselScroll({
     jumpAccountId = undefined;
 
     const index = getAccountIds().indexOf(accountId);
+    isAligning = index >= 0;
     const artwork = index >= 0 && Math.abs(index - centerIndex) > CAROUSEL_WINDOW_RADIUS
       ? items[index].pose.querySelector('img')
       : undefined;
@@ -152,6 +159,8 @@ export function startCarouselScroll({
   function handleScroll() {
     // The spring has already drawn this position, so its scroll event is only an echo
     if (snapFrame) return;
+    // A hidden viewport reads its position as zero, which would select the first card
+    if (getIsViewportHidden()) return;
 
     trackScrollPosition(viewport.scrollLeft);
   }
@@ -183,6 +192,7 @@ export function startCarouselScroll({
     forceMutation(() => {
       viewport.style.setProperty('--carousel-card-width', `${width}px`);
     }, viewport);
+    onCardWidthChange(width);
 
     viewport.scrollLeft = left;
     poseCards(left);
@@ -192,6 +202,7 @@ export function startCarouselScroll({
 
   function handleTouchStart() {
     input = 'finger';
+    isAligning = false;
     stopSnap();
     snapAfterIdle.cancel();
     settleAfterMomentum.cancel();
@@ -231,6 +242,7 @@ export function startCarouselScroll({
 
     stopSnap();
     snapAfterIdle.cancel();
+    isAligning = false;
     setIsSnapDisabled(true);
     markMoving();
     viewport.scrollLeft = nextLeft;
@@ -273,6 +285,7 @@ export function startCarouselScroll({
 
   function startMouseDrag() {
     input = 'mouse';
+    isAligning = false;
     stopSnap();
     snapAfterIdle.cancel();
   }
@@ -375,6 +388,7 @@ export function startCarouselScroll({
     if (input === 'finger' || input === 'mouse') return;
 
     input = 'none';
+    isAligning = false;
     settleAfterMomentum.cancel();
     setIsSnapDisabled(false);
 
@@ -412,7 +426,7 @@ export function startCarouselScroll({
 
     if (nearestId !== selectedId) {
       selectedId = nearestId;
-      onSelectedChange(nearestId);
+      if (!isAligning) onSelectedChange(nearestId);
     }
   }
 

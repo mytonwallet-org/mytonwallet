@@ -260,7 +260,17 @@ open class WViewController: UIViewController {
         let button = WButton(style: .primary)
         self.bottomButton = button
         button.translatesAutoresizingMaskIntoConstraints = false
+        // Hit-testing skips a disabled control, so without the shield a tap on the disabled button reaches the content under it
+        let touchShield = BottomButtonTouchShield(button: button)
+        touchShield.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(touchShield)
         view.addSubview(button)
+        NSLayoutConstraint.activate([
+            touchShield.leadingAnchor.constraint(equalTo: button.leadingAnchor),
+            touchShield.trailingAnchor.constraint(equalTo: button.trailingAnchor),
+            touchShield.topAnchor.constraint(equalTo: button.topAnchor),
+            touchShield.bottomAnchor.constraint(equalTo: button.bottomAnchor),
+        ])
         if bottomConstraint {
             let bottomConstraint = button.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -16)
             self.bottomButtonConstraint = bottomConstraint
@@ -433,5 +443,25 @@ private final class NavigationBarEdgeEffectBackgroundView: UIView {
             edge: .top,
             edgeSize: min(maxEdgeSize, effectiveHeight)
         )
+    }
+}
+
+/// Takes the touches that the bottom button lets through while disabled, but only where the button shows: screens
+/// such as the Send composers hide or fade the button, and then the content under it gets the touches again
+private final class BottomButtonTouchShield: UIView {
+    private weak var button: UIView?
+
+    init(button: UIView) {
+        self.button = button
+        super.init(frame: .zero)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        guard let button, !button.isHidden, button.alpha > 0.01 else { return false }
+        return button.point(inside: convert(point, to: button), with: event)
     }
 }

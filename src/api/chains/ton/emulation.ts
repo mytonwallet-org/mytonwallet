@@ -113,7 +113,7 @@ function addOrUpdateExcessActivity(walletAddress: string, activities: ApiActivit
       timestamp: ts,
       kind: 'transaction',
       amount: excess,
-      slug: TONCOIN.slug,
+      tokenId: TONCOIN.tokenId,
       normalizedAddress: BURN_ADDRESS,
       fromAddress: BURN_ADDRESS,
       toAddress: walletAddress,

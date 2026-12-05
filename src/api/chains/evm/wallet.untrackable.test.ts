@@ -33,13 +33,13 @@ describe('fetchAccountAssets untrackable handling', () => {
     setNegVerdictCacheFlag(true);
     fetchMock.mockRejectedValue(new ApiServerError('untrackable wallet address', 400));
 
-    const { balances, blockBySlug } = await fetchAccountAssets('ethereum', 'mainnet', '0xdead', jest.fn());
+    const { balances, blockByTokenId } = await fetchAccountAssets('ethereum', 'mainnet', '0xdead', jest.fn());
 
-    // Not an empty object: the native slug must be present at 0 so the poller emits a zero update
+    // Not an empty object: the native tokenId must be present at 0 so the poller emits a zero update
     // instead of leaving the previous balances stale.
     expect(Object.keys(balances).length).toBeGreaterThan(0);
     expect(Object.values(balances).every((value) => value === 0n)).toBe(true);
-    expect(blockBySlug).toBeUndefined();
+    expect(blockByTokenId).toBeUndefined();
     expect(untrackableRegistry.has('mainnet', '0xdead')).toBe(true);
   });
 

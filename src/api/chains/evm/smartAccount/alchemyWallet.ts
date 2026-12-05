@@ -124,7 +124,11 @@ function toAlchemyCalls(transactions: EvmMetaTransaction[]) {
 function parseHexBigInt(value: string | undefined): bigint {
   if (!value) return 0n;
 
-  return BigInt(value);
+  const parsed = BigInt(value);
+  // Fields left out of the signed hash, such as paymaster gas without a paymaster, could otherwise lower the checked cost
+  if (parsed < 0n) throw new Error('Alchemy user operation has a negative gas value');
+
+  return parsed;
 }
 
 function getUserOperationDataFromPrepareResult(result: AlchemyPrepareCallsResult): Record<string, string | undefined> {

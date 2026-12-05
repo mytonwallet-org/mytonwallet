@@ -79,7 +79,7 @@ function ReportAgentProblemModal({ isOpen, onClose, onSubmit }: OwnProps) {
           ref={inputRef}
           id="agent-report-problem-comment"
           isMultiline
-          placeholder={lang('Optional')}
+          placeholder={lang('What went wrong?')}
           value={comment}
           maxLength={COMMENT_MAX_LENGTH}
           isDisabled={isSending}

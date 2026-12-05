@@ -22,6 +22,7 @@ interface LogsContext {
 
 // The worker answers only after the SDK has started, and the storage failure this export reports can stop that start
 const API_LOGS_TIMEOUT = 5000;
+const DISK_STORAGE_TIMEOUT = 3000;
 
 // iOS allows downloading files even in TMA, however, in other platforms,
 // downloading files from `blob:https://` schemes is limited by Telegram itself.
@@ -41,7 +42,7 @@ export async function exportLogs(context: LogsContext, logs = collectLogs(contex
     return true;
   }
 
-  const brandPrefix = IS_GRAM_WALLET ? 'gramwallet' : 'mytonwallet';
+  const brandPrefix = IS_GRAM_WALLET ? 'gramwallet' : 'mywallet';
   await shareFile(`${brandPrefix}_logs_${new Date().toISOString()}.json`, logsString, 'application/json');
 
   return false;
@@ -58,9 +59,12 @@ export async function collectLogs({
 
   const mainLogs = getLogs();
   let isApiLogsTimedOut = false;
-  const apiLogs = await withTimeout(callApi('getLogs'), API_LOGS_TIMEOUT, undefined, () => {
-    isApiLogsTimedOut = true;
-  }) ?? [];
+  const [apiLogs, diskStorage] = await Promise.all([
+    withTimeout(callApi('getLogs'), API_LOGS_TIMEOUT, undefined, () => {
+      isApiLogsTimedOut = true;
+    }),
+    getDiskStorage(),
+  ]);
 
   const time = new Date();
   const timezoneOffset = -time.getTimezoneOffset();
@@ -81,10 +85,11 @@ export async function collectLogs({
       accountsInfo,
       // The boot that found the storage missing logs it once, and the bounded log buffer drops that entry in time
       storageLossEvidence: getIndexedDbLossEvidence(),
+      diskStorage,
       apiLogsTimedOut: isApiLogsTimedOut || undefined,
       logs: [
         ...mainLogs.map((log: Log) => ({ ...log, context: 'main' })),
-        ...apiLogs.map((log: Log) => ({ ...log, context: 'api' })),
+        ...(apiLogs ?? []).map((log: Log) => ({ ...log, context: 'api' })),
       ]
         .sort((a, b) => a.time - b.time)
         .map((log) => ({ ...log, time: new Date(log.time).toISOString() })),
@@ -92,4 +97,28 @@ export async function collectLogs({
     undefined,
     2,
   );
+}
+
+// `undefined` means the shell has no such method, while an `error` means it has one and could not answer
+function getDiskStorage() {
+  try {
+    const snapshot = window.electron?.getDiskStorageSnapshot?.();
+
+    return snapshot && withTimeout(
+      Promise.resolve(snapshot).then(copyAsJson).catch(describeError),
+      DISK_STORAGE_TIMEOUT,
+      { error: 'timeout' },
+    );
+  } catch (err) {
+    return describeError(err);
+  }
+}
+
+// The export is one JSON document, and a value it cannot hold would fail the whole of it
+function copyAsJson(value: unknown) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function describeError(err: unknown) {
+  return { error: String(err) };
 }

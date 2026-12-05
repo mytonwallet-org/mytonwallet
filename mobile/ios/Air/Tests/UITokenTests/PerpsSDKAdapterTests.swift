@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIComponents
 import WalletContext
 import WalletCore
 import WalletResources
@@ -31,6 +32,67 @@ struct PerpsSDKAdapterTests {
         let eligible = PerpsSDKAdapter.market(asset, canTrade: true)
         #expect(eligible.canTrade)
         #expect(eligible.tradingUnavailableReason == nil)
+    }
+
+    @Test func aCloseOnlyRegionLeavesClosingOpenAndSaysWhy() throws {
+        var asset = try asset()
+        asset.tradingAvailability = .init(isAvailable: true)
+        let closeOnly = PerpsSDKAdapter.position(try position(), asset: asset, fills: [], canTrade: false, canClose: true,
+            tradingUnavailableReason: PerpsRegionAccess.closeOnly.notice)
+        #expect(!closeOnly.market.canTrade)
+        #expect(closeOnly.canClose)
+        #expect(closeOnly.market.tradingUnavailableReason == lang("PerpsRegionCloseOnly"))
+
+        #expect(PerpsSDKAdapter.position(try position(), asset: asset, fills: [], canTrade: true).canClose)
+        #expect(!PerpsSDKAdapter.position(try position(), asset: asset, fills: [], canTrade: false).canClose)
+        // A market that can't be traded can't be closed here either
+        asset.tradingAvailability = .init(isAvailable: false, reason: "PerpsTradingUnavailable")
+        #expect(!PerpsSDKAdapter.position(try position(), asset: asset, fills: [], canTrade: true, canClose: true).canClose)
+    }
+
+    @Test(arguments: [(PerpsRegionAccess.available, nil), (.closeOnly, "PerpsRegionCloseOnly"), (.restricted, "PerpsRegionRestricted")]
+          as [(PerpsRegionAccess, String?)])
+    func theRegionLocksTheButtonsAndSaysWhatItLeaves(region: PerpsRegionAccess, key: String?) async throws {
+        let (store, account) = try await regionStore(region)
+        var data = PerpsSDKAdapter.market(try asset(), canTrade: PerpsAvailability.canTrade(account, store: store),
+            tradingUnavailableReason: PerpsAvailability.tradingUnavailableReason(account, store: store))
+        data.applyAccountAvailability(account, store: store)
+        data.applyRegionLimit(account, asset: try asset(), store: store)
+        #expect(data.canTrade == (region == .available))
+        #expect(data.regionLimit == key.map { lang($0) })
+        // The lock explains the limit, so no notice covers the market
+        #expect(data.tradingUnavailableReason == nil)
+        // Closing is locked only where the region allows nothing but withdrawals
+        #expect((PerpsAvailability.regionLimit(account, store: store, for: .close) != nil) == (region == .restricted))
+        #expect(PerpsAvailability.regionLimit(account, store: store, for: .withdrawal) == nil)
+    }
+
+    @Test(arguments: [PerpsRegionAccess.closeOnly, .restricted])
+    func aMarketThatCantBeTradedShowsNoRegionLock(region: PerpsRegionAccess) async throws {
+        let (store, account) = try await regionStore(region)
+        for availability in [ApiPerpsTradingAvailability(isAvailable: false, reason: "PerpsTradingUnavailable"), nil] {
+            var asset = try asset()
+            asset.tradingAvailability = availability
+            var data = PerpsSDKAdapter.market(asset, canTrade: PerpsAvailability.canTrade(account, store: store),
+                tradingUnavailableReason: PerpsAvailability.tradingUnavailableReason(account, store: store))
+            data.applyAccountAvailability(account, store: store)
+            data.applyRegionLimit(account, asset: asset, store: store)
+            #expect(!data.canTrade)
+            #expect(data.regionLimit == nil)
+            // The market's own reason comes before the region's
+            if let reason = availability?.reason { #expect(data.tradingUnavailableReason == lang(reason)) }
+        }
+    }
+
+    @Test func anAccountThatCantSignShowsItsOwnReasonRatherThanTheRegionLock() async throws {
+        let (store, _) = try await regionStore(.restricted)
+        let tonOnly = MAccount(id: "wallet", title: "Wallet", type: .mnemonic, byChain: [.ton: AccountChain(address: "EQ1234")])
+        var data = PerpsSDKAdapter.market(try asset(), canTrade: PerpsAvailability.canTrade(tonOnly, store: store),
+            tradingUnavailableReason: PerpsAvailability.tradingUnavailableReason(tonOnly, store: store))
+        data.applyAccountAvailability(tonOnly, store: store)
+        data.applyRegionLimit(tonOnly, asset: try asset(), store: store)
+        #expect(data.regionLimit == nil)
+        #expect(data.tradingUnavailableReason == lang("PerpsRequiresMultichainWallet"))
     }
 
     @Test func closeReviewUsesProfitLossAndKeepsEquityInItsOwnRow() throws {
@@ -91,7 +153,7 @@ struct PerpsSDKAdapterTests {
         #expect(data.margin == .fromDouble(125, .USD))
         #expect(data.summaryAmount == .fromDouble(125, .USD))
         #expect(data.summaryTradeSize == nil)
-        #expect(data.summaryTitle == nil)
+        #expect(data.summaryTitle == (kind == .reduced ? nil : lang("Invested")))
         #expect(data.summaryPreviousMargin == (kind == .opened ? nil : .fromDouble(100, .USD)))
         #expect(data.positionSize == PerpsFormatting.money("1500"))
         #expect(data.positionSizeTitle == lang("Position Size"))
@@ -132,6 +194,38 @@ struct PerpsSDKAdapterTests {
         #expect(settled.paymentAmount == PerpsFormatting.quantity(isIncrease ? "102.7" : "102.3", symbol: "USDC"))
     }
 
+    @Test func enrichedHistoryShowsTheLiquidationPriceAndItsChange() throws {
+        var opened = try normalizedFill(kind: .opened)
+        opened.liquidationPrice = "1600"
+        let openReceipt = PerpsSDKAdapter.receipt(fill: opened, asset: try asset())
+        #expect(openReceipt.liquidationPrice == PerpsFormatting.money("1600"))
+        #expect(openReceipt.event.previous == nil)
+
+        var increased = try normalizedFill(kind: .increased)
+        increased.liquidationPriceBefore = "1600"
+        increased.liquidationPriceAfter = "1500"
+        let increasedReceipt = PerpsSDKAdapter.receipt(fill: increased, asset: try asset())
+        #expect(increasedReceipt.liquidationPrice == PerpsFormatting.money("1500"))
+        #expect(increasedReceipt.event.previous?.liquidationPrice == PerpsFormatting.money("1600"))
+    }
+
+    @Test func partialLiquidationStaysAReductionUnderItsOwnTitle() throws {
+        var fill: ApiPerpsFill = try decode("""
+        {"activityId":"oid:20","assetId":"eth","coin":"ETH","oid":20,"time":1792866000000,
+         "eventKind":"reduced","isPartialLiquidation":true,"positionSide":"long","px":"2050","sz":"0.5",
+         "notional":"1025","entryPrice":"2000","netPnl":"-24.1","feeToken":"USDC"}
+        """)
+        let data = PerpsSDKAdapter.receipt(fill: fill, asset: try asset())
+        #expect(data.isPartialLiquidation)
+        #expect(data.title == lang("Position Partially Liquidated"))
+        #expect(data.event.outcome == nil)
+
+        fill.isPartialLiquidation = nil
+        let reduced = PerpsSDKAdapter.receipt(fill: fill, asset: try asset())
+        #expect(!reduced.isPartialLiquidation)
+        #expect(reduced.title == lang("Position Reduced"))
+    }
+
     @Test(arguments: [ApiPerpsFillEvent.closed, .liquidated])
     func normalizedClosedHistoryKeepsProfitLossAndKnownOutcomeValues(kind: ApiPerpsFillEvent) throws {
         var fill = try normalizedFill(kind: kind)
@@ -140,34 +234,29 @@ struct PerpsSDKAdapterTests {
         {"amount":"124.3","bridgeFee":"0.2","receivedAmount":"124.1","status":"completed"}
         """)
         let data = PerpsSDKAdapter.receipt(fill: fill, asset: try asset())
-        #expect(data.margin == .fromDouble(24.1, .USD))
-        #expect(data.summaryAmount == .fromDouble(24.1, .USD))
+        #expect(data.margin == .fromDouble(24, .USD))
+        #expect(data.summaryAmount == .fromDouble(24, .USD))
         #expect(data.summaryTradeSize == nil)
-        #expect(data.summaryTitle == lang("Profit and Loss"))
-        #expect(data.expandedSummaryTitle == lang(kind == .closed ? "You Received" : "Profit and Loss"))
+        #expect(data.summaryTitle == lang("Profit"))
         #expect(data.positionSize == PerpsFormatting.money("1025"))
         #expect(data.isTradeSize)
         let outcome = try #require(data.event.outcome)
         #expect(outcome.invested == PerpsFormatting.money("100"))
-        #expect(outcome.closingValue == (kind == .closed ? PerpsFormatting.money("124.1") : "—"))
-        #expect(data.expandedSummaryAmount == BaseCurrencyAmount(kind == .closed ? 124_100_000 : 24_100_000, .USD))
+        #expect(outcome.closingValue == (kind == .closed ? "$124" : "—"))
+        if kind == .closed { #expect(outcome.closingValueAmount == BaseCurrencyAmount(124_100_000, .USD)) }
 
         fill.withdrawal?.status = "pending"
         let pending = PerpsSDKAdapter.receipt(fill: fill, asset: try asset())
         #expect(pending.event.outcome?.closingValue == "—")
-        #expect(pending.expandedSummaryAmount == pending.summaryAmount)
-        #expect(pending.expandedSummaryTitle == lang("Profit and Loss"))
+        #expect(pending.summaryTitle == lang("Profit"))
     }
 
     @Test(arguments: ["-0.23", "0", "24.1"])
     func keepKnownProfitWhenClosedWithdrawalIsUnavailable(profit: String) throws {
         var fill = try normalizedFill(kind: .closed)
         fill.netPnl = profit
-        var data = PerpsSDKAdapter.receipt(fill: fill, asset: try asset())
-        #expect(data.expandedSummaryAmount == data.summaryAmount)
-        #expect(data.expandedSummaryTitle == lang("Profit and Loss"))
-        data.isEstimated = true
-        #expect(data.expandedSummaryIsEstimated)
+        let data = PerpsSDKAdapter.receipt(fill: fill, asset: try asset())
+        #expect(data.summaryTitle == lang(profit.hasPrefix("-") ? "Loss" : "Profit"))
     }
 
     @Test(arguments: [ApiPerpsFillEvent.closed, .liquidated])
@@ -210,10 +299,10 @@ struct PerpsSDKAdapterTests {
 
     @Test func closedReceiptUsesNetProfitAfterFeesAndItsPreviousPositionSize() throws {
         let data = PerpsSDKAdapter.receipt(fill: try fill(), asset: try asset())
-        #expect(data.margin == .fromDouble(24.1, .USD))
+        #expect(data.margin == .fromDouble(24, .USD))
         #expect(data.positionSize == PerpsFormatting.money("1000"))
         guard case .closed(let outcome) = data.event else { Issue.record("Expected closed receipt"); return }
-        #expect(outcome.profitLoss.text == PerpsFormatting.profitLoss("24.1").text)
+        #expect(outcome.profitLoss.text == "+$24")
         #expect(outcome.profitLoss.tone == .positive)
         #expect(outcome.invested == "—")
         #expect(data.fee == PerpsFormatting.quantity("0.3", symbol: "USDC"))
@@ -228,42 +317,49 @@ struct PerpsSDKAdapterTests {
         #expect(data.paymentToken.symbol == "USDC")
     }
 
-    @Test func aReduceAndACloseShowWhatShouldReachTheWallet() throws {
+    @Test(arguments: ["close", "reduce"])
+    func roundEstimatedProceedsOnTheOrderAndReview(kind: String) throws {
         var quote = try quote()
-        quote.estimatedReceiveAmount = "109.5"
-        let close = PerpsSDKAdapter.review(quote, asset: try asset())
-        guard case .close = close.mode else { Issue.record("A close reviews as a close"); return }
-        #expect(close.paymentAmount == "≈ " + PerpsFormatting.quantity("109.5", symbol: "USDC"))
-        quote.kind = "reduce"
-        #expect(PerpsSDKAdapter.review(quote, asset: try asset()).paymentAmount == "≈ " + PerpsFormatting.quantity("109.5", symbol: "USDC"))
+        quote.kind = kind
+        quote.estimatedReceiveAmount = "1565.485424"
+        let asset = try asset()
+        let account = MAccount(id: "wallet", title: "Wallet", type: .mnemonic, byChain: [:])
+        let order = PerpsSDKAdapter.order(asset: asset, account: account, side: .short, input: .init(), quote: quote)
+        #expect(order.paymentAmount == "1 565")
+        #expect(PerpsSDKAdapter.review(quote, asset: asset).paymentAmount == "1 565 USDC")
     }
 
-    @Test func reviewListsADepositsNetworkFeeAfterItsUsdcTotal() throws {
+    @Test(arguments: [("1069.96", .positive), ("-0.23", .negative), ("0", .neutral), (nil, .neutral)] as [(String?, PerpsValue.Tone)])
+    func colorOnlyTheClosingProfitOrLoss(profitLoss: String?, tone: PerpsValue.Tone) throws {
         var quote = try quote()
-        quote.kind = "increase"
-        quote.receiveStatus = nil
-        quote.paymentAmount = "20.2"
-        quote.estimatedFees = try decode(#"{"exchange":"0.1","service":"0.2","trading":"0.3","bridge":"0.2","total":"0.5"}"#)
-        quote.estimatedNetworkFeeUsd = "0.03"
-        let data = PerpsSDKAdapter.review(quote, asset: try asset())
-        #expect(data.feeRows.map(\.id) == ["exchange", "service", "bridge", "total", "network"])
-        #expect(data.feeRows.first { $0.id == "total" }?.value == data.fee)
-        #expect(data.fee?.contains("0.5") == true)
+        quote.profitLoss = profitLoss
+        let asset = try asset()
+        #expect(PerpsSDKAdapter.review(quote, asset: asset).summaryTone == tone)
+        quote.kind = "open"
+        quote.collateral = "100"
+        #expect(PerpsSDKAdapter.review(quote, asset: asset).summaryTone == .neutral)
 
-        quote.estimatedNetworkFeeUsd = nil
-        quote.estimatedNetworkFeeEth = "0.00001"
-        let unpriced = PerpsSDKAdapter.review(quote, asset: try asset())
-        #expect(unpriced.feeRows.first { $0.id == "network" }?.value.contains("ETH") == true)
+        var fill = try normalizedFill(kind: .closed)
+        fill.netPnl = profitLoss
+        fill.withdrawal = try decode("""
+        {"amount":"100.2","bridgeFee":"0.2","receivedAmount":"100","status":"completed"}
+        """)
+        let receipt = PerpsSDKAdapter.receipt(fill: fill, asset: asset)
+        #expect((receipt.event.outcome?.closingValueAmount?.amount ?? 0) > 0)
+        #expect(receipt.summaryTone == tone)
+    }
 
-        quote.estimatedNetworkFeeEth = nil
-        quote.estimatedNetworkFeeUsdc = "0.024"
-        let gasless = PerpsSDKAdapter.review(quote, asset: try asset())
-        #expect(gasless.feeRows.first { $0.id == "network" }?.value.contains("USDC") == true)
-
-        quote.funding = .balance
-        quote.estimatedNetworkFeeEth = nil
-        quote.estimatedNetworkFeeUsdc = nil
-        #expect(!PerpsSDKAdapter.review(quote, asset: try asset()).feeRows.contains { $0.id == "network" })
+    @Test func formatWithdrawalAmountsAndHistoricalFillFees() throws {
+        var fill = try normalizedFill(kind: .closed)
+        fill.withdrawal = try decode("""
+        {"amount":"1565.685424","bridgeFee":"0.2","receivedAmount":"1565.485424","status":"completed"}
+        """)
+        fill.receiptFees = nil
+        fill.fee = "0.000012345"
+        fill.feeToken = "HYPE"
+        let receipt = PerpsSDKAdapter.receipt(fill: fill, asset: try asset())
+        #expect(receipt.paymentAmount == "1 565.49 USDC")
+        #expect(receipt.fee == "0.000012 HYPE")
     }
 
     @Test func reviewShowsThatAnOrderSwitchesTheAccountToUnified() throws {
@@ -274,7 +370,9 @@ struct PerpsSDKAdapterTests {
     }
 
     @Test func aViewAccountHasNoReasonToReadAndAnAccountWithoutArbitrumIsToldWhatItNeeds() throws {
-        let store = PerpsStore(client: PerpsClient(), load: { [] }, save: { _ in })
+        var client = PerpsClient()
+        client.supported = { true }
+        let store = PerpsStore(client: client, load: { [] }, save: { _ in })
         func market(_ type: AccountType, chains: [ApiChain: AccountChain]) throws -> PerpsMarketDisplayData {
             let account = MAccount(id: "wallet", title: "Wallet", type: type, byChain: chains)
             var data = PerpsSDKAdapter.market(try asset(), canTrade: PerpsAvailability.canTrade(account, store: store),
@@ -293,8 +391,8 @@ struct PerpsSDKAdapterTests {
         for type in [AccountType.mnemonic, .view, .hardware] {
             let required = try market(type, chains: tonOnly)
             #expect(!required.canTrade)
-            #expect(required.tradingUnavailableReason == (type == .view ? nil : lang("PerpsUnavailable")))
-            #expect(!required.isUnavailableReasonInformational)
+            #expect(required.tradingUnavailableReason == lang("PerpsRequiresMultichainWallet"))
+            #expect(required.isUnavailableReasonInformational)
         }
 
         let unread = try market(.mnemonic, chains: arbitrum)
@@ -366,6 +464,69 @@ struct PerpsSDKAdapterTests {
         #expect(increase.paymentToken.chain == .hyperliquid)
     }
 
+    @Test func reviewShowsWhatTheFuturesBalancePaysWithItsTradingFee() throws {
+        var quote = try quote()
+        quote.kind = "increase"
+        quote.funding = .balance
+        quote.receiveStatus = nil
+        quote.paymentAmount = "11.5"
+        quote.estimatedBalanceCharge = "11.53"
+        let data = PerpsSDKAdapter.review(quote, asset: try asset())
+        #expect(data.paymentAmount.hasPrefix("11.53 "))
+    }
+
+    @Test func reviewShowsTheSlippageOfAnOrderAndNoneForALeverageChange() throws {
+        var quote = try quote()
+        quote.kind = "open"
+        quote.slippage = 0.02
+        #expect(PerpsSDKAdapter.review(quote, asset: try asset()).slippage == 0.02)
+        quote.kind = "leverage"
+        quote.slippage = nil
+        #expect(PerpsSDKAdapter.review(quote, asset: try asset()).slippage == nil)
+    }
+
+    @Test func receiptShowsHowFarTheTradeWentFromTheReviewedPrice() throws {
+        var quote = try quote()
+        quote.kind = "open"
+        quote.receiveStatus = nil
+        var operation = ApiPerpsOperation(id: "operation", accountId: "wallet", assetId: "eth", kind: "open", createdAt: quote.createdAt)
+        operation.reviewedQuote = quote
+        operation.state = "completed"
+        operation.stage = "finished"
+        #expect(try #require(PerpsSDKAdapter.receipt(operation: operation, asset: asset())).slippage == nil)
+        operation.receiptDetails = try decode(#"{"slippage":"-0.001234","reviewedPrice":"2000"}"#)
+        let data = try #require(PerpsSDKAdapter.receipt(operation: operation, asset: asset()))
+        #expect(data.slippage == .init(value: "−0.12%", reviewedPrice: PerpsFormatting.money("2000")))
+    }
+
+    @Test func receiptShowsWhatTheFuturesBalancePaidWithItsTradingFee() throws {
+        var quote = try quote()
+        quote.kind = "open"
+        quote.funding = .balance
+        quote.receiveStatus = nil
+        quote.paymentAmount = "11.5"
+        quote.estimatedBalanceCharge = "11.53"
+        var operation = ApiPerpsOperation(id: "operation", accountId: "wallet", assetId: "eth", kind: "open", createdAt: quote.createdAt)
+        operation.reviewedQuote = quote
+        operation.stage = "trade"
+        let data = try #require(PerpsSDKAdapter.receipt(operation: operation, asset: asset()))
+        #expect(data.paymentAmount.hasPrefix("11.53 "))
+    }
+
+    @Test func receiptOfAStoredBalanceOrderAddsItsTradingFeeWithoutTheCharge() throws {
+        var quote = try quote()
+        quote.kind = "open"
+        quote.funding = .balance
+        quote.receiveStatus = nil
+        quote.paymentAmount = "11.5"
+        quote.estimatedFees = try decode(#"{"trading":"0.03","total":"0.03"}"#)
+        var operation = ApiPerpsOperation(id: "operation", accountId: "wallet", assetId: "eth", kind: "open", createdAt: quote.createdAt)
+        operation.reviewedQuote = quote
+        operation.stage = "trade"
+        let data = try #require(PerpsSDKAdapter.receipt(operation: operation, asset: asset()))
+        #expect(data.paymentAmount.hasPrefix("11.53 "))
+    }
+
     @Test func initialEditPreservesCurrentFiatLiquidationSizeAndAssetConversion() throws {
         let account = MAccount(id: "wallet", title: "Wallet", type: .mnemonic,
                                byChain: [.arbitrum: AccountChain(address: "0x1234")])
@@ -421,11 +582,10 @@ struct PerpsSDKAdapterTests {
         #expect(pending.canShare)
         #expect(pending.margin == .fromDouble(200, .USD))
         #expect(pending.summaryTradeSize == nil)
-        #expect(pending.summaryTitle == nil)
+        #expect(pending.summaryTitle == lang("Invested"))
         #expect(!pending.isTradeSize)
         #expect(pending.event.previous?.margin == .fromDouble(100, .USD))
         #expect(pending.leverage == 10)
-        #expect(pending.isEstimated)
 
         var position = try position()
         position.collateral = "199.8"
@@ -439,12 +599,11 @@ struct PerpsSDKAdapterTests {
         #expect(settled.status == .completed)
         #expect(settled.canShare)
         #expect(settled.title == lang("Position Increased"))
-        #expect(settled.margin == .fromDouble(199.8, .USD))
+        #expect(settled.margin == .fromDouble(200, .USD))
         #expect(settled.summaryTradeSize == nil)
         #expect(settled.summaryPreviousMargin == .fromDouble(100, .USD))
         #expect(!settled.isTradeSize)
         #expect(settled.leverage == 10)
-        #expect(!settled.isEstimated)
         #expect(settled.liquidationPrice == PerpsFormatting.money("1800"))
         #expect(settled.price == PerpsFormatting.money("2050"))
         #expect(settled.paymentAmount == PerpsFormatting.quantity("100.2", symbol: "USDC"))
@@ -481,18 +640,17 @@ struct PerpsSDKAdapterTests {
         #expect(!partial.canShare)
     }
 
-    @Test func submittedCloseRetainsReviewedReceivePriceAndProfitEstimates() throws {
+    @Test func submittedCloseRetainsReviewedProfitEstimateAndWaitsForItsExitPrice() throws {
         let quote = try quote()
         var operation = ApiPerpsOperation(id: "operation", accountId: "wallet", assetId: "eth", kind: "close", createdAt: quote.createdAt)
         operation.reviewedQuote = quote
         operation.stage = "trade"
         let data = try #require(PerpsSDKAdapter.receipt(operation: operation, asset: asset()))
-        #expect(data.isEstimated)
         #expect(data.margin == PerpsFormatting.usd("25"))
         #expect(data.paymentAmount == "—")
-        #expect(data.price == "≈ " + PerpsFormatting.money("2050"))
+        #expect(data.price == "—")
         guard case .closed(let outcome) = data.event else { Issue.record("Expected close receipt"); return }
-        #expect(outcome.profitLoss.text == "≈ " + PerpsFormatting.profitLoss("25").text)
+        #expect(outcome.profitLoss.text == "+$25")
         #expect(outcome.exitPrice == data.price)
     }
 
@@ -507,12 +665,11 @@ struct PerpsSDKAdapterTests {
         {"receiveAmount":"123.9"}
         """.utf8))
         let data = try #require(PerpsSDKAdapter.receipt(operation: operation, asset: asset(), fill: fill()))
-        #expect(data.margin == .fromDouble(24.1, .USD))
-        #expect(!data.isEstimated)
+        #expect(data.margin == .fromDouble(24, .USD))
         #expect(data.leverage == 10)
         #expect(data.paymentAmount == PerpsFormatting.quantity("123.9", symbol: "USDC"))
-        #expect(data.summaryAmount == BaseCurrencyAmount(24_100_000, .USD))
-        #expect(data.expandedSummaryAmount == BaseCurrencyAmount(123_900_000, .USD))
+        #expect(data.summaryAmount == BaseCurrencyAmount(24_000_000, .USD))
+        #expect(data.event.outcome?.closingValueAmount == BaseCurrencyAmount(123_900_000, .USD))
         guard case .closed(let outcome) = data.event else { Issue.record("Expected closed receipt"); return }
         #expect(outcome.invested == PerpsFormatting.money("100"))
         #expect(outcome.profitLoss.tone == .positive)
@@ -521,7 +678,9 @@ struct PerpsSDKAdapterTests {
     @Test func anExitPayingTheFirstTransferFeeShowsItBeforeTheTotal() throws {
         var quote = try quote()
         quote.estimatedFees = try decode(#"{"exchange":"0.1","service":"0.2","trading":"0.3","bridge":"0.2","firstTransfer":"1","total":"1.5"}"#)
-        let rows = PerpsSDKAdapter.review(quote, asset: try asset()).feeRows
+        var operation = ApiPerpsOperation(id: "operation", accountId: "wallet", assetId: "eth", kind: "close", createdAt: quote.createdAt)
+        operation.reviewedQuote = quote
+        let rows = try #require(PerpsSDKAdapter.receipt(operation: operation, asset: asset())).feeRows
         #expect(rows.map(\.id).prefix(5) == ["exchange", "service", "bridge", "firstTransfer", "total"])
         #expect(rows.first { $0.id == "firstTransfer" }?.title == lang("PerpsFirstWithdrawalFee"))
     }
@@ -555,32 +714,6 @@ struct PerpsSDKAdapterTests {
         #expect(data.receiveAmount.amount == 494_771_149)
         #expect(data.formattedReceiveAmount == TokenAmount(494_770_000, data.token).formatted(.none))
         #expect(quote.receiveAmount == "494.771149")
-    }
-
-    @Test(arguments: ["open", "increase", "reduce", "close", "leverage"])
-    func preserveReviewFeeBreakdownInHint(kind: String) throws {
-        var quote = try quote()
-        quote.kind = kind
-        quote.estimatedFees = try decode(#"{"exchange":"0.1","service":"0.2","trading":"0.3","bridge":"0.2","firstTransfer":"1","total":"1.5"}"#)
-        quote.estimatedNetworkFeeUsd = "0.03"
-        let data = PerpsSDKAdapter.review(quote, asset: try asset())
-        let row = PerpsFeeSummaryRow(fee: data.fee, rows: data.feeRows, isEstimated: true)
-        for fee in data.feeRows {
-            #expect(row.hint.contains(fee.title + ": " + fee.value))
-        }
-        #expect(row.hint.contains(lang("PerpsFeeEstimateHint")))
-        #expect(row.fee == data.fee)
-    }
-
-    @Test func keepUnknownFeesAndNetworkCostInHint() throws {
-        var quote = try quote()
-        quote.estimatedFees = nil
-        quote.estimatedNetworkFeeEth = "0.00001"
-        let data = PerpsSDKAdapter.review(quote, asset: try asset())
-        let row = PerpsFeeSummaryRow(fee: data.fee, rows: data.feeRows, isEstimated: true)
-        #expect(row.fee == nil)
-        #expect(row.hint.contains(lang("PerpsFeesAtExecution")))
-        #expect(row.hint.contains(try #require(data.feeRows.first { $0.id == "network" }).value))
     }
 
     @Test func incompleteReceiptsDoNotClaimSuccessOrDisplayAnUnfilledTargetAsActual() throws {
@@ -629,7 +762,7 @@ struct PerpsSDKAdapterTests {
         let data = try #require(PerpsSDKAdapter.receipt(operation: operation, asset: asset(), fill: fill))
         let historical = PerpsSDKAdapter.receipt(fill: fill, asset: try asset())
         #expect(data.margin == historical.margin)
-        #expect(data.margin == PerpsFormatting.usd("197.5"))
+        #expect(data.margin == .fromDouble(198, .USD))
         #expect(data.summaryPreviousMargin == PerpsFormatting.usd("98"))
         #expect(data.event.previous?.positionSize == PerpsFormatting.money("784"))
         #expect(data.positionSize == PerpsFormatting.money("1580"))
@@ -641,7 +774,19 @@ struct PerpsSDKAdapterTests {
         #expect(data.fee == PerpsFormatting.quantity("0.52", symbol: "USDC"))
         #expect(data.feeRows.map(\.id) == historical.feeRows.map(\.id))
         #expect(data.feeRows.map(\.value) == historical.feeRows.map(\.value))
-        #expect(!data.isEstimated)
+    }
+
+    @Test func sdkNormalizedFillDecodesNotionalAndSizeFields() throws {
+        var fill = try JSONDecoder().decode(ApiPerpsFill.self, from: Data("""
+        {"activityId":"BTC/1","coin":"BTC","time":1,"feeToken":"USDC","eventKind":"increased","positionSide":"long",
+         "notionalBefore":"784","notionalAfter":"1580","sizeBefore":"0.1","sizeAfter":"0.2"}
+        """.utf8))
+        #expect(fill.resolvedNotionalBefore == "784")
+        #expect(fill.resolvedNotionalAfter == "1580")
+        #expect(fill.resolvedSizeAfter == "0.2")
+        let historical = PerpsSDKAdapter.receipt(fill: fill, asset: try asset())
+        #expect(historical.positionSize == PerpsFormatting.money("1580"))
+        #expect(historical.event.previous?.positionSize == PerpsFormatting.money("784"))
     }
 
     @Test func receiptFeesComeFromTheSDKReceiptDetails() throws {
@@ -680,17 +825,17 @@ struct PerpsSDKAdapterTests {
         """)
         let completed = try #require(PerpsSDKAdapter.receipt(operation: operation, asset: asset(), fill: fill))
         #expect(completed.paymentAmount == PerpsFormatting.quantity("124.08", symbol: "USDC"))
-        #expect(completed.event.outcome?.closingValue == PerpsFormatting.money("124.08"))
+        #expect(completed.event.outcome?.closingValue == "$124")
         #expect(completed.event.outcome?.invested == PerpsFormatting.money("98"))
-        #expect(completed.expandedSummaryAmount == BaseCurrencyAmount(124_080_000, .USD))
+        #expect(completed.event.outcome?.closingValueAmount == BaseCurrencyAmount(124_080_000, .USD))
         fill.withdrawal?.status = "pending"
         let pending = try #require(PerpsSDKAdapter.receipt(operation: operation, asset: asset(), fill: fill))
         #expect(pending.paymentAmount == "—")
         #expect(pending.event.outcome?.closingValue == "—")
-        #expect(pending.expandedSummaryAmount == pending.summaryAmount)
+        #expect(pending.event.outcome?.closingValueAmount?.optionalAmount == nil)
     }
 
-    @Test func receiptFeeEstimateStateIsIndependentOfPositionEstimate() throws {
+    @Test func receiptFeesStayEstimatedUntilTheSDKReportsThem() throws {
         var quote = try quote()
         quote.kind = "increase"
         quote.estimatedFees = try decode("""
@@ -700,7 +845,6 @@ struct PerpsSDKAdapterTests {
         operation.reviewedQuote = quote
         operation.receiptPosition = try position()
         let estimatedFees = try #require(PerpsSDKAdapter.receipt(operation: operation, asset: asset()))
-        #expect(!estimatedFees.isEstimated)
         #expect(estimatedFees.feesAreEstimated)
 
         operation.receiptPosition = nil
@@ -708,11 +852,10 @@ struct PerpsSDKAdapterTests {
         {"fees":{"trading":"0.3","bridge":"0.2","total":"0.5"}}
         """)
         let settledFees = try #require(PerpsSDKAdapter.receipt(operation: operation, asset: asset()))
-        #expect(settledFees.isEstimated)
         #expect(!settledFees.feesAreEstimated)
     }
 
-    @Test func reviewUsesNetEstimateAndBreaksDownFeesWithoutChangingPayment() throws {
+    @Test func reviewUsesNetEstimateWithoutChangingPayment() throws {
         var quote = try quote()
         quote.kind = "increase"
         quote.collateral = "30"
@@ -724,15 +867,10 @@ struct PerpsSDKAdapterTests {
         {"exchange":"0.008654","service":"0.017628","trading":"0.026282","bridge":"0.2","total":"0.226282"}
         """)
         let data = PerpsSDKAdapter.review(quote, asset: try asset())
-        #expect(data.margin == PerpsFormatting.usd("29.875652"))
-        #expect(data.isEstimated)
+        #expect(data.margin == .fromDouble(30, .USD))
         #expect(data.paymentAmount == PerpsFormatting.quantity("10.313566", symbol: "USDC"))
-        #expect(data.liquidationPrice == "≈ " + PerpsFormatting.money("40555"))
-        #expect(data.feeRows.map(\.id) == ["exchange", "service", "bridge", "total"])
-        #expect(data.fee == "≈ " + PerpsFormatting.usd("0.226282").formatted(.baseCurrencyEquivalent))
-        #expect(data.feeRows.last?.value == data.fee)
-        #expect(data.feeRows.allSatisfy { !$0.value.contains("USDC") })
-        #expect(data.remainingCollateral == "≈ " + PerpsFormatting.quantity("0.098066", symbol: "USDC"))
+        #expect(data.liquidationPrice == "$40 555")
+        #expect(data.remainingCollateral == PerpsFormatting.quantity("0.098066", symbol: "USDC"))
 
         var operation = ApiPerpsOperation(id: "operation", accountId: "wallet", assetId: "eth", kind: "increase", createdAt: 1)
         operation.reviewedQuote = quote
@@ -761,39 +899,24 @@ struct PerpsSDKAdapterTests {
         #expect(noRemainder.remainingCollateral == nil)
     }
 
-    @Test(arguments: ["0.008654", "0.000001"])
-    func reviewFeesKeepBuySellPrecisionForSmallDollarAmounts(amount: String) throws {
+    @Test func orderRoundsNetworkFeesFromOneDollarAndDistinguishesZeroFromSubPrecisionFees() throws {
+        let account = MAccount(id: "wallet", title: "Wallet", type: .mnemonic,
+                               byChain: [.arbitrum: AccountChain(address: "0x1234")])
         var quote = try quote()
-        quote.estimatedFees = try decode("""
-        {"exchange":"\(amount)","service":"0","trading":"\(amount)","bridge":"0","total":"\(amount)"}
-        """)
-        let data = PerpsSDKAdapter.review(quote, asset: try asset())
-        let expected = "≈ " + PerpsFormatting.usd(amount).formatted(.baseCurrencyEquivalent)
-        #expect(data.fee == expected)
-        #expect(data.feeRows.first?.value == expected)
-        #expect(data.fee != "≈ " + BaseCurrencyAmount(0, .USD).formatted(.baseCurrencyEquivalent))
-    }
-
-    @Test func reviewDistinguishesZeroFeeFromPositiveSubPrecisionFee() throws {
-        var quote = try quote()
-        quote.kind = "leverage"
-        quote.estimatedFees = try decode("""
-        {"exchange":"0","service":"0","trading":"0","bridge":"0","total":"0"}
-        """)
-        let zero = PerpsSDKAdapter.review(quote, asset: try asset())
-        #expect(zero.fee == "≈ " + BaseCurrencyAmount(0, .USD).formatted(.baseCurrencyEquivalent))
-        quote.estimatedFees?.total = "0.0000004"
-        let small = PerpsSDKAdapter.review(quote, asset: try asset())
-        #expect(small.fee == BaseCurrencyAmount(1, .USD).formatted(.baseCurrencyEquivalent, precision: .lessThan))
-        #expect(small.fee != zero.fee)
-    }
-
-    @Test func reviewDoesNotTreatMissingFeeEstimateAsZero() throws {
-        var quote = try quote()
-        quote.estimatedFees = nil
-        let data = PerpsSDKAdapter.review(quote, asset: try asset())
-        #expect(data.fee == nil)
-        #expect(data.feeRows.isEmpty)
+        quote.kind = "open"
+        quote.estimatedNetworkFeeUsd = "0"
+        let zero = PerpsSDKAdapter.order(asset: try asset(), account: account, side: .long,
+                                         input: .init(amount: "100", leverage: 10), quote: quote)
+        #expect(zero.networkFee == "$0")
+        quote.estimatedNetworkFeeUsd = "0.0000004"
+        let small = PerpsSDKAdapter.order(asset: try asset(), account: account, side: .long,
+                                          input: .init(amount: "100", leverage: 10), quote: quote)
+        #expect(small.networkFee == "< $0.000001")
+        #expect(small.networkFee != zero.networkFee)
+        quote.estimatedNetworkFeeUsd = "1.6"
+        let large = PerpsSDKAdapter.order(asset: try asset(), account: account, side: .long,
+                                          input: .init(amount: "100", leverage: 10), quote: quote)
+        #expect(large.networkFee == "$2")
     }
 
     @Test func leverageChangesCannotBeConfirmed() throws {
@@ -811,7 +934,7 @@ struct PerpsSDKAdapterTests {
         """)
         let displayed = PerpsSDKAdapter.leverageEstimate(estimate)
         #expect(displayed.leverage == 5)
-        #expect(displayed.liquidationPrice == "≈ " + PerpsFormatting.money("64000"))
+        #expect(displayed.liquidationPrice == "$64 000")
     }
 
     @Test func orderUsesPreparedLiquidationEstimateAndMarketFundingRate() throws {
@@ -822,10 +945,10 @@ struct PerpsSDKAdapterTests {
         quote.estimatedLiquidationPrice = "1850"
         let data = PerpsSDKAdapter.order(asset: try asset(), account: account, side: .long,
                                         input: .init(amount: "100", leverage: 10), quote: quote)
-        #expect(data.leverageEstimate == .init(leverage: 10, liquidationPrice: "≈ " + PerpsFormatting.money("1850")))
+        #expect(data.leverageEstimate == .init(leverage: 10, liquidationPrice: "$1 850"))
         #expect(data.maxLeverage == 40)
         #expect(data.fundingRate == "0.01%")
-        #expect(data.tradingFee == nil)
+        #expect(data.fee == "$0.2")
     }
 
     /// A deposit pays Arbitrum gas, so its row stays while the SDK has no estimate; a close deposits nothing.
@@ -933,38 +1056,40 @@ struct PerpsSDKAdapterTests {
         #expect(data.input.amount.text.isEmpty)
         #expect(data.fundingRequirement?.action == .buyUsdc)
         #expect(data.networkFee == nil)
-        #expect(data.tradingFee == nil)
+        #expect(data.fee == nil)
     }
 
-    @Test(arguments: ["30", "-1.72", "0"])
-    func positionHeroUsesSignedPercentageBeforeUnsignedFiatWithoutChangingRows(amount: String) throws {
+    @Test(arguments: [("30", "0.3", "$30", "+$30"), ("-1.72", "-0.0698", "$2", "-" + signSpace + "$2"), ("0", "0", "$0", "$0")]
+          as [(String, String, String, String)])
+    func positionHeroUsesUnsignedPercentageBeforeUnsignedFiatWithoutChangingRows(
+        amount: String, ratio: String, fiat: String, signedFiat: String
+    ) throws {
         var position = try position()
-        let ratio = amount == "30" ? "0.3" : amount == "-1.72" ? "-0.0698" : "0"
         position.raw.unrealizedPnl = amount
         position.returnOnEquity = ratio
         var trade = try fill()
         trade.netPnl = amount
         let data = try PerpsSDKAdapter.position(position, asset: asset(), fills: [trade], canTrade: true)
-        #expect(data.profitLoss.text == formatPercent(Double(ratio)!) + " · "
-            + PerpsFormatting.usd(amount).formatted(.baseCurrencyEquivalent, showMinus: false))
+        #expect(data.profitLoss.text == formatPercent(Double(ratio)!, showPlus: false, showMinus: false) + " · " + fiat)
         #expect(data.profitLoss.tone == (amount == "30" ? .positive : amount == "-1.72" ? .negative : .neutral))
-        #expect(data.activities[0].amount.text == PerpsFormatting.profitLoss(amount).text)
-        #expect(data.fundingPayments.text == PerpsFormatting.profitLoss("0.3").text)
+        #expect(data.activities[0].amount.text == signedFiat)
+        #expect(data.fundingPayments.text == "+$0.3")
     }
 
     @Test(arguments: [nil, "unavailable", "nan"])
-    func positionHeroPreservesSignedFiatWhenReturnIsUnavailable(ratio: String?) throws {
+    func positionHeroShowsUnsignedFiatWhenReturnIsUnavailable(ratio: String?) throws {
         var position = try position()
         position.raw.unrealizedPnl = "-1.72"
         position.returnOnEquity = ratio
         let data = try PerpsSDKAdapter.position(position, asset: asset(), fills: [], canTrade: true)
-        #expect(data.profitLoss.text == PerpsFormatting.profitLoss("-1.72").text)
+        #expect(data.profitLoss.text == "$2")
         #expect(data.profitLoss.tone == .negative)
     }
 
     @Test func positionActivityContainsTradesAndKeepsFundingInTheSummary() throws {
         var opened = try fill()
         opened.eventKind = .opened
+        opened.px = "2000"
         opened.positionSize = "0.5"
         opened.positionOpenedAt = opened.time
         let data = try PerpsSDKAdapter.position(position(), asset: asset(), fills: [opened], canTrade: true)
@@ -974,14 +1099,127 @@ struct PerpsSDKAdapterTests {
         #expect(data.activityTitle == lang("Activity"))
     }
 
+    @Test func positionChartMarksTheOpeningOfAPositionWithNoOtherTrades() throws {
+        let opened = try openingFill()
+        let data = try PerpsSDKAdapter.position(position(), asset: asset(), fills: [opened], canTrade: true)
+        #expect(data.activityTitle == lang("Activity"))
+        #expect(data.chartOverlay.trades == [.init(id: opened.id, timestamp: 1792866000, price: 2000, direction: .buy)])
+        #expect(data.chartOverlay.entryPrice == 2000)
+        #expect(data.chartOverlay.liquidationPrice == 1800)
+    }
+
+    @Test func positionChartFindsTheOpeningOfACheapMarketAtThePriceTheHistoryRounds() throws {
+        var opened = try openingFill()
+        opened.px = "0.004699"
+        var position = try position()
+        position.raw.entryPx = "0.0046985"
+        let data = try PerpsSDKAdapter.position(position, asset: asset(), fills: [opened], canTrade: true)
+        #expect(data.activityTitle == lang("Activity"))
+        #expect(data.chartOverlay.trades.count == 1)
+    }
+
+    @Test func positionChartLeavesOutFailedTradesAndEarlierPositions() throws {
+        var increased = try normalizedFill(kind: .increased)
+        increased.activityId = "oid:21"
+        increased.time += 60_000
+        increased.sizeAfter = "0.50"
+        var failed = try normalizedFill(kind: .increased)
+        failed.activityId = "oid:22"
+        failed.time += 30_000
+        failed.status = "failed"
+        let opened = try normalizedFill(kind: .opened)
+        var earlier = try normalizedFill(kind: .closed)
+        earlier.activityId = "oid:19"
+        earlier.time = 1792850000000
+        earlier.positionOpenedAt = 1792800000000
+        let data = try PerpsSDKAdapter.position(position(), asset: asset(), fills: [increased, failed, opened, earlier],
+                                                canTrade: true)
+        #expect(data.chartOverlay.trades.map(\.timestamp) == [1792866060, 1792866000])
+    }
+
+    @Test func positionChartMarksTheSellsOfAShortAsShortAndItsBuysAsLong() throws {
+        var short = try position()
+        short.side = .short
+        var opened = try normalizedFill(kind: .opened)
+        opened.positionSide = .short
+        opened.sz = "0.6"
+        var reduced = try normalizedFill(kind: .reduced)
+        reduced.activityId = "oid:21"
+        reduced.time += 60_000
+        reduced.positionSide = .short
+        reduced.sizeAfter = "0.5"
+        let data = try PerpsSDKAdapter.position(short, asset: asset(), fills: [reduced, opened], canTrade: true)
+        #expect(data.chartOverlay.trades.map(\.direction) == [.buy, .sell])
+    }
+
+    @Test func positionChartFindsTheOpeningPastAFailedOrder() throws {
+        var failed = try normalizedFill(kind: .increased)
+        failed.activityId = "oid:22"
+        failed.time += 60_000
+        failed.status = "failed"
+        failed.positionOpenedAt = nil
+        let opened = try openingFill()
+        let data = try PerpsSDKAdapter.position(position(), asset: asset(), fills: [failed, opened], canTrade: true)
+        #expect(data.activityTitle == lang("Activity"))
+        #expect(data.chartOverlay.trades.map(\.direction) == [.buy])
+    }
+
+    @Test func positionChartFollowsAPartialLiquidation() throws {
+        var opened = try normalizedFill(kind: .opened)
+        opened.sz = "0.6"
+        var liquidated = try normalizedFill(kind: .reduced)
+        liquidated.isPartialLiquidation = true
+        liquidated.activityId = "oid:23"
+        liquidated.time += 60_000
+        liquidated.sz = "0.1"
+        liquidated.sizeAfter = "0.5"
+        let data = try PerpsSDKAdapter.position(position(), asset: asset(), fills: [liquidated, opened], canTrade: true)
+        #expect(data.activityTitle == lang("Activity"))
+        #expect(data.chartOverlay.trades.map(\.direction) == [.liquidation, .buy])
+
+        let receipt = PerpsSDKAdapter.receipt(fill: liquidated, asset: try asset())
+        #expect(receipt.title == lang("Position Partially Liquidated"))
+        guard case .reduced = receipt.event else {
+            Issue.record("A partial liquidation shows the receipt of a reduction")
+            return
+        }
+    }
+
+    @Test func positionChartDoesNotTakeAPositionClosedByAFullLiquidationForTheCurrentOne() throws {
+        let opened = try openingFill()
+        var liquidated = try normalizedFill(kind: .liquidated)
+        liquidated.activityId = "oid:23"
+        liquidated.time += 60_000
+        liquidated.sizeAfter = "0"
+        let data = try PerpsSDKAdapter.position(position(), asset: asset(), fills: [liquidated, opened], canTrade: true)
+        #expect(data.activityTitle == lang("Recent Market Activity"))
+        #expect(data.chartOverlay.trades.isEmpty)
+    }
+
+    @Test func positionChartLeavesOutTheOpeningOfAnEarlierPositionOfTheSameSize() throws {
+        var opened = try openingFill()
+        opened.px = "2050"
+        let data = try PerpsSDKAdapter.position(position(), asset: asset(), fills: [opened], canTrade: true)
+        #expect(data.activityTitle == lang("Recent Market Activity"))
+        #expect(data.chartOverlay.trades.isEmpty)
+    }
+
+    @Test func positionChartDrawsOnlyThePricesWhileTheOpeningIsUnknown() throws {
+        let reduced = try normalizedFill(kind: .reduced)
+        let data = try PerpsSDKAdapter.position(position(), asset: asset(), fills: [reduced], canTrade: true)
+        #expect(data.chartOverlay.trades.isEmpty)
+        #expect(data.chartOverlay.entryPrice == 2000)
+        #expect(data.chartOverlay.liquidationPrice == 1800)
+    }
+
     @Test func positionActivityUsesOnlyHistoricalLeverage() throws {
         var trade = try normalizedFill(kind: .reduced)
         let unknown = try PerpsSDKAdapter.position(position(), asset: asset(), fills: [trade], canTrade: true)
         #expect(unknown.activityTitle == lang("Recent Market Activity"))
         #expect(unknown.activities[0].title == L10n.perpsActivityReduced(asset: "ETH"))
         #expect(unknown.activities[0].badge == lang("Long"))
-        #expect(unknown.activities[0].amount.text == PerpsFormatting.profitLoss("24.1").text)
-        #expect(unknown.activities[0].detail == lang("Profit and Loss"))
+        #expect(unknown.activities[0].amount.text == "+$24")
+        #expect(unknown.activities[0].detail == lang("Profit"))
 
         trade.leverage = 2
         let known = try PerpsSDKAdapter.position(position(), asset: asset(), fills: [trade], canTrade: true)
@@ -1014,16 +1252,14 @@ struct PerpsSDKAdapterTests {
                                          balances: .init(wallet: "148.96", hyperliquid: "12.5"))
         #expect(data.hyperliquidBalance == "12.5")
         #expect(data.paymentToken.chain == .hyperliquid)
-        #expect(data.paymentAmount == "10")
-        #expect(data.bridgeFee == nil)
+        #expect(data.paymentAmount == "10.01")
+        #expect(data.fee == "$0.009")
         #expect(data.networkFee == nil)
         let review = PerpsSDKAdapter.review(quote, asset: asset)
         #expect(review.paymentToken.chain == .hyperliquid)
-        #expect(!review.feeRows.contains { $0.id == "bridge" })
-        #expect(review.paymentAmount == PerpsFormatting.quantity("10", symbol: "USDC") + " · Hyperliquid")
+        #expect(review.paymentAmount == "10.01 USDC · " + lang("PerpsBalance"))
         quote.funding = nil
         let walletReview = PerpsSDKAdapter.review(quote, asset: asset)
-        #expect(walletReview.feeRows.contains { $0.id == "bridge" })
         #expect(walletReview.paymentAmount == PerpsFormatting.quantity("10", symbol: "USDC"))
         quote.kind = "unchanged"
         #expect(PerpsSDKAdapter.order(asset: asset, account: account, side: .long, input: .init(amount: "10", leverage: 2),
@@ -1036,7 +1272,21 @@ struct PerpsSDKAdapterTests {
         #expect(encoded["funding"] as? String == "balance")
         let walletDraft = PerpsSDKAdapter.draft(assetId: "eth", side: .long, input: .init(amount: "10", leverage: 2), isEditing: false)
         let wallet = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(walletDraft)) as? [String: Any])
-        #expect(wallet["funding"] == nil)
+        #expect(wallet["funding"] as? String == nil)
+        let ton = ApiPerpsDepositAsset(tokenId: "ton:native", symbol: "TON", name: "Toncoin", decimals: 9,
+                                       blockchain: "ton", priceUsd: 5)
+        let nearDraft = PerpsSDKAdapter.draft(assetId: "eth", side: .long,
+                                              input: .init(amount: "10", leverage: 2, deposit: ton), isEditing: false)
+        let near = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(nearDraft)) as? [String: Any])
+        let depositFrom = try #require(near["depositFrom"] as? [String: Any])
+        #expect(near["funding"] as? String == nil)
+        #expect(depositFrom["tokenId"] as? String == "ton:native")
+        #expect(depositFrom["symbol"] as? String == "TON")
+        let reduce = PerpsSDKAdapter.draft(assetId: "eth", side: .long,
+                                           input: .init(amount: "8", leverage: 2, deposit: ton), isEditing: true,
+                                           currentCollateral: "10")
+        let reduced = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(reduce)) as? [String: Any])
+        #expect(reduced["depositFrom"] as? [String: Any] == nil)
 
         let snapshot: ApiPerpsAccountSnapshot = try decode("""
         {"positions":[],"totalEquity":"0","totalPnl":"0","timestamp":0,"unavailableDexs":[],"spendableUsdcByDex":{"":"12.5","xyz":"12.5"}}
@@ -1082,6 +1332,23 @@ struct PerpsSDKAdapterTests {
                                               position: position, quote: quote)
         #expect(increased.input.amount.text == "30.78")
         #expect(increased.editingPosition?.change == .increase)
+    }
+
+    /// A store whose account can sign Futures operations, in `region`
+    private func regionStore(_ region: PerpsRegionAccess) async throws -> (PerpsStore, MAccount) {
+        let account = MAccount(id: "wallet", title: "Wallet", type: .mnemonic, byChain: [.arbitrum: AccountChain(address: "0x1234")])
+        let snapshot: ApiPerpsAccountSnapshot = try decode("""
+        {"tradingAvailability":{"isAvailable":true},"positions":[],"totalEquity":"0","totalPnl":"0","timestamp":1,"unavailableDexs":[]}
+        """)
+        var client = PerpsClient()
+        client.supported = { true }
+        client.positions = { _ in snapshot }
+        client.marketSnapshot = { throw PerpsError.invalidResponse }
+        let store = PerpsStore(client: client, currentAccountId: { nil }, regionAccess: { region }, load: { [] }, save: { _ in },
+                               loadDismissedStatuses: { [] }, saveDismissedStatuses: { _ in })
+        await store.refresh(accountId: account.id, includesHistory: false)
+        try #require(PerpsAvailability.canSign(account, store: store))
+        return (store, account)
     }
 
     private func asset() throws -> ApiPerpsAsset {
@@ -1132,6 +1399,13 @@ struct PerpsSDKAdapterTests {
         if kind.realizesProfitLoss {
             fill.netPnl = "24.1"
         }
+        return fill
+    }
+
+    private func openingFill() throws -> ApiPerpsFill {
+        var fill = try normalizedFill(kind: .opened)
+        fill.px = "2000"
+        fill.sizeAfter = "0.5"
         return fill
     }
 

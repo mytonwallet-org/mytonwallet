@@ -2,8 +2,11 @@ import React, { memo } from '../../../lib/teact/teact';
 import { getActions, withGlobal } from '../../../global';
 
 import type { ApiPerpsAccountPosition, ApiPerpsMarketAsset } from '../../../api/types';
+import type { PerpsCurrency } from '../../../global/types';
 
-import { selectCurrentAccountPerps, selectPerpsMarketAssetsById } from '../../../global/selectors';
+import {
+  selectCurrentAccountPerps, selectPerpsCurrency, selectPerpsMarketAssetsById,
+} from '../../../global/selectors';
 import buildClassName from '../../../util/buildClassName';
 
 import useLang from '../../../hooks/useLang';
@@ -27,6 +30,7 @@ interface StateProps {
   positions?: ApiPerpsAccountPosition[];
   isLoadFailed?: boolean;
   assetsById?: Record<string, ApiPerpsMarketAsset>;
+  currency: PerpsCurrency;
   isSensitiveDataHidden?: true;
 }
 
@@ -36,6 +40,7 @@ function PositionList({
   positions,
   isLoadFailed,
   assetsById,
+  currency,
   isSensitiveDataHidden,
   onShowAllClick,
 }: OwnProps & StateProps) {
@@ -69,6 +74,7 @@ function PositionList({
             key={position.id}
             position={position}
             asset={assetsById?.[position.assetId]}
+            currency={currency}
             isSensitiveDataHidden={isSensitiveDataHidden}
             onClick={handlePositionClick}
           />
@@ -93,6 +99,7 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
     positions: accountPerps?.snapshot?.positions,
     isLoadFailed: accountPerps?.isSnapshotLoadFailed,
     assetsById: selectPerpsMarketAssetsById(global),
+    currency: selectPerpsCurrency(global),
     isSensitiveDataHidden: global.settings.isSensitiveDataHidden,
   };
 })(PositionList));

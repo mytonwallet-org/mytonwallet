@@ -11,6 +11,7 @@ import UIAgent
 import UIComponents
 import WalletCore
 import WalletContext
+import WalletKeychain
 import GRDB
 import Dependencies
 
@@ -29,9 +30,12 @@ public class AirLauncher {
     // Long-lived: queues incoming deeplinks/notifications/system actions until the wallet
     // is ready and unlocked, including those arriving before `soarIntoAir` has run.
     private static let runtimeCoordinator = AirRuntimeCoordinator()
+    static var isAppUnlocked: Bool { runtimeCoordinator.isAppUnlocked }
 
     private static var db: (any DatabaseWriter)?
     private static var hasStartedDeferredLaunch = false
+    private static var isLaunching = false
+    private static var walletKeysRetryObservers: [any NSObjectProtocol] = []
     static var pendingPushToken: String? = nil
     static var appUnlocked = false
     private static var hasStartedWalletCore = false
@@ -53,6 +57,10 @@ public class AirLauncher {
         WalletCoreData.configureImageCache()
         WTypography.configureDependentComponents()
         AirLauncher.window = window
+        window.onShake = { [weak window] in
+            guard let window else { return }
+            AirShake.handleShake(in: window, isAppUnlocked: runtimeCoordinator.isAppUnlocked)
+        }
         StartupTrace.mark("airLauncher.window.set")
         installRootViewControllerIfNeeded()
         Task(priority: .userInitiated) {
@@ -66,6 +74,10 @@ public class AirLauncher {
     }
 
     static func soarIntoAir() async {
+        // Try Again and the retry notifications can ask for a launch at the same moment
+        guard !isLaunching else { return }
+        isLaunching = true
+        defer { isLaunching = false }
         log.info("soarIntoAir")
         StartupTrace.beginInterval("airLauncher.soarIntoAir")
         StartupTrace.mark("airLauncher.soarIntoAir.begin")
@@ -76,6 +88,16 @@ public class AirLauncher {
         runtimeCoordinator.reset()
         RootStateCoordinator.shared.reset()
         installRootViewControllerIfNeeded()
+        stopWaitingForWalletKeys()
+        AddonLoader.installBundledAddons()
+
+        do {
+            try await migrateWalletKeychain()
+        } catch {
+            StartupTrace.endInterval("airLauncher.soarIntoAir", details: "result=failed.keychainMigration")
+            await presentStartupFailure(error, phase: .databaseBootstrap)
+            return
+        }
 
         #if DEBUG
         await E2EWalletSession.seedIfRequested()
@@ -139,12 +161,54 @@ public class AirLauncher {
         StartupTrace.endInterval("airLauncher.soarIntoAir")
     }
 
+    private static func migrateWalletKeychain() async throws {
+        // While locked, a search can come back empty for records that exist, and nothing can tell them apart.
+        guard UIApplication.shared.isProtectedDataAvailable else {
+            throw WalletKeychainMigrationError.keychainLocked
+        }
+        StartupTrace.mark("airLauncher.keychainMigration.begin")
+        let report = try await Task.detached(priority: .userInitiated) {
+            try KeychainHelper.migrateToWalletAccessGroup()
+        }.value
+        StartupTrace.mark("airLauncher.keychainMigration.end", details: "state=\(report?.state.rawValue ?? "skipped")")
+    }
+
+    /// A lock ends with the unlock. A lock status on an unlocked device has another cause, which a retry at
+    /// once would meet again, so that retry waits for the app to return to the foreground. The return also
+    /// covers an unlock whose notification the app missed.
+    private static func retryWhenWalletKeysMayBeReachable(isProtectedDataAvailable: Bool) {
+        var notifications = [UIApplication.willEnterForegroundNotification]
+        if !isProtectedDataAvailable {
+            notifications.append(UIApplication.protectedDataDidBecomeAvailableNotification)
+        }
+        walletKeysRetryObservers = notifications.map { notification in
+            NotificationCenter.default.addObserver(forName: notification, object: nil, queue: .main) { _ in
+                Task { @MainActor in
+                    await soarIntoAir()
+                }
+            }
+        }
+    }
+
+    private static func stopWaitingForWalletKeys() {
+        for observer in walletKeysRetryObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        walletKeysRetryObservers = []
+    }
+
     static func finishDeferredLaunch() async {
         guard !hasStartedDeferredLaunch else { return }
         guard let db else { return }
         hasStartedDeferredLaunch = true
 
-        await WalletCoreData.startDeferred(db: db)
+        do {
+            try await WalletCoreData.startDeferred(db: db)
+        } catch {
+            hasStartedDeferredLaunch = false
+            await presentStartupFailure(error, phase: .walletCoreBootstrap)
+            return
+        }
         StartupTrace.mark("airLauncher.walletCoreData.start.end")
         hasStartedWalletCore = true
         if let pendingPushToken {
@@ -164,7 +228,12 @@ public class AirLauncher {
     private static func presentStartupFailure(_ error: any Error, phase: StartupFailurePhase) async {
         hasStartedDeferredLaunch = false
         hasStartedWalletCore = false
-        await StartupFailureManager.handle(error, phase: phase) {
+        // Read on the main thread right before observing, so the unlock notification cannot slip in between
+        let isProtectedDataAvailable = UIApplication.shared.isProtectedDataAvailable
+        if StartupFailureClassifier.hasKeychainLockStatus(error) {
+            retryWhenWalletKeysMayBeReachable(isProtectedDataAvailable: isProtectedDataAvailable)
+        }
+        await StartupFailureManager.handle(error, phase: phase, isProtectedDataAvailable: isProtectedDataAvailable) {
             Task { @MainActor in
                 await AirLauncher.soarIntoAir()
             }

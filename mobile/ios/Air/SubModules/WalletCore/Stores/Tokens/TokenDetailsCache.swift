@@ -70,30 +70,30 @@ private struct PersistedTokenDetails: Codable {
 
 struct TokenDetailsCache: Equatable, Codable, Sendable {
     var entriesByLanguage: [String: [String: TokenDetailsCacheEntry]] = [:]
-    var recentSlugsByAccountId: [String: [String]] = [:]
+    var recentTokenIdsByAccountId: [String: [String]] = [:]
 
     func cachedEntry(
         language: String,
-        slug: String,
+        tokenId: String,
         now: Date,
         validity: TimeInterval
     ) -> TokenDetailsCacheEntry? {
-        entriesByLanguage[language]?[slug].flatMap {
+        entriesByLanguage[language]?[tokenId].flatMap {
             $0.isValid(now: now, validity: validity) ? $0 : nil
         }
     }
 
     func remembering(
         accountId: String,
-        slugs: [String],
+        tokenIds: [String],
         limit: Int,
         promoteExisting: Bool
     ) -> TokenDetailsCache {
-        let existing = recentSlugsByAccountId[accountId] ?? []
+        let existing = recentTokenIdsByAccountId[accountId] ?? []
         let candidates = if promoteExisting {
-            slugs + existing
+            tokenIds + existing
         } else {
-            slugs.filter { !existing.contains($0) } + existing
+            tokenIds.filter { !existing.contains($0) } + existing
         }
         var seen = Set<String>()
         let remembered = candidates
@@ -102,43 +102,43 @@ struct TokenDetailsCache: Equatable, Codable, Sendable {
         let rememberedArray = Array(remembered)
         guard rememberedArray != existing else { return self }
 
-        var updatedRecents = recentSlugsByAccountId
+        var updatedRecents = recentTokenIdsByAccountId
         if rememberedArray.isEmpty {
             updatedRecents[accountId] = nil
         } else {
             updatedRecents[accountId] = rememberedArray
         }
         return TokenDetailsCache(
-            entriesByLanguage: prunedEntries(recentSlugs: updatedRecents),
-            recentSlugsByAccountId: updatedRecents
+            entriesByLanguage: prunedEntries(recentTokenIds: updatedRecents),
+            recentTokenIdsByAccountId: updatedRecents
         )
     }
 
     func storing(
         language: String,
-        slug: String,
+        tokenId: String,
         details: ApiTokenDetails?,
         fetchedAt: Date
     ) -> TokenDetailsCache {
-        guard referencedSlugs.contains(slug) else { return self }
+        guard referencedTokenIds.contains(tokenId) else { return self }
         let entry = TokenDetailsCacheEntry(details: details, fetchedAt: fetchedAt)
-        guard entriesByLanguage[language]?[slug] != entry else { return self }
+        guard entriesByLanguage[language]?[tokenId] != entry else { return self }
 
         var updatedEntries = entriesByLanguage
-        updatedEntries[language, default: [:]][slug] = entry
+        updatedEntries[language, default: [:]][tokenId] = entry
         return TokenDetailsCache(
             entriesByLanguage: updatedEntries,
-            recentSlugsByAccountId: recentSlugsByAccountId
+            recentTokenIdsByAccountId: recentTokenIdsByAccountId
         )
     }
 
     func removingAccount(_ accountId: String) -> TokenDetailsCache {
-        guard recentSlugsByAccountId[accountId] != nil else { return self }
-        var updatedRecents = recentSlugsByAccountId
+        guard recentTokenIdsByAccountId[accountId] != nil else { return self }
+        var updatedRecents = recentTokenIdsByAccountId
         updatedRecents[accountId] = nil
         return TokenDetailsCache(
-            entriesByLanguage: prunedEntries(recentSlugs: updatedRecents),
-            recentSlugsByAccountId: updatedRecents
+            entriesByLanguage: prunedEntries(recentTokenIds: updatedRecents),
+            recentTokenIdsByAccountId: updatedRecents
         )
     }
 
@@ -149,20 +149,20 @@ struct TokenDetailsCache: Equatable, Codable, Sendable {
         validity: TimeInterval
     ) -> TokenDetailsCache {
         var updatedRecents: [String: [String]] = [:]
-        for (accountId, slugs) in recentSlugsByAccountId where validAccountIds.contains(accountId) {
+        for (accountId, tokenIds) in recentTokenIdsByAccountId where validAccountIds.contains(accountId) {
             var seen = Set<String>()
-            let sanitizedSlugs = slugs
+            let sanitizedTokenIds = tokenIds
                 .filter { !$0.isEmpty && seen.insert($0).inserted }
                 .prefix(limit)
-            if !sanitizedSlugs.isEmpty {
-                updatedRecents[accountId] = Array(sanitizedSlugs)
+            if !sanitizedTokenIds.isEmpty {
+                updatedRecents[accountId] = Array(sanitizedTokenIds)
             }
         }
-        let referencedSlugs = Set(updatedRecents.values.joined())
+        let referencedTokenIds = Set(updatedRecents.values.joined())
         var updatedEntries: [String: [String: TokenDetailsCacheEntry]] = [:]
         for (language, entries) in entriesByLanguage {
-            let validEntries = entries.filter { slug, entry in
-                referencedSlugs.contains(slug) && entry.isValid(now: now, validity: validity)
+            let validEntries = entries.filter { tokenId, entry in
+                referencedTokenIds.contains(tokenId) && entry.isValid(now: now, validity: validity)
             }
             if !validEntries.isEmpty {
                 updatedEntries[language] = validEntries
@@ -170,7 +170,7 @@ struct TokenDetailsCache: Equatable, Codable, Sendable {
         }
         return TokenDetailsCache(
             entriesByLanguage: updatedEntries,
-            recentSlugsByAccountId: updatedRecents
+            recentTokenIdsByAccountId: updatedRecents
         )
     }
 
@@ -185,19 +185,19 @@ struct TokenDetailsCache: Equatable, Codable, Sendable {
         guard updatedEntries != entriesByLanguage else { return self }
         return TokenDetailsCache(
             entriesByLanguage: updatedEntries,
-            recentSlugsByAccountId: recentSlugsByAccountId
+            recentTokenIdsByAccountId: recentTokenIdsByAccountId
         )
     }
 
-    private var referencedSlugs: Set<String> {
-        Set(recentSlugsByAccountId.values.joined())
+    private var referencedTokenIds: Set<String> {
+        Set(recentTokenIdsByAccountId.values.joined())
     }
 
-    private func prunedEntries(recentSlugs: [String: [String]]) -> [String: [String: TokenDetailsCacheEntry]] {
-        let referencedSlugs = Set(recentSlugs.values.joined())
+    private func prunedEntries(recentTokenIds: [String: [String]]) -> [String: [String: TokenDetailsCacheEntry]] {
+        let referencedTokenIds = Set(recentTokenIds.values.joined())
         var updatedEntries: [String: [String: TokenDetailsCacheEntry]] = [:]
         for (language, entries) in entriesByLanguage {
-            let referencedEntries = entries.filter { referencedSlugs.contains($0.key) }
+            let referencedEntries = entries.filter { referencedTokenIds.contains($0.key) }
             if !referencedEntries.isEmpty {
                 updatedEntries[language] = referencedEntries
             }

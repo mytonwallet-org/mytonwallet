@@ -70,6 +70,9 @@ enum AgentMessageTableRenderer {
 @MainActor
 final class AgentRichMessageView: UIStackView {
     private(set) var displayText = ""
+    /// How far past the text's sides a table wider than the text scrolls, to the screen's edges for an answer without
+    /// a bubble; it starts and ends lined up with the text. Takes effect at the next `configure`.
+    var tableSideBleed: CGFloat = 0
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -81,6 +84,18 @@ final class AgentRichMessageView: UIStackView {
     @available(*, unavailable)
     required init(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    func hitTestTableSideBleed(at point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard tableSideBleed > 0, !isHidden, !bounds.contains(point),
+              bounds.insetBy(dx: -tableSideBleed, dy: 0).contains(point) else { return nil }
+        for case let block as AgentTableBlockView in arrangedSubviews where block.scrollView.alwaysBounceHorizontal {
+            let scrollView = block.scrollView
+            if let hit = scrollView.hitTest(convert(point, to: scrollView), with: event) {
+                return hit
+            }
+        }
+        return nil
     }
 
     func configure(
@@ -150,6 +165,7 @@ final class AgentRichMessageView: UIStackView {
                     table: table,
                     textColor: textColor,
                     maximumContentWidth: maximumContentWidth,
+                    sideBleed: tableSideBleed,
                     detectsLinks: detectsLinks,
                     markdownProfile: markdownProfile,
                     baseFont: baseFont,
@@ -360,6 +376,8 @@ private extension AgentMessageTableAlignment {
 
 @MainActor
 private final class AgentTableBlockView: UIStackView {
+    let scrollView = AgentTableScrollView()
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         axis = .vertical
@@ -372,10 +390,12 @@ private final class AgentTableBlockView: UIStackView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    /// `sideBleed`: how far past the stack's sides the table scrolls
     func configure(
         table: AgentMessageTable,
         textColor: UIColor,
         maximumContentWidth: CGFloat,
+        sideBleed: CGFloat,
         detectsLinks: Bool,
         markdownProfile: AgentMessageMarkdownProfile,
         baseFont: UIFont,
@@ -396,7 +416,6 @@ private final class AgentTableBlockView: UIStackView {
             addArrangedSubview(caption)
         }
 
-        let scrollView = AgentTableScrollView()
         scrollView.configure(
             table: table,
             textColor: textColor,
@@ -406,7 +425,23 @@ private final class AgentTableBlockView: UIStackView {
             baseFont: baseFont,
             onURLTap: onURLTap
         )
-        addArrangedSubview(scrollView)
+        guard sideBleed > 0 else {
+            addArrangedSubview(scrollView)
+            return
+        }
+        // The table scrolls in a view reaching `sideBleed` past each side, its ends inset by as much, so it starts
+        // and ends lined up with the text
+        scrollView.sideBleed = sideBleed
+        let row = UIView()
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        row.addSubview(scrollView)
+        NSLayoutConstraint.activate([
+            scrollView.topAnchor.constraint(equalTo: row.topAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: row.bottomAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: -sideBleed),
+            scrollView.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: sideBleed),
+        ])
+        addArrangedSubview(row)
     }
 }
 
@@ -414,6 +449,14 @@ private final class AgentTableBlockView: UIStackView {
 private final class AgentTableScrollView: UIScrollView {
     private let tableView = AgentTableGridView()
     private var maximumContentWidth: CGFloat = 0
+    /// How far the view reaches past the text on each side, which its content is inset by
+    var sideBleed: CGFloat = 0 {
+        didSet {
+            contentInset = UIEdgeInsets(top: 0, left: sideBleed, bottom: 0, right: sideBleed)
+            contentOffset.x = -sideBleed
+            invalidateIntrinsicContentSize()
+        }
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -423,6 +466,7 @@ private final class AgentTableScrollView: UIScrollView {
         alwaysBounceVertical = false
         isDirectionalLockEnabled = true
         delaysContentTouches = false
+        contentInsetAdjustmentBehavior = .never
         addSubview(tableView)
         setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         setContentHuggingPriority(.required, for: .vertical)
@@ -433,10 +477,12 @@ private final class AgentTableScrollView: UIScrollView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    /// The table's width up to the text's, and the room past each side it scrolls into, so a wide table takes the
+    /// text's full width rather than its width less that room
     override var intrinsicContentSize: CGSize {
         let tableSize = tableView.intrinsicContentSize
         return CGSize(
-            width: min(tableSize.width, maximumContentWidth),
+            width: min(tableSize.width, maximumContentWidth) + 2 * sideBleed,
             height: tableSize.height
         )
     }
@@ -468,7 +514,7 @@ private final class AgentTableScrollView: UIScrollView {
         let tableSize = tableView.intrinsicContentSize
         tableView.frame = CGRect(origin: .zero, size: tableSize)
         contentSize = tableSize
-        alwaysBounceHorizontal = tableSize.width > bounds.width + 0.5
+        alwaysBounceHorizontal = tableSize.width + 2 * sideBleed > bounds.width + 0.5
     }
 }
 

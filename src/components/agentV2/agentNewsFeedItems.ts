@@ -4,8 +4,6 @@ import type {
 import type { AgentV2ChatTarget } from '../agent/hooks/useAgentV2Messages';
 
 import { getDayStartAt } from '../../util/dateFormat';
-import { formatNumber } from '../../util/formatNumber';
-import { toNativeDigits } from '../../util/nativeDigits';
 import { formatAgentDayWithTime, formatAgentTime } from '../agent/helpers/agentDateFormat';
 import { stripAgentNewsMarkdown } from '../agent/helpers/agentNews';
 
@@ -13,10 +11,11 @@ export type AgentNewsFeedEntry =
   | (AgentNewsFeedItemV2 & { kind: 'news' })
   | (AgentNewsFeedDigestV2 & { kind: 'digest' });
 
-type AgentNewsFeedRow =
-  | { kind: 'day'; key: string; timestamp: number }
-  | { kind: 'unread'; key: string }
-  | { kind: 'news'; key: string; item: AgentNewsFeedItemV2 };
+/** A day of News's stream, its posts newest first */
+interface AgentNewsStreamDay {
+  dayStartAt: number;
+  entries: AgentNewsFeedEntry[];
+}
 
 // As much of the body as the server keeps in a thread's news card
 const NEWS_EXCERPT_MAX_LENGTH = 200;
@@ -69,36 +68,28 @@ export function mergeAgentNewsItems(items: AgentNewsFeedItemV2[]) {
   ));
 }
 
-/** The news delivered after the read mark, which the row counts and the feed marks as new */
+/** The news delivered after the read mark, which the feed marks as new */
 export function getAgentNewsUnreadItems(items: AgentNewsFeedItemV2[], readThrough?: string) {
   if (!readThrough) return [];
   const readThroughAt = Date.parse(readThrough);
   return items.filter(({ deliveredAt }) => Date.parse(deliveredAt) > readThroughAt);
 }
 
-// The News row counts unread news up to this many, and marks more with a dot alone
-const NEWS_UNREAD_COUNT_MAX = 10;
-
-/** The News row's count of unread news, or none for more than ten, which it marks with a dot */
-export function formatAgentNewsUnreadCount(count: number) {
-  return count > NEWS_UNREAD_COUNT_MAX ? undefined : toNativeDigits(formatNumber(count));
-}
-
-/** A header before each day's news and the "New" divider before the first news delivered after the read mark */
-export function buildAgentNewsFeedRows(items: AgentNewsFeedItemV2[], unreadEventId?: number) {
-  const rows: AgentNewsFeedRow[] = [];
-  let previousDayStartAt: number | undefined;
-  items.forEach((item) => {
-    const dayStartAt = getDayStartAt(Date.parse(item.deliveredAt));
-    if (dayStartAt !== previousDayStartAt) {
-      rows.push({ kind: 'day', key: `day-${dayStartAt}`, timestamp: dayStartAt });
-      previousDayStartAt = dayStartAt;
+/** The entries, oldest first, as the stream shows them: newest first, by the day on the local calendar */
+export function buildAgentNewsStreamDays(entries: AgentNewsFeedEntry[]) {
+  const days: AgentNewsStreamDay[] = [];
+  for (let index = entries.length - 1; index >= 0; index--) {
+    const entry = entries[index];
+    const dayStartAt = getDayStartAt(Date.parse(entry.deliveredAt));
+    const day = days[days.length - 1];
+    if (day?.dayStartAt === dayStartAt) {
+      day.entries.push(entry);
+    } else {
+      days.push({ dayStartAt, entries: [entry] });
     }
-    if (item.eventId === unreadEventId) rows.push({ kind: 'unread', key: 'unread' });
-    rows.push({ kind: 'news', key: `news-${item.eventId}`, item });
-  });
+  }
 
-  return rows;
+  return days;
 }
 
 /** The news as a chat about it shows it until the server returns its own card */

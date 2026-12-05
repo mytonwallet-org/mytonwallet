@@ -1,5 +1,6 @@
 import Combine
 import ContextMenuKit
+import Dependencies
 import Perception
 import UIKit
 import UIComponents
@@ -8,6 +9,10 @@ import WalletCore
 
 private enum AgentThreadListLayout {
     static let refreshInterval: TimeInterval = 30
+    /// While the support stream brings support's changes, the timer only covers what it may miss
+    static let supportStreamRefreshInterval: TimeInterval = 60
+    /// One operator action can change a chat several times in a row, which one list load shows
+    static let supportChangeDebounce: Duration = .milliseconds(300)
     static let rowMoveDuration: TimeInterval = 0.45
     /// A deleted chat's place holds while most of its dust drifts off, as the web holds a removed message's, so the
     /// rows that stay don't run into it
@@ -18,10 +23,17 @@ private enum AgentThreadListLayout {
     static let suggestionsToField: CGFloat = 26
     /// Before the field is on screen, the suggestions assume it 12 pt above the keyboard
     static let suggestionsBottomToKeyboard: CGFloat = 12 + AgentListBottomBar.height + suggestionsToField
+    /// The field the list lays out itself rests this far above the safe area's bottom
+    static let localBottomBarBottomInset: CGFloat = 8
 }
 
 @MainActor
 public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObserver {
+    /// The settings' request whose consent is being read, which keeps another from asking until it closes
+    private static var preparingSupportConfirmation: SupportConfirmationCloser?
+    /// Closes the settings' sheet once the config leaves support out, as the list's own sheet closes
+    private static var supportConfirmationCloser: SupportConfirmationCloser?
+
     /// The question field. The root hosts it over its toolbar; without a host the list lays it out itself.
     public let bottomBar = AgentListBottomBar()
 
@@ -40,14 +52,13 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
     private let hasWalletAccount: () -> Bool
     /// Shows the support sheet over the list
     private let presentConfirmation: (UIAlertController, UIViewController) -> Void
-    private let makeNewsFeed: (AgentNewsFeedModel) -> UIViewController
     private let loadSuggestions: () async throws -> [AgentHint]
+    private let supportAvailability = AgentSupportRequest.AvailabilityCheck()
     private let getCurrentDate: () -> Date
     private let refreshInterval: TimeInterval
     /// Telegram's placeholder rows while the chats load, behind the list so it fades with it
     private let skeletonView = AgentThreadListSkeletonView()
-    /// The failure with Retry in place of the suggestions, under the News row, when the chats failed to load and the
-    /// list has none to show
+    /// The failure with Retry in place of the suggestions, when the chats failed to load and the list has none to show
     private let loadErrorView = AgentLoadErrorView()
     /// The list's column between the header and the bottom edge, which the failure stands in the middle of
     private let contentLayoutGuide = UILayoutGuide()
@@ -72,6 +83,14 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
     private var loadMoreTask: Task<Void, Never>?
     private var suggestionsTask: Task<Void, Never>?
     private var refreshTimer: Timer?
+    /// While the list shows a chat that support has, it follows the support stream, so an operator's reply comes to its
+    /// row at once rather than with the next refresh
+    private let supportEventsConsumerId = UUID().uuidString
+    private var isFollowingSupportEvents = false
+    private var isSupportStreamOpen = false
+    private var isInBackground = false
+    private var supportEventsRequestTask: Task<Void, Never>?
+    private var supportChangeTask: Task<Void, Never>?
     /// Between `viewDidAppear` and `viewDidDisappear`. The top tabs mount the list into a hidden page in the window
     /// before it is chosen, so `view.window` does not mean the list is on screen.
     private var isOnScreen = false
@@ -82,11 +101,24 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
     /// The list has gone from the screen since it last came
     private var hasLeftScreen = false
     /// Contact Support was confirmed and waits for the server's chats to choose the chat it goes to, with the list's
-    /// `disappearanceCount` then: a list the user left since drops it, as a question asked or News opened meanwhile
+    /// `disappearanceCount` then: a list the user left since drops it, as a question asked meanwhile
     private var pendingSupportRequestDisappearanceCount: Int?
+    /// The settings asked for support, which the list asks about once it can
+    private var isSupportRequestPending = false
+    /// The screenshot of the problem report whose request is under way, for the chat it opens alone
+    private var supportReportScreenshot: UIImage?
+    /// The pending support request was asked for with Contact Support among the suggestions, which its bubble grows out
+    /// of in the new chat
+    private var isPendingSupportRequestFromSuggestion = false
     private weak var supportConfirmation: UIAlertController?
+    /// The suggestion or headset the support sheet opened from, which the config can take away while the sheet asks
+    private var supportConfirmationEntryPoint: AgentSupportEntryPoint?
+    /// What the sheet's Cancel does, which a sheet closed for its entry point's sake does too
+    private var supportConfirmationCancel: (() -> Void)?
     private var hasConsent = false
     private var hasLoadedConsent = false
+    /// The consent was read, rather than the list shown without it after a failed read
+    private var hasReadConsent = false
     // The Agent's capacity and the user's daily quota, which hold new questions back as they do in a chat
     private var availability = ApiAgentV2AvailabilityState(state: .available)
     private var userQuota: ApiAgentV2UserQuota?
@@ -144,9 +176,6 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
         },
         hasWalletAccount: @escaping () -> Bool = { AccountStore.account != nil },
         presentConfirmation: @escaping (UIAlertController, UIViewController) -> Void = { $1.present($0, animated: true) },
-        makeNewsFeed: @escaping (AgentNewsFeedModel) -> UIViewController = {
-            AgentNewsFeedVC(model: $0)
-        },
         loadSuggestions: (() async throws -> [AgentHint])? = nil,
         getCurrentDate: @escaping () -> Date = { .now },
         refreshInterval: TimeInterval = AgentThreadListLayout.refreshInterval
@@ -163,14 +192,9 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
         self.makeSupportChat = makeSupportChat
         self.hasWalletAccount = hasWalletAccount
         self.presentConfirmation = presentConfirmation
-        self.makeNewsFeed = makeNewsFeed
         self.loadSuggestions = loadSuggestions ?? {
-            let suggestions = try await AgentSearchProvider.shared.loadSuggestions(
-                client: preloader.client, activeAccount: AccountStore.account
-            )
-            return suggestions.map {
-                AgentHint(id: $0.id, title: $0.title, subtitle: $0.prompt, prompt: $0.prompt, catalogVersion: $0.catalogVersion)
-            }
+            let response = try await preloader.client.loadStarterHints(for: AccountStore.account)
+            return AgentV2Copy.starterHints(response)
         }
         self.getCurrentDate = getCurrentDate
         self.refreshInterval = refreshInterval
@@ -196,7 +220,10 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
         configureViews()
         configureDataSource()
         configureBottomBar()
-        model.onChange = { [weak self] in self?.updateList() }
+        model.onChange = { [weak self] in
+            self?.updateList()
+            self?.updateSupportEventsFollowing()
+        }
         model.onError = { error in AppActions.showError(error: error) }
         model.onActivityChange = { [weak self] threadIds in self?.updateActivities(threadIds: threadIds) }
         WalletCoreData.addImmediately(eventObserver: self)
@@ -215,26 +242,11 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
             name: UIApplication.significantTimeChangeNotification,
             object: nil
         )
-        observeNewsFeedView()
         checkConsent()
     }
 
     @objc private func handleSignificantTimeChange() {
         updateList()
-    }
-
-    /// The News row shows the latest of the feed's view as soon as it switches, in a feed beside the list too
-    private func observeNewsFeedView() {
-        withPerceptionTracking {
-            _ = AgentNewsNotificationSettings.shared.newsFeedView
-        } onChange: { [weak self] in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.updateList()
-                self.refresh()
-                self.observeNewsFeedView()
-            }
-        }
     }
 
     /// A chat got or lost its unread dot; the visible rows show it at once
@@ -253,11 +265,13 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
 
     public override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        refreshSupportAvailability()
         suggestionsView.isActive = true
         sentSuggestionButton?.alpha = 1
         sentSuggestionButton = nil
         // Back from a chat the question started, the list shows its threads again unless its field is editing
         shouldKeepSuggestionsForComposedChat = false
+        setFieldPlaceholder(for: .none)
         if isComposing, !bottomBar.isEditing {
             setSuggestionsVisible(false, animated: false)
         }
@@ -285,7 +299,10 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
             if isShowingSuggestions { attachSuggestionsToField() }
         }
         isOnScreen = true
+        if supportAvailability.isAllowed == nil { refreshSupportAvailability() }
         startRefreshTimer()
+        updateSupportEventsFollowing()
+        confirmPendingSupportRequest()
     }
 
     public override func viewDidLayoutSubviews() {
@@ -294,7 +311,7 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
         layoutSkeleton()
     }
 
-    /// Loading covers every row, including News, from the list's first visible position.
+    /// Loading covers every row from the list's first visible position
     private func layoutSkeleton() {
         guard !skeletonView.isHidden else { return }
         let top = collectionView.adjustedContentInset.top
@@ -311,6 +328,8 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
         keepSuggestionsInPlaceForNavigation()
         super.viewWillDisappear(animated)
         disappearanceCount += 1
+        isSupportRequestPending = false
+        supportAvailability.cancel()
         suggestionsView.isActive = false
         bottomBar.composerView.dictationController?.cancel()
     }
@@ -321,6 +340,7 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
         hasLeftScreen = true
         refreshTimer?.invalidate()
         refreshTimer = nil
+        updateSupportEventsFollowing()
     }
 
     public override func scrollToTop(animated: Bool) {
@@ -332,6 +352,27 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
         case .agentV2(let update):
             model.handleAgentUpdate(update)
             switch update {
+            case .runtimeReady:
+                supportAvailability.cancel()
+                if isOnScreen { refreshSupportAvailability() }
+                // A new SDK runtime starts with no stream asked for, so a list still following support asks again
+                if isFollowingSupportEvents {
+                    setSupportStreamOpen(false)
+                    requestSupportEvents(true)
+                }
+            case .supportChanged:
+                guard isFollowingSupportEvents else { break }
+                supportChangeTask?.cancel()
+                supportChangeTask = Task { [weak self] in
+                    try? await Task.sleep(for: AgentThreadListLayout.supportChangeDebounce)
+                    guard let self, !Task.isCancelled, isFollowingSupportEvents else { return }
+                    refresh()
+                }
+            case .supportEventsState(let isOpen):
+                guard isFollowingSupportEvents, isOpen != isSupportStreamOpen else { break }
+                setSupportStreamOpen(isOpen)
+                // The stream does not replay what changed before it opened, so the list loads once
+                if isOpen { refresh() }
             case .availabilityChanged(let state):
                 availability = state
                 updateInputLimit()
@@ -361,12 +402,7 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
         case .agentThreadDeleted(let threadId):
             model.removeThread(id: threadId)
         case .configChanged:
-            configureSuggestions()
-            if !AgentSupportRequest.isEntryVisible(client: client) {
-                pendingSupportRequestDisappearanceCount = nil
-                supportConfirmation?.dismiss(animated: false)
-                supportConfirmation = nil
-            }
+            refreshSupportAvailability()
         case .accountsReset:
             model.handleAccountsReset()
             // The reset deletes the consent with the wallets, so the list reads it again
@@ -374,9 +410,15 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
             consentTask?.cancel()
             consentTask = nil
             checkConsent()
+        case .applicationDidEnterBackground:
+            isInBackground = true
+            updateSupportEventsFollowing()
         case .applicationWillEnterForeground:
+            isInBackground = false
+            updateSupportEventsFollowing()
+            if isOnScreen { refreshSupportAvailability() }
             // A consent lookup that failed is tried again, as when the screen comes back
-            if !hasLoadedConsent, consentTask == nil, view.window != nil {
+            if !hasReadConsent, consentTask == nil, view.window != nil {
                 checkConsent()
             }
             refresh()
@@ -434,7 +476,7 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
         let layout = UICollectionViewCompositionalLayout { [weak self] sectionIndex, environment in
             var sectionConfiguration = configuration
             if let self, self.sections.indices.contains(sectionIndex),
-               [.news, .pageFailure].contains(self.sections[sectionIndex].id) {
+               self.sections[sectionIndex].id == .pageFailure {
                 sectionConfiguration.headerMode = .none
             }
             let section = NSCollectionLayoutSection.list(using: sectionConfiguration, layoutEnvironment: environment)
@@ -547,6 +589,7 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
             self?.bottomBar.composerView.revealDictatedText(text)
         }
         bottomBar.onSend = { [weak self] text in self?.sendQuestion(text, from: .field) }
+        bottomBar.composerView.onSupport = { [weak self] in self?.confirmSupportRequest(from: .agentChatListHeadset) }
         bottomBar.composerView.shouldStartDictation = { [weak self] in
             self?.checkDictationConsent() ?? true
         }
@@ -577,7 +620,9 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
         bottomBar.isHidden = false
         bottomBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(bottomBar)
-        let bottom = bottomBar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8)
+        let bottom = bottomBar.bottomAnchor.constraint(
+            equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -AgentThreadListLayout.localBottomBarBottomInset
+        )
         bottom.priority = .defaultHigh
         localBottomBarConstraints = [
             bottomBar.leadingAnchor.constraint(equalTo: collectionView.leadingAnchor, constant: 28),
@@ -590,17 +635,6 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
     }
 
     private func configureDataSource() {
-        let newsRegistration = UICollectionView.CellRegistration<AgentNewsCell, String> { [weak self] cell, indexPath, _ in
-            guard let self else { return }
-            let now = self.getCurrentDate()
-            // In the Digests view the row shows the latest digest, or the latest news until a digest has come
-            if self.model.newsView == .digests, let digest = self.model.latestDigest {
-                cell.configure(latestDigest: digest, unreadCount: self.model.newsUnreadCount, now: now)
-            } else {
-                cell.configure(latestNews: self.model.latestNews, unreadCount: self.model.newsUnreadCount, now: now)
-            }
-            self.configureSeparator(of: cell, at: indexPath)
-        }
         let cellRegistration = UICollectionView.CellRegistration<AgentThreadCell, String> { [weak self] cell, indexPath, id in
             guard let self, let item = self.itemsById[id] else { return }
             // A cell whose deleted chat turned to dust shows again with the chat it takes next
@@ -615,6 +649,7 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
             cell.contextMenuConfigurationProvider = { [weak self] in
                 self?.makeContextMenu(threadId: id)
             }
+            cell.isEditable = { [weak self] in self?.hasConsent == true }
             cell.renameAction = { [weak self] in self?.showRename(threadId: id) }
             cell.pinAction = { [weak self] in self?.togglePinned(threadId: id) }
             cell.deleteAction = { [weak self] in self?.showDeleteConfirmation(threadId: id) }
@@ -643,8 +678,6 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
         }
         dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { collectionView, indexPath, id in
             switch id {
-            case AgentThreadListSection.newsItemId:
-                return collectionView.dequeueConfiguredReusableCell(using: newsRegistration, for: indexPath, item: id)
             case AgentThreadListSection.pageFailureItemId:
                 return collectionView.dequeueConfiguredReusableCell(using: failureRegistration, for: indexPath, item: id)
             default:
@@ -728,19 +761,29 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
 
     // MARK: - Consent
 
-    /// The list shows without consent with News, which the SDK serves before consent, and the suggestions in place of
-    /// chats, as it takes no list or chat calls until the user allows the Agent; the first question, hint or recording
-    /// asks for it in a sheet
+    /// Chats load without consent; the first question, hint or recording asks for it in a sheet
     private func checkConsent() {
         consentTask = Task { [weak self] in
             guard let self else { return }
-            let isAllowed = try? await loadConsent()
-            guard !Task.isCancelled else { return }
-            consentTask = nil
-            guard let isAllowed else { return }
-            if isAllowed {
-                showList()
-            } else {
+            do {
+                let isAllowed = try await loadConsent()
+                guard !Task.isCancelled else { return }
+                consentTask = nil
+                hasReadConsent = true
+                if isAllowed {
+                    showList()
+                } else {
+                    showListWithoutConsent()
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                consentTask = nil
+                if isSupportRequestPending {
+                    isSupportRequestPending = false
+                    AppActions.showError(error: error)
+                }
+                // The chats need no consent, so a failed lookup shows them as they show without it; what goes to the
+                // Agent reads the consent again
                 showListWithoutConsent()
             }
         }
@@ -828,6 +871,7 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
     private func showList() {
         hasConsent = true
         hasLoadedConsent = true
+        hasReadConsent = true
         collectionView.isHidden = false
         updateList()
         refresh()
@@ -841,7 +885,8 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
         refreshTimer?.invalidate()
         guard hasLoadedConsent else { return }
         // The list stays current while it is on screen, without pull to refresh
-        let timer = Timer(timeInterval: refreshInterval, repeats: true) { [weak self] _ in
+        let interval = isSupportStreamOpen ? AgentThreadListLayout.supportStreamRefreshInterval : refreshInterval
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.isOnScreen, UIApplication.shared.applicationState == .active else { return }
                 self.refresh()
@@ -851,7 +896,39 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
         refreshTimer = timer
     }
 
-    /// Loads the chats and News, or News alone before consent
+    private func updateSupportEventsFollowing() {
+        let shouldFollow = hasLoadedConsent && isOnScreen && !isInBackground && model.items.contains {
+            $0.thread.support?.state == .waiting || $0.thread.support?.state == .operator
+        }
+        guard shouldFollow != isFollowingSupportEvents else { return }
+        isFollowingSupportEvents = shouldFollow
+        // A list that follows again learns the stream's state from its request
+        if !shouldFollow {
+            supportChangeTask?.cancel()
+            supportChangeTask = nil
+            setSupportStreamOpen(false)
+        }
+        requestSupportEvents(shouldFollow)
+    }
+
+    /// The requests go in order, so the stream ends as the latest one asks
+    private func requestSupportEvents(_ isRequested: Bool) {
+        let previous = supportEventsRequestTask
+        let consumerId = supportEventsConsumerId
+        supportEventsRequestTask = Task { [client] in
+            await previous?.value
+            await client.setSupportEventsRequested(consumerId: consumerId, isRequested: isRequested)
+        }
+    }
+
+    /// The timer's wait depends on the stream's state, so a change of the state starts the wait again
+    private func setSupportStreamOpen(_ isOpen: Bool) {
+        guard isOpen != isSupportStreamOpen else { return }
+        isSupportStreamOpen = isOpen
+        if refreshTimer != nil { startRefreshTimer() }
+    }
+
+    /// Loads the chats
     private func refresh() {
         guard hasLoadedConsent else { return }
         if refreshTask != nil {
@@ -862,33 +939,28 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
             guard let self else { return }
             repeat {
                 needsRefresh = false
-                async let newsRefresh: Void = model.refreshNews()
-                if hasConsent {
-                    await model.refresh()
-                }
-                await newsRefresh
+                await model.refresh()
             } while needsRefresh && !Task.isCancelled
             refreshTask = nil
         }
     }
 
-    /// A list on screen, as News with the suggestions before consent, stays as it is while its chats load, rather than
-    /// giving way to the skeleton, which only a list with nothing to show yet has
+    /// A list on screen, as the suggestions before consent, stays as it is while its chats load, rather than giving way
+    /// to the skeleton, which only a list with nothing to show yet has
     private var isKeepingShownList: Bool {
-        hasConsent && !model.hasLoaded && dataSource.snapshot().numberOfItems > 0
+        hasLoadedConsent && !model.hasLoaded && dataSource.snapshot().numberOfItems > 0
     }
 
     /// The list loads its chats with nothing to show, not even the SDK's copy of them, and has the skeleton. While the
     /// copy is read the list shows nothing, so a list with a copy opens on its chats.
     private var isLoadingWithoutCopy: Bool {
-        hasConsent && !model.hasLoaded && !isKeepingShownList && model.hasReadCachedThreads
+        hasLoadedConsent && !model.hasLoaded && !isKeepingShownList && model.hasReadCachedThreads
     }
 
     private func updateList() {
         guard isViewLoaded else { return }
         let isKeepingShownList = isKeepingShownList
-        // Before consent the list has News alone
-        sections = model.hasLoaded || hasLoadedConsent && !hasConsent || isKeepingShownList
+        sections = model.hasLoaded || isKeepingShownList
             ? model.sections(relativeTo: getCurrentDate())
             : []
         itemsById = Dictionary(model.items.map { ($0.thread.id, $0) }, uniquingKeysWith: { _, item in item })
@@ -911,11 +983,12 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
         }
         let isShowingSkeleton = isLoadingWithoutCopy
         let listAlpha: CGFloat = bottomBar.isEditing || shouldKeepSuggestionsForComposedChat ? 0 : 1
-        let shouldRevealFromSkeleton = isAnimated && hasConsent && !isShowingSkeleton && skeletonView.isShowing
+        let shouldRevealFromSkeleton = isAnimated && !isShowingSkeleton && skeletonView.isShowing
             && !UIAccessibility.isReduceMotionEnabled
         // A chat coming in, leaving or moving while the top of the list is on screen moves the rows as Telegram's list
         // does, a new day's header with them; scrolled down, the rows on screen stay where they are
-        let isChangingRowsAtTop = isAnimated && !shouldRevealFromSkeleton && collectionView.alpha > 0.01
+        let isChangingRowsAtTop = isAnimated && oldSnapshot.numberOfItems > 0
+            && !shouldRevealFromSkeleton && collectionView.alpha > 0.01
             && isListAtTop && Self.hasRowChanges(from: oldSnapshot, to: snapshot)
         if shouldRevealFromSkeleton {
             shouldMoveRowsOnSpring = false
@@ -962,7 +1035,7 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
         updateVisibleSectionHeaders()
         // The failure stays, its Retry dimmed, while the list loads again
         loadErrorView.show(
-            hasConsent && model.hasLoadFailed && model.items.isEmpty ? loadFailureText : nil,
+            hasLoadedConsent && model.hasLoadFailed && model.items.isEmpty ? loadFailureText : nil,
             isRetrying: model.isLoading
         )
         setSuggestionsVisible(bottomBar.isEditing || shouldKeepSuggestionsForComposedChat, animated: isAnimated)
@@ -1118,9 +1191,7 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
     private func sendQuestion(_ query: String, from origin: QuestionOrigin) {
         guard !query.isEmpty, navigationController != nil else { return }
         if let code = inputLimitErrorCode {
-            bottomBar.composerView.showToast(ToastConfig(
-                style: .overlay, message: AgentV2Copy.error(code, resetAt: userQuotaResetDate)
-            ))
+            bottomBar.composerView.showToast(ToastConfig(message: AgentV2Copy.error(code, resetAt: userQuotaResetDate)))
             return
         }
         let wasEditing = origin.isField && bottomBar.isEditing
@@ -1223,8 +1294,6 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
     private func pickSuggestions() {
         suggestionsTask?.cancel()
         suggestions = []
-        // Contact Support can show before the server's suggestions load
-        configureSuggestions()
         suggestionsTask = Task { [weak self] in
             guard let self else { return }
             let loaded = (try? await loadSuggestions()) ?? []
@@ -1233,64 +1302,241 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
             suggestions = loaded
             configureSuggestions()
         }
+        configureSuggestions()
     }
 
-    /// The server's suggestions, then Contact Support, which the client adds outside their limit
+    /// Contact Support takes the last suggestion slot when shown
     private func configureSuggestions() {
-        let hints = suggestions + (AgentSupportRequest.isEntryVisible(client: client) ? [.supportRequest] : [])
+        let isSupportVisible = AgentSupportRequest.isEntryVisible(client: client)
+            && AgentSupportRequest.isEntryPointVisible(.agentChatListHint, client: client)
+            && supportAvailability.isAllowed == true
+        let hints = AgentSupportRequest.makeStarterHints(suggestions, isSupportVisible: isSupportVisible)
         suggestionsView.configure(with: hints) { [weak self] hint in
+            guard let self else { return }
             if hint.isSupportRequest {
-                self?.confirmSupportRequest()
+                confirmSupportRequest(from: .agentChatListHint)
             } else {
-                self?.sendQuestion(hint.prompt, from: .suggestion(hint))
+                sendQuestion(hint.prompt, from: .suggestion(hint))
             }
         }
         suggestionsHeightConstraint.constant = AgentHintsSectionView.calculateContentHeight(for: hints.count)
         suggestionsView.isHidden = !isShowingSuggestions || hints.isEmpty
+        if isSupportRequestUnavailable {
+            // A request the user has confirmed goes to Telegram support while the Agent can't hand it to an operator
+            if isSupportRequestPending { AgentSupportRequest.openTelegramSupport() }
+            isSupportRequestPending = false
+            pendingSupportRequestDisappearanceCount = nil
+            supportReportScreenshot = nil
+            supportConfirmation?.dismiss(animated: false)
+            supportConfirmation = nil
+            releaseSuggestionsKeptForSupport()
+        }
         updateSupportRequestAvailability()
     }
 
     // MARK: - Contact Support
 
+    private var isSupportRequestUnavailable: Bool {
+        !AgentSupportRequest.isEntryVisible(client: client) || supportAvailability.isUnavailable
+    }
+
+    private func refreshSupportAvailability() {
+        supportAvailability.refresh(client: client) { [weak self] in
+            self?.configureSuggestions()
+            self?.resolvePendingSupportRequest()
+        }
+        configureSuggestions()
+    }
+
     /// Contact Support can be asked for once the consent is known and, with consent, the server's chats have loaded
     private var canRequestSupport: Bool {
-        AgentSupportRequest.isEntryVisible(client: client)
+        !isSupportRequestUnavailable
+            && supportAvailability.canRequest
             && hasLoadedConsent
             && (!hasConsent || model.serverListState == .loaded)
     }
 
     private func updateSupportRequestAvailability() {
         suggestionsView.isSupportRequestEnabled = canRequestSupport
-        AgentSupportRequest.findCallAction(in: supportConfirmation)?.isEnabled = canRequestSupport
+        updateComposerSupportOffer(isShowingSuggestions: isShowingSuggestions)
+        bottomBar.composerView.isSupportEnabled = canRequestSupport
+        confirmPendingSupportRequest()
+        if let supportConfirmation,
+           supportConfirmationEntryPoint.map({ !AgentSupportRequest.isEntryPointVisible($0, client: client) }) == true {
+            supportConfirmation.dismiss(animated: false)
+            supportConfirmationCancel?()
+        }
+        AgentSupportRequest.findCallAction(in: supportConfirmation)?.isEnabled = canConfirmSupportRequest
     }
 
-    /// The sheet asks first; Call asks for consent if the Agent doesn't have it, then waits for the server's chats
-    private func confirmSupportRequest() {
+    /// The support sheet's Call goes while support can be asked for from the entry point the sheet opened from
+    private var canConfirmSupportRequest: Bool {
+        guard canRequestSupport, let entryPoint = supportConfirmationEntryPoint else { return canRequestSupport }
+        return AgentSupportRequest.isEntryPointVisible(entryPoint, client: client)
+    }
+
+    /// The headset shows while the handoff status loads, but never while the config keeps support off: the check
+    /// does not run then and leaves the status unknown
+    private func updateComposerSupportOffer(isShowingSuggestions: Bool) {
+        bottomBar.composerView.isSupportOffered = AgentSupportRequest.isEntryPointVisible(.agentChatListHeadset, client: client)
+            && hasConsent
+            && supportAvailability.isAllowed != false && !model.items.isEmpty && !isShowingSuggestions
+    }
+
+    /// Asks over `presenter`, as the settings' Support does before it takes the user to the Agent, whether to call an
+    /// operator. Call runs `onConfirm`. With `screenshot`, the sheet asks whether to report a problem, and `onConfirm`
+    /// gets the screenshot for the chat with support to put in its field, or nil when support takes no files, which
+    /// the sheet then doesn't promise.
+    public static func confirmSupportRequest(
+        over presenter: UIViewController,
+        screenshot: UIImage? = nil,
+        onConfirm: @escaping (_ screenshot: UIImage?) -> Void
+    ) {
+        confirmSupportRequest(over: presenter, client: LiveAgentV2Client(), screenshot: screenshot, onConfirm: onConfirm)
+    }
+
+    static func confirmSupportRequest(
+        over presenter: UIViewController,
+        client: AgentV2Client,
+        hasWalletAccount: @escaping () -> Bool = { AccountStore.account != nil },
+        screenshot: UIImage? = nil,
+        onConfirm: @escaping (_ screenshot: UIImage?) -> Void
+    ) {
+        guard preparingSupportConfirmation?.isClosed != false, presenter.presentedViewController == nil else { return }
+        let closer = SupportConfirmationCloser(client: client)
+        supportConfirmationCloser = closer
+        let presentConfirmation = {
+            (hasWalletAddresses: Bool, replyTime: ApiAgentV2SupportReplyTime?, attachedScreenshot: UIImage?) in
+            let alert = AgentSupportRequest.makeConfirmation(
+                hasWalletAddresses: hasWalletAddresses,
+                isSeparateChat: true,
+                isProblemReport: screenshot != nil,
+                isScreenshotAttached: attachedScreenshot != nil,
+                replyTime: replyTime,
+                canConfirm: { AgentSupportRequest.isRequestVisible(isProblemReport: screenshot != nil, client: client) },
+                onConfirm: { onConfirm(attachedScreenshot) }
+            )
+            presenter.present(alert, animated: true)
+            closer.alert = alert
+        }
+        let isProblemReport = screenshot != nil
+        preparingSupportConfirmation = closer
+        Task { @MainActor in
+            defer {
+                if preparingSupportConfirmation === closer { preparingSupportConfirmation = nil }
+            }
+            // A shake asks nothing while the server takes no new requests, or can't say whether it does
+            if isProblemReport {
+                do {
+                    guard try await client.supportHandoffStatus() != .disabled else { return }
+                } catch {
+                    return
+                }
+            }
+            // Its screenshot goes only where support takes files: elsewhere the report goes without it
+            var isScreenshotAccepted = false
+            if isProblemReport {
+                isScreenshotAccepted = (try? await client.supportAttachmentsStatus()) == .available
+            }
+            let hasConsent = client.isConsentKnownGiven ? true : try? await client.consent()
+            // The SDK reads it from the capabilities it keeps, which a check of the handoff read lately
+            let replyTime = try? await client.supportReplyTime()
+            guard !closer.isClosed, presenter.presentedViewController == nil,
+                  AgentSupportRequest.isRequestVisible(isProblemReport: isProblemReport, client: client)
+            else { return }
+            let attachedScreenshot = isScreenshotAccepted ? screenshot : nil
+            presentConfirmation((hasConsent ?? true) && hasWalletAccount(), replyTime, attachedScreenshot)
+        }
+    }
+
+    /// Calls an operator the user has already agreed to, as the settings' Support asks before it shows the list, once
+    /// support can be asked for and the list is on screen. A problem report's `screenshot` goes to the chat this request
+    /// opens, and nowhere if it opens none.
+    public func requestSupport(screenshot: UIImage? = nil) {
+        supportReportScreenshot = nil
+        guard !isSupportRequestUnavailable else {
+            AgentSupportRequest.openTelegramSupport()
+            return
+        }
+        supportReportScreenshot = screenshot
+        isSupportRequestPending = true
+        isPendingSupportRequestFromSuggestion = false
+        if isViewLoaded {
+            refreshSupportAvailability()
+            if !hasLoadedConsent, consentTask == nil { checkConsent() }
+        }
+        // The list may have just come on screen with the Agent's tab, popped to in the same pass: the chat comes in once
+        // the list's screen has settled, over it as from the list, the list's field turning into the chat's
+        DispatchQueue.main.async { [weak self] in
+            self?.confirmPendingSupportRequest()
+        }
+    }
+
+    private func confirmPendingSupportRequest() {
+        guard isSupportRequestPending else { return }
+        guard model.serverListState != .failed else {
+            isSupportRequestPending = false
+            supportReportScreenshot = nil
+            AppActions.showError(error: DisplayError(text: lang("$agent_chats_unavailable")))
+            return
+        }
+        guard canRequestSupport, viewIfLoaded?.window != nil,
+              presentedViewController == nil else { return }
+        isSupportRequestPending = false
+        startSupportRequest()
+    }
+
+    /// The sheet asks first, as Contact Support does. Over a new chat's suggestions it keeps them in place, the keyboard
+    /// away, so Call takes the user on from where they were, as a question does, and Cancel gives the keyboard back.
+    /// It closes, and Call sends nothing, once the config takes `entryPoint` away.
+    private func confirmSupportRequest(from entryPoint: AgentSupportEntryPoint) {
         guard canRequestSupport, presentedViewController == nil else { return }
+        let wasComposing = isComposing && bottomBar.isEditing
+        if wasComposing {
+            shouldKeepSuggestionsForComposedChat = true
+            // Given up before the sheet, the keyboard doesn't come back as the sheet goes
+            bottomBar.resignEditing()
+        }
+        let restoreComposing = { [weak self] in
+            guard let self, wasComposing, shouldKeepSuggestionsForComposedChat else { return }
+            bottomBar.focus()
+        }
         let alert = AgentSupportRequest.makeConfirmation(
             hasWalletAddresses: hasConsent && hasWalletAccount(),
-            canConfirm: { [weak self] in self?.canRequestSupport == true }
+            isSeparateChat: true,
+            replyTime: supportAvailability.replyTime,
+            canConfirm: { [weak self] in self?.canConfirmSupportRequest == true },
+            onCancel: restoreComposing
         ) { [weak self] in
-            self?.performWithConsent(action: { [weak self] in
-                guard let self else { return }
-                pendingSupportRequestDisappearanceCount = disappearanceCount
-                resolvePendingSupportRequest()
-            })
+            self?.isPendingSupportRequestFromSuggestion = true
+            self?.supportReportScreenshot = nil
+            self?.startSupportRequest()
         }
         supportConfirmation = alert
+        supportConfirmationEntryPoint = entryPoint
+        supportConfirmationCancel = restoreComposing
         presentConfirmation(alert, self)
     }
 
+    private func startSupportRequest() {
+        pendingSupportRequestDisappearanceCount = disappearanceCount
+        resolvePendingSupportRequest()
+    }
+
     /// Opens the chat support has, active last, or a new chat that asks for support, once the server's chats have
-    /// loaded: the SDK's copy may lack the chat support has. A list that fails to load drops the request.
+    /// loaded: the SDK's copy may lack the chat support has. A list that fails to load drops the request, and a shake's
+    /// screenshot goes to the chat the request opens alone.
     private func resolvePendingSupportRequest() {
-        guard AgentSupportRequest.isEntryVisible(client: client) else {
+        guard !isSupportRequestUnavailable else {
             pendingSupportRequestDisappearanceCount = nil
+            supportReportScreenshot = nil
             return
         }
-        guard let requestDisappearanceCount = pendingSupportRequestDisappearanceCount, hasConsent else { return }
+        guard supportAvailability.canRequest else { return }
+        guard let requestDisappearanceCount = pendingSupportRequestDisappearanceCount else { return }
         guard requestDisappearanceCount == disappearanceCount else {
             pendingSupportRequestDisappearanceCount = nil
+            supportReportScreenshot = nil
             return
         }
         switch model.serverListState {
@@ -1298,14 +1544,54 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
             return
         case .failed:
             pendingSupportRequestDisappearanceCount = nil
+            supportReportScreenshot = nil
+            releaseSuggestionsKeptForSupport()
         case .loaded:
             pendingSupportRequestDisappearanceCount = nil
+            guard let navigationController else {
+                supportReportScreenshot = nil
+                releaseSuggestionsKeptForSupport()
+                return
+            }
             let chat = model.supportThread.map { makeThreadChat($0, false) } ?? makeSupportChat()
-            guard let navigationController else { return }
+            (chat as? AgentSupportReportReceiving)?.supportReportScreenshot = supportReportScreenshot
+            supportReportScreenshot = nil
+            if model.supportThread == nil, isPendingSupportRequestFromSuggestion {
+                // The request's bubble grows out of Contact Support as the new chat comes in
+                let source = makeSupportRequestSource()
+                (chat as? AgentVC)?.openingSentSource = source
+            }
+            let supportState = model.supportThread.map { AgentSupportPresentation.getState(for: $0.support) }
+            setFieldPlaceholder(for: supportState ?? .waiting)
+            // Over a new chat's suggestions, the chat takes the list's place as a question's chat does
+            if shouldKeepSuggestionsForComposedChat, model.supportThread == nil, presentComposedChat != nil {
+                suggestionsView.isUserInteractionEnabled = false
+                fadeSuggestionsAway()
+                if presentComposedChat?(chat) == true { return }
+            }
             bottomBar.resignEditing()
+            releaseSuggestionsKeptForSupport()
             keepSuggestionsInPlaceForNavigation()
             navigationController.pushViewController(chat, animated: true)
         }
+    }
+
+    /// The suggestions kept behind the support sheet follow the field again, once no chat takes their place
+    private func releaseSuggestionsKeptForSupport() {
+        guard shouldKeepSuggestionsForComposedChat else { return }
+        shouldKeepSuggestionsForComposedChat = false
+        setSuggestionsVisible(bottomBar.isEditing, animated: true)
+    }
+
+    /// Contact Support among the suggestions, which the request's bubble grows out of in the new chat, as a suggestion's
+    /// question does; it goes out of sight in the list
+    private func makeSupportRequestSource() -> AgentSentMessageSource? {
+        guard let window = view.window, let button = suggestionsView.getButton(for: .supportRequest),
+              let source = AgentSentMessageSource.makeSuggestion(of: button, in: window) else { return nil }
+        sentSuggestionButton?.alpha = 1
+        sentSuggestionButton = button
+        button.alpha = 0
+        return source
     }
 
     /// Pins the suggestions above the question field wherever its host places it, so they move with it as the
@@ -1346,17 +1632,19 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
         }
     }
 
-    /// An empty list keeps its News row above the suggestions, or above its failure when the chats failed to load;
-    /// composing gives the suggestions the whole screen
+    /// An empty list shows the suggestions, or its failure when the chats failed to load; composing gives the
+    /// suggestions the whole screen
     private func setSuggestionsVisible(_ isEditing: Bool, animated: Bool) {
         let shouldHideList = isEditing
         let isKeepingShownList = isKeepingShownList
         let isLoadingList = isLoadingWithoutCopy
-        // Without consent the list has News alone, and the suggestions show as they do in an empty list; a list kept
-        // on screen while its chats load keeps them as they are
-        let isEmpty = !hasConsent || model.hasLoaded && model.items.isEmpty && !model.hasLoadFailed
+        // A list on screen keeps its suggestions while the chats load
+        let isEmpty = model.hasLoaded && model.items.isEmpty && !model.hasLoadFailed
             || isKeepingShownList && isShowingSuggestions && !isComposing
         let isVisible = hasLoadedConsent && (isEditing || isEmpty)
+        // Beside the field the headset offers support once the list has chats, grey until support can be called; without
+        // them and while a question is written, the suggestions offer it
+        updateComposerSupportOffer(isShowingSuggestions: isVisible)
         if isLoadingList { skeletonView.setVisible(!shouldHideList, animated: animated) }
         if isVisible { attachSuggestionsToField() }
         guard isShowingSuggestions != isVisible || isComposing != shouldHideList else { return }
@@ -1401,8 +1689,9 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
         }
     }
 
+    /// Rename, Pin and Delete, which the SDK refuses until the user allows the Agent
     private func makeContextMenu(threadId: String) -> ContextMenuConfiguration? {
-        guard let thread = itemsById[threadId]?.thread else { return nil }
+        guard hasConsent, let thread = itemsById[threadId]?.thread else { return nil }
         let isPinned = thread.isPinned == true
         var style = ContextMenuStyle.default
         style.sourceSpacing = AgentThreadMenuMetrics.menuSpacing
@@ -1412,11 +1701,15 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
                 .action(ContextMenuAction(title: lang("Rename"), icon: .system("pencil.line")) { [weak self] in
                     self?.showRename(threadId: threadId)
                 }),
-                .action(ContextMenuAction(title: lang(isPinned ? "Unpin" : "Pin"), icon: .system(isPinned ? "pin.slash" : "pin")) { [weak self] in
+                .action(ContextMenuAction(
+                    title: lang(isPinned ? "Unpin" : "Pin"), icon: .system(isPinned ? "pin.slash" : "pin")
+                ) { [weak self] in
                     self?.togglePinned(threadId: threadId)
                 }),
                 .separator,
-                .action(ContextMenuAction(title: lang("Delete"), icon: .system("trash"), role: .destructive) { [weak self] in
+                .action(ContextMenuAction(
+                    title: lang("Delete"), icon: .system("trash"), role: .destructive
+                ) { [weak self] in
                     self?.showDeleteConfirmation(threadId: threadId)
                 })
             ]),
@@ -1655,7 +1948,8 @@ extension AgentThreadListVC: UICollectionViewDelegate {
         let alpha = min(1, max(0, top / Self.headerBackdropFadeDistance))
         if headerBackdrop.alpha != alpha { headerBackdrop.alpha = alpha }
         let isExtended = getFirstDayHeaderRestingMinY().map { top >= $0 - 0.5 } ?? false
-        setCustomNavigationBarBackgroundExtension(headerBackdrop, isExtended ? Self.headerBackdropDayHeaderExtension : 0)
+        let extensionHeight = isExtended ? Self.headerBackdropDayHeaderExtension : 0
+        setCustomNavigationBarBackgroundExtension(headerBackdrop, extensionHeight)
     }
 
     /// How far the rows scroll under the header before its band is fully there
@@ -1666,15 +1960,11 @@ extension AgentThreadListVC: UICollectionViewDelegate {
 
     /// Where the first day header sits in the list when it isn't pinned: right above its section's first row
     private func getFirstDayHeaderRestingMinY() -> CGFloat? {
-        guard let section = sections.firstIndex(where: { $0.id != .news }),
-              collectionView.numberOfSections > section,
-              collectionView.numberOfItems(inSection: section) > 0,
-              let firstRow = collectionView.layoutAttributesForItem(at: IndexPath(item: 0, section: section)) else { return nil }
+        guard collectionView.numberOfSections > 0, collectionView.numberOfItems(inSection: 0) > 0,
+              let firstRow = collectionView.layoutAttributesForItem(at: IndexPath(item: 0, section: 0)) else {
+            return nil
+        }
         return firstRow.frame.minY - AgentThreadSectionHeaderView.height
-    }
-
-    public func makeNewsFeedViewController(requestedDigestId: String) -> UIViewController {
-        makeNewsFeed(model.makeNewsFeedModel(requestedDigestId: requestedDigestId))
     }
 
     public func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
@@ -1685,14 +1975,9 @@ extension AgentThreadListVC: UICollectionViewDelegate {
             return
         }
         view.endEditing(true)
-        let chat: UIViewController
-        if id == AgentThreadListSection.newsItemId {
-            chat = makeNewsFeed(model.makeNewsFeedModel())
-        } else if let thread = itemsById[id]?.thread {
-            chat = makeThreadChat(thread, model.isShowingCachedThreads)
-        } else {
-            return
-        }
+        guard let thread = itemsById[id]?.thread else { return }
+        let chat = makeThreadChat(thread, model.isShowingCachedThreads)
+        setFieldPlaceholder(for: AgentSupportPresentation.getState(for: thread.support))
         guard let navigationController else { return }
         // The row stays lit until the chat has slid in
         let row = collectionView.cellForItem(at: indexPath) as? AgentThreadRowCell
@@ -1703,6 +1988,11 @@ extension AgentThreadListVC: UICollectionViewDelegate {
             row?.isHighlightHeld = false
         } ?? false
         if !accepted { row?.isHighlightHeld = false }
+    }
+
+    /// The field takes the placeholder of the chat it widens into at once, as the chat's composer shows it
+    private func setFieldPlaceholder(for supportState: AgentSupportState) {
+        bottomBar.composerView.placeholder = AgentSupportPresentation.getComposerPlaceholder(for: supportState)
     }
 
     /// The next page loads as the last rows come on screen; one that failed loads again from its failure line's Retry
@@ -1779,5 +2069,26 @@ final class AgentThreadSectionHeaderView: UICollectionReusableView {
             .font: UIFont.systemFont(ofSize: 17, weight: .semibold),
             .foregroundColor: AgentThreadRowMetrics.headerTextColor,
         ])
+    }
+}
+
+/// Ends a request asking whether to call an operator once the config leaves support out: its sheet closes, and one
+/// still waiting for the consent never shows, even once support comes back
+@MainActor
+private final class SupportConfirmationCloser: WalletCoreData.EventsObserver {
+    weak var alert: UIAlertController?
+    private(set) var isClosed = false
+    private let client: AgentV2Client
+
+    init(client: AgentV2Client) {
+        self.client = client
+        WalletCoreData.addImmediately(eventObserver: self)
+    }
+
+    func walletCore(event: WalletCoreData.Event) {
+        guard case .configChanged = event, !AgentSupportRequest.isEntryVisible(client: client) else { return }
+        isClosed = true
+        alert?.presentingViewController?.dismiss(animated: false)
+        alert = nil
     }
 }

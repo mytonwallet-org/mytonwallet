@@ -4,7 +4,8 @@ import { CHAIN_IDS } from './types';
 
 import { CURRENCIES } from '../../../../config';
 import { getChainConfig } from '../../../../util/chain';
-import { buildTokenSlug, getTokenBySlug, getTokensCache } from '../../../common/tokens';
+import { buildTokenId } from '../../../../util/tokenId';
+import { getTokenById, getTokensCache } from '../../../common/tokens';
 
 const WC_PAY_FIAT_CURRENCIES = new Set<WcPayFiatCurrency>(['USD', 'EUR']);
 
@@ -76,16 +77,16 @@ function resolveWcPayFiatCurrency(amount: WcPayRawAmount): WcPayFiatCurrency | u
 }
 
 export function parseWcPayFiatAmount(amount: WcPayRawAmount): WcPayFiatAmount | undefined {
-  const slug = resolveWcPayFiatCurrency(amount);
+  const tokenId = resolveWcPayFiatCurrency(amount);
 
-  if (!slug) {
+  if (!tokenId) {
     return undefined;
   }
 
   return {
     value: amount.value,
     decimals: amount.display.decimals,
-    slug,
+    tokenId,
   };
 }
 
@@ -138,7 +139,7 @@ function resolveWcPayTokenAddress(parts: WcPayCaip19Parts): string | undefined {
   }
 }
 
-function resolveWcPayTokenSlugFromCaip19(
+function resolveWcPayTokenIdFromCaip19(
   parts: WcPayCaip19Parts,
   chainHint?: ApiChain,
 ): string | undefined {
@@ -149,9 +150,9 @@ function resolveWcPayTokenSlugFromCaip19(
   }
 
   if (parts.assetNamespace === 'slip44') {
-    const nativeSlug = getChainConfig(chain).nativeToken.slug;
+    const nativeTokenId = getChainConfig(chain).nativeToken.tokenId;
 
-    return getTokenBySlug(nativeSlug)?.slug ?? nativeSlug;
+    return getTokenById(nativeTokenId)?.tokenId ?? nativeTokenId;
   }
 
   const tokenAddress = resolveWcPayTokenAddress(parts);
@@ -160,59 +161,59 @@ function resolveWcPayTokenSlugFromCaip19(
     return undefined;
   }
 
-  const slug = buildTokenSlug(chain, tokenAddress);
+  const tokenId = buildTokenId(chain, tokenAddress);
 
-  return getTokenBySlug(slug)?.slug ?? slug;
+  return getTokenById(tokenId)?.tokenId ?? tokenId;
 }
 
 function symbolsMatch(left: string, right: string): boolean {
   return left.trim().toLowerCase() === right.trim().toLowerCase();
 }
 
-function resolveWcPayTokenSlugFromSymbol(symbol: string, chain?: ApiChain): string | undefined {
+function resolveWcPayTokenIdFromSymbol(symbol: string, chain?: ApiChain): string | undefined {
   const normalizedSymbol = symbol.trim();
 
   if (!normalizedSymbol) {
     return undefined;
   }
 
-  const tokens = Object.values(getTokensCache().bySlug);
+  const tokens = Object.values(getTokensCache().byTokenId);
 
   if (chain) {
     const nativeToken = getChainConfig(chain).nativeToken;
 
     if (symbolsMatch(nativeToken.symbol, normalizedSymbol)) {
-      return getTokenBySlug(nativeToken.slug)?.slug ?? nativeToken.slug;
+      return getTokenById(nativeToken.tokenId)?.tokenId ?? nativeToken.tokenId;
     }
 
     for (const token of tokens) {
       if (token.chain === chain && symbolsMatch(token.symbol, normalizedSymbol)) {
-        return token.slug;
+        return token.tokenId;
       }
     }
   }
 
   for (const token of tokens) {
     if (symbolsMatch(token.symbol, normalizedSymbol)) {
-      return token.slug;
+      return token.tokenId;
     }
   }
 
   return undefined;
 }
 
-export function resolveWcPayTokenSlug(amount: WcPayRawAmount, chainHint?: ApiChain) {
+export function resolveWcPayTokenId(amount: WcPayRawAmount, chainHint?: ApiChain) {
   const caip19Parts = parseWcPayCaip19Unit(amount.unit);
 
   if (caip19Parts) {
-    const slugFromUnit = resolveWcPayTokenSlugFromCaip19(caip19Parts, chainHint);
+    const tokenIdFromUnit = resolveWcPayTokenIdFromCaip19(caip19Parts, chainHint);
 
-    if (slugFromUnit) {
-      return slugFromUnit;
+    if (tokenIdFromUnit) {
+      return tokenIdFromUnit;
     }
   }
 
-  return resolveWcPayTokenSlugFromSymbol(amount.display.assetSymbol, chainHint);
+  return resolveWcPayTokenIdFromSymbol(amount.display.assetSymbol, chainHint);
 }
 
 export function toWcPayRawAmount(amount: {

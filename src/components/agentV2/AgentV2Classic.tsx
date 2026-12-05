@@ -4,10 +4,14 @@ import React, {
 import { getActions, withGlobal } from '../../global';
 
 import type {
-  AgentPublicFollowUpV2, AgentThreadSummaryV2, AgentV2ErrorCode,
+  AgentAnswerFeedbackV2, AgentPublicFollowUpV2, AgentThreadSummaryV2, AgentV2ErrorCode,
 } from '../../api/agentV2/protocol/types';
-import type { AgentV2ComposerStatus, AgentV2SupportRequestSource } from '../../api/agentV2/types';
-import type { AgentMessage, AnimationLevel } from '../../global/types';
+import type {
+  AgentV2ComposerStatus,
+  AgentV2StarterHintEntryPoint,
+  AgentV2SupportRequestSource,
+} from '../../api/agentV2/types';
+import type { AgentHint, AgentMessage, AgentMessageAttachment, AnimationLevel } from '../../global/types';
 import type { LangFn } from '../../hooks/useLang';
 import type {
   AgentConversationComposerHeightContext,
@@ -18,17 +22,34 @@ import type {
   AgentConversationSessionStore,
 } from '../agent/AgentConversationShell';
 import type { AgentRunActivityType } from '../agent/AgentRunActivity';
-import type { AgentV2StarterHintEntryPoint } from '../agent/hooks/agentV2RunController';
 import type { AgentV2ChatTarget } from '../agent/hooks/useAgentV2Messages';
 import type { AgentThreadUnreadStart } from './agentThreadReadState';
+import { MediaType } from '../../global/types';
 
-import { getIsAgentV2SupportActive, getIsAgentV2SupportEntryVisible } from '../../global/agentV2/uiCapabilities';
+import { getAgentV2SupportChatTitle } from '../../global/agentV2/uiCapabilities';
+import { selectIsAgentSupportEntryPointEnabled } from '../../global/selectors';
+import { findLast } from '../../util/iteratees';
+import { callApi } from '../../api';
+import { getSecretPhraseWordList, hasPrivateKey, hasSecretPhrase } from '../../api/agentV2/secretPhrase';
+import { getIsAgentV2SupportActive } from '../../api/agentV2/supportActive';
 import { getIsAgentV2ThreadStarted } from '../../api/agentV2/threadStarted';
 import { formatAgentDigestDiscussionTitle } from '../agent/helpers/agentDateFormat';
+import { getMessageAuthor } from '../agent/helpers/buildMessageRunJoins';
 import getCanAnimate from '../agent/helpers/getCanAnimate';
 import { getChatTargetNewsLocale } from './agentNewsFeedItems';
+import {
+  AGENT_SUPPORT_MAX_ATTACHMENTS,
+  buildAgentSupportPictures,
+  downloadAgentSupportFile,
+  getAgentSupportMediaPictureId,
+  getIsAgentAttachmentLinkExpired,
+  releaseAgentOutgoingAttachment,
+} from './agentSupportAttachments';
+import { AGENT_THREAD_LIST_PAGE_SIZE } from './agentThreadListSections';
 import { findAgentThreadFirstUnreadMessage, getAgentThreadUnreadStart } from './agentThreadReadState';
 import { updateAgentV2InputBarSpacing } from './inputBarSpacing';
+import useAgentSupportAttachmentDraft from './useAgentSupportAttachmentDraft';
+import { findAgentV2SupportThread } from './useAgentV2ThreadList';
 import useRegenerationDissolve from './useRegenerationDissolve';
 
 import useFlag from '../../hooks/useFlag';
@@ -42,15 +63,21 @@ import AgentRunActivity, {
   createAgentRunActivityHandoff,
   getAgentRunActivityLangKey,
 } from '../agent/AgentRunActivity';
+import AgentSupportRequestModal from '../agent/AgentSupportRequestModal';
 import MessageBubble from '../agent/MessageBubble';
+import AgentComposerAttachments from './AgentComposerAttachments';
+import { DEFAULT_NEWS_EMOJI } from './AgentNewsIcon';
 import AgentNewsPost from './AgentNewsPost';
 import { AgentComposerStatus } from './AgentStatusNotice';
+import AgentSupportCloseModal from './AgentSupportCloseModal';
 import AgentSupportEventLine from './AgentSupportEventLine';
-import AgentSupportRequestModal from './AgentSupportRequestModal';
+import AgentSupportLogsRequest from './AgentSupportLogsRequest';
+import AgentSupportSendWarningModal, { type AgentSupportSendWarning } from './AgentSupportSendWarningModal';
 import AgentV2Composer from './AgentV2Composer';
 
 interface OwnProps {
   isActive: boolean;
+  isSupportEntryVisible?: boolean;
   /** The chat selection that owns the opening question */
   chatKey?: number;
   /** The thread to show among several; without it the chat is the single default one */
@@ -73,6 +100,7 @@ interface OwnProps {
   onScroll?: (event: React.UIEvent<HTMLDivElement>) => void;
   /** Shows the Back button, which goes back to the chat list the chat opened over */
   onBack?: NoneToVoidFunction;
+  onSelectThread?: (threadId: string) => void;
   onThreadResolved?: (chatKey: number, threadId: string, target?: AgentV2ChatTarget) => void;
   /** The thread as its history brings it, which the chat shows from the start when it mounts again */
   onThreadLoaded?: (thread: AgentThreadSummaryV2) => void;
@@ -98,7 +126,9 @@ interface OwnProps {
 interface StateProps {
   animationLevel: AnimationLevel;
   hasWallet?: boolean;
-  isSupportEntryVisible?: boolean;
+  isSupportSafetyNoticeShown?: boolean;
+  /** The config opens in-app support from the chat's menu */
+  isMenuSupportEnabled?: boolean;
 }
 
 const ANALYZING_REQUEST_ACTIVITY: AgentRunActivityType = { kind: 'analyzingRequest' };
@@ -106,6 +136,11 @@ const ANALYZING_REQUEST_ACTIVITY: AgentRunActivityType = { kind: 'analyzingReque
 const STOPPED_ACTIVITY_DURATION_MS = 1600;
 const WRITING_ACTIVITY_LANG_KEY = '$agent_activity_writing';
 const NO_MESSAGES: AgentMessage[] = [];
+// Apart from the ids of the rows `useAgentV2Messages` makes itself
+const SUPPORT_SAFETY_NOTICE_MESSAGE_ID = -4;
+
+// The user is warned about pictures and videos sent to support once per app session
+let isSupportMediaWarningConfirmed = false;
 // The icon the server gives a digest's thread
 const DIGEST_DISCUSSION_ICON = '🗓';
 const NEWS_POST_PLACEHOLDER_LAYOUT = { messageCount: 1, isNews: true };
@@ -129,11 +164,14 @@ export function AgentV2Classic({
   session,
   animationLevel,
   hasWallet = false,
+  isSupportSafetyNoticeShown = false,
+  isMenuSupportEnabled = false,
   isSupportEntryVisible = false,
   onInitialMessageSent,
   onUnreadStartResolved,
   onScroll,
   onBack,
+  onSelectThread,
   onThreadResolved,
   onThreadLoaded,
   onThreadNotFound,
@@ -143,7 +181,9 @@ export function AgentV2Classic({
   hasConsent,
   onRequestConsent,
 }: OwnProps & StateProps) {
-  const { switchToWallet } = getActions();
+  const {
+    openMediaViewer, showError, showToast, switchToWallet, markAgentSupportSafetyNoticeShown,
+  } = getActions();
   const lang = useLang();
   const requestLiveTailRef = useRef<AgentConversationMessageContext['onRequestLiveTail']>();
   const handleInitialMessageSent = useLastCallback(() => onInitialMessageSent?.(chatKey!));
@@ -152,6 +192,14 @@ export function AgentV2Classic({
   const handleThreadResolved = useMemo(
     () => (threadId: string) => onThreadResolved?.(chatKey!, threadId, target), [chatKey, onThreadResolved, target],
   );
+  // A message the SDK refused for want of consent asks for it in the list's sheet, as a send from the field does
+  const requestRunConsent = useLastCallback(() => new Promise<boolean>((resolve) => {
+    if (!onRequestConsent) {
+      resolve(false);
+      return;
+    }
+    onRequestConsent(() => resolve(true), undefined, () => resolve(false));
+  }));
   const {
     messages: loadedMessages,
     thread: loadedThread,
@@ -171,10 +219,9 @@ export function AgentV2Classic({
     queuedMessageCount,
     failedQueueFailureId,
     isRunActive,
+    isRunForSupport,
     canStopRun,
     stopRun,
-    isConsentAccepted,
-    checkConsentAgain,
     prepareSend,
     textRevealPresentations,
     hasOlderMessages,
@@ -189,7 +236,9 @@ export function AgentV2Classic({
     reportProblem,
     rateMessage,
     composerStatus,
+    withdrawnMessage,
     retryMessage,
+    isMessageResent,
     isMessageRegenerable,
     isMessageEditable,
     retryAdmission,
@@ -201,14 +250,25 @@ export function AgentV2Classic({
     requestSupport,
     isSupportRequestVisible,
     canRequestSupport,
+    closeSupport,
+    rateSupport,
+    hasThreadId: hasCreatedThread,
+    canAttachToSupport,
+    supportUploads,
+    discardAttachmentMessage,
+    retryAttachmentMessage,
+    refreshAttachments,
+    shareSupportLogs,
   } = useAgentV2Messages({
     isActive, lang, target, initialThread, initialMessage, initialHintEntryPoint, shouldRequestSupport, hasConsent,
     isUnreadStateUnknown, onInitialMessageSent: handleInitialMessageSent, onThreadResolved: handleThreadResolved,
-    onThreadNotFound,
+    onThreadNotFound, onSupportTicketOpenElsewhere: onSelectThread, requestConsent: requestRunConsent,
   });
   const {
-    messages, regeneratingMessageId, dissolvingMessageIds, markRegenerating, releaseMessages,
+    messages: dissolvedMessages, regeneratingMessageId, dissolvingMessageIds, markRegenerating, releaseMessages,
   } = useRegenerationDissolve(loadedMessages, isRunActive);
+  // The line of an operator's joining is left out: the header's subtitle names the operator, and their replies do
+  const messages = useMemo(() => dissolvedMessages.filter(getIsMessageShown), [dissolvedMessages]);
   const thread = loadedThread ?? initialThread;
   const deferredDiscussion = (target?.kind === 'news' || target?.kind === 'digest') && target.shouldDeferCreation
     ? target : undefined;
@@ -220,12 +280,38 @@ export function AgentV2Classic({
   ));
   // What the chat's list row says it holds, read once, so that its placeholder keeps one shape until the history comes
   const [historyPlaceholderLayout] = useState(() => (initialThread ? {
-    messageCount: initialThread.messageCount, isNews: Boolean(initialThread.news),
+    messageCount: initialThread.messageCount, isNews: Boolean(initialThread.news || initialThread.digest),
   } : isPostLoadedUnderPlaceholder ? NEWS_POST_PLACEHOLDER_LAYOUT : undefined));
   const isWithSupport = getIsAgentV2SupportActive({ support });
-  // Once an operator has joined, every answer in the chat names its author, the agent's before it too, as in the design
-  const supportOperator = useMemo(() => findLatestOperator(messages), [messages]);
+  // The first chat with support that shows on this install tells, after its last message, that support never asks for
+  // the recovery phrase or keys
+  const [supportSafetyNotice, setSupportSafetyNotice] = useState<{ afterMessageId?: number }>();
+  useEffect(() => {
+    if (!isActive || !isWithSupport || !isInitialLoadComplete || supportSafetyNotice || isSupportSafetyNoticeShown) {
+      return;
+    }
+    setSupportSafetyNotice({ afterMessageId: findLast(messages, ({ failureText }) => !failureText)?.id });
+    markAgentSupportSafetyNoticeShown();
+  }, [isActive, isInitialLoadComplete, isSupportSafetyNoticeShown, isWithSupport, messages, supportSafetyNotice]);
+  const shownMessages = useMemo(() => (
+    supportSafetyNotice ? insertSupportSafetyNotice(messages, supportSafetyNotice.afterMessageId) : messages
+  ), [messages, supportSafetyNotice]);
+  const supportOperator = useMemo(() => findLatestOperator(dissolvedMessages), [dissolvedMessages]);
+  // Once an operator has joined, the agent's first answer after another author's names it, as an operator's first of
+  // each run does, operators taking turns as they may
+  const agentAuthorHeadIds = useMemo(
+    () => (supportOperator ? getAgentAuthorHeadIds(messages) : undefined),
+    [messages, supportOperator],
+  );
   const news = loadedNews ?? initialThread?.news;
+  // A news item's post shows its discussion's avatar, as the feed's post does: the thread's emoji on its colors, or the
+  // news' before the discussion has a thread, and a newspaper without an emoji
+  const newsAvatarEmoji = thread?.icon
+    || (deferredDiscussion?.kind === 'news' ? deferredDiscussion.discussionNaming?.icon : undefined)
+    || DEFAULT_NEWS_EMOJI;
+  const newsAvatar = useMemo(() => (news ? {
+    seed: thread?.id ?? `news-${news.eventId}`, emoji: newsAvatarEmoji,
+  } : undefined), [news, newsAvatarEmoji, thread?.id]);
   // The "New" line takes its place once the history loads and keeps it while the chat is open
   const firstUnreadRef = useRef<ReturnType<typeof findAgentThreadFirstUnreadMessage> | false>();
   // The device's copy of the history places no "New" line and is not the thread as loaded
@@ -242,9 +328,8 @@ export function AgentV2Classic({
   const firstOutgoingMessage = messages.find(({ isOutgoing }) => isOutgoing);
 
   const lastMessage = messages[messages.length - 1];
-  // Chats open once consent is given, so the composer waits at its place while the chat checks it, as on mobile. A news
-  // discussion opens before it, and asks for it before it sends, dictates or takes a suggestion.
-  const isInputVisible = isConsentAccepted !== false;
+  // A chat opens before consent, and asks for it before it sends to the Agent, dictates or takes a suggestion. A message to
+  // support goes without it.
   const isAwaitingConsent = !hasConsent && Boolean(onRequestConsent);
   const [pendingAction, setPendingAction] = useState<{ action: NoneToVoidFunction }>();
   const isPreparingActionRef = useRef(false);
@@ -267,6 +352,12 @@ export function AgentV2Classic({
   const requestAction = isAwaitingConsent
     ? (isUncreatedDiscussion ? requestPreparedAction : onRequestConsent)
     : undefined;
+  // What the chat sends goes to support without consent while support is active, and asks for it only on its way to the
+  // Agent
+  const requestSendAction = isWithSupport ? undefined : requestAction;
+  const runSendAction = useLastCallback((action: NoneToVoidFunction) => (
+    requestSendAction ? requestSendAction(action) : action()
+  ));
   // The shell clears its draft when sent, after the status read has rendered the allowed composer
   useEffect(() => {
     if (!pendingAction || isSendDisabled || !isActive) return;
@@ -274,12 +365,11 @@ export function AgentV2Classic({
     isPreparingActionRef.current = false;
     pendingAction.action();
   }, [isActive, isSendDisabled, pendingAction]);
-  const visibleComposerStatus = isInputVisible ? composerStatus : undefined;
   // While a limit holds, no request can be retried, and the limit the latest request ran into tells its failure in
   // place of the failure's own caption
-  const isLimitHolding = visibleComposerStatus?.mode === 'blocked';
+  const isLimitHolding = composerStatus?.mode === 'blocked';
   const statusFailedMessage = isLimitHolding
-    ? getStatusFailedMessage(lastMessage, visibleComposerStatus)
+    ? getStatusFailedMessage(lastMessage, composerStatus)
     : undefined;
   // The answer being produced comes before the questions that wait for it, as on mobile: the last message that doesn't
   // wait is the question being answered, or its answer once the answer's message exists
@@ -287,13 +377,15 @@ export function AgentV2Classic({
   // Once the answer message exists, it hosts the run indicator in place of its bubble; until then the indicator follows
   // the question
   const isActivityAfterQuestion = !runningMessage || runningMessage.isOutgoing;
+  // A message to support goes without the Agent, so the chat shows the Agent neither thinking nor answering
+  const isAgentRunActive = isRunActive && !isRunForSupport;
   // The indicator a Stop while the Agent thinks keeps for a moment at the chat's end, where it shows the Stop. A Stop
   // with questions queued sends the next one at once, whose run takes the indicator.
   const [stoppedActivity, setStoppedActivity] = useState<AgentRunActivityType>();
   const stoppedActivityTimeoutRef = useRef<number>();
   const handleStop = useLastCallback(() => {
     // Before any of the answer has come, the Agent is still thinking
-    const isThinking = isRunActive && (isActivityAfterQuestion || !runningMessage.text);
+    const isThinking = isAgentRunActive && (isActivityAfterQuestion || !runningMessage.text);
     if (isThinking && !queuedMessageCount && getCanAnimate()) {
       setStoppedActivity(activity ?? ANALYZING_REQUEST_ACTIVITY);
       window.clearTimeout(stoppedActivityTimeoutRef.current);
@@ -310,21 +402,12 @@ export function AgentV2Classic({
     setStoppedActivity(undefined);
   }, [isRunActive]);
   useEffect(() => () => window.clearTimeout(stoppedActivityTimeoutRef.current), []);
-  const answerLangKey = isRunActive
+  const answerLangKey = isAgentRunActive
     ? (runningMessage?.isStreaming && !runningMessage.isOutgoing
       ? WRITING_ACTIVITY_LANG_KEY
       : getAgentRunActivityLangKey(activity ?? ANALYZING_REQUEST_ACTIVITY))
     : undefined;
   const loadedThreadId = loadedThread?.id;
-  const handleConsentDecline = useLastCallback(() => onBack?.());
-
-  // A chat other than a news discussion opens once the user allows the Agent: it asks at once, and closing the sheet
-  // leaves the chat, as on mobile
-  useEffect(() => {
-    if (!isActive || isConsentAccepted !== false) return;
-    onRequestConsent?.(checkConsentAgain, undefined, handleConsentDecline);
-  }, [checkConsentAgain, handleConsentDecline, isActive, isConsentAccepted, onRequestConsent]);
-
   useEffect(() => {
     if (loadedThreadId) onAnswerChange?.(loadedThreadId, answerLangKey);
   }, [answerLangKey, loadedThreadId, onAnswerChange]);
@@ -346,8 +429,7 @@ export function AgentV2Classic({
   });
 
   const handleFollowup = useLastCallback((messageId: number, followup: AgentPublicFollowUpV2) => {
-    if (requestAction) requestAction(send);
-    else send();
+    runSendAction(send);
 
     function send() {
       requestLiveTailRef.current?.(followup.id);
@@ -357,13 +439,143 @@ export function AgentV2Classic({
 
   // The answer and the messages after it turn to dust once the server takes the regeneration
   const handleRegenerate = useLastCallback((messageId: number) => {
-    markRegenerating(messageId);
-    retryMessage(messageId);
+    runSendAction(regenerate);
+
+    function regenerate() {
+      markRegenerating(messageId);
+      retryMessage(messageId);
+    }
+  });
+
+  const handleHint = useLastCallback((hint: AgentHint) => {
+    runSendAction(() => sendHint(hint));
   });
 
   // The run's indicator moves from under the question into the answer's message as the message starts, its top going
   // on spinning and its step blurring into the next
   const activityHandoff = useMemo(createAgentRunActivityHandoff, []);
+
+  const attachmentDraft = useAgentSupportAttachmentDraft(canAttachToSupport, lang);
+  // The files of a message sent leave the field at once, and the list glides down after them
+  const isAttachmentStripLeavingRef = useRef(false);
+  // A message to support goes once the user confirms what may give the wallet away to whoever poses as support: a
+  // recovery phrase in its text, which the message loses before it goes, a private key, which it keeps, since a
+  // transaction hash is written the same way, and pictures or videos, which may show a phrase
+  const [supportSendWarning, setSupportSendWarning] = useState<AgentSupportSendWarning>();
+  const confirmSupportMessage = useLastCallback((text: string, send: NoneToVoidFunction) => {
+    const confirmMedia = () => {
+      if (
+        !isSupportMediaWarningConfirmed
+        && attachmentDraft.attachments.some(({ kind }) => kind === 'image' || kind === 'video')
+      ) {
+        setSupportSendWarning({
+          kind: 'media',
+          onConfirm: () => {
+            isSupportMediaWarningConfirmed = true;
+            send();
+          },
+        });
+      } else {
+        send();
+      }
+    };
+    const confirmPrivateKey = () => {
+      if (hasPrivateKey(text)) {
+        setSupportSendWarning({ kind: 'privateKey', onConfirm: confirmMedia });
+      } else {
+        confirmMedia();
+      }
+    };
+    if (hasSecretPhrase(text, getSecretPhraseWordList())) {
+      setSupportSendWarning({ kind: 'secretPhrase', onConfirm: confirmPrivateKey });
+    } else {
+      confirmPrivateKey();
+    }
+  });
+  const closeSupportSendWarning = useLastCallback(() => setSupportSendWarning(undefined));
+
+  // The picked files go with the draft, and come back to nothing if the message does not go
+  const handleSendMessage = useLastCallback((text: string, editMessageId?: number) => {
+    const attachments = attachmentDraft.take();
+    if (!attachments.length) {
+      sendMessage(text, editMessageId);
+      return;
+    }
+    if (sendMessage(text, editMessageId, attachments)) {
+      isAttachmentStripLeavingRef.current = true;
+    } else {
+      attachments.forEach(releaseAgentOutgoingAttachment);
+    }
+  });
+
+  // A picture or a video opens in the media viewer with the message's other pictures and videos, and a log archive
+  // downloads, after their links, which last an hour, are read again once they have expired
+  const isRefreshingAttachmentsRef = useRef(false);
+  // The chat is on the screen, which the viewer opened once new links have been read checks again
+  const isShownRef = useRef(isActive);
+  useEffect(() => {
+    isShownRef.current = isActive;
+    return () => {
+      isShownRef.current = false;
+    };
+  }, [isActive]);
+  const getAttachmentTitle = useLastCallback(({ kind }: AgentMessageAttachment) => (
+    lang(kind === 'video' ? '$agent_support_video' : 'Picture')
+  ));
+  const handleOpenAttachment = useLastCallback(async (messageId: number, attachmentId: string) => {
+    const message = loadedMessages.find(({ id }) => id === messageId);
+    if (isRefreshingAttachmentsRef.current || !message?.attachments) return;
+    let { attachments } = message;
+    const now = Date.now();
+    if (attachments.some((attachment) => getIsAgentAttachmentLinkExpired(attachment, now))) {
+      isRefreshingAttachmentsRef.current = true;
+      const refreshed = await refreshAttachments(messageId);
+      isRefreshingAttachmentsRef.current = false;
+      // Expired links open nothing, and a chat left meanwhile opens no viewer over the screen that took its place
+      if (!refreshed || !isShownRef.current) return;
+      attachments = refreshed;
+    }
+    const opened = attachments.find(({ id }) => id === attachmentId);
+    if (!opened || opened.isRemoved) return;
+    if (opened.kind === 'logs') {
+      downloadAgentSupportFile(opened);
+      return;
+    }
+    const pictures = buildAgentSupportPictures({ ...message, attachments }, getAttachmentTitle);
+    openMediaViewer({
+      mediaType: MediaType.AgentSupport,
+      mediaId: getAgentSupportMediaPictureId(attachmentId),
+      pictures,
+      // A video flies from no picture of its own
+      ...(opened.kind === 'video' && { noGhostAnimation: true }),
+    });
+  });
+
+  const handleShareLogs = useLastCallback(async () => {
+    if (!await shareSupportLogs()) showToast({ message: lang('$agent_support_logs_failed') });
+  });
+
+  // The line of the closing of the chat's latest request asks for its rating, which shows at once when chosen and is
+  // dropped once the server has nothing to rate any more, as after a reopening. A closing followed by a request belongs
+  // to an earlier one, as while the history has yet to bring the closing of a reopened request
+  const isSupportClosed = support?.state === 'closed';
+  const ratedCloseEventId = useMemo(() => {
+    if (!isSupportClosed || isHistoryCached) return undefined;
+    const lifecycleEvent = findLast(messages, ({ supportEvent }) => (
+      supportEvent?.code === 'support_closed' || supportEvent?.code === 'support_requested'
+    ));
+    return lifecycleEvent?.supportEvent?.code === 'support_closed' ? lifecycleEvent.id : undefined;
+  }, [isHistoryCached, isSupportClosed, messages]);
+  const [chosenRating, setChosenRating] = useState<{ eventId: number; value: AgentAnswerFeedbackV2 }>();
+  const [unratableEventId, setUnratableEventId] = useState<number>();
+  const handleRateSupport = useLastCallback(async (value: AgentAnswerFeedbackV2) => {
+    const eventId = ratedCloseEventId!;
+    const choice = { eventId, value };
+    setChosenRating(choice);
+    const isUnratable = await rateSupport(value);
+    if (isUnratable) setUnratableEventId(eventId);
+    setChosenRating((current) => (current === choice ? undefined : current));
+  });
 
   const renderMessage = useLastCallback((
     message: AgentMessage,
@@ -377,8 +589,33 @@ export function AgentV2Classic({
     // produced and no question waiting
     const isComposerFree = !isInputDisabled && !isRunActive;
     const canRegenerate = isComposerFree && isMessageRegenerable(message.id);
+    if (message.supportEvent?.code === 'logs_requested') {
+      return (
+        <AgentSupportLogsRequest
+          key={message.id}
+          messageId={message.id}
+          messages={loadedMessages}
+          uploads={supportUploads}
+          canShare={canAttachToSupport}
+          isJustAdded={context.isJustAdded}
+          onShare={handleShareLogs}
+        />
+      );
+    }
     if (message.supportEvent) {
-      return <AgentSupportEventLine key={message.id} event={message.supportEvent} timestamp={message.timestamp} />;
+      const isRated = message.id === ratedCloseEventId && message.id !== unratableEventId;
+      return (
+        <AgentSupportEventLine
+          key={message.id}
+          messageId={message.id}
+          event={message.supportEvent}
+          isJustAdded={context.isJustAdded}
+          rating={isRated
+            ? (chosenRating?.eventId === message.id ? chosenRating.value : support?.rating)
+            : undefined}
+          onRate={isRated ? handleRateSupport : undefined}
+        />
+      );
     }
     // A digest's discussion opens with the digest's post, which its thread describes, or the feed's copy of the digest
     // until the thread comes
@@ -389,6 +626,7 @@ export function AgentV2Classic({
           key={message.id}
           {...(news ? { news } : { digest: digest! })}
           locale={getChatTargetNewsLocale(target)}
+          avatar={newsAvatar}
           message={message}
           isDisabled={isInputDisabled}
           shouldShowFollowups={
@@ -412,7 +650,9 @@ export function AgentV2Classic({
         shouldAnimateTextStreaming={context.shouldAnimateTextStreaming}
         isLatest={isLatest}
         isActivityHost={isActivityHost}
-        hasAuthor={Boolean(supportOperator)}
+        hasAuthor={message.operator ? !context.isContinuingRun : Boolean(agentAuthorHeadIds?.has(message.id))}
+        isContinuedInRun={context.isContinuedInRun}
+        isContinuingRun={context.isContinuingRun}
         // A suggestion tapped while support has the chat would go to the operator, so none is offered then. The
         // device's copy of the history left with a failure offers none either: the chat takes none until it loads.
         areFollowupsHeld={isRunActive || isWithSupport || (isHistoryCached && Boolean(historyFailure))}
@@ -429,7 +669,10 @@ export function AgentV2Classic({
         onEdit={isComposerFree && isMessageEditable(message.id) ? context.onEditMessage : undefined}
         onFollowup={handleFollowup}
         onAction={activateAction}
-        onRetry={message.isRetryAvailable && !isLimitHolding && !isWithSupport ? handleRegenerate : undefined}
+        // Support keeps the answers as they are, though a question that did not reach it goes again
+        onRetry={message.isRetryAvailable && !isLimitHolding && (!isWithSupport || isMessageResent(message.id))
+          ? handleRegenerate
+          : undefined}
         noFailureCaption={message.id === statusFailedMessage?.id}
         onRegenerate={canRegenerate ? handleRegenerate : undefined}
         onRate={isHistoryCached ? undefined : rateMessage}
@@ -438,6 +681,10 @@ export function AgentV2Classic({
         onTextRevealSessionSettled={settleTextRevealSession}
         onTextRevealProgress={context.onTextRevealProgress}
         onTextRevealComplete={context.onTextRevealProgress}
+        supportUploads={supportUploads}
+        onOpenAttachment={handleOpenAttachment}
+        onCancelUpload={discardAttachmentMessage}
+        onRetryUpload={retryAttachmentMessage}
       />
     );
   });
@@ -446,41 +693,48 @@ export function AgentV2Classic({
     height: number,
     context: AgentConversationComposerHeightContext,
   ) => {
+    const shouldGlide = isAttachmentStripLeavingRef.current;
+    isAttachmentStripLeavingRef.current = false;
     updateAgentV2InputBarSpacing(
       context.messagesElement,
       height,
       context.getIsAtBottom,
       context.messagesElement.parentElement ?? context.messagesElement,
       context.onTextRevealProgress,
+      shouldGlide,
     );
   });
 
   // A question a limit kept from starting offers Retry once the limit has reset, unless its caption already does
-  const canRetryAdmission = visibleComposerStatus?.mode === 'informational'
-    && Boolean(visibleComposerStatus.clientRunId)
+  const canRetryAdmission = composerStatus?.mode === 'informational'
+    && Boolean(composerStatus.clientRunId)
     && !lastMessage?.isRetryAvailable;
   // Retry turns the failure under the question to dust, as Retry under a failed answer does
   const [isStatusRetried, markStatusRetried, unmarkStatusRetried] = useFlag();
   const handleRetryAdmission = useLastCallback(() => {
-    markStatusRetried();
-    retryAdmission();
+    runSendAction(retry);
+
+    function retry() {
+      markStatusRetried();
+      retryAdmission();
+    }
   });
   // A retry that ends without the server taking it leaves the status in place
   useEffect(() => {
     if (!isRunActive) unmarkStatusRetried();
   }, [isRunActive, unmarkStatusRetried]);
   // The chat ends with the limit, as in the design, which takes the place of the activity once no answer is running
-  const currentChatStatus = useMemo(() => (visibleComposerStatus && !isRunActive ? (
+  const currentChatStatus = useMemo(() => (composerStatus && !isRunActive ? (
     <AgentComposerStatus
       key="status"
-      status={visibleComposerStatus}
+      status={composerStatus}
       isRetryDisabled={isInputDisabled}
       onRetry={canRetryAdmission ? handleRetryAdmission : undefined}
       onExpired={refreshExpiredComposerStatus}
     />
   ) : undefined), [
     canRetryAdmission, handleRetryAdmission, isInputDisabled, isRunActive, refreshExpiredComposerStatus,
-    visibleComposerStatus,
+    composerStatus,
   ]);
   const previousChatStatus = usePrevious2(currentChatStatus);
   // The retried status stays for the list to turn it to dust, and goes once the list lets it go
@@ -497,16 +751,35 @@ export function AgentV2Classic({
       isActive={isActive}
       isDimmed={isLimitHolding}
       placeholder={isWithSupport ? lang('$agent_support_placeholder') : undefined}
+      canSendWithoutConsent={isWithSupport}
+      onConfirmSend={isWithSupport ? confirmSupportMessage : undefined}
+      isSendAlwaysShown
     />
   ));
+  const draftAttachments = attachmentDraft.attachments;
+  const isPreparingAttachments = attachmentDraft.isPreparing;
+  const composerAttachments = useMemo(() => (canAttachToSupport ? {
+    strip: (
+      <AgentComposerAttachments
+        attachments={draftAttachments}
+        isPreparing={isPreparingAttachments}
+        onRemove={attachmentDraft.remove}
+      />
+    ),
+    hasFiles: draftAttachments.length > 0,
+    isAttachDisabled: draftAttachments.length >= AGENT_SUPPORT_MAX_ATTACHMENTS,
+    onAttach: attachmentDraft.pick,
+  } : undefined), [attachmentDraft.pick, attachmentDraft.remove, canAttachToSupport, draftAttachments,
+    isPreparingAttachments]);
   // The device's copy of the history stands in for it only in a chat that opens at its end. One that opens at its first
   // unread message, may do so as its list row is the device's copy too, or opens where it was left before it mounted
   // again waits for the history, which alone places it there, and after a failed load shows the failure as without
   // the copy.
+  const shownSupportRating = chosenRating?.value ?? support?.rating;
   const isCachedHistoryHidden = isHistoryCached
     && (unreadStart !== undefined || isUnreadStateUnknown || Boolean(session?.initial));
   const conversation = useMemo(() => ({
-    messages: isCachedHistoryHidden ? NO_MESSAGES : messages,
+    messages: isCachedHistoryHidden ? NO_MESSAGES : shownMessages,
     hints,
     // A news discussion shows its post, a new chat its question, and a thread the device's copy of its history, while
     // the server is still preparing them
@@ -519,35 +792,42 @@ export function AgentV2Classic({
     historyPlaceholderLayout,
     unreadMessageId: firstUnread?.messageId,
     loadFailure: historyFailure && { ...historyFailure, onRetry: retryHistory },
-    isRunActive,
+    isRunActive: isAgentRunActive,
     queuedMessageCount,
     textRevealPresentations,
     dissolvingMessageIds,
     isFooterDissolving: isStatusDissolving,
     onDissolveStart: handleDissolveStart,
     renderMessage,
+    // The rows read the rating of the closed request through `renderMessage`, and render again as it changes
+    // eslint-disable-next-line react-hooks-static-deps/exhaustive-deps
   }), [
+    shownSupportRating, unratableEventId,
     dissolvingMessageIds, firstUnread, handleDissolveStart, hasPendingQuestion, historyFailure,
-    historyPlaceholderLayout, hints, isCachedHistoryHidden, isHistoryCached, isInitialLoadComplete,
-    isOpenedWithCachedHistory, isOpeningNews, isPostLoadedUnderPlaceholder, isRunActive, isStatusDissolving, messages,
-    queuedMessageCount, renderMessage, retryHistory, target, textRevealPresentations,
+    historyPlaceholderLayout, hints, isAgentRunActive, isCachedHistoryHidden, isHistoryCached, isInitialLoadComplete,
+    isOpenedWithCachedHistory, isOpeningNews, isPostLoadedUnderPlaceholder, isStatusDissolving, queuedMessageCount,
+    renderMessage, retryHistory, shownMessages, target, textRevealPresentations,
   ]);
   // A question sent during an answer is queued behind it, so the field sends while Stop waits in the microphone's place
   const composer = useMemo(() => ({
-    isDisabled: isSendDisabled,
+    // A message waits for its picked files to be prepared
+    isDisabled: isSendDisabled || isPreparingAttachments,
     isQueueing: isSendQueued,
     sentQueuedMessage,
-    shouldHide: !isInputVisible,
-    canStop: canStopRun,
+    returnedDraft: withdrawnMessage,
+    attachments: composerAttachments,
+    // A message going to support gets no answer to stop
+    canStop: canStopRun && !isRunForSupport,
     onStop: handleStop,
-    onSendMessage: sendMessage,
-    onSendHint: sendHint,
+    onSendMessage: handleSendMessage,
+    onSendHint: handleHint,
     onHeightChange: handleComposerHeightChange,
     onRequestConsent: requestAction,
     render: renderComposer,
   }), [
-    canStopRun, handleComposerHeightChange, handleStop, isInputVisible, isSendDisabled, isSendQueued,
-    renderComposer, requestAction, sendHint, sendMessage, sentQueuedMessage,
+    canStopRun, handleComposerHeightChange, handleStop, isRunForSupport, isSendDisabled, isSendQueued,
+    handleHint, renderComposer, requestAction, handleSendMessage, sentQueuedMessage, withdrawnMessage,
+    composerAttachments, isPreparingAttachments,
   ]);
   const history = useMemo<AgentConversationHistory>(() => ({
     hasOlderMessages,
@@ -582,22 +862,24 @@ export function AgentV2Classic({
   const hasMessages = messages.length > 0;
   // A chat whose thread is known or on its way has the menu
   const hasMenu = Boolean(target || thread) || hasMessages || isOpeningNews;
-  // Chats open once consent is given, so the chat's own header shows while the chat checks it
+  const supportChatTitle = getAgentV2SupportChatTitle(lang, support, thread?.hasCustomTitle);
   const header = useMemo<AgentConversationHeader | undefined>(() => (target ? {
     // A known thread whose history has not loaded yet has a name that is not known yet either.
     // An empty name is no name, so the header keeps the question rather than going blank.
-    title: ((isNamedThread ? thread?.title : undefined) || digestTitle || discussionNaming?.title || firstQuestion)
-      ?? (target.kind === 'thread' && !thread ? '' : lang('New Chat')),
-    icon: isNamedThread || thread?.digest
-      ? thread?.icon
-      : (isUncreatedDigest ? DIGEST_DISCUSSION_ICON : discussionNaming?.icon),
+    title: (supportChatTitle || (isNamedThread ? thread?.title : undefined) || digestTitle || discussionNaming?.title
+      || firstQuestion) ?? (target.kind === 'thread' && !thread ? '' : lang('New Chat')),
+    icon: supportChatTitle
+      ? undefined
+      : isNamedThread || thread?.digest
+        ? thread?.icon
+        : (isUncreatedDigest ? DIGEST_DISCUSSION_ICON : discussionNaming?.icon),
     subtitle: isWithSupport ? getSupportSubtitle(lang, support!.state, supportOperator?.name) : undefined,
     hasBackButton: Boolean(onBack),
     hasMenu,
     canRequestSupport,
   } : undefined), [
     canRequestSupport, digestTitle, discussionNaming, firstQuestion, hasMenu, isNamedThread, isUncreatedDigest,
-    isWithSupport, lang, onBack, support, supportOperator, target, thread,
+    isWithSupport, lang, onBack, support, supportChatTitle, supportOperator, target, thread,
   ]);
   const handleDelete = useLastCallback(() => {
     onDelete!(thread, cancelPendingRequests);
@@ -607,25 +889,71 @@ export function AgentV2Classic({
   const isUntouchedNews = Boolean(news || thread?.digest || target?.kind === 'digest'
     || (target?.kind === 'thread' && target.isNews)) && !firstOutgoingMessage
     && !(thread && getIsAgentV2ThreadStarted(thread));
-  const canDelete = Boolean(onDelete && hasMenu && !isUntouchedNews);
-  // The header's button asks before the chat is handed to an operator
+  // The SDK deletes a chat's thread only once the user has allowed the Agent, one opened by its id before its summary
+  // loads or created for a support request included; an opening without one just closes
+  const hasThreadId = Boolean(thread || target?.kind === 'thread' || hasCreatedThread);
+  const canDelete = Boolean(onDelete && hasMenu && !isUntouchedNews && (hasConsent || !hasThreadId));
+  // The header's button asks before the chat is handed to an operator, as long as the config keeps support in the menu
   const [supportRequestSource, setSupportRequestSource] = useState<AgentV2SupportRequestSource>();
+  const [pendingSupportRequestSource, setPendingSupportRequestSource] = useState<AgentV2SupportRequestSource>();
   const closeSupportRequest = useLastCallback(() => setSupportRequestSource(undefined));
   useEffect(() => {
-    if (!isSupportEntryVisible) closeSupportRequest();
-  }, [closeSupportRequest, isSupportEntryVisible]);
+    if (!isSupportEntryVisible || !isMenuSupportEnabled) closeSupportRequest();
+  }, [closeSupportRequest, isMenuSupportEnabled, isSupportEntryVisible]);
   const confirmSupportRequest = useLastCallback(() => {
-    if (supportRequestSource && canRequestSupport) requestSupport(supportRequestSource);
+    if (supportRequestSource && canRequestSupport && isMenuSupportEnabled && !pendingSupportRequestSource) {
+      setPendingSupportRequestSource(supportRequestSource);
+    }
   });
+  const currentThreadId = thread?.id ?? (target?.kind === 'thread' ? target.threadId : undefined);
+  useEffect(() => {
+    if (!pendingSupportRequestSource) return undefined;
+    if (!isActive || !isSupportEntryVisible || !isMenuSupportEnabled || !canRequestSupport) {
+      setPendingSupportRequestSource(undefined);
+      return undefined;
+    }
+
+    let isCurrent = true;
+    async function requestSupportWithFreshThreads() {
+      const result = await callApi('listAgentV2Threads', { limit: AGENT_THREAD_LIST_PAGE_SIZE });
+      if (!isCurrent) return;
+      if (!result?.ok) {
+        setPendingSupportRequestSource(undefined);
+        showError({ error: 'An error occurred' });
+        return;
+      }
+
+      const supportThread = findAgentV2SupportThread(result.value.threads);
+      setPendingSupportRequestSource(undefined);
+      if (supportThread) {
+        if (supportThread.id !== currentThreadId) onSelectThread?.(supportThread.id);
+        return;
+      }
+      requestSupport(pendingSupportRequestSource!);
+    }
+    void requestSupportWithFreshThreads();
+    return () => {
+      isCurrent = false;
+    };
+  }, [
+    canRequestSupport, currentThreadId, isActive, isMenuSupportEnabled, isSupportEntryVisible, onSelectThread,
+    pendingSupportRequestSource, requestSupport, showError,
+  ]);
+  // Support's request is closed only once the server holds it, and asks before it closes
+  const [isCloseSupportOpen, openCloseSupport, closeCloseSupport] = useFlag();
+  const canCloseSupport = getIsAgentV2SupportActive(loadedThread);
   const actions = useMemo(() => ({
     onBack: onBack ?? switchToWallet,
     onReportProblem: reportProblem,
-    onRequestSupport: isSupportEntryVisible && isSupportRequestVisible ? setSupportRequestSource : undefined,
+    onRequestSupport: isSupportEntryVisible && isSupportRequestVisible && isMenuSupportEnabled
+      ? setSupportRequestSource
+      : undefined,
+    onCloseSupport: canCloseSupport ? openCloseSupport : undefined,
     onScroll,
     onDelete: canDelete ? handleDelete : undefined,
   }), [
-    canDelete, handleDelete, isSupportEntryVisible, isSupportRequestVisible,
-    onBack, onScroll, reportProblem, switchToWallet,
+    canCloseSupport, canDelete, handleDelete, isMenuSupportEnabled, isSupportEntryVisible, isSupportRequestVisible,
+    onBack, onScroll, openCloseSupport, reportProblem, switchToWallet,
   ]);
 
   return (
@@ -646,10 +974,16 @@ export function AgentV2Classic({
       <AgentSupportRequestModal
         isOpen={isSupportEntryVisible && Boolean(supportRequestSource)}
         // The server sends the operator no addresses without consent or a wallet
-        hasWalletAddresses={isConsentAccepted === true && hasWallet}
-        canConfirm={canRequestSupport}
+        hasWalletAddresses={Boolean(hasConsent) && hasWallet}
+        canConfirm={canRequestSupport && !pendingSupportRequestSource}
         onClose={closeSupportRequest}
         onConfirm={confirmSupportRequest}
+      />
+      <AgentSupportSendWarningModal warning={supportSendWarning} onClose={closeSupportSendWarning} />
+      <AgentSupportCloseModal
+        isOpen={isCloseSupportOpen && canCloseSupport}
+        onClose={closeCloseSupport}
+        onConfirm={closeSupport}
       />
     </>
   );
@@ -659,13 +993,32 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
   return {
     animationLevel: global.settings.animationLevel,
     hasWallet: Boolean(global.currentAccountId),
-    isSupportEntryVisible: getIsAgentV2SupportEntryVisible(),
+    isSupportSafetyNoticeShown: global.settings.isAgentSupportSafetyNoticeShown,
+    isMenuSupportEnabled: selectIsAgentSupportEntryPointEnabled(global, 'agentChatMenu'),
   };
 })(AgentV2Classic));
 
 function getStatusFailedMessage(lastMessage: AgentMessage | undefined, status: AgentV2ComposerStatus) {
   const code = lastMessage?.error?.code;
   return code && STATUS_KIND_BY_ERROR_CODE[code] === status.kind ? lastMessage : undefined;
+}
+
+function insertSupportSafetyNotice(messages: AgentMessage[], afterMessageId?: number) {
+  const index = afterMessageId === undefined ? -1 : messages.findIndex(({ id }) => id === afterMessageId);
+  if (afterMessageId !== undefined && index < 0) return messages;
+
+  const notice: AgentMessage = {
+    id: SUPPORT_SAFETY_NOTICE_MESSAGE_ID,
+    text: '',
+    isOutgoing: false,
+    supportEvent: { code: 'safety_notice' },
+    timestamp: messages[index]?.timestamp ?? Date.now(),
+  };
+  return [...messages.slice(0, index + 1), notice, ...messages.slice(index + 1)];
+}
+
+function getIsMessageShown({ supportEvent }: AgentMessage) {
+  return supportEvent?.code !== 'operator_joined';
 }
 
 function findLatestOperator(messages: AgentMessage[]) {
@@ -679,9 +1032,34 @@ function findLatestOperator(messages: AgentMessage[]) {
   return undefined;
 }
 
-function getSupportSubtitle(lang: LangFn, state: 'waiting' | 'operator' | 'closed', operatorName?: string): string {
-  if (state === 'operator' && operatorName) {
-    return lang('$agent_support_with_operator', { name: operatorName }) as string;
+/**
+ * The agent's answers that name it: the first after another author's or after a line about support, as Telegram names
+ * a member at the start of their messages, the user's messages in between changing nothing. An operator names
+ * themselves at the start of each run of theirs instead.
+ */
+function getAgentAuthorHeadIds(messages: AgentMessage[]) {
+  const headIds = new Set<number>();
+  let previousAuthor: string | undefined;
+  for (const message of messages) {
+    if (message.isOutgoing || (!message.supportEvent && !getHasIncomingContent(message))) continue;
+    const author = getMessageAuthor(message);
+    if (author === 'agent' && previousAuthor !== 'agent') headIds.add(message.id);
+    previousAuthor = author;
   }
-  return state === 'operator' ? lang('$agent_support_label') : lang('$agent_support_waiting');
+  return headIds;
+}
+
+// An answer that shows nothing, as one left empty by Stop, has no author to show
+function getHasIncomingContent({
+  isTyping, text, semanticContent, tableReferences, actions, followups, error, failureText, attachments,
+}: AgentMessage) {
+  return Boolean(isTyping || text || semanticContent || tableReferences?.length || actions?.length
+    || followups?.length || error || failureText || attachments?.length);
+}
+
+// The line under the chat's title names support itself: the operator, or the wait for one
+function getSupportSubtitle(
+  lang: LangFn, state: 'waiting' | 'operator' | 'closed', operatorName?: string,
+): string {
+  return state === 'operator' ? operatorName ?? lang('$agent_support_label') : lang('$agent_support_waiting');
 }

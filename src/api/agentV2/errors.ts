@@ -4,11 +4,27 @@ import { AgentV2CompatibilityError, AgentV2ContractError } from './protocol/wire
 import { AgentV2HttpError } from './identity';
 import { AgentV2StreamProtocolError, AgentV2StreamTransportError } from './ndjson';
 
-type AgentV2FailureKind = 'http' | 'compatibility' | 'protocol' | 'cancellation' | 'network' | 'unexpected';
+type AgentV2FailureKind = 'http' | 'compatibility' | 'protocol' | 'cancellation' | 'network' | 'consent' | 'unexpected';
+
+/**
+ * Refuses what needs the user's consent to the Agent, a run that asks the Agent among it. Its `code` crosses the worker
+ * and the native bridges, so a host tells the refusal apart and asks for the consent.
+ */
+export class AgentV2ConsentRequiredError extends Error {
+  readonly code = 'consent_required' as const;
+
+  constructor() {
+    super('Agent V2 consent is required');
+    this.name = 'AgentV2ConsentRequiredError';
+  }
+}
 
 export function classifyAgentV2Error(error: unknown): AgentV2OperationError & { kind: AgentV2FailureKind } {
   if (error instanceof AgentV2HttpError) {
     return { kind: 'http', code: error.code, retryable: error.retryable };
+  }
+  if (error instanceof AgentV2ConsentRequiredError) {
+    return { kind: 'consent', code: error.code, retryable: false };
   }
   if (error instanceof AgentV2CompatibilityError) {
     return { kind: 'compatibility', code: 'client_update_required', retryable: false };

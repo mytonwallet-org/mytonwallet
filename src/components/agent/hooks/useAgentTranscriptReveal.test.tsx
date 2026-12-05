@@ -1,8 +1,10 @@
 import React from '../../../lib/teact/teact';
 import TeactDOM from '../../../lib/teact/teact-dom';
 
-import { pause, waitFor } from '../../../util/schedulers';
-import useAgentTranscriptReveal, { TRANSCRIPT_REVEAL_MAX_MS } from './useAgentTranscriptReveal';
+import useAgentTranscriptReveal, {
+  TRANSCRIPT_CHARACTER_SETTLE_MS,
+  TRANSCRIPT_REVEAL_MAX_MS,
+} from './useAgentTranscriptReveal';
 
 let mockIsReducedMotion = false;
 jest.mock('../../../hooks/useMediaQuery', () => ({ useMediaQuery: () => mockIsReducedMotion }));
@@ -10,6 +12,9 @@ jest.mock('../../../global', () => ({
   ...jest.requireActual('../../../global'),
   getGlobal: () => ({ settings: { animationLevel: 2 } }),
 }));
+
+// Fake timers run `requestAnimationFrame` every 16 ms of the fake clock that `performance.now` reads
+const FRAME_MS = 16;
 
 let result: ReturnType<typeof useAgentTranscriptReveal>;
 
@@ -23,6 +28,7 @@ describe('useAgentTranscriptReveal', () => {
   let onInput: jest.Mock;
 
   beforeEach(() => {
+    jest.useFakeTimers();
     root = document.createElement('div');
     document.body.appendChild(root);
     onInput = jest.fn();
@@ -34,13 +40,15 @@ describe('useAgentTranscriptReveal', () => {
     root.remove();
     mockIsReducedMotion = false;
     jest.restoreAllMocks();
+    jest.useRealTimers();
   });
 
-  it('writes a transcript after the draft a character at a time', async () => {
+  it('writes a transcript after the draft a character at a time', () => {
     result.revealTranscript(' Hi,  you ');
     expect(onInput.mock.calls).toEqual([['Draft H']]);
 
-    expect(await waitFor(() => onInput.mock.lastCall?.[0] === 'Draft Hi,  you', 10, 30)).toBe(true);
+    jest.advanceTimersByTime(TRANSCRIPT_REVEAL_MAX_MS);
+    expect(onInput).toHaveBeenLastCalledWith('Draft Hi,  you');
     const values = onInput.mock.calls.map(([value]: [string]) => value);
     // Each frame adds what is due, never taking a character back
     values.slice(1).forEach((value, index) => {
@@ -48,30 +56,31 @@ describe('useAgentTranscriptReveal', () => {
       expect(value.length).toBeGreaterThan(values[index].length);
     });
     const callCount = onInput.mock.calls.length;
-    await pause(100);
+    jest.advanceTimersByTime(TRANSCRIPT_CHARACTER_SETTLE_MS);
     expect(onInput).toHaveBeenCalledTimes(callCount);
   });
 
-  it('brings the characters of a long transcript closer together, to take no longer than a reveal may', async () => {
+  it('brings the characters of a long transcript closer together, to take no longer than a reveal may', () => {
     const text = Array.from({ length: 80 }, (_, index) => `word${index}`).join(' ');
-    const startedAt = performance.now();
     result.revealTranscript(text);
 
-    expect(await waitFor(() => onInput.mock.lastCall?.[0] === `Draft ${text}`, 20, 60)).toBe(true);
-    expect(performance.now() - startedAt).toBeLessThan(TRANSCRIPT_REVEAL_MAX_MS + 150);
+    jest.advanceTimersByTime(TRANSCRIPT_REVEAL_MAX_MS - 2 * FRAME_MS);
+    expect(onInput).not.toHaveBeenLastCalledWith(`Draft ${text}`);
+    jest.advanceTimersByTime(2 * FRAME_MS);
+    expect(onInput).toHaveBeenLastCalledWith(`Draft ${text}`);
     // It came in over several frames rather than at once
     expect(onInput.mock.calls.length).toBeGreaterThan(5);
   });
 
-  it('writes the rest at once when the user types or sends while the characters come in', async () => {
+  it('writes the rest at once when the user types or sends while the characters come in', () => {
     result.revealTranscript('one two three');
 
-    expect(result.finishReveal()).toBe(true);
+    expect(result.finishReveal()).toBe('Draft one two three');
     expect(onInput).toHaveBeenLastCalledWith('Draft one two three');
-    await pause(100);
+    jest.advanceTimersByTime(TRANSCRIPT_REVEAL_MAX_MS + TRANSCRIPT_CHARACTER_SETTLE_MS);
     expect(onInput).toHaveBeenCalledTimes(2);
     // Once every character is in, typing and sending go on as usual
-    expect(result.finishReveal()).toBe(false);
+    expect(result.finishReveal()).toBeUndefined();
   });
 
   it('puts the whole transcript in at once where motion is reduced', () => {
@@ -80,6 +89,6 @@ describe('useAgentTranscriptReveal', () => {
 
     result.revealTranscript('one two three');
     expect(onInput.mock.calls).toEqual([['Draft one two three']]);
-    expect(result.finishReveal()).toBe(false);
+    expect(result.finishReveal()).toBeUndefined();
   });
 });

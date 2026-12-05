@@ -6,7 +6,8 @@ import { TEMPORARY_ACCOUNT_NAME } from '../../config';
 import isEmptyObject from '../../util/isEmptyObject';
 import { omit } from '../../util/iteratees';
 import { getTranslation } from '../../util/langProvider';
-import { callApi } from '../../api';
+import { logDebugError } from '../../util/logs';
+import { callApi, callApiWithThrow } from '../../api';
 import { getActions, getGlobal, setGlobal } from '../index';
 import { createAccount, markEmptyAccountLoaded, updateAccounts } from '../reducers';
 import { selectCurrentAccountId, selectNetworkAccounts } from '../selectors';
@@ -18,6 +19,9 @@ import { dropEnclaveSessionHold, holdEnclaveSession } from './enclave';
  * So the flow holds the session from the password entry until the secret is stored or the flow is reset.
  */
 let accountCreationToken: string | undefined;
+
+/** The latest temporary-wallet request alone may set its wallet; a newer switch or request cancels the earlier one */
+let temporaryViewAttempt = 0;
 
 export function holdAccountCreationSession(token: string) {
   if (accountCreationToken === token) return;
@@ -47,6 +51,35 @@ export async function removeTemporaryAccount(accountId: string) {
   const global = getGlobal();
   const updatedGlobal = cleanupTemporaryAccountState(global, accountId);
   setGlobal(updatedGlobal);
+}
+
+function isTemporaryViewAttemptSuperseded(attempt: number) {
+  return attempt !== temporaryViewAttempt || !getGlobal().isTemporaryViewAccountOpening;
+}
+
+async function discardStoredTemporaryAccount(accountId: string) {
+  try {
+    await callApiWithThrow('removeAccount', accountId, undefined);
+  } catch (err) {
+    // A lost reply can follow a successful removal, and a later import can reuse the same ID.
+    logDebugError('discardStoredTemporaryAccount', err);
+    getActions().showError({ error: undefined });
+  }
+}
+
+/**
+ * Confirms the worker no longer runs on the imported preview before the caller discards it: the activation
+ * moves the worker to the current account, or does nothing when the preview never took the activation, so a
+ * resolved call always leaves the preview not current. A newer switch owns its own activation.
+ */
+async function confirmWorkerLeftPreviewAccount(currentAccountId: string, previewAccountId: string) {
+  try {
+    await callApiWithThrow('activateAccount', currentAccountId, undefined, undefined, previewAccountId);
+    return true;
+  } catch (err) {
+    logDebugError('handleStandardMode: restore account', err);
+    return false;
+  }
 }
 
 /** Drops the given accounts from every account-keyed map, clearing `currentAccountId` if it is among them. */
@@ -84,12 +117,13 @@ function cleanupTemporaryAccountState(global: GlobalState, accountId: string): G
 export async function importTemporaryViewAccount(
   network: ApiNetwork,
   addressByChain: Partial<Record<ApiChain, string>>,
+  shouldSkipActivation = false,
 ) {
   let global = getGlobal();
   global = updateAccounts(global, { isLoading: true });
   setGlobal(global);
 
-  const result = await callApi('importViewAccount', network, addressByChain, true);
+  const result = await callApi('importViewAccount', network, addressByChain, true, shouldSkipActivation);
 
   global = getGlobal();
   global = updateAccounts(global, { isLoading: undefined });
@@ -132,13 +166,13 @@ export function finalizeAccountCreation(
   accountId: string,
   shouldSwitchToWallet: boolean | undefined,
   switchingDuration: number,
-  tokenSlug?: string,
+  tokenId?: string,
 ): void {
   if (getGlobal().areSettingsOpen) {
     actions.closeSettings(undefined, { forceOnHeavyAnimation: true });
   }
 
-  if (!shouldSwitchToWallet && !tokenSlug) return;
+  if (!shouldSwitchToWallet && !tokenId) return;
 
   window.setTimeout(() => {
     // Another account may become current during the delay, and the navigation belongs to the created one
@@ -149,8 +183,8 @@ export function finalizeAccountCreation(
     }
 
     // `switchToWallet` returns the wallet to its home tab and closes a token screen opened before it
-    if (tokenSlug) {
-      actions.showTokenActivity({ slug: tokenSlug });
+    if (tokenId) {
+      actions.showTokenActivity({ tokenId });
     }
   }, switchingDuration);
 }
@@ -179,7 +213,7 @@ export async function handleExplorerMode(
   network: ApiNetwork,
   addressByChain: Partial<Record<ApiChain, string>>,
   switchingDuration: number,
-  tokenSlug?: string,
+  tokenId?: string,
 ) {
   if (global.currentTemporaryViewAccountId) {
     await removeTemporaryAccount(global.currentTemporaryViewAccountId);
@@ -197,7 +231,7 @@ export async function handleExplorerMode(
     appState: AppState.Main,
   });
 
-  finalizeAccountCreation(actions, result.accountId, true, switchingDuration, tokenSlug);
+  finalizeAccountCreation(actions, result.accountId, true, switchingDuration, tokenId);
 }
 
 export async function handleStandardMode(
@@ -207,27 +241,77 @@ export async function handleStandardMode(
   addressByChain: Partial<Record<ApiChain, string>>,
   switchingDuration: number,
   getIsPortrait: () => boolean | undefined,
-  tokenSlug?: string,
+  tokenId?: string,
 ) {
   const existingAccountId = findExistingAccountByAddresses(global, addressByChain);
 
-  if (global.currentTemporaryViewAccountId) {
-    await removeTemporaryAccount(global.currentTemporaryViewAccountId);
-  }
-
   if (existingAccountId) {
+    if (global.currentTemporaryViewAccountId) {
+      await removeTemporaryAccount(global.currentTemporaryViewAccountId);
+    }
+
     actions.switchAccount({ accountId: existingAccountId });
     return;
   }
 
-  const result = await importTemporaryViewAccount(network, addressByChain);
+  // The flag is the request's own token: `switchAccount` clears it when another account takes the screen
+  const attempt = ++temporaryViewAttempt;
+  setGlobal({ ...getGlobal(), isTemporaryViewAccountOpening: true });
 
-  if (!result || 'error' in result) {
-    actions.showError({ error: result?.error });
-    return;
+  try {
+    if (global.currentTemporaryViewAccountId) {
+      await removeTemporaryAccount(global.currentTemporaryViewAccountId);
+    }
+
+    const result = await importTemporaryViewAccount(network, addressByChain, true);
+
+    if (isTemporaryViewAttemptSuperseded(attempt)) {
+      if (result && !('error' in result)) {
+        await discardStoredTemporaryAccount(result.accountId);
+      }
+      return;
+    }
+
+    if (!result || 'error' in result) {
+      setGlobal({ ...getGlobal(), isTemporaryViewAccountOpening: undefined });
+      actions.showError({ error: result?.error });
+      // A wallet opened from the search that fails to load leaves nothing to come back from, so the search returns
+      actions.resumeSearch();
+      return;
+    }
+
+    let isActivated = false;
+    try {
+      await callApiWithThrow('activateAccount', result.accountId);
+      isActivated = true;
+    } catch (err) {
+      logDebugError('handleStandardMode: activateAccount', err);
+    }
+
+    if (!isActivated || isTemporaryViewAttemptSuperseded(attempt)) {
+      const currentAccountId = selectCurrentAccountId(getGlobal());
+      const isRestored = currentAccountId
+        ? await confirmWorkerLeftPreviewAccount(currentAccountId, result.accountId)
+        : false;
+      // The worker's account is unknown while the restore is unconfirmed, so the stored preview survives:
+      // removing it could delete the account the worker still holds current
+      if (isRestored) {
+        await discardStoredTemporaryAccount(result.accountId);
+      }
+      if (!isTemporaryViewAttemptSuperseded(attempt)) {
+        setGlobal({ ...getGlobal(), isTemporaryViewAccountOpening: undefined });
+        actions.showError({ error: undefined });
+        actions.resumeSearch();
+      }
+      return;
+    }
+
+    createAndSetTemporaryAccount(result, { isTemporaryViewAccountOpening: undefined });
+    finalizeAccountCreation(actions, result.accountId, getIsPortrait(), switchingDuration, tokenId);
+  } finally {
+    // A superseded attempt leaves the flag to its owner, which may still be importing its wallet
+    if (attempt === temporaryViewAttempt && getGlobal().isTemporaryViewAccountOpening) {
+      setGlobal({ ...getGlobal(), isTemporaryViewAccountOpening: undefined });
+    }
   }
-
-  createAndSetTemporaryAccount(result);
-
-  finalizeAccountCreation(actions, result.accountId, getIsPortrait(), switchingDuration, tokenSlug);
 }

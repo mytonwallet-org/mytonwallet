@@ -1,5 +1,5 @@
 /* eslint-disable no-template-curly-in-string */
-import { chmod, mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, open, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 
 jest.mock('node:fs/promises', () => ({
@@ -10,6 +10,7 @@ jest.mock('node:fs/promises', () => ({
   rename: jest.fn(),
   rm: jest.fn(),
   stat: jest.fn(),
+  utimes: jest.fn(),
   writeFile: jest.fn(),
 }));
 
@@ -23,6 +24,7 @@ const renameMock = jest.mocked(rename);
 const rmMock = jest.mocked(rm);
 const statMock = jest.mocked(stat);
 const writeFileMock = jest.mocked(writeFile);
+const utimesMock = jest.mocked(utimes);
 
 function createFileHandle() {
   return {
@@ -33,15 +35,44 @@ function createFileHandle() {
 }
 
 describe('node-file storage', () => {
+  // Lock owner files, so a lock holder can read back the token it wrote
+  let writtenFiles: Map<string, string>;
+
   beforeEach(() => {
     jest.clearAllMocks();
+    writtenFiles = new Map();
+    // Lock directories are created exclusively, as `mkdir` does on a real file system
+    const lockDirs = new Set<string>();
+    mkdirMock.mockImplementation((path: any) => {
+      if (/\.(lock|takeover)$/.test(String(path))) {
+        if (lockDirs.has(String(path))) {
+          return Promise.reject(Object.assign(new Error('EEXIST'), { code: 'EEXIST' }));
+        }
+        lockDirs.add(String(path));
+      }
+      return Promise.resolve(undefined as never);
+    });
+    rmMock.mockImplementation((path: any) => {
+      lockDirs.delete(String(path));
+      writtenFiles.delete(`${String(path)}/owner.json`);
+      return Promise.resolve();
+    });
+    readFileMock.mockImplementation((path: any) => {
+      const content = writtenFiles.get(String(path));
+      if (content !== undefined) return Promise.resolve(content as never);
+      if (String(path).endsWith('owner.json')) {
+        return Promise.reject(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }));
+      }
+      return Promise.resolve('{}' as never);
+    });
     chmodMock.mockResolvedValue(undefined as never);
-    mkdirMock.mockResolvedValue(undefined as never);
     openMock.mockImplementation(() => Promise.resolve(createFileHandle() as never));
-    readFileMock.mockResolvedValue('{}' as never);
     renameMock.mockResolvedValue(undefined as never);
-    rmMock.mockResolvedValue(undefined as never);
-    writeFileMock.mockResolvedValue(undefined as never);
+    utimesMock.mockResolvedValue(undefined as never);
+    writeFileMock.mockImplementation((path: any, content: any) => {
+      writtenFiles.set(String(path), String(content));
+      return Promise.resolve();
+    });
     statMock.mockResolvedValue({ mtimeMs: Date.now() } as never);
   });
 
@@ -206,6 +237,12 @@ describe('node-file storage', () => {
   it('should fail with a clear error when the lock cannot be acquired in time', async () => {
     jest.useFakeTimers();
 
+    // A live lock held from another host is never taken over
+    writtenFiles.set('/tmp/headless-storage.json.lock/owner.json', JSON.stringify({
+      token: 'other', pid: 1, hostname: 'another-host',
+    }));
+    statMock.mockImplementation(() => Promise.resolve({ mtimeMs: Date.now() } as never));
+
     mkdirMock.mockImplementation((targetPath: any) => {
       if (String(targetPath).endsWith('.lock')) {
         const error = Object.assign(new Error('EEXIST'), { code: 'EEXIST' });
@@ -218,7 +255,7 @@ describe('node-file storage', () => {
     const storage = createNodeFileStorage({ type: 'nodeFile', path: '/tmp/headless-storage.json' });
     const pendingWrite = storage.setItem('accounts', { a: 1 }).catch((err) => err);
 
-    await jest.advanceTimersByTimeAsync(10_000);
+    await jest.advanceTimersByTimeAsync(45_000);
 
     await expect(pendingWrite).resolves.toMatchObject({
       message: 'Timed out acquiring node-file storage lock for /tmp/headless-storage.json',
@@ -243,6 +280,25 @@ describe('node-file storage', () => {
     await storage.getItem('accounts');
 
     expect(readFileMock).toHaveBeenCalledWith(`${homedir()}/.mywallet/custom/storage.json`, 'utf8');
+  });
+
+  it('should keep big integers and text apart across a write and a read', async () => {
+    const tempFileWrites: string[] = [];
+    openMock.mockImplementation(() => Promise.resolve({
+      ...createFileHandle(),
+      writeFile: jest.fn((content: string) => {
+        tempFileWrites.push(content);
+        return Promise.resolve();
+      }),
+    } as never));
+
+    const storage = createNodeFileStorage({ type: 'nodeFile', path: '/tmp/headless-storage.json' });
+    // A token name is text chosen by whoever created the token
+    const value = { amount: 1_500_000_000n, name: 'bigint: claim at example.com', bytes: new Uint8Array([1, 2]) };
+    await storage.setItem('headlessBalanceSnapshots', value);
+
+    writtenFiles.set('/tmp/headless-storage.json', tempFileWrites[0]);
+    await expect(storage.getItem('headlessBalanceSnapshots')).resolves.toEqual(value);
   });
 
   it.each(['..', '.', '../Documents', 'nested/profile', 'nested\\profile'])(

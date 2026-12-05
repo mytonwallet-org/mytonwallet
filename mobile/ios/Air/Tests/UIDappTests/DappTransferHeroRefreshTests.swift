@@ -26,9 +26,9 @@ final class DappTransferHeroRefreshTests: XCTestCase {
     private func checkPricingUpdates() async throws {
         let originalCurrency = TokenStore.baseCurrency
         let originalRates = TokenStore.currencyRates
-        let slug = "dapp-hero-refresh-test"
+        let tokenId = "dapp-hero-refresh-test"
         let account = MAccount(id: "dapp-hero-refresh-mainnet", title: "Test", type: .mnemonic, byChain: [.ton: .init(address: "recipient")])
-        let payload = ApiParsedPayload.tokensTransferNonStandard(.init(queryId: 0, amount: 1_000_000, destination: "recipient", slug: slug))
+        let payload = ApiParsedPayload.tokensTransferNonStandard(.init(queryId: 0, amount: 1_000_000, destination: "recipient", tokenId: tokenId))
         let transfer = ApiDappTransfer(toAddress: "contract", amount: 0, payload: payload, isDangerous: false, normalizedAddress: "contract", displayedToAddress: "recipient", networkFee: 0)
         let request = ApiUpdate.DappSendTransactions(promiseId: "test", accountId: account.id, dapp: .sample, operationChain: .ton, transactions: [transfer], emulation: nil, shouldHideTransfers: false)
         let controller = SendDappVC.presentationFixture(request: request, account: account)
@@ -36,7 +36,7 @@ final class DappTransferHeroRefreshTests: XCTestCase {
             WalletCoreData.remove(observer: controller)
             TokenStore.walletCore(event: .baseCurrencyChanged(to: originalCurrency))
             TokenStore.walletCore(event: .updateCurrencyRates(.init(rates: originalRates)))
-            TokenStore.walletCore(event: .updateTokens(["kind": "partial", "tokens": [:], "removedSlugs": [slug]]))
+            TokenStore.walletCore(event: .updateTokens(["kind": "partial", "tokens": [:], "removedTokenIds": [tokenId]]))
         }
 
         try await TokenStore.setBaseCurrency(currency: .USD)
@@ -44,9 +44,9 @@ final class DappTransferHeroRefreshTests: XCTestCase {
         controller.loadViewIfNeeded()
         XCTAssertNil(controller.hostingController?.rootView.heroAmount)
 
-        try updatePrice(1, slug: slug)
+        try updatePrice(1, tokenId: tokenId)
         try await expectHero(controller, amount: 1_000_000, currency: .USD)
-        try updatePrice(2, slug: slug)
+        try updatePrice(2, tokenId: tokenId)
         try await expectHero(controller, amount: 2_000_000, currency: .USD)
 
         try await TokenStore.setBaseCurrency(currency: .EUR)
@@ -54,14 +54,14 @@ final class DappTransferHeroRefreshTests: XCTestCase {
         TokenStore.walletCore(event: .updateCurrencyRates(.init(rates: ["USD": 1, "EUR": 0.9])))
         try await expectHero(controller, amount: 1_800_000, currency: .EUR)
 
-        try updatePrice(0.5, slug: slug)
+        try updatePrice(0.5, tokenId: tokenId)
         try await expectHero(controller, amount: nil, currency: .EUR)
         try await TokenStore.setBaseCurrency(currency: originalCurrency)
     }
 
-    private func updatePrice(_ price: Double, slug: String) throws {
-        let token = ApiToken(slug: slug, name: "Test", symbol: "TEST", decimals: 6, chain: .ton, priceUsd: price)
-        let tokens = try JSONSerialization.jsonObject(with: JSONEncoder().encode([slug: token]))
+    private func updatePrice(_ price: Double, tokenId: String) throws {
+        let token = ApiToken(tokenId: tokenId, name: "Test", symbol: "TEST", decimals: 6, chain: .ton, priceUsd: price)
+        let tokens = try JSONSerialization.jsonObject(with: JSONEncoder().encode([tokenId: token]))
         TokenStore.walletCore(event: .updateTokens(["kind": "partial", "tokens": tokens]))
     }
 

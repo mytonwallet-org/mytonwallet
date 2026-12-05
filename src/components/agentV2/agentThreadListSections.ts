@@ -2,7 +2,7 @@ import type { AgentThreadListItemV2 } from '../../api/agentV2/protocol/types';
 import type { LangFn } from '../../hooks/useLang';
 
 import { formatFullDay, getDayStartAt } from '../../util/dateFormat';
-import { getAgentDaysAgo } from '../agent/helpers/agentDateFormat';
+import { formatAgentDigestDiscussionTitle, getAgentDaysAgo } from '../agent/helpers/agentDateFormat';
 
 export interface AgentThreadListSection {
   key: string;
@@ -10,6 +10,9 @@ export interface AgentThreadListSection {
   items: AgentThreadListItemV2[];
 }
 
+// The server's page limit, by which the list reads its pages. The SDK stores the first page as the list it shows at
+// once, so a first page read outside the list takes the same limit and stores the same chats.
+export const AGENT_THREAD_LIST_PAGE_SIZE = 50;
 const WEEK_DAYS = 7;
 
 /** Pinned chats first, then the rest grouped by the day of their last activity, newest first, as on mobile */
@@ -53,6 +56,16 @@ export function compareAgentThreadListItems(first: AgentThreadListItemV2, second
   }
 
   return Date.parse(second.thread.lastActivityAt) - Date.parse(first.thread.lastActivityAt);
+}
+
+/** A digest's discussion goes by the digest's day until the user names it */
+export function getAgentThreadOwnTitle(lang: LangFn, { thread }: AgentThreadListItemV2) {
+  return thread.title || (thread.digest && formatAgentDigestDiscussionTitle(lang, thread.digest.windowEnd));
+}
+
+/** A chat without a title is named by its preview */
+export function getAgentThreadTitle(lang: LangFn, item: AgentThreadListItemV2) {
+  return getAgentThreadOwnTitle(lang, item) || item.preview || lang('New Chat');
 }
 
 /** Today and yesterday by name, the rest of the week by weekday, older days by date */

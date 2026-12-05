@@ -14,8 +14,8 @@ export function decodeAgentV2Transcription(value: unknown): AgentTranscriptionRe
   const result = object(value, '$');
   protocol(result, '$');
   const outcome = oneOf<AgentTranscriptionResponseV2['outcome']>(result.outcome, TRANSCRIPTION_OUTCOMES, '$.outcome');
-  if (outcome === 'no_speech') return { protocolVersion: 3, outcome };
+  if (outcome === 'no_speech') return { protocolVersion: 4, outcome };
   const text = boundedString(result.text, '$.text', 1, MAX_TRANSCRIPT_LENGTH);
   if (!text.trim()) fail('$.text');
-  return { protocolVersion: 3, outcome, text };
+  return { protocolVersion: 4, outcome, text };
 }

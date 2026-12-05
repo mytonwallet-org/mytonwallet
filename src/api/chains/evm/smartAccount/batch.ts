@@ -3,6 +3,7 @@ import { Wallet } from 'ethers';
 import type { ApiNetwork, EVMChain } from '../../../types';
 import type { ApiAnyDisplayError } from '../../../types/errors';
 import type { PimlicoEip7702Auth } from './pimlico';
+import type { SentPimlicoUserOp } from './pimlicoOutcome';
 import type { EvmBatchSubmitResult, EvmMetaTransaction } from './types';
 import { ApiTransactionError, EvmSmartAccountError } from '../../../types';
 
@@ -12,6 +13,7 @@ import { getEvmDelegationAddress } from '../approvals';
 import { canPayEvmTransactions, getErc20Balance } from '../wallet';
 import {
   estimateMaxCostFromPrepareResult,
+  getAlchemyCallsStatus,
   prepareAlchemyCalls,
   sendAlchemyPreparedCalls,
   signAlchemyPreparedCalls,
@@ -26,14 +28,16 @@ import {
 import {
   resolveBatchDelegation,
   signEip7702Authorization,
-  withForeignDelegationResetCall,
 } from './delegation';
-import {
-  estimateEvmGaslessBatch,
-  sendEvmGaslessBatch,
-} from './evmDieselBackend';
+import { estimateEvmGaslessBatch } from './evmDieselBackend';
 import { buildPimlicoEip7702AuthStub } from './pimlico';
-import { isPimlicoUserOperationBound, signPimlicoUserOperation } from './pimlicoBatch';
+import {
+  isPaymasterDebitWithinTolerance,
+  isPimlicoUserOperationBound,
+  signPimlicoUserOperation,
+} from './pimlicoBatch';
+import { sendPimlicoUserOp, waitForPimlicoUserOpOutcome } from './pimlicoOutcome';
+import { hashUserOperationV07 } from './userOperation';
 
 export type EvmBatchUserOpOptions = {
   needsGasless: boolean;
@@ -41,18 +45,22 @@ export type EvmBatchUserOpOptions = {
   gasToken?: string;
   /** The highest maximum cost, in the currency that pays the fee, of an operation that may be signed */
   maxCostLimit?: bigint;
+  /** Alchemy path: runs after signing and before the send, which may execute the operation even when it errors */
+  onSigned?: (maxCost: bigint) => Promise<void>;
+  /** Alchemy path: the id that `getBatchUserOpOutcome` resolves once the operation was accepted */
+  onSent?: (callId: string) => Promise<void>;
 };
+
+export type EvmBatchUserOpOutcome = 'pending' | 'dropped' | 'reverted' | { txHash: string };
 
 type AlchemyBatchPreconditions = {
   apiUrl: string;
   chainId: bigint;
-  foreignDelegation?: string;
   shouldDelegate: boolean;
 };
 
 type PimlicoBatchPreconditions = {
   gasTokenAddress: string;
-  foreignDelegation?: string;
   shouldDelegate: boolean;
 };
 
@@ -73,11 +81,11 @@ async function resolveAlchemyBatchPreconditions(
     return { error: ApiTransactionError.WrongNetwork };
   }
 
-  const { foreignDelegation, shouldDelegate } = resolveBatchDelegation(
+  const { shouldDelegate } = resolveBatchDelegation(
     await getEvmDelegationAddress(chain, network, address),
   );
 
-  return { apiUrl, chainId, foreignDelegation, shouldDelegate };
+  return { apiUrl, chainId, shouldDelegate };
 }
 
 async function resolvePimlicoBatchPreconditions(
@@ -90,11 +98,11 @@ async function resolvePimlicoBatchPreconditions(
     return { error: EvmSmartAccountError.BundlerNotConfigured };
   }
 
-  const { foreignDelegation, shouldDelegate } = resolveBatchDelegation(
+  const { shouldDelegate } = resolveBatchDelegation(
     await getEvmDelegationAddress(chain, network, address),
   );
 
-  return { gasTokenAddress: gasToken, foreignDelegation, shouldDelegate };
+  return { gasTokenAddress: gasToken, shouldDelegate };
 }
 
 async function ensureGasTokenBalance(
@@ -166,11 +174,12 @@ async function resolveEip7702AuthForSend(
   );
 }
 
-async function estimateAlchemyBatchUserOpFee(
+/** The most the batch can cost in the native coin, whether or not the wallet can pay it. Throws when Alchemy fails */
+export async function quoteBatchUserOpMaxCost(
   chain: EVMChain,
   network: ApiNetwork,
   address: string,
-  transactions: EvmMetaTransaction[],
+  calls: EvmMetaTransaction[],
 ): Promise<{ maxCost: bigint } | { error: ApiAnyDisplayError }> {
   const preconditions = await resolveAlchemyBatchPreconditions(chain, network, address);
 
@@ -178,18 +187,30 @@ async function estimateAlchemyBatchUserOpFee(
     return preconditions;
   }
 
-  const { apiUrl, chainId, foreignDelegation, shouldDelegate } = preconditions;
+  const { apiUrl, chainId, shouldDelegate } = preconditions;
+  const prepareResult = await prepareAlchemyCalls(apiUrl, address, chainId, calls, shouldDelegate);
 
+  return { maxCost: estimateMaxCostFromPrepareResult(prepareResult) };
+}
+
+async function estimateAlchemyBatchUserOpFee(
+  chain: EVMChain,
+  network: ApiNetwork,
+  address: string,
+  calls: EvmMetaTransaction[],
+): Promise<{ maxCost: bigint } | { error: ApiAnyDisplayError }> {
   try {
-    const calls = withForeignDelegationResetCall(address, transactions, foreignDelegation);
-    const prepareResult = await prepareAlchemyCalls(apiUrl, address, chainId, calls, shouldDelegate);
-    const maxCost = estimateMaxCostFromPrepareResult(prepareResult);
+    const quote = await quoteBatchUserOpMaxCost(chain, network, address, calls);
 
-    if (!await canPayEvmTransactions(chain, network, address, calls, maxCost)) {
+    if ('error' in quote) {
+      return quote;
+    }
+
+    if (!await canPayEvmTransactions(chain, network, address, calls, quote.maxCost)) {
       return { error: ApiTransactionError.InsufficientBalance };
     }
 
-    return { maxCost };
+    return quote;
   } catch (err) {
     logDebugError(`evm:${chain}:estimateAlchemyBatchUserOpFee`, err);
 
@@ -202,8 +223,8 @@ async function submitAlchemyBatchUserOp(
   network: ApiNetwork,
   address: string,
   privateKey: string,
-  transactions: EvmMetaTransaction[],
-  maxCostLimit?: bigint,
+  calls: EvmMetaTransaction[],
+  { maxCostLimit, onSigned, onSent }: Pick<EvmBatchUserOpOptions, 'maxCostLimit' | 'onSigned' | 'onSent'> = {},
 ): Promise<EvmBatchSubmitResult | { error: ApiAnyDisplayError }> {
   const preconditions = await resolveAlchemyBatchPreconditions(chain, network, address);
 
@@ -211,10 +232,9 @@ async function submitAlchemyBatchUserOp(
     return preconditions;
   }
 
-  const { apiUrl, chainId, foreignDelegation, shouldDelegate } = preconditions;
+  const { apiUrl, chainId, shouldDelegate } = preconditions;
 
   try {
-    const calls = withForeignDelegationResetCall(address, transactions, foreignDelegation);
     const prepareResult = await prepareAlchemyCalls(apiUrl, address, chainId, calls, shouldDelegate);
     const maxCost = estimateMaxCostFromPrepareResult(prepareResult);
 
@@ -232,7 +252,9 @@ async function submitAlchemyBatchUserOp(
       calls,
       delegate: shouldDelegate ? ALCHEMY_7702_REQUESTED_DELEGATE_ADDRESS : undefined,
     });
+    await onSigned?.(maxCost);
     const sendResult = await sendAlchemyPreparedCalls(apiUrl, signedCalls);
+    await onSent?.(sendResult.id);
     const confirmation = await waitForAlchemyCallsConfirmation(apiUrl, sendResult.id);
 
     if (!confirmation.success || !confirmation.txHash) {
@@ -255,7 +277,7 @@ async function estimatePimlicoBatchUserOpFee(
   chain: EVMChain,
   network: ApiNetwork,
   address: string,
-  transactions: EvmMetaTransaction[],
+  calls: EvmMetaTransaction[],
   gasToken: string,
 ): Promise<{ maxCost: bigint } | { error: ApiAnyDisplayError }> {
   const preconditions = await resolvePimlicoBatchPreconditions(chain, network, address, gasToken);
@@ -264,7 +286,7 @@ async function estimatePimlicoBatchUserOpFee(
     return preconditions;
   }
 
-  const { gasTokenAddress, foreignDelegation, shouldDelegate } = preconditions;
+  const { gasTokenAddress, shouldDelegate } = preconditions;
   const chainId = getEvmChainId(network, chain);
 
   if (chainId === undefined) {
@@ -272,7 +294,6 @@ async function estimatePimlicoBatchUserOpFee(
   }
 
   try {
-    const calls = withForeignDelegationResetCall(address, transactions, foreignDelegation);
     const eip7702Auth = await resolveEip7702AuthStubForEstimate(
       network, chain, address, chainId, shouldDelegate,
     );
@@ -281,6 +302,10 @@ async function estimatePimlicoBatchUserOpFee(
       chain, network, address, calls, gasTokenAddress, eip7702Auth,
     );
     const maxCost = BigInt(estimate.maxCost);
+
+    if (!isPaymasterDebitWithinTolerance(chainId, maxCost)) {
+      return { error: EvmSmartAccountError.GaslessFeeAboveLimit };
+    }
 
     const balanceError = await ensureGasTokenBalance(
       chain,
@@ -302,22 +327,22 @@ async function estimatePimlicoBatchUserOpFee(
   }
 }
 
-async function submitPimlicoBatchUserOp(
+async function sendPimlicoBatchUserOp(
   chain: EVMChain,
   network: ApiNetwork,
   address: string,
   privateKey: string,
-  transactions: EvmMetaTransaction[],
+  calls: EvmMetaTransaction[],
   gasToken: string,
   maxCostLimit?: bigint,
-): Promise<EvmBatchSubmitResult | { error: ApiAnyDisplayError }> {
+): Promise<SentPimlicoUserOp | { error: ApiAnyDisplayError }> {
   const preconditions = await resolvePimlicoBatchPreconditions(chain, network, address, gasToken);
 
   if ('error' in preconditions) {
     return preconditions;
   }
 
-  const { gasTokenAddress, foreignDelegation, shouldDelegate } = preconditions;
+  const { gasTokenAddress, shouldDelegate } = preconditions;
   const chainId = getEvmChainId(network, chain);
 
   if (chainId === undefined) {
@@ -325,8 +350,6 @@ async function submitPimlicoBatchUserOp(
   }
 
   try {
-    const calls = withForeignDelegationResetCall(address, transactions, foreignDelegation);
-
     const estimateEip7702Auth = await resolveEip7702AuthStubForEstimate(
       network, chain, address, chainId, shouldDelegate,
     );
@@ -339,6 +362,10 @@ async function submitPimlicoBatchUserOp(
 
     if (maxCostLimit !== undefined && maxCost > maxCostLimit) {
       return { error: EvmSmartAccountError.UserOperationMismatch };
+    }
+
+    if (!isPaymasterDebitWithinTolerance(chainId, maxCost)) {
+      return { error: EvmSmartAccountError.GaslessFeeAboveLimit };
     }
 
     const balanceError = await ensureGasTokenBalance(
@@ -376,26 +403,47 @@ async function submitPimlicoBatchUserOp(
 
     const signature = await signPimlicoUserOperation(estimate.userOperation, privateKey, chainId);
 
-    const sendResult = await sendEvmGaslessBatch(chain, network, {
+    // Nothing past the send may read as a failed transfer: the bundler may hold the operation by then
+    const sent = await sendPimlicoUserOp(chain, network, {
       ...estimate.userOperation,
       signature,
       eip7702Auth: eip7702Auth ?? undefined,
-    });
+    }, hashUserOperationV07(estimate.userOperation, chainId));
 
-    if (!sendResult.success || !sendResult.txHash) {
-      return { error: EvmSmartAccountError.UserOperationFailed };
-    }
-
-    return {
-      userOpHash: sendResult.userOpHash,
-      txHash: sendResult.txHash,
-      success: true,
-    };
+    return sent ?? { error: ApiTransactionError.UnsuccesfulTransfer };
   } catch (err) {
-    logDebugError(`evm:${chain}:submitPimlicoBatchUserOp`, err);
+    logDebugError(`evm:${chain}:sendPimlicoBatchUserOp`, err);
 
     return { error: ApiTransactionError.UnsuccesfulTransfer };
   }
+}
+
+async function submitPimlicoBatchUserOp(
+  chain: EVMChain,
+  network: ApiNetwork,
+  address: string,
+  privateKey: string,
+  calls: EvmMetaTransaction[],
+  gasToken: string,
+  maxCostLimit?: bigint,
+): Promise<EvmBatchSubmitResult | { error: ApiAnyDisplayError }> {
+  const sent = await sendPimlicoBatchUserOp(chain, network, address, privateKey, calls, gasToken, maxCostLimit);
+
+  if ('error' in sent) {
+    return sent;
+  }
+
+  const outcome = sent.outcome ?? await waitForPimlicoUserOpOutcome(chain, network, sent.userOpHash);
+
+  if (outcome.status === 'executed') {
+    return { userOpHash: sent.userOpHash, txHash: outcome.txHash, success: true };
+  }
+
+  return {
+    error: outcome.status === 'unknown'
+      ? EvmSmartAccountError.UserOperationPending
+      : EvmSmartAccountError.UserOperationFailed,
+  };
 }
 
 export async function estimateBatchUserOpFee(
@@ -434,7 +482,36 @@ export async function submitBatchUserOp(
     );
   }
 
-  return submitAlchemyBatchUserOp(chain, network, address, privateKey, transactions, options?.maxCostLimit);
+  return submitAlchemyBatchUserOp(chain, network, address, privateKey, transactions, options);
+}
+
+/** Does not wait for a block, so the caller can show the operation as sent while its outcome is still open */
+export function sendGaslessBatchUserOp(
+  chain: EVMChain,
+  network: ApiNetwork,
+  address: string,
+  privateKey: string,
+  transactions: EvmMetaTransaction[],
+  gasToken: string,
+): Promise<SentPimlicoUserOp | { error: ApiAnyDisplayError }> {
+  return sendPimlicoBatchUserOp(chain, network, address, privateKey, transactions, gasToken);
+}
+
+/** Reads what became of an Alchemy operation `onSent` reported. Only an included revert consumed the signed
+ * operation; a dropped one stays signed and executable, and any status not known to be final reads as pending.
+ * A revert reports 500 with the bundle's receipt, which succeeds when only the user operation reverted */
+export async function getBatchUserOpOutcome(network: ApiNetwork, callId: string): Promise<EvmBatchUserOpOutcome> {
+  const apiUrl = getAlchemyWalletApiUrl(network);
+  if (!apiUrl) return 'pending';
+  const { status, receipts } = await getAlchemyCallsStatus(apiUrl, callId);
+  const receipt = receipts?.[0];
+  if (status === 200 && receipt?.status === '0x1' && receipt.transactionHash) {
+    return { txHash: receipt.transactionHash };
+  }
+  if (status === 500 && receipt?.transactionHash) return 'reverted';
+  if (status === 400) return 'dropped';
+
+  return 'pending';
 }
 
 export function validateEvmSwapCalls(

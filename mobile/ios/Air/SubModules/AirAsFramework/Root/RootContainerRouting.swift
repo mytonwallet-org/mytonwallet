@@ -1,4 +1,5 @@
 import UIKit
+import SwiftNavigation
 import UIAgent
 import UIHome
 import UIAssets
@@ -16,6 +17,8 @@ protocol RootContainerRouting {
     func showAgent(query: String?, entryPoint: ApiAgentV2EntryPoint?)
     func showAgentNewsChat(_ controller: UIViewController)
     func showAgentNewsFeed(digestId: String)
+    /// With `screenshot`, asks whether to report a problem, the chat with support taking the screenshot into its field
+    func showAgentSupportRequest(screenshot: UIImage?)
     func showAssets(accountSource: AccountSource, selectedTab: DisplayAssetTab, collectionsFilter: NftCollectionFilter, initialPosition: AssetListInitialPosition?)
     func showExplore()
     func showHome(popToRoot: Bool)
@@ -50,14 +53,35 @@ func presentTabModally(
     from presenter: UIViewController,
     makePath: (UIViewController) -> [UIViewController]
 ) {
+    if id == .futures && !PerpsStore.shared.isSupported { return }
+    if AppTabAddons.addon(for: id) != nil && !AppTabManager.shared.isAddonTabEnabled(id) { return }
     guard let navigation = AppTabManager.shared.makeNavigationController(for: id, layout: .tab) else { return }
     (navigation as? AppTabLazyNavigationController)?.ensureRootViewControllerInstalled()
     let root = navigation.viewControllers.first!
     navigation.setViewControllers([root] + makePath(root), animated: false)
     navigation.modalPresentationStyle = .fullScreen
-    (presenter.navigationController ?? presenter).present(navigation, animated: true)
+    let host = presenter.navigationController ?? presenter
+    if id == .futures {
+        presentFuturesModal(navigation, from: host)
+    } else {
+        host.present(navigation, animated: true)
+    }
 }
 
+
+@MainActor
+func presentFuturesModal(_ navigation: UINavigationController, from presenter: UIViewController, completion: (() -> Void)? = nil) {
+    presenter.present(navigation, animated: true) {
+        // UIKit can dismiss the whole flow once the presentation transition completes
+        navigation.observe { [weak navigation, weak presenter] in
+            guard !PerpsStore.shared.isSupported, let navigation,
+                  let host = navigation.presentingViewController ?? presenter,
+                  host.presentedViewController === navigation else { return }
+            host.dismiss(animated: false)
+        }
+        if PerpsStore.shared.isSupported { completion?() }
+    }
+}
 
 @MainActor
 struct TopTabsRootContainerRouter: RootContainerRouting {
@@ -95,6 +119,10 @@ struct TopTabsRootContainerRouter: RootContainerRouting {
         topTabsVC?.showAgentNewsFeed(digestId: digestId)
     }
 
+    func showAgentSupportRequest(screenshot: UIImage?) {
+        topTabsVC?.showAgentSupportRequest(screenshot: screenshot)
+    }
+
     func showAssets(accountSource: AccountSource, selectedTab: DisplayAssetTab, collectionsFilter: NftCollectionFilter, initialPosition: AssetListInitialPosition?) {
         let navigationController = (topWViewController()?.navigationController as? WNavigationController)
             ?? (topTabsVC?.navigationController as? WNavigationController)
@@ -129,8 +157,7 @@ struct TopTabsRootContainerRouter: RootContainerRouting {
     func showTemporaryViewAccount(accountId: String) {
         let viewController = HomeVC(
             accountSource: .accountId(accountId),
-            rootNavigationStyle: .topTabsNavigationBar,
-            showsActionsRow: WalletActionButtonsSettings.showsActionButtonsRow
+            rootNavigationStyle: .topTabsNavigationBar
         )
         if topTabsVC?.pushFromSearch(viewController) == true { return }
         if let rootVC = topTabsVC?.view.window?.rootViewController, rootVC.presentedViewController != nil {
@@ -176,6 +203,10 @@ struct SplitRootContainerRouter: RootContainerRouting {
 
     func showAgentNewsFeed(digestId: String) {
         splitVC?.showAgentNewsFeed(digestId: digestId)
+    }
+
+    func showAgentSupportRequest(screenshot: UIImage?) {
+        splitVC?.showAgentSupportRequest(screenshot: screenshot)
     }
 
     func showAssets(accountSource: AccountSource, selectedTab: DisplayAssetTab, collectionsFilter: NftCollectionFilter, initialPosition: AssetListInitialPosition?) {

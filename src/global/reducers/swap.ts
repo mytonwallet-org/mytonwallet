@@ -73,7 +73,7 @@ export function updateTradeAmount(
   global: GlobalState,
   { amount, isMaxAmount = false, isAmountIn = false }: ActionPayloads['setTradeAmount'],
 ) {
-  const { tradeDirection, tokenInSlug, tokenOutSlug } = global.currentSwap;
+  const { tradeDirection, tokenInId, tokenOutId } = global.currentSwap;
 
   if (tradeDirection !== 'buy') {
     return updateCurrentSwap(global, {
@@ -84,8 +84,8 @@ export function updateTradeAmount(
     });
   }
 
-  const tokenIn = tokenInSlug ? global.swapTokenInfo.bySlug[tokenInSlug] : undefined;
-  const tokenOut = tokenOutSlug ? global.swapTokenInfo.bySlug[tokenOutSlug] : undefined;
+  const tokenIn = tokenInId ? global.swapTokenInfo.byTokenId[tokenInId] : undefined;
+  const tokenOut = tokenOutId ? global.swapTokenInfo.byTokenId[tokenOutId] : undefined;
 
   if (isAmountIn) {
     return updateCurrentSwap(global, {
@@ -96,8 +96,8 @@ export function updateTradeAmount(
     });
   }
 
-  const canQuoteByAmountOut = tokenInSlug && tokenOutSlug && !isSwapReverseProhibited(
-    tokenInSlug, tokenOutSlug, selectSwapType(global), global.swapPairs?.bySlug,
+  const canQuoteByAmountOut = tokenInId && tokenOutId && !isSwapReverseProhibited(
+    tokenInId, tokenOutId, selectSwapType(global), global.swapPairs?.byTokenId,
   );
 
   if (canQuoteByAmountOut) {
@@ -125,29 +125,30 @@ function convertByUsdPrice(amount?: string, from?: ApiSwapAsset, to?: ApiSwapAss
   return Big(amount).mul(from.priceUsd).div(to.priceUsd).round(to.decimals, Big.roundDown).toString();
 }
 
-export function updateTradeCounterToken(global: GlobalState, direction: TradeDirection, tokenSlug: string) {
-  const { tradeCounterTokenSlugs } = selectCurrentAccountState(global) ?? {};
+export function updateTradeCounterToken(global: GlobalState, direction: TradeDirection, tokenId: string) {
+  const { tradeCounterTokenIds } = selectCurrentAccountState(global) ?? {};
 
   return updateCurrentAccountState(global, {
-    tradeCounterTokenSlugs: { ...tradeCounterTokenSlugs, [direction]: tokenSlug },
+    tradeCounterTokenIds: { ...tradeCounterTokenIds, [direction]: tokenId },
   });
 }
 
 export function updateLastSwapPair(global: GlobalState) {
-  const { tokenInSlug, tokenOutSlug } = global.currentSwap;
-  if (!tokenInSlug || !tokenOutSlug) return global;
+  const { tokenInId, tokenOutId } = global.currentSwap;
+  if (!tokenInId || !tokenOutId) return global;
 
-  const { lastSwapPairsBySlug } = selectCurrentAccountState(global) ?? {};
-  const pair = { tokenInSlug, tokenOutSlug };
+  const { lastSwapPairsByTokenId } = selectCurrentAccountState(global) ?? {};
+  const pair = { tokenInId, tokenOutId };
 
   return updateCurrentAccountState(global, {
-    lastSwapPairsBySlug: { ...lastSwapPairsBySlug, [tokenInSlug]: pair, [tokenOutSlug]: pair },
+    lastSwapPairsByTokenId: { ...lastSwapPairsByTokenId, [tokenInId]: pair, [tokenOutId]: pair },
   });
 }
 
 /** replaceMap: keys - old (removed) activity ids, value - new (added) activity ids */
 export function replaceCurrentSwapId(global: GlobalState, replaceMap: Record<string, string>) {
-  return updateCurrentSwap(global, {
-    activityId: replaceActivityId(global.currentSwap.activityId, replaceMap),
-  });
+  const { activityId } = global.currentSwap;
+  const newActivityId = replaceActivityId(activityId, replaceMap);
+
+  return newActivityId === activityId ? global : updateCurrentSwap(global, { activityId: newActivityId });
 }

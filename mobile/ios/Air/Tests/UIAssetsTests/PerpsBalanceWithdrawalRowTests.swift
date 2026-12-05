@@ -14,7 +14,7 @@ struct PerpsBalanceWithdrawalRowTests {
     private func home(positions: Int, showsOnboarding: Bool = false, row: PerpsBalanceWithdrawalRowDisplayData?) -> PerpsHomeDisplayData {
         .init(positions: .init(accountID: "wallet", totalValue: .fromDouble(0, .USD), profitLoss: .init("$0"),
                                positions: (0..<positions).map {
-                                   .init(id: "\($0)", token: .TONCOIN, directionAndLeverage: "Long 2x", value: "$20", profitLoss: .init("+$1"))
+                                   .init(id: "\($0)", token: .TONCOIN, detail: "Long 2x", value: "$20", profitLoss: .init("+$1"))
                                }),
               balanceWithdrawal: row, showsOnboarding: showsOnboarding)
     }
@@ -49,7 +49,7 @@ struct PerpsBalanceWithdrawalRowTests {
             #expect(frame.minX == lastPosition.frame.minX && frame.width == lastPosition.frame.width)
             #expect(frame.height == PerpsPositionCell.height)
             #expect(collection.numberOfItems(inSection: index.section) == 1)
-            #expect(cell.accessibilityIdentifier == "perps.balance")
+            #expect(cell.accessibilityIdentifier == "futures_home_balance")
         }
     }
 
@@ -108,7 +108,7 @@ struct PerpsBalanceWithdrawalRowTests {
             #expect(delegate.collectionView?(collection, shouldSelectItemAt: index) == false)
             delegate.collectionView?(collection, didSelectItemAt: index)
             #expect(actions.isEmpty)
-            let withdraw = try #require(descendants(cell).compactMap { $0 as? UILabel }.first { $0.accessibilityIdentifier == "perps.balance.withdraw" })
+            let withdraw = try #require(descendants(cell).compactMap { $0 as? UILabel }.first { $0.accessibilityIdentifier == "futures_home_balance_withdraw" })
             #expect(withdraw.accessibilityTraits.contains(.notEnabled))
             #expect(withdraw.superview?.alpha == 0.5)
         }
@@ -122,7 +122,7 @@ struct PerpsBalanceWithdrawalRowTests {
             let (controller, collection) = try layOut(data)
             _ = controller
             let cells = collection.visibleCells
-            #expect(cells.contains { $0.accessibilityIdentifier == "perps.accountNotice" })
+            #expect(cells.contains { $0.accessibilityIdentifier == "futures_home_account_notice" })
             #expect(!cells.contains { $0 is PerpsPositionsSummaryCell })
             #expect(!cells.contains { $0 is PerpsPositionCell })
             #expect(!cells.contains { $0 is PerpsBalanceWithdrawalCell })
@@ -148,17 +148,17 @@ struct PerpsBalanceWithdrawalRowTests {
             }
             return false
         }
-        #expect(try isMasked("perps.balance.amount"))
-        #expect(try !isMasked("perps.balance.detail"))
-        #expect(try !isMasked("perps.balance.withdraw"))
+        #expect(try isMasked("futures_home_balance_amount"))
+        #expect(try !isMasked("futures_home_balance_detail"))
+        #expect(try !isMasked("futures_home_balance_withdraw"))
     }
 
     /// Figma `19664:139231`: the amount over "Available · USDC", then a 30pt capsule 12pt from the edge.
     @Test func theAmountLeadsAndTheActionIsACapsule() throws {
         let (cell, label) = cell(row)
         let content = cell.contentView
-        let amount = try label("perps.balance.amount")
-        let detail = try label("perps.balance.detail")
+        let amount = try label("futures_home_balance_amount")
+        let detail = try label("futures_home_balance_detail")
         #expect(amount.text == "$1.50")
         #expect(detail.text == lang("PerpsAvailable") + " · " + row.token.symbol)
         let amountFrame = amount.convert(amount.bounds, to: content)
@@ -168,7 +168,7 @@ struct PerpsBalanceWithdrawalRowTests {
         #expect(amountFrame.minY == 10)
         #expect(detailFrame.maxY == 50)
 
-        let pill = try #require(try label("perps.balance.withdraw").superview)
+        let pill = try #require(try label("futures_home_balance_withdraw").superview)
         let frame = pill.convert(pill.bounds, to: content)
         #expect(frame.height == 30)
         #expect(frame.maxX == content.bounds.width - 12)
@@ -181,11 +181,11 @@ struct PerpsBalanceWithdrawalRowTests {
         var preparing = row
         preparing.isPreparing = true
         let (busy, busyLabel) = cell(preparing)
-        let withdraw = try busyLabel("perps.balance.withdraw")
+        let withdraw = try busyLabel("futures_home_balance_withdraw")
         let spinner = try #require(descendants(busy).compactMap { $0 as? UIActivityIndicatorView }.first)
         #expect(withdraw.isHidden)
         #expect(spinner.isAnimating)
-        #expect(try #require(withdraw.superview).bounds.width == (try #require(try readyLabel("perps.balance.withdraw").superview)).bounds.width)
+        #expect(try #require(withdraw.superview).bounds.width == (try #require(try readyLabel("futures_home_balance_withdraw").superview)).bounds.width)
         #expect(descendants(ready).compactMap { $0 as? UIActivityIndicatorView }.first?.isAnimating == false)
     }
 

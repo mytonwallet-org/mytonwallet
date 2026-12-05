@@ -11,10 +11,11 @@ import {
   selectPerpsMarketAsset,
 } from '../../../global/selectors';
 import { buildPositionActivityItems } from '../helpers/perpsActivity';
+import { PERPS_REFRESH_INTERVAL } from '../helpers/perpsRefresh';
 
 import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
-import usePerpsPolling, { PERPS_REFRESH_INTERVAL } from '../hooks/usePerpsPolling';
+import usePolling from '../../../hooks/usePolling';
 import usePerpsStaleness from '../hooks/usePerpsStaleness';
 
 import ActivityList from './ActivityList';
@@ -45,7 +46,7 @@ function MarketActivity({
   });
 
   // A trade made from this screen, or on another device, reaches the list with the next refresh
-  usePerpsPolling(refresh, isActive, PERPS_REFRESH_INTERVAL, [assetId]);
+  usePolling(refresh, isActive, PERPS_REFRESH_INTERVAL, [assetId]);
 
   const history = detail?.history;
   const fills = history?.fills;

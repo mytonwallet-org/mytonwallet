@@ -1,9 +1,9 @@
 import type { ApiPerpsMarketAsset, ApiPerpsMarketSection, ApiToken } from '../../../api/types';
+import type { PerpsCurrency } from '../../../global/types';
 import type { LangFn } from '../../../util/langProvider';
 import type { MarketSection, MarketToken } from '../../market/helpers/buildMarketSections';
 
-import { formatCurrency } from '../../../util/formatNumber';
-import { getPerpsAssetName, PERPS_CURRENCY_SYMBOL } from './formatPerps';
+import { formatPerpsMoney, getPerpsAssetName } from './formatPerps';
 
 export const MOVERS_SECTION_ID = 'movers';
 export const POSITIONS_SECTION_ID = 'positions';
@@ -18,6 +18,7 @@ const MOVERS_TITLE_KEY = 'Today\'s Movers';
 export function buildPerpsSections(
   lang: LangFn,
   marketSections: ApiPerpsMarketSection[],
+  currency: PerpsCurrency,
   isPortrait?: boolean,
 ): MarketSection[] {
   return marketSections
@@ -27,7 +28,7 @@ export function buildPerpsSections(
       const isLargeHorizontalLayout = layout === 'largeHorizontal';
       const tokens = sectionAssets
         .filter(isListedAsset)
-        .map((asset) => buildPerpsMarketToken(asset, isLargeHorizontalLayout));
+        .map((asset) => buildPerpsMarketToken(asset, currency, isLargeHorizontalLayout));
       // Zero or a negative limit means no limit, as on iOS
       const backendLimit = (isPortrait ? mobileLimit : desktopLimit) ?? limit;
       const visibleLimit = backendLimit !== undefined && backendLimit > 0 ? backendLimit : undefined;
@@ -45,14 +46,16 @@ export function buildPerpsSections(
     .filter(({ tokens }) => tokens.length);
 }
 
-export function buildPerpsMarketToken(asset: ApiPerpsMarketAsset, withSparkline?: boolean): MarketToken {
+function buildPerpsMarketToken(
+  asset: ApiPerpsMarketAsset, currency: PerpsCurrency, withSparkline?: boolean,
+): MarketToken {
   const token = buildPerpsToken(asset);
 
   return {
-    slug: asset.id,
+    tokenId: asset.id,
     token,
     name: token.name,
-    priceText: formatCurrency(asset.context.markPx, PERPS_CURRENCY_SYMBOL),
+    priceText: formatPerpsMoney(asset.context.markPx, currency),
     change: asset.context.percentChange24h,
     withChainIcon: false,
     sparkline: withSparkline ? asset.sparkline : undefined,
@@ -64,7 +67,7 @@ export function buildPerpsMarketToken(asset: ApiPerpsMarketAsset, withSparkline?
 export function buildPerpsToken(asset: Pick<ApiPerpsMarketAsset, 'id' | 'symbol' | 'chain'>
   & Partial<Pick<ApiPerpsMarketAsset, 'displayName' | 'label' | 'keywords' | 'image'>>): ApiToken {
   return {
-    slug: asset.id,
+    tokenId: asset.id,
     name: getPerpsAssetName(asset),
     symbol: asset.symbol,
     chain: asset.chain,

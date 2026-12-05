@@ -1,5 +1,6 @@
 import type { ElementRef, TeactNode } from '../../lib/teact/teact';
 import React, { memo, useState } from '../../lib/teact/teact';
+import { getActions } from '../../global';
 
 import buildClassName from '../../util/buildClassName';
 
@@ -28,6 +29,8 @@ export type OwnProps = {
   isText?: boolean;
   isLoading?: boolean;
   isDisabled?: boolean;
+  /** Why the button is off. It then stays focusable, and a click on it or a hover over it tells why */
+  unavailableReason?: string;
   isRound?: boolean;
   isDestructive?: boolean;
   shouldStopPropagation?: boolean;
@@ -59,6 +62,7 @@ function Button({
   isText,
   isLoading,
   isDisabled,
+  unavailableReason,
   isRound,
   isDestructive,
   shouldStopPropagation,
@@ -70,6 +74,11 @@ function Button({
   const [isClicked, setIsClicked] = useState(false);
 
   const handleClick = useLastCallback((event: React.MouseEvent) => {
+    if (unavailableReason) {
+      getActions().showToast({ message: unavailableReason });
+      return;
+    }
+
     if (!isDisabled && onClick) {
       if (shouldStopPropagation) {
         event.stopPropagation();
@@ -101,7 +110,7 @@ function Button({
         isSmall && styles.sizeSmall,
         isSimple && styles.isSimple,
         isText && styles.isText,
-        (isDisabled || isLoading) && styles.disabled,
+        unavailableReason ? styles.unavailable : (isDisabled || isLoading) && styles.disabled,
         loadingClassName,
         isRound && styles.round,
         isDestructive && styles.destructive,
@@ -111,8 +120,10 @@ function Button({
       )}
       style={style}
       aria-label={ariaLabel}
+      aria-disabled={unavailableReason ? true : undefined}
+      title={unavailableReason}
       tabIndex={tabIndex}
-      disabled={isDisabled || isLoading}
+      disabled={!unavailableReason && (isDisabled || isLoading)}
       form={forFormId}
       onClick={handleClick}
       onMouseDown={onMouseDown}

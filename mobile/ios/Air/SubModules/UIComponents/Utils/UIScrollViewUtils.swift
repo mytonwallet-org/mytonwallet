@@ -1,6 +1,6 @@
 //
 //  UIScrollViewUtils.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by Sina on 12/17/24.
 //

@@ -17,12 +17,15 @@ public final class MediaViewer: UIView, UIScrollViewDelegate, UIGestureRecognize
         /// What VoiceOver reads for the picture
         public let title: String?
         public let details: Details?
+        /// A video that plays over the picture, which is then its first frame
+        public let videoURL: URL?
 
-        public init(url: URL?, image: UIImage? = nil, title: String?, details: Details? = nil) {
+        public init(url: URL?, image: UIImage? = nil, title: String?, details: Details? = nil, videoURL: URL? = nil) {
             self.url = url
             self.image = image
             self.title = title
             self.details = details
+            self.videoURL = videoURL
         }
     }
 
@@ -89,10 +92,19 @@ public final class MediaViewer: UIView, UIScrollViewDelegate, UIGestureRecognize
     /// The toasts of actions run in the viewer, over its picture and above its buttons
     public private(set) lazy var toastController = ToastController(containerView: toastContainerView)
 
+    /// The bar under a video, which plays the shown page's video
+    private let videoBar = MediaViewerVideoBar()
+    /// Runs when the shown video cannot play
+    public var onVideoFailure: (() -> Void)? {
+        get { videoBar.onFailure }
+        set { videoBar.onFailure = newValue }
+    }
+
     @MainActor
     private final class Page {
         let zoomView = MediaZoomView(frame: .zero)
         let imageView = WImageView()
+        let playerView = MediaViewerPlayerView()
     }
 
     /// Opens the viewer over `window` at the picture `index`
@@ -181,6 +193,12 @@ public final class MediaViewer: UIView, UIScrollViewDelegate, UIGestureRecognize
         let footerY = bounds.height - layout.panelHeight + (slidesOut ? MediaViewerFooterView.getHiddenOffset(isLandscape: isLandscape) : 0)
         footerView.frame = CGRect(x: 0, y: footerY, width: bounds.width, height: layout.panelHeight)
         footerView.layoutContent(safeArea: safeAreaInsets, isRightToLeft: isRightToLeft)
+        videoBar.frame = CGRect(
+            x: safeAreaInsets.left,
+            y: footerY - MediaViewerVideoBar.height,
+            width: bounds.width - safeAreaInsets.left - safeAreaInsets.right,
+            height: MediaViewerVideoBar.height
+        )
         let buttonsTop = bounds.height - safeAreaInsets.bottom - 8 - MediaViewerFooterLayout.buttonHeight - 8
         toastContainerView.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(0, buttonsTop))
     }
@@ -238,6 +256,8 @@ public final class MediaViewer: UIView, UIScrollViewDelegate, UIGestureRecognize
         let alpha = isChromeInPlay && !isChromeHidden ? chromeFade : 0
         headerShadeView.alpha = alpha * 0.5
         footerView.setContentAlpha(alpha)
+        videoBar.alpha = alpha
+        videoBar.isUserInteractionEnabled = isShown
     }
 
     /// Hides the bars or shows them again, as a tap on the picture does: they slide out of the screen and fade over
@@ -281,6 +301,7 @@ public final class MediaViewer: UIView, UIScrollViewDelegate, UIGestureRecognize
     func isOnChrome(_ point: CGPoint) -> Bool {
         guard isChromeShown else { return false }
         return headerView.containsControl(at: convert(point, to: headerView)) || footerView.frame.contains(point)
+            || (!videoBar.isHidden && videoBar.frame.contains(point))
     }
 
     // MARK: Paging
@@ -339,6 +360,13 @@ public final class MediaViewer: UIView, UIScrollViewDelegate, UIGestureRecognize
             page.imageView.trailingAnchor.constraint(equalTo: page.zoomView.contentContainerView.trailingAnchor),
             page.imageView.bottomAnchor.constraint(equalTo: page.zoomView.contentContainerView.bottomAnchor),
         ])
+        if picture.videoURL != nil {
+            // A video does not zoom; it draws over its first frame
+            page.zoomView.maximumZoomScale = 1
+            page.playerView.frame = page.zoomView.contentContainerView.bounds
+            page.playerView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            page.zoomView.contentContainerView.addSubview(page.playerView)
+        }
         if let image = picture.image {
             page.imageView.image = image
         } else {
@@ -369,7 +397,22 @@ public final class MediaViewer: UIView, UIScrollViewDelegate, UIGestureRecognize
         hiddenSource?.alpha = 0
         let isForward = previousIndex.map { $0 < currentIndex } ?? true
         updateChromeContent(direction: isForward ? .forward : .backward, animated: previousIndex != nil)
+        playCurrentVideo()
         UIAccessibility.post(notification: .layoutChanged, argument: pages[currentIndex]?.imageView)
+    }
+
+    /// Plays the shown page's video, and only that one
+    private func playCurrentVideo() {
+        for page in pages.values {
+            page.playerView.player = nil
+        }
+        guard !isClosing, let url = pictures[currentIndex].videoURL, let page = pages[currentIndex] else {
+            videoBar.stop()
+            videoBar.isHidden = true
+            return
+        }
+        videoBar.isHidden = false
+        page.playerView.player = videoBar.play(url)
     }
 
     public func scrollViewDidScroll(_ scrollView: UIScrollView) {
@@ -499,6 +542,7 @@ public final class MediaViewer: UIView, UIScrollViewDelegate, UIGestureRecognize
     public func closeFading() {
         guard !isClosing else { return }
         isClosing = true
+        playCurrentVideo()
         hiddenSource?.alpha = 1
         let finish = { [weak self] in
             guard let self else { return }
@@ -522,6 +566,8 @@ public final class MediaViewer: UIView, UIScrollViewDelegate, UIGestureRecognize
     public func close(throwingBy velocityY: CGFloat = 0) {
         guard !isClosing else { return }
         isClosing = true
+        // The video stops, and its first frame flies back into the list
+        playCurrentVideo()
         Haptics.play(.transition)
         let page = pages[currentIndex]
         let source = sourceProvider(currentIndex)
@@ -733,13 +779,15 @@ public final class MediaViewer: UIView, UIScrollViewDelegate, UIGestureRecognize
         let translation = gesture.translation(in: self)
         switch gesture.state {
         case .began, .changed:
-            // The pages keep still while the picture follows the finger down
+            // The pages, and a zoomed picture within its page, keep still while the picture follows the finger down
             pagerView.isScrollEnabled = false
+            page.zoomView.isScrollEnabled = false
             page.zoomView.transform = MediaViewerMotion.getDismissTransform(for: translation, in: bounds)
             backgroundColor = UIColor.black.withAlphaComponent(MediaViewerMotion.getBackdropAlpha(for: translation))
             setChromeFade(1 - min(1, abs(translation.y) / Self.chromeFadeDistance))
         case .ended, .cancelled:
             pagerView.isScrollEnabled = true
+            page.zoomView.isScrollEnabled = true
             let velocity = gesture.velocity(in: self)
             if gesture.state == .ended, MediaViewerMotion.shouldDismiss(translation: translation, velocity: velocity, in: bounds) {
                 close(throwingBy: velocity.y == 0 ? translation.y : velocity.y)
@@ -775,10 +823,12 @@ public final class MediaViewer: UIView, UIScrollViewDelegate, UIGestureRecognize
         }
     }
 
+    /// A swipe up or down closes the viewer while the picture, zoomed or not, leaves room above and below it, as in
+    /// Telegram's gallery; a picture zoomed taller than the screen scrolls instead
     public override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard gestureRecognizer === dismissPan else { return true }
         let velocity = dismissPan.velocity(in: self)
-        return !isClosing && pages[currentIndex]?.zoomView.isAtMinimumZoom != false && abs(velocity.y) > abs(velocity.x)
+        return !isClosing && pages[currentIndex]?.zoomView.fitsStageHeight != false && abs(velocity.y) > abs(velocity.x)
     }
 
     /// The edge's darkening watches every touch, and the swipe down starts over the pages' own pans, as the NFT
@@ -834,6 +884,7 @@ public final class MediaViewer: UIView, UIScrollViewDelegate, UIGestureRecognize
         }
         addSubview(headerShadeView)
         addSubview(footerView)
+        addSubview(videoBar)
         addSubview(headerView)
         addSubview(toastContainerView)
         footerView.onCaptionScroll = { [weak self] in self?.layoutChrome() }
@@ -842,7 +893,9 @@ public final class MediaViewer: UIView, UIScrollViewDelegate, UIGestureRecognize
         footerView.setShown(false)
         headerShadeView.alpha = 0
         footerView.setContentAlpha(0)
-        accessibilityElements = [headerView, pagerView, footerView]
+        videoBar.alpha = 0
+        videoBar.isHidden = true
+        accessibilityElements = [headerView, pagerView, videoBar, footerView]
 
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
         doubleTap.numberOfTapsRequired = 2

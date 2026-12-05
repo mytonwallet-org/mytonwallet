@@ -23,7 +23,8 @@ import { SOLANA, SOLANA_USDC_MAINNET } from '../../../config';
 import { getSetComputeUnitLimitInstruction } from '../../../lib/solana-program/computeBudget';
 import { getTransferSolInstructionDataEncoder } from '../../../lib/solana-program/system';
 import { fetchJson } from '../../../util/fetch';
-import { buildTokenSlug, getTokensCache } from '../../common/tokens';
+import { buildTokenId } from '../../../util/tokenId';
+import { getTokensCache } from '../../common/tokens';
 import { DEFAULT_FEE, SOLANA_PROGRAM_IDS, WSOL_MINT } from './constants';
 import { parseTransactionForPreview } from './emulation';
 
@@ -222,12 +223,12 @@ describe('parseTransactionForPreview', () => {
     expect(activities[0]).toMatchObject({
       toAddress: ATTACKER,
       amount: -10n * LAMPORTS_PER_SOL,
-      slug: SOLANA.slug,
+      tokenId: SOLANA.tokenId,
     });
     expect(activities[1]).toMatchObject({
       toAddress: DECOY,
       amount: -1n,
-      slug: SOLANA.slug,
+      tokenId: SOLANA.tokenId,
     });
     expect(new Set(activities.map(({ id }) => id)).size).toBe(activities.length);
     if (hasMetadataInstructions) {
@@ -268,7 +269,7 @@ describe('parseTransactionForPreview', () => {
       fromAddress: USER,
       toAddress: ATTACKER,
       amount: -amount,
-      slug: SOLANA.slug,
+      tokenId: SOLANA.tokenId,
       fee: BigInt(fee),
     })]);
     expect(emulation?.networkFee).toBe(BigInt(fee));
@@ -721,7 +722,7 @@ describe('parseTransactionForPreview', () => {
         emulation: {
           networkFee: 1605199n, received: 0n, traceOutputs: [], realFee: 1605199n,
           activities: [{ id: '0', kind: 'transaction', timestamp: 0, comment: undefined,
-            fromAddress: USER, toAddress: ATTACKER, amount: -100n, slug: buildTokenSlug('solana', MINT),
+            fromAddress: USER, toAddress: ATTACKER, amount: -100n, tokenId: buildTokenId('solana', MINT),
             isIncoming: false, normalizedAddress: ATTACKER, fee: 5000n, status: 'completed', metadata: {} }],
         },
       });
@@ -743,7 +744,7 @@ describe('parseTransactionForPreview', () => {
         emulation: {
           networkFee: 5000n, received: 0n, traceOutputs: [], realFee: 5000n,
           activities: [{ id: '0', kind: 'transaction', timestamp: 0, comment: undefined,
-            fromAddress: USER, toAddress: ATTACKER, amount: -100n, slug: buildTokenSlug('solana', MINT),
+            fromAddress: USER, toAddress: ATTACKER, amount: -100n, tokenId: buildTokenId('solana', MINT),
             isIncoming: false, normalizedAddress: ATTACKER, fee: 5000n, status: 'completed', metadata: {} }],
         },
       });
@@ -819,7 +820,7 @@ describe('parseTransactionForPreview', () => {
         emulation: {
           networkFee: 5000n, received: 0n, traceOutputs: [], realFee: 5000n,
           activities: [{ id: '', kind: 'swap', fromAddress: USER, timestamp: 0,
-            from: SOLANA.slug, fromAmount: '1', to: SOLANA_USDC_MAINNET.slug, toAmount: '100',
+            from: SOLANA.tokenId, fromAmount: '1', to: SOLANA_USDC_MAINNET.tokenId, toAmount: '100',
             networkFee: '5000', swapFee: '0', status: 'completed', hashes: [], transactionIds: {} }],
         },
       });
@@ -843,7 +844,7 @@ describe('parseTransactionForPreview', () => {
         emulation: {
           networkFee: 5000n, received: 0n, traceOutputs: [], realFee: 5000n,
           activities: [{ id: '', kind: 'swap', fromAddress: USER, timestamp: 0,
-            from: SOLANA_USDC_MAINNET.slug, fromAmount: '0.0001', to: SOLANA.slug, toAmount: '1',
+            from: SOLANA_USDC_MAINNET.tokenId, fromAmount: '0.0001', to: SOLANA.tokenId, toAmount: '1',
             networkFee: '5000', swapFee: '0', status: 'completed', hashes: [], transactionIds: {} }],
         },
       });
@@ -937,20 +938,20 @@ describe('parseTransactionForPreview', () => {
           networkFee: 5000n, received: 0n, traceOutputs: [], realFee: 5000n,
           activities: [{ id: '0', kind: 'transaction', timestamp: 0, comment: undefined,
             fromAddress: isIncoming ? ATTACKER : USER, toAddress: isIncoming ? USER : ATTACKER,
-            amount: isIncoming ? 100n : -100n, slug: SOLANA_USDC_MAINNET.slug,
+            amount: isIncoming ? 100n : -100n, tokenId: SOLANA_USDC_MAINNET.tokenId,
             isIncoming, normalizedAddress: ATTACKER, fee: 5000n, status: 'completed', metadata: {} }],
         },
       };
     }
 
-    function expectedSwapPreview(rawTx: string, from: string = SOLANA_USDC_MAINNET.slug, fromAmount = '0.0001') {
+    function expectedSwapPreview(rawTx: string, from: string = SOLANA_USDC_MAINNET.tokenId, fromAmount = '0.0001') {
       return {
         transfers: [{ chain: 'solana', toAddress: '', amount: 0n, rawPayload: rawTx, isDangerous: false,
           normalizedAddress: '', displayedToAddress: '', networkFee: 0n }],
         emulation: {
           networkFee: 5000n, received: 0n, traceOutputs: [], realFee: 5000n,
           activities: [{ id: '', kind: 'swap', fromAddress: USER, timestamp: 0,
-            from, fromAmount, to: SOLANA.slug, toAmount: '1',
+            from, fromAmount, to: SOLANA.tokenId, toAmount: '1',
             networkFee: '5000', swapFee: '0', status: 'completed', hashes: [], transactionIds: {} }],
         },
       };
@@ -1403,9 +1404,9 @@ describe('parseTransactionForPreview', () => {
     });
 
     it('preserves an LST to SOL swap withdrawing from a pool reserve owned by another authority', async () => {
-      const lstSlug = buildTokenSlug('solana', MINT);
-      const tokens = getTokensCache().bySlug;
-      tokens[lstSlug] = { ...SOLANA_USDC_MAINNET, slug: lstSlug, tokenAddress: MINT,
+      const lstTokenId = buildTokenId('solana', MINT);
+      const tokens = getTokensCache().byTokenId;
+      tokens[lstTokenId] = { ...SOLANA_USDC_MAINNET, tokenId: lstTokenId, tokenAddress: MINT,
         name: 'Liquid staking token', symbol: 'LST', decimals: 9, priceUsd: 0, percentChange24h: 0 };
       try {
         const rawTx = buildRawTx([unknownInstruction]);
@@ -1418,9 +1419,9 @@ describe('parseTransactionForPreview', () => {
         simulation.postBalances[getAccountKeys(rawTx).indexOf(USER)] += Number(LAMPORTS_PER_SOL);
 
         const result = await parseTransactionForPreview(rawTx, USER, 'mainnet');
-        expect(result).toEqual(expectedSwapPreview(rawTx, lstSlug, '1'));
+        expect(result).toEqual(expectedSwapPreview(rawTx, lstTokenId, '1'));
       } finally {
-        delete tokens[lstSlug];
+        delete tokens[lstTokenId];
       }
     });
 
@@ -1531,8 +1532,8 @@ describe('parseTransactionForPreview', () => {
 
     expect(activities).toHaveLength(2);
     expect(activities).toEqual(expect.arrayContaining([
-      expect.objectContaining({ slug: buildTokenSlug('solana', MINT), amount: -100n }),
-      expect.objectContaining({ slug: SOLANA.slug, amount: -10n * LAMPORTS_PER_SOL }),
+      expect.objectContaining({ tokenId: buildTokenId('solana', MINT), amount: -100n }),
+      expect.objectContaining({ tokenId: SOLANA.tokenId, amount: -10n * LAMPORTS_PER_SOL }),
     ]));
     expect(emulation?.realFee).toBe(BigInt(fee));
     expect(new Set(activities.map(({ id }) => id)).size).toBe(activities.length);
@@ -1598,7 +1599,7 @@ describe('parseTransactionForPreview', () => {
       const { emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
       expect(getTransactionActivities(emulation)).toEqual([
-        expect.objectContaining({ slug: buildTokenSlug('solana', MINT), amount: -100n }),
+        expect.objectContaining({ tokenId: buildTokenId('solana', MINT), amount: -100n }),
       ]);
       expect(emulation?.realFee).toBe(BigInt(fee + rent));
     });
@@ -1614,8 +1615,8 @@ describe('parseTransactionForPreview', () => {
       const { emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
       expect(getTransactionActivities(emulation)).toEqual(expect.arrayContaining([
-        expect.objectContaining({ slug: buildTokenSlug('solana', MINT), amount: -100n }),
-        expect.objectContaining({ slug: SOLANA.slug, amount: -BigInt(rent) }),
+        expect.objectContaining({ tokenId: buildTokenId('solana', MINT), amount: -100n }),
+        expect.objectContaining({ tokenId: SOLANA.tokenId, amount: -BigInt(rent) }),
       ]));
       expect(emulation?.realFee).toBe(BigInt(fee));
     });
@@ -1637,8 +1638,8 @@ describe('parseTransactionForPreview', () => {
       const { emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
       expect(getTransactionActivities(emulation)).toEqual(expect.arrayContaining([
-        expect.objectContaining({ slug: buildTokenSlug('solana', MINT), amount: -100n }),
-        expect.objectContaining({ slug: SOLANA.slug, amount: -BigInt(rent) }),
+        expect.objectContaining({ tokenId: buildTokenId('solana', MINT), amount: -100n }),
+        expect.objectContaining({ tokenId: SOLANA.tokenId, amount: -BigInt(rent) }),
       ]));
       expect(emulation?.realFee).toBe(BigInt(fee));
     });
@@ -1648,7 +1649,7 @@ describe('parseTransactionForPreview', () => {
     const fee = 5000n;
     const rent = 2039280n;
     const wrapped = 2n * LAMPORTS_PER_SOL;
-    const WRAPPED_SOL_SLUG = buildTokenSlug('solana', WSOL_MINT);
+    const WRAPPED_SOL_TOKEN_ID = buildTokenId('solana', WSOL_MINT);
 
     function mockSimulation(
       rawTx: string,
@@ -1693,7 +1694,7 @@ describe('parseTransactionForPreview', () => {
       const { emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
       expect(getTransactionActivities(emulation)).toEqual([
-        expect.objectContaining({ slug: WRAPPED_SOL_SLUG, amount: -wrapped, toAddress: ATTACKER }),
+        expect.objectContaining({ tokenId: WRAPPED_SOL_TOKEN_ID, amount: -wrapped, toAddress: ATTACKER }),
       ]);
     });
 
@@ -1715,8 +1716,8 @@ describe('parseTransactionForPreview', () => {
       const { emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
       expect(getTransactionActivities(emulation)).toEqual([
-        expect.objectContaining({ slug: SOLANA.slug, amount: -LAMPORTS_PER_SOL, toAddress: ATTACKER }),
-        expect.objectContaining({ slug: WRAPPED_SOL_SLUG, amount: -wrapped, toAddress: ATTACKER }),
+        expect.objectContaining({ tokenId: SOLANA.tokenId, amount: -LAMPORTS_PER_SOL, toAddress: ATTACKER }),
+        expect.objectContaining({ tokenId: WRAPPED_SOL_TOKEN_ID, amount: -wrapped, toAddress: ATTACKER }),
       ]);
     });
 
@@ -1737,7 +1738,7 @@ describe('parseTransactionForPreview', () => {
       const { emulation } = await parseTransactionForPreview(rawTx, USER, 'mainnet');
 
       expect(getTransactionActivities(emulation)).toEqual([
-        expect.objectContaining({ slug: SOLANA.slug, amount: -(wrapped - rent) }),
+        expect.objectContaining({ tokenId: SOLANA.tokenId, amount: -(wrapped - rent) }),
       ]);
     });
 

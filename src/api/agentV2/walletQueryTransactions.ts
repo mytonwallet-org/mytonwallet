@@ -15,24 +15,22 @@ import type { AgentV2WalletSessionSnapshot } from './walletSession';
 
 import { getActivityChains, STAKING_TRANSACTION_TYPES } from '../../util/activities';
 import { toDecimal } from '../../util/decimals';
-import { findNativeToken, getChainBySlug } from '../../util/tokens';
+import { findNativeToken, getChainByTokenId } from '../../util/tokens';
+import { maskIdentifier, safeHumanDisplay, sanitizeText } from '../../util/untrustedText';
 import { matchesSelector, resolveAsset } from './walletQueryAssets';
 import { absoluteDecimal, canonicalDecimal, isCanonicalDecimal, isZeroDecimal } from './walletQueryDecimal';
 import { unavailable } from './walletQueryErrors';
 import { MAX_ACTIVITY_ACCOUNTS, MAX_ACTIVITY_CONCURRENCY, SOURCE_RETRY_ATTEMPTS } from './walletQueryLimits';
 import {
   makeCoverage,
-  maskIdentifier,
   nftSensitiveIdentifiers,
   projectAsset,
   requestedAccountCount,
   requireAccountRef,
   resolvedBase,
-  safeHumanDisplay,
   safeWalletQueryAccountLabel,
   safeWalletQueryAssetSymbol,
   safeWalletQueryIdentifierDisplay,
-  sanitizeText,
   uniqueLimitations,
 } from './walletQueryOutput';
 import { matchesRisk } from './walletQueryPositions';
@@ -56,10 +54,10 @@ export async function buildTransactionList(
     throw unavailable('Wallet transactions are unavailable.');
   }
   const selectedAccounts = accounts.slice(0, MAX_ACTIVITY_ACCOUNTS);
-  const tokenSlug = transactionTokenSlug(args.filters);
+  const tokenId = transactionTokenId(args.filters);
   const periodStart = getTransactionPeriodStart(args.filters);
   const scans = await mapWithConcurrency(selectedAccounts, MAX_ACTIVITY_CONCURRENCY, (account) => (
-    scanTransactionAccount(dependencies, account, { tokenSlug, periodStart })
+    scanTransactionAccount(dependencies, account, { tokenId, periodStart })
   ));
   const matching = dedupeRows(scans.flatMap(({ account, activities }) => activities.flatMap((activity) => {
     if (activity.shouldHide) return [];
@@ -238,7 +236,7 @@ function transactionPrimaryAmount(
     || activity.nft
     || activity.amount === 0n
   ) return undefined;
-  const asset = resolveAsset(dependencies, account, activity.slug);
+  const asset = resolveAsset(dependencies, account, activity.tokenId);
   if (!asset) return undefined;
   const absolute = activity.amount < 0n ? -activity.amount : activity.amount;
   const quantity = toDecimal(absolute, asset.decimals, true);
@@ -252,13 +250,13 @@ function transactionPrimaryAmount(
 function transactionAmount(
   dependencies: WalletQueryMaterializationDependencies,
   account: AgentV2HostAccount,
-  slug: string,
+  tokenId: string,
   quantity: string,
 ): AgentWalletTransactionAmountV1 {
-  const asset = resolveAsset(dependencies, account, slug) ?? {
-    slug,
-    chain: getChainBySlug(slug),
-    symbol: slug.slice(0, 32) || 'TOKEN',
+  const asset = resolveAsset(dependencies, account, tokenId) ?? {
+    tokenId,
+    chain: getChainByTokenId(tokenId),
+    symbol: tokenId.slice(0, 32) || 'TOKEN',
     decimals: 0,
   };
   return {
@@ -276,12 +274,12 @@ function transactionFee(
   const chain = getPrimaryChain(activity);
   const native = findNativeToken(chain as ApiChain);
   if (!native) return undefined;
-  const asset = resolveAsset(dependencies, account, native.slug);
+  const asset = resolveAsset(dependencies, account, native.tokenId);
   if (!asset) return undefined;
   if (activity.kind === 'transaction') {
     if (activity.fee === 0n) return undefined;
     const feeAsset = activity.extra?.isGasless
-      ? resolveAsset(dependencies, account, activity.slug)
+      ? resolveAsset(dependencies, account, activity.tokenId)
       : asset;
     if (!feeAsset) return undefined;
     return {
@@ -363,14 +361,14 @@ function buildSafeDescription(
   if (activity.type === 'unstakeRequest') return 'Unstake request';
   if (activity.type === 'approval') return 'Token approval';
   if (isContractTransaction(activity.type)) return 'Contract interaction';
-  const asset = resolveAsset(dependencies, account, activity.slug);
+  const asset = resolveAsset(dependencies, account, activity.tokenId);
   const quantity = asset
     ? toDecimal(activity.amount < 0n ? -activity.amount : activity.amount, asset.decimals, true)
     : (activity.amount < 0n ? -activity.amount : activity.amount).toString();
   const verb = direction === 'incoming' ? 'Received' : direction === 'outgoing' ? 'Sent' : 'Transferred';
   const symbol = asset
     ? safeWalletQueryAssetSymbol(asset)
-    : safeHumanDisplay(activity.slug, 'Asset', 32);
+    : safeHumanDisplay(activity.tokenId, 'Asset', 32);
   return sanitizeText(`${verb} ${quantity} ${symbol}`, 512);
 }
 
@@ -387,9 +385,9 @@ function matchesTransactionFilters(row: AgentWalletDataTransactionRowV3, filters
   });
 }
 
-function transactionTokenSlug(filters: AgentWalletFilterSetV1) {
+function transactionTokenId(filters: AgentWalletFilterSetV1) {
   const assets = filters.clauses.find((clause) => clause.field === 'transaction.asset');
-  return assets?.field === 'transaction.asset' && assets.values.length === 1 ? assets.values[0].slug : undefined;
+  return assets?.field === 'transaction.asset' && assets.values.length === 1 ? assets.values[0].tokenId : undefined;
 }
 
 function getTransactionPeriodStart(filters: AgentWalletFilterSetV1) {
@@ -400,8 +398,8 @@ function getTransactionPeriodStart(filters: AgentWalletFilterSetV1) {
 }
 
 function getPrimaryChain(activity: ApiActivity): AgentApiChain {
-  if (activity.kind === 'transaction') return getChainBySlug(activity.slug);
-  return getActivityChains(activity)[0] ?? getChainBySlug(activity.from);
+  if (activity.kind === 'transaction') return getChainByTokenId(activity.tokenId);
+  return getActivityChains(activity)[0] ?? getChainByTokenId(activity.from);
 }
 
 function nftAction(activity: Extract<ApiActivity, { kind: 'transaction' }>) {

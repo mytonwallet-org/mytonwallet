@@ -1,17 +1,18 @@
-import { app, nativeImage } from 'electron';
+import { app, dialog, nativeImage } from 'electron';
 import contextMenu from 'electron-context-menu';
 import path from 'path';
 
-import { IS_PRODUCTION } from '../config';
+import { APP_NAME, IS_PRODUCTION } from '../config';
 import { setupApplicationMenu } from './appMenu';
 import { initDeeplink } from './deeplink';
+import { describeArguments, findUnexpectedArguments } from './launchArguments';
 import { setupSecrets } from './secrets';
 import { IS_LINUX, IS_MAC_OS, MTW_GTK_VERSION } from './utils';
 import { setupWalletConnectPayCollectHandlers } from './walletConnectPayCollect';
 import { createWindow, setupCloseHandlers, setupElectronActionHandlers } from './window';
 
-// Chromium switches that no fuse covers. Each lets whoever launches the app run their own code in the
-// wallet page, through DevTools or by serving a substitute bundle on the genuine origin.
+// Chromium switches that no fuse covers, checked on the parsed command line as well as in `argv`. Each lets
+// whoever launches the app run their own code in the wallet page, through DevTools or a substitute bundle.
 const FORBIDDEN_SWITCHES = [
   'remote-debugging-port',
   'remote-debugging-pipe',
@@ -27,8 +28,26 @@ const FORBIDDEN_SWITCHES = [
 ];
 
 // Runs before Chromium starts the DevTools server and before any window or request
-if (app.isPackaged && FORBIDDEN_SWITCHES.some((name) => app.commandLine.hasSwitch(name))) {
-  process.exit(1);
+if (app.isPackaged) {
+  const unexpectedArguments = findUnexpectedArguments(process.argv.slice(1));
+  const rejectedArguments = unexpectedArguments.length
+    ? unexpectedArguments
+    : FORBIDDEN_SWITCHES.filter((name) => app.commandLine.hasSwitch(name)).map((name) => `--${name}`);
+
+  if (rejectedArguments.length) {
+    dialog.showErrorBox(
+      `${APP_NAME} cannot start`,
+      `The app does not accept these launch arguments:\n\n${describeArguments(rejectedArguments)}`,
+    );
+    process.exit(1);
+  }
+}
+
+// The HTTP cache lives in userData, where anyone running as the user can store a response that the wallet
+// would then run as its own bundle. Hashed chunks are served `immutable`, so Chromium would not even ask the
+// server about them.
+if (app.isPackaged) {
+  app.commandLine.appendSwitch('disable-http-cache');
 }
 
 // Must be set before app is ready

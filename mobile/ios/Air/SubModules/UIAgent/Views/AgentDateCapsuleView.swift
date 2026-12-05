@@ -16,9 +16,9 @@ final class AgentDateCapsuleView: UIView {
     private static let horizontalInset: CGFloat = 6
     /// The least space between the text and the capsule's top and bottom once a larger text size makes it taller
     private static let minimumVerticalInset: CGFloat = 3
-    /// Dates read in the text's own colour on every platform and theme, on Telegram's white fill by day and faint dark
-    /// fill by night
-    private static let textColor = UIColor.label
+    /// Dates read in the secondary text colour, as the chat's other service lines, on Telegram's white fill by day and
+    /// faint dark fill by night
+    private static let textColor = UIColor.air.secondaryLabel
     private static let fillColor = UIColor { traits in
         traits.userInterfaceStyle == .dark ? UIColor.black.withAlphaComponent(0.2) : UIColor.white.withAlphaComponent(0.8)
     }

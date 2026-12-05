@@ -51,6 +51,37 @@ struct SwapDefaultsTests {
     }
 
     @Test
+    func `swap assets missing from the token store stay the defaults instead of the native token`() throws {
+        try withDependencies {
+            $0[_TokenStore.self] = TokenStore
+            $0[_BalancesStore.self] = .liveValue
+        } operation: {
+            let unheldSelling = ApiToken(
+                tokenId: "ton:EQBphnWv7EkQvjIkGPjMNacYtXo2dEqFIybPTf8IxyBGjNSz",
+                name: "Dogecoin TON", symbol: "DOGE", decimals: 9, chain: .ton
+            )
+            let unheldBuying = ApiToken(
+                tokenId: "ton:EQBvE6TBdlZskesweEf5f-SS6zpRwzdxZtoGaeasv_B0hFKJ",
+                name: "Duff Beer Coin", symbol: "DUFF", decimals: 9, chain: .ton
+            )
+            try #require(TokenStore[unheldSelling.tokenId] == nil)
+            try #require(TokenStore[unheldBuying.tokenId] == nil)
+            let model = SwapModel(
+                delegate: Delegate(),
+                defaults: .init(tokenIn: unheldSelling, tokenOut: unheldBuying),
+                defaultSellingAmount: 2,
+                accountContext: AccountContext(source: .constant(MAccount(
+                    id: "unheld-assets-mainnet", title: nil, type: .mnemonic,
+                    byChain: [.ton: .init(address: "sender")]
+                )))
+            )
+            #expect(model.input.sellingToken == unheldSelling)
+            #expect(model.input.buyingToken == unheldBuying)
+            #expect(model.input.sellingAmount == 2_000_000_000)
+        }
+    }
+
+    @Test
     func `a missing token disables the action even if a ready state is requested`() {
         for defaults in [
             ApiSwapDefaults(tokenIn: nil, tokenOut: ApiChain.ethereum.nativeToken),

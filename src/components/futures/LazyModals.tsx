@@ -18,6 +18,7 @@ function LazyModals({ isRequested }: StateProps) {
   return (
     <>
       <chunk.TradeModal />
+      <chunk.OperationToast />
       <chunk.ActivityModal />
     </>
   );

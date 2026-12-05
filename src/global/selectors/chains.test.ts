@@ -28,17 +28,17 @@ function buildGlobal(): GlobalState {
     byAccountId: {
       [ACCOUNT_ID]: {
         balances: {
-          bySlug: {
-            [TONCOIN.slug]: ONE_TON,
-            [ETH.slug]: 0n,
+          byTokenId: {
+            [TONCOIN.tokenId]: ONE_TON,
+            [ETH.tokenId]: 0n,
           },
         },
       },
     },
     tokenInfo: {
-      bySlug: {
-        [TONCOIN.slug]: { ...TONCOIN, priceUsd: 5, percentChange24h: 0 },
-        [ETH.slug]: { ...ETH, priceUsd: 3000, percentChange24h: 0 },
+      byTokenId: {
+        [TONCOIN.tokenId]: { ...TONCOIN, priceUsd: 5, percentChange24h: 0 },
+        [ETH.tokenId]: { ...ETH, priceUsd: 3000, percentChange24h: 0 },
       },
     },
   } as GlobalState;
@@ -51,7 +51,7 @@ describe('selectAccountChainDisplay', () => {
     const tickedGlobal = {
       ...global,
       tokenInfo: {
-        bySlug: mapValues(global.tokenInfo.bySlug, (token) => ({ ...token, priceUsd: token.priceUsd * 2 })),
+        byTokenId: mapValues(global.tokenInfo.byTokenId, (token) => ({ ...token, priceUsd: token.priceUsd * 2 })),
       },
     } as GlobalState;
 
@@ -66,7 +66,7 @@ describe('selectAccountChainDisplay', () => {
       ...global,
       byAccountId: {
         [ACCOUNT_ID]: {
-          balances: { bySlug: { ...global.byAccountId[ACCOUNT_ID].balances!.bySlug, [ETH.slug]: ONE_ETH } },
+          balances: { byTokenId: { ...global.byAccountId[ACCOUNT_ID].balances!.byTokenId, [ETH.tokenId]: ONE_ETH } },
         },
       },
     } as GlobalState;

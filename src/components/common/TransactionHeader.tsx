@@ -1,5 +1,6 @@
 import React, { memo } from '../../lib/teact/teact';
 
+import type { UiAddonTransferLabel } from '../../addons';
 import type { ApiTransactionActivity } from '../../api/types';
 import type { AppTheme } from '../../global/types';
 import type { LangFn } from '../../hooks/useLang';
@@ -25,6 +26,9 @@ interface OwnProps {
   isModalOpen?: boolean;
   transaction: ApiTransactionActivity;
   appTheme: AppTheme;
+  isFuturesEnabled?: boolean;
+  /** An addon names the transfer */
+  transferLabel?: UiAddonTransferLabel;
   className?: string;
   onBackClick?: NoneToVoidFunction;
   onShareClick?: NoneToVoidFunction;
@@ -35,6 +39,8 @@ function TransactionHeader({
   isModalOpen,
   transaction,
   appTheme,
+  isFuturesEnabled,
+  transferLabel,
   className,
   onBackClick,
   onShareClick,
@@ -46,7 +52,8 @@ function TransactionHeader({
 
   const isAnyPending = getIsActivityPendingForUser(transaction);
   const titleTense = isAnyPending ? 'present' : status === 'failed' ? 'future' : 'past';
-  const iconClock = status === 'pendingTrusted' ? 'iconClock' : 'iconClockOrange';
+  // Orange marks a transfer the chain reports that the wallet did not send itself
+  const iconClock = status === 'pending' ? 'iconClockOrange' : 'iconClock';
   const isScam = isScamTransaction(transaction);
   const utxoConfirmationSubtitle = getUtxoConfirmationSubtitle(transaction, lang);
 
@@ -77,7 +84,7 @@ function TransactionHeader({
       )}
       <div className={buildClassName(modalStyles.title, styles.modalTitle)}>
         <div className={styles.headerTitle}>
-          {getTransactionTitle(transaction, titleTense, lang)}
+          {getTransactionTitle(transaction, titleTense, lang, isFuturesEnabled, transferLabel)}
           {isAnyPending && (
             <AnimatedIconWithPreview
               play={isModalOpen}

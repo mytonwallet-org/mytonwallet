@@ -261,7 +261,7 @@ describe('restorePerpsReadCache', () => {
 
 describe('updatePerpsOperation', () => {
   it('retains unresolved operations when pruning resolved history and isolates wallet state', () => {
-    const states: ApiPerpsOperation['state'][] = ['running', 'partial', 'unknown'];
+    const states: ApiPerpsOperation['state'][] = ['running', 'partial'];
     const unresolved = states.map((state) => buildOperation(state, state));
     const completed = Array.from({ length: 25 }, (_, index) => buildOperation(String(index + 1), 'completed'));
     const global: GlobalState = {
@@ -277,7 +277,7 @@ describe('updatePerpsOperation', () => {
 
     const updated = updatePerpsOperation(global, buildOperation('26', 'completed'));
     const retained = updated.byAccountId[ACCOUNT_ID].perpsOperations!;
-    expect(Object.keys(retained)).toHaveLength(23);
+    expect(Object.keys(retained)).toHaveLength(22);
     for (const operation of unresolved) expect(retained[operation.id]).toEqual(operation);
     expect(retained['1']).toBeUndefined();
     expect(updated.byAccountId.other).toBe(global.byAccountId.other);

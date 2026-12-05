@@ -35,17 +35,6 @@
   }
 }
 
-// The cards stand 14 px apart, up from 16 px above the tab bar, on the feed's own background
-.rootNewsFeed {
-  gap: 0.875rem;
-  padding-bottom: 1rem;
-  background-color: transparent;
-
-  :global(html.with-bottombar) & {
-    padding-bottom: calc(1rem + var(--bottombar-height));
-  }
-}
-
 // The band runs across every bubble at once, left to right
 .bubble {
   position: relative;
@@ -80,6 +69,29 @@
   .root:global(.closing) & {
     opacity: 0;
   }
+}
+
+// An answer's text runs between the list's margins, as a loaded answer's does, and grows no wider than a News post
+.answer {
+  position: relative;
+  flex-shrink: 0;
+  align-self: stretch;
+  max-width: agentBubble.$maxWidth;
+
+  @include mixins.transition(opacity 100ms ease-out);
+
+  .root:global(.closing) & {
+    opacity: 0;
+  }
+}
+
+.answerLine {
+  position: absolute;
+  inset-inline-start: 0;
+  height: 0.75rem;
+  border-radius: 0.375rem;
+
+  @include agentSkeleton.shimmer;
 }
 
 // A news card is as wide as the feed's, which keeps 16 px from both sides and grows no wider than a News post

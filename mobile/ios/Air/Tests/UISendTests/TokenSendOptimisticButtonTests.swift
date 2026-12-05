@@ -78,8 +78,8 @@ struct TokenSendOptimisticButtonTests {
         let accountId = "sendoptimism\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))-mainnet"
         let store = _BalancesStore.liveValue
         balances = store.for(accountId: accountId)
-        var tokenBalances: [String: BigInt] = [TONCOIN_SLUG: 0]
-        tokenBalances[token.slug] = 500 * unit
+        var tokenBalances: [String: BigInt] = [TONCOIN_TOKEN_ID: 0]
+        tokenBalances[token.tokenId] = 500 * unit
         balances.replaceAll(byChain: [.ton: tokenBalances])
         let feeQuote = try makeDraft()
         model = withDependencies {
@@ -93,7 +93,7 @@ struct TokenSendOptimisticButtonTests {
                 ))),
                 configuration: .init(
                     mode: .send, initialAddress: recipientAddress, initialAmount: unit, isMaxAmount: false,
-                    initialTokenSlug: token.slug, jettonAddress: nil, initialComment: "",
+                    initialTokenId: token.tokenId, jettonAddress: nil, initialComment: "",
                     binaryPayload: nil, stateInit: nil
                 ),
                 flow: TokenSendFlow(api: .init(

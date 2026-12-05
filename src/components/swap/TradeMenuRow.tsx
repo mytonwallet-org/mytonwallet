@@ -2,6 +2,7 @@ import type { TeactNode } from '../../lib/teact/teact';
 import React from '../../lib/teact/teact';
 
 import buildClassName from '../../util/buildClassName';
+import { handleUrlClick } from '../../util/openUrl';
 
 import IconWithTooltip from '../ui/IconWithTooltip';
 
@@ -14,16 +15,16 @@ interface OwnProps {
   emptyValue: string;
   /** The explanation that the info icon next to the title shows */
   hint?: TeactNode;
-  /** A control next to the title, such as a help button */
-  titleAddon?: TeactNode;
   isError?: boolean;
+  /** Makes the whole row a link with a chevron at its end; `onClick` runs as it opens */
+  href?: string;
   /** Makes the whole row a button with a chevron at its end */
   onClick?: NoneToVoidFunction;
 }
 
 /** A row of a trade details menu: the title with its hint and the value */
 function TradeMenuRow({
-  title, value, emptyValue, hint, titleAddon, isError, onClick,
+  title, value, emptyValue, hint, isError, href, onClick,
 }: OwnProps) {
   const content = (
     <>
@@ -37,7 +38,6 @@ function TradeMenuRow({
             tooltipClassName={styles.menuTooltip}
           />
         )}
-        {titleAddon}
       </span>
       <span className={buildClassName(styles.menuRowValue, isError && styles.menuRowError)}>
         {value ?? emptyValue}
@@ -45,14 +45,40 @@ function TradeMenuRow({
     </>
   );
 
+  const chevron = <i className={buildClassName(styles.menuRowChevron, 'icon-chevron-right')} aria-hidden />;
+
+  if (href) {
+    function handleLinkClick(e: React.MouseEvent<HTMLAnchorElement>) {
+      onClick?.();
+      handleUrlClick(e);
+    }
+
+    return (
+      <a
+        href={href}
+        target="_blank"
+        rel="noreferrer"
+        className={buildClassName(styles.menuRow, styles.menuRowInteractive, styles.menuRowLink)}
+        onClick={handleLinkClick}
+      >
+        {content}
+        {chevron}
+      </a>
+    );
+  }
+
   if (!onClick) {
     return <div className={styles.menuRow}>{content}</div>;
   }
 
   return (
-    <button type="button" className={buildClassName(styles.menuRow, styles.menuRowButton)} onClick={onClick}>
+    <button
+      type="button"
+      className={buildClassName(styles.menuRow, styles.menuRowInteractive, styles.menuRowButton)}
+      onClick={onClick}
+    >
       {content}
-      <i className={buildClassName(styles.menuRowChevron, 'icon-chevron-right')} aria-hidden />
+      {chevron}
     </button>
   );
 }

@@ -70,7 +70,7 @@ public struct FundableCardsInfo: Equatable, Sendable {
         self.cards = cards
     }
 
-    public subscript(_ type: ApiMtwCardType) -> ApiCardInfo? {
+    public subscript(_ type: ApiMwCardType) -> ApiCardInfo? {
         cards?[type]
     }
 }

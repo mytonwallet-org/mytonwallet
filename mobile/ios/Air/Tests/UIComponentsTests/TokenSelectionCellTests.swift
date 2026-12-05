@@ -59,7 +59,7 @@ struct TokenSelectionCellTests {
     }
 
     private func token(price: Double? = 1.5) -> ApiToken {
-        ApiToken(slug: "ton-token-cell-test", name: "Test Token", symbol: "TEST", decimals: 9,
+        ApiToken(tokenId: "ton-token-cell-test", name: "Test Token", symbol: "TEST", decimals: 9,
                  chain: .ton, priceUsd: price, percentChange24h: 2.5)
     }
 }

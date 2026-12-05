@@ -3,9 +3,11 @@ import type {
   ApiCheckTransactionDraftOptions,
   ApiCheckTransactionDraftResult,
   ApiLocalTransactionParams,
+  ApiSentTransferOutcome,
   ApiSubmitGasfullTransferResult,
   ApiSubmitGaslessTransferResult,
   ApiSubmitTransferOptions,
+  ApiTransactionActivity,
   ApiTransferPayload,
   OnApiUpdate,
 } from '../types';
@@ -13,6 +15,7 @@ import { ApiTransactionError } from '../types';
 
 import { parseAccountId } from '../../util/account';
 import { SECOND } from '../../util/dateFormat';
+import { logDebugError } from '../../util/logs';
 import { getNativeToken } from '../../util/tokens';
 import chains from '../chains';
 import { fetchStoredAddress } from '../common/accounts';
@@ -20,7 +23,7 @@ import { buildLocalTransaction } from '../common/helpers';
 import { capturePendingTransferBalances, registerPendingTransfer } from '../common/pendingBalances';
 import { bytesToBase64 } from '../common/utils';
 import { requireMfaMethods } from './optional';
-import { buildTokenSlug } from './tokens';
+import { buildTokenId } from './tokens';
 
 let onUpdate: OnApiUpdate;
 
@@ -171,13 +174,15 @@ export async function submitTransfer(
     amount,
     tokenAddress,
     payload,
+    activityType,
+    activityExtra,
   } = options;
 
   const fromAddress = await fetchStoredAddress(accountId, chain);
-  const slug = tokenAddress
-    ? buildTokenSlug(chain, tokenAddress)
-    : getNativeToken(chain).slug;
-  const balancesBeforeTransfer = capturePendingTransferBalances(accountId, chain, slug);
+  const tokenId = tokenAddress
+    ? buildTokenId(chain, tokenAddress)
+    : getNativeToken(chain).tokenId;
+  const balancesBeforeTransfer = capturePendingTransferBalances(accountId, chain, tokenId);
 
   let result: ApiSubmitGasfullTransferResult | ApiSubmitGaslessTransferResult | { error: string };
 
@@ -220,7 +225,7 @@ export async function submitTransfer(
     const mfaResult = await publishSignedMfaRequest(accountId, chain, result.mfaRequest);
     registerMfaConfirmationHandler(mfaResult.mfaRequestHash, (txHash) => {
       registerPendingTransfer(
-        accountId, chain, { slug, amount: pendingAmount, fee: realFee ?? 0n }, balancesBeforeTransfer,
+        accountId, chain, { tokenId, amount: pendingAmount, fee: realFee ?? 0n }, balancesBeforeTransfer,
         (update) => onUpdate(update),
       );
       createLocalTransactions(accountId, chain, [{
@@ -230,19 +235,21 @@ export async function submitTransfer(
         toAddress,
         comment,
         fee: realFee ?? 0n,
-        slug,
+        tokenId,
         externalMsgHashNorm: txHash,
+        ...(activityType && { type: activityType }),
+        ...(activityExtra && { extra: activityExtra }),
       }]);
     });
     return mfaResult;
   }
 
-  if (result.txId) {
-    registerPendingTransfer(
-      accountId, chain, { slug, amount: pendingAmount, fee: realFee ?? 0n }, balancesBeforeTransfer,
+  const releasePendingTransfer = result.txId
+    ? registerPendingTransfer(
+      accountId, chain, { tokenId, amount: pendingAmount, fee: realFee ?? 0n }, balancesBeforeTransfer,
       (update) => onUpdate(update),
-    );
-  }
+    )
+    : undefined;
 
   const [localActivity] = createLocalTransactions(accountId, chain, [{
     ...result.localActivityParams,
@@ -252,16 +259,51 @@ export async function submitTransfer(
     toAddress,
     comment,
     fee: realFee ?? 0n,
-    slug,
+    tokenId,
+    ...(activityType && { type: activityType }),
+    ...(activityExtra && { extra: { ...result.localActivityParams?.extra, ...activityExtra } }),
   }]);
 
   if ('paymentLink' in result && result.paymentLink) {
     onUpdate({ type: 'openUrl', url: result.paymentLink, isExternal: true });
   }
 
+  if ('outcome' in result && result.outcome) {
+    void applySentTransferOutcome(accountId, localActivity, result.outcome, releasePendingTransfer);
+  }
+
   return {
     activityId: localActivity.id,
   };
+}
+
+/** Such a local activity has no transaction hash to pair it with the activity the chain reports, so the hash is
+ * written into it once known. A transfer that did not happen is marked failed */
+async function applySentTransferOutcome(
+  accountId: string,
+  localActivity: ApiTransactionActivity,
+  pendingOutcome: Promise<ApiSentTransferOutcome | undefined>,
+  releasePendingTransfer?: NoneToVoidFunction,
+) {
+  const outcome = await pendingOutcome.catch((err: unknown) => {
+    logDebugError('applySentTransferOutcome', err);
+    return undefined;
+  });
+
+  if (!outcome) return;
+
+  // An operation that never ran moved no balance, and one that reverted paid only the gas token fee
+  if (outcome.isFailed) releasePendingTransfer?.();
+
+  onUpdate({
+    type: 'newLocalActivities',
+    accountId,
+    activities: [{
+      ...localActivity,
+      ...(outcome.txHash && { externalMsgHashNorm: outcome.txHash }),
+      ...(outcome.isFailed && { status: 'failed' }),
+    }],
+  });
 }
 
 export function createLocalTransactions(

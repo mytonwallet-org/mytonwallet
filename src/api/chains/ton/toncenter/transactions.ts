@@ -124,7 +124,7 @@ export function parseRawTransaction(
       fromAddress,
       toAddress,
       amount: isIncoming ? BigInt(value!) : -BigInt(value!),
-      slug: TONCOIN.slug,
+      tokenId: TONCOIN.tokenId,
       fee,
       externalMsgHashNorm: isIncoming ? undefined : inMsgHashNorm,
       normalizedAddress,

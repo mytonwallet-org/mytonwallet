@@ -7,6 +7,7 @@ import {
 } from './accountContentTransition';
 import { animateShift } from './layoutChangeAnimation';
 
+jest.mock('../config', () => ({ ...jest.requireActual('../config'), SHOULD_RENDER_TEST_IDS: true }));
 jest.mock('./layoutChangeAnimation', () => ({ animateShift: jest.fn() }));
 
 let node: HTMLDivElement;
@@ -60,15 +61,12 @@ describe('a region that moves for the new account', () => {
     expect(animate).toHaveBeenCalledWith([{ opacity: 1 }, { opacity: 0 }], expect.objectContaining({ delay: 120 }));
   });
 
-  it('fades the outgoing view in place when the region is empty for the new account', async () => {
+  it('fades the outgoing view in place at once when the region is empty for the new account', () => {
     captureAccountContent();
     moveRegion(-80, 0);
+    alignAccountContent(node)!();
 
-    expect(alignAccountContent(node)).toBeUndefined();
-
-    playAccountContentTransition(node);
-    await jest.advanceTimersByTimeAsync(40);
-
+    expect(animateShift).not.toHaveBeenCalled();
     expect(animate).toHaveBeenCalledWith([{ opacity: 1 }, { opacity: 0 }], expect.objectContaining({ delay: 0 }));
   });
 
@@ -131,6 +129,15 @@ it('cleans up a superseded transition without removing the new snapshot', async 
   expect(document.querySelector('[data-account-crossfade]')!.textContent).toContain('Second wallet');
   unregister();
   expect(document.querySelector('[data-account-crossfade]')).toBeNull();
+});
+
+it('keeps test IDs on the live region during the outgoing animation', () => {
+  const button = node.querySelector('button')!;
+  button.setAttribute('data-testid', 'header_action_fund');
+
+  captureAccountContent();
+
+  expect(Array.from(document.querySelectorAll('[data-testid="header_action_fund"]'))).toEqual([button]);
 });
 
 it('expires snapshots if an update never renders', () => {
@@ -288,6 +295,20 @@ describe('several regions', () => {
   });
   afterEach(() => unregisterOther());
 
+  it('measures every region before attaching any outgoing view, so the page is laid out once', () => {
+    [node, other].forEach((region) => {
+      const { getBoundingClientRect } = region;
+      region.getBoundingClientRect = () => {
+        expect(document.querySelector('[data-account-crossfade]')).toBeNull();
+        return getBoundingClientRect();
+      };
+    });
+
+    captureAccountContent();
+
+    expect(document.querySelectorAll('[data-account-crossfade]')).toHaveLength(2);
+  });
+
   it('fades every region together once the slowest one is ready', async () => {
     captureAccountContent();
     const image = document.createElement('img');
@@ -304,6 +325,26 @@ describe('several regions', () => {
     expect(animate).not.toHaveBeenCalled();
 
     await jest.advanceTimersByTimeAsync(70);
+
+    expect(animate).toHaveBeenCalledTimes(2);
+  });
+
+  it('fades a region that is empty for the new account without waiting for the others', async () => {
+    captureAccountContent();
+    node.getBoundingClientRect = () => ({
+      left: 10, top: 20, right: 310, bottom: 20, width: 300, height: 0,
+    } as DOMRect);
+    alignAccountContent(node)!();
+
+    expect(animate).toHaveBeenCalledTimes(1);
+
+    playAccountContentTransition(node);
+    await jest.advanceTimersByTimeAsync(40);
+
+    expect(animate).toHaveBeenCalledTimes(1);
+
+    playAccountContentTransition(other);
+    await jest.advanceTimersByTimeAsync(40);
 
     expect(animate).toHaveBeenCalledTimes(2);
   });

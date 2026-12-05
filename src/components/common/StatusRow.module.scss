@@ -1,0 +1,95 @@
+@use "../../styles/mixins";
+
+.status {
+  cursor: var(--custom-cursor, pointer);
+
+  display: flex;
+  flex-direction: row;
+  gap: 0.75rem;
+  align-items: center;
+
+  width: 100%;
+  min-height: 3rem;
+  padding: 0.75rem 1rem;
+  border: none;
+
+  text-align: start;
+
+  @include mixins.transition(background-color 150ms);
+
+  @include mixins.active-transition-optimization();
+
+  @media (hover: hover) {
+    &:hover,
+    &:focus-visible {
+      background-color: var(--color-interactive-item-hover);
+    }
+  }
+
+  &:active {
+    background-color: var(--color-interactive-item-hover);
+  }
+
+  &:disabled {
+    pointer-events: none;
+    cursor: default;
+  }
+}
+
+.statusIcon {
+  flex-shrink: 0;
+  font-size: 1.25rem;
+  color: var(--color-gray-2);
+
+  &.warning {
+    color: var(--color-orange);
+  }
+}
+
+.statusTitle {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--color-black);
+}
+
+.statusAction {
+  flex-shrink: 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--color-accent);
+}
+
+.statusChevron {
+  flex-shrink: 0;
+  font-size: 1rem;
+  color: var(--color-gray-3);
+}
+
+.statusSpinner {
+  --spinner-size: 1.25rem;
+
+  flex-shrink: 0;
+}
+
+.rowText {
+  overflow: hidden;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.125rem;
+
+  min-width: 0;
+}
+
+.rowDetail {
+  overflow: hidden;
+
+  min-width: 0;
+  max-width: 100%;
+
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+  color: var(--color-gray-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

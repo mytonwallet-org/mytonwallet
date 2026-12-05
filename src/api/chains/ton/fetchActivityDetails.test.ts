@@ -40,7 +40,7 @@ describe('fetchActivityDetails', () => {
       isIncoming: false,
       normalizedAddress: 'recipient-address',
       amount: -1n,
-      slug: TONCOIN.slug,
+      tokenId: TONCOIN.tokenId,
       shouldLoadDetails: true,
       status: 'completed',
     });

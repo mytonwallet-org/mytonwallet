@@ -5,7 +5,7 @@ import type { ApiEthenaStakingState, ApiJettonStakingState } from '../../api/typ
 import type { UserToken } from '../../global/types';
 import { StakingState } from '../../global/types';
 
-import { SHORT_FRACTION_DIGITS, TONCOIN } from '../../config';
+import { TONCOIN } from '../../config';
 import renderText from '../../global/helpers/renderText';
 import {
   selectAccount,
@@ -15,6 +15,7 @@ import {
   selectHasMultipleAccounts,
   selectIsHardwareAccount,
 } from '../../global/selectors';
+import { getAssetAmountFractionDigits } from '../../util/assetPrecision';
 import { getDoesUsePinPad } from '../../util/biometrics';
 import buildClassName from '../../util/buildClassName';
 import { toDecimal } from '../../util/decimals';
@@ -98,7 +99,7 @@ function StakingClaimModal({
   } = getActions();
 
   const {
-    tokenSlug,
+    tokenId,
   } = stakingState ?? {};
 
   const rewardAmount = stakingState && 'unclaimedRewards' in stakingState
@@ -107,8 +108,8 @@ function StakingClaimModal({
 
   const lang = useLang();
 
-  const token = useMemo(() => tokens?.find(({ slug }) => slug === tokenSlug), [tokens, tokenSlug]);
-  const nativeToken = useMemo(() => tokens?.find(({ slug }) => slug === TONCOIN.slug), [tokens]);
+  const token = useMemo(() => tokens?.find((candidate) => candidate.tokenId === tokenId), [tokens, tokenId]);
+  const nativeToken = useMemo(() => tokens?.find(({ tokenId }) => tokenId === TONCOIN.tokenId), [tokens]);
   const nativeBalance = nativeToken?.amount ?? 0n;
 
   const { gas: networkFee, real: realNetworkFee } = getTonStakingFees(stakingState?.type).claim!;
@@ -151,7 +152,11 @@ function StakingClaimModal({
     );
     const content = isSensitiveDataHidden
       ? `*** ${token!.symbol}`
-      : formatCurrency(toDecimal(rewardAmount, token!.decimals), token!.symbol, SHORT_FRACTION_DIGITS);
+      : formatCurrency(
+        toDecimal(rewardAmount, token!.decimals),
+        token!.symbol,
+        getAssetAmountFractionDigits(token!, toDecimal(rewardAmount, token!.decimals)),
+      );
 
     return (
       <>

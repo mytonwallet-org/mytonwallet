@@ -32,7 +32,7 @@ struct TokenTradeKeypadTests {
 
     @Test func `key content stays centered and visible through pressed layouts`() throws {
         let fixture = fixture()
-        for identifier in ["tokenTrade.key.1", "tokenTrade.delete"] {
+        for identifier in ["token_trade_key_1", "token_trade_delete"] {
             let button = try fixture.button(identifier)
             let content = try #require(descendants(button).first {
                 ($0 as? UILabel)?.text == "1" || ($0 as? UIImageView)?.image != nil
@@ -54,7 +54,7 @@ struct TokenTradeKeypadTests {
 
     @Test func `backspace tap deletes once and remains available with text`() throws {
         let fixture = fixture("123")
-        let button = try fixture.button("tokenTrade.delete")
+        let button = try fixture.button("token_trade_delete")
         button.sendActions(for: .touchDown)
         button.sendActions(for: .touchUpInside)
         #expect(fixture.field.amountInput.text == "12")
@@ -65,7 +65,7 @@ struct TokenTradeKeypadTests {
 
     @Test func `holding backspace repeats and releasing does not add another deletion`() async throws {
         let fixture = fixture()
-        let button = try fixture.button("tokenTrade.delete")
+        let button = try fixture.button("token_trade_delete")
         button.sendActions(for: .touchDown)
         try await waitUntil(timeout: .milliseconds(750)) {
             fixture.field.amountInput.text.count < 11 && !fixture.field.amountInput.text.isEmpty
@@ -83,7 +83,7 @@ struct TokenTradeKeypadTests {
         let fixture = fixture()
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         window.addSubview(fixture.keypad)
-        let button = try fixture.button("tokenTrade.delete")
+        let button = try fixture.button("token_trade_delete")
         button.sendActions(for: .touchDown)
         try await waitUntil(timeout: .milliseconds(650)) { fixture.field.amountInput.text.count < 12 }
         #expect(fixture.field.amountInput.text.count < 12)
@@ -100,7 +100,7 @@ struct TokenTradeKeypadTests {
 
     @Test func `holding backspace stops at empty input`() async throws {
         let fixture = fixture("12")
-        let button = try fixture.button("tokenTrade.delete")
+        let button = try fixture.button("token_trade_delete")
         button.sendActions(for: .touchDown)
         try await waitUntil(timeout: .milliseconds(750)) { fixture.field.amountInput.text.isEmpty }
         #expect(fixture.field.amountInput.text.isEmpty)

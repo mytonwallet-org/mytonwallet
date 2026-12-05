@@ -121,6 +121,15 @@ final class PerpsNavigationTests: XCTestCase {
         XCTAssertEqual(position.data.market.period, .week)
     }
 
+    func testWithdrawingFuturesClosesTheReplacementOfAnExternalMarket() async throws {
+        let session = try await makeSession(positions: false)
+        session.coordinator.showExternalMarket("hyperliquid:hl:BTC", from: session.origin)
+        await session.read(try snapshot(side: "long"))
+        try await waitUntil { session.navigation.topViewController is PerpsPositionVC }
+        session.withdrawFutures()
+        try await waitUntil { session.navigation.topViewController === session.origin }
+    }
+
     func testClosingThePositionTurnsThePositionScreenBackIntoTheMarketScreen() async throws {
         let session = try await makeSession(positions: true)
         session.coordinator.showPosition("wallet/btc", from: session.origin)
@@ -265,13 +274,24 @@ final class PerpsNavigationTests: XCTestCase {
         private let store: PerpsStore
         private let answer: Answer
 
-        final class Answer { var snapshot: ApiPerpsAccountSnapshot; init(_ snapshot: ApiPerpsAccountSnapshot) { self.snapshot = snapshot } }
+        final class Answer {
+            var enabled = true
+            var snapshot: ApiPerpsAccountSnapshot
+            init(_ snapshot: ApiPerpsAccountSnapshot) { self.snapshot = snapshot }
+        }
 
         init(answer: Answer, client: PerpsClient) {
             self.answer = answer
+            var client = client
+            client.supported = { answer.enabled }
             navigation = UINavigationController(rootViewController: origin)
             store = PerpsStore(client: client, load: { [] }, save: { _ in })
             coordinator = PerpsCoordinator(accountId: "wallet", store: store)
+        }
+
+        func withdrawFutures() {
+            answer.enabled = false
+            store.updateFuturesAvailability()
         }
 
         func read(_ snapshot: ApiPerpsAccountSnapshot) async {
@@ -308,6 +328,7 @@ final class PerpsNavigationTests: XCTestCase {
           "dex":"","szDecimals":4,"maxLeverage":40,"context":{"markPx":"100","prevDayPx":"100"}}],"assetsFetchedAt":0}
         """.utf8))
         var client = PerpsClient()
+        client.supported = { true }
         client.marketSnapshot = { market }
         client.positions = { _ in snapshot }
         client.history = { _ in .init(fills: []) }

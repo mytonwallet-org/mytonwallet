@@ -145,7 +145,9 @@ extension ConfirmPasscodeVC: PasscodeInputViewDelegate {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 do {
-                    let enclaveToken = try await AuthSupport.setPasscode(passcode)
+                    // The grant is not spent here: it is handed to the biometrics screen, which the
+                    // user reads and answers at their own pace, and only then creates the wallet.
+                    let enclaveToken = try await AuthSupport.setPasscode(passcode, sessionKind: .userPacedFlow)
                     view.isUserInteractionEnabled = true
 
                     if let biometryType = BiometricHelper.biometryType {

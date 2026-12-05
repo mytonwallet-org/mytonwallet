@@ -14,6 +14,7 @@ import type {
   UserToken,
 } from '../../../../global/types';
 import type { LangFn } from '../../../../hooks/useLang';
+import type { Signal } from '../../../../util/signals';
 import type { DropdownItem } from '../../../ui/Dropdown';
 
 import { IS_GRAM_WALLET } from '../../../../config';
@@ -72,6 +73,8 @@ interface OwnProps {
   accountId: string;
   isActive: boolean;
   isPaused?: boolean;
+  /** The width `CardCarousel` gives its cards, unknown until the carousel measures it after the layout effects */
+  getCarouselCardWidth?: Signal<number | undefined>;
   onYieldClick: (stakingId?: string) => void;
 }
 
@@ -131,6 +134,7 @@ function Card({
   accountId,
   isActive,
   isPaused,
+  getCarouselCardWidth,
   theme,
   tokens,
   onYieldClick,
@@ -170,7 +174,7 @@ function Card({
 
   const { isPortrait } = useDeviceScreen();
   const { width: screenWidth } = useWindowSize();
-  const isUpdating = useUpdateIndicator('balanceUpdateStartedAt', accountId);
+  const isUpdating = useUpdateIndicator('balance', accountId);
   const { updateFontScale } = useFontScale(amountRef);
   // Screen width affects font size only in portrait orientation
   const screenWidthDep = isPortrait ? screenWidth : 0;
@@ -249,22 +253,29 @@ function Card({
   // symbol or the available width. Re-renders that touch none of them (e.g. a sub-cent price tick that
   // leaves the displayed value intact) are skipped.
   const fitBalanceFont = useLastCallback(() => {
-    const signature = `${primaryWholePart}.${primaryFractionPart ?? ''}|${shortBaseSymbol}|${screenWidthDep}`;
-    if (fontScaleSignatureRef.current === signature) return;
-    fontScaleSignatureRef.current = signature;
-
-    updateFontScale();
-  });
-
-  useLayoutEffect(() => {
     // The balance node is unmounted while the loader shows, so its inline scale is gone on remount
     if (primaryValue === undefined) {
       fontScaleSignatureRef.current = undefined;
       return;
     }
 
-    fitBalanceFont();
-  }, [primaryFractionPart, primaryValue, primaryWholePart, shortBaseSymbol, screenWidthDep, fitBalanceFont]);
+    // A card in the carousel waits for the width that the carousel measures after the layout effects of the frame
+    const carouselCardWidth = getCarouselCardWidth?.();
+    if (getCarouselCardWidth && carouselCardWidth === undefined) return;
+
+    const signature = `${primaryWholePart}.${primaryFractionPart ?? ''}|${shortBaseSymbol}|${screenWidthDep}`
+      + `|${carouselCardWidth ?? ''}`;
+    if (fontScaleSignatureRef.current === signature) return;
+    fontScaleSignatureRef.current = signature;
+
+    updateFontScale();
+  });
+
+  useLayoutEffect(fitBalanceFont, [
+    primaryFractionPart, primaryValue, primaryWholePart, shortBaseSymbol, screenWidthDep, fitBalanceFont,
+  ]);
+  // A layout effect runs in the frame the card mounts, so a card that unmounts before the next effects still unsubscribes
+  useLayoutEffect(() => getCarouselCardWidth?.subscribe(fitBalanceFont), [getCarouselCardWidth, fitBalanceFont]);
 
   function renderLoader() {
     return (

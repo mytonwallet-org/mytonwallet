@@ -10,6 +10,7 @@ final class PerpsOrderState {
     private(set) var data: PerpsOrderDisplayData
     private(set) var latestRequestID: UUID?
     private var latestRequestAction: PerpsOrderRequest.Action?
+    private var swapAssets = TokenStore.swapAssets
     private var estimateRefreshActive = false
     private var estimateRefreshGeneration = UUID()
     @PerceptionIgnored private let onRequest: (PerpsOrderRequest) -> Void
@@ -38,6 +39,15 @@ final class PerpsOrderState {
         return latestRequestAction == .refreshFunding
     }
 
+    var depositBuyToken: ApiToken? {
+        guard case .unavailable(_, true) = data.status, data.account?.supportsSwap == true else { return nil }
+        return swapAssets?.first { $0.tokenId == data.paymentToken.tokenId }
+    }
+
+    func updateSwapAssets() {
+        swapAssets = TokenStore.swapAssets
+    }
+
     var fractionPresets: [Int] {
         data.editingPosition == nil ? [25, 50, 100] : [-25, -5, 5, 25]
     }
@@ -49,10 +59,11 @@ final class PerpsOrderState {
         var leverage: Int
         var intent: PerpsOrderInput.Intent
         var funding: ApiPerpsFundingSource
+        var deposit: ApiPerpsDepositAsset?
         var positionID: String?
 
         var input: PerpsOrderInput {
-            .init(amount: amount, leverage: leverage, intent: intent, funding: funding)
+            .init(amount: amount, leverage: leverage, intent: intent, funding: funding, deposit: deposit)
         }
     }
 
@@ -61,7 +72,7 @@ final class PerpsOrderState {
               data.status == .ready || data.status == .idle else { return nil }
         return .init(generation: estimateRefreshGeneration, requestID: latestRequestID, amount: data.input.amount.text,
                      leverage: data.input.leverage, intent: data.input.intent, funding: data.input.funding,
-                     positionID: data.editingPosition?.id)
+                     deposit: data.input.deposit, positionID: data.editingPosition?.id)
     }
 
     func setEstimateRefreshActive(_ active: Bool) {
@@ -90,7 +101,16 @@ final class PerpsOrderState {
         var updated = data
         if keepingInput { updated.input = self.data.input }
         updated.availableCollateral = data.availableCollateral ?? self.data.availableCollateral
+        // A Near Intents open pays an origin token, so the USDC opening maximum does not apply.
+        if updated.input.deposit != nil, updated.editingPosition == nil { updated.availableCollateral = nil }
+        if updated.depositAssets.isEmpty { updated.depositAssets = self.data.depositAssets }
         self.data = updated
+    }
+
+    /// The catalogue arrives after the screen opens. It does not invalidate the quote in progress.
+    func setDepositCatalogue(_ assets: [ApiPerpsDepositAsset]) {
+        guard data.depositAssets != assets else { return }
+        data.depositAssets = assets
     }
 
     func editAmount(_ input: TradeAmountInput) {
@@ -108,13 +128,40 @@ final class PerpsOrderState {
     }
 
     var canSelectFunding: Bool {
-        (data.hyperliquidBalance != nil || data.input.funding == .balance) && data.editingPosition?.change != .reduce
+        let hasChoice = data.hyperliquidBalance != nil || data.input.funding == .balance
+            || !data.depositAssets.isEmpty || data.input.deposit != nil
+        return hasChoice && data.editingPosition?.change != .reduce
     }
 
     /// The opening maximum depends on the source, so percentages wait for its quote; a filled share stays as typed text.
     func selectFunding(_ funding: ApiPerpsFundingSource) {
-        guard funding != data.input.funding, funding == .wallet || canSelectFunding else { return }
+        guard data.input.deposit != nil || funding != data.input.funding else { return }
+        guard funding == .bridge || canSelectFunding else { return }
         data.input.funding = funding
+        data.input.deposit = nil
+        if data.input.fraction != nil { data.input.intent = .amount }
+        data.availableCollateral = nil
+        request(.fundingChanged)
+    }
+
+    /// Wallet tokens the order can pay with: Arbitrum USDC over the bridge, and the tokens a Near Intents swap deposits
+    var fundingTokenIds: Set<String> {
+        Set([PerpsSDKAdapter.usdc.tokenId] + data.depositAssets.compactMap { PerpsSDKAdapter.walletToken($0)?.tokenId })
+    }
+
+    /// A wallet token the picker chose: Arbitrum USDC goes over the bridge, any other through its Near Intents deposit
+    func selectFunding(tokenId: String) {
+        if tokenId == PerpsSDKAdapter.usdc.tokenId {
+            selectFunding(.bridge)
+        } else if let asset = data.depositAssets.first(where: { PerpsSDKAdapter.walletToken($0)?.tokenId == tokenId }) {
+            selectDeposit(asset)
+        }
+    }
+
+    func selectDeposit(_ asset: ApiPerpsDepositAsset) {
+        guard canSelectFunding, data.input.deposit?.tokenId != asset.tokenId else { return }
+        data.input.deposit = asset
+        data.input.funding = .bridge
         if data.input.fraction != nil { data.input.intent = .amount }
         data.availableCollateral = nil
         request(.fundingChanged)
@@ -140,9 +187,13 @@ final class PerpsOrderState {
             if let position = data.editingPosition { data.input.amount = position.currentInput }
             data.input.intent = .current
         case .leverageChanged: guard canSelectLeverage else { return }
-        case .buyUsdc, .buyEth:
-            let expectedAction: PerpsOrderDisplayData.FundingAction = action == .buyUsdc ? .buyUsdc : .buyEth
-            guard data.fundingRequirement?.action == expectedAction else { return }
+        case .buyUsdc, .buyEth, .buyDepositToken:
+            if case .buyDepositToken(let token) = action {
+                guard depositBuyToken == token else { return }
+            } else {
+                let expectedAction: PerpsOrderDisplayData.FundingAction = action == .buyUsdc ? .buyUsdc : .buyEth
+                guard data.fundingRequirement?.action == expectedAction else { return }
+            }
             onRequest(PerpsOrderRequest(id: UUID(), action: action, input: data.input, positionID: data.editingPosition?.id))
             return
         default: break
@@ -161,8 +212,7 @@ final class PerpsOrderState {
                 data.paymentAmount = nil
             }
             data.positionSize = nil
-            data.bridgeFee = nil
-            data.tradingFee = nil
+            data.fee = nil
             data.networkFee = nil
             data.leverageEstimate = nil
             data.editingPosition?.change = nil

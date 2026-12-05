@@ -110,9 +110,9 @@ function fixLiquidityActions(parsedActions: ParsedAction[], traceOutputs: TraceO
         continue;
       }
 
-      const isMainTonTransaction = mainActivity.kind === 'transaction' && mainActivity.slug === TONCOIN.slug;
+      const isMainTonTransaction = mainActivity.kind === 'transaction' && mainActivity.tokenId === TONCOIN.tokenId;
       const isAdditionalTonTransaction = additionalActivity.kind === 'transaction'
-        && additionalActivity.slug === TONCOIN.slug;
+        && additionalActivity.tokenId === TONCOIN.tokenId;
 
       parsedAction.toncoinChange = isMainTonTransaction
         ? (mainActivity.kind === 'transaction' ? mainActivity.amount : 0n)
@@ -283,10 +283,10 @@ export function findToncoinChangeInTransactions(
       continue;
     }
 
-    const isToncoinIn = transaction.slug === TONCOIN.slug
+    const isToncoinIn = transaction.tokenId === TONCOIN.tokenId
       && transaction.toAddress === walletAddress
       && transaction.isIncoming;
-    const isToncoinOut = transaction.slug === TONCOIN.slug
+    const isToncoinOut = transaction.tokenId === TONCOIN.tokenId
       && transaction.fromAddress === walletAddress
       && !transaction.isIncoming;
 

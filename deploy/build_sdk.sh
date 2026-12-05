@@ -54,24 +54,24 @@ mkdir -p dist
 bash ./deploy/copy_to_dist.sh
 
 IOS_LEGACY_TARGET="mobile/ios/Air/SubModules/WalletResources/Resources/JS"
-IOS_MYTONWALLET_TARGET="mobile/ios/App/App/Resources/MyTonWallet/JS"
+IOS_MYWALLET_TARGET="mobile/ios/App/App/Resources/MyTonWallet/JS"
 IOS_GRAM_TARGET="mobile/ios/App/App/Resources/GramWallet/JS"
-ANDROID_MYTONWALLET_TARGET="mobile/android/app/src/mytonwallet/assets/js"
+ANDROID_MYWALLET_TARGET="mobile/android/app/src/mytonwallet/assets/js"
 ANDROID_GRAM_TARGET="mobile/android/app/src/gram/assets/js"
 
-mkdir -p "$IOS_MYTONWALLET_TARGET"
+mkdir -p "$IOS_MYWALLET_TARGET"
 mkdir -p "$IOS_GRAM_TARGET"
-mkdir -p "$ANDROID_MYTONWALLET_TARGET"
+mkdir -p "$ANDROID_MYWALLET_TARGET"
 mkdir -p "$ANDROID_GRAM_TARGET"
 
 # Copy SDKs to iOS target-specific asset dirs
 rm -f "$IOS_LEGACY_TARGET"/*-sdk.js "$IOS_LEGACY_TARGET"/*-sdk.js.LICENSE.txt
 
 rm -f \
-  "$IOS_MYTONWALLET_TARGET"/*-sdk.js \
-  "$IOS_MYTONWALLET_TARGET"/*-sdk.js.LICENSE.txt \
-  "$IOS_MYTONWALLET_TARGET"/agent-*-config.json
-cp dist-air/mytonwallet-sdk.js "$IOS_MYTONWALLET_TARGET/"
+  "$IOS_MYWALLET_TARGET"/*-sdk.js \
+  "$IOS_MYWALLET_TARGET"/*-sdk.js.LICENSE.txt \
+  "$IOS_MYWALLET_TARGET"/agent-*-config.json
+cp dist-air/mytonwallet-sdk.js "$IOS_MYWALLET_TARGET/"
 
 rm -f \
   "$IOS_GRAM_TARGET"/*-sdk.js \
@@ -81,10 +81,10 @@ cp dist-air/gramwallet-sdk.js "$IOS_GRAM_TARGET/"
 
 # Copy SDKs to Android flavor-specific asset dirs
 rm -f \
-  "$ANDROID_MYTONWALLET_TARGET"/*-sdk.js \
-  "$ANDROID_MYTONWALLET_TARGET"/*-sdk.js.LICENSE.txt \
-  "$ANDROID_MYTONWALLET_TARGET"/agent-*-config.json
-cp dist-air/mytonwallet-sdk.js "$ANDROID_MYTONWALLET_TARGET/"
+  "$ANDROID_MYWALLET_TARGET"/*-sdk.js \
+  "$ANDROID_MYWALLET_TARGET"/*-sdk.js.LICENSE.txt \
+  "$ANDROID_MYWALLET_TARGET"/agent-*-config.json
+cp dist-air/mytonwallet-sdk.js "$ANDROID_MYWALLET_TARGET/"
 
 rm -f \
   "$ANDROID_GRAM_TARGET"/*-sdk.js \
@@ -100,8 +100,8 @@ cp dist-air/gramwallet-sdk.js "$ANDROID_GRAM_TARGET/"
 echo "Shipped SDK bundles:"
 node ./deploy/report_sdk_assets.js \
   dist-air/mytonwallet-sdk.js \
-  "$IOS_MYTONWALLET_TARGET/mytonwallet-sdk.js" \
-  "$ANDROID_MYTONWALLET_TARGET/mytonwallet-sdk.js"
+  "$IOS_MYWALLET_TARGET/mytonwallet-sdk.js" \
+  "$ANDROID_MYWALLET_TARGET/mytonwallet-sdk.js"
 node ./deploy/report_sdk_assets.js \
   dist-air/gramwallet-sdk.js \
   "$IOS_GRAM_TARGET/gramwallet-sdk.js" \

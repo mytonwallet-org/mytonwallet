@@ -40,28 +40,28 @@ func mergeSortedActivityIds(_ ids0: [String], _ ids1: [String], byId: [String: A
         }
 }
 
-func _getNewestActivitiesBySlug(
+func _getNewestActivitiesByTokenId(
     byId: [String: ApiActivity],
-    idsBySlug: [String: [String]],
-    newestActivitiesBySlug: [String: ApiActivity]?,
-    tokenSlugs: any Sequence<String>
+    idsByTokenId: [String: [String]],
+    newestActivitiesByTokenId: [String: ApiActivity]?,
+    tokenIds: any Sequence<String>
 ) -> [String: ApiActivity] {
-    var newestActivitiesBySlug = newestActivitiesBySlug ?? [:]
+    var newestActivitiesByTokenId = newestActivitiesByTokenId ?? [:]
     
-    for tokenSlug in tokenSlugs {
-        // The `idsBySlug` arrays must be sorted from the newest to the oldest
-        let ids = idsBySlug[tokenSlug] ?? [];
+    for tokenId in tokenIds {
+        // The `idsByTokenId` arrays must be sorted from the newest to the oldest
+        let ids = idsByTokenId[tokenId] ?? [];
         let newestActivityId = ids.first { id in
             getIsIdSuitableForFetchingTimestamp(activity: byId[id])
         }
         if let newestActivityId {
-            newestActivitiesBySlug[tokenSlug] = byId[newestActivityId]
+            newestActivitiesByTokenId[tokenId] = byId[newestActivityId]
         } else {
-            newestActivitiesBySlug[tokenSlug] = nil
+            newestActivitiesByTokenId[tokenId] = nil
         }
     }
     
-    return newestActivitiesBySlug;
+    return newestActivitiesByTokenId;
 }
 
 func getIsIdSuitableForFetchingTimestamp(activity: ApiActivity?) -> Bool {
@@ -70,23 +70,22 @@ func getIsIdSuitableForFetchingTimestamp(activity: ApiActivity?) -> Bool {
 }
 
 public func getIsActivityPending(_ activity: ApiActivity) -> Bool {
-    if !getIsActivityPendingForUser(activity) {
-        return false
-    }
-    switch activity {
-    case .transaction:
-        return true
-    case .swap(let swap):
-        // "Pending" is a blockchain term.
-        // CEX activities are never considered pending, because they are originated by the backend instead of the blockchains.
-        return !getIsBackendSwapId(swap.id)
-    }
-}
-
-public func getIsActivityPendingForUser(_ activity: ApiActivity) -> Bool {
     switch activity {
     case .transaction(let tx):
         return tx.status == .pending || tx.status == .pendingTrusted
+    case .swap(let swap):
+        // "Pending" is a blockchain term.
+        // CEX activities are never considered pending, because they are originated by the backend instead of the blockchains.
+        return (swap.status == .pending || swap.status == .pendingTrusted) && !getIsBackendSwapId(swap.id)
+    }
+}
+
+/// Whether the user is still waiting for the activity. A Futures deposit paid through NEAR Intents is waited for
+/// after the chain has confirmed its transfer, until the exchange credits the Futures balance or gives it up.
+public func getIsActivityPendingForUser(_ activity: ApiActivity) -> Bool {
+    switch activity {
+    case .transaction(let tx):
+        return tx.status == .pending || tx.status == .pendingTrusted || tx.extra?.perpsDeposit?.isPending == true
     case .swap(let swap):
         return swap.status == .pending || swap.status == .pendingTrusted
     }
@@ -108,6 +107,21 @@ func getShouldPollSwap(_ activity: ApiActivity) -> Bool {
     return swap.cex != nil || getIsBackendSwapId(swap.id)
 }
 
+/// The backend swaps to ask about again: the pending swap rows, and the swaps of the Futures deposits still on their
+/// way. A deposit names its swap itself, because that swap is hidden and may be gone from the store.
+func getPolledBackendSwapIds(_ activities: some Sequence<ApiActivity>) -> [String] {
+    var ids: [String] = []
+    for activity in activities {
+        if getShouldPollSwap(activity) {
+            ids.append(activity.parsedTxId.hash)
+        }
+        if let deposit = activity.extra?.perpsDeposit, deposit.isPending, let backendSwapId = deposit.backendSwapId {
+            ids.append(backendSwapId)
+        }
+    }
+    return unique(ids)
+}
+
 func compareActivityIds(_ idA: String, _ idB: String, byId: [String: ApiActivity]) -> Bool {
     if let activityA = byId[idA], let activityB = byId[idB] {
         return activityA < activityB
@@ -120,6 +134,27 @@ func preserveActivityStatusProgress(existingActivity: ApiActivity?, incomingActi
     guard let existingActivity,
           existingActivity.kind == incomingActivity.kind else {
         return incomingActivity
+    }
+
+    // The SDK settled this summary from chain legs. A history reload of the same ID must not erase its evidence
+    // or replace loaded amounts/fees with the backend's earlier estimate.
+    if case .swap(let existing) = existingActivity, case .swap(let incoming) = incomingActivity,
+       existing.id == incoming.id, existing.status == .completed,
+       existing.cex == nil, existing.lifi == nil, existing.layerzero == nil,
+       incoming.cex == nil, incoming.lifi == nil, incoming.layerzero == nil,
+       existing.extra?.mtwAggregator != nil,
+       incoming.extra?.reconciliation?.reason != "ton-partial-failure-deaggregated" {
+        let knownLegs = Set(existing.extra?.reconciliation?.hiddenSourceActionIds ?? [])
+        let incomingLegs = incoming.extra?.reconciliation?.hiddenSourceActionIds ?? []
+        if !knownLegs.isEmpty && (
+            activityStatusRank(existingActivity) > activityStatusRank(incomingActivity)
+            || (incomingLegs.allSatisfy(knownLegs.contains) && (
+                incomingLegs.count < knownLegs.count
+                || (existing.shouldLoadDetails != true && incoming.shouldLoadDetails == true)
+            ))
+        ) {
+            return existingActivity
+        }
     }
 
     let shouldPreserveStatus = activityStatusRank(existingActivity) > activityStatusRank(incomingActivity)
@@ -187,36 +222,40 @@ private func activityStatusRank(_ activity: ApiActivity) -> Int {
     }
 }
 
-func buildActivityIdsBySlug(_ activities: [ApiActivity]) -> [String: [String]] {
+func buildActivityIdsByTokenId(_ activities: [ApiActivity]) -> [String: [String]] {
     return activities.reduce(into: [:]) { acc, activity in
-        for slug in getActivityTokenSlugs(activity) {
-            acc[slug, default: []].append(activity.id)
+        for tokenId in getActivityTokenIds(activity) {
+            acc[tokenId, default: []].append(activity.id)
         }
     }
 }
 
-func getActivityTokenSlugs(_ activity: ApiActivity) -> [String] {
+func getActivityTokenIds(_ activity: ApiActivity) -> [String] {
     switch activity {
     case .transaction(let tx):
         if tx.nft != nil {
             return [] // We don't want NFT activities to get into any token activity list
         }
-        return [tx.slug]
+        return [tx.tokenId]
     case .swap(let swap):
-        return Array(OrderedSet([swap.fromTokenSlug, swap.toTokenSlug]))
+        // The credit of a Futures deposit is no token of the wallet
+        if swap.isPerpsDeposit {
+            return [swap.fromTokenId]
+        }
+        return Array(OrderedSet([swap.fromTokenId, swap.toTokenId]))
     }
 }
 
-func getActivityListTokenSlugs(activityIds: Set<String>, byId: [String: ApiActivity]) -> Set<String> {
-    var tokenSlugs = Set<String>()
+func getActivityListTokenIds(activityIds: Set<String>, byId: [String: ApiActivity]) -> Set<String> {
+    var tokenIds = Set<String>()
     
     for id in activityIds {
         if let activity = byId[id] {
-            for tokenSlug in getActivityTokenSlugs(activity) {
-                tokenSlugs.insert(tokenSlug)
+            for tokenId in getActivityTokenIds(activity) {
+                tokenIds.insert(tokenId)
             }
         }
     }
     
-    return tokenSlugs
+    return tokenIds
 }

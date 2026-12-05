@@ -1,5 +1,44 @@
 @use "../../styles/mixins";
 
+// When the header has no room, the ticker is cut with an ellipsis and the badge stays whole
+.positionTitle {
+  display: inline-flex;
+  gap: 0.25rem;
+  align-items: center;
+
+  max-width: 100%;
+
+  line-height: 1.25rem;
+  vertical-align: middle;
+}
+
+.positionTicker {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+.leverageBadge {
+  flex-shrink: 0;
+
+  height: 1.75rem;
+  padding: 0.25rem 0.625rem;
+  border-radius: 1rem;
+
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+  color: var(--color-green-button-text);
+}
+
+.leverageBadgeLong {
+  background-color: var(--color-activity-green-text);
+}
+
+.leverageBadgeShort {
+  background-color: var(--color-activity-red-text);
+}
+
 .summary {
   display: flex;
   flex-direction: column;

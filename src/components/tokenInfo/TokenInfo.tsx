@@ -41,10 +41,10 @@ function TokenInfo({ isActive, token }: OwnProps & StateProps) {
   const { disableSwipeToClose, enableSwipeToClose } = useTelegramMiniAppSwipeToClose(isActive);
 
   const renderedToken = useCurrentOrPrev(token, true);
-  const slug = token?.slug;
+  const tokenId = token?.tokenId;
 
   useEffect(() => {
-    if (!IS_TOUCH_ENV || !slug) return undefined;
+    if (!IS_TOUCH_ENV || !tokenId) return undefined;
 
     return captureControlledSwipe(rootRef.current!, {
       onSwipeRightStart: () => {
@@ -52,11 +52,11 @@ function TokenInfo({ isActive, token }: OwnProps & StateProps) {
         disableSwipeToClose();
       },
       onCancel: () => {
-        selectToken({ slug });
+        selectToken({ tokenId });
         enableSwipeToClose();
       },
     });
-  }, [slug, disableSwipeToClose, enableSwipeToClose]);
+  }, [tokenId, disableSwipeToClose, enableSwipeToClose]);
 
   const handleSummaryHeightChange = useLastCallback((prevHeight: number, nextHeight: number) => {
     animateContentShift(activityRef.current!, SCROLL_CONTAINER_SELECTOR, prevHeight - nextHeight);
@@ -77,7 +77,7 @@ function TokenInfo({ isActive, token }: OwnProps & StateProps) {
 
       <div className={buildClassName(styles.body, 'custom-scroll', SCROLL_CONTAINER_CLASS)} onScroll={handleScroll}>
         <Summary
-          key={renderedToken.slug}
+          key={renderedToken.tokenId}
           token={renderedToken}
           isActive={isActive}
           className={styles.summary}
@@ -94,10 +94,10 @@ function TokenInfo({ isActive, token }: OwnProps & StateProps) {
 
 export default memo(
   withGlobal<OwnProps>((global): StateProps => {
-    const { currentTokenSlug } = selectCurrentAccountState(global) ?? {};
+    const { currentTokenId } = selectCurrentAccountState(global) ?? {};
 
     return {
-      token: currentTokenSlug ? selectUserTokenMemoized(global, currentTokenSlug) : undefined,
+      token: currentTokenId ? selectUserTokenMemoized(global, currentTokenId) : undefined,
     };
   })(TokenInfo),
 );

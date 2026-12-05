@@ -8,11 +8,11 @@ import WalletCore
 /// only WalletCore can produce the fundable copy. A refactor that reaches for the card property
 /// nearest to hand gets a type error here rather than a transfer priced from invented numbers.
 struct MintCardMintRequest: Equatable {
-    let cardType: ApiMtwCardType
+    let cardType: ApiMwCardType
     let tokenAddress: String
     let amount: BigInt
 
-    init?(cards: FundableCardsInfo, type: ApiMtwCardType, token: ApiToken?) {
+    init?(cards: FundableCardsInfo, type: ApiMwCardType, token: ApiToken?) {
         guard let cardInfo = cards[type],
               cardInfo.all > 0, cardInfo.notMinted > 0,
               cardInfo.price.isFinite, cardInfo.price > 0,

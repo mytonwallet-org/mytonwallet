@@ -59,6 +59,10 @@ public final class FileBackedKeychainStorageProvider: IKeychainStorageProvider, 
         queue.sync { Array(cache.keys) }
     }
 
+    public func listKeys() throws -> [String] {
+        keys()
+    }
+
     public func load(key: String) throws -> String? {
         queue.sync { cache[key] }
     }

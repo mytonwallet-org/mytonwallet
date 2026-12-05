@@ -1,7 +1,7 @@
 import { TransferState } from '../../types';
 
 import { fromDecimal, toDecimal } from '../../../util/decimals';
-import { getChainBySlug } from '../../../util/tokens';
+import { getChainByTokenId } from '../../../util/tokens';
 import { addActionHandler, setGlobal } from '../../index';
 import { resetHardware, setCurrentTransferAddress, updateCurrentTransfer } from '../../reducers';
 import { selectEnclaveToken, selectIsEnclaveSessionValid, selectIsHardwareAccount } from '../../selectors';
@@ -9,10 +9,10 @@ import { selectEnclaveToken, selectIsEnclaveSessionValid, selectIsHardwareAccoun
 addActionHandler('startTransfer', (global, actions, payload) => {
   const { isOfframp, shouldRequireFreshAuth, ...rest } = payload ?? {};
 
-  const nftTokenSlug = Symbol('nft');
-  const previousFeeTokenSlug = global.currentTransfer.nfts?.length ? nftTokenSlug : global.currentTransfer.tokenSlug;
-  const nextFeeTokenSlug = payload?.nfts?.length ? nftTokenSlug : payload?.tokenSlug;
-  const shouldClearFee = nextFeeTokenSlug && nextFeeTokenSlug !== previousFeeTokenSlug;
+  const nftTokenId = Symbol('nft');
+  const previousFeeTokenId = global.currentTransfer.nfts?.length ? nftTokenId : global.currentTransfer.tokenId;
+  const nextFeeTokenId = payload?.nfts?.length ? nftTokenId : payload?.tokenId;
+  const shouldClearFee = nextFeeTokenId && nextFeeTokenId !== previousFeeTokenId;
 
   setGlobal(updateCurrentTransfer(global, {
     state: TransferState.Initial,
@@ -25,9 +25,9 @@ addActionHandler('startTransfer', (global, actions, payload) => {
   }));
 
   // For offramp mode, automatically submit to calculate fee and go to Confirm screen
-  if (isOfframp && payload?.tokenSlug && payload?.amount && payload?.toAddress) {
+  if (isOfframp && payload?.tokenId && payload?.amount && payload?.toAddress) {
     actions.submitTransferInitial({
-      tokenSlug: payload.tokenSlug,
+      tokenId: payload.tokenId,
       amount: payload.amount,
       toAddress: payload.toAddress,
       comment: payload.comment,
@@ -35,14 +35,14 @@ addActionHandler('startTransfer', (global, actions, payload) => {
   }
 });
 
-addActionHandler('changeTransferToken', (global, actions, { tokenSlug, withResetAmount }) => {
-  const { amount, tokenSlug: currentTokenSlug, nfts } = global.currentTransfer;
-  if (!nfts?.length && tokenSlug === currentTokenSlug && !withResetAmount) {
+addActionHandler('changeTransferToken', (global, actions, { tokenId, withResetAmount }) => {
+  const { amount, tokenId: currentTokenId, nfts } = global.currentTransfer;
+  if (!nfts?.length && tokenId === currentTokenId && !withResetAmount) {
     return;
   }
 
-  const currentToken = currentTokenSlug ? global.tokenInfo.bySlug[currentTokenSlug] : undefined;
-  const newToken = global.tokenInfo.bySlug[tokenSlug];
+  const currentToken = currentTokenId ? global.tokenInfo.byTokenId[currentTokenId] : undefined;
+  const newToken = global.tokenInfo.byTokenId[tokenId];
 
   if (withResetAmount) {
     global = updateCurrentTransfer(global, { amount: undefined });
@@ -53,7 +53,7 @@ addActionHandler('changeTransferToken', (global, actions, { tokenSlug, withReset
   }
 
   setGlobal(updateCurrentTransfer(global, {
-    tokenSlug,
+    tokenId,
     explainedFee: undefined,
     diesel: undefined,
     toAddressError: undefined,
@@ -84,8 +84,8 @@ addActionHandler('setTransferShouldEncrypt', (global, actions, { shouldEncrypt }
 });
 
 addActionHandler('submitTransferConfirm', (global, actions) => {
-  const { tokenSlug } = global.currentTransfer;
-  const chain = getChainBySlug(tokenSlug);
+  const { tokenId } = global.currentTransfer;
+  const chain = getChainByTokenId(tokenId);
 
   if (selectIsHardwareAccount(global)) {
     global = resetHardware(global, chain);

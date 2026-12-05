@@ -9,6 +9,7 @@ struct SwapEstimateInput: Equatable, Sendable {
     let isMaxAmount: Bool
     let maxAmount: BigInt?
     let slippage: Double
+    let previousDieselFee: MDouble?
     let previousNetworkFee: MDouble?
     let cexLabel: ApiSwapCexLabel?
 
@@ -21,6 +22,7 @@ struct SwapEstimateInput: Equatable, Sendable {
         maxAmount: BigInt?,
         slippage: Double,
         previousNetworkFee: MDouble? = nil,
+        previousDieselFee: MDouble? = nil,
         cexLabel: ApiSwapCexLabel? = nil
     ) {
         self.accountId = accountId
@@ -31,6 +33,7 @@ struct SwapEstimateInput: Equatable, Sendable {
         self.maxAmount = maxAmount
         self.slippage = slippage
         self.previousNetworkFee = previousNetworkFee
+        self.previousDieselFee = previousDieselFee
         self.cexLabel = cexLabel
     }
 
@@ -46,8 +49,8 @@ struct SwapEstimateInput: Equatable, Sendable {
     func matchesCurrent(_ current: SwapEstimateInput?) -> Bool {
         guard let current else { return false }
         return accountId == current.accountId
-            && selling.token.slug == current.selling.token.slug
-            && buying.token.slug == current.buying.token.slug
+            && selling.token.tokenId == current.selling.token.tokenId
+            && buying.token.tokenId == current.buying.token.tokenId
             && inputSource == current.inputSource
             && isMaxAmount == current.isMaxAmount
             && (!isMaxAmount || maxAmount == current.maxAmount)

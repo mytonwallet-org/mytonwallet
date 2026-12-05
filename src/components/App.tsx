@@ -19,6 +19,8 @@ import {
   selectCurrentAccountSettings,
   selectCurrentAccountState,
   selectIsContentListOpen,
+  selectIsCurrentWalletLoading,
+  selectIsFuturesEnabled,
 } from '../global/selectors';
 import { useAccentColor } from '../util/accentColor';
 import { setActiveTabChangeListener } from '../util/activeTabMonitor';
@@ -32,11 +34,12 @@ import {
   IS_ELECTRON, IS_LEDGER_EXTENSION_TAB, IS_LINUX,
 } from '../util/windowEnvironment';
 import { updateSizes } from '../util/windowSize';
+import { getUiAddon, selectIsAddonEnabled } from '../addons';
 import { callApi } from '../api';
 import { SwapActivityModal, TransactionInfoModal, TransactionModal } from './main/modals/transaction';
 import IFrameBrowser from './ui/IFrameBrowser';
 
-import useAccountContentFade from '../hooks/useAccountContentFade';
+import useAccountContentFade, { getAccountContentKey } from '../hooks/useAccountContentFade';
 import { useAppIntersectionObserver } from '../hooks/useAppIntersectionObserver';
 import useAppTheme from '../hooks/useAppTheme';
 import useBackgroundMode from '../hooks/useBackgroundMode';
@@ -105,27 +108,34 @@ interface StateProps {
   isHardwareModalOpen?: boolean;
   isCustomizeWalletModalOpen?: boolean;
   isAgentOpen?: boolean;
+  isNewsOpen?: boolean;
   isExploreOpen?: boolean;
   isMarketOpen?: boolean;
+  isFuturesEnabled: boolean;
+  isAddonEnabled: boolean;
   isFuturesOpen?: boolean;
+  isAddonOpen?: boolean;
   isPortfolioOpen?: boolean;
-  currentTokenSlug?: string;
-  marketTokenSlug?: string;
+  currentTokenId?: string;
+  marketTokenId?: string;
   isContentListOpen: boolean;
   isFullscreen: boolean;
   areSettingsOpen?: boolean;
+  isSearchOpen: boolean;
   theme: Theme;
   accentColorIndex?: number;
   isAppReady?: boolean;
+  isWalletLoading: boolean;
 }
 
 const APP_STATES_WITH_BOTTOM_BAR = new Set([
-  AppState.Main, AppState.Agent, AppState.Settings, AppState.Explore, AppState.Market, AppState.Futures,
-  AppState.TokenInfo, AppState.ContentList,
+  AppState.Main, AppState.Agent, AppState.News, AppState.Settings, AppState.Explore, AppState.Market, AppState.Futures,
+  AppState.Addon, AppState.TokenInfo, AppState.ContentList,
 ]);
 const SLIDING_APP_STATES_WITH_BOTTOM_BAR = new Set([AppState.TokenInfo, AppState.ContentList]);
 const APP_STATES_WITH_HOME_TOOLBAR = new Set([
-  AppState.Main, AppState.Agent, AppState.Settings, AppState.Explore, AppState.Market,
+  AppState.Main, AppState.Agent, AppState.News, AppState.Settings, AppState.Explore, AppState.Market, AppState.Futures,
+  AppState.Addon,
 ]);
 const APP_UPDATE_INTERVAL = (IS_ELECTRON && !IS_LINUX) || IS_ANDROID_DIRECT
   ? 5 * MINUTE
@@ -142,18 +152,24 @@ function App({
   isHardwareModalOpen,
   isCustomizeWalletModalOpen,
   isAgentOpen,
+  isNewsOpen,
   isExploreOpen,
   isMarketOpen,
+  isFuturesEnabled,
+  isAddonEnabled,
   isFuturesOpen,
+  isAddonOpen,
   isPortfolioOpen,
-  currentTokenSlug,
-  marketTokenSlug,
+  currentTokenId,
+  marketTokenId,
   isContentListOpen,
   isFullscreen,
   areSettingsOpen,
+  isSearchOpen,
   theme,
   accentColorIndex,
   isAppReady,
+  isWalletLoading,
 }: StateProps) {
   const {
     closeBackupWalletModal,
@@ -174,25 +190,31 @@ function App({
   const [canPrerenderMain, prerenderMain] = useFlag();
   const forceUpdate = useForceUpdate();
   const isContentListRenderedRef = useRef(isContentListOpen);
+  const { Screen: AddonScreen, Overlays: AddonOverlays } = getUiAddon() ?? {};
 
   const renderingKey = resolveRenderingKey({
     isInactive,
     areSettingsOpen,
     isAgentOpen,
+    isNewsOpen,
     isExploreOpen,
     isMarketOpen,
     isFuturesOpen,
+    isAddonOpen,
     isPortfolioOpen,
-    currentTokenSlug,
-    marketTokenSlug,
+    currentTokenId,
+    marketTokenId,
     isContentListOpen,
     isPortrait,
     appState,
   });
   const withBottomBar = isPortrait && (!IS_EXPLORER || isAppReady) && APP_STATES_WITH_BOTTOM_BAR.has(renderingKey);
-  const hasPortraitToolbar = isPortrait && !IS_EXPLORER;
+  // Explorer shows its toolbar with the bottom bar, once the wallet it shows is ready
+  const hasPortraitToolbar = isPortrait && (!IS_EXPLORER || isAppReady);
   const isToolbarHiddenByScreen = useIsHomeToolbarHidden();
   const isToolbarHidden = !APP_STATES_WITH_HOME_TOOLBAR.has(renderingKey) || isToolbarHiddenByScreen;
+  // The open search of the portrait toolbar covers the whole screen
+  const isCoveredBySearch = hasPortraitToolbar && !isToolbarHidden && isSearchOpen;
   // Screens sharing the bottom bar are sibling tabs, so they cross-fade into each other. The token and list
   // screens are the exception: the bar stays visible, but they slide in, as they have a back button.
   const withSlide = isPortrait && (!withBottomBar || SLIDING_APP_STATES_WITH_BOTTOM_BAR.has(renderingKey));
@@ -261,7 +283,10 @@ function App({
     }
   }, [accountId]);
 
-  const accountContentRef = useAccountContentFade(accountId, !isPortrait || renderingKey === AppState.Main);
+  const accountContentRef = useAccountContentFade(
+    getAccountContentKey(accountId, isWalletLoading),
+    !isPortrait || renderingKey === AppState.Main,
+  );
   const appTheme = useAppTheme(theme);
   useAccentColor('body', appTheme, accentColorIndex);
 
@@ -288,16 +313,14 @@ function App({
             className={styles.mainTab}
             slideClassName={slideFullClassName}
           >
-            <Main
-              key={mainKey}
-              accountId={accountId}
-              isActive={isActive}
-            />
+            <Main key={mainKey} accountId={accountId} />
           </Transition>
         );
       }
       case AppState.Agent:
         return <Agent isActive={isActive} />;
+      case AppState.News:
+        return <Agent isActive={isActive} isNewsTab />;
       case AppState.Explore:
         return <Explore isActive={isActive} />;
       case AppState.Market:
@@ -305,6 +328,8 @@ function App({
       case AppState.Futures:
         // Another account starts its Futures from scratch, so its positions and history load right away
         return <Futures key={accountId} isActive={isActive} />;
+      case AppState.Addon:
+        return AddonScreen && <AddonScreen key={accountId} isActive={isActive} />;
       case AppState.Settings:
         return <Settings isActive={isActive} />;
       case AppState.Portfolio:
@@ -342,6 +367,7 @@ function App({
         renderCount={APP_STATE_RENDER_COUNT}
         shouldCleanup={!withBottomBar}
         className={styles.transitionContainer}
+        isInert={isCoveredBySearch}
         onStop={handleTransitionStop}
         slideClassName={
           buildClassName(styles.appSlide, withBottomBar && styles.appSlide_fastTransition, 'custom-scroll')
@@ -353,9 +379,9 @@ function App({
       {hasPortraitToolbar && (
         <HomeToolbar
           isHidden={isToolbarHidden}
-          isOnFirstBackground={renderingKey === AppState.Agent || renderingKey === AppState.Explore}
-          // The header of the list of chats reaches up under the toolbar
-          isOverScreenHeader={renderingKey === AppState.Agent}
+          isOnFirstBackground={
+            renderingKey === AppState.Agent || renderingKey === AppState.News || renderingKey === AppState.Explore
+          }
         />
       )}
 
@@ -371,7 +397,8 @@ function App({
           />
           <TransferModal />
           <SwapModal />
-          <FuturesModals />
+          {isFuturesEnabled && <FuturesModals />}
+          {isAddonEnabled && AddonOverlays && <AddonOverlays />}
           <MintCardModal />
           <CustomizeWalletModal isOpen={isCustomizeWalletModalOpen} />
           <SignatureModal />
@@ -413,18 +440,24 @@ export default memo(withGlobal((global): StateProps => {
     isHardwareModalOpen: global.isHardwareModalOpen,
     isCustomizeWalletModalOpen: global.isCustomizeWalletModalOpen,
     isAgentOpen: global.isAgentOpen,
+    isNewsOpen: global.isNewsOpen,
     isExploreOpen: global.isExploreOpen,
     isMarketOpen: global.isMarketOpen,
+    isFuturesEnabled: selectIsFuturesEnabled(global),
+    isAddonEnabled: selectIsAddonEnabled(global),
     isFuturesOpen: global.isFuturesOpen,
+    isAddonOpen: global.isAddonOpen,
     isPortfolioOpen: global.isPortfolioOpen,
-    currentTokenSlug: selectCurrentAccountState(global)?.currentTokenSlug,
-    marketTokenSlug: global.marketTokenSlug,
+    currentTokenId: selectCurrentAccountState(global)?.currentTokenId,
+    marketTokenId: global.marketTokenId,
     isContentListOpen: selectIsContentListOpen(global),
     areSettingsOpen: global.areSettingsOpen,
+    isSearchOpen: Boolean(global.search?.isOpen),
     isFullscreen: Boolean(global.isFullscreen),
     theme: global.settings.theme,
     accentColorIndex: selectCurrentAccountSettings(global)?.accentColorIndex,
     isAppReady: selectCurrentAccountState(global)?.isAppReady,
+    isWalletLoading: selectIsCurrentWalletLoading(global),
   };
 })(App));
 
@@ -432,12 +465,14 @@ function resolveRenderingKey({
   isInactive,
   areSettingsOpen,
   isAgentOpen,
+  isNewsOpen,
   isExploreOpen,
   isMarketOpen,
   isFuturesOpen,
+  isAddonOpen,
   isPortfolioOpen,
-  currentTokenSlug,
-  marketTokenSlug,
+  currentTokenId,
+  marketTokenId,
   isContentListOpen,
   isPortrait,
   appState,
@@ -445,12 +480,14 @@ function resolveRenderingKey({
   isInactive: boolean;
   areSettingsOpen?: boolean;
   isAgentOpen?: boolean;
+  isNewsOpen?: boolean;
   isExploreOpen?: boolean;
   isMarketOpen?: boolean;
   isFuturesOpen?: boolean;
+  isAddonOpen?: boolean;
   isPortfolioOpen?: boolean;
-  currentTokenSlug?: string;
-  marketTokenSlug?: string;
+  currentTokenId?: string;
+  marketTokenId?: string;
   isContentListOpen: boolean;
   isPortrait: boolean;
   appState: AppState;
@@ -458,16 +495,18 @@ function resolveRenderingKey({
   if (isInactive) return AppState.Inactive;
   if (areSettingsOpen && isPortrait) return AppState.Settings;
   if (isAgentOpen && isPortrait) return AppState.Agent;
+  if (isNewsOpen && isPortrait) return AppState.News;
   if (isExploreOpen && isPortrait) return AppState.Explore;
   // A token opened from the market shows on top of the showcase, so the market tab stays selected.
   // A token opened in the wallet stays behind the market, like behind Explore
   if (isMarketOpen && isPortrait) {
-    return currentTokenSlug && currentTokenSlug === marketTokenSlug ? AppState.TokenInfo : AppState.Market;
+    return currentTokenId && currentTokenId === marketTokenId ? AppState.TokenInfo : AppState.Market;
   }
   if (isFuturesOpen && isPortrait) return AppState.Futures;
+  if (isAddonOpen && isPortrait) return AppState.Addon;
   if (isPortfolioOpen && isPortrait) return AppState.Portfolio;
   // In landscape the token screen lives inside the main content, next to the wallet overview
-  if (currentTokenSlug && isPortrait && appState === AppState.Main) return AppState.TokenInfo;
+  if (currentTokenId && isPortrait && appState === AppState.Main) return AppState.TokenInfo;
   if (isContentListOpen && isPortrait && appState === AppState.Main) return AppState.ContentList;
   return appState;
 }

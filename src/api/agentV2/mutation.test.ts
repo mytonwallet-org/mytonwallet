@@ -1,4 +1,5 @@
 import { AgentV2CompatibilityError, AgentV2ContractError } from './protocol/wireReader';
+import { AgentV2ConsentRequiredError } from './errors';
 import { AgentV2HttpError } from './identity';
 import { runSafeAgentV2Operation } from './mutation';
 import { AgentV2StreamProtocolError, AgentV2StreamTransportError } from './ndjson';
@@ -41,6 +42,8 @@ describe('Agent V2 worker mutation results', () => {
     [new AgentV2ContractError('private-path'), 'invalid_event', false],
     [new SyntaxError('private JSON body'), 'invalid_event', false],
     [new AgentV2CompatibilityError('private-boundary', 'future-version'), 'client_update_required', false],
+    // The consent the Agent needs reaches the host by its code, as from a run
+    [new AgentV2ConsentRequiredError(), 'consent_required', false],
     [new AgentV2StreamProtocolError('sequence gap', true), 'invalid_event', true],
     [new DOMException('private reason', 'AbortError'), 'run_interrupted', false],
     [new AgentV2StreamTransportError('read failed', { cause: new DOMException('stop', 'AbortError') }),

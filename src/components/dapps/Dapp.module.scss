@@ -166,19 +166,12 @@ $labelSidePadding: 0.5rem;
   white-space: nowrap;
 }
 
-// Breaking anywhere lets the name wrap down to a single character, so it never widens the account pill's minimum.
-// The one-line clamp still shows it on a single line with an ellipsis. `word-break: break-all` fills that line to
-// the edge; `overflow-wrap: anywhere` would move a long word after a space to the hidden second line whole,
-// ending the visible line early with empty space before the pill edge.
+// The track can shrink to nothing, so the wallet name never widens the account pill's minimum, and it grows to the
+// whole name when the pill has room. A one-line `-webkit-line-clamp` with `word-break: break-all` is no substitute:
+// Chrome with `CSSLineClampLineBreakingEllipsis` breaks the name even in a box exactly as wide as it.
 .headerPillWalletName {
-  @supports (-webkit-line-clamp: 1) {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 1;
-
-    word-break: break-all;
-    white-space: normal;
-  }
+  display: grid;
+  grid-template-columns: minmax(0, max-content);
 }
 
 .headerPillLink {

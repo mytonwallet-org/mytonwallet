@@ -67,7 +67,9 @@ public final class AccountTypePickerVC: CreateWalletBaseVC {
     }
 
     private func createWallet() {
-        authorize(.createWallet) { [weak self] enclaveToken in
+        // The token is spent only once the user has copied the words down and passed the
+        // check on them.
+        authorize(.createWallet, sessionKind: .userPacedFlow) { [weak self] enclaveToken in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 do {
@@ -101,7 +103,6 @@ public final class AccountTypePickerVC: CreateWalletBaseVC {
                     AppActions.showHome(popToRoot: true)
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
                         AppActions.showToast(
-                            style: .large,
                             icon: .symbolImage("plus"),
                             message: lang("Subwallet Created"),
                             actionTitle: lang("Set Name")
@@ -118,7 +119,8 @@ public final class AccountTypePickerVC: CreateWalletBaseVC {
     }
 
     private func importWallet() {
-        authorize(.importWallet) { [weak self] enclaveToken in
+        // The token is spent only once the whole mnemonic has been typed in.
+        authorize(.importWallet, sessionKind: .userPacedFlow) { [weak self] enclaveToken in
             guard let self else { return }
             let introModel = IntroModel(
                 network: network,
@@ -131,6 +133,7 @@ public final class AccountTypePickerVC: CreateWalletBaseVC {
 
     private func authorize(
         _ action: AccountTypePickerAuthorizationAction,
+        sessionKind: AuthSessionKind = .oneShot,
         onDone: @escaping (EnclaveToken?) -> Void
     ) {
         guard !vcSwitchingInProgress, authorizationState.begin(action) else { return }
@@ -138,6 +141,7 @@ public final class AccountTypePickerVC: CreateWalletBaseVC {
 
         UnlockVC.presentAuth(
             on: self,
+            sessionKind: sessionKind,
             tryBiometricsBeforePresentation: true,
             onDone: onDone,
             cancellable: true,

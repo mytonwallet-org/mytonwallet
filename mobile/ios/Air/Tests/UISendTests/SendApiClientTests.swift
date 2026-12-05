@@ -22,7 +22,7 @@ struct SendApiClientTests {
             }
         ))
         let token = makeToken(
-            slug: "ethereum-usdt",
+            tokenId: "ethereum-usdt",
             chain: .ethereum,
             tokenAddress: "token-contract"
         )
@@ -56,7 +56,7 @@ struct SendApiClientTests {
             }
         ))
         let token = makeToken(
-            slug: "ethereum-usdt",
+            tokenId: "ethereum-usdt",
             chain: .ethereum,
             tokenAddress: "token-contract"
         )
@@ -91,7 +91,7 @@ struct SendApiClientTests {
                 throw TestError.unexpectedCall
             }
         ))
-        let token = makeToken(slug: "toncoin", chain: .ton)
+        let token = makeToken(tokenId: "ton:native", chain: .ton)
 
         await #expect(throws: ApiAnyDisplayError.invalidStateInit) {
             try await flow.validateDraft(TokenSendDraftRequest(
@@ -117,7 +117,7 @@ struct SendApiClientTests {
                 throw TestError.unexpectedCall
             }
         ))
-        let token = makeToken(slug: "toncoin", chain: .ton)
+        let token = makeToken(tokenId: "ton:native", chain: .ton)
 
         let result = try await flow.validateDraft(TokenSendDraftRequest(
             accountId: "account",
@@ -152,7 +152,7 @@ struct SendApiClientTests {
             }
         ))
         let token = makeToken(
-            slug: "solana-usdc",
+            tokenId: "solana-usdc",
             chain: .solana,
             tokenAddress: "mint"
         )
@@ -448,14 +448,14 @@ private enum TestError: Error {
 }
 
 private func makeToken(
-    slug: String,
+    tokenId: String,
     chain: ApiChain,
     tokenAddress: String? = nil
 ) -> ApiToken {
     ApiToken(
-        slug: slug,
-        name: slug,
-        symbol: slug,
+        tokenId: tokenId,
+        name: tokenId,
+        symbol: tokenId,
         decimals: 9,
         chain: chain,
         tokenAddress: tokenAddress

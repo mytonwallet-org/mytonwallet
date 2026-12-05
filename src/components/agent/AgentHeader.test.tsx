@@ -28,14 +28,14 @@ describe('AgentHeader', () => {
     portals.remove();
   });
 
-  function findSupportButton() {
-    return root.querySelector<HTMLButtonElement>('button[aria-label="$agent_support_contact"]');
+  async function openMenu() {
+    root.querySelector<HTMLButtonElement>('button[aria-label="Open Menu"]')!.click();
+    await pause(50);
+    return [...portals.querySelectorAll('button')];
   }
 
   async function getMenuItemTexts() {
-    root.querySelector<HTMLButtonElement>('button[aria-label="Open Menu"]')!.click();
-    await pause(50);
-    return [...portals.querySelectorAll('button')].map(({ textContent }) => textContent);
+    return (await openMenu()).map(({ textContent }) => textContent);
   }
 
   it('shows its title content in the title\'s place', async () => {
@@ -46,31 +46,35 @@ describe('AgentHeader', () => {
     expect(root.querySelector('[role="heading"]')).toBeNull();
   });
 
-  it('calls support from its button, which the chat menu does not repeat', async () => {
+  it('calls support from the first item of the chat menu, with no button of its own', async () => {
     const onRequestSupport = jest.fn();
     TeactDOM.render(
-      <AgentHeader isMenuVisible canRequestSupport onRequestSupport={onRequestSupport} onDelete={jest.fn()} />,
+      <AgentHeader
+        isMenuVisible
+        canRequestSupport
+        onRequestSupport={onRequestSupport}
+        onReportProblem={jest.fn()}
+        onDelete={jest.fn()}
+      />,
       root,
     );
     await pause(20);
 
-    const button = findSupportButton()!;
-    expect(button.disabled).toBe(false);
-    // It stands before the "…" button
-    expect(button.nextElementSibling!.getAttribute('aria-label')).toBe('Open Menu');
-    button.click();
-    expect(onRequestSupport).toHaveBeenLastCalledWith('header');
-
-    expect(await getMenuItemTexts()).toEqual(['Delete Chat']);
-    expect(onRequestSupport).toHaveBeenCalledTimes(1);
+    expect(root.querySelector('button[aria-label="$agent_support_contact"]')).toBeNull();
+    const items = await openMenu();
+    expect(items.map(({ textContent }) => textContent)).toEqual([
+      '$agent_support_contact', 'Report a Problem', 'Delete Chat',
+    ]);
+    expect(items[0].disabled).toBe(false);
+    items[0].click();
+    expect(onRequestSupport).toHaveBeenLastCalledWith('menu');
   });
 
-  it('shows the support button without the "…" button while the menu has nothing to offer', async () => {
+  it('shows the "…" button for support alone', async () => {
     TeactDOM.render(<AgentHeader isMenuVisible canRequestSupport onRequestSupport={jest.fn()} />, root);
     await pause(20);
 
-    expect(findSupportButton()!.disabled).toBe(false);
-    expect(root.querySelector('button[aria-label="Open Menu"]')).toBeNull();
+    expect(await getMenuItemTexts()).toEqual(['$agent_support_contact']);
   });
 
   it('disables support while the chat cannot call it', async () => {
@@ -78,14 +82,15 @@ describe('AgentHeader', () => {
     TeactDOM.render(<AgentHeader isMenuVisible onRequestSupport={onRequestSupport} onDelete={jest.fn()} />, root);
     await pause(20);
 
-    expect(findSupportButton()!.disabled).toBe(true);
+    const [supportItem] = await openMenu();
+    expect(supportItem.textContent).toBe('$agent_support_contact');
+    expect(supportItem.disabled).toBe(true);
   });
 
   it('has no support without `onRequestSupport`', async () => {
     TeactDOM.render(<AgentHeader isMenuVisible canRequestSupport onDelete={jest.fn()} />, root);
     await pause(20);
 
-    expect(findSupportButton()).toBeNull();
     expect(await getMenuItemTexts()).toEqual(['Delete Chat']);
   });
 
@@ -101,7 +106,7 @@ describe('AgentHeader', () => {
     expect(onBack).toHaveBeenCalledTimes(1);
   });
 
-  it('has no Back button on the chat list', async () => {
+  it('has no Back button on a screen without the way back', async () => {
     TeactDOM.render(<AgentHeader isScrolled={false} />, root);
     await pause(20);
 

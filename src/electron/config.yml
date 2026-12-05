@@ -71,6 +71,15 @@ win:
       arch:
         - x64
   icon: "public/icon-electron-windows.ico"
+  signtoolOptions:
+    # Signs at build time, so the executables inside the installer are signed too and latest.yml
+    # describes signed bytes. The hook signs only when the release workflow sets WIN_SIGN=1.
+    sign: "./dev/electronWinSign.cjs"
+    signingHashAlgorithms: ["sha256"]
+    # Without it in app-update.yml NsisUpdater installs any bytes matching latest.yml, signed or not.
+    # Must match the DigiCert certificate subject, or every installed client refuses every update.
+    publisherName:
+      - "CN=ANYWAY LABS - FZCO, O=ANYWAY LABS - FZCO, L=Dubai, C=AE"
 nsis:
   oneClick: false
   createDesktopShortcut: true

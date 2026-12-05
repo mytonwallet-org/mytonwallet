@@ -14,7 +14,7 @@ struct TransactionAddressDisplayTests {
 
     @Test
     func `burn hides implementation address everywhere`() {
-        let activity = makeActivity(type: .burn, slug: TONCOIN_SLUG)
+        let activity = makeActivity(type: .burn, tokenId: TONCOIN_TOKEN_ID)
 
         #expect(!activity.shouldShowTransactionAddress(in: .list))
         #expect(!activity.shouldShowTransactionAddress(in: .details))
@@ -31,11 +31,11 @@ struct TransactionAddressDisplayTests {
 
     private func makeActivity(
         type: ApiTransactionType?,
-        slug: String = TONCOIN_SLUG,
+        tokenId: String = TONCOIN_TOKEN_ID,
         amount: BigInt = BigInt(1)
     ) -> ApiActivity {
         .transaction(.init(
-            id: "transaction-address-display-\(type?.rawValue ?? "transfer")-\(slug)",
+            id: "transaction-address-display-\(type?.rawValue ?? "transfer")-\(tokenId)",
             kind: "transaction",
             externalMsgHashNorm: nil,
             timestamp: 0,
@@ -45,7 +45,7 @@ struct TransactionAddressDisplayTests {
             comment: nil,
             encryptedComment: nil,
             fee: BigInt(0),
-            slug: slug,
+            tokenId: tokenId,
             isIncoming: false,
             normalizedAddress: nil,
             type: type,

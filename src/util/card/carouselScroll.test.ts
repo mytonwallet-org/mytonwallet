@@ -12,6 +12,7 @@ let viewport: HTMLDivElement;
 let carousel: CarouselScroll;
 let isMoving: boolean;
 const onSettle = jest.fn();
+const onSelectedChange = jest.fn();
 
 beforeEach(() => {
   jest.useFakeTimers();
@@ -55,14 +56,16 @@ function startCarousel(accountIds: string[], isMotionDisabled = false) {
     getAccountIds: () => accountIds,
     getStartAccountId: () => accountIds[0],
     getIsMotionDisabled: () => isMotionDisabled,
-    onSelectedChange: jest.fn(),
+    onSelectedChange,
     onMovingChange: (value) => {
       isMoving = value;
     },
     onSettle,
+    onCardWidthChange: jest.fn(),
   });
 
   onSettle.mockClear();
+  onSelectedChange.mockClear();
 }
 
 function dispatchTouch(type: string, touches: unknown[], target: EventTarget = viewport) {
@@ -376,6 +379,27 @@ describe('alignment with the current account', () => {
     carousel.alignToAccount('second');
     await jest.advanceTimersByTimeAsync(500);
 
+    expect(onSettle).toHaveBeenLastCalledWith('second');
+  });
+
+  it('keeps the selected card when the hidden viewport reports a scroll', async () => {
+    startCarousel(['first', 'second', 'third']);
+    carousel.alignToAccount('second');
+    await jest.advanceTimersByTimeAsync(500);
+    jest.spyOn(viewport, 'clientWidth', 'get').mockReturnValue(0);
+    jest.spyOn(viewport, 'scrollLeft', 'get').mockReturnValue(0);
+    viewport.dispatchEvent(new Event('scroll'));
+    await jest.advanceTimersByTimeAsync(500);
+
+    expect(onSettle).toHaveBeenLastCalledWith('second');
+  });
+
+  it('does not report the cards it passes while following the current account', async () => {
+    startCarousel(['first', 'second', 'third']);
+    carousel.alignToAccount('second');
+    await jest.advanceTimersByTimeAsync(500);
+
+    expect(onSelectedChange).not.toHaveBeenCalled();
     expect(onSettle).toHaveBeenLastCalledWith('second');
   });
 

@@ -217,7 +217,7 @@ describe('parseUtxoTransaction', () => {
     expect(activity.shouldHide).toBe(false);
     expect(activity.fromAddress).toBe(ZEC_SENDER);
     expect(activity.toAddress).toBe(ZEC_RECIPIENT);
-    expect(activity.slug).toBe('zec');
+    expect(activity.tokenId).toBe('zcash:native');
   });
 
   it('parses Zcash outgoing send with change and isOwn vin from sender address history', () => {

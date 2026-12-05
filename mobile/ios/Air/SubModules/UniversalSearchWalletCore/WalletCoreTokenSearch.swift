@@ -16,12 +16,12 @@ public struct WalletCoreTokenSearch {
         accountID: String,
         tokens: [ApiToken],
         balances: [MTokenBalance],
-        trackedTokenSlugs: Set<String>
+        trackedTokenIds: Set<String>
     ) {
         let documents = WalletCoreTokenSearchDocuments.documents(
             tokens: tokens,
             balances: balances,
-            trackedTokenSlugs: trackedTokenSlugs,
+            trackedTokenIds: trackedTokenIds,
             interactions: interactionStore.records(scopeID: accountID)
         )
         index = UniversalSearchIndex(documents: documents, reusing: index)
@@ -29,13 +29,13 @@ public struct WalletCoreTokenSearch {
 
     public func search(_ query: String) -> [String] {
         engine.search(query, in: index).compactMap {
-            $0.document.attributeValue(for: WalletCoreSearchAttributeKey.tokenSlug)
+            $0.document.attributeValue(for: WalletCoreSearchAttributeKey.tokenId)
         }
     }
 
-    public func recordSelection(tokenSlug: String, accountID: String) {
+    public func recordSelection(tokenId: String, accountID: String) {
         interactionStore.recordSelection(
-            of: WalletCoreTokenSearchDocuments.entityID(tokenSlug: tokenSlug),
+            of: WalletCoreTokenSearchDocuments.entityID(tokenId: tokenId),
             scopeID: accountID
         )
     }

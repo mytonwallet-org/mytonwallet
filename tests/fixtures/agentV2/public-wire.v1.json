@@ -2,6 +2,19 @@
   "schemaVersion": 1,
   "fixtures": [
     {
+      "schema": "AgentSupportStreamEventV2",
+      "valid": [
+        { "type": "ready" },
+        { "type": "support_changed", "threadId": "11111111-1111-4111-8111-111111111111" },
+        { "type": "heartbeat" }
+      ],
+      "invalid": [
+        { "type": "support_changed" },
+        { "type": "support_changed", "threadId": "invalid" },
+        { "type": "support_changed", "threadId": "11111111-1111-4111-8111-111111111111", "text": "Private reply" }
+      ]
+    },
+    {
       "schema": "AgentNewsFeedRequestV2",
       "valid": [
         {
@@ -65,7 +78,7 @@
       "schema": "AgentNewsFeedPageV2",
       "valid": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "locale": "en",
           "items": [
             {
@@ -130,7 +143,7 @@
           ]
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "locale": "en",
           "items": [],
           "digests": [
@@ -152,14 +165,14 @@
           ]
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "locale": "ru",
           "items": []
         }
       ],
       "invalid": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "locale": "en",
           "items": [
             {
@@ -175,13 +188,13 @@
           ]
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "locale": "ru",
           "items": [],
           "nextCursor": ""
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "locale": "en",
           "items": [],
           "digests": [
@@ -195,7 +208,7 @@
           ]
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "locale": "en",
           "items": [],
           "digests": [
@@ -224,7 +237,7 @@
       "schema": "AgentUserQuotaResponseV2",
       "valid": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "quota": {
             "limit": 20,
             "used": 7,
@@ -233,7 +246,7 @@
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "quota": {
             "limit": 20,
             "used": 20,
@@ -244,7 +257,7 @@
       ],
       "invalid": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "quota": {
             "limit": 0,
             "used": 0,
@@ -253,7 +266,7 @@
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "quota": {
             "limit": 20,
             "used": 7,
@@ -262,7 +275,7 @@
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "quota": {
             "limit": 20,
             "used": 7,
@@ -289,7 +302,7 @@
           },
           "productId": "liquid",
           "asset": {
-            "slug": "toncoin",
+            "tokenId": "ton:native",
             "chain": "ton",
             "symbol": "TON",
             "name": "Toncoin",
@@ -315,7 +328,7 @@
           },
           "productId": "ethena",
           "asset": {
-            "slug": "ton-usde",
+            "tokenId": "ton:EQAIb6KmdfdDR7CN1GBqVJuP25iCnLKCvBlJ07Evuu2dzP5f",
             "chain": "ton",
             "symbol": "USDe",
             "decimals": 6
@@ -341,7 +354,7 @@
           },
           "productId": "liquid",
           "asset": {
-            "slug": "toncoin",
+            "tokenId": "ton:native",
             "chain": "ton",
             "symbol": "TON",
             "decimals": 9
@@ -370,14 +383,14 @@
             "activeAccountRef": "account_current"
           },
           "sourceAsset": {
-            "slug": "toncoin",
+            "tokenId": "ton:native",
             "chain": "ton",
             "symbol": "TON",
             "name": "Toncoin",
             "decimals": 9
           },
           "destinationAsset": {
-            "slug": "usdton",
+            "tokenId": "ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs",
             "chain": "ton",
             "symbol": "USDT",
             "name": "Tether USD",
@@ -404,7 +417,7 @@
             "activeAccountRef": "account_current"
           },
           "destinationAsset": {
-            "slug": "trx",
+            "tokenId": "tron:native",
             "chain": "tron",
             "symbol": "TRX",
             "name": "Tron",
@@ -428,12 +441,12 @@
             "activeAccountRef": "account_current"
           },
           "sourceAsset": {
-            "slug": "toncoin",
+            "tokenId": "ton:native",
             "chain": "ton",
             "symbol": "TON"
           },
           "destinationAsset": {
-            "slug": "usdton",
+            "tokenId": "ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs",
             "chain": "ton",
             "symbol": "USDT"
           },
@@ -457,12 +470,12 @@
             "activeAccountRef": "account_current"
           },
           "sourceAsset": {
-            "slug": "toncoin",
+            "tokenId": "ton:native",
             "chain": "ton",
             "symbol": "TON"
           },
           "destinationAsset": {
-            "slug": "usdton",
+            "tokenId": "ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs",
             "chain": "ton",
             "symbol": "USDT"
           },
@@ -487,7 +500,7 @@
             "activeAccountRef": "account_current"
           },
           "destinationAsset": {
-            "slug": "trx",
+            "tokenId": "tron:native",
             "chain": "tron",
             "symbol": "TRX",
             "name": "Tron",
@@ -508,32 +521,32 @@
       "schema": "AgentAvailabilityResponseV2",
       "valid": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "state": "available"
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "state": "capacity_exhausted"
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "state": "capacity_exhausted",
           "resetAt": "2026-07-29T18:00:00.000Z"
         }
       ],
       "invalid": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "state": "available",
           "resetAt": "2026-07-29T18:00:00.000Z"
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "state": "capacity_exhausted",
           "resetAt": "not-a-timestamp"
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "state": "capacity_exhausted",
           "provider": "anthropic"
         }
@@ -543,12 +556,12 @@
       "schema": "AgentCapabilities",
       "valid": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "supportedActions": [],
           "features": []
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "supportedActions": [
             "send",
             "receive",
@@ -560,7 +573,7 @@
           ]
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "supportedActions": [
             "openDapp"
           ],
@@ -575,7 +588,7 @@
           ]
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "supportedActions": [],
           "features": [
             "followups",
@@ -586,25 +599,25 @@
       ],
       "invalid": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "supportedActions": []
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "supportedActions": [
             "legacyWidget"
           ],
           "features": []
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "supportedActions": [],
           "features": [
             "runActivity"
           ]
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "supportedActions": [],
           "features": [],
           "supportedEventTypes": [
@@ -654,7 +667,7 @@
       "valid": [
         {
           "type": "error",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
           "sequence": 2,
           "code": "agent_capacity_exhausted",
@@ -666,7 +679,7 @@
       "invalid": [
         {
           "type": "error",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
           "sequence": 2,
           "code": "agent_capacity_exhausted",
@@ -675,7 +688,7 @@
         },
         {
           "type": "error",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
           "sequence": 2,
           "code": "provider_error",
@@ -689,11 +702,11 @@
       "schema": "AgentDeviceTokenIssueRequestV2",
       "valid": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "deviceId": "11111111-1111-4111-8111-111111111111"
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "deviceId": "11111111-1111-4111-8111-111111111111",
           "context": {
             "platform": "ios",
@@ -705,12 +718,12 @@
       ],
       "invalid": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "deviceId": "not-a-uuid",
           "clientOperationId": "22222222-2222-4222-8222-222222222222"
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "deviceId": "11111111-1111-4111-8111-111111111111",
           "context": {
             "platform": "ios",
@@ -723,30 +736,30 @@
       "schema": "AgentThreadCreateRequestV2",
       "valid": [
         {
-          "protocolVersion": 3
+          "protocolVersion": 4
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "news": {
             "eventId": 1,
             "locale": "ru"
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "news": {
             "eventId": 2147483647,
             "locale": "en"
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "digest": {
             "id": "ru:2026-11-04T08:00:00.000Z"
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "digest": {
             "id": "ru:2026-11-04T08:00:00.000Z",
             "followup": "Что изменилось в сети TON?"
@@ -755,61 +768,61 @@
       ],
       "invalid": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "digest": {
             "id": "ru:2026-11-04T08:00:00.000Z",
             "followup": "What else happened?\n"
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "news": {
             "eventId": 0,
             "locale": "ru"
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "news": {
             "eventId": 2147483648,
             "locale": "en"
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "news": {
             "eventId": 1.5,
             "locale": "en"
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "news": {
             "eventId": "42",
             "locale": "en"
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "news": {
             "eventId": 42,
             "locale": "de"
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "news": {
             "eventId": 42
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "news": {
             "locale": "ru"
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "news": {
             "eventId": 42,
             "locale": "en",
@@ -817,7 +830,7 @@
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "news": {
             "eventId": 42,
             "locale": "ru"
@@ -827,11 +840,11 @@
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "digest": {}
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "digest": {
             "id": "ru:2026-11-04T08:00:00.000Z",
             "headline": "Untrusted title"
@@ -1193,7 +1206,7 @@
       "schema": "AgentThreadListResponseV2",
       "valid": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "threads": [
             {
               "thread": {
@@ -1224,13 +1237,13 @@
           "nextCursor": "eyJpc1Bpbm5lZCI6ZmFsc2UsImxhc3RBY3Rpdml0eUF0IjoiMjAyNi0wNy0xMlQwMDowMDowMC4wMDAwMDBaIiwiaWQiOiIzNDM0MzQzNC0zNDM0LTQ0MzQtODQzNC0zNDM0MzQzNDM0MzQifQ"
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "threads": []
         }
       ],
       "invalid": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "threads": [
             {
               "thread": {
@@ -1247,12 +1260,12 @@
           ]
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "threads": [],
           "nextCursor": "not a cursor"
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "threads": [
             {
               "thread": {
@@ -1274,34 +1287,64 @@
       "schema": "AgentThreadDeleteResponseV2",
       "valid": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "threadId": "33333333-3333-4333-8333-333333333333",
           "duplicate": false
         }
       ],
       "invalid": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "threadId": "33333333-3333-4333-8333-333333333333"
         }
+      ]
+    },
+    {
+      "schema": "AgentThreadSupportCloseRequestV2",
+      "valid": [
+        { "protocolVersion": 4 }
+      ],
+      "invalid": [
+        {},
+        { "protocolVersion": 4, "reason": "user" }
+      ]
+    },
+    {
+      "schema": "AgentThreadSupportCloseResponseV2",
+      "valid": [
+        {
+          "protocolVersion": 4,
+          "thread": {
+            "id": "33333333-3333-4333-8333-333333333333",
+            "revision": 9,
+            "createdAt": "2026-07-12T00:00:00.000Z",
+            "updatedAt": "2026-11-20T09:06:00.000Z",
+            "lastActivityAt": "2026-11-20T09:06:00.000Z",
+            "messageCount": 2,
+            "support": { "state": "closed", "lastOperatorMessageAt": "2026-11-20T09:05:00.000Z" }
+          }
+        }
+      ],
+      "invalid": [
+        { "protocolVersion": 4 }
       ]
     },
     {
       "schema": "AgentTranscriptionRequestV2",
       "valid": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "audio": "YXVkaW8=",
           "format": "webm"
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "audio": "YXVkaW8=",
           "format": "m4a",
           "lang": "ru"
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "audio": "YXVkaW8=",
           "format": "ogg_opus",
           "lang": "zh-Hant-TW"
@@ -1318,33 +1361,33 @@
           "format": "webm"
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "audio": "",
           "format": "webm"
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "audio": "not base64",
           "format": "webm"
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "audio": "YXVkaW8",
           "format": "webm"
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "audio": "YXVkaW8=",
           "format": "mp3"
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "audio": "YXVkaW8=",
           "format": "webm",
           "lang": "ru_RU"
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "audio": "YXVkaW8=",
           "format": "webm",
           "language": "ru"
@@ -1355,38 +1398,38 @@
       "schema": "AgentTranscriptionResponseV2",
       "valid": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "outcome": "transcribed",
           "text": "Send a message"
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "outcome": "no_speech"
         }
       ],
       "invalid": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "outcome": "transcribed"
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "outcome": "transcribed",
           "text": ""
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "outcome": "transcribed",
           "text": "   "
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "outcome": "transcribed",
           "text": "Send a message",
           "provider": "inworld"
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "outcome": "no_speech",
           "text": ""
         }
@@ -1396,89 +1439,119 @@
       "schema": "AgentApiErrorV2",
       "valid": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "error": {
             "code": "recording_too_large",
             "retryable": false
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
+          "error": {
+            "code": "support_rating_unavailable",
+            "retryable": false
+          }
+        },
+        {
+          "protocolVersion": 4,
           "error": {
             "code": "audio_unreadable",
             "retryable": false
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "error": {
             "code": "transcription_unavailable",
             "retryable": true
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "error": {
             "code": "news_unavailable",
             "retryable": true
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "error": {
             "code": "digest_unavailable",
             "retryable": false
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "error": {
             "code": "support_escalation_rate_limited",
             "retryable": false
+          }
+        },
+        {
+          "protocolVersion": 4,
+          "error": {
+            "code": "support_ticket_open_elsewhere",
+            "retryable": false,
+            "threadId": "33333333-3333-4333-8333-333333333333"
           }
         }
       ],
       "invalid": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "error": {
             "code": "recording_too_large",
             "retryable": true
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "error": {
             "code": "audio_unreadable",
             "retryable": true
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "error": {
             "code": "transcription_unavailable",
             "retryable": false
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "error": {
             "code": "news_unavailable",
             "retryable": false
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "error": {
             "code": "digest_unavailable",
             "retryable": true
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "error": {
             "code": "support_escalation_rate_limited",
             "retryable": true
+          }
+        },
+        {
+          "protocolVersion": 4,
+          "error": {
+            "code": "support_ticket_open_elsewhere",
+            "retryable": false
+          }
+        },
+        {
+          "protocolVersion": 4,
+          "error": {
+            "code": "support_ticket_open_elsewhere",
+            "retryable": true,
+            "threadId": "33333333-3333-4333-8333-333333333333"
           }
         }
       ]
@@ -1487,11 +1560,11 @@
       "schema": "AgentProblemReportRequestV2",
       "valid": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "clientOperationId": "44444444-4444-4444-8444-444444444444"
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "clientOperationId": "44444444-4444-4444-8444-444444444444",
           "messageId": "55555555-5555-4555-8555-555555555555",
           "comment": "The balance in the answer is wrong"
@@ -1499,27 +1572,27 @@
       ],
       "invalid": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "clientOperationId": "44444444-4444-4444-8444-444444444444",
           "comment": ""
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "clientOperationId": "44444444-4444-4444-8444-444444444444",
           "comment": "   "
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "clientOperationId": "44444444-4444-4444-8444-444444444444",
           "comment": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "clientOperationId": "44444444-4444-4444-8444-444444444444",
           "messageId": "not-a-uuid"
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "clientOperationId": "44444444-4444-4444-8444-444444444444",
           "transcript": []
         }
@@ -1529,20 +1602,20 @@
       "schema": "AgentAnswerFeedbackRequestV2",
       "valid": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "feedback": "like"
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "feedback": null
         }
       ],
       "invalid": [
         {
-          "protocolVersion": 3
+          "protocolVersion": 4
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "feedback": "helpful"
         }
       ]
@@ -1551,17 +1624,61 @@
       "schema": "AgentAnswerFeedbackResponseV2",
       "valid": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "feedback": "dislike"
         },
         {
-          "protocolVersion": 3
+          "protocolVersion": 4
         }
       ],
       "invalid": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "feedback": null
+        }
+      ]
+    },
+    {
+      "schema": "AgentThreadSupportRatingRequestV2",
+      "valid": [
+        { "protocolVersion": 4, "value": "like" },
+        { "protocolVersion": 4, "value": "dislike" }
+      ],
+      "invalid": [
+        { "protocolVersion": 4 },
+        { "protocolVersion": 4, "value": null },
+        { "protocolVersion": 4, "value": "neutral" }
+      ]
+    },
+    {
+      "schema": "AgentThreadSupportRatingResponseV2",
+      "valid": [
+        {
+          "protocolVersion": 4,
+          "thread": {
+            "id": "33333333-3333-4333-8333-333333333333",
+            "revision": 9,
+            "createdAt": "2026-07-12T00:00:00.000Z",
+            "updatedAt": "2026-11-20T09:06:00.000Z",
+            "lastActivityAt": "2026-11-20T09:06:00.000Z",
+            "messageCount": 2,
+            "support": { "state": "closed", "lastOperatorMessageAt": "2026-11-20T09:05:00.000Z", "rating": "dislike" }
+          }
+        }
+      ],
+      "invalid": [
+        { "protocolVersion": 4 },
+        {
+          "protocolVersion": 4,
+          "thread": {
+            "id": "33333333-3333-4333-8333-333333333333",
+            "revision": 9,
+            "createdAt": "2026-07-12T00:00:00.000Z",
+            "updatedAt": "2026-11-20T09:06:00.000Z",
+            "lastActivityAt": "2026-11-20T09:06:00.000Z",
+            "messageCount": 2,
+            "support": { "state": "closed", "rating": "neutral" }
+          }
         }
       ]
     },
@@ -1569,18 +1686,18 @@
       "schema": "AgentProblemReportResponseV2",
       "valid": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "reportId": "44444444-4444-4444-8444-444444444444",
           "duplicate": false
         }
       ],
       "invalid": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "reportId": "44444444-4444-4444-8444-444444444444"
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "reportId": "not-a-uuid",
           "duplicate": true
         }
@@ -1686,7 +1803,7 @@
             "activeNetwork": "ton"
           },
           "asset": {
-            "slug": "toncoin",
+            "tokenId": "ton:native",
             "chain": "ton"
           },
           "recipient": {
@@ -1708,7 +1825,7 @@
             "activeNetwork": "ton"
           },
           "asset": {
-            "slug": "toncoin",
+            "tokenId": "ton:native",
             "chain": "ton"
           },
           "recipient": {
@@ -1731,7 +1848,7 @@
             "activeNetwork": "ton"
           },
           "asset": {
-            "slug": "toncoin",
+            "tokenId": "ton:native",
             "chain": "ton"
           },
           "recipient": {
@@ -1754,7 +1871,7 @@
             "activeNetwork": "ton"
           },
           "asset": {
-            "slug": "toncoin",
+            "tokenId": "ton:native",
             "chain": "ton"
           },
           "localDraftRequired": false,
@@ -1791,7 +1908,7 @@
             "activeNetwork": "ton"
           },
           "asset": {
-            "slug": "toncoin",
+            "tokenId": "ton:native",
             "chain": "ton"
           },
           "recipient": {
@@ -1816,7 +1933,7 @@
             "activeNetwork": "ton"
           },
           "asset": {
-            "slug": "toncoin",
+            "tokenId": "ton:native",
             "chain": "ton"
           },
           "recipient": {
@@ -1853,7 +1970,7 @@
             "activeNetwork": "ton"
           },
           "asset": {
-            "slug": "toncoin",
+            "tokenId": "ton:native",
             "chain": "ton"
           },
           "recipient": {
@@ -1917,13 +2034,13 @@
           "labelCode": "open_swap",
           "effect": "open_swap",
           "sourceAsset": {
-            "slug": "toncoin",
+            "tokenId": "ton:native",
             "chain": "ton",
             "symbol": "TON",
             "decimals": 9
           },
           "destinationAsset": {
-            "slug": "usdton",
+            "tokenId": "ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs",
             "chain": "ton",
             "symbol": "USDT",
             "decimals": 6
@@ -1944,7 +2061,7 @@
           "labelCode": "open_swap",
           "effect": "open_swap",
           "destinationAsset": {
-            "slug": "trx",
+            "tokenId": "tron:native",
             "chain": "tron",
             "symbol": "TRX",
             "name": "Tron",
@@ -2004,7 +2121,7 @@
       "schema": "AgentFeatureCapabilitiesResponseV2",
       "valid": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "walletQuery": {
             "status": "available",
             "filterCatalog": {
@@ -2015,31 +2132,72 @@
           },
           "problemReport": {
             "status": "available"
+          },
+          "supportHandoff": {
+            "status": "available"
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "walletQuery": {
             "status": "disabled"
           },
           "problemReport": {
             "status": "disabled"
           }
+        },
+        {
+          "protocolVersion": 4,
+          "walletQuery": {
+            "status": "disabled"
+          },
+          "problemReport": {
+            "status": "available"
+          },
+          "supportHandoff": {
+            "status": "disabled"
+          }
+        },
+        {
+          "protocolVersion": 4,
+          "walletQuery": { "status": "disabled" },
+          "problemReport": { "status": "available" },
+          "supportHandoff": {
+            "status": "available",
+            "replyTime": { "isOnShift": true, "typicalFirstReplySeconds": 540, "nextShiftStartsAt": null }
+          }
+        },
+        {
+          "protocolVersion": 4,
+          "walletQuery": { "status": "disabled" },
+          "problemReport": { "status": "available" },
+          "supportHandoff": {
+            "status": "available",
+            "replyTime": {
+              "isOnShift": false, "typicalFirstReplySeconds": null, "nextShiftStartsAt": "2026-12-01T06:00:00.000Z"
+            }
+          }
         }
       ],
       "invalid": [
         {
-          "protocolVersion": 3
+          "protocolVersion": 4,
+          "walletQuery": { "status": "disabled" },
+          "problemReport": { "status": "available" },
+          "supportHandoff": { "status": "available", "replyTime": { "isOnShift": true } }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4
+        },
+        {
+          "protocolVersion": 4,
           "walletQuery": "available",
           "problemReport": {
             "status": "available"
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "walletQuery": {
             "status": "available"
           },
@@ -2048,13 +2206,13 @@
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "walletQuery": {
             "status": "disabled"
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "walletQuery": {
             "status": "disabled"
           },
@@ -2063,7 +2221,19 @@
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
+          "walletQuery": {
+            "status": "disabled"
+          },
+          "problemReport": {
+            "status": "disabled"
+          },
+          "supportHandoff": {
+            "status": "enabled"
+          }
+        },
+        {
+          "protocolVersion": 4,
           "walletQuery": {
             "status": "disabled"
           },
@@ -2187,7 +2357,7 @@
             "marketQuote": {
               "status": "resolved",
               "asset": {
-                "slug": "toncoin",
+                "tokenId": "ton:native",
                 "chain": "ton",
                 "symbol": "TON",
                 "name": "Toncoin"
@@ -2207,7 +2377,7 @@
             "marketQuote": {
               "status": "price_unavailable",
               "asset": {
-                "slug": "unknown",
+                "tokenId": "ton:EQAREREREREREREREREREREREREREREREREREREREREeYT",
                 "chain": "ton",
                 "symbol": "UNK"
               },
@@ -2224,12 +2394,12 @@
               "status": "ambiguous",
               "candidates": [
                 {
-                  "slug": "usdt-ton",
+                  "tokenId": "ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs",
                   "chain": "ton",
                   "symbol": "USDT"
                 },
                 {
-                  "slug": "usdt-tron",
+                  "tokenId": "tron:TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
                   "chain": "tron",
                   "symbol": "USDT"
                 }
@@ -2268,12 +2438,12 @@
           "arguments": {
             "swapReady": {
               "sourceAsset": {
-                "slug": "toncoin",
+                "tokenId": "ton:native",
                 "chain": "ton",
                 "symbol": "TON"
               },
               "destinationAsset": {
-                "slug": "usdton",
+                "tokenId": "ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs",
                 "chain": "ton",
                 "symbol": "USDT"
               },
@@ -2358,12 +2528,12 @@
               "field": "destination_asset",
               "candidates": [
                 {
-                  "slug": "usdton",
+                  "tokenId": "ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs",
                   "chain": "ton",
                   "symbol": "USDT"
                 },
                 {
-                  "slug": "trx-usdt",
+                  "tokenId": "tron:TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
                   "chain": "tron",
                   "symbol": "USDT"
                 }
@@ -3008,7 +3178,7 @@
           "allocations": [
             {
               "asset": {
-                "slug": "toncoin",
+                "tokenId": "ton:native",
                 "chain": "ton",
                 "symbol": "TON",
                 "decimals": 9
@@ -3028,7 +3198,7 @@
               "chain": "ton",
               "label": "TON",
               "asset": {
-                "slug": "toncoin",
+                "tokenId": "ton:native",
                 "chain": "ton",
                 "symbol": "TON",
                 "decimals": 9
@@ -3048,7 +3218,7 @@
               "chain": "ton",
               "label": "MYSTERY",
               "asset": {
-                "slug": "mystery",
+                "tokenId": "ton:EQAiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIp3C",
                 "chain": "ton",
                 "symbol": "MYSTERY",
                 "decimals": 9
@@ -3127,7 +3297,7 @@
           "allocations": [
             {
               "asset": {
-                "slug": "toncoin",
+                "tokenId": "ton:native",
                 "chain": "ton",
                 "symbol": "TON",
                 "decimals": 9
@@ -3147,7 +3317,7 @@
               "chain": "ton",
               "label": "TON",
               "asset": {
-                "slug": "toncoin",
+                "tokenId": "ton:native",
                 "chain": "ton",
                 "symbol": "TON",
                 "decimals": 9
@@ -3167,7 +3337,7 @@
               "chain": "ton",
               "label": "MYSTERY",
               "asset": {
-                "slug": "mystery",
+                "tokenId": "ton:EQAiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIp3C",
                 "chain": "ton",
                 "symbol": "MYSTERY",
                 "decimals": 9
@@ -3744,7 +3914,7 @@
           "allocations": [
             {
               "asset": {
-                "slug": "toncoin",
+                "tokenId": "ton:native",
                 "chain": "ton",
                 "symbol": "TON",
                 "decimals": 9
@@ -3764,7 +3934,7 @@
               "chain": "ton",
               "label": "TON",
               "asset": {
-                "slug": "toncoin",
+                "tokenId": "ton:native",
                 "chain": "ton",
                 "symbol": "TON",
                 "decimals": 9
@@ -3784,7 +3954,7 @@
               "chain": "ton",
               "label": "MYSTERY",
               "asset": {
-                "slug": "mystery",
+                "tokenId": "ton:EQAiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIp3C",
                 "chain": "ton",
                 "symbol": "MYSTERY",
                 "decimals": 9
@@ -4130,7 +4300,7 @@
             "schemaVersion": 1,
             "productId": "stakee gram",
             "asset": {
-              "slug": "gram",
+              "tokenId": "ton:native",
               "chain": "ton",
               "symbol": "GRAM"
             }
@@ -4156,7 +4326,7 @@
             "schemaVersion": 1,
             "productId": "stakee-gram",
             "asset": {
-              "slug": "gram",
+              "tokenId": "ton:native",
               "chain": "ton",
               "symbol": "GRAM"
             }
@@ -4188,7 +4358,7 @@
             "selector": {
               "kind": "asset",
               "asset": {
-                "slug": "toncoin",
+                "tokenId": "ton:native",
                 "chain": "ton",
                 "symbol": "TON"
               }
@@ -4212,7 +4382,7 @@
       "schema": "AgentToolResultRequestV2",
       "valid": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "54545454-5454-4454-8454-545454545454",
           "threadId": "55555555-5555-4555-8555-555555555555",
           "toolCallId": "51515151-5151-4151-8151-515151515151",
@@ -4272,7 +4442,7 @@
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "54545454-5454-4454-8454-545454545454",
           "threadId": "55555555-5555-4555-8555-555555555555",
           "toolCallId": "51515151-5151-4151-8151-515151515151",
@@ -4307,7 +4477,7 @@
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "54545454-5454-4454-8454-545454545454",
           "threadId": "55555555-5555-4555-8555-555555555555",
           "toolCallId": "51515151-5151-4151-8151-515151515151",
@@ -4326,7 +4496,7 @@
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "54545454-5454-4454-8454-545454545454",
           "threadId": "55555555-5555-4555-8555-555555555555",
           "toolCallId": "51515151-5151-4151-8151-515151515151",
@@ -4345,7 +4515,7 @@
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "54545454-5454-4454-8454-545454545454",
           "threadId": "55555555-5555-4555-8555-555555555555",
           "toolCallId": "51515151-5151-4151-8151-515151515151",
@@ -4364,7 +4534,7 @@
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "54545454-5454-4454-8454-545454545454",
           "threadId": "55555555-5555-4555-8555-555555555555",
           "toolCallId": "51515151-5151-4151-8151-515151515151",
@@ -4440,7 +4610,7 @@
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "54545454-5454-4454-8454-545454545454",
           "threadId": "55555555-5555-4555-8555-555555555555",
           "toolCallId": "51515151-5151-4151-8151-515151515151",
@@ -4456,7 +4626,7 @@
       ],
       "invalid": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "54545454-5454-4454-8454-545454545454",
           "threadId": "55555555-5555-4555-8555-555555555555",
           "toolCallId": "51515151-5151-4151-8151-515151515151",
@@ -4470,7 +4640,7 @@
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "54545454-5454-4454-8454-545454545454",
           "threadId": "55555555-5555-4555-8555-555555555555",
           "toolCallId": "51515151-5151-4151-8151-515151515151",
@@ -4491,7 +4661,7 @@
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "64646464-6464-4464-8464-646464646464",
           "threadId": "65656565-6565-4565-8565-656565656565",
           "toolCallId": "61616161-6161-4161-8161-616161616161",
@@ -4523,7 +4693,7 @@
               "status": "available",
               "productId": "stakee-gram",
               "asset": {
-                "slug": "gram",
+                "tokenId": "ton:native",
                 "chain": "ton",
                 "symbol": "GRAM"
               },
@@ -4535,7 +4705,7 @@
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "64646464-6464-4464-8464-646464646464",
           "threadId": "65656565-6565-4565-8565-656565656565",
           "toolCallId": "61616161-6161-4161-8161-616161616161",
@@ -4571,7 +4741,7 @@
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "64646464-6464-4464-8464-646464646464",
           "threadId": "65656565-6565-4565-8565-656565656565",
           "toolCallId": "61616161-6161-4161-8161-616161616161",
@@ -4592,7 +4762,7 @@
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "threadId": "22222222-2222-4222-8222-222222222222",
           "toolCallId": "44444444-4444-4444-8444-444444444444",
@@ -4613,7 +4783,7 @@
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "threadId": "22222222-2222-4222-8222-222222222222",
           "toolCallId": "44444444-4444-4444-8444-444444444444",
@@ -4634,7 +4804,7 @@
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "threadId": "22222222-2222-4222-8222-222222222222",
           "toolCallId": "44444444-4444-4444-8444-444444444444",
@@ -4741,7 +4911,7 @@
       "schema": "AgentRunRequestV2",
       "valid": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "clientRunId": "00000000-0000-4000-8000-000000000001",
           "expectedThreadRevision": 0,
           "context": {
@@ -4774,7 +4944,7 @@
             ]
           },
           "capabilities": {
-            "protocolVersion": 3,
+            "protocolVersion": 4,
             "supportedActions": [
               "receive"
             ],
@@ -4822,7 +4992,7 @@
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "clientRunId": "00000000-0000-4000-8000-000000000001",
           "expectedThreadRevision": 0,
           "context": {
@@ -4871,7 +5041,7 @@
             ]
           },
           "capabilities": {
-            "protocolVersion": 3,
+            "protocolVersion": 4,
             "supportedActions": [
               "receive"
             ],
@@ -4935,7 +5105,7 @@
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "clientRunId": "00000000-0000-4000-8000-000000000001",
           "expectedThreadRevision": 0,
           "context": {
@@ -5016,7 +5186,7 @@
             ]
           },
           "capabilities": {
-            "protocolVersion": 3,
+            "protocolVersion": 4,
             "supportedActions": [
               "receive"
             ],
@@ -5112,7 +5282,7 @@
           }
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "clientRunId": "00000000-0000-4000-8000-000000000001",
           "expectedThreadRevision": 0,
           "input": {
@@ -5132,7 +5302,53 @@
             }
           },
           "capabilities": {
-            "protocolVersion": 3,
+            "protocolVersion": 4,
+            "supportedActions": [],
+            "features": [
+              "supportHandoff",
+              "supportTicketOpenElsewhere"
+            ]
+          },
+          "walletContext": {
+            "mode": "none",
+            "reason": "noConsent"
+          },
+          "entryPoint": {
+            "kind": "supportRequest",
+            "source": "header"
+          }
+        },
+        {
+          "protocolVersion": 4,
+          "clientRunId": "00000000-0000-4000-8000-000000000001",
+          "expectedThreadRevision": 0,
+          "input": {
+            "kind": "append",
+            "message": {
+              "id": "00000000-0000-4000-8000-000000000002",
+              "text": "Please connect me to support."
+            }
+          },
+          "context": {
+            "platform": "android",
+            "client": "native",
+            "lang": "en",
+            "baseCurrency": "USD",
+            "permissions": {
+              "agentConsentAccepted": false
+            },
+            "supportContext": {
+              "network": "testnet",
+              "recentErrors": [
+                {
+                  "at": "2026-11-30T19:00:00.000Z",
+                  "message": "Swap failed: insufficient TON for fees"
+                }
+              ]
+            }
+          },
+          "capabilities": {
+            "protocolVersion": 4,
             "supportedActions": [],
             "features": [
               "supportHandoff"
@@ -5144,11 +5360,182 @@
           },
           "entryPoint": {
             "kind": "supportRequest",
-            "source": "header"
+            "source": "menu"
           }
         }
       ],
-      "invalid": []
+      "invalid": [
+        {
+          "protocolVersion": 4,
+          "clientRunId": "00000000-0000-4000-8000-000000000001",
+          "expectedThreadRevision": 0,
+          "input": {
+            "kind": "append",
+            "message": {
+              "id": "00000000-0000-4000-8000-000000000002",
+              "text": "Please connect me to support."
+            }
+          },
+          "context": {
+            "platform": "android",
+            "client": "native",
+            "lang": "en",
+            "baseCurrency": "USD",
+            "permissions": {
+              "agentConsentAccepted": false
+            },
+            "supportContext": {
+              "network": "mainnet",
+              "recentErrors": [
+                {
+                  "at": "2026-11-30T19:00:00.000Z",
+                  "message": "Swap failed: insufficient TON for fees"
+                },
+                {
+                  "at": "2026-11-30T19:00:00.000Z",
+                  "message": "Swap failed: insufficient TON for fees"
+                },
+                {
+                  "at": "2026-11-30T19:00:00.000Z",
+                  "message": "Swap failed: insufficient TON for fees"
+                },
+                {
+                  "at": "2026-11-30T19:00:00.000Z",
+                  "message": "Swap failed: insufficient TON for fees"
+                },
+                {
+                  "at": "2026-11-30T19:00:00.000Z",
+                  "message": "Swap failed: insufficient TON for fees"
+                },
+                {
+                  "at": "2026-11-30T19:00:00.000Z",
+                  "message": "Swap failed: insufficient TON for fees"
+                },
+                {
+                  "at": "2026-11-30T19:00:00.000Z",
+                  "message": "Swap failed: insufficient TON for fees"
+                },
+                {
+                  "at": "2026-11-30T19:00:00.000Z",
+                  "message": "Swap failed: insufficient TON for fees"
+                },
+                {
+                  "at": "2026-11-30T19:00:00.000Z",
+                  "message": "Swap failed: insufficient TON for fees"
+                },
+                {
+                  "at": "2026-11-30T19:00:00.000Z",
+                  "message": "Swap failed: insufficient TON for fees"
+                },
+                {
+                  "at": "2026-11-30T19:00:00.000Z",
+                  "message": "Swap failed: insufficient TON for fees"
+                }
+              ]
+            }
+          },
+          "capabilities": {
+            "protocolVersion": 4,
+            "supportedActions": [],
+            "features": [
+              "supportHandoff"
+            ]
+          },
+          "walletContext": {
+            "mode": "none",
+            "reason": "noConsent"
+          },
+          "entryPoint": {
+            "kind": "supportRequest",
+            "source": "menu"
+          }
+        },
+        {
+          "protocolVersion": 4,
+          "clientRunId": "00000000-0000-4000-8000-000000000001",
+          "expectedThreadRevision": 0,
+          "input": {
+            "kind": "append",
+            "message": {
+              "id": "00000000-0000-4000-8000-000000000002",
+              "text": "Please connect me to support."
+            }
+          },
+          "context": {
+            "platform": "android",
+            "client": "native",
+            "lang": "en",
+            "baseCurrency": "USD",
+            "permissions": {
+              "agentConsentAccepted": false
+            },
+            "supportContext": {
+              "network": "mainnet",
+              "recentErrors": [
+                {
+                  "at": "2026-11-30T19:00:00.000Z",
+                  "message": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+                }
+              ]
+            }
+          },
+          "capabilities": {
+            "protocolVersion": 4,
+            "supportedActions": [],
+            "features": [
+              "supportHandoff"
+            ]
+          },
+          "walletContext": {
+            "mode": "none",
+            "reason": "noConsent"
+          },
+          "entryPoint": {
+            "kind": "supportRequest",
+            "source": "menu"
+          }
+        },
+        {
+          "protocolVersion": 4,
+          "clientRunId": "00000000-0000-4000-8000-000000000001",
+          "expectedThreadRevision": 0,
+          "input": {
+            "kind": "append",
+            "message": {
+              "id": "00000000-0000-4000-8000-000000000002",
+              "text": "Please connect me to support."
+            }
+          },
+          "context": {
+            "platform": "android",
+            "client": "native",
+            "lang": "en",
+            "baseCurrency": "USD",
+            "permissions": {
+              "agentConsentAccepted": false
+            },
+            "supportContext": {
+              "network": "devnet",
+              "recentErrors": []
+            }
+          },
+          "capabilities": {
+            "protocolVersion": 4,
+            "supportedActions": [],
+            "features": [
+              "supportHandoff"
+            ]
+          },
+          "walletContext": {
+            "mode": "none",
+            "reason": "noConsent"
+          },
+          "entryPoint": {
+            "kind": "supportRequest",
+            "source": "menu"
+          }
+        }
+      ]
     },
     {
       "schema": "AgentWalletSnapshotV1",
@@ -5374,7 +5761,7 @@
       "schema": "AgentThreadCreateResponseV2",
       "valid": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "thread": {
             "id": "33333333-3333-4333-8333-333333333333",
             "revision": 2,
@@ -5465,6 +5852,15 @@
           "createdAt": "2026-10-28T09:00:00.000Z",
           "code": "support_closed",
           "reason": "operator"
+        },
+        {
+          "id": "44444444-4444-4444-8444-000000000005",
+          "threadId": "33333333-3333-4333-8333-333333333333",
+          "role": "event",
+          "status": "complete",
+          "createdAt": "2026-10-28T09:00:00.000Z",
+          "code": "support_closed",
+          "reason": "user"
         }
       ],
       "invalid": [
@@ -5512,7 +5908,7 @@
       "schema": "AgentThreadMessagesPageV2",
       "valid": [
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "thread": {
             "id": "33333333-3333-4333-8333-333333333333",
             "revision": 2,
@@ -5556,7 +5952,7 @@
           ]
         },
         {
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "thread": {
             "id": "33333333-3333-4333-8333-333333333333",
             "revision": 5,
@@ -5624,7 +6020,7 @@
       "valid": [
         {
           "type": "message_end",
-          "protocolVersion": 3,
+          "protocolVersion": 4,
           "runId": "11111111-1111-4111-8111-111111111111",
           "messageId": "44444444-4444-4444-8444-000000000005",
           "sequence": 3,

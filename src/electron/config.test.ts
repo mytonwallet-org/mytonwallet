@@ -14,6 +14,7 @@ type ElectronBuilderConfig = {
   artifactName: string;
   extraMetadata: { productName: string };
   electronFuses?: Record<string, boolean>;
+  win: { signtoolOptions?: { publisherName?: string | string[] } };
 };
 
 const config = load(
@@ -53,5 +54,15 @@ describe('Electron fuses', () => {
       enableEmbeddedAsarIntegrityValidation: true,
       onlyLoadAppFromAsar: true,
     });
+  });
+});
+
+describe('Windows update signature check', () => {
+  it('names the publisher installed clients require on every update', () => {
+    // Without `publisherName` NsisUpdater skips the Authenticode check and trusts latest.yml alone.
+    // The DN must match the DigiCert certificate, or installed clients reject every later update.
+    expect(config.win.signtoolOptions?.publisherName).toEqual([
+      'CN=ANYWAY LABS - FZCO, O=ANYWAY LABS - FZCO, L=Dubai, C=AE',
+    ]);
   });
 });

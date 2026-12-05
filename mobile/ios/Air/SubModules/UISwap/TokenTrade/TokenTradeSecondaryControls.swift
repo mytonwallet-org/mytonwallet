@@ -23,7 +23,7 @@ final class TokenTradeFeeButton: TokenTradePressButton {
         content.addSubview(replacement)
         replacement.maximumBlurRadius = 4
         replacement.animationDuration = TokenTradeMotion.duration
-        accessibilityIdentifier = "tokenTrade.fee"
+        accessibilityIdentifier = "token_trade_fee"
         addAction(UIAction { [weak self] _ in
             guard let self, baseCurrencyAmount != nil else { return }
             showInBaseCurrency.toggle()

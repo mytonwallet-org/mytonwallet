@@ -13,6 +13,8 @@ final class PerpsTabVC: WViewController {
     private var coordinator: PerpsCoordinator?
     private var content: UIViewController?
     private var pagingBackgroundColor: UIColor?
+    /// The fade under the status bar and the top tabs, as Market and Explore have it
+    private var navigationBarBackground: UIView?
     private(set) var accountId: String?
 
     init(accountContext: AccountContext = AccountContext(source: .current)) {
@@ -26,6 +28,7 @@ final class PerpsTabVC: WViewController {
         super.viewDidLoad()
         title = lang("Futures")
         view.backgroundColor = pagingBackgroundColor ?? .air.groupedBackground
+        navigationBarBackground = addCustomNavigationBarBackground(color: .air.groupedBackground)
         observation = observe { [weak self] in
             guard let self else { return }
             showAccount(context.account.id)
@@ -82,6 +85,8 @@ final class PerpsTabVC: WViewController {
         // pager page. Keep the full viewport and supply the stable root's insets.
         view.addStretchedToBounds(subview: content.view)
         content.didMove(toParent: self)
+        // The home of another account comes in under the fade
+        if let navigationBarBackground { view.bringSubviewToFront(navigationBarBackground) }
         setPagingBackgroundColor(pagingBackgroundColor)
         updateContentInsets()
     }

@@ -1,14 +1,17 @@
-import type { ApiBaseCurrency, ApiCurrencyRates, ApiDappTransfer, ApiTokenWithPrice } from '../../api/types';
-import type { GlobalState } from '../types';
+import type {
+  ApiBaseCurrency, ApiCurrencyRates, ApiDappTransfer, ApiNetwork, ApiTokenWithPrice,
+} from '../../api/types';
+import type { Account, GlobalState } from '../types';
 import { SignDataState, TransferState, WalletConnectPayState } from '../types';
 
-import { STON_PTON_SLUG, TONCOIN, UNKNOWN_TOKEN } from '../../config';
+import { STON_PTON_TOKEN_ID, TONCOIN, UNKNOWN_TOKEN } from '../../config';
+import { parseAccountId } from '../../util/account';
 import { calculateTokenPrice } from '../../util/calculatePrice';
 import { getChainConfig } from '../../util/chain';
 import { toBig } from '../../util/decimals';
 import memoize from '../../util/memoize';
 import { isNftTransferPayload, isTokenTransferPayload } from '../../util/ton/transfer';
-import { selectCurrentAccountState } from './accounts';
+import { filterAccountsByNetwork, selectCurrentAccountState } from './accounts';
 
 // Cheap operations are dominated by the network fee, so showing their total would only mislead
 const MIN_TOTAL_AMOUNT_USD = 0.5;
@@ -24,12 +27,28 @@ export function selectIsDappRequestOpen(global: GlobalState) {
   );
 }
 
+// `memoize` keeps one result per function, so the request's network gets a function of its own:
+// one shared with the current network would miss on every call while the two networks differ
+const selectRequestNetworkAccountsMemoized = memoize((
+  network: ApiNetwork,
+  accountsById?: Record<string, Account>,
+) => filterAccountsByNetwork(network, accountsById));
+
+/** The accounts of the network the sign data request was accepted on, whichever network is current by now */
+export function selectDappSignDataNetworkAccounts(global: GlobalState) {
+  const { accountId } = global.currentDappSignData;
+
+  return accountId
+    ? selectRequestNetworkAccountsMemoized(parseAccountId(accountId).network, global.accounts?.byId)
+    : undefined;
+}
+
 const selectCurrentDappTransferTotalsMemoized = memoize((
   transactions: ApiDappTransfer[] | undefined,
 ) => {
-  const amountsBySlug: Record<string, bigint> = {};
-  const addSlugAmount = (tokenSlug: string, amount: bigint) => {
-    amountsBySlug[tokenSlug] = (amountsBySlug[tokenSlug] ?? 0n) + amount;
+  const amountsByTokenId: Record<string, bigint> = {};
+  const addTokenIdAmount = (tokenId: string, amount: bigint) => {
+    amountsByTokenId[tokenId] = (amountsByTokenId[tokenId] ?? 0n) + amount;
   };
 
   let isScam = false;
@@ -42,17 +61,20 @@ const selectCurrentDappTransferTotalsMemoized = memoize((
     if (transaction.isDangerous) isDangerous = true;
     if (transaction.stateInit) hasStateInit = true;
 
-    addSlugAmount(getChainConfig(transaction.chain).nativeToken.slug, transaction.amount + transaction.networkFee);
+    addTokenIdAmount(
+      getChainConfig(transaction.chain).nativeToken.tokenId,
+      transaction.amount + transaction.networkFee,
+    );
 
     if (isTokenTransferPayload(transaction.payload)) {
-      addSlugAmount(transaction.payload.slug, transaction.payload.amount);
+      addTokenIdAmount(transaction.payload.tokenId, transaction.payload.amount);
     } else if (isNftTransferPayload(transaction.payload)) {
       nftCount++;
     }
   }
 
   return {
-    amountsBySlug,
+    amountsByTokenId,
     isScam,
     isDangerous,
     hasStateInit,
@@ -61,27 +83,27 @@ const selectCurrentDappTransferTotalsMemoized = memoize((
 });
 
 const selectDappTransferInsufficientTokensMemoized = memoize((
-  amountsBySlug: Record<string, bigint>,
+  amountsByTokenId: Record<string, bigint>,
   balances: Record<string, bigint> | undefined,
-  tokensBySlug: Record<string, ApiTokenWithPrice> | undefined,
+  tokensByTokenId: Record<string, ApiTokenWithPrice> | undefined,
 ): string | undefined => {
-  if (!balances || !tokensBySlug) {
+  if (!balances || !tokensByTokenId) {
     return undefined;
   }
 
   const insufficientTokens: string[] = [];
 
-  for (const [slug, requiredAmount] of Object.entries(amountsBySlug)) {
-    const token = tokensBySlug[slug] ?? UNKNOWN_TOKEN;
+  for (const [tokenId, requiredAmount] of Object.entries(amountsByTokenId)) {
+    const token = tokensByTokenId[tokenId] ?? UNKNOWN_TOKEN;
 
     // pTON is the STON.fi wrapper that lets its routers swap Toncoin as if it were a jetton. The wallet never holds
     // pTON: a swap attaches Toncoin to the message, and the router's pTON wallet wraps it. So the pTON amount must be
     // covered by the Toncoin balance, and a shortage is reported as a lack of Toncoin.
-    const balanceSlug = slug === STON_PTON_SLUG ? TONCOIN.slug : slug;
-    const availableBalance = balances[balanceSlug] ?? 0n;
+    const balanceTokenId = tokenId === STON_PTON_TOKEN_ID ? TONCOIN.tokenId : tokenId;
+    const availableBalance = balances[balanceTokenId] ?? 0n;
 
     if (availableBalance < requiredAmount) {
-      const symbol = slug === STON_PTON_SLUG ? TONCOIN.symbol : token.symbol;
+      const symbol = tokenId === STON_PTON_TOKEN_ID ? TONCOIN.symbol : token.symbol;
       insufficientTokens.push(symbol);
     }
   }
@@ -101,19 +123,19 @@ export function selectCurrentDappTransferTotals(global: GlobalState) {
  * Returns `undefined` when the value is too small to tell the user anything useful.
  */
 export const selectDappTransferTotalInBaseCurrency = memoize((
-  amountsBySlug: Record<string, bigint>,
-  tokensBySlug: Record<string, ApiTokenWithPrice>,
+  amountsByTokenId: Record<string, bigint>,
+  tokensByTokenId: Record<string, ApiTokenWithPrice>,
   baseCurrency: ApiBaseCurrency,
   currencyRates: ApiCurrencyRates,
 ): string | undefined => {
   let totalUsd = 0;
 
-  for (const [slug, amount] of Object.entries(amountsBySlug)) {
+  for (const [tokenId, amount] of Object.entries(amountsByTokenId)) {
     // A STON.fi swap from Toncoin sends the Toncoin itself as the message amount, which is already in the Toncoin
     // total. The payload repeats the same value as a pTON transfer, so pricing it would count the swap twice.
-    if (slug === STON_PTON_SLUG) continue;
+    if (tokenId === STON_PTON_TOKEN_ID) continue;
 
-    const token = tokensBySlug[slug];
+    const token = tokensByTokenId[tokenId];
     if (!token?.priceUsd) continue;
 
     totalUsd += toBig(amount, token.decimals).toNumber() * token.priceUsd;
@@ -127,11 +149,11 @@ export const selectDappTransferTotalInBaseCurrency = memoize((
 });
 
 export function selectCurrentDappTransferTotalInBaseCurrency(global: GlobalState) {
-  const { amountsBySlug } = selectCurrentDappTransferTotals(global);
+  const { amountsByTokenId } = selectCurrentDappTransferTotals(global);
 
   return selectDappTransferTotalInBaseCurrency(
-    amountsBySlug,
-    global.tokenInfo.bySlug,
+    amountsByTokenId,
+    global.tokenInfo.byTokenId,
     global.settings.baseCurrency,
     global.currencyRates,
   );
@@ -139,9 +161,9 @@ export function selectCurrentDappTransferTotalInBaseCurrency(global: GlobalState
 
 export function selectDappTransferInsufficientTokens(global: GlobalState): string | undefined {
   const accountState = selectCurrentAccountState(global);
-  const balances = accountState?.balances?.bySlug;
-  const tokensBySlug = global.tokenInfo.bySlug;
-  const { amountsBySlug } = selectCurrentDappTransferTotals(global);
+  const balances = accountState?.balances?.byTokenId;
+  const tokensByTokenId = global.tokenInfo.byTokenId;
+  const { amountsByTokenId } = selectCurrentDappTransferTotals(global);
 
-  return selectDappTransferInsufficientTokensMemoized(amountsBySlug, balances, tokensBySlug);
+  return selectDappTransferInsufficientTokensMemoized(amountsByTokenId, balances, tokensByTokenId);
 }

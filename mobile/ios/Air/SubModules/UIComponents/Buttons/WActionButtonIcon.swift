@@ -8,6 +8,9 @@ public enum WActionButtonIcon {
     public static let send = symbol("arrow.up", pointSize: 22.64, fitting: CGSize(width: 22, height: 23.5))
     public static let trade = centered(.airBundle("ActionButtonTrade"))
     public static let earn = centered(.airBundle("ActionButtonEarn"))
+    public static let sell = centered(.airBundle("ActionButtonSell"))
+    public static let buy = centered(.airBundle("ActionButtonBuy"))
+    public static let scan = centered(.airBundle("ActionButtonScan"))
 
     private static func symbol(_ name: String, pointSize: CGFloat, fitting size: CGSize) -> UIImage? {
         let configuration = UIImage.SymbolConfiguration(font: .roundedNative(ofSize: pointSize, weight: .semibold))

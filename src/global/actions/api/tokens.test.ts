@@ -34,8 +34,8 @@ const BTC_DETAILS: ApiTokenDetails = { description: 'Bitcoin' };
 
 let store: GlobalState;
 
-function loadTokenDetails(slugs: string[]) {
-  return loadTokenDetailsHandler(store, {}, { slugs });
+function loadTokenDetails(tokenIds: string[]) {
+  return loadTokenDetailsHandler(store, {}, { tokenIds });
 }
 
 describe('loadTokenDetails', () => {
@@ -57,116 +57,116 @@ describe('loadTokenDetails', () => {
     dateNowSpy.mockRestore();
   });
 
-  it('requests each slug once while its request is in flight', async () => {
-    const firstResponse = new Deferred<{ detailsBySlug: Record<string, ApiTokenDetails> }>();
+  it('requests each tokenId once while its request is in flight', async () => {
+    const firstResponse = new Deferred<{ detailsByTokenId: Record<string, ApiTokenDetails> }>();
     jest.mocked(callApi)
       .mockReturnValueOnce(firstResponse.promise)
-      .mockResolvedValueOnce({ detailsBySlug: {} });
+      .mockResolvedValueOnce({ detailsByTokenId: {} });
 
-    const firstRequest = loadTokenDetails(['btc', 'trx']);
-    await loadTokenDetails(['btc']);
-    await loadTokenDetails(['trx', 'sol']);
-    firstResponse.resolve({ detailsBySlug: {} });
+    const firstRequest = loadTokenDetails(['bitcoin:native', 'tron:native']);
+    await loadTokenDetails(['bitcoin:native']);
+    await loadTokenDetails(['tron:native', 'solana:native']);
+    firstResponse.resolve({ detailsByTokenId: {} });
     await firstRequest;
 
     expect(jest.mocked(callApi).mock.calls).toEqual([
-      ['fetchTokenInfo', ['btc', 'trx']],
-      ['fetchTokenInfo', ['sol']],
+      ['fetchTokenInfo', ['bitcoin:native', 'tron:native']],
+      ['fetchTokenInfo', ['solana:native']],
     ]);
   });
 
   it('stores the details with their language and time, and an empty entry for a token without info', async () => {
-    jest.mocked(callApi).mockResolvedValueOnce({ detailsBySlug: { btc: BTC_DETAILS } });
+    jest.mocked(callApi).mockResolvedValueOnce({ detailsByTokenId: { 'bitcoin:native': BTC_DETAILS } });
 
-    await loadTokenDetails(['btc', 'unknown']);
+    await loadTokenDetails(['bitcoin:native', 'unknown']);
 
-    expect(store.tokenDetails.bySlug).toEqual({
-      btc: { data: BTC_DETAILS, langCode: 'en', fetchedAt: NOW },
+    expect(store.tokenDetails.byTokenId).toEqual({
+      'bitcoin:native': { data: BTC_DETAILS, langCode: 'en', fetchedAt: NOW },
       unknown: { langCode: 'en', fetchedAt: NOW },
     });
   });
 
   it('drops a response in the previous language', async () => {
-    const enResponse = new Deferred<{ detailsBySlug: Record<string, ApiTokenDetails> }>();
+    const enResponse = new Deferred<{ detailsByTokenId: Record<string, ApiTokenDetails> }>();
     jest.mocked(callApi).mockReturnValueOnce(enResponse.promise);
-    const enRequest = loadTokenDetails(['btc']);
+    const enRequest = loadTokenDetails(['bitcoin:native']);
 
     const ruDetails: TokenDetailsState = { data: { description: 'Биткоин' }, langCode: 'ru', fetchedAt: NOW };
     store = {
       ...store,
       settings: { ...store.settings, langCode: 'ru' },
-      tokenDetails: { bySlug: { btc: ruDetails } },
+      tokenDetails: { byTokenId: { 'bitcoin:native': ruDetails } },
     };
-    enResponse.resolve({ detailsBySlug: { btc: BTC_DETAILS } });
+    enResponse.resolve({ detailsByTokenId: { 'bitcoin:native': BTC_DETAILS } });
     await enRequest;
 
-    expect(store.tokenDetails.bySlug.btc).toEqual(ruDetails);
+    expect(store.tokenDetails.byTokenId['bitcoin:native']).toEqual(ruDetails);
   });
 
   it('stops waiting for a request that never answers once it times out', async () => {
     jest.mocked(callApi)
       .mockReturnValueOnce(new Deferred<undefined>().promise)
-      .mockResolvedValueOnce({ detailsBySlug: { btc: BTC_DETAILS } });
+      .mockResolvedValueOnce({ detailsByTokenId: { 'bitcoin:native': BTC_DETAILS } });
 
-    void loadTokenDetails(['btc']);
+    void loadTokenDetails(['bitcoin:native']);
     dateNowSpy.mockReturnValue(NOW + 29 * SECOND);
-    await loadTokenDetails(['btc']);
+    await loadTokenDetails(['bitcoin:native']);
     expect(callApi).toHaveBeenCalledTimes(1);
 
     dateNowSpy.mockReturnValue(NOW + 30 * SECOND);
-    await loadTokenDetails(['btc']);
+    await loadTokenDetails(['bitcoin:native']);
     expect(callApi).toHaveBeenCalledTimes(2);
-    expect(store.tokenDetails.bySlug.btc?.data).toEqual(BTC_DETAILS);
+    expect(store.tokenDetails.byTokenId['bitcoin:native']?.data).toEqual(BTC_DETAILS);
   });
 
-  it('leaves a slug to the newer request when the timed-out one answers late', async () => {
-    const lateResponse = new Deferred<{ detailsBySlug: Record<string, ApiTokenDetails> }>();
-    const newerResponse = new Deferred<{ detailsBySlug: Record<string, ApiTokenDetails> }>();
+  it('leaves a tokenId to the newer request when the timed-out one answers late', async () => {
+    const lateResponse = new Deferred<{ detailsByTokenId: Record<string, ApiTokenDetails> }>();
+    const newerResponse = new Deferred<{ detailsByTokenId: Record<string, ApiTokenDetails> }>();
     jest.mocked(callApi)
       .mockReturnValueOnce(lateResponse.promise)
       .mockReturnValueOnce(newerResponse.promise);
 
-    const lateRequest = loadTokenDetails(['btc']);
+    const lateRequest = loadTokenDetails(['bitcoin:native']);
     dateNowSpy.mockReturnValue(NOW + 30 * SECOND);
-    const newerRequest = loadTokenDetails(['btc']);
+    const newerRequest = loadTokenDetails(['bitcoin:native']);
 
-    lateResponse.resolve({ detailsBySlug: { btc: { description: 'Outdated' } } });
+    lateResponse.resolve({ detailsByTokenId: { 'bitcoin:native': { description: 'Outdated' } } });
     await lateRequest;
-    expect(store.tokenDetails.bySlug.btc).toBeUndefined();
+    expect(store.tokenDetails.byTokenId['bitcoin:native']).toBeUndefined();
 
-    await loadTokenDetails(['btc']);
+    await loadTokenDetails(['bitcoin:native']);
     expect(callApi).toHaveBeenCalledTimes(2);
 
-    newerResponse.resolve({ detailsBySlug: { btc: BTC_DETAILS } });
+    newerResponse.resolve({ detailsByTokenId: { 'bitcoin:native': BTC_DETAILS } });
     await newerRequest;
-    expect(store.tokenDetails.bySlug.btc?.data).toEqual(BTC_DETAILS);
+    expect(store.tokenDetails.byTokenId['bitcoin:native']?.data).toEqual(BTC_DETAILS);
   });
 
   it('requests again right after the API is initialized anew', async () => {
     jest.mocked(callApi)
       .mockReturnValueOnce(new Deferred<undefined>().promise)
-      .mockResolvedValueOnce({ detailsBySlug: { btc: BTC_DETAILS } });
+      .mockResolvedValueOnce({ detailsByTokenId: { 'bitcoin:native': BTC_DETAILS } });
 
-    void loadTokenDetails(['btc']);
+    void loadTokenDetails(['bitcoin:native']);
     initApiHandler();
-    await loadTokenDetails(['btc']);
+    await loadTokenDetails(['bitcoin:native']);
 
     expect(callApi).toHaveBeenCalledTimes(2);
-    expect(store.tokenDetails.bySlug.btc?.data).toEqual(BTC_DETAILS);
+    expect(store.tokenDetails.byTokenId['bitcoin:native']?.data).toEqual(BTC_DETAILS);
   });
 
   it('keeps the shown details on a failure and requests them again afterwards', async () => {
     const shown: TokenDetailsState = { data: BTC_DETAILS, langCode: 'en', fetchedAt: NOW - MINUTE };
-    store = { ...store, tokenDetails: { bySlug: { btc: shown } } };
+    store = { ...store, tokenDetails: { byTokenId: { 'bitcoin:native': shown } } };
     jest.mocked(callApi)
       .mockResolvedValueOnce(undefined)
       .mockResolvedValueOnce({ error: ApiCommonError.Unexpected });
 
-    await loadTokenDetails(['btc']);
-    expect(store.tokenDetails.bySlug.btc).toEqual({ ...shown, hasError: true });
+    await loadTokenDetails(['bitcoin:native']);
+    expect(store.tokenDetails.byTokenId['bitcoin:native']).toEqual({ ...shown, hasError: true });
 
-    await loadTokenDetails(['btc']);
+    await loadTokenDetails(['bitcoin:native']);
     expect(callApi).toHaveBeenCalledTimes(2);
-    expect(store.tokenDetails.bySlug.btc).toEqual({ ...shown, hasError: true });
+    expect(store.tokenDetails.byTokenId['bitcoin:native']).toEqual({ ...shown, hasError: true });
   });
 });

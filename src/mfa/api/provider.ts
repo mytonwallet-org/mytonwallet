@@ -8,7 +8,7 @@ import type {
   OnApiUpdate,
 } from '../../api/types';
 
-import { SWAP_API_VERSION } from '../../config';
+import { getIsFuturesEnabled, SWAP_API_VERSION } from '../../config';
 import { createPostMessageInterface } from '../../util/createPostMessageInterface';
 import { omit } from '../../util/iteratees';
 import { logDebugError } from '../../util/logs';
@@ -147,7 +147,7 @@ async function updateMfaSwapTokens() {
     await tokensPreload.promise;
 
     const tokens = assets.reduce((result: Record<string, ApiSwapAsset>, asset) => {
-      result[asset.slug] = {
+      result[asset.tokenId] = {
         ...omit(asset as any, ['blockchain']) as ApiSwapAsset,
         chain: 'blockchain' in asset ? asset.blockchain as string : asset.chain,
         tokenAddress: 'contract' in asset && asset.contract !== 'TON'
@@ -184,6 +184,7 @@ async function updateMfaConfig() {
       knowledgeBaseVersion: config.knowledgeBaseVersion,
       preferredAgent: config.preferredAgent,
       isAgentSupportEnabled: config.isAgentSupportEnabled,
+      isFuturesEnabled: getIsFuturesEnabled(config.enabledFeatures),
       allowedOnOffRampCurrencies: config.allowedOnOffRampCurrencies,
     });
   } catch (err) {

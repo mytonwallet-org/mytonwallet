@@ -45,12 +45,12 @@ final class PendingCardMints: Sendable {
                   case .transaction(let transaction) = activity,
                   transaction.isIncoming,
                   transaction.type != .nftTrade,
-                  getChainBySlug(transaction.slug) == .ton
+                  getChainByTokenId(transaction.tokenId) == .ton
             else { return nil }
             return transaction
         }
         if let nft = transactions.compactMap(\.nft).first(where: {
-            $0.chain == .ton && $0.collectionAddress == MTW_CARDS_COLLECTION
+            $0.chain == .ton && $0.collectionAddress == MW_CARDS_COLLECTION
         }) {
             remove(accountId: accountId)
             return .minted(nft)

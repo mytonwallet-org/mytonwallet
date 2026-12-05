@@ -27,6 +27,15 @@ export const AGENT_ERROR_CODES: readonly AgentErrorCodeV2[] = [
   'invalid_event',
   'client_update_required',
   'support_escalation_rate_limited',
+  'support_ticket_open_elsewhere',
+  'support_ticket_not_open',
+  'attachment_too_large',
+  'attachment_type_unsupported',
+  'attachments_not_allowed',
+  'attachment_invalid',
+  'support_upload_not_found',
+  'support_upload_incomplete',
+  'support_rating_unavailable',
   'network_error',
   'device_token_missing',
   'device_token_invalid',
@@ -53,6 +62,7 @@ export const AGENT_ERROR_CODES: readonly AgentErrorCodeV2[] = [
   'market_data_unavailable',
   'news_unavailable',
   'digest_unavailable',
+  'message_not_found',
   'message_not_editable',
   'regenerate_target_invalid',
   'followup_reference_invalid',
@@ -99,8 +109,13 @@ export const AGENT_CLIENT_FEATURES: readonly AgentClientFeature[] = [
   'followups',
   'walletDirectory',
   'sendRecipientWithoutAsset',
+  'futuresOpenLink',
+  'futuresPositionLink',
   'walletChainLookup',
-  'supportHandoff'
+  'supportHandoff',
+  'supportTicketOpenElsewhere',
+  'supportAttachments',
+  'supportUserClose'
 ];
 
 export const AGENT_RUN_ACTIVITY_CODES: readonly AgentRunActivityCodeV1[] = [

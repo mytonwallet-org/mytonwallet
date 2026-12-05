@@ -36,9 +36,12 @@ android {
     namespace = "me.vkryl.core"
     compileSdk = (rootProject.property("compileSdkVersion") as Number).toInt()
 
+    defaultConfig {
+        minSdk = (rootProject.property("minSdkVersion") as Number).toInt()
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_1_8
         targetCompatibility = JavaVersion.VERSION_1_8
     }
 }
-

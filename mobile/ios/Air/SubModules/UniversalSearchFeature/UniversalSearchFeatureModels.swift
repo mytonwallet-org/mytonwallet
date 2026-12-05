@@ -1,5 +1,6 @@
 import Foundation
 import UIUniversalSearch
+import WalletContext
 import WalletCore
 import WalletCoreTypes
 
@@ -11,6 +12,9 @@ public enum UniversalSearchFeatureRoute: Sendable {
     case collection(accountID: String, collection: NftCollection)
     case application(url: URL, title: String, opensExternally: Bool)
     case futuresMarket(accountID: String, assetID: String)
+    /// An add-on's action, which `AddonActions` performs
+    case addon(any Sendable)
+    case tabSearch(tabID: AppTabId, query: String)
     case wallet(MAccount)
     case externalWallet(
         network: ApiNetwork,
@@ -18,8 +22,20 @@ public enum UniversalSearchFeatureRoute: Sendable {
     )
     case agentThread(ApiAgentV2ThreadSummary)
     case agent(query: String?, entryPoint: ApiAgentV2EntryPoint = .agentTab)
+    case agentSupport
     case website(url: URL, title: String?)
     case google(query: String)
+}
+
+extension UniversalSearchFeatureRoute {
+    /// The text that opening the route sends to a website
+    var sentText: String? {
+        switch self {
+        case .google(let query): query
+        case .website(let url, _), .application(let url, _, _): url.absoluteString
+        default: nil
+        }
+    }
 }
 
 public enum UniversalSearchWalletAction: String, CaseIterable, Sendable {

@@ -2,6 +2,7 @@ import React, { memo } from '../../lib/teact/teact';
 
 import type { UserToken } from '../../global/types';
 
+import { getAssetAmountFractionDigits } from '../../util/assetPrecision';
 import buildClassName from '../../util/buildClassName';
 import { formatHumanDay, formatTime } from '../../util/dateFormat';
 import { formatCurrencyExtended } from '../../util/formatNumber';
@@ -41,7 +42,7 @@ function StakingProfitItem({
         align="right"
         className={styles.amount}
       >
-        {formatCurrencyExtended(profit, tonToken.symbol)}
+        {formatCurrencyExtended(profit, tonToken.symbol, false, getAssetAmountFractionDigits(tonToken, profit))}
       </SensitiveData>
     </div>
   );

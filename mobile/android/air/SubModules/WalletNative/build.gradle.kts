@@ -1,9 +1,9 @@
 plugins {
-    id("org.mytonwallet.android.library")
+    id("io.mywallet.android.library")
 }
 
 android {
-    namespace = "org.mytonwallet.n.utils"
+    namespace = "io.mywallet.n.utils"
 
     ndkVersion = "27.3.13750724"
 

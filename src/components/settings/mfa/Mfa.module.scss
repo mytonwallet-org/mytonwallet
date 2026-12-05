@@ -181,3 +181,156 @@
 .avatar:nth-child(2) {
   margin-inline-start: -1.6875rem;
 }
+
+.description.recoveryDescription,
+.benefitsContainer.recoveryBenefitsContainer {
+  margin-top: 1.5rem;
+}
+
+.feeInfo.recoveryFeeInfo {
+  padding: 1rem 0;
+}
+
+.passwordDescription {
+  min-height: 2.5em;
+}
+
+.textButton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  width: 100%;
+  height: 3rem;
+}
+
+.footer {
+  position: relative;
+  z-index: 1;
+
+  flex: 0 0 auto;
+
+  padding: 0.75rem 1rem calc(max(var(--safe-area-bottom), 1rem) + 1rem);
+
+  background: var(--color-background-second);
+
+  @include mixins.separator();
+}
+
+.loading {
+  display: flex;
+  justify-content: center;
+  padding: 4rem 0;
+}
+
+.countdown {
+  width: 100%;
+  margin-top: 1.5rem;
+  text-align: center;
+}
+
+.countdownValue {
+  font-size: 1.25rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5rem;
+  color: var(--color-black);
+}
+
+.countdownMeta {
+  margin-top: 0.25rem;
+
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.125rem;
+  color: var(--color-gray-1);
+}
+
+.timeline {
+  display: flex;
+  flex-direction: column;
+
+  width: 100%;
+  margin: 1.5rem 0 0;
+  padding: 1rem;
+  border-radius: 1rem;
+
+  text-align: start;
+  list-style: none;
+
+  background: var(--color-background-first);
+}
+
+.step {
+  position: relative;
+  display: flex;
+  gap: 0.875rem;
+  padding-bottom: 1.25rem;
+
+  &:last-child {
+    padding-bottom: 0;
+  }
+
+  &:not(:last-child)::before {
+    content: '';
+
+    position: absolute;
+    top: 1.5rem;
+    bottom: -0.125rem;
+    inset-inline-start: 0.625rem;
+
+    width: 0.125rem;
+    border-radius: 0.0625rem;
+
+    background: var(--color-gray-3);
+  }
+}
+
+.stepDot {
+  position: relative;
+  z-index: 1;
+
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+
+  width: 1.375rem;
+  height: 1.375rem;
+  border-radius: 50%;
+
+  font-size: 0.6875rem;
+  color: var(--color-white);
+
+  background: var(--color-accent);
+}
+
+.stepDotCurrent {
+  background: var(--color-background-first);
+  box-shadow: inset 0 0 0 0.125rem var(--color-accent);
+}
+
+.stepDotFuture {
+  background: var(--color-background-first);
+  box-shadow: inset 0 0 0 0.125rem var(--color-gray-2);
+}
+
+.stepTitle {
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+  color: var(--color-gray-1);
+}
+
+.stepTitleCurrent {
+  color: var(--color-black);
+}
+
+.stepMeta {
+  margin: 0.125rem 0 0;
+
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.125rem;
+  color: var(--color-gray-1);
+}

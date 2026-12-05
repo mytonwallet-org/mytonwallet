@@ -60,8 +60,8 @@ public final class AccountBalances: Sendable {
     private static func flatten(byChain: [ApiChain: [String: BigInt]]) -> [String: BigInt] {
         var result: [String: BigInt] = [:]
         for chainBalances in byChain.values {
-            for (slug, value) in chainBalances {
-                result[slug] = value
+            for (tokenId, value) in chainBalances {
+                result[tokenId] = value
             }
         }
         return result

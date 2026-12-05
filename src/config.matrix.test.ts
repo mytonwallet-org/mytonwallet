@@ -77,6 +77,7 @@ const CONFIG_EXPECTATIONS: Record<Flavor, Record<string, string | boolean>> = {
     APP_PROMO_URL: 'https://mywallet.io/',
     APP_TERMS_OF_USE_URL: 'https://mywallet.io/terms-of-use',
     APP_PRIVACY_POLICY_URL: 'https://mywallet.io/privacy-policy',
+    APP_THIRD_PARTY_PROVIDERS_URL: 'https://mywallet.io/third-party-providers/',
     WINDOW_PROVIDER_PORT: 'MyWallet_popup_reversed',
   },
   // The Gram flavor carries the wallet.ton.org identity/storage: web, the store extension and the Air SDK.
@@ -93,6 +94,7 @@ const CONFIG_EXPECTATIONS: Record<Flavor, Record<string, string | boolean>> = {
     APP_PROMO_URL: 'https://gramwallet.io/',
     APP_TERMS_OF_USE_URL: 'https://gramwallet.io/terms-of-use/',
     APP_PRIVACY_POLICY_URL: 'https://gramwallet.io/privacy-policy/',
+    APP_THIRD_PARTY_PROVIDERS_URL: 'https://gramwallet.io/third-party-providers/',
     WINDOW_PROVIDER_PORT: 'GramWallet_popup_reversed',
   },
 };
@@ -131,6 +133,7 @@ describe.each(FLAVORS)('build flavor: %s', (flavor) => {
         APP_PROMO_URL: config.APP_PROMO_URL,
         APP_TERMS_OF_USE_URL: config.APP_TERMS_OF_USE_URL,
         APP_PRIVACY_POLICY_URL: config.APP_PRIVACY_POLICY_URL,
+        APP_THIRD_PARTY_PROVIDERS_URL: config.APP_THIRD_PARTY_PROVIDERS_URL,
         WINDOW_PROVIDER_PORT: config.WINDOW_PROVIDER_PORT,
       };
       // Compare the whole object so a single failing run lists every mismatched axis at once.
@@ -148,7 +151,7 @@ describe.each(FLAVORS)('build flavor: %s', (flavor) => {
   });
 });
 
-describe('getDefaultEnabledSlugs resolves per brand axis', () => {
+describe('getDefaultEnabledTokenIds resolves per brand axis', () => {
   // Chains of the default-enabled token set per flavor. This is what puts zero-balance rows on an empty wallet's
   // home screen. It stays TON-only for gram: legacy wallet.ton.org accounts hold TON-native mnemonics that cannot
   // derive foreign addresses, so those rows would be dead. Air does the same.
@@ -157,9 +160,9 @@ describe('getDefaultEnabledSlugs resolves per brand axis', () => {
   beforeAll(async () => {
     for (const flavor of FLAVORS) {
       await withFlavor(flavor, (_config, _deeplink, chain, tokens) => {
-        const slugs = [...chain.getDefaultEnabledSlugs('mainnet')];
-        expect(slugs.length).toBeGreaterThan(0);
-        chainsByFlavor[flavor] = new Set(slugs.map((slug) => tokens.getChainBySlug(slug)));
+        const tokenIds = [...chain.getDefaultEnabledTokenIds('mainnet')];
+        expect(tokenIds.length).toBeGreaterThan(0);
+        chainsByFlavor[flavor] = new Set(tokenIds.map((tokenId) => tokens.getChainByTokenId(tokenId)));
       });
     }
   });
@@ -177,7 +180,7 @@ describe('brand axis is exclusive', () => {
   it('no outbound link points at another brand', async () => {
     await withFlavor('gram', (config) => {
       for (const url of [config.APP_PROMO_URL, config.APP_TERMS_OF_USE_URL, config.APP_PRIVACY_POLICY_URL,
-        config.APP_WEBSITE_URL, config.APP_INSTALL_URL]) {
+        config.APP_THIRD_PARTY_PROVIDERS_URL, config.APP_WEBSITE_URL, config.APP_INSTALL_URL]) {
         expect(url).toContain('gramwallet.io');
       }
     });

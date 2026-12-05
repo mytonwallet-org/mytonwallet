@@ -17,7 +17,7 @@ public class FeeEstimationHelpers {
         }
         let tokenInChain = sellToken.chain
         let nativeTokenIn = tokenInChain.isSupported ? tokenInChain.nativeToken : nil
-        let isNativeIn = sellToken.slug == nativeTokenIn?.slug
+        let isNativeIn = sellToken.tokenId == nativeTokenIn?.tokenId
         let chainConfigIn = tokenInChain.isSupported ? tokenInChain.gas : nil
         let fee = {
             var value: BigInt = 0

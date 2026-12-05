@@ -12,7 +12,7 @@ import {
   selectCurrentAccountId,
   selectCurrentAccountState,
   selectCurrentAccountTokens,
-  selectIsCurrentAccountViewMode,
+  selectIsCurrentAccountReadOnly,
   selectIsHardwareAccount,
   selectMycoin,
 } from '../../global/selectors';
@@ -68,7 +68,7 @@ function VestingPasswordModal({
   const lang = useLang();
   const {
     amount: balance,
-  } = useMemo(() => tokens?.find(({ slug }) => slug === TONCOIN.slug), [tokens]) || {};
+  } = useMemo(() => tokens?.find(({ tokenId }) => tokenId === TONCOIN.tokenId), [tokens]) || {};
   const claimAmount = toBig(CLAIM_AMOUNT);
   const hasAmountError = !balance || balance < CLAIM_AMOUNT;
   const { renderingKey, nextKey, updateNextKey } = useModalTransitionKeys(state, Boolean(isOpen));
@@ -204,6 +204,6 @@ export default memo(withGlobal((global): StateProps => {
     state: unfreezeState,
     mycoin: selectMycoin(global),
     isHardwareAccount,
-    isViewMode: selectIsCurrentAccountViewMode(global),
+    isViewMode: selectIsCurrentAccountReadOnly(global),
   };
 })(VestingPasswordModal));

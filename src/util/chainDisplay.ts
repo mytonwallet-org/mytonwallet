@@ -1,8 +1,8 @@
-import type { ApiBalanceBySlug, ApiChain, ApiStakingState, ApiTokenWithPrice } from '../api/types';
+import type { ApiBalanceByTokenId, ApiChain, ApiStakingState, ApiTokenWithPrice } from '../api/types';
 import type { ChainDisplayConfiguration } from '../global/types';
 import type { TokenVisibilityOptions } from './tokens';
 
-import { IS_GRAM_WALLET, STAKED_TOKEN_SLUGS, TONCOIN } from '../config';
+import { IS_GRAM_WALLET, STAKED_TOKEN_IDS, TONCOIN } from '../config';
 import { Big } from '../lib/big.js';
 import { getAllSupportedVisibleChains } from './chain';
 import { toBig } from './decimals';
@@ -50,45 +50,45 @@ export function getDefaultVisibleChains(accountChains: ApiChain[], chainsWithBal
  *
  * The token set mirrors the token list: unknown and deleted tokens are skipped, and a token hidden from the list
  * (a spam airdrop, dust, a token the user hid) does not fund its chain, matching `automaticallyVisibleChains` on iOS.
- * `STAKED_TOKEN_SLUGS` still count as funding but are not valued, because the staking state of the underlying token
+ * `STAKED_TOKEN_IDS` still count as funding but are not valued, because the staking state of the underlying token
  * already carries their value.
  */
 export function buildAccountChainSummary(
   defaultOrder: ApiChain[],
-  balancesBySlug: ApiBalanceBySlug | undefined,
-  tokensBySlug: Record<string, ApiTokenWithPrice>,
+  balancesByTokenId: ApiBalanceByTokenId | undefined,
+  tokensByTokenId: Record<string, ApiTokenWithPrice>,
   stakingStates: ApiStakingState[] | undefined,
   visibility: TokenVisibilityOptions,
 ): AccountChainSummary {
-  if (!balancesBySlug) {
+  if (!balancesByTokenId) {
     return { valueOrder: defaultOrder, chainsWithBalance: EMPTY_CHAIN_SET, hasOnlyTonTokens: undefined };
   }
 
-  const { deletedSlugs } = visibility.accountSettings;
-  const stakingStatesBySlug = buildArrayCollectionByKey(stakingStates ?? [], 'tokenSlug');
+  const { deletedTokenIds } = visibility.accountSettings;
+  const stakingStatesByTokenId = buildArrayCollectionByKey(stakingStates ?? [], 'tokenId');
   const valueByChain: Partial<Record<ApiChain, Big>> = {};
   const chainsWithBalance = new Set<ApiChain>();
   let hasOnlyTonTokens = true;
 
-  for (const slug in balancesBySlug) {
-    const token = tokensBySlug[slug];
-    if (!token || deletedSlugs?.includes(slug)) continue;
+  for (const tokenId in balancesByTokenId) {
+    const token = tokensByTokenId[tokenId];
+    if (!token || deletedTokenIds?.includes(tokenId)) continue;
 
-    const balance = balancesBySlug[slug];
+    const balance = balancesByTokenId[tokenId];
     const { chain, decimals, priceUsd } = token;
     let stakedBalance = 0n;
-    for (const stakingState of stakingStatesBySlug[slug] ?? []) {
+    for (const stakingState of stakingStatesByTokenId[tokenId] ?? []) {
       stakedBalance += getFullStakingBalance(stakingState);
     }
 
-    const isShown = !getIsTokenDisabled(slug, balance, token, visibility);
+    const isShown = !getIsTokenDisabled(tokenId, balance, token, visibility);
     if ((isShown && balance > 0n) || stakedBalance > 0n) {
       chainsWithBalance.add(chain);
     }
     if (hasOnlyTonTokens && chain !== TONCOIN.chain && isShown) {
       hasOnlyTonTokens = false;
     }
-    if (!priceUsd || STAKED_TOKEN_SLUGS.has(slug)) continue;
+    if (!priceUsd || STAKED_TOKEN_IDS.has(tokenId)) continue;
 
     const value = toBig(balance + stakedBalance, decimals).mul(priceUsd);
     valueByChain[chain] = (valueByChain[chain] ?? Big(0)).plus(value);

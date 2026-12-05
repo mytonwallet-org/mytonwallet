@@ -76,6 +76,40 @@ describe('useInfiniteScroll list changes', () => {
     ]);
   });
 
+  it('keeps the top when the first item moves down past the slice', () => {
+    const previousIds = sequence(1, 40);
+    const nextIds = [...sequence(2, 33), 1, ...sequence(34, 40)];
+
+    const result = getViewportSliceAfterListChange(
+      nextIds,
+      previousIds,
+      previousIds.slice(0, 30),
+      true,
+      30,
+      false,
+    );
+
+    expect(result.newViewportIds[0]).toBe(nextIds[0]);
+    expect(result.newIsOnTop).toBe(true);
+  });
+
+  it('keeps the top when an item is inserted right above the item that moved down', () => {
+    const previousIds = sequence(1, 48);
+    const nextIds = [...sequence(2, 33), 99, 1, ...sequence(34, 48)];
+
+    const result = getViewportSliceAfterListChange(
+      nextIds,
+      previousIds,
+      previousIds.slice(0, 30),
+      true,
+      30,
+      false,
+    );
+
+    expect(result.newViewportIds[0]).toBe(nextIds[0]);
+    expect(result.newIsOnTop).toBe(true);
+  });
+
   it('falls back to the new first item when the old anchor was removed', () => {
     const previousIds = sequence(1, 30);
     const nextIds = sequence(31, 60);

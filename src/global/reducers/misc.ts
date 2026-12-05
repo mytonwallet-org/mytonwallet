@@ -1,5 +1,5 @@
 import type {
-  ApiBalanceBySlug,
+  ApiBalanceByTokenId,
   ApiChain,
   ApiCurrencyRates,
   ApiNetwork,
@@ -8,19 +8,21 @@ import type {
   ApiTokenWithPrice,
 } from '../../api/types';
 import type {
-  Account, AccountChain, AccountState, AccountType, ChainDisplayConfiguration, GlobalState,
+  Account, AccountChain, AccountState, AccountType, ChainDisplayConfiguration, GlobalState, OpenableSection,
 } from '../types';
 import { AuthState, ContentTab, SettingsState } from '../types';
 
 import { POPULAR_WALLET_VERSIONS } from '../../config';
 import { generateAccountTitle } from '../../util/account';
 import { areDeepEqual } from '../../util/areDeepEqual';
-import { getDefaultEnabledSlugs } from '../../util/chain';
+import arePropsShallowEqual from '../../util/arePropsShallowEqual';
+import { getDefaultEnabledTokenIds } from '../../util/chain';
 import { getIsDefaultChainDisplayConfiguration } from '../../util/chainDisplay';
 import { sanitizeCurrencyRates } from '../../util/currencyRates';
 import isPartialDeepEqual from '../../util/isPartialDeepEqual';
 import { resolveNavigationTabOrder } from '../../util/navigationTabOrder';
-import { getChainBySlug } from '../../util/tokens';
+import { getChainByTokenId } from '../../util/tokens';
+import { isAddonTab, selectIsAddonEnabled } from '../../addons';
 import {
   selectAccount,
   selectAccountOrAuthAccount,
@@ -29,6 +31,7 @@ import {
   selectCurrentAccountId,
   selectCurrentAccountState,
   selectCurrentNetwork,
+  selectIsFuturesEnabled,
   selectNetworkAccounts,
 } from '../selectors';
 
@@ -131,7 +134,7 @@ export function createAccount({
 export function markEmptyAccountLoaded(global: GlobalState, accountId: string) {
   return updateAccountState(global, accountId, {
     isAppReady: true,
-    balances: { bySlug: {} },
+    balances: { byTokenId: {} },
     nfts: { byAddress: {}, orderedAddresses: [] },
     activities: { byId: {}, idsMain: [], isMainHistoryEndReached: true },
   });
@@ -218,18 +221,18 @@ export function updateBalances(
   global: GlobalState,
   accountId: string,
   chain: ApiChain,
-  chainBalances: ApiBalanceBySlug,
+  chainBalances: ApiBalanceByTokenId,
 ): GlobalState {
-  const newBalances: ApiBalanceBySlug = { ...chainBalances };
-  const currentBalances = selectAccountState(global, accountId)?.balances?.bySlug ?? {};
+  const newBalances: ApiBalanceByTokenId = { ...chainBalances };
+  const currentBalances = selectAccountState(global, accountId)?.balances?.byTokenId;
 
-  for (const [slug, currentBalance] of Object.entries(currentBalances)) {
-    if (getChainBySlug(slug) !== chain) {
-      newBalances[slug] = currentBalance;
+  for (const [tokenId, currentBalance] of Object.entries(currentBalances ?? {})) {
+    if (getChainByTokenId(tokenId) !== chain) {
+      newBalances[tokenId] = currentBalance;
     }
   }
 
-  const importedSlugs = selectAccountSettings(global, accountId)?.importedSlugs ?? [];
+  const importedTokenIds = selectAccountSettings(global, accountId)?.importedTokenIds ?? [];
   const network = selectCurrentNetwork(global);
 
   // Initialize all default tokens with 0n if not yet set, across all chains.
@@ -239,32 +242,37 @@ export function updateBalances(
   // once the wallet is determined to be inactive. So, it is necessary to initialize Solana tokens to 0n
   // until the wallet receives its first transaction and becomes active.
   // This is why all default tokens are initialized in this place.
-  for (const slug of getDefaultEnabledSlugs(network)) {
-    if (!(slug in newBalances)) {
-      newBalances[slug] = 0n;
+  for (const tokenId of getDefaultEnabledTokenIds(network)) {
+    if (!(tokenId in newBalances)) {
+      newBalances[tokenId] = 0n;
     }
   }
 
   // For manually imported tokens, only initialize for the current chain
-  for (const slug of importedSlugs) {
-    if (getChainBySlug(slug) === chain && !(slug in newBalances)) {
-      newBalances[slug] = 0n;
+  for (const tokenId of importedTokenIds) {
+    if (getChainByTokenId(tokenId) === chain && !(tokenId in newBalances)) {
+      newBalances[tokenId] = 0n;
     }
+  }
+
+  // Polling repeats unchanged balances, and a new object would rebuild every token list of the account
+  if (currentBalances && arePropsShallowEqual(currentBalances, newBalances)) {
+    return global;
   }
 
   return updateAccountState(global, accountId, {
     balances: {
-      bySlug: newBalances,
+      byTokenId: newBalances,
     },
   });
 }
 
-export function changeBalance(global: GlobalState, accountId: string, slug: string, balance: bigint) {
+export function changeBalance(global: GlobalState, accountId: string, tokenId: string, balance: bigint) {
   return updateAccountState(global, accountId, {
     balances: {
-      bySlug: {
-        ...selectAccountState(global, accountId)?.balances?.bySlug,
-        [slug]: balance,
+      byTokenId: {
+        ...selectAccountState(global, accountId)?.balances?.byTokenId,
+        [tokenId]: balance,
       },
     },
   });
@@ -274,16 +282,16 @@ export function updateTokens(
   global: GlobalState,
   partial: Record<string, ApiTokenWithPrice>,
   kind: ApiTokenUpdateKind,
-  removedSlugs: string[] = [],
+  removedTokenIds: string[] = [],
   withDeepCompare = false,
 ): GlobalState {
-  const existingTokens = global.tokenInfo?.bySlug;
+  const existingTokens = global.tokenInfo?.byTokenId;
 
   if (kind === 'fromCache') {
     partial = Object.values(partial).reduce((result, token) => {
-      const existingToken = existingTokens?.[token.slug];
+      const existingToken = existingTokens?.[token.tokenId];
 
-      result[token.slug] = {
+      result[token.tokenId] = {
         ...token,
         priceUsd: existingToken?.priceUsd ?? token.priceUsd,
         percentChange24h: existingToken?.percentChange24h ?? token.percentChange24h,
@@ -295,7 +303,7 @@ export function updateTokens(
   if (withDeepCompare && existingTokens) {
     // A partial update is checked against the tokens it carries only, otherwise the check walks the whole catalog
     const isUnchanged = kind === 'partial'
-      ? isPartialDeepEqual(existingTokens, partial) && removedSlugs.every((slug) => !(slug in existingTokens))
+      ? isPartialDeepEqual(existingTokens, partial) && removedTokenIds.every((tokenId) => !(tokenId in existingTokens))
       : areDeepEqual(existingTokens, partial);
 
     if (isUnchanged) {
@@ -304,8 +312,8 @@ export function updateTokens(
   }
 
   const tokens = kind === 'partial' ? { ...existingTokens } : {};
-  for (const slug of removedSlugs) {
-    delete tokens[slug];
+  for (const tokenId of removedTokenIds) {
+    delete tokens[tokenId];
   }
   Object.assign(tokens, partial);
 
@@ -313,7 +321,7 @@ export function updateTokens(
     ...global,
     tokenInfo: {
       ...global.tokenInfo,
-      bySlug: tokens,
+      byTokenId: tokens,
     },
   };
 }
@@ -322,13 +330,13 @@ export function updateSwapTokens(
   global: GlobalState,
   partial: Record<string, ApiSwapAsset>,
 ): GlobalState {
-  const currentTokens = global.swapTokenInfo?.bySlug;
+  const currentTokens = global.swapTokenInfo?.byTokenId;
 
   return {
     ...global,
     swapTokenInfo: {
       ...global.swapTokenInfo,
-      bySlug: {
+      byTokenId: {
         ...currentTokens,
         ...partial,
       },
@@ -404,19 +412,24 @@ export function updateRemoveMfa(global: GlobalState, mfaUpdate: Partial<GlobalSt
   } as GlobalState;
 }
 
-export type OpenableSection = 'settings' | 'agent' | 'explore' | 'market' | 'futures' | 'portfolio';
-
-// Settings, Agent, Explore, Market, Futures and Portfolio are mutually exclusive full-screen sections.
+// Settings, Agent, News, Explore, Market, Futures, the addon and Portfolio are mutually exclusive full-screen sections.
 // Opening one must close the others - otherwise their flags stack and the lower-priority
 // view (see `getActiveKey` in LandscapeLayout / `getAppState` in App) silently stays hidden.
 export function openSection(global: GlobalState, section: OpenableSection): GlobalState {
+  if (section === 'futures' && !selectIsFuturesEnabled(global)) return global;
+  if (section === 'addon' && !selectIsAddonEnabled(global)) return global;
+
   return {
     ...global,
     areSettingsOpen: section === 'settings',
     isAgentOpen: section === 'agent' || undefined,
+    // A chat requested for the Agent opens only on the visit it was requested for
+    agentOpenRequest: section === 'agent' ? global.agentOpenRequest : undefined,
+    isNewsOpen: section === 'news' || undefined,
     isExploreOpen: section === 'explore' || undefined,
     isMarketOpen: section === 'market' || undefined,
     isFuturesOpen: section === 'futures' || undefined,
+    isAddonOpen: section === 'addon' || undefined,
     isPortfolioOpen: section === 'portfolio' || undefined,
   };
 }
@@ -426,9 +439,11 @@ export function openSection(global: GlobalState, section: OpenableSection): Glob
  * restored from the cache keeps the wallet under it
  */
 export function openFirstNavigationTab(global: GlobalState): GlobalState {
-  if (selectCurrentAccountState(global)?.currentTokenSlug) return global;
+  if (selectCurrentAccountState(global)?.currentTokenId) return global;
 
-  const tab = resolveNavigationTabOrder(global.settings.navigationTabOrder)[0];
+  const tab = resolveNavigationTabOrder(
+    global.settings.navigationTabOrder, selectIsFuturesEnabled(global), selectIsAddonEnabled(global),
+  )[0];
   switch (tab) {
     case 'wallet':
       return global;
@@ -437,7 +452,7 @@ export function openFirstNavigationTab(global: GlobalState): GlobalState {
     case 'agent':
       return updateCurrentAccountState(openSection(global, 'agent'), { activeContentTab: ContentTab.Agent });
     default:
-      return openSection(global, tab);
+      return openSection(global, isAddonTab(tab) ? 'addon' : tab);
   }
 }
 

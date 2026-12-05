@@ -194,10 +194,10 @@ const AuthImportMnemonic = ({ isActive, isLoading, error }: OwnProps & StateProp
       return;
     }
 
-    setMnemonic({
-      ...mnemonic,
+    setMnemonic((current) => ({
+      ...current,
       [index]: pastedMnemonic[0].toLowerCase(),
-    });
+    }));
   });
 
   const handleSwitchMode = useLastCallback((index: number) => {

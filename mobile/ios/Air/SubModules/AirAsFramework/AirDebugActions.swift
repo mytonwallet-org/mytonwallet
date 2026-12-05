@@ -44,6 +44,7 @@ public enum AirDebugActions {
 
         UnlockVC.presentAuth(
             on: presenter,
+            sessionKind: .userPacedFlow,
             onDone: { enclaveToken in
                 Task { @MainActor in
                     presentIntro(enclaveToken: enclaveToken)
@@ -59,6 +60,7 @@ public enum AirDebugActions {
 
         UnlockVC.presentAuth(
             on: presenter,
+            sessionKind: .userPacedFlow,
             tryBiometricsBeforePresentation: true,
             onDone: { enclaveToken in
                 Task { @MainActor in

@@ -3,8 +3,8 @@ import fs from 'fs';
 import { redactPath } from '../src/util/fetchLogging';
 
 /**
- * Bakes `process.env.X` reads into the bundle: a variable set at build time wins, otherwise the listed
- * default is used.
+ * Bakes `process.env.X` reads into the bundle: a variable set in `env` (the build environment by default) wins,
+ * otherwise the listed default is used.
  *
  * Only the listed keys are replaced. Any other `process.env.X` read stays in the code and resolves at
  * runtime against the injected `process/browser` shim, whose `env` is empty.
@@ -28,8 +28,8 @@ interface ResolvedValue {
   fromEnvironment: boolean;
 }
 
-export function defineEnv(defaults: Record<string, string>) {
-  const resolved = resolveEnv(defaults, process.env);
+export function defineEnv(defaults: Record<string, string>, env: Record<string, string | undefined> = process.env) {
+  const resolved = resolveEnv(defaults, env);
 
   // eslint-disable-next-line no-console
   console.info(formatEnvReport(resolved).join('\n'));

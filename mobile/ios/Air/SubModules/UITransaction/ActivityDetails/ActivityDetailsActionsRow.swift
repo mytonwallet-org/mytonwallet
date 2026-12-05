@@ -17,7 +17,11 @@ struct ActivityDetailsActionsRow: View {
         switch model.activity {
         case .transaction(let tx):
             if tx.isStaking {
-                return account.supportsEarn
+                switch model.context {
+                case .unstakeRequestConfirmation, .unstakeRequest: return false
+                default: break
+                }
+                return account.supportsEarn && AppActions.canRepeatActivity(accountContext: model.accountContext, model.activity)
             }
             if tx.isIncoming || tx.type != nil || tx.nft != nil {
                 return false
@@ -39,7 +43,8 @@ struct ActivityDetailsActionsRow: View {
             chain = reference.chain
             txHash = reference.hash
         } else {
-            guard let tokenChain = TokenStore.tokens[activity.slug]?.chain else { return nil }
+            guard activity.hasTransactionHash,
+                  let tokenChain = TokenStore.tokens[activity.tokenId]?.chain else { return nil }
             chain = tokenChain
             txHash = activity.parsedTxId.hash
         }
@@ -61,7 +66,7 @@ struct ActivityDetailsActionsRow: View {
                 onWearMenu: model.wearableNft != nil ? {
                     model.refreshWearableNft()
                     guard let nft = model.wearableNft else { return nil }
-                    return MtwCardWearMenu.makeConfiguration(
+                    return MwCardWearMenu.makeConfiguration(
                         accountId: model.accountContext.accountId,
                         nft: nft,
                         source: "activityDetails"

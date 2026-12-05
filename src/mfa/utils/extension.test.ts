@@ -113,7 +113,7 @@ describe('emulatePayload MFA refill activity folding', () => {
       fromAddress: walletAddress,
       toAddress: extensionAddress.toString({ urlSafe: true, bounceable: true }),
       amount: -refillAmount,
-      slug: 'toncoin',
+      tokenId: 'ton:native',
       fee: 0n,
       normalizedAddress: extensionAddress.toString({ urlSafe: true, bounceable: true }),
       status: 'completed',

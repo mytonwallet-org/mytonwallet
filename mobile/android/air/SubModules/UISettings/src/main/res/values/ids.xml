@@ -16,11 +16,11 @@
     <item name="settings_item_wallet_versions" type="id" />
     <item name="settings_item_ask_a_question" type="id" />
     <item name="settings_item_help_center" type="id" />
-    <item name="settings_item_mtw_features" type="id" />
+    <item name="settings_item_mw_features" type="id" />
     <item name="settings_item_use_responsibility" type="id" />
-    <item name="settings_item_mtw_cards_nft" type="id" />
+    <item name="settings_item_mw_cards_nft" type="id" />
     <item name="settings_item_install_on_desktop" type="id" />
-    <item name="settings_item_about_mtw" type="id" />
+    <item name="settings_item_about_mw" type="id" />
 
     <!-- Settings header buttons, wallet menu and version label (SettingsVC, SettingsVersionCell) -->
     <item name="settings_qr_button" type="id" />
@@ -51,6 +51,7 @@
     <item name="security_remember_passcode" type="id" />
     <item name="security_auto_exit" type="id" />
     <item name="security_disable_screen_record_warning" type="id" />
+    <item name="security_shake_to_report" type="id" />
     <item name="security_allow_suspicious_actions" type="id" />
 
     <!-- Notifications & Sounds screen -->

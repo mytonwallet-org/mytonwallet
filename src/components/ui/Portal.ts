@@ -2,6 +2,8 @@ import type { VirtualElement } from '../../lib/teact/teact';
 import { useLayoutEffect, useRef } from '../../lib/teact/teact';
 import TeactDOM from '../../lib/teact/teact-dom';
 
+import useSyncEffect from '../../hooks/useSyncEffect';
+
 type OwnProps = {
   containerId?: string;
   className?: string;
@@ -17,10 +19,12 @@ function Portal({
     elementRef.current = document.createElement('div');
   }
 
-  useLayoutEffect(() => {
+  // The content's layout effects run before this component's own, so the element joins its container during render,
+  // before the content renders into it
+  useSyncEffect(() => {
     const container = document.querySelector<HTMLDivElement>(containerId || '#portals');
     if (!container) {
-      return undefined;
+      return;
     }
 
     const element = elementRef.current!;
@@ -33,15 +37,23 @@ function Portal({
       element.style.cssText = style;
     }
 
-    container.appendChild(element);
+    if (element.parentElement !== container) {
+      container.appendChild(element);
+    }
+  }, [className, style, containerId]);
+
+  useLayoutEffect(() => {
+    const element = elementRef.current!;
 
     return () => {
       TeactDOM.render(undefined, element);
-      container.removeChild(element);
+      element.remove();
     };
-  }, [className, style, containerId]);
+  }, []);
 
-  return TeactDOM.render(children, elementRef.current);
+  TeactDOM.render(children, elementRef.current);
+
+  return undefined;
 }
 
 export default Portal;

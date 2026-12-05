@@ -65,15 +65,15 @@ struct HomeCardBalanceAlignmentTests {
 
             let expanded = try #require(card.cardContentMaskingContainer.subviews.first as? HomeCardContentView)
             let collapsed = try #require(card.contentView.subviews.first as? HomeCardContentView)
-            let expandedBalance = try #require((expanded.subviews.first as? MtwCardContentView)?.balance)
-            let collapsedBalance = try #require((collapsed.subviews.first as? MtwCardContentView)?.balance)
+            let expandedBalance = try #require((expanded.subviews.first as? MwCardContentView)?.balance)
+            let collapsedBalance = try #require((collapsed.subviews.first as? MwCardContentView)?.balance)
             if let amount {
                 // Isolate live stores while exercising the actual card animation
                 // and the numeric SwiftUI hosts with a deterministic balance.
                 for face in [expanded, collapsed] {
                     face.prepareForReuse()
-                    let content = try #require(face.subviews.first as? MtwCardContentView)
-                    content.configure(MtwCardContentData(account: account,
+                    let content = try #require(face.subviews.first as? MwCardContentView)
+                    content.configure(MwCardContentData(account: account,
                         addressLine: account.addressLine(orderedChains: account.orderedChains),
                         balance: .fromDouble(amount, .USD), previousBalance: nil, balanceChange: nil, nft: nil),
                         cardWidth: metrics.itemWidth, minimumFontScale: width == 320 ? 0.8 : 1,

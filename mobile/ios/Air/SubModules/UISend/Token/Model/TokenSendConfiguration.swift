@@ -11,7 +11,7 @@ struct TokenSendConfiguration: Equatable, Sendable {
     let initialAddress: String?
     let initialAmount: BigInt?
     let isMaxAmount: Bool
-    let initialTokenSlug: String?
+    let initialTokenId: String?
     let jettonAddress: String?
     let initialComment: String
     let binaryPayload: String?

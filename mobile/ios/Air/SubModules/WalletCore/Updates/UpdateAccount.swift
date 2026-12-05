@@ -1,6 +1,6 @@
 //
 //  UpdateAccount.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by nikstar on 27.11.2025.
 //
@@ -28,6 +28,8 @@ extension ApiUpdate {
         public var isMultisig: Bool?
         public var derivation: ApiDerivation?
         public var mfa: Mfa
+        public var mfaRecovery: ApiMfaRecoveryState?
+        public var isMfaRecoveryCleared: Bool
 
         public enum Domain: Equatable, Hashable, Decodable, Sendable {
             case unchanged
@@ -73,6 +75,7 @@ extension ApiUpdate {
             case isMultisig
             case derivation
             case mfa
+            case mfaRecovery
         }
 
         public init(from decoder: Decoder) throws {
@@ -86,6 +89,8 @@ extension ApiUpdate {
             self.isMultisig = try container.decodeIfPresent(Bool.self, forKey: .isMultisig)
             self.derivation = try container.decodeIfPresent(ApiDerivation.self, forKey: .derivation)
             self.mfa = try container.decodeIfPresent(Mfa.self, forKey: .mfa) ?? .unchanged
+            self.mfaRecovery = try? container.decode(ApiMfaRecoveryState.self, forKey: .mfaRecovery)
+            self.isMfaRecoveryCleared = (try? container.decode(Bool.self, forKey: .mfaRecovery)) == false
         }
     }
 }

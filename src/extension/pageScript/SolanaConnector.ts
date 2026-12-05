@@ -91,19 +91,21 @@ class SolanaConnect implements SolanaStandardWallet {
     'solana:signTransaction': {
       version: '1.0.0',
       supportedTransactionVersions: ['legacy', 0],
-      signTransaction: async (input: {
+      signTransaction: async (...inputs: {
         account: { address: string; chains: string[]; features: string[] };
         transaction: Uint8Array;
-      }): Promise<{ signedTransaction: Uint8Array<ArrayBufferLike> }[]> => {
+      }[]): Promise<{ signedTransaction: Uint8Array<ArrayBufferLike> }[]> => {
         const id = ++this.lastGeneratedId;
+        const transactions = inputs.map(({ transaction }) => base64FromBuffer(Buffer.from(transaction)));
         const unifiedPayload: DappTransactionRequest<DappProtocolType.WalletConnect> = {
           id: String(id),
           chain: 'solana',
           payload: {
             isSignOnly: true,
             url: window.origin,
-            address: input.account.address,
-            data: base64FromBuffer(Buffer.from(input.transaction)),
+            address: inputs[0].account.address,
+            // An array is signed as a batch under one confirmation
+            data: transactions.length === 1 ? transactions[0] : transactions,
           },
         };
 
@@ -116,9 +118,11 @@ class SolanaConnect implements SolanaStandardWallet {
           return [];
         }
 
-        return [{
-          signedTransaction: new Uint8Array(uint8ArrayFromBase58(response.result.result)),
-        }];
+        const { result, results = [result] } = response.result;
+
+        return results.map((signedTransaction) => ({
+          signedTransaction: new Uint8Array(uint8ArrayFromBase58(signedTransaction)),
+        }));
       },
     },
     'solana:signMessage': {

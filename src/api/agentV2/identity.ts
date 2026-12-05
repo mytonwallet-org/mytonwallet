@@ -38,6 +38,7 @@ export class AgentV2HttpError extends Error {
     readonly resetAt?: string,
     readonly quota?: AgentUserQuotaV2,
     readonly currentThread?: AgentThreadSummaryV2,
+    readonly threadId?: string,
   ) {
     super(message);
     this.name = 'AgentV2HttpError';
@@ -74,32 +75,45 @@ export class AgentV2IdentityService {
     return identity?.deviceId;
   }
 
+  /**
+   * A request given as a function is built for each attempt, the one repeated with a renewed token among them, once the
+   * attempt has its token: nothing is awaited between building the request and sending it
+   */
   async authenticatedFetch(
     input: string,
-    init: RequestInit = {},
+    buildInit: RequestInit | (() => RequestInit) = {},
     {
       shouldSkipUnauthorizedRecovery = false,
+      onUnauthorizedRecovery,
       trace,
-    }: { shouldSkipUnauthorizedRecovery?: boolean; trace?: AgentClientTrace } = {},
+    }: {
+      shouldSkipUnauthorizedRecovery?: boolean;
+      onUnauthorizedRecovery?: NoneToVoidFunction;
+      trace?: AgentClientTrace;
+    } = {},
   ): Promise<Response> {
-    if (trace) {
+    const prepare = () => {
+      const init = typeof buildInit === 'function' ? buildInit() : buildInit;
+      this.assertActive(init.signal);
+      if (!trace) return init;
       const headers = new Headers(init.headers);
       headers.set('x-agent-trace-id', trace.traceId);
-      init = { ...init, headers };
-    }
-    this.assertActive(init.signal);
+      return { ...init, headers };
+    };
+    this.assertActive(typeof buildInit === 'function' ? undefined : buildInit.signal);
     let identity = await (trace ? trace.observe('client_auth', (child) => this.getOrIssue(child)) : this.getOrIssue());
-    this.assertActive(init.signal);
+    let init = prepare();
     let response = await (trace
       ? trace.observe('client_http', (child) => this.request(input, init, identity.deviceToken, child))
       : this.request(input, init, identity.deviceToken));
     this.assertActive(init.signal);
 
     if (response.status === 401 && !shouldSkipUnauthorizedRecovery) {
+      onUnauthorizedRecovery?.();
       identity = await (trace
         ? trace.observe('client_auth', (child) => this.recoverAfterUnauthorized(identity, child))
         : this.recoverAfterUnauthorized(identity));
-      this.assertActive(init.signal);
+      init = prepare();
       response = await (trace
         ? trace.observe('client_http', (child) => this.request(input, init, identity.deviceToken, child))
         : this.request(input, init, identity.deviceToken));
@@ -185,7 +199,7 @@ export class AgentV2IdentityService {
       const send = (child?: AgentClientTrace) => this.dependencies.fetch(`${this.dependencies.baseUrl}/device-token`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: AGENT_PROTOCOL_ACCEPT, ...child?.transportHeaders() },
-        body: JSON.stringify({ protocolVersion: 3, deviceId }),
+        body: JSON.stringify({ protocolVersion: 4, deviceId }),
         cache: 'no-store',
         signal,
       });
@@ -279,6 +293,7 @@ export async function decodeHttpError(response: Response): Promise<AgentV2HttpEr
       result.error.resetAt,
       result.error.quota,
       result.error.currentThread,
+      result.error.threadId,
     );
   } catch (error) {
     if (response.status === 413 && (error instanceof SyntaxError || error instanceof AgentV2ContractError)) {

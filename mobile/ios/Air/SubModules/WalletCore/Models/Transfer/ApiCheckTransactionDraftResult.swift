@@ -21,7 +21,7 @@ public struct ApiCheckTransactionDraftResult: Equatable, Codable, Sendable {
     /// Describes a possibility to use diesel for this transfer. The UI should prefer diesel when this field is defined,
     /// and the diesel status is not "not-available". When the diesel is available, and the UI decides to use it, the `fee`
     /// and `realFee` fields should be ignored, because they don't consider an extra transfer of the diesel to the
-    /// MTW wallet.
+    /// wallet of My Wallet.
     public let diesel: ApiFetchEstimateDieselResult?
     public let explainedFee: ExplainedTransferFee?
     

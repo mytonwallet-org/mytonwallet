@@ -40,6 +40,16 @@ public enum AgentEntryPoint {
         return AgentRootVC(thread: thread, preloader: preloader, isSummaryCached: isSummaryCached)
     }
 
+    /// The chat of `threadId`, whose summary comes with its latest message; cancelled by a session that ends meanwhile
+    @MainActor
+    public static func makeThreadChatViewController(threadId: String) async throws -> UIViewController {
+        let preloader = AgentPreloader.shared
+        let generation = preloader.sessionGeneration
+        let thread = try await Api.getAgentV2Messages(threadId: threadId, cursor: nil, limit: 1).thread
+        guard preloader.sessionGeneration == generation else { throw CancellationError() }
+        return makeRootViewController(thread: thread, preloader: preloader)
+    }
+
     @MainActor
     public static func makeNewChatViewController(
         query: String? = nil,
@@ -60,13 +70,18 @@ public enum AgentEntryPoint {
         return AgentRootVC(client: preloader.client, preloader: preloader)
     }
 
-    /// A new chat that asks for a support operator once it has loaded, as Contact Support among the starter hints does
+    /// A new chat that opens with Contact Support's request, as a suggestion's question opens its chat: the request's
+    /// bubble shows at once, and the chat is support's, waiting for an operator, from its first frame
     @MainActor
     static func makeSupportChatViewController(preloader: AgentPreloader = .shared) -> UIViewController {
-        AgentRootVC(
-            client: preloader.client, preloader: preloader,
-            shouldRequestSupport: AgentSupportRequest.isEntryVisible(client: preloader.client)
-        )
+        // Without support in the config, the chat opens without the request
+        guard AgentSupportRequest.isEntryVisible(client: preloader.client) else {
+            return AgentRootVC(client: preloader.client, preloader: preloader)
+        }
+        return AgentVC(model: preloader.acquireQuestionModel(
+            query: AgentSupportRequest.messageText,
+            entryPoint: .supportRequest(source: .starterHint)
+        ))
     }
 
     @MainActor
@@ -146,8 +161,10 @@ public enum AgentEntryPoint {
                 }
                 return
             }
-            if index > 0, index == navigationController.viewControllers.count - 1 {
-                // Wait for the confirmation to leave before starting the pop, so the root's toolbar participates.
+            let column = index == 0 ? navigationController.parent as? AgentNewsDiscussionColumn : nil
+            let shouldPop = index > 0 && index == navigationController.viewControllers.count - 1
+            if column != nil || shouldPop {
+                // Wait for the confirmation to finish dismissing before leaving the chat.
                 if let presented = navigationController.presentedViewController,
                    presented.isBeingDismissed,
                    let transition = presented.transitionCoordinator,
@@ -156,8 +173,12 @@ public enum AgentEntryPoint {
                    }) {
                     return
                 }
-                navigationController.popViewController(animated: animated)
-                finishAfterTransition()
+                if let column {
+                    column.close(animated: animated, completion: completion)
+                } else {
+                    navigationController.popViewController(animated: animated)
+                    finishAfterTransition()
+                }
                 return
             }
             var viewControllers = navigationController.viewControllers

@@ -142,7 +142,7 @@ struct UniversalSearchActionCompositionTests {
     @Test
     func `agent suggestions that fail to load replace the shown ones with none`() async throws {
         struct LoadError: Error {}
-        let source = UniversalSearchAgentSuggestionSource { _ in throw LoadError() }
+        let source = UniversalSearchAgentSuggestionSource(isSupportAvailable: { false }) { _ in throw LoadError() }
         let sourceSnapshot = try await source.snapshot(for: context)
         #expect(sourceSnapshot.sourceID == UniversalSearchAgentSuggestionSource.id)
         #expect(sourceSnapshot.documents.isEmpty)
@@ -151,7 +151,7 @@ struct UniversalSearchActionCompositionTests {
     @Test
     func `agent suggestions are loaded for the account of the context they are indexed under`() async throws {
         let accountIds = AccountIds()
-        let source = UniversalSearchAgentSuggestionSource { accountId in
+        let source = UniversalSearchAgentSuggestionSource(isSupportAvailable: { false }) { accountId in
             await accountIds.append(accountId)
             return []
         }
@@ -163,7 +163,7 @@ struct UniversalSearchActionCompositionTests {
 
     @Test
     func `missing agent conversation keeps starter metadata and opens a start row without a query`() async throws {
-        let source = UniversalSearchAgentSuggestionSource { _ in
+        let source = UniversalSearchAgentSuggestionSource(isSupportAvailable: { false }) { _ in
             [
                 .init(
                     id: "portfolio.performance",
@@ -232,7 +232,7 @@ struct UniversalSearchActionCompositionTests {
 
     @Test
     func `localized starter and identical typed question preserve their respective origins`() async throws {
-        let source = UniversalSearchAgentSuggestionSource { _ in
+        let source = UniversalSearchAgentSuggestionSource(isSupportAvailable: { false }) { _ in
             [
                 .init(
                     id: "learn.security",

@@ -86,16 +86,23 @@ function expandNodeFileStoragePath(filePath: string) {
   return filePath.replace(/\$\{HOME\}/g, homedir());
 }
 
-function replaceStorageValue(_key: string, value: unknown) {
-  if (typeof value === 'bigint') {
+/**
+ * Tags the values JSON cannot hold. They are read from the holder, not from `value`: `JSON.stringify` applies
+ * `toJSON` before the replacer, and the SDK's `BigInt.prototype.toJSON` (like `Buffer.prototype.toJSON`) would
+ * otherwise turn them into plain strings and objects that cannot be told apart from stored text.
+ */
+function replaceStorageValue(this: Record<string, unknown>, key: string, value: unknown) {
+  const original = this[key];
+
+  if (typeof original === 'bigint') {
     return {
-      [BIGINT_STORAGE_TAG]: value.toString(),
+      [BIGINT_STORAGE_TAG]: original.toString(),
     };
   }
 
-  if (value instanceof Uint8Array) {
+  if (original instanceof Uint8Array) {
     return {
-      [UINT8_ARRAY_STORAGE_TAG]: Array.from(value),
+      [UINT8_ARRAY_STORAGE_TAG]: Array.from(original),
     };
   }
 

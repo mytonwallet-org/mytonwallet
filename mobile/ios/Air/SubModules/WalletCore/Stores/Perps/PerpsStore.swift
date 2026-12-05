@@ -5,8 +5,9 @@ import WalletContext
 
 @Perceptible @MainActor public final class PerpsStore: WalletCoreData.EventsObserver {
     public static let shared = PerpsStore(cacheDirectory: URL.applicationSupportDirectory.appending(components: "air", "perps"))
-    /// Assumed until the SDK reports its build capability, so cached data shows at launch.
-    public private(set) var isSupported = true
+    public private(set) var isSupported: Bool
+    /// What the user's region allows, from the backend config
+    public private(set) var regionAccess: PerpsRegionAccess
     /// The catalogue shared by all accounts. The SDK pushes `updatePerpsAssets` whenever it reads one.
     public private(set) var market: ApiPerpsMarketSnapshot?
     /// Positions by account. The SDK pushes the active account's positions whenever they change.
@@ -17,7 +18,12 @@ import WalletContext
     public private(set) var loading: Set<String> = []
     public private(set) var snapshotErrors: [String: String] = [:]
     public private(set) var operations: [String: ApiPerpsOperation] = [:]
+    /// Origin tokens a Near Intents swap can deposit. Empty until the order screen asks for them.
+    public private(set) var depositAssets: [ApiPerpsDepositAsset] = []
     public private(set) var dismissedStatusIDs: Set<String> = []
+    /// How far an order may fill from its reviewed price, as a fraction of it, until the app restarts, as the slippage of
+    /// a swap is kept. Nil asks for the SDK default.
+    @PerceptionIgnored public var slippage: Double?
     public private(set) var historyCursors: [String: String] = [:]
     /// Descriptions read with asset details; the catalogue carries them only for featured assets.
     private var descriptions: [String: String] = [:]
@@ -28,17 +34,18 @@ import WalletContext
     /// The active account after the SDK pushed its complete positions. Unchanged positions are not pushed again.
     private var liveAccountId: String?
     @PerceptionIgnored private var assetIndex: (ids: [String: Int], names: [String: Int]) = ([:], [:])
-    @PerceptionIgnored private var hasLoadedCapabilities = false
     @PerceptionIgnored private var historyPaging: Set<String> = []
     @PerceptionIgnored private var loadedHistoryPages: Set<String> = []
     @PerceptionIgnored private var assetCursors: [String: String] = [:]
     @PerceptionIgnored private var assetReads: Set<String> = []
-    @PerceptionIgnored public let client: PerpsClient
+    @PerceptionIgnored public private(set) var client: PerpsClient
     @PerceptionIgnored private var reads: [String: (task: Task<Void, Never>, includesHistory: Bool)] = [:]
     @PerceptionIgnored private var marketRead: Task<Void, Never>?
     @PerceptionIgnored private var chartReads: [String: Task<Void, Never>] = [:]
     @PerceptionIgnored private var chartsLoad: Task<Void, Never>?
     @PerceptionIgnored private var executions: [String: Task<ApiPerpsOperation, Never>] = [:]
+    /// Orders a long operation follows, whose SDK updates this store takes although it doesn't execute them
+    @PerceptionIgnored private var recordedIds: Set<String> = []
     @PerceptionIgnored private var submissionWaiters: [String: CheckedContinuation<ApiPerpsOperation, Never>] = [:]
     @PerceptionIgnored private var receiptSources: [String: ReceiptSource] = [:]
     @PerceptionIgnored private var watchers: [ObjectIdentifier: Watcher] = [:]
@@ -53,11 +60,18 @@ import WalletContext
     /// Changes when caches are cleared or accounts reset, discarding account data still being restored.
     @PerceptionIgnored private var accountsGeneration = UUID()
     @PerceptionIgnored private let currentAccountId: () -> String?
+    @PerceptionIgnored private let readRegionAccess: () -> PerpsRegionAccess
     @PerceptionIgnored private let save: ([ApiPerpsOperation]) -> Void
     @PerceptionIgnored private let saveDismissedStatuses: (Set<String>) -> Void
+    #if DEBUG
+    /// The SDK's client and the accounts' orders while the demo's sample account stands in for them
+    @PerceptionIgnored private var liveClient: PerpsClient?
+    @PerceptionIgnored private var liveOperations: [String: ApiPerpsOperation] = [:]
+    #endif
 
     public init(client: PerpsClient = .init(), cacheDirectory: URL? = nil,
                 currentAccountId: @escaping () -> String? = { AccountStore.accountId },
+                regionAccess: @escaping () -> PerpsRegionAccess = { ConfigStore.shared.perpsRegionAccess },
                 load: () -> [ApiPerpsOperation] = PerpsStore.savedOperations, save: @escaping ([ApiPerpsOperation]) -> Void = {
         UserDefaults.standard.set(try? JSONEncoder().encode($0), forKey: "perps.operations.v1")
     }, loadDismissedStatuses: () -> Set<String> = {
@@ -66,6 +80,9 @@ import WalletContext
         UserDefaults.standard.set(Array($0), forKey: "perps.dismissedStatuses.v1")
     }) {
         self.client = client
+        isSupported = client.supported()
+        self.regionAccess = regionAccess()
+        readRegionAccess = regionAccess
         cache = cacheDirectory.map(PerpsReadCache.init(directory:))
         self.currentAccountId = currentAccountId
         self.save = save
@@ -75,6 +92,8 @@ import WalletContext
             if operation.state == "running" { operation.state = "unknown" }
             operations[operation.id] = operation
         }
+        NotificationCenter.default.addObserver(self, selector: #selector(updateFuturesAvailability),
+                                               name: ConfigStore.futuresAvailabilityDidChange, object: nil)
         WalletCoreData.addImmediately(eventObserver: self)
     }
 
@@ -127,12 +146,6 @@ import WalletContext
         saveAccounts()
     }
 
-    public func loadCapabilities() async {
-        guard !hasLoadedCapabilities, let supported = try? await client.supported() else { return }
-        hasLoadedCapabilities = true
-        isSupported = supported
-    }
-
     // MARK: - Market
 
     /// A catalogue asset, with the description read from its details when the catalogue has none.
@@ -174,7 +187,7 @@ import WalletContext
     }
 
     func receiveAssetsUpdate(_ update: ApiUpdate.UpdatePerpsAssets) async {
-        guard update.langCode == nil || update.langCode == LocalizationSupport.shared.langCode else { return }
+        guard isSupported, update.langCode == nil || update.langCode == LocalizationSupport.shared.langCode else { return }
         let generation = cacheGeneration
         if let pending = marketRead { await pending.value }
         guard cacheGeneration == generation, !Task.isCancelled,
@@ -226,6 +239,7 @@ import WalletContext
     }
 
     public func refreshChart(assetId: String, period: String) async {
+        guard isSupported else { return }
         let key = assetId + "/" + period
         if let pending = chartReads[key] { await pending.value; return }
         let generation = cacheGeneration
@@ -288,6 +302,7 @@ import WalletContext
     /// Reads what the SDK does not push: Activity, a missing catalogue, and positions of an account it does not poll.
     /// Wallet reads positions only; Futures also reads Activity and settles receipts.
     public func refresh(accountId: String, includesHistory: Bool = true, force: Bool = false) async {
+        guard isSupported else { return }
         guard !deletedAccounts.contains(accountId) else { return }
         if let pending = reads[accountId] {
             await pending.task.value
@@ -372,6 +387,7 @@ import WalletContext
     }
 
     public func loadMoreHistory(accountId: String) async {
+        guard isSupported else { return }
         guard !deletedAccounts.contains(accountId), let cursor = historyCursors[accountId],
               historyPaging.insert(accountId).inserted else { return }
         let generation = generation(for: accountId)
@@ -387,6 +403,7 @@ import WalletContext
     }
 
     public func refreshAsset(accountId: String, assetId: String, loadMore: Bool = false) async {
+        guard isSupported else { return }
         let key = accountId + "/" + assetId
         guard !deletedAccounts.contains(accountId), !loadMore || assetCursors[key] != nil,
               assetReads.insert(key).inserted else { return }
@@ -487,6 +504,9 @@ import WalletContext
 
     private func saveAccounts() {
         guard let cache else { return }
+        #if DEBUG
+        guard liveClient == nil else { return }
+        #endif
         let accountIds = Set(snapshots.keys).union(fills.keys).union(hasActivityHistory.keys)
         let accounts = Dictionary(uniqueKeysWithValues: accountIds.map { accountId in
             (accountId, PerpsCachedAccount(snapshot: snapshots[accountId],
@@ -513,30 +533,22 @@ import WalletContext
             .sorted { $0.createdAt > $1.createdAt }.first
     }
 
-    /// Dismiss presentation only: an uncertain execution must still block resubmission.
+    /// Dismisses the status card. A running operation still blocks the next order.
     public func dismissOperationStatus(id: String, accountId: String) {
         guard operations[id]?.accountId == accountId else { return }
         dismissedStatusIDs.insert(id)
         saveDismissedStatuses(dismissedStatusIDs)
     }
 
-    public func acknowledgeUnknownOperation(id: String, accountId: String) async throws {
-        guard let operation = operations[id], operation.accountId == accountId,
-              operation.state == "unknown", executions[id] == nil else { throw PerpsError.pending }
-        let updated = try await client.acknowledge(accountId, operation)
-        guard updated.id == id, updated.accountId == accountId, updated.assetId == operation.assetId,
-              updated.kind == operation.kind, !updated.blocksTrading else { throw PerpsError.invalidResponse }
-        guard executions[id] == nil else { throw PerpsError.pending }
-        if operations[id] == operation {
-            record(updated)
-        } else if operations[id]?.blocksTrading == true {
-            throw PerpsError.pending
-        }
-    }
-
     /// Returns when the signed operation starts, or fails before submission. The store owns settlement.
     /// Progress arrives through `perpsOperationUpdated`; the SDK pushes the resulting positions.
+    /// Reads `GET /perps/depositAssets` for the payment menu. A failure leaves the list already shown.
+    public func loadDepositAssets() async {
+        if let assets = try? await client.depositAssets() { depositAssets = assets }
+    }
+
     public func execute(quote: ApiPerpsQuote, enclaveToken: EnclaveToken) async throws -> ApiPerpsOperation {
+        guard client.supported() else { throw PerpsError.unavailable }
         guard pendingOperation(accountId: quote.accountId, assetId: quote.assetId, kind: quote.kind) == nil else { throw PerpsError.pending }
         guard quote.expiresAt > Int64(Date().timeIntervalSince1970 * 1000) else { throw PerpsError.expired }
         var initial = ApiPerpsOperation(id: UUID().uuidString, accountId: quote.accountId, assetId: quote.assetId,
@@ -549,6 +561,7 @@ import WalletContext
 
     /// Returns when the signed withdrawal starts, or fails before submission. The store owns settlement.
     public func executeBalanceWithdrawal(quote: ApiPerpsBalanceWithdrawalQuote, enclaveToken: EnclaveToken) async throws -> ApiPerpsOperation {
+        guard client.supported() else { throw PerpsError.unavailable }
         guard pendingOperation(accountId: quote.accountId) == nil else { throw PerpsError.pending }
         guard quote.expiresAt > Int64(Date().timeIntervalSince1970 * 1000) else { throw PerpsError.expired }
         var initial = ApiPerpsOperation(id: UUID().uuidString, accountId: quote.accountId, assetId: ApiPerpsOperation.balanceWithdrawalAssetId,
@@ -560,11 +573,11 @@ import WalletContext
         }, resolveFailure: Self.resolveSubmissionFailure)
     }
 
-    /// An error the SDK raises before submitting moved no funds. Any other error leaves the outcome unknown.
+    /// An error the SDK raises settles the saved record as failed. The journal on the backend is the outcome.
     private static func resolveSubmissionFailure(_ operation: inout ApiPerpsOperation, error: any Error) {
         let rejected = ["PerpsUnchanged", "PerpsQuoteExpired", "PerpsUnsupportedAccount", "PerpsOperationPending", "PerpsInvalidOperation"]
             .first { String(describing: error).contains($0) }
-        operation.state = rejected == nil ? "unknown" : "failed"
+        operation.state = "failed"
         operation.error = rejected ?? "PerpsExecutionUnknown"
     }
 
@@ -582,6 +595,8 @@ import WalletContext
                 guard result.id == id, result.accountId == initial.accountId, result.assetId == initial.assetId, result.kind == initial.kind else {
                     throw PerpsError.invalidResponse
                 }
+                // The SDK goes on following an order it returns as running, so an outcome recorded meanwhile is newer
+                if result.state == "running", let current = operations[id], !current.needsReconciliation { result = current }
             } catch {
                 result = operations[id] ?? initial
                 if result.state == "running" { resolveFailure(&result, error) }
@@ -594,9 +609,30 @@ import WalletContext
         return await withCheckedContinuation { submissionWaiters[id] = $0 }
     }
 
+    @objc func updateFuturesAvailability() {
+        let enabled = client.supported()
+        guard enabled != isSupported else { return }
+        isSupported = enabled
+        if !enabled {
+            for loop in watchLoops.values { loop.task.cancel() }
+            watchLoops.removeAll()
+            watchers.removeAll()
+        }
+    }
+
+    public func updateRegionAccess() {
+        let access = readRegionAccess()
+        if access != regionAccess { regionAccess = access }
+    }
+
     public func walletCore(event: WalletCoreData.Event) {
         switch event {
+        case .configChanged: updateRegionAccess()
         case .updatePerpsPositions(let update):
+            #if DEBUG
+            // The demo's sample account stands in for the positions the SDK pushes
+            guard liveClient == nil else { return }
+            #endif
             applyPositions(update.snapshot, accountId: update.accountId, isPush: true)
         case .updatePerpsPositionsUnavailable(let update):
             if liveAccountId == update.accountId { liveAccountId = nil }
@@ -616,16 +652,42 @@ import WalletContext
         }
     }
 
+    /// The SDK goes on following an order after its execution returned, and after a restart, so an update applies to an
+    /// unsettled operation whenever it comes. A settled one changes only once a long operation recorded it.
     private func receiveOperationUpdate(_ operation: ApiPerpsOperation) {
-        guard executions[operation.id] != nil, let previous = operations[operation.id],
-              previous.accountId == operation.accountId, previous.assetId == operation.assetId,
-              previous.kind == operation.kind, previous.state == "running" else { return }
+        guard let previous = operations[operation.id],
+              previous.accountId == operation.accountId, previous.assetId == operation.assetId, previous.kind == operation.kind,
+              previous.needsReconciliation || recordedIds.contains(operation.id) else { return }
         record(operation)
+        // An execution refreshes the account when it ends, and an order that settles outside one has nothing else to
+        if executions[operation.id] == nil, previous.blocksTrading, !operation.blocksTrading {
+            let accountId = operation.accountId
+            Task { [weak self] in await self?.refresh(accountId: accountId, force: true) }
+        }
+    }
+
+    /// Copies the SDK's state of an order a long operation records, which can move on after this store's execution ended,
+    /// or without one, and follows it from then on. Nil when the SDK can't report the order. The SDK fails an order it
+    /// has no record of, which a long operation still running contradicts, so that state isn't taken.
+    public func syncRecordedOperation(_ recorded: ApiOperation) async -> ApiPerpsOperation? {
+        guard let order = recorded.order else { return nil }
+        guard isSupported, executions[recorded.id] == nil else { return operations[recorded.id] }
+        let saved = operations[recorded.id]
+            ?? ApiPerpsOperation(id: recorded.id, accountId: recorded.accountId, assetId: order.assetId, kind: order.kind,
+                                 createdAt: recorded.createdAt)
+        guard let updated = try? await client.reconcile(recorded.accountId, saved), updated.id == recorded.id,
+              updated.accountId == recorded.accountId, updated.assetId == order.assetId, updated.kind == order.kind,
+              updated.state != "failed" || !recorded.canContinueUnattended,
+              executions[recorded.id] == nil else { return operations[recorded.id] }
+        recordedIds.insert(recorded.id)
+        record(updated)
+        return operations[recorded.id]
     }
 
     /// Copies the SDK's record of each unresolved operation. After an SDK start this restores its lock, and otherwise it
     /// picks up changes no execution reports, such as a withdrawal the SDK found nothing left to send for.
     public func reconcile(accountId: String) async {
+        guard isSupported else { return }
         for operation in operations.values where operation.accountId == accountId && operation.needsReconciliation {
             guard executions[operation.id] == nil else { continue }
             if let updated = try? await client.reconcile(accountId, operation), updated.id == operation.id,
@@ -638,6 +700,7 @@ import WalletContext
     /// Reconciles an account at the shortest interval its watchers ask for, while any of them is alive and has not
     /// called `unwatch`. Screens share one loop per account; it starts with a read and skips reads in the background.
     public func watch(accountId: String, every interval: Duration, by owner: AnyObject) {
+        guard isSupported else { return }
         watchers[ObjectIdentifier(owner)] = .init(owner: owner, accountId: accountId, interval: interval)
         if let loop = watchLoops[accountId], loop.interval <= interval { return }
         watchLoops[accountId]?.task.cancel()
@@ -662,6 +725,7 @@ import WalletContext
     }
 
     public func retryWithdrawal(operation: ApiPerpsOperation, enclaveToken: EnclaveToken) async throws -> ApiPerpsOperation {
+        guard client.supported() else { throw PerpsError.unavailable }
         guard operations[operation.id]?.state == "partial", executions[operation.id] == nil else { throw PerpsError.pending }
         var initial = operation
         initial.state = "running"
@@ -669,7 +733,7 @@ import WalletContext
         return await track(initial, submit: { [client] in
             try await client.retryWithdrawal(operation.accountId, enclaveToken, operation.id)
         }, resolveFailure: { result, error in
-            result.state = String(describing: error).contains("PerpsQuoteExpired") ? "partial" : "unknown"
+            result.state = String(describing: error).contains("PerpsQuoteExpired") ? "partial" : "failed"
             result.stage = "withdrawal"
             result.error = result.state == "partial" ? "PerpsQuoteExpired" : "PerpsExecutionUnknown"
         })
@@ -693,7 +757,7 @@ import WalletContext
             if operation.kind != "leverage" {
                 guard let fill = history.first(where: { $0.coin == asset.name }),
                       operation.orderId != nil, fill.oid == operation.orderId,
-                      (operation.positionSize ?? fill.positionSize) == position.size else { continue }
+                      (operation.positionSize ?? fill.resolvedSizeAfter) == position.size else { continue }
             }
             operation.receiptPosition = position
             record(operation)
@@ -714,11 +778,18 @@ import WalletContext
             saveDismissedStatuses(dismissedStatusIDs)
         }
         operations[operation.id] = operation
-        let retained = operations.values.sorted { $0.createdAt > $1.createdAt }
-        save(Array(retained.filter(\.needsReconciliation)) + Array(retained.filter { !$0.needsReconciliation }.prefix(100)))
+        saveOperations()
         if operation.state != "running" || operation.stage != "preparing" {
             submissionWaiters.removeValue(forKey: operation.id)?.resume(returning: operation)
         }
+    }
+
+    private func saveOperations() {
+        #if DEBUG
+        guard liveClient == nil else { return }
+        #endif
+        let retained = operations.values.sorted { $0.createdAt > $1.createdAt }
+        save(Array(retained.filter(\.needsReconciliation)) + Array(retained.filter { !$0.needsReconciliation }.prefix(100)))
     }
 
     private struct ReceiptSource: Equatable {
@@ -754,37 +825,81 @@ import WalletContext
     }
 }
 
+#if DEBUG
+extension PerpsStore {
+    /// Answers every account's Futures reads and orders with `demoClient` in place of the SDK, or with the SDK again when
+    /// nil. Either way the accounts' data goes until the next reads bring it. Nothing the sample answers is saved, and the
+    /// SDK's pushes don't replace it; the accounts' own orders come back with the SDK.
+    public func useDemoClient(_ demoClient: PerpsClient?) {
+        if let demoClient {
+            if liveClient == nil {
+                liveClient = client
+                liveOperations = operations
+                operations = [:]
+            }
+            client = demoClient
+        } else {
+            guard let liveClient else { return }
+            client = liveClient
+            self.liveClient = nil
+            operations = liveOperations
+            liveOperations = [:]
+        }
+        isSupported = client.supported()
+        resetAccounts()
+    }
+
+    public var isUsingDemoClient: Bool { liveClient != nil }
+}
+#endif
+
 public enum PerpsError: LocalizedError {
-    case pending, expired, invalidResponse
+    case pending, expired, unavailable, invalidResponse
 
     public var errorDescription: String? {
         switch self {
         case .pending: lang("PerpsOperationPending")
         case .expired: lang("PerpsQuoteExpired")
+        case .unavailable: lang("PerpsUnavailable")
         case .invalidResponse: lang("PerpsExecutionUnknown")
         }
     }
 }
 
 @MainActor public enum PerpsAvailability {
-    // Release-only: checked ahead of the capability probe, so neither its default nor a cached snapshot opens Perps.
-    public static let isEnabled = false
-
     public static func canRead(_ account: MAccount, store: PerpsStore = .shared) -> Bool {
-        isEnabled && store.isSupported && account.network == .mainnet && account.byChain["arbitrum"] != nil
+        store.isSupported && account.network == .mainnet && account.byChain["arbitrum"] != nil
     }
-    public static func canTrade(_ account: MAccount, store: PerpsStore = .shared) -> Bool {
-        canRead(account, store: store) && store.snapshots[account.id]?.tradingAvailability?.isAvailable == true
+
+    /// Whether the account can sign an operation of `scope` and the user's region allows it
+    public static func canTrade(_ account: MAccount, store: PerpsStore = .shared, for scope: PerpsOperationScope = .entry) -> Bool {
+        canSign(account, store: store) && store.regionAccess.allows(scope)
     }
 
     /// Everything else is available on this build and network, so only a wallet with Arbitrum is missing.
     public static func requiresMultichainAccount(_ account: MAccount, store: PerpsStore = .shared) -> Bool {
-        isEnabled && store.isSupported && account.network == .mainnet && account.byChain["arbitrum"] == nil
+        store.isSupported && account.network == .mainnet && account.byChain["arbitrum"] == nil
     }
 
-    public static func tradingUnavailableReason(_ account: MAccount, store: PerpsStore = .shared) -> String? {
-        guard !canTrade(account, store: store) else { return nil }
+    /// The account's own limit comes first: it holds in every region
+    public static func tradingUnavailableReason(_ account: MAccount, store: PerpsStore = .shared,
+                                                for scope: PerpsOperationScope = .entry) -> String? {
+        guard !canTrade(account, store: store, for: scope) else { return nil }
         if requiresMultichainAccount(account, store: store) { return lang("PerpsRequiresMultichainWallet") }
-        return lang(store.snapshots[account.id]?.tradingAvailability?.reason ?? "PerpsUnavailable")
+        guard canSign(account, store: store) else {
+            return lang(store.snapshots[account.id]?.tradingAvailability?.reason ?? "PerpsUnavailable")
+        }
+        return store.regionAccess.notice
+    }
+
+    /// What the region leaves, when the region alone stops an operation of `scope` the account could sign
+    public static func regionLimit(_ account: MAccount, store: PerpsStore = .shared, for scope: PerpsOperationScope = .entry) -> String? {
+        guard canSign(account, store: store), !store.regionAccess.allows(scope) else { return nil }
+        return store.regionAccess.notice
+    }
+
+    /// Whether the account itself can sign Futures operations, wherever the user is
+    public static func canSign(_ account: MAccount, store: PerpsStore = .shared) -> Bool {
+        canRead(account, store: store) && store.snapshots[account.id]?.tradingAvailability?.isAvailable == true
     }
 }

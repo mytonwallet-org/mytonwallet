@@ -16,24 +16,20 @@ import Deferred from '../../../util/Deferred';
 import { buildPerpsMarketFixture } from '../../../../tests/helpers/perpsMarket';
 import { callApi, callApiWithThrow } from '../../../api';
 import { persistPerpsSubmission } from '../../helpers/perpsSubmission';
-import { addActionHandler, getGlobal, setGlobal } from '../../index';
+import { addActionHandler, getGlobal, getPromiseActions, setGlobal } from '../../index';
 import { INITIAL_STATE } from '../../initialState';
 import {
   addPerpsReceipt, updateAccountPerps, updatePerpsMarket, updatePerpsSnapshot,
 } from '../../reducers/perps';
+import { selectPerpsBannerOperation } from '../../selectors/perps';
 import { switchAccount } from './auth';
-
-jest.mock('../../../config', () => ({
-  __esModule: true,
-  ...jest.requireActual('../../../config'),
-  IS_PERPS_SUPPORTED: true,
-}));
 
 jest.mock('./auth', () => ({ switchAccount: jest.fn() }));
 
 jest.mock('../../index', () => ({
   addActionHandler: jest.fn(),
   getGlobal: jest.fn(),
+  getPromiseActions: jest.fn(),
   setGlobal: jest.fn(),
 }));
 
@@ -56,6 +52,7 @@ jest.mock('../../helpers/enclave', () => ({
 type Handler = (global: GlobalState, actions: AnyLiteral, payload?: AnyLiteral) => unknown;
 
 const ACCOUNT_ID = '0-mainnet';
+const BTC_ASSET_ID = 'hyperliquid:hl:BTC';
 
 // The handlers register on import, before `clearAllMocks` empties the calls
 const handlers = new Map<string, Handler>(
@@ -75,11 +72,23 @@ function buildActions() {
     loadPerpsSnapshot: jest.fn(),
     loadPerpsHistory: jest.fn(),
     loadPerpsMarket: jest.fn(),
+    loadPerpsMarketDetail: jest.fn(),
     loadPerpsFundingRequirements: jest.fn(),
     openPerpsOperation: jest.fn(),
     openFuturesPosition: jest.fn(),
     showError: jest.fn(),
+    showDialog: jest.fn(),
   };
+}
+
+function reportSubmission(actions: AnyLiteral, stage: ApiPerpsOperation['stage'] = 'trade') {
+  const { calls } = (persistPerpsSubmission as jest.Mock).mock;
+  const operation: ApiPerpsOperation = calls[calls.length - 1][0];
+  getHandler('apiUpdate')(currentGlobal, actions, {
+    type: 'perpsOperationUpdated', operation: { ...operation, stage },
+  });
+
+  return operation.id;
 }
 
 function buildOperation(operation: Partial<ApiPerpsOperation>) {
@@ -109,19 +118,20 @@ function setOperations(accountId: string, operations: ApiPerpsOperation[]) {
   };
 }
 
-function setTrade(trade: Partial<PerpsTradeState>) {
+function setTrade(trade: Partial<PerpsTradeState>, snapshotTime = 1) {
   const global = updatePerpsSnapshot(updatePerpsMarket({
     ...INITIAL_STATE,
+    isFuturesEnabled: true,
     currentAccountId: ACCOUNT_ID,
     accounts: { byId: { [ACCOUNT_ID]: { type: 'mnemonic', byChain: { arbitrum: { address: '0x1' } } } } },
   }, buildPerpsMarketFixture([
-    { id: 'hyperliquid:hl:BTC', tradingAvailability: { isAvailable: true } } as ApiPerpsMarketAsset,
+    { id: 'hyperliquid:hl:BTC', maxLeverage: 20, tradingAvailability: { isAvailable: true } } as ApiPerpsMarketAsset,
   ])), ACCOUNT_ID, {
     ...buildPerpsMarketFixture(),
     positions: [],
     totalEquity: '0',
     totalPnl: '0',
-    timestamp: 1,
+    timestamp: snapshotTime,
     unavailableDexs: [],
     tradingAvailability: { isAvailable: true },
   });
@@ -141,6 +151,27 @@ function setTrade(trade: Partial<PerpsTradeState>) {
         leverage: 2,
         ...trade,
       },
+    },
+  };
+}
+
+// An open position whose new amount is below its collateral, with a Near Intents token kept from an increase
+function setNearReduce() {
+  setTrade({
+    step: 'form',
+    kind: 'edit',
+    amount: '50',
+    currentAmount: '100',
+    currentCollateral: '100',
+    depositTokenId: 'ton-usdt',
+  });
+  currentGlobal = {
+    ...currentGlobal,
+    perps: {
+      ...currentGlobal.perps,
+      depositAssets: [{
+        tokenId: 'ton-usdt', symbol: 'USDT', decimals: 6, blockchain: 'ton',
+      } as NonNullable<GlobalState['perps']['depositAssets']>[number]],
     },
   };
 }
@@ -165,13 +196,327 @@ beforeEach(() => {
 });
 
 describe('submitPerpsTrade', () => {
+  it('keeps an order in its modal until the SDK submits it, then follows it in a toast', async () => {
+    jest.useFakeTimers();
+    try {
+      setTrade({ quote: buildQuote({ funding: 'balance' }) });
+      (persistPerpsSubmission as jest.Mock).mockImplementation((operation) => {
+        setOperations(ACCOUNT_ID, [operation]);
+      });
+      const result = new Deferred<ApiPerpsOperation>();
+      (callApiWithThrow as jest.Mock).mockReturnValue(result.promise);
+      const actions = buildActions();
+      actions.apiUpdate.mockImplementation((update) => getHandler('apiUpdate')(currentGlobal, actions, update));
+      const submission = getHandler('submitPerpsTrade')(
+        currentGlobal, actions, { enclaveToken: 'token', quoteId: 'quote-1' },
+      );
+      const operation: ApiPerpsOperation = (persistPerpsSubmission as jest.Mock).mock.calls[0][0];
+
+      expect(currentGlobal.perps.trade?.step).toBe('progress');
+      expect(currentGlobal.perps.feedback).toBeUndefined();
+
+      actions.apiUpdate({ type: 'perpsOperationUpdated', operation: { ...operation, stage: 'trade' } });
+      expect(currentGlobal.perps.trade).toBeUndefined();
+      expect(currentGlobal.perps.feedback).toMatchObject({ operationId: operation.id, phase: 'running' });
+
+      result.resolve({ ...operation, state: 'completed', stage: 'finished' });
+      await submission;
+      expect(currentGlobal.perps.feedback?.phase).toBe('done');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('reviews an order again without closing its modal when the SDK refuses it before submitting', async () => {
+    setTrade({ quote: buildQuote() });
+    let hasClosed = false;
+    (setGlobal as jest.Mock).mockImplementation((global: GlobalState) => {
+      currentGlobal = global;
+      if (!global.perps.trade) hasClosed = true;
+    });
+    (persistPerpsSubmission as jest.Mock).mockImplementation((operation) => {
+      setOperations(ACCOUNT_ID, [operation]);
+    });
+    const result = new Deferred<ApiPerpsOperation>();
+    (callApiWithThrow as jest.Mock).mockReturnValue(result.promise);
+    const actions = buildActions();
+    actions.apiUpdate.mockImplementation((update) => getHandler('apiUpdate')(currentGlobal, actions, update));
+    const submission = getHandler('submitPerpsTrade')(
+      currentGlobal, actions, { enclaveToken: 'token', quoteId: 'quote-1' },
+    );
+    const operation: ApiPerpsOperation = (persistPerpsSubmission as jest.Mock).mock.calls[0][0];
+
+    expect(currentGlobal.perps.trade?.step).toBe('progress');
+
+    result.resolve({ ...operation, state: 'failed', error: 'PerpsReviewChanged' });
+    await submission;
+    expect(hasClosed).toBe(false);
+    expect(currentGlobal.perps.trade).toMatchObject({ step: 'review', operationId: undefined });
+    expect(actions.preparePerpsTrade).toHaveBeenCalled();
+    expect(selectPerpsBannerOperation(currentGlobal)).toBeUndefined();
+  });
+
+  it('follows an order rejected after its submission in a toast without the submission update', async () => {
+    jest.useFakeTimers();
+    try {
+      setTrade({ quote: buildQuote({ funding: 'balance' }) });
+      (persistPerpsSubmission as jest.Mock).mockImplementation((operation) => {
+        setOperations(ACCOUNT_ID, [operation]);
+      });
+      const actions = buildActions();
+      actions.apiUpdate.mockImplementation((update) => getHandler('apiUpdate')(currentGlobal, actions, update));
+      (callApiWithThrow as jest.Mock).mockImplementation((_, __, ___, ____, id: string) => Promise.resolve(
+        buildOperation({ id, state: 'failed', stage: 'finished', createdAt: Date.now(), error: 'PerpsOrderRejected' }),
+      ));
+
+      await getHandler('submitPerpsTrade')(currentGlobal, actions, { enclaveToken: 'token', quoteId: 'quote-1' });
+
+      expect(currentGlobal.perps.trade).toBeUndefined();
+      expect(currentGlobal.perps.feedback?.phase).toBe('failed');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('hands a running order to its home card at exactly ten seconds', async () => {
+    jest.useFakeTimers();
+    try {
+      setTrade({ quote: buildQuote({ funding: 'balance' }) });
+      currentGlobal = {
+        ...currentGlobal,
+        isFuturesOpen: true,
+        perps: { ...currentGlobal.perps, navigation: { screen: 'market', assetId: 'hyperliquid:hl:BTC' } },
+      };
+      (persistPerpsSubmission as jest.Mock).mockImplementation((operation) => {
+        setOperations(ACCOUNT_ID, [operation]);
+      });
+      const result = new Deferred<ApiPerpsOperation>();
+      (callApiWithThrow as jest.Mock).mockReturnValue(result.promise);
+      const actions = buildActions();
+      actions.apiUpdate.mockImplementation((update) => getHandler('apiUpdate')(currentGlobal, actions, update));
+      const submission = getHandler('submitPerpsTrade')(
+        currentGlobal, actions, { enclaveToken: 'token', quoteId: 'quote-1' },
+      );
+      const id = reportSubmission(actions);
+
+      jest.advanceTimersByTime(9_999);
+      expect(currentGlobal.perps.feedback?.phase).toBe('running');
+      expect(selectPerpsBannerOperation(currentGlobal)).toBeUndefined();
+      jest.advanceTimersByTime(1);
+      expect(currentGlobal.perps.feedback).toBeUndefined();
+      expect(currentGlobal.perps.navigation.screen).toBe('home');
+      expect(selectPerpsBannerOperation(currentGlobal)?.id).toBe(id);
+
+      result.resolve(buildOperation({ id, state: 'completed' }));
+      await submission;
+      expect(currentGlobal.perps.feedback).toBeUndefined();
+      expect(currentGlobal.perps.awaitingPositionId).toBe(id);
+      (callApi as jest.Mock).mockResolvedValue({
+        ...buildPerpsMarketFixture(), positions: [{ assetId: 'hyperliquid:hl:BTC' }],
+        timestamp: Date.now(), unavailableDexs: [], tradingAvailability: { isAvailable: true },
+      });
+      await getHandler('loadPerpsSnapshot')(currentGlobal, actions);
+      expect(currentGlobal.perps.awaitingPositionId).toBeUndefined();
+      expect(selectPerpsBannerOperation(currentGlobal)).toBeUndefined();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it.each(['account', 'market', 'trade', 'section'] as const)(
+    'does not move the user after they change the %s during execution',
+    async (change) => {
+      jest.useFakeTimers();
+      try {
+        setTrade({ quote: buildQuote({ funding: 'balance' }) });
+        currentGlobal = {
+          ...currentGlobal,
+          isFuturesOpen: true,
+          perps: { ...currentGlobal.perps, navigation: { screen: 'market', assetId: 'hyperliquid:hl:BTC' } },
+        };
+        const result = new Deferred<ApiPerpsOperation>();
+        (callApiWithThrow as jest.Mock).mockReturnValue(result.promise);
+        const actions = buildActions();
+        const submission = getHandler('submitPerpsTrade')(
+          currentGlobal, actions, { enclaveToken: 'token', quoteId: 'quote-1' },
+        );
+        const id = reportSubmission(actions);
+        if (change === 'account') currentGlobal = { ...currentGlobal, currentAccountId: '1-mainnet' };
+        if (change === 'section') currentGlobal = { ...currentGlobal, isFuturesOpen: false };
+        if (change === 'market') {
+          currentGlobal.perps = {
+            ...currentGlobal.perps, navigation: { screen: 'market', assetId: 'hyperliquid:hl:ETH' },
+          };
+        }
+        if (change === 'trade') {
+          currentGlobal.perps = {
+            ...currentGlobal.perps,
+            trade: { id: 'new-trade' } as PerpsTradeState,
+          };
+        }
+        const navigation = currentGlobal.perps.navigation;
+
+        jest.advanceTimersByTime(10_000);
+        result.resolve(buildOperation({ id, state: 'unknown' }));
+        await submission;
+
+        expect(currentGlobal.perps.navigation).toBe(navigation);
+        expect(currentGlobal.perps.trade?.id).toBe(change === 'trade' ? 'new-trade' : undefined);
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
+
+  it.each(['PerpsOrderRejected', 'PerpsQuoteExpired'])(
+    'keeps a newer toast after an earlier %s and timer', async (error) => {
+      jest.useFakeTimers();
+      try {
+        setTrade({ quote: buildQuote({ funding: 'balance' }) });
+        const earlier = new Deferred<ApiPerpsOperation>();
+        const newer = new Deferred<ApiPerpsOperation>();
+        (callApiWithThrow as jest.Mock).mockReturnValueOnce(earlier.promise).mockReturnValueOnce(newer.promise);
+        const actions = buildActions();
+        const first = getHandler('submitPerpsTrade')(
+          currentGlobal, actions, { enclaveToken: 'token', quoteId: 'quote-1' },
+        );
+        const firstId = reportSubmission(actions);
+        jest.advanceTimersByTime(1_000);
+        setTrade({ id: 'new-trade', quote: buildQuote({ id: 'new-quote', funding: 'balance' }) });
+        const second = getHandler('submitPerpsTrade')(
+          currentGlobal, actions, { enclaveToken: 'token', quoteId: 'new-quote' },
+        );
+        reportSubmission(actions);
+        const secondFeedback = currentGlobal.perps.feedback;
+
+        earlier.resolve(buildOperation({ id: firstId, state: 'failed', error }));
+        await first;
+        jest.advanceTimersByTime(9_000);
+        expect(currentGlobal.perps.feedback).toBe(secondFeedback);
+        expect(currentGlobal.perps.trade).toBeUndefined();
+
+        newer.resolve(buildOperation({ id: secondFeedback!.operationId, state: 'completed' }));
+        await second;
+        expect(currentGlobal.perps.feedback?.phase).toBe('done');
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
+
+  it('starts a wallet-funded deposit with a card while an earlier toast is visible', async () => {
+    jest.useFakeTimers();
+    try {
+      setTrade({ quote: buildQuote() });
+      currentGlobal.perps.feedback = { accountId: ACCOUNT_ID, operationId: 'previous', phase: 'done' };
+      const result = new Deferred<ApiPerpsOperation>();
+      (callApiWithThrow as jest.Mock).mockReturnValue(result.promise);
+      const actions = buildActions();
+      const submission = getHandler('submitPerpsTrade')(
+        currentGlobal, actions, { enclaveToken: 'token', quoteId: 'quote-1' },
+      );
+      reportSubmission(actions);
+
+      expect(currentGlobal.perps.feedback).toBeUndefined();
+      const operation = (persistPerpsSubmission as jest.Mock).mock.calls[0][0];
+      result.resolve({ ...operation, state: 'unknown' });
+      await submission;
+      expect(currentGlobal.perps.feedback).toBeUndefined();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('does not confirm a partially filled close as a full success', async () => {
+    jest.useFakeTimers();
+    try {
+      setTrade({ kind: 'close', quote: buildQuote({ kind: 'close', funding: 'balance' }) });
+      const result = new Deferred<ApiPerpsOperation>();
+      (callApiWithThrow as jest.Mock).mockReturnValue(result.promise);
+      const actions = buildActions();
+      actions.apiUpdate.mockImplementation((update) => getHandler('apiUpdate')(currentGlobal, actions, update));
+      const submission = getHandler('submitPerpsTrade')(
+        currentGlobal, actions, { enclaveToken: 'token', quoteId: 'quote-1' },
+      );
+      const { id } = (persistPerpsSubmission as jest.Mock).mock.calls[0][0];
+      const partial = buildOperation({
+        id, kind: 'close', stage: 'trade', orderStatus: 'filled', orderId: 42, createdAt: Date.now(),
+        submittedOrderSize: '1', filledSize: '0.4',
+      });
+
+      actions.apiUpdate({ type: 'perpsOperationUpdated', operation: partial });
+      expect(currentGlobal.perps.feedback?.phase).toBe('running');
+      result.resolve({ ...partial, state: 'completed', error: 'PerpsPartialFill' });
+      await submission;
+      expect(currentGlobal.perps.feedback).toBeUndefined();
+      expect(selectPerpsBannerOperation(currentGlobal)?.error).toBe('PerpsPartialFill');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('confirms a filled close while its payout is still pending', async () => {
+    jest.useFakeTimers();
+    try {
+      setTrade({ kind: 'close', quote: buildQuote({ kind: 'close', funding: 'balance' }) });
+      const result = new Deferred<ApiPerpsOperation>();
+      (callApiWithThrow as jest.Mock).mockReturnValue(result.promise);
+      const actions = buildActions();
+      actions.apiUpdate.mockImplementation((update) => getHandler('apiUpdate')(currentGlobal, actions, update));
+      const submission = getHandler('submitPerpsTrade')(
+        currentGlobal, actions, { enclaveToken: 'token', quoteId: 'quote-1' },
+      );
+      const { id } = (persistPerpsSubmission as jest.Mock).mock.calls[0][0];
+      const filled = buildOperation({
+        id, kind: 'close', state: 'running', stage: 'withdrawal', orderStatus: 'filled', orderId: 42,
+        submittedOrderSize: '1', filledSize: '1', createdAt: Date.now(),
+      });
+
+      actions.apiUpdate({ type: 'perpsOperationUpdated', operation: filled });
+      expect(currentGlobal.perps.feedback?.phase).toBe('done');
+      result.resolve({ ...filled, state: 'failed', error: 'PerpsExecutionUnknown' });
+      await submission;
+      expect(currentGlobal.perps.feedback?.phase).toBe('done');
+      jest.advanceTimersByTime(3_000);
+      expect(selectPerpsBannerOperation(currentGlobal)).toMatchObject({ id, stage: 'withdrawal' });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('keeps an outside failure visible when the user returns to Futures during its toast', async () => {
+    jest.useFakeTimers();
+    try {
+      setTrade({ quote: buildQuote({ funding: 'balance' }) });
+      const actions = buildActions();
+      actions.apiUpdate.mockImplementation((update) => getHandler('apiUpdate')(currentGlobal, actions, update));
+      (callApiWithThrow as jest.Mock).mockImplementation(() => {
+        const id = reportSubmission(actions);
+        return Promise.resolve(
+          buildOperation({ id, state: 'failed', createdAt: Date.now(), error: 'PerpsOrderRejected' }),
+        );
+      });
+
+      await getHandler('submitPerpsTrade')(currentGlobal, actions, { enclaveToken: 'token', quoteId: 'quote-1' });
+
+      expect(currentGlobal.perps.feedback?.phase).toBe('failed');
+      expect(selectPerpsBannerOperation(currentGlobal)).toBeUndefined();
+      currentGlobal = { ...currentGlobal, isFuturesOpen: true };
+      expect(selectPerpsBannerOperation(currentGlobal)?.state).toBe('failed');
+      jest.advanceTimersByTime(4_000);
+      expect(selectPerpsBannerOperation(currentGlobal)?.state).toBe('failed');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('sends nothing when the operation could not be saved', async () => {
     setTrade({ quote: buildQuote() });
     (persistPerpsSubmission as jest.Mock).mockImplementation(() => {
       throw new Error('Could not save the operation');
     });
 
-    await getHandler('submitPerpsTrade')(currentGlobal, buildActions(), { enclaveToken: 'token' });
+    await getHandler('submitPerpsTrade')(currentGlobal, buildActions(), { enclaveToken: 'token', quoteId: 'quote-1' });
 
     expect(callApiWithThrow).not.toHaveBeenCalled();
     expect(currentGlobal.perps.trade?.step).toBe('review');
@@ -186,24 +531,52 @@ describe('submitPerpsTrade', () => {
     });
     (callApiWithThrow as jest.Mock).mockResolvedValue(undefined);
 
-    await getHandler('submitPerpsTrade')(currentGlobal, buildActions(), { enclaveToken: 'token' });
+    await getHandler('submitPerpsTrade')(currentGlobal, buildActions(), { enclaveToken: 'token', quoteId: 'quote-1' });
 
     expect(savedQuote).toMatchObject({ id: 'quote-1' });
   });
 
-  it('records an unknown outcome when the worker does not answer', async () => {
+  it('fails the order in its modal when the worker does not answer', async () => {
     setTrade({ quote: buildQuote() });
     (persistPerpsSubmission as jest.Mock).mockImplementation(() => undefined);
     (callApiWithThrow as jest.Mock).mockResolvedValue(undefined);
     const actions = buildActions();
 
-    await getHandler('submitPerpsTrade')(currentGlobal, actions, { enclaveToken: 'token' });
+    await getHandler('submitPerpsTrade')(currentGlobal, actions, { enclaveToken: 'token', quoteId: 'quote-1' });
 
     expect(actions.apiUpdate).toHaveBeenCalledWith({
       type: 'perpsOperationUpdated',
-      operation: expect.objectContaining({ state: 'unknown' }),
+      operation: expect.objectContaining({ state: 'failed' }),
     });
-    expect(currentGlobal.perps.trade?.step).toBe('receipt');
+    expect(currentGlobal.perps.trade).toMatchObject({ step: 'review', error: 'PerpsExecutionUnknown' });
+  });
+
+  it('shows a completed toast for three seconds after a quick balance-funded order', async () => {
+    jest.useFakeTimers();
+    try {
+      setTrade({ quote: buildQuote({ funding: 'balance' }) });
+      const result = new Deferred<ApiPerpsOperation>();
+      (callApiWithThrow as jest.Mock).mockReturnValue(result.promise);
+      const actions = buildActions();
+      const submission = getHandler('submitPerpsTrade')(
+        currentGlobal, actions, { enclaveToken: 'token', quoteId: 'quote-1' },
+      );
+      reportSubmission(actions);
+
+      expect(currentGlobal.perps.feedback?.phase).toBe('running');
+
+      const id = currentGlobal.perps.feedback!.operationId;
+      result.resolve(buildOperation({ id, state: 'completed' }));
+      await submission;
+      expect(currentGlobal.perps.feedback?.phase).toBe('done');
+
+      jest.advanceTimersByTime(2_999);
+      expect(currentGlobal.perps.feedback?.phase).toBe('done');
+      jest.advanceTimersByTime(1);
+      expect(currentGlobal.perps.feedback).toBeUndefined();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('reviews again after the SDK rejects an expired quote', async () => {
@@ -212,7 +585,7 @@ describe('submitPerpsTrade', () => {
     (callApiWithThrow as jest.Mock).mockRejectedValue(new Error('PerpsQuoteExpired'));
     const actions = buildActions();
 
-    await getHandler('submitPerpsTrade')(currentGlobal, actions, { enclaveToken: 'token' });
+    await getHandler('submitPerpsTrade')(currentGlobal, actions, { enclaveToken: 'token', quoteId: 'quote-1' });
 
     expect(actions.apiUpdate).toHaveBeenCalledWith({
       type: 'perpsOperationUpdated',
@@ -230,25 +603,181 @@ describe('submitPerpsTrade', () => {
     ));
     const actions = buildActions();
 
-    await getHandler('submitPerpsTrade')(currentGlobal, actions, { enclaveToken: 'token' });
+    await getHandler('submitPerpsTrade')(currentGlobal, actions, { enclaveToken: 'token', quoteId: 'quote-1' });
 
     expect(currentGlobal.perps.trade).toMatchObject({ step: 'review', operationId: undefined });
     expect(actions.preparePerpsTrade).toHaveBeenCalled();
+  });
+
+  it.each(['PerpsPositionChanged', 'PerpsPositionExists'])(
+    'returns to the blocked review when execution reports %s', async (error) => {
+      setTrade({ quote: buildQuote(), reviewNotice: 'PerpsReviewUpdated' });
+      (persistPerpsSubmission as jest.Mock).mockImplementation(() => undefined);
+      (callApiWithThrow as jest.Mock).mockImplementation((_, __, ___, ____, operationId: string) => Promise.resolve(
+        buildOperation({ id: operationId, state: 'failed', error }),
+      ));
+      const actions = buildActions();
+
+      await getHandler('submitPerpsTrade')(currentGlobal, actions, { enclaveToken: 'token', quoteId: 'quote-1' });
+
+      expect(currentGlobal.perps.trade).toMatchObject({
+        step: 'review', error: 'PerpsPositionChanged', quote: { id: 'quote-1' },
+      });
+      expect(currentGlobal.perps.trade?.reviewNotice).toBeUndefined();
+      expect(actions.preparePerpsTrade).not.toHaveBeenCalled();
+    },
+  );
+
+  it('opens the status when the exchange rejects the order after the receipt replaced the progress', async () => {
+    setTrade({ quote: buildQuote({ kind: 'leverage' }) });
+    (persistPerpsSubmission as jest.Mock).mockImplementation(() => undefined);
+    const reason = '[HL_EXCHANGE_ERROR] Invalid nonce: duplicate nonce 1795355339367';
+    (callApiWithThrow as jest.Mock).mockImplementation((...args: unknown[]) => {
+      currentGlobal = {
+        ...currentGlobal,
+        perps: {
+          ...currentGlobal.perps,
+          trade: { ...currentGlobal.perps.trade!, step: 'receipt' },
+        },
+      };
+      return Promise.resolve(buildOperation({
+        id: args[4] as string, kind: 'leverage', state: 'failed', stage: 'finished', error: reason,
+      }));
+    });
+    const actions = { ...buildActions(), showDialog: jest.fn() };
+
+    await getHandler('submitPerpsTrade')(currentGlobal, actions, { enclaveToken: 'token', quoteId: 'quote-1' });
+
+    expect(currentGlobal.perps.trade).toMatchObject({ step: 'status' });
+    expect(actions.showDialog).not.toHaveBeenCalled();
+  });
+
+  it('tells about a rejected order when the trade is already closed', async () => {
+    setTrade({ quote: buildQuote({ kind: 'leverage' }) });
+    (persistPerpsSubmission as jest.Mock).mockImplementation(() => undefined);
+    (callApiWithThrow as jest.Mock).mockImplementation((...args: unknown[]) => {
+      currentGlobal = { ...currentGlobal, perps: { ...currentGlobal.perps, trade: undefined } };
+      return Promise.resolve(buildOperation({
+        id: args[4] as string,
+        kind: 'leverage',
+        state: 'failed',
+        error: '[HL_EXCHANGE_ERROR] Invalid nonce: duplicate nonce 1795355339367',
+      }));
+    });
+    const actions = { ...buildActions(), showDialog: jest.fn() };
+
+    await getHandler('submitPerpsTrade')(currentGlobal, actions, { enclaveToken: 'token', quoteId: 'quote-1' });
+
+    expect(actions.showDialog).toHaveBeenCalledWith({ message: 'PerpsOrderRejected' });
   });
 
   it('never submits a quote that expired while the password was typed', async () => {
     setTrade({ quote: buildQuote({ expiresAt: Date.now() - 1 }) });
     const actions = buildActions();
 
-    await getHandler('submitPerpsTrade')(currentGlobal, actions, { enclaveToken: 'token' });
+    await getHandler('submitPerpsTrade')(currentGlobal, actions, { enclaveToken: 'token', quoteId: 'quote-1' });
 
     expect(persistPerpsSubmission).not.toHaveBeenCalled();
     expect(callApiWithThrow).not.toHaveBeenCalled();
     expect(actions.preparePerpsTrade).toHaveBeenCalled();
   });
+
+  it('never submits a new quote with the authorization of an earlier review', async () => {
+    setTrade({ quote: buildQuote({ id: 'quote-2' }) });
+    (callApiWithThrow as jest.Mock).mockResolvedValue(buildOperation({}));
+
+    await getHandler('submitPerpsTrade')(currentGlobal, buildActions(), { enclaveToken: 'token', quoteId: 'quote-1' });
+
+    expect(persistPerpsSubmission).not.toHaveBeenCalled();
+    expect(callApiWithThrow).not.toHaveBeenCalled();
+    expect(currentGlobal.perps.trade).toMatchObject({ step: 'password', quote: { id: 'quote-2' } });
+  });
 });
 
 describe('preparePerpsTrade', () => {
+  it.each(['quote', 'trade', 'screen', 'wallet', 'position error', 'fresh quote'])(
+    'ignores an expiry callback after the %s changed', async (change) => {
+      setTrade({
+        step: change === 'screen' ? 'password' : 'review',
+        error: change === 'position error' ? 'PerpsPositionChanged' : undefined,
+        quote: buildQuote({ expiresAt: change === 'fresh quote' ? Date.now() + 60_000 : Date.now() - 1 }),
+      });
+      if (change === 'wallet') currentGlobal = { ...currentGlobal, currentAccountId: '1-mainnet' };
+      (callApiWithThrow as jest.Mock).mockResolvedValue(buildQuote({ id: 'quote-2' }));
+
+      await getHandler('preparePerpsTrade')(currentGlobal, buildActions(), {
+        tradeId: change === 'trade' ? 'old-trade' : 'trade-1',
+        quoteId: change === 'quote' ? 'old-quote' : 'quote-1',
+      });
+
+      expect(currentGlobal.perps.trade?.quote?.id).toBe('quote-1');
+      expect(callApiWithThrow).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['wallet', { accountId: '1-mainnet' }],
+    ['asset', { assetId: 'hyperliquid:hl:ETH' }],
+    ['kind', { kind: 'reduce' }],
+    ['existence', { previousSize: undefined }],
+    ['size', { previousSize: '2' }],
+    ['side', { side: 'short' }],
+    ['leverage', { previousLeverage: 3 }],
+    ['margin mode', { isCross: true }],
+    ['unchanged result', { kind: 'unchanged' }],
+  ] as const)('blocks a reviewed position whose %s changed without replacing its values', async (_, change) => {
+    setTrade({
+      step: 'review',
+      kind: 'edit',
+      quote: buildQuote({ kind: 'increase', side: 'long', previousSize: '1', previousLeverage: 2, isCross: false }),
+    });
+    (callApiWithThrow as jest.Mock).mockResolvedValue(buildQuote({
+      id: 'quote-2', kind: 'increase', side: 'long', previousSize: '1', previousLeverage: 2, isCross: false, ...change,
+    }));
+
+    await getHandler('preparePerpsTrade')(currentGlobal, buildActions());
+
+    expect(currentGlobal.perps.trade).toMatchObject({
+      step: 'review', error: 'PerpsPositionChanged', quote: { id: 'quote-1' },
+    });
+    expect(currentGlobal.perps.trade?.reviewNotice).toBeUndefined();
+  });
+
+  it('opens the review of an open paid with a Near Intents token', async () => {
+    setTrade({ step: 'form', depositTokenId: 'ton-usdt' });
+    currentGlobal = {
+      ...currentGlobal,
+      perps: {
+        ...currentGlobal.perps,
+        depositAssets: [{
+          tokenId: 'ton-usdt', symbol: 'USDT', decimals: 6, blockchain: 'ton',
+        } as NonNullable<GlobalState['perps']['depositAssets']>[number]],
+      },
+    };
+    (callApiWithThrow as jest.Mock).mockResolvedValue(buildQuote({ id: 'quote-2' }));
+
+    await getHandler('preparePerpsTrade')(currentGlobal, buildActions());
+
+    expect(callApiWithThrow).toHaveBeenCalledWith(
+      'perpsPrepareOrder',
+      ACCOUNT_ID,
+      expect.objectContaining({ depositFrom: expect.objectContaining({ symbol: 'USDT' }) }),
+    );
+    expect(currentGlobal.perps.trade).toMatchObject({ step: 'review', quote: { id: 'quote-2' } });
+  });
+
+  it('opens the review of a reduce after a Near Intents token was picked for an increase', async () => {
+    setNearReduce();
+    (callApiWithThrow as jest.Mock).mockResolvedValue(buildQuote({ id: 'quote-2', kind: 'reduce' }));
+
+    await getHandler('preparePerpsTrade')(currentGlobal, buildActions());
+
+    expect(callApiWithThrow).toHaveBeenCalledWith(
+      'perpsPrepareOrder', ACCOUNT_ID, expect.not.objectContaining({ depositFrom: expect.anything() }),
+    );
+    expect(currentGlobal.perps.trade).toMatchObject({ step: 'review', quote: { id: 'quote-2' } });
+  });
+
   it('does not replace the reviewed change with a change of another kind', async () => {
     setTrade({ step: 'review', kind: 'edit', quote: buildQuote({ kind: 'increase' }) });
     (callApiWithThrow as jest.Mock).mockResolvedValue(buildQuote({ id: 'quote-2', kind: 'reduce' }));
@@ -259,13 +788,30 @@ describe('preparePerpsTrade', () => {
   });
 
   it('tells that the review changed once the new quote arrives', async () => {
-    setTrade({ step: 'review', quote: buildQuote() });
-    (callApiWithThrow as jest.Mock).mockResolvedValue(buildQuote({ id: 'quote-2' }));
+    setTrade({ step: 'review', kind: 'edit', quote: buildQuote({ kind: 'increase', previousSize: '1' }) });
+    (callApiWithThrow as jest.Mock).mockResolvedValue(buildQuote({
+      id: 'quote-2', kind: 'increase', previousSize: '1.0', markPrice: '101', notional: '202',
+    }));
 
     await getHandler('preparePerpsTrade')(currentGlobal, buildActions());
 
-    expect(currentGlobal.perps.trade).toMatchObject({ reviewNotice: 'PerpsReviewUpdated', quote: { id: 'quote-2' } });
+    expect(currentGlobal.perps.trade).toMatchObject({
+      step: 'review', reviewNotice: 'PerpsReviewUpdated', quote: { id: 'quote-2', markPrice: '101', notional: '202' },
+    });
+    expect(currentGlobal.perps.trade?.error).toBeUndefined();
   });
+
+  it.each(['PerpsPositionChanged', 'PerpsPositionExists'])(
+    'shows a position notice after %s instead of claiming that prices updated', async (error) => {
+      setTrade({ step: 'review', quote: buildQuote(), reviewNotice: 'PerpsReviewUpdated' });
+      (callApiWithThrow as jest.Mock).mockRejectedValue(new Error(error));
+
+      await getHandler('preparePerpsTrade')(currentGlobal, buildActions());
+
+      expect(currentGlobal.perps.trade).toMatchObject({ error: 'PerpsPositionChanged', quote: { id: 'quote-1' } });
+      expect(currentGlobal.perps.trade?.reviewNotice).toBeUndefined();
+    },
+  );
 
   it('drops the quote of the previous amount and lets the user review again', async () => {
     setTrade({ step: 'form' });
@@ -299,6 +845,29 @@ describe('preparePerpsTrade', () => {
     expect(currentGlobal.perps.trade?.isPreparing).toBeUndefined();
   });
 
+  it.each([
+    ['form', false], ['form', true], ['wallet', false], ['wallet', true],
+  ] as const)('drops a late refresh on another %s, including failure %s', async (destination, hasFailed) => {
+    setTrade({ step: 'review', quote: buildQuote() });
+    const reply = new Deferred<ApiPerpsQuote>();
+    (callApiWithThrow as jest.Mock).mockReturnValue(reply.promise);
+
+    const preparing = getHandler('preparePerpsTrade')(currentGlobal, buildActions());
+    currentGlobal = destination === 'wallet'
+      ? { ...currentGlobal, currentAccountId: '1-mainnet' }
+      : { ...currentGlobal, perps: { ...currentGlobal.perps, trade: { ...currentGlobal.perps.trade!, step: 'form' } } };
+    if (hasFailed) {
+      reply.reject(new Error('PerpsPositionChanged'));
+    } else {
+      reply.resolve(buildQuote({ id: 'quote-2', side: 'short' }));
+    }
+    await preparing;
+
+    expect(currentGlobal.perps.trade?.quote?.id).toBe('quote-1');
+    expect(currentGlobal.perps.trade?.error).toBeUndefined();
+    expect(currentGlobal.perps.trade?.isPreparing).toBeUndefined();
+  });
+
   it('shows a toast and opens no review when a close cannot be prepared, as on iOS', async () => {
     setTrade({ step: 'review', kind: 'close' });
     (callApiWithThrow as jest.Mock).mockRejectedValue(new Error('PerpsTradingUnavailable'));
@@ -326,9 +895,34 @@ describe('preparePerpsTrade', () => {
   });
 });
 
+describe('a withdrawal after a close', () => {
+  it('shows that the funds stayed on the perps balance and stores no operation', () => {
+    setTrade({});
+    const actions = { ...buildActions(), showDialog: jest.fn() };
+
+    getHandler('apiUpdate')(currentGlobal, actions, {
+      type: 'walletWithdraw', accountId: ACCOUNT_ID, error: 'Exchange request timed out',
+    });
+
+    expect(actions.showDialog).toHaveBeenCalledWith({ message: 'PerpsWithdrawalLeftOnBalance' });
+    expect(currentGlobal.byAccountId[ACCOUNT_ID].perpsOperations).toBeUndefined();
+  });
+
+  it('stays quiet when the withdrawal succeeds', () => {
+    setTrade({});
+    const actions = { ...buildActions(), showDialog: jest.fn() };
+
+    getHandler('apiUpdate')(currentGlobal, actions, {
+      type: 'walletWithdraw', accountId: ACCOUNT_ID, amount: '10',
+    });
+
+    expect(actions.showDialog).not.toHaveBeenCalled();
+  });
+});
+
 describe('the receipt of a submitted trade', () => {
-  it('replaces the progress once the operation goes out, as on iOS', () => {
-    setTrade({ step: 'progress', operationId: 'op-1' });
+  it('replaces the progress of a leverage change once the operation goes out, as on iOS', () => {
+    setTrade({ step: 'progress', kind: 'edit', operationId: 'op-1', quote: buildQuote({ kind: 'leverage' }) });
 
     getHandler('apiUpdate')(currentGlobal, buildActions(), {
       type: 'perpsOperationUpdated', operation: buildOperation({ stage: 'deposit' }),
@@ -363,36 +957,6 @@ describe('the receipt of a submitted trade', () => {
   });
 });
 
-describe('acknowledgePerpsOperation', () => {
-  const unknown = buildOperation({ state: 'unknown', stage: 'trade' });
-
-  it('allows new orders and closes the status', async () => {
-    setTrade({ step: 'status', kind: undefined, operationId: unknown.id });
-    setOperations(ACCOUNT_ID, [unknown]);
-    (callApiWithThrow as jest.Mock).mockResolvedValue({ ...unknown, acknowledgedAt: 2 });
-    const actions = buildActions();
-
-    await getHandler('acknowledgePerpsOperation')(currentGlobal, actions, { operationId: unknown.id });
-
-    expect(actions.apiUpdate).toHaveBeenCalledWith({
-      type: 'perpsOperationUpdated', operation: expect.objectContaining({ acknowledgedAt: 2 }),
-    });
-    expect(currentGlobal.perps.trade).toBeUndefined();
-  });
-
-  it('refuses an answer about another operation', async () => {
-    setTrade({ step: 'status', kind: undefined, operationId: unknown.id });
-    setOperations(ACCOUNT_ID, [unknown]);
-    (callApiWithThrow as jest.Mock).mockResolvedValue({ ...unknown, assetId: 'hyperliquid:hl:ETH', acknowledgedAt: 2 });
-    const actions = buildActions();
-
-    await getHandler('acknowledgePerpsOperation')(currentGlobal, actions, { operationId: unknown.id });
-
-    expect(actions.apiUpdate).not.toHaveBeenCalled();
-    expect(currentGlobal.perps.trade).toMatchObject({ step: 'status', error: 'PerpsUnavailable' });
-  });
-});
-
 describe('loadPerpsTradePreview', () => {
   it('loads the funding requirements when the account lacks funds', async () => {
     setTrade({ step: 'form' });
@@ -403,6 +967,18 @@ describe('loadPerpsTradePreview', () => {
 
     expect(currentGlobal.perps.trade?.error).toBe('PerpsInsufficientUsdc');
     expect(actions.loadPerpsFundingRequirements).toHaveBeenCalled();
+  });
+
+  it('estimates a reduce after a Near Intents token was picked for an increase', async () => {
+    setNearReduce();
+    (callApiWithThrow as jest.Mock).mockResolvedValue(buildQuote({ kind: 'reduce' }));
+
+    await getHandler('loadPerpsTradePreview')(currentGlobal, buildActions());
+
+    expect(callApiWithThrow).toHaveBeenCalledWith(
+      'perpsPreviewOrder', ACCOUNT_ID, expect.not.objectContaining({ depositFrom: expect.anything() }),
+    );
+    expect(currentGlobal.perps.trade?.preview).toMatchObject({ kind: 'reduce' });
   });
 
   it('tells at once that a pending operation blocks the change the quote turned out to be', async () => {
@@ -462,11 +1038,85 @@ describe('loadPerpsFundingRequirements', () => {
 });
 
 describe('confirmPerpsTrade', () => {
+  it.each(['open', 'increase', 'leverage'] as const)(
+    'keeps an unaccepted %s trade on review', (kind) => {
+      setTrade({ step: 'review', quote: buildQuote({ kind }) });
+
+      getHandler('confirmPerpsTrade')(currentGlobal, buildActions(), { quoteId: 'quote-1' });
+
+      expect(currentGlobal.perps.trade?.step).toBe('review');
+    },
+  );
+
+  it.each(['open', 'increase', 'leverage'] as const)('authorizes an accepted %s trade', (kind) => {
+    setTrade({ step: 'review', quote: buildQuote({ kind }) });
+    setRiskDisclosureAccepted();
+
+    getHandler('confirmPerpsTrade')(currentGlobal, buildActions(), { quoteId: 'quote-1' });
+
+    expect(currentGlobal.perps.trade?.step).toBe('password');
+  });
+
+  it.each(['close', 'reduce'] as const)('authorizes %s without risk consent', (kind) => {
+    setTrade({ step: 'review', quote: buildQuote({ kind }) });
+
+    getHandler('confirmPerpsTrade')(currentGlobal, buildActions(), { quoteId: 'quote-1' });
+
+    expect(currentGlobal.perps.trade?.step).toBe('password');
+  });
+
+  function setRiskDisclosureAccepted() {
+    currentGlobal = {
+      ...currentGlobal,
+      settings: { ...currentGlobal.settings, acceptedTermsVersions: { futures: 1 } },
+    };
+  }
+
+  it.each(['position change', 'wallet switch', 'unchanged quote'])(
+    'opens no authorization after a %s', (reason) => {
+      setTrade({
+        step: 'review',
+        quote: buildQuote(reason === 'unchanged quote' ? { kind: 'unchanged' } : {}),
+        error: reason === 'position change' ? 'PerpsPositionChanged' : undefined,
+      });
+      setRiskDisclosureAccepted();
+      if (reason === 'wallet switch') currentGlobal = { ...currentGlobal, currentAccountId: '1-mainnet' };
+
+      getHandler('confirmPerpsTrade')(currentGlobal, buildActions(), { quoteId: 'quote-1' });
+
+      expect(currentGlobal.perps.trade?.step).toBe('review');
+    },
+  );
+
+  it('requires another confirmation of the refreshed values after waiting for an expired quote', async () => {
+    setTrade({ step: 'review', quote: buildQuote({ expiresAt: Date.now() - 1 }) });
+    setRiskDisclosureAccepted();
+    const reply = new Deferred<ApiPerpsQuote>();
+    (callApiWithThrow as jest.Mock).mockReturnValue(reply.promise);
+    const actions = buildActions();
+    actions.preparePerpsTrade.mockImplementation(() => getHandler('preparePerpsTrade')(currentGlobal, actions));
+
+    getHandler('confirmPerpsTrade')(currentGlobal, actions, { quoteId: 'quote-1' });
+    getHandler('confirmPerpsTrade')(currentGlobal, actions, { quoteId: 'quote-1' });
+    expect(currentGlobal.perps.trade).toMatchObject({ step: 'review', isPreparing: true });
+
+    reply.resolve(buildQuote({ id: 'quote-2', markPrice: '101' }));
+    await actions.preparePerpsTrade.mock.results[0].value;
+    getHandler('confirmPerpsTrade')(currentGlobal, actions, { quoteId: 'quote-1' });
+    expect(currentGlobal.perps.trade).toMatchObject({ step: 'review', quote: { id: 'quote-2', markPrice: '101' } });
+
+    getHandler('confirmPerpsTrade')(currentGlobal, actions, { quoteId: 'quote-2' });
+    getHandler('confirmPerpsTrade')(currentGlobal, actions, { quoteId: 'quote-2' });
+    expect(currentGlobal.perps.trade?.step).toBe('password');
+    expect(callApiWithThrow).toHaveBeenCalledTimes(1);
+  });
+
   it('prepares the order again instead of asking for the password with an expired quote', () => {
     setTrade({ step: 'review', quote: buildQuote({ expiresAt: Date.now() - 1 }) });
+    setRiskDisclosureAccepted();
     const actions = buildActions();
 
-    getHandler('confirmPerpsTrade')(currentGlobal, actions);
+    getHandler('confirmPerpsTrade')(currentGlobal, actions, { quoteId: 'quote-1' });
 
     expect(actions.preparePerpsTrade).toHaveBeenCalled();
     expect(currentGlobal.perps.trade?.step).toBe('review');
@@ -488,9 +1138,9 @@ describe('reconcilePerpsOperations', () => {
   }
 
   it.each([
-    ['the SDK reads it', { ...running, state: 'unknown' }],
+    ['the SDK fails it', { ...running, state: 'failed', stage: 'finished' }],
     ['the SDK does not answer', undefined],
-  ])('reads an operation an earlier launch left running back as unknown when %s, as on iOS', async (_, reply) => {
+  ])('fails an operation an earlier launch left running when %s', async (_, reply) => {
     setRunningOperation();
     (callApi as jest.Mock).mockResolvedValue(reply);
     const actions = buildActions();
@@ -500,7 +1150,7 @@ describe('reconcilePerpsOperations', () => {
     expect(callApi).toHaveBeenCalledWith('perpsReconcileOperation', ACCOUNT_ID, running);
     expect(actions.apiUpdate).toHaveBeenCalledWith({
       type: 'perpsOperationUpdated',
-      operation: { ...running, state: 'unknown' },
+      operation: { ...running, state: 'failed', stage: 'finished' },
     });
   });
 
@@ -635,33 +1285,75 @@ describe('the withdrawal from the Hyperliquid balance', () => {
     });
   });
 
-  it('shows the status once Hyperliquid accepts the withdrawal', async () => {
+  it('keeps the withdrawal in its modal until the SDK submits it, then returns to the Futures home', async () => {
     setTrade({ step: 'balanceWithdrawalPassword', kind: undefined, balanceWithdrawal: quote });
-    (callApiWithThrow as jest.Mock).mockImplementation((_, ...args: string[]) => Promise.resolve(
-      buildOperation({ id: args[3], assetId: 'USDC', kind: 'withdraw', state: 'completed' }),
-    ));
-
+    currentGlobal = {
+      ...currentGlobal,
+      isFuturesOpen: true,
+      perps: {
+        ...currentGlobal.perps,
+        navigation: { screen: 'market', assetId: 'hyperliquid:hl:BTC' },
+        feedback: { accountId: ACCOUNT_ID, operationId: 'previous', phase: 'done' },
+      },
+    };
+    (persistPerpsSubmission as jest.Mock).mockImplementation((operation) => {
+      setOperations(ACCOUNT_ID, [operation]);
+    });
+    const result = new Deferred<ApiPerpsOperation>();
+    (callApiWithThrow as jest.Mock).mockReturnValue(result.promise);
     const actions = buildWithdrawalActions();
+    actions.apiUpdate.mockImplementation((update) => getHandler('apiUpdate')(currentGlobal, actions, update));
 
-    await getHandler('submitPerpsBalanceWithdrawal')(currentGlobal, actions, { enclaveToken: 'token' });
+    const submission = getHandler('submitPerpsBalanceWithdrawal')(currentGlobal, actions, { enclaveToken: 'token' });
 
     expect(callApiWithThrow).toHaveBeenCalledWith(
       'perpsExecuteBalanceWithdrawal', ACCOUNT_ID, 'token', quote.id, expect.any(String),
     );
-    expect(currentGlobal.perps.trade?.step).toBe('status');
+    expect(currentGlobal.perps.trade?.step).toBe('progress');
+
+    const id = reportSubmission(actions, 'withdrawal');
+    expect(currentGlobal.perps.trade).toBeUndefined();
+    expect(currentGlobal.perps.navigation.screen).toBe('home');
+    expect(currentGlobal.perps.feedback).toBeUndefined();
+
+    result.resolve(buildOperation({ id, assetId: 'USDC', kind: 'withdraw', state: 'completed', stage: 'finished' }));
+    await submission;
+    expect(currentGlobal.perps.trade).toBeUndefined();
   });
 
-  it('reviews a new quote when the balance changed before signing', async () => {
+  it('reviews a new quote without closing the modal when the balance changed before signing', async () => {
     setTrade({ step: 'balanceWithdrawalPassword', kind: undefined, balanceWithdrawal: quote });
-    (callApiWithThrow as jest.Mock).mockImplementation((_, ...args: string[]) => Promise.resolve(
-      buildOperation({ id: args[3], assetId: 'USDC', kind: 'withdraw', state: 'failed', error: 'PerpsReviewChanged' }),
-    ));
+    (persistPerpsSubmission as jest.Mock).mockImplementation((operation) => {
+      setOperations(ACCOUNT_ID, [operation]);
+    });
+    const result = new Deferred<ApiPerpsOperation>();
+    (callApiWithThrow as jest.Mock).mockReturnValue(result.promise);
+    const actions = buildWithdrawalActions();
+    actions.apiUpdate.mockImplementation((update) => getHandler('apiUpdate')(currentGlobal, actions, update));
+
+    const submission = getHandler('submitPerpsBalanceWithdrawal')(currentGlobal, actions, { enclaveToken: 'token' });
+    const operation: ApiPerpsOperation = (persistPerpsSubmission as jest.Mock).mock.calls[0][0];
+
+    expect(currentGlobal.perps.trade?.step).toBe('progress');
+
+    result.resolve({ ...operation, state: 'failed', error: 'PerpsReviewChanged' });
+    await submission;
+    expect(currentGlobal.perps.trade).toMatchObject({ step: 'balanceWithdrawal', operationId: undefined });
+    expect(actions.preparePerpsBalanceWithdrawal).toHaveBeenCalled();
+    expect(selectPerpsBannerOperation(currentGlobal)).toBeUndefined();
+  });
+
+  it('shows why a withdrawal failed before its submission in the same modal', async () => {
+    setTrade({ step: 'balanceWithdrawalPassword', kind: undefined, balanceWithdrawal: quote });
+    (persistPerpsSubmission as jest.Mock).mockImplementation(() => undefined);
+    (callApiWithThrow as jest.Mock).mockImplementation((_, ...args: string[]) => Promise.resolve(buildOperation({
+      id: args[3], assetId: 'USDC', kind: 'withdraw', state: 'failed', error: 'PerpsWithdrawalPending',
+    })));
     const actions = buildWithdrawalActions();
 
     await getHandler('submitPerpsBalanceWithdrawal')(currentGlobal, actions, { enclaveToken: 'token' });
 
-    expect(currentGlobal.perps.trade?.step).toBe('balanceWithdrawal');
-    expect(actions.preparePerpsBalanceWithdrawal).toHaveBeenCalled();
+    expect(currentGlobal.perps.trade).toMatchObject({ step: 'balanceWithdrawal', error: 'PerpsWithdrawalPending' });
   });
 });
 
@@ -697,7 +1389,9 @@ describe('late SDK replies', () => {
     }));
     const actions = buildActions();
 
-    const submitting = getHandler('submitPerpsTrade')(currentGlobal, actions, { enclaveToken: 'token' });
+    const submitting = getHandler('submitPerpsTrade')(
+      currentGlobal, actions, { enclaveToken: 'token', quoteId: 'quote-1' },
+    );
     currentGlobal = {
       ...currentGlobal,
       currentAccountId: '1-mainnet',
@@ -767,6 +1461,33 @@ describe('switchPerpsTradeAccount', () => {
     });
   }
 
+  function buildSnapshot(balance: string) {
+    return {
+      ...buildPerpsMarketFixture(),
+      positions: [],
+      spendableUsdcByDex: { '': balance },
+      totalEquity: '0',
+      totalPnl: '0',
+      timestamp: Date.now(),
+      unavailableDexs: [],
+      tradingAvailability: { isAvailable: true },
+    };
+  }
+
+  function setSwitchTradeWithBalance() {
+    setSwitchTrade();
+    currentGlobal = updatePerpsMarket(currentGlobal, {
+      ...buildPerpsMarketFixture([
+        {
+          id: 'hyperliquid:hl:BTC', dex: '', maxLeverage: 5, tradingAvailability: { isAvailable: true },
+        } as ApiPerpsMarketAsset,
+      ]),
+      limits: { minPositionMarginUsdc: '5', minOpenDepositUsdc: '10.2', minIncreaseDepositUsdc: '10.2' },
+    });
+    currentGlobal = updatePerpsSnapshot(currentGlobal, ACCOUNT_ID, buildSnapshot('0'));
+    mockSwitch();
+  }
+
   it('moves the open form to the chosen wallet before the switch and starts it over', async () => {
     setSwitchTrade({ amount: '50' });
     let accountIdDuringSwitch: string | undefined;
@@ -782,6 +1503,73 @@ describe('switchPerpsTradeAccount', () => {
       accountId: OTHER_ACCOUNT_ID, kind: 'open', step: 'form', amount: '', assetId: 'hyperliquid:hl:BTC', side: 'long',
     });
     expect(currentGlobal.perps.trade?.id).not.toBe('trade-1');
+    expect(actions.loadPerpsFundingRequirements).toHaveBeenCalledTimes(1);
+  });
+
+  it('defaults to Futures Balance when the new wallet already has enough USDC loaded', async () => {
+    setSwitchTradeWithBalance();
+    currentGlobal = updatePerpsSnapshot(currentGlobal, OTHER_ACCOUNT_ID, buildSnapshot('20'));
+    const actions = buildActions();
+
+    await getHandler('switchPerpsTradeAccount')(currentGlobal, actions, { accountId: OTHER_ACCOUNT_ID });
+
+    expect(currentGlobal.perps.trade).toMatchObject({ step: 'form', fundingSource: 'balance' });
+    expect(actions.loadPerpsFundingRequirements).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['20', false, 'balance'],
+    ['2', false, 'bridge'],
+    ['20', true, 'bridge'],
+  ])('uses the first balance of %s USDC with manual selection %s', async (balance, isManual, expected) => {
+    setSwitchTradeWithBalance();
+    const actions = buildActions();
+
+    await getHandler('switchPerpsTradeAccount')(currentGlobal, actions, { accountId: OTHER_ACCOUNT_ID });
+
+    if (isManual) {
+      getHandler('setPerpsTradeFundingSource')(currentGlobal, actions, { fundingSource: 'bridge' });
+    }
+    (callApi as jest.Mock).mockResolvedValueOnce(buildSnapshot(balance));
+    await getHandler('loadPerpsSnapshot')(currentGlobal, actions);
+
+    expect(currentGlobal.perps.trade?.fundingSource ?? 'bridge').toBe(expected);
+    expect(actions.loadPerpsSnapshot).toHaveBeenCalledTimes(1);
+    expect(actions.loadPerpsFundingRequirements).toHaveBeenCalledTimes(expected === 'balance' ? 2 : 1);
+  });
+
+  it('moves an automatic source back to the wallet once the Futures Balance no longer covers the order', async () => {
+    setSwitchTradeWithBalance();
+    const actions = buildActions();
+    await getHandler('switchPerpsTradeAccount')(currentGlobal, actions, { accountId: OTHER_ACCOUNT_ID });
+    (callApi as jest.Mock).mockResolvedValueOnce(buildSnapshot('20'));
+    await getHandler('loadPerpsSnapshot')(currentGlobal, actions);
+    expect(currentGlobal.perps.trade?.fundingSource).toBe('balance');
+
+    (callApi as jest.Mock).mockResolvedValueOnce(buildSnapshot('2'));
+    await getHandler('loadPerpsSnapshot')(currentGlobal, actions);
+
+    expect(currentGlobal.perps.trade?.fundingSource).toBe('bridge');
+    expect(actions.loadPerpsFundingRequirements).toHaveBeenCalledTimes(3);
+  });
+
+  it('reloads the requirements of an empty form paid from the Futures Balance once the balance changes', async () => {
+    setSwitchTradeWithBalance();
+    const actions = buildActions();
+    await getHandler('switchPerpsTradeAccount')(currentGlobal, actions, { accountId: OTHER_ACCOUNT_ID });
+    (callApi as jest.Mock).mockResolvedValueOnce(buildSnapshot('20'));
+    await getHandler('loadPerpsSnapshot')(currentGlobal, actions);
+    const trade = currentGlobal.perps.trade!;
+    const funding = { usdcBalance: '20' } as PerpsTradeState['funding'];
+    currentGlobal = { ...currentGlobal, perps: { ...currentGlobal.perps, trade: { ...trade, funding } } };
+    actions.loadPerpsFundingRequirements.mockClear();
+
+    (callApi as jest.Mock).mockResolvedValueOnce(buildSnapshot('20'));
+    await getHandler('loadPerpsSnapshot')(currentGlobal, actions);
+    expect(actions.loadPerpsFundingRequirements).not.toHaveBeenCalled();
+
+    (callApi as jest.Mock).mockResolvedValueOnce(buildSnapshot('30'));
+    await getHandler('loadPerpsSnapshot')(currentGlobal, actions);
     expect(actions.loadPerpsFundingRequirements).toHaveBeenCalledTimes(1);
   });
 
@@ -866,6 +1654,140 @@ describe('switchPerpsTradeAccount', () => {
 });
 
 describe('startPerpsTrade', () => {
+  it('opens an editable short with exact collateral and leverage only for the bound account', async () => {
+    setTrade({}, Date.now());
+    currentGlobal = { ...currentGlobal, perps: { ...currentGlobal.perps, trade: undefined } };
+    const actions = { ...buildActions(), switchToFutures: jest.fn(), loadPerpsDepositAssets: jest.fn() };
+    const prefill = { accountId: ACCOUNT_ID, collateralUsdc: '42.75', leverage: 3 };
+    const payload = { kind: 'open', assetId: 'hyperliquid:hl:BTC', side: 'short', prefill };
+    const open = getHandler('startPerpsTrade');
+    await open(currentGlobal, actions, { ...payload, prefill: { ...prefill, accountId: 'another-account' } });
+    expect(currentGlobal.perps.trade).toBeUndefined();
+    await open(currentGlobal, actions, payload);
+    expect(currentGlobal.perps.trade).toMatchObject({
+      accountId: ACCOUNT_ID, assetId: payload.assetId, step: 'form', side: 'short', amount: '42.75', leverage: 3,
+    });
+    expect(actions.preparePerpsTrade).not.toHaveBeenCalled();
+
+    // A cold chat can change wallets while the SDK is loading the original wallet's snapshot.
+    const snapshot = currentGlobal.byAccountId[ACCOUNT_ID].perps!.snapshot!;
+    const otherId = '1-mainnet';
+    const accounts = currentGlobal.accounts!;
+    currentGlobal = {
+      ...currentGlobal,
+      accounts: { ...accounts, byId: { ...accounts.byId, [otherId]: accounts.byId[ACCOUNT_ID] } },
+      byAccountId: { [otherId]: currentGlobal.byAccountId[ACCOUNT_ID] },
+      perps: { ...currentGlobal.perps, trade: undefined },
+    };
+    const loading = new Deferred<typeof snapshot>();
+    (callApi as jest.Mock).mockReturnValueOnce(loading.promise);
+    (getPromiseActions as jest.Mock).mockReturnValueOnce({
+      loadPerpsSnapshot: () => getHandler('loadPerpsSnapshot')(currentGlobal, actions),
+    });
+    const pending = open(currentGlobal, actions, payload);
+    currentGlobal = { ...currentGlobal, currentAccountId: otherId };
+    loading.resolve(snapshot);
+    await pending;
+    expect(currentGlobal.perps.trade).toBeUndefined();
+  });
+
+  it('declines a prepared ticket when refreshing stale positions finds the market already open', async () => {
+    setTrade({});
+    const assetId = 'hyperliquid:hl:BTC';
+    const snapshot = currentGlobal.byAccountId[ACCOUNT_ID].perps!.snapshot!;
+    currentGlobal = { ...currentGlobal, perps: { ...currentGlobal.perps, trade: undefined } };
+    const actions = { ...buildActions(), switchToFutures: jest.fn(), loadPerpsDepositAssets: jest.fn() };
+    (callApi as jest.Mock).mockResolvedValueOnce({ ...snapshot, timestamp: Date.now(), positions: [{ assetId }] });
+    (getPromiseActions as jest.Mock).mockReturnValueOnce({
+      loadPerpsSnapshot: () => getHandler('loadPerpsSnapshot')(currentGlobal, actions),
+    });
+    await getHandler('startPerpsTrade')(currentGlobal, actions, {
+      kind: 'open', side: 'short', assetId, prefill: { accountId: ACCOUNT_ID },
+    });
+    expect(currentGlobal.perps.trade).toBeUndefined();
+    expect(actions.showError).toHaveBeenCalledWith({
+      error: 'You already have a position in this market. Edit that position instead.',
+    });
+  });
+
+  it('opens a cold ticket after a concurrent refresh publishes the newer snapshot', async () => {
+    setTrade({}, Date.now());
+    const snapshot = currentGlobal.byAccountId[ACCOUNT_ID].perps!.snapshot!;
+    currentGlobal = { ...currentGlobal, byAccountId: {}, perps: { ...currentGlobal.perps, trade: undefined } };
+    const actions = { ...buildActions(), switchToFutures: jest.fn(), loadPerpsDepositAssets: jest.fn() };
+    const load = () => getHandler('loadPerpsSnapshot')(currentGlobal, actions);
+    (getPromiseActions as jest.Mock).mockReturnValueOnce({ loadPerpsSnapshot: load });
+    const first = new Deferred<typeof snapshot>();
+    const second = new Deferred<typeof snapshot>();
+    (callApi as jest.Mock).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const opening = getHandler('startPerpsTrade')(currentGlobal, actions, {
+      kind: 'open', side: 'long', assetId: 'hyperliquid:hl:BTC', prefill: { accountId: ACCOUNT_ID },
+    });
+    const refresh = load();
+    first.resolve(snapshot);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    second.resolve(snapshot);
+    await Promise.all([opening, refresh]);
+    expect(actions.showError).not.toHaveBeenCalled();
+    expect(currentGlobal.perps.trade).toMatchObject({ step: 'form', side: 'long', accountId: ACCOUNT_ID });
+  });
+
+  it.each([['close', 'review'], ['edit', 'form']] as const)(
+    'opens %s only when a fresh wallet snapshot still contains the position',
+    async (kind, step) => {
+      setTrade({}, Date.now());
+      const position: ApiPerpsAccountPosition = {
+        id: `${ACCOUNT_ID}/${BTC_ASSET_ID}`,
+        assetId: BTC_ASSET_ID,
+        dex: '',
+        side: 'short',
+        size: '0.001',
+        collateral: '10',
+        equity: '10',
+        raw: {
+          coin: 'BTC',
+          entryPx: '30000',
+          leverage: { type: 'isolated', value: 3 },
+          liquidationPx: '40000',
+          marginUsed: '10',
+          maxTradeSzs: ['1', '1'],
+          positionValue: '30',
+          returnOnEquity: '0',
+          szi: '-0.001',
+          unrealizedPnl: '0',
+        },
+      };
+      const snapshot = {
+        ...buildPerpsMarketFixture(), ...currentGlobal.byAccountId[ACCOUNT_ID].perps!.snapshot!,
+      };
+      currentGlobal = updatePerpsSnapshot(
+        { ...currentGlobal, perps: { ...currentGlobal.perps, trade: undefined } },
+        ACCOUNT_ID, { ...snapshot, positions: [position] },
+      );
+
+      const actions = { ...buildActions(), switchToFutures: jest.fn(), loadPerpsDepositAssets: jest.fn() };
+      const reload = { loadPerpsSnapshot: () => getHandler('loadPerpsSnapshot')(currentGlobal, actions) };
+      (getPromiseActions as jest.Mock).mockReturnValueOnce(reload).mockReturnValueOnce(reload);
+      (callApi as jest.Mock)
+        .mockResolvedValueOnce({ ...snapshot, positions: [] })
+        .mockResolvedValueOnce({ ...snapshot, positions: [position] });
+      const startTrade = getHandler('startPerpsTrade');
+      const payload = { kind, assetId: BTC_ASSET_ID, positionLink: { accountId: ACCOUNT_ID, side: 'short' } };
+
+      await startTrade(currentGlobal, actions, payload);
+      expect(currentGlobal.perps.trade).toBeUndefined();
+      expect(actions.showError).toHaveBeenCalledTimes(1);
+      expect(actions.switchToFutures).not.toHaveBeenCalled();
+
+      await startTrade(currentGlobal, actions, payload);
+      expect(currentGlobal.perps.trade).toMatchObject({
+        accountId: ACCOUNT_ID, kind, step, assetId: BTC_ASSET_ID, side: 'short',
+      });
+      expect(actions.switchToFutures).toHaveBeenCalledTimes(1);
+      expect(actions.preparePerpsTrade).toHaveBeenCalledTimes(kind === 'close' ? 1 : 0);
+    },
+  );
+
   it('closes a position while a filled close of another market waits for its withdrawal', () => {
     setTrade({});
     const position = {
@@ -911,8 +1833,8 @@ describe('loadPerpsHistory', () => {
 
   it('keeps the next page that arrives during a refresh', async () => {
     setTrade({});
-    const newer = { activityId: 'newer', time: 2 } as ApiPerpsFill;
-    const older = { activityId: 'older', time: 1 } as ApiPerpsFill;
+    const newer = { activityId: 'newer', time: 2, coin: 'BTC', feeToken: 'USDC' } as ApiPerpsFill;
+    const older = { activityId: 'older', time: 1, coin: 'BTC', feeToken: 'USDC' } as ApiPerpsFill;
     currentGlobal = updateAccountPerps(currentGlobal, ACCOUNT_ID, {
       history: { fills: [newer], nextCursor: 'cursor-1', fetchedAt: 1 },
     });
@@ -978,6 +1900,27 @@ describe('loadPerpsMarketDetail', () => {
     expect(currentGlobal.perps.market).toBe(market);
     expect(currentGlobal.byAccountId[ACCOUNT_ID].perps?.marketDetailById?.[BTC_ID]?.asset)
       .toMatchObject({ context: { markPx: '102' } });
+  });
+
+  it('asks for the description in the interface language, and reads again once the language changed', async () => {
+    setTrade({});
+    currentGlobal = { ...currentGlobal, settings: { ...currentGlobal.settings, langCode: 'ru' } };
+    const reply = new Deferred<unknown>();
+    (callApi as jest.Mock).mockReturnValueOnce(reply.promise).mockResolvedValueOnce(buildDetail('102'));
+    const actions = buildActions();
+
+    const loading = getHandler('loadPerpsMarketDetail')(currentGlobal, actions, { assetId: BTC_ID });
+    currentGlobal = { ...currentGlobal, settings: { ...currentGlobal.settings, langCode: 'de' } };
+    reply.resolve(buildDetail('101'));
+    await loading;
+
+    expect(callApi).toHaveBeenLastCalledWith('perpsGetAssetDetail', ACCOUNT_ID, BTC_ID, undefined, 'ru');
+    expect(actions.loadPerpsMarketDetail).toHaveBeenCalledWith({ assetId: BTC_ID });
+
+    await getHandler('loadPerpsMarketDetail')(currentGlobal, actions, { assetId: BTC_ID });
+
+    expect(callApi).toHaveBeenLastCalledWith('perpsGetAssetDetail', ACCOUNT_ID, BTC_ID, undefined, 'de');
+    expect(actions.loadPerpsMarketDetail).toHaveBeenCalledTimes(1);
   });
 });
 

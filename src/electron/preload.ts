@@ -31,6 +31,7 @@ const electronApi: ElectronApi = {
   changeAppLayout: (layout: AppLayout) => ipcRenderer.invoke(ElectronAction.CHANGE_APP_LAYOUT, layout),
 
   restoreStorage: () => ipcRenderer.invoke(ElectronAction.RESTORE_STORAGE),
+  getDiskStorageSnapshot: () => ipcRenderer.invoke(ElectronAction.GET_DISK_STORAGE_SNAPSHOT),
 
   openWalletConnectPayCollect: (url, confirmStrings) => ipcRenderer.invoke(
     ElectronAction.OPEN_WALLET_CONNECT_PAY_COLLECT,

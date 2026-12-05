@@ -8,7 +8,7 @@ import type { Plugin } from 'vite';
  */
 export function htmlTemplate(variables: Record<string, string>): Plugin {
   return {
-    name: 'mtw:html-template',
+    name: 'mw:html-template',
     transformIndexHtml: {
       order: 'pre',
       handler(html) {

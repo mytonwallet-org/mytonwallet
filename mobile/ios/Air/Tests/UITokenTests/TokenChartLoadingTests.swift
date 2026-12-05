@@ -14,12 +14,12 @@ struct TokenChartLoadingTests {
     func `reopening a stock-only cache shows loading until token history arrives`() async throws {
         let fixture = try await Fixture()
         defer { fixture.close() }
-        let slug = "test-stock-only-loading-\(UUID())"
+        let tokenId = "test-stock-only-loading-\(UUID())"
         let now = Date.now.timeIntervalSince1970
         let backfill = ApiPriceHistoryBackfill(symbol: "NVDA", points: [[now - 86400, 140], [now - 3600, 150]])
         let stockOnly = ApiPriceHistory(points: [], backfill: backfill)
-        #expect(TokenStore.setPriceHistory(tokenSlug: slug, period: .all, history: stockOnly, baseCurrency: TokenStore.baseCurrency))
-        let cached = TokenStore.cachedPriceHistory(tokenSlug: slug, period: .all)
+        #expect(TokenStore.setPriceHistory(tokenId: tokenId, period: .all, history: stockOnly, baseCurrency: TokenStore.baseCurrency))
+        let cached = TokenStore.cachedPriceHistory(tokenId: tokenId, period: .all)
         fixture.configure(cached?.points, backfill: cached?.backfill, isHistoryRestored: true)
         await waitUntil { fixture.spinner.alpha == 1 }
         #expect(fixture.spinner.isAnimating)
@@ -335,6 +335,31 @@ struct TokenChartLoadingTests {
     }
 
     @Test
+    func `a stale chart that refreshes after a toggle draws no snapshot of an earlier line`() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.close() }
+        fixture.configure([[1.0, 50.0], [2.0, 95.0]])
+        await waitUntil { isChartExpanded(fixture.view) == true }
+        fixture.view.perform(NSSelectorFromString("handleToggleTap"))
+        await waitUntil { !AppStorageHelper.isTokenChartExpanded }
+        fixture.view.perform(NSSelectorFromString("handleToggleTap"))
+        await waitUntil { AppStorageHelper.isTokenChartExpanded }
+        let animation = try #require(fixture.view.subviews.first { $0.accessibilityIdentifier == "Token.Chart.AnimationShine" } as? TradeShineView)
+        #expect(!isDrawn(animation.content, in: fixture.view))
+
+        let history = [[1.0, 60.0], [2.0, 70.0]]
+        fixture.view.configure(token: .TONCOIN, price: 1.5, percentChange24h: 2,
+            baseCurrency: .USD, historyData: history, isHistoryRestored: true,
+            isHistoryStale: true, onPeriodChange: { _ in })
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(!isDrawn(animation.content, in: fixture.view))
+
+        fixture.configure(history)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(!isDrawn(animation.content, in: fixture.view))
+    }
+
+    @Test
     func `switching periods with an already visible spinner stays pending`() async throws {
         let fixture = try await Fixture()
         defer { fixture.close() }
@@ -458,6 +483,17 @@ struct TokenChartLoadingTests {
 @MainActor
 private func isChartExpanded(_ view: TokenExpandableChartView) -> Bool? {
     Mirror(reflecting: view).descendant("isExpanded") as? Bool
+}
+
+/// Whether `view` shows on screen: neither it nor an ancestor up to `container` is hidden or transparent
+@MainActor
+private func isDrawn(_ view: UIView, in container: UIView) -> Bool {
+    var current: UIView? = view
+    while let shown = current, shown !== container {
+        if shown.isHidden || shown.alpha == 0 { return false }
+        current = shown.superview
+    }
+    return true
 }
 
 /// Waits until `condition` holds or the timeout passes, then returns either way for the caller to assert. The timeout

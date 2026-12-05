@@ -39,6 +39,10 @@ public enum PrivateAPI {
 
     /// `-[UIScreen _displayCornerRadius]`
     static let displayCornerRadius = Name(reversed: "suidaRrenroCyalpsid_")
+    /// `-[UIScreen _exclusionArea]`, the shape of the screen's cutout, such as the Dynamic Island
+    static let exclusionArea = Name(reversed: "aerAnoisulcxe_")
+    /// The key of the frame of the cutout's shape, a public name on the shape that `exclusionArea` returns
+    private static let exclusionAreaRectKey = "rect"
     /// Part of the description of the tint subview of a `UIVisualEffectView`
     static let visualEffectSubview = Name(reversed: "weivbuStceffElausiV")
     /// `_UINavigationBarPalette`, a view under the navigation bar that shares its background
@@ -90,6 +94,18 @@ public enum PrivateAPI {
         guard let behaviorClass = emitterBehavior.objectClass,
               behaviorClass.responds(to: behaviorWithType.selector) else { return nil }
         return behaviorClass.perform(behaviorWithType.selector, with: type)?.takeUnretainedValue() as? NSObject
+    }
+
+    /// The frame of the screen's cutout in the screen's portrait coordinates, such as the Dynamic Island.
+    /// Returns `nil` when the cutout is not a single rectangle or the name is unavailable.
+    @MainActor
+    public static func getExclusionRect(of screen: UIScreen) -> CGRect? {
+        guard screen.responds(to: exclusionArea.selector),
+              let area = screen.value(forKey: exclusionArea.string) as? NSObject,
+              area.responds(to: NSSelectorFromString(exclusionAreaRectKey)),
+              let frame = (area.value(forKey: exclusionAreaRectKey) as? NSValue)?.cgRectValue,
+              !frame.isEmpty else { return nil }
+        return frame
     }
 
     /// Shows `contentView` under the navigation bar of `navigationItem`'s controller, or removes the palette when `nil`.

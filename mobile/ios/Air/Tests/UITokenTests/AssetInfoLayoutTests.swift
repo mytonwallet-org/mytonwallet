@@ -54,6 +54,14 @@ struct AssetInfoLayoutTests {
         #expect(!section.tops.isEmpty)
         #expect(section.tops.allSatisfy { $0 == 0 })
     }
+
+    /// A card's chart, range selector and buttons are controls, and a drag that starts on one scrolls the page
+    @Test func dragStartedOnAControlCancelsItsTouches() {
+        let layout = AssetDetailsView(sections: [], buttons: [])
+        #expect(layout.scrollView.touchesShouldCancel(in: UIControl()))
+        #expect(layout.scrollView.touchesShouldCancel(in: UIButton()))
+        #expect(layout.scrollView.touchesShouldCancel(in: UISegmentedControl(items: ["1H", "D"])))
+    }
 }
 
 @Observable private final class GrowingSection {

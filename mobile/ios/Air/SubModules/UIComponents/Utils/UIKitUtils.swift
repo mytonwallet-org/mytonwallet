@@ -129,6 +129,15 @@ public extension CGRect {
     }
 }
 
+public extension UIGestureRecognizer {
+    /// The touch's place in its window, read off the recognizer's own view: asked for the window's place directly, a
+    /// recognizer gives it turned a quarter on the iPad, while views convert points to it as touches do
+    var locationInWindow: CGPoint {
+        guard let view else { return location(in: nil) }
+        return view.convert(location(in: view), to: nil)
+    }
+}
+
 public extension NSDirectionalEdgeInsets {
     var vertical: CGFloat { return top + bottom }
     var horizontal: CGFloat { return leading + trailing }

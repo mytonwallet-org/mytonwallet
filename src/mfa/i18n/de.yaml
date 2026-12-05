@@ -8,7 +8,9 @@ Is it all ok?: Ist alles in Ordnung?
 Connect Wallet: Wallet verbinden
 Confirm Connection: Verbindung bestätigen
 Confirm Unlinking: Entknüpfung bestätigen
-Please switch to the Telegram account connected to your wallet.: Bitte wechseln Sie zu dem Telegram-Konto, das mit Ihrer Wallet verbunden ist.
+Wrong Telegram Account: Falsches Telegram-Konto
+Switch to the Telegram account connected to your wallet and try again.:
+  Wechseln Sie zu dem Telegram-Konto, das mit Ihrer Wallet verbunden ist, und versuchen Sie es erneut
 My Telegram Account: Mein Telegram-Konto
 Without username: Ohne Benutzernamen
 My Wallet: Meine Wallet

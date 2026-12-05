@@ -6,7 +6,7 @@ import type { HtmlTagDescriptor, Plugin } from 'vite';
  */
 export function preloadAssets(patterns: RegExp[]): Plugin {
   return {
-    name: 'mtw:preload-assets',
+    name: 'mw:preload-assets',
     apply: 'build',
 
     transformIndexHtml: {

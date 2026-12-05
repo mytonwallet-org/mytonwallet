@@ -5,7 +5,7 @@ import type { GlobalState } from '../global/types';
 
 import { ANIMATION_LEVEL_MIN } from '../config';
 import { requestForcedReflow } from '../lib/fasterdom/fasterdom';
-import { selectCurrentAccountId } from '../global/selectors';
+import { selectCurrentAccountId, selectIsCurrentWalletLoading } from '../global/selectors';
 import {
   alignAccountContent,
   captureAccountContent,
@@ -15,20 +15,29 @@ import {
 import safeExec from '../util/safeExec';
 import { useMediaQuery } from './useMediaQuery';
 
-let lastAccountId: string | undefined;
+let lastContentKey: string | undefined;
 
 // Teact patches the DOM in a later frame, so the previous account and its palette are still on screen here.
 // `safeExec` keeps a failed snapshot from stopping the other global callbacks.
 addCallback((global: GlobalState) => {
-  const accountId = selectCurrentAccountId(global);
-  if (accountId === lastAccountId) return;
+  const contentKey = getAccountContentKey(selectCurrentAccountId(global), selectIsCurrentWalletLoading(global));
+  if (contentKey === lastContentKey) return;
 
-  lastAccountId = accountId;
+  lastContentKey = contentKey;
   if (global.settings.animationLevel !== ANIMATION_LEVEL_MIN) safeExec(captureAccountContent);
 });
 
-/** Crossfades a frozen copy of the previous account over the live region, so the region does not remount */
-export default function useAccountContentFade(accountId?: string, isDisabled = false) {
+/** The content of the wallet screen changes with the account and once more when the wallet skeleton gives way */
+export function getAccountContentKey(accountId?: string, isWalletLoading?: boolean) {
+  return `${accountId}:${Boolean(isWalletLoading)}`;
+}
+
+/**
+ * Crossfades a frozen copy of the previous content over the live region, so the region does not remount.
+ * `contentKey` comes from `getAccountContentKey`. Every region takes it, as the crossfade starts only once each
+ * captured region plays.
+ */
+export default function useAccountContentFade(contentKey?: string, isDisabled = false) {
   const ref = useRef<HTMLDivElement>();
   const registered = useRef<HTMLElement>();
   const unregister = useRef<NoneToVoidFunction>();
@@ -50,11 +59,11 @@ export default function useAccountContentFade(accountId?: string, isDisabled = f
     const node = ref.current;
 
     if (node) requestForcedReflow(() => alignAccountContent(node));
-  }, [accountId]);
+  }, [contentKey]);
 
   useEffect(() => {
     if (ref.current) playAccountContentTransition(ref.current);
-  }, [accountId]);
+  }, [contentKey]);
 
   return ref;
 }

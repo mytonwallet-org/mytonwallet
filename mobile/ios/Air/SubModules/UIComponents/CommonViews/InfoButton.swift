@@ -5,11 +5,13 @@ public struct InfoButton: View {
     private let title: String
     private let message: String
     private let offset: CGSize
+    private let identifier: String?
 
-    public init(title: String, message: String, offset: CGSize = CGSize(width: 22, height: 1.333)) {
+    public init(title: String, message: String, offset: CGSize = CGSize(width: 22, height: 1.333), identifier: String? = nil) {
         self.title = title
         self.message = message
         self.offset = offset
+        self.identifier = identifier
     }
 
     public var body: some View {
@@ -25,6 +27,7 @@ public struct InfoButton: View {
         .offset(offset)
         .accessibilityLabel(title)
         .accessibilityHint(lang("Shows more information"))
+        .accessibilityIdentifier(ifPresent: identifier)
     }
 
     private func showInfo() {

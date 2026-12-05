@@ -123,7 +123,9 @@ describe('indexedDbLoss', () => {
   });
 
   it('keeps the first finding readable apart from the log buffer', async () => {
-    jest.useFakeTimers({ now: new Date('2026-10-10T08:00:00Z'), doNotFake: ['setTimeout', 'setImmediate'] });
+    jest.useFakeTimers({
+      now: new Date('2026-10-10T08:00:00Z'), doNotFake: ['setTimeout', 'setImmediate', 'queueMicrotask'],
+    });
     mockDatabases([]);
     const { reportIndexedDbLoss, getIndexedDbLossEvidence } = await boot();
     await reportIndexedDbLoss(MNEMONIC_AND_VIEW, ['passcode']);
@@ -175,7 +177,9 @@ describe('indexedDbLoss', () => {
   // The first open after a loss recreates the database empty, so a later boot finds it present and
   // only the record kept at the boot that saw it absent still says it was gone
   it('keeps reporting the boot that found a store absent', async () => {
-    jest.useFakeTimers({ now: new Date('2026-10-10T08:00:00Z'), doNotFake: ['setTimeout', 'setImmediate'] });
+    jest.useFakeTimers({
+      now: new Date('2026-10-10T08:00:00Z'), doNotFake: ['setTimeout', 'setImmediate', 'queueMicrotask'],
+    });
     mockDatabases([]);
     await (await boot()).reportIndexedDbLoss(MNEMONIC_AND_VIEW, ['passcode']);
     jest.useRealTimers();

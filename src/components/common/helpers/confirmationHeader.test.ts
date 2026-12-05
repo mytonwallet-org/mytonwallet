@@ -3,17 +3,17 @@ import type {
 } from '../../../api/types';
 import type { Account, SavedAddress } from '../../../global/types';
 
-import { STON_PTON_SLUG, TONCOIN, TRX } from '../../../config';
+import { STON_PTON_TOKEN_ID, TONCOIN, TRX } from '../../../config';
 import { getDappTransferAssets, getTransferRecipient } from './confirmationHeader';
 
 const USDT: ApiToken = {
   name: 'Tether USD',
   symbol: 'USDT',
-  slug: 'ton-usdt',
+  tokenId: 'ton-usdt',
   decimals: 6,
   chain: 'ton',
 };
-const TOKENS_BY_SLUG: Record<string, ApiToken> = { [USDT.slug]: USDT };
+const TOKENS_BY_TOKEN_ID: Record<string, ApiToken> = { [USDT.tokenId]: USDT };
 
 const ADDRESS = 'UQd9NjAbCdEfGhIjKlMnOpQrStUvWxYz0123456789-5Fa4fK';
 
@@ -31,7 +31,7 @@ function buildTransfer(payload?: ApiParsedPayload, overrides: Partial<ApiDappTra
   };
 }
 
-function buildTokenPayload(slug: string, amount: bigint): ApiParsedPayload {
+function buildTokenPayload(tokenId: string, amount: bigint): ApiParsedPayload {
   return {
     type: 'tokens:transfer',
     queryId: 0n,
@@ -39,7 +39,7 @@ function buildTokenPayload(slug: string, amount: bigint): ApiParsedPayload {
     destination: ADDRESS,
     responseDestination: ADDRESS,
     forwardAmount: 1n,
-    slug,
+    tokenId,
     tokenAddress: 'token-address',
   };
 }
@@ -58,8 +58,8 @@ function buildNftPayload(overrides: Partial<ApiNftTransferPayload> = {}): ApiPar
 
 describe('getDappTransferAssets', () => {
   it('takes the token and amount of a jetton transfer from the payload, not the attached native token', () => {
-    const transfer = buildTransfer(buildTokenPayload(USDT.slug, 748_210_000n));
-    const assets = getDappTransferAssets([transfer], false, TOKENS_BY_SLUG);
+    const transfer = buildTransfer(buildTokenPayload(USDT.tokenId, 748_210_000n));
+    const assets = getDappTransferAssets([transfer], false, TOKENS_BY_TOKEN_ID);
 
     expect(assets).toEqual([{ type: 'token', token: USDT, amount: 748_210_000n }]);
   });
@@ -67,12 +67,13 @@ describe('getDappTransferAssets', () => {
   it('reads non-standard jetton transfers and burns the same way', () => {
     const assets = getDappTransferAssets([
       buildTransfer({
-        type: 'tokens:transfer-non-standard', queryId: 0n, amount: 5n, destination: ADDRESS, slug: USDT.slug,
+        type: 'tokens:transfer-non-standard', queryId: 0n, amount: 5n, destination: ADDRESS, tokenId: USDT.tokenId,
       }),
       buildTransfer({
-        type: 'tokens:burn', queryId: 0n, amount: 7n, address: ADDRESS, slug: USDT.slug, isLiquidUnstakeRequest: false,
+        type: 'tokens:burn', queryId: 0n, amount: 7n, address: ADDRESS, tokenId: USDT.tokenId,
+        isLiquidUnstakeRequest: false,
       }),
-    ], false, TOKENS_BY_SLUG);
+    ], false, TOKENS_BY_TOKEN_ID);
 
     expect(assets).toEqual([
       { type: 'token', token: USDT, amount: 5n },
@@ -81,15 +82,19 @@ describe('getDappTransferAssets', () => {
   });
 
   it('shows a STON.fi pTON transfer as the Toncoin being swapped', () => {
-    const assets = getDappTransferAssets([buildTransfer(buildTokenPayload(STON_PTON_SLUG, 3_000_000_000n))], false, {});
+    const assets = getDappTransferAssets(
+      [buildTransfer(buildTokenPayload(STON_PTON_TOKEN_ID, 3_000_000_000n))],
+      false,
+      {},
+    );
 
     expect(assets).toEqual([{ type: 'token', token: TONCOIN, amount: 3_000_000_000n }]);
   });
 
-  it('keeps the slug and network of a token missing from the token list', () => {
+  it('keeps the tokenId and network of a token missing from the token list', () => {
     const [asset] = getDappTransferAssets([buildTransfer(buildTokenPayload('ton-unknown', 1n))], false, {});
 
-    expect(asset).toMatchObject({ type: 'token', token: { slug: 'ton-unknown', chain: 'ton' }, amount: 1n });
+    expect(asset).toMatchObject({ type: 'token', token: { tokenId: 'ton-unknown', chain: 'ton' }, amount: 1n });
   });
 
   it('shows a message without a token or NFT payload as its native token amount', () => {
@@ -100,7 +105,7 @@ describe('getDappTransferAssets', () => {
       { type: 'token', token: TONCOIN, amount: 50_000_000n },
     ]);
     expect(getDappTransferAssets(
-      [buildTransfer(undefined, { chain: 'tron' as ApiChain, amount: 9n })], false, { [TRX.slug]: storedTrx },
+      [buildTransfer(undefined, { chain: 'tron' as ApiChain, amount: 9n })], false, { [TRX.tokenId]: storedTrx },
     )).toEqual([{ type: 'token', token: storedTrx, amount: 9n }]);
   });
 
@@ -110,7 +115,7 @@ describe('getDappTransferAssets', () => {
       buildTransfer(buildNftPayload({
         nft: { name: 'Plush Pepe #12', thumbnail: 'pepe.png' } as ApiNft,
       })),
-    ], false, TOKENS_BY_SLUG);
+    ], false, TOKENS_BY_TOKEN_ID);
 
     expect(assets).toEqual([
       { type: 'nft', name: 'Durov’s Cap #777', thumbnail: undefined },
@@ -122,13 +127,13 @@ describe('getDappTransferAssets', () => {
     ['hidden transfers', [buildTransfer()], true],
     ['a dangerous message', [buildTransfer(), buildTransfer(undefined, { isDangerous: true })], false],
   ])('shows no assets for a request with %s', (_name, transactions, shouldHideTransfers) => {
-    expect(getDappTransferAssets(transactions, shouldHideTransfers, TOKENS_BY_SLUG)).toEqual([]);
+    expect(getDappTransferAssets(transactions, shouldHideTransfers, TOKENS_BY_TOKEN_ID)).toEqual([]);
   });
 
   it('keeps one asset per message, so the full transfer count is shown', () => {
-    const transactions = Array.from({ length: 15 }, () => buildTransfer(buildTokenPayload(USDT.slug, 1n)));
+    const transactions = Array.from({ length: 15 }, () => buildTransfer(buildTokenPayload(USDT.tokenId, 1n)));
 
-    expect(getDappTransferAssets(transactions, false, TOKENS_BY_SLUG)).toHaveLength(15);
+    expect(getDappTransferAssets(transactions, false, TOKENS_BY_TOKEN_ID)).toHaveLength(15);
   });
 });
 

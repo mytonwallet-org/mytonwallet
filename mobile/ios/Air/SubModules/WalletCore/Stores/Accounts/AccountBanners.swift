@@ -18,12 +18,17 @@ public final class AccountBanners: Sendable {
     }
 
     public var home: [ApiPromotion] {
+        @Dependency(\.systemUpdateNotice) var systemUpdateNotice
         let dismissedHomeIds = settings.dismissedHomeBannerIds
         let visibleLinks = Set(staking.compactMap(\.linkedBannerId))
         let allLinks = Set(stakingSnapshot.compactMap(\.linkedBannerId))
-        return homeSnapshot.filter {
+        let promotions = homeSnapshot.filter {
             !dismissedHomeIds.contains($0.id) && (!allLinks.contains($0.id) || visibleLinks.contains($0.id))
         }
+        if let notice = systemUpdateNotice.promotion {
+            return [notice] + promotions
+        }
+        return promotions
     }
 
     public var staking: [ApiPromotion] {
@@ -38,6 +43,11 @@ public final class AccountBanners: Sendable {
 
     public func dismissHome(id: String) {
         guard home.first?.id == id else { return }
+        @Dependency(\.systemUpdateNotice) var systemUpdateNotice
+        if systemUpdateNotice.promotion?.id == id {
+            systemUpdateNotice.dismiss()
+            return
+        }
         settings.dismissHomeBanner(id: id)
     }
 

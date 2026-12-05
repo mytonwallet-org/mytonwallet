@@ -28,7 +28,7 @@ final class AddStakeModel: WalletCoreData.EventsObserver {
         let dismissed = dismissedForeignBannerIds[account.id, default: []]
         return $account.config.banners.staking.filter {
             guard !dismissed.contains($0.id), let chain = $0.infoBanner?.actionButton.chain else { return false }
-            return config.baseTokenSlug == chain.nativeToken.slug
+            return config.baseTokenId == chain.nativeToken.tokenId
         }
     }
 
@@ -105,8 +105,8 @@ final class AddStakeModel: WalletCoreData.EventsObserver {
     }
     
     func updateAccountBalances() {
-        let nativeBalance = $account.balances[nativeTokenSlug] ?? 0
-        let baseTokenBalance = $account.balances[tokenSlug] ?? 0
+        let nativeBalance = $account.balances[nativeTokenId] ?? 0
+        let baseTokenBalance = $account.balances[tokenId] ?? 0
         self.nativeBalance = nativeBalance
         self.baseTokenBalance = baseTokenBalance
 
@@ -132,7 +132,7 @@ final class AddStakeModel: WalletCoreData.EventsObserver {
     var type: ApiStakingType { stakingState.type }
 
     var isNativeToken: Bool {
-        baseToken.slug == nativeTokenSlug
+        baseToken.tokenId == nativeTokenId
     }
     
     var minAmount: BigInt { getStakingMinAmount(type: type) }
@@ -177,8 +177,8 @@ final class AddStakeModel: WalletCoreData.EventsObserver {
     // MARK: Wallet state
     
     var baseToken: ApiToken { config.baseToken }
-    var nativeTokenSlug: String { config.nativeTokenSlug }
-    var tokenSlug: String { baseToken.slug }
+    var nativeTokenId: String { config.nativeTokenId }
+    var tokenId: String { baseToken.tokenId }
     
     @PerceptionIgnored
     let draftEngine: DraftEngine<

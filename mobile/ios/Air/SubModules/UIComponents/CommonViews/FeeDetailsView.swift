@@ -121,14 +121,19 @@ public struct FeeDetailsView: View {
     }
 
     private var fullFeeExplanation: Text {
-        let precision = fee.fullFee?.precision
+        let isFeeReserved = showExcess && nativeToken.chain.isEvm
+        // The amount to hold is a lower bound for the balance, so it is shown without the sign of a fee estimate
+        let precision: MFee.FeePrecision? = isFeeReserved ? .exact : fee.fullFee?.precision
         let fullAmountText = fullAmount.formatted(
             .fee,
             roundHalfUp: true,
             precision: precision
         )
         let explanation: String
-        if showExcess {
+        if isFeeReserved {
+            // An EVM chain charges the final fee alone, so nothing is debited in full and returned
+            explanation = L10n.feeDetailsReserve(fullFee: fullAmountText)
+        } else if showExcess {
             explanation = L10n.feeDetails(fullFee: fullAmountText, excessSymbol: nativeToken.symbol, chainName: nativeToken.chain.title)
         } else {
             let paragraphs = L10n.dappReturnDetails(feeAmount: fullAmountText, receivedAmount: "")

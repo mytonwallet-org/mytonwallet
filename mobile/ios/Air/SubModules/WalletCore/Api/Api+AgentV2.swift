@@ -20,12 +20,107 @@ extension Api {
         return try requireAgentV2OperationValue(result, methodName: "updateAgentV2HostContext")
     }
 
-    /// An unknown `walletState` goes as `null`, which keeps `host` the second argument
+    /// An unknown `walletState` goes as `null`, which keeps `host` the second argument. With `shouldListAll`, every
+    /// eligible hint comes for a scrolled list; without it, up to five.
     @concurrent public static func getAgentV2StarterHints(
         walletState: ApiAgentV2HintWalletState?,
-        host: ApiAgentV2HostContext?
+        host: ApiAgentV2HostContext?,
+        shouldListAll: Bool = false
     ) async throws -> ApiAgentV2StarterHints {
-        try await bridge.callApi("getAgentV2StarterHints", walletState, host, decoding: ApiAgentV2StarterHints.self)
+        try await bridge.callApi(
+            "getAgentV2StarterHints",
+            walletState,
+            host,
+            shouldListAll,
+            decoding: ApiAgentV2StarterHints.self
+        )
+    }
+
+    @concurrent public static func getAgentV2SupportHandoffStatus() async throws -> ApiAgentV2SupportHandoffStatus? {
+        try await bridge.callApi(
+            "getAgentV2SupportHandoffStatus",
+            decoding: ApiAgentV2SupportHandoffStatus?.self
+        )
+    }
+
+    /// When support replies, from the support team's shifts; nil when unknown
+    @concurrent public static func getAgentV2SupportReplyTime() async throws -> ApiAgentV2SupportReplyTime? {
+        try await bridge.callApi("getAgentV2SupportReplyTime", decoding: ApiAgentV2SupportReplyTime?.self)
+    }
+
+    @concurrent public static func getAgentV2SupportAttachmentsStatus() async throws -> ApiAgentV2SupportAttachmentsStatus? {
+        try await bridge.callApi(
+            "getAgentV2SupportAttachmentsStatus",
+            decoding: ApiAgentV2SupportAttachmentsStatus?.self
+        )
+    }
+
+    /// Whether the text holds a recovery phrase, which a message loses before it leaves the device
+    @concurrent public static func getHasAgentV2SecretPhrase(_ text: String) async throws -> Bool {
+        try await bridge.callApi("getHasAgentV2SecretPhrase", text, decoding: Bool.self)
+    }
+
+    /// Whether the text holds a private key, which a message keeps, since a transaction hash is written the same way
+    @concurrent public static func getHasAgentV2PrivateKey(_ text: String) async throws -> Bool {
+        try await bridge.callApi("getHasAgentV2PrivateKey", text, decoding: Bool.self)
+    }
+
+    /// The files of a message with new links, read alone however far back the message is, for one whose links expired
+    @concurrent public static func getAgentV2MessageAttachments(
+        threadId: String,
+        messageId: String
+    ) async throws -> [ApiAgentV2Attachment] {
+        try await bridge.callApi(
+            "getAgentV2MessageAttachments",
+            threadId,
+            messageId,
+            decoding: [ApiAgentV2Attachment].self
+        )
+    }
+
+    /// Uploads a file of at most 2 MiB to the thread's open support ticket and gives its id. Like the chunked upload's
+    /// calls, it throws `ApiAgentV2SupportUploadError` with the server's code.
+    @concurrent public static func uploadAgentV2SupportAttachment(
+        _ upload: ApiAgentV2SupportAttachmentUpload
+    ) async throws -> String {
+        try await callAgentV2SupportUpload {
+            try await bridge.callApi(
+                "uploadAgentV2SupportAttachment",
+                upload,
+                decoding: ApiAgentV2SupportAttachmentUploadResponse.self
+            ).attachmentId
+        }
+    }
+
+    @concurrent public static func beginAgentV2SupportUpload(
+        _ upload: ApiAgentV2SupportUploadBegin
+    ) async throws -> ApiAgentV2SupportUploadBeginResponse {
+        try await callAgentV2SupportUpload {
+            try await bridge.callApi(
+                "beginAgentV2SupportUpload",
+                upload,
+                decoding: ApiAgentV2SupportUploadBeginResponse.self
+            )
+        }
+    }
+
+    @concurrent public static func uploadAgentV2SupportChunk(_ chunk: ApiAgentV2SupportUploadChunk) async throws {
+        try await callAgentV2SupportUpload {
+            try await bridge.callApiVoid("uploadAgentV2SupportChunk", chunk)
+        }
+    }
+
+    /// Gives the file's id once every chunk of the upload has arrived
+    @concurrent public static func completeAgentV2SupportUpload(
+        _ completion: ApiAgentV2SupportUploadCompletion
+    ) async throws -> String {
+        try await callAgentV2SupportUpload {
+            try await bridge.callApi(
+                "completeAgentV2SupportUpload",
+                completion,
+                decoding: ApiAgentV2SupportAttachmentUploadResponse.self
+            ).attachmentId
+        }
     }
 
     @concurrent public static func getAgentV2Availability() async throws {
@@ -44,6 +139,15 @@ extension Api {
 
     @concurrent public static func setAgentV2ChatActive(_ isActive: Bool) async throws {
         try await bridge.callApiVoid("setAgentV2ChatActive", isActive)
+    }
+
+    /// The device's push token, to which support pushes its replies once a support request of the user is open
+    @concurrent public static func setAgentV2SupportPushToken(_ token: String) async throws {
+        try await bridge.callApiVoid("setAgentV2SupportPushToken", ApiAgentV2SupportPushToken(platform: "ios", token: token))
+    }
+
+    @concurrent public static func setAgentV2SupportEventsRequested(consumerId: String, isRequested: Bool) async throws {
+        try await bridge.callApiVoid("setAgentV2SupportEventsRequested", consumerId, isRequested)
     }
 
     @concurrent public static func getAgentV2DefaultThread() async throws -> ApiAgentV2DefaultThreadResponse {
@@ -208,6 +312,31 @@ extension Api {
         )
     }
 
+    /// Closes the thread's open support request; a thread without one answers the same
+    @concurrent public static func closeAgentV2Support(threadId: String) async throws -> ApiAgentV2ThreadUpdateResponse {
+        let result = try await bridge.callApi(
+            "closeAgentV2Support",
+            threadId,
+            decoding: ApiAgentV2MutationResult<ApiAgentV2ThreadUpdateResponse>.self
+        )
+        return try requireAgentV2OperationValue(result, methodName: "closeAgentV2Support")
+    }
+
+    /// Rates the thread's latest closed support request; a later rating replaces it. Throws `supportRatingUnavailable`
+    /// once nothing is left to rate, as after the request reopened.
+    @concurrent public static func rateAgentV2Support(
+        threadId: String,
+        value: ApiAgentV2AnswerFeedback
+    ) async throws -> ApiAgentV2ThreadUpdateResponse {
+        let result = try await bridge.callApi(
+            "rateAgentV2Support",
+            threadId,
+            value,
+            decoding: ApiAgentV2MutationResult<ApiAgentV2ThreadUpdateResponse>.self
+        )
+        return try requireAgentV2OperationValue(result, methodName: "rateAgentV2Support")
+    }
+
     @concurrent public static func reportAgentV2Problem(
         threadId: String,
         report: ApiAgentV2ProblemReport
@@ -272,6 +401,17 @@ extension Api {
         )
     }
 
+    @concurrent private static func callAgentV2SupportUpload<Value: Sendable>(
+        _ call: () async throws -> Value
+    ) async throws -> Value {
+        do {
+            return try await call()
+        } catch let error as SdkError {
+            guard case .javaScriptException(let exception) = error else { throw error }
+            throw ApiAgentV2SupportUploadError(code: getAgentV2ThrownCode(exception.data))
+        }
+    }
+
     private static func requireAgentV2OperationValue<Value: Codable & Equatable & Sendable>(
         _ result: ApiAgentV2MutationResult<Value>,
         methodName: String
@@ -288,4 +428,16 @@ extension Api {
         }
         return value
     }
+}
+
+/// The `code` of the error the SDK threw, as the bridge passes its own properties under `additionalData`
+func getAgentV2ThrownCode(_ data: String?) -> String? {
+    struct Payload: Decodable {
+        struct Properties: Decodable {
+            let code: String?
+        }
+        let additionalData: Properties?
+    }
+    guard let data else { return nil }
+    return (try? JSONDecoder().decode(Payload.self, fromString: data))?.additionalData?.code
 }

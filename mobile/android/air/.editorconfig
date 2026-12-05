@@ -16,11 +16,11 @@ ktlint_code_style = android_studio
 ktlint_standard_package-name = disabled
 
 # Vendored Leptonica MMCQ port; keep its upstream formatting intact.
-[SubModules/UIComponents/src/main/java/org/mytonwallet/app_air/uicomponents/helpers/palette/MMCQ.kt]
+[SubModules/UIComponents/src/main/java/io/mywallet/app_air/uicomponents/helpers/palette/MMCQ.kt]
 ktlint_standard = disabled
 
 # BIP-39 English word list; keep the source data byte-for-byte.
-[SubModules/WalletCore/src/main/java/org/mytonwallet/app_air/walletcore/constants/PossibleWords.kt]
+[SubModules/WalletCore/src/main/java/io/mywallet/app_air/walletcore/constants/PossibleWords.kt]
 ktlint_standard_final-newline = disabled
 
 # Vendored Ledger Live BLE transport; keep its upstream formatting intact.

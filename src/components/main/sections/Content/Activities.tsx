@@ -15,7 +15,9 @@ import type {
   ApiSwapAsset,
   ApiTokenWithPrice,
 } from '../../../../api/types';
-import type { Account, LoadMoreDirection, SavedAddress, Theme } from '../../../../global/types';
+import type {
+  Account, LoadMoreDirection, SavedAddress, Theme,
+} from '../../../../global/types';
 import { ContentTab } from '../../../../global/types';
 
 import { ANIMATED_STICKER_BIG_SIZE_PX } from '../../../../config';
@@ -39,6 +41,7 @@ import generateUniqueId from '../../../../util/generateUniqueId';
 import { isKeyCountGreater } from '../../../../util/isEmptyObject';
 import { getIsTransactionWithPoisoning } from '../../../../util/poisoningHash';
 import { REM } from '../../../../util/windowEnvironment';
+import { getUiAddon } from '../../../../addons';
 import { ANIMATED_STICKERS_PATHS } from '../../../ui/helpers/animatedAssets';
 import {
   getScrollableContainer,
@@ -59,8 +62,8 @@ import AnimatedIconWithPreview from '../../../ui/AnimatedIconWithPreview';
 import Button from '../../../ui/Button';
 import InfiniteScroll from '../../../ui/InfiniteScroll';
 import LoadingDots from '../../../ui/LoadingDots';
-import Spinner from '../../../ui/Spinner';
 import Transition from '../../../ui/Transition';
+import { ActivitiesSkeleton } from '../../MainSkeleton';
 import Activity, { getActivityHeight } from './Activity';
 import ActivityListItem from './ActivityListItem';
 import NewWalletGreeting from './NewWalletGreeting';
@@ -77,24 +80,26 @@ interface OwnProps {
 
 type StateProps = {
   currentAccountId: string;
-  slug?: string;
+  tokenId?: string;
   accountChains?: Partial<Record<ApiChain, unknown>>;
   areTinyTransfersHidden?: boolean;
   areUnverifiedNftsHidden?: boolean;
   byId?: Record<string, ApiActivity>;
   allActivityIds?: string[];
-  tokensBySlug: Record<string, ApiTokenWithPrice>;
-  swapTokensBySlug?: Record<string, ApiSwapAsset>;
+  tokensByTokenId: Record<string, ApiTokenWithPrice>;
+  swapTokensByTokenId?: Record<string, ApiSwapAsset>;
   currentActivityId?: string;
   activityIdReplacements?: Record<string, string>;
   savedAddresses?: SavedAddress[];
   isHistoryEndReached: boolean;
   hasLoadError: boolean;
-  alwaysShownSlugs?: string[];
+  alwaysShownItemIds?: string[];
   theme: Theme;
   baseCurrency: ApiBaseCurrency;
   currencyRates: ApiCurrencyRates;
   isSensitiveDataHidden?: true;
+  isFuturesEnabled?: boolean;
+  addonTransferData?: unknown;
   stakingStateByPool: Record<string, ApiStakingState>;
   nftsByAddress?: Record<string, ApiNft>;
   blacklistedNftAddresses?: string[];
@@ -132,11 +137,11 @@ function Activities({
   limit,
   currentAccountId,
   accountChains = EMPTY_DICTIONARY,
-  slug,
+  tokenId,
   byId,
   allActivityIds,
-  tokensBySlug,
-  swapTokensBySlug,
+  tokensByTokenId,
+  swapTokensByTokenId,
   areTinyTransfersHidden,
   areUnverifiedNftsHidden,
   currentActivityId,
@@ -144,11 +149,13 @@ function Activities({
   savedAddresses,
   isHistoryEndReached,
   hasLoadError,
-  alwaysShownSlugs,
+  alwaysShownItemIds,
   theme,
   baseCurrency,
   currencyRates,
   isSensitiveDataHidden,
+  isFuturesEnabled,
+  addonTransferData,
   stakingStateByPool,
   nftsByAddress,
   blacklistedNftAddresses,
@@ -165,7 +172,7 @@ function Activities({
     ?? getScrollContainerClosestSelector(isActive, isPortrait);
 
   const containerRef = useRef<HTMLDivElement>();
-  const isUpdating = useUpdateIndicator('activitiesUpdateStartedAt');
+  const isUpdating = useUpdateIndicator('activities');
 
   const appTheme = useAppTheme(theme);
   const hasUserScrolledRef = useRef(false);
@@ -175,10 +182,10 @@ function Activities({
     const activityIds = filterActivityIds(
       allActivityIds ?? EMPTY_ARRAY,
       byId ?? EMPTY_DICTIONARY,
-      slug,
-      tokensBySlug,
+      tokenId,
+      tokensByTokenId,
       areTinyTransfersHidden,
-      alwaysShownSlugs,
+      alwaysShownItemIds,
       blacklistedNftAddresses,
       whitelistedNftAddresses,
       areUnverifiedNftsHidden,
@@ -191,21 +198,21 @@ function Activities({
 
     return addDatesToActivityIds(activityIds.slice(0, limit), byId);
   }, [
-    areTinyTransfersHidden, byId, alwaysShownSlugs, allActivityIds, slug, tokensBySlug, isHistoryEndReached,
+    areTinyTransfersHidden, byId, alwaysShownItemIds, allActivityIds, tokenId, tokensByTokenId, isHistoryEndReached,
     blacklistedNftAddresses, whitelistedNftAddresses, areUnverifiedNftsHidden, limit,
   ]);
 
   const firstListItemId = listItemIds?.[0];
 
   const loadMore = useLastCallback(() => {
-    fetchPastActivities({ accountId: currentAccountId, slug, shouldLoadWithBudget: true });
+    fetchPastActivities({ accountId: currentAccountId, tokenId, shouldLoadWithBudget: true });
   });
 
   const [viewportIds, getMore, resetScroll] = useInfiniteScroll({
     loadMoreBackwards: loadMore,
     listIds: listItemIds,
     listSlice: FURTHER_SLICE,
-    slug,
+    tokenId,
     isActive,
   });
 
@@ -213,9 +220,11 @@ function Activities({
 
   // The move animation should remain only for the case when new transactions appear in the feed.
   // At the same time, the smooth feed appearance animation should be kept when the loading is completed.
-  const prevSlug = usePrevious(slug);
+  const prevTokenId = usePrevious(tokenId);
   const prevIsLoading = usePrevious(listItemIds === undefined);
-  const shouldUseAnimations = Boolean(isActive && !hasUserScrolledRef.current && (prevIsLoading || prevSlug === slug));
+  const shouldUseAnimations = Boolean(
+    isActive && !hasUserScrolledRef.current && (prevIsLoading || prevTokenId === tokenId),
+  );
 
   const itemPositionById = useMemo(() => {
     const itemPositionById: Record<string, ItemPosition> = {};
@@ -284,7 +293,7 @@ function Activities({
     const intervalId = window.setInterval(loadMore, LOAD_RETRY_INTERVAL);
 
     return () => window.clearInterval(intervalId);
-  }, [slug, allActivityIds, listItemIds, isHistoryEndReached, hasLoadError, limit, loadMore]);
+  }, [tokenId, allActivityIds, listItemIds, isHistoryEndReached, hasLoadError, limit, loadMore]);
 
   // Reset scroll and scroll tracking when the tab becomes inactive
   useEffect(() => {
@@ -375,8 +384,10 @@ function Activities({
             activity={activity}
             isLast={isLastInDay}
             isActive={isActivityActive}
-            tokensBySlug={tokensBySlug}
-            swapTokensBySlug={swapTokensBySlug}
+            tokensByTokenId={tokensByTokenId}
+            swapTokensByTokenId={swapTokensByTokenId}
+            isFuturesEnabled={isFuturesEnabled}
+            addonTransferData={addonTransferData}
             appTheme={appTheme}
             isSensitiveDataHidden={isSensitiveDataHidden}
             nftsByAddress={nftsByAddress}
@@ -424,14 +435,14 @@ function Activities({
     }
 
     return (
-      <div className={buildClassName(styles.emptyList, styles.emptyListLoading)}>
-        <Spinner />
+      <div className={styles.loadingGroup}>
+        <ActivitiesSkeleton />
       </div>
     );
   }
 
   if (!listItemIds.length) {
-    if (!slug) {
+    if (!tokenId) {
       return (
         <div className={buildClassName(isLandscape && styles.greeting)}>
           <NewWalletGreeting
@@ -485,24 +496,24 @@ export default memo(
       const currentAccountId = selectCurrentAccountId(global)!;
       const accountState = selectCurrentAccountState(global);
       const accountSettings = selectCurrentAccountSettings(global);
-      const slug = isWidget ? undefined : accountState?.currentTokenSlug;
+      const tokenId = isWidget ? undefined : accountState?.currentTokenId;
       const stakingStateByPool = selectAccountStakingStatesByPool(global, currentAccountId);
       const { activities } = accountState || {};
       const { byId } = activities || {};
       const { byAddress } = accountState?.nfts || {};
       const accounts = selectAccounts(global);
-      const isHistoryEndReached = selectIsHistoryEndReached(global, currentAccountId, slug);
-      const hasLoadError = selectHasActivityHistoryError(global, currentAccountId, slug);
-      const allActivityIds = selectActivityHistoryIds(global, currentAccountId, slug);
+      const isHistoryEndReached = selectIsHistoryEndReached(global, currentAccountId, tokenId);
+      const hasLoadError = selectHasActivityHistoryError(global, currentAccountId, tokenId);
+      const allActivityIds = selectActivityHistoryIds(global, currentAccountId, tokenId);
 
       return {
         accountChains: selectAccount(global, currentAccountId)?.byChain,
         currentAccountId,
-        slug,
+        tokenId,
         byId,
         allActivityIds,
-        tokensBySlug: global.tokenInfo.bySlug,
-        swapTokensBySlug: global.swapTokenInfo?.bySlug,
+        tokensByTokenId: global.tokenInfo.byTokenId,
+        swapTokensByTokenId: global.swapTokenInfo?.byTokenId,
         areTinyTransfersHidden: global.settings.areTinyTransfersHidden,
         areUnverifiedNftsHidden: global.settings.areUnverifiedNftsHidden,
         savedAddresses: accountState?.savedAddresses,
@@ -510,11 +521,13 @@ export default memo(
         hasLoadError,
         currentActivityId: accountState?.currentActivityId,
         activityIdReplacements: activities?.activityIdReplacements,
-        alwaysShownSlugs: accountSettings?.alwaysShownSlugs,
+        alwaysShownItemIds: accountSettings?.alwaysShownItemIds,
         theme: global.settings.theme,
         baseCurrency: global.settings.baseCurrency,
         currencyRates: global.currencyRates,
         stakingStateByPool,
+        isFuturesEnabled: global.isFuturesEnabled,
+        addonTransferData: getUiAddon()?.activity?.selectTransferData(global),
         isSensitiveDataHidden: global.settings.isSensitiveDataHidden,
         nftsByAddress: byAddress,
         blacklistedNftAddresses: accountState?.blacklistedNftAddresses,
@@ -528,7 +541,7 @@ export default memo(
       return stickToFirst((
         isWidget
         // The token screen shows activities no matter which wallet tab is open
-        || Boolean(accountState?.currentTokenSlug)
+        || Boolean(accountState?.currentTokenId)
         || accountState?.activeContentTab === ContentTab.Activity
       ) && selectCurrentAccountId(global));
     },
@@ -538,10 +551,10 @@ export default memo(
 function filterActivityIds(
   allActivityIds: readonly string[],
   byId: Record<string, ApiActivity>,
-  slug: string | undefined,
-  tokensBySlug: Record<string, ApiTokenWithPrice>,
+  tokenId: string | undefined,
+  tokensByTokenId: Record<string, ApiTokenWithPrice>,
   areTinyTransfersHidden?: boolean,
-  alwaysShownSlugs?: string[],
+  alwaysShownItemIds?: string[],
   blacklistedNftAddresses?: string[],
   whitelistedNftAddresses?: string[],
   areUnverifiedNftsHidden?: boolean,
@@ -553,15 +566,15 @@ function filterActivityIds(
     if (activity?.shouldHide) return false;
 
     if (activity?.kind === 'swap') {
-      return !slug || activity.from === slug || activity.to === slug;
+      return !tokenId || activity.from === tokenId || activity.to === tokenId;
     } else {
-      return activity?.slug
-        && (!slug || activity.slug === slug)
+      return activity?.tokenId
+        && (!tokenId || activity.tokenId === tokenId)
         && (
           !areTinyTransfersHidden
-          || (slug && tokensBySlug[activity.slug]?.priceUsd === 0)
-          || !getIsTinyOrScamTransaction(activity, tokensBySlug[activity.slug])
-          || alwaysShownSlugs?.includes(activity.slug)
+          || (tokenId && tokensByTokenId[activity.tokenId]?.priceUsd === 0)
+          || !getIsTinyOrScamTransaction(activity, tokensByTokenId[activity.tokenId])
+          || alwaysShownItemIds?.includes(activity.tokenId)
         )
         && !getIsHiddenNftActivity(
           activity, blacklistedNftAddresses, whitelistedNftAddresses, areUnverifiedNftsHidden,

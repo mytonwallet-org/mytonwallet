@@ -128,7 +128,7 @@ export class AgentV2ToolRunner {
     context: Omit<AgentV2ToolExecutionContext, 'signal'>,
   ): AgentToolResultRequestV2 {
     return {
-      protocolVersion: 3,
+      protocolVersion: 4,
       runId: context.runId,
       threadId: context.threadId,
       toolCallId: call.id,

@@ -1,6 +1,6 @@
 //
 //  UICollectionViewUtils.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by nikstar on 9/16/25.
 //

@@ -7,7 +7,7 @@ import type {
   ApiSubmitOnchainSwapTransferOptions,
 } from '../../../types/swap';
 import type { VtPlan } from './types';
-import { EvmSmartAccountError } from '../../../types';
+import { ApiTransactionError, EvmSmartAccountError } from '../../../types';
 
 import { getEvmProvider } from '../util/client';
 import { callBackendPost } from '../../../common/backend';
@@ -15,7 +15,7 @@ import { patchSwapItem } from '../../../common/swap';
 import { rememberSwapExecutionQuote } from '../../../common/swapExecutionQuote';
 import { storage } from '../../../storages';
 import { getSignerFromPrivateKey } from '../auth';
-import { estimateBatchUserOpFee, submitBatchUserOp } from '../smartAccount/batch';
+import { estimateBatchUserOpFee, getBatchUserOpOutcome, submitBatchUserOp } from '../smartAccount/batch';
 import arc from './fixtures/arc.json';
 import taxi from './fixtures/taxi.json';
 import deployments from './deployments.json';
@@ -26,35 +26,40 @@ jest.mock('../../../storages', () => {
   return { storage: store, getCurrentStorage: () => store };
 });
 jest.mock('../../../common/backend', () => ({ callBackendPost: jest.fn() }));
+jest.mock('../../../methods/perps', () => ({ getPerpsWallet: jest.fn(), perpsGetActivities: jest.fn() }));
 jest.mock('../../../common/swap', () => ({
   ...jest.requireActual<typeof import('../../../common/swap')>('../../../common/swap'), patchSwapItem: jest.fn(),
 }));
 jest.mock('../../../common/accounts', () => ({ fetchStoredChainAccount: () => ({ type: 'bip39' }) }));
 jest.mock('../util/client', () => ({ getEvmProvider: jest.fn() }));
-jest.mock('../smartAccount/batch', () => ({ estimateBatchUserOpFee: jest.fn(), submitBatchUserOp: jest.fn() }));
+jest.mock('../smartAccount/batch', () => ({
+  estimateBatchUserOpFee: jest.fn(),
+  getBatchUserOpOutcome: jest.fn(),
+  submitBatchUserOp: jest.fn(),
+}));
 jest.mock('../auth', () => ({
   fetchPrivateKeyString: () => 'test-only',
   getSignerFromPrivateKey: jest.fn(),
 }));
 jest.mock('../util/account', () => ({ fetchEvmWallet: () => ({ address: mockOwner }) }));
 jest.mock('../../../../util/tokens', () => ({
-  findNativeToken: (chain: string) => ({ slug: `${chain}-native`, decimals: 18 }),
-  getChainBySlug: (slug: string) => slug.split('-')[0],
+  findNativeToken: (chain: string) => ({ tokenId: `${chain}:native`, decimals: 18 }),
+  getChainByTokenId: (tokenId: string) => tokenId.split(':')[0],
 }));
 jest.mock('../../../common/tokens', () => {
   const tokens = {
-    'base-usdc': {
-      slug: 'base-usdc', chain: 'base', decimals: 6,
+    'base:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913': {
+      tokenId: 'base:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', chain: 'base', decimals: 6,
       tokenAddress: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
     },
-    'arbitrum-usdc': {
-      slug: 'arbitrum-usdc', chain: 'arbitrum', decimals: 6,
+    'arbitrum:0xaf88d065e77c8cC2239327C5EDb3A432268e5831': {
+      tokenId: 'arbitrum:0xaf88d065e77c8cC2239327C5EDb3A432268e5831', chain: 'arbitrum', decimals: 6,
       tokenAddress: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
     },
-    'arc-native': { slug: 'arc-native', chain: 'arc', decimals: 18, tokenAddress: undefined },
+    'arc:native': { tokenId: 'arc:native', chain: 'arc', decimals: 18, tokenAddress: undefined },
   };
   return {
-    getTokenBySlug: (slug: keyof typeof tokens) => tokens[slug],
+    getTokenById: (tokenId: keyof typeof tokens) => tokens[tokenId],
     getTokenByAddress: (address: string, chain?: string) => Object.values(tokens).find((token) => (
       token.tokenAddress?.toLowerCase() === address.toLowerCase() && (!chain || token.chain === chain)
     )),
@@ -353,11 +358,83 @@ test('uses separate transactions when the batch exceeds the confirmed fee budget
 
 test('signs the batch only within the fee budget left after the estimate', async () => {
   await buildVtTransfer('base', 'mainnet', { ...BUILD, transaction: JSON.stringify(buildPlan()) });
+  (journal as Record<string, { gasSpent: string }>)['account:123'].gasSpent = '5000';
   jest.mocked(estimateBatchUserOpFee).mockResolvedValue({ maxCost: 1000n });
   jest.mocked(submitBatchUserOp).mockResolvedValue({ error: EvmSmartAccountError.UserOperationMismatch });
   const result = await submitVtTransfer('base', 'mainnet', buildSubmit(), 'history', onUpdate);
   expect(result).toEqual({ error: 'VT fee increased; a fresh confirmation is required' });
-  const { maxCostLimit } = jest.mocked(submitBatchUserOp).mock.calls[0][5]!;
-  expect(maxCostLimit).toBeGreaterThanOrEqual(1000n);
+  const [, , , , calls, options] = jest.mocked(submitBatchUserOp).mock.calls[0];
+  const bridgeValue = calls[calls.length - 1].value!;
+  expect(bridgeValue).toBeGreaterThan(0n);
+  expect(options!.maxCostLimit).toBe(4_000_000_000_000_000n - 5000n - bridgeValue);
   expect(broadcast).not.toHaveBeenCalled();
+});
+
+describe('a batch that errors after it was signed', () => {
+  const SIGNED_COST = 1500n;
+
+  async function submitLostBatch() {
+    await buildVtTransfer('base', 'mainnet', { ...BUILD, transaction: JSON.stringify(buildPlan()) });
+    jest.mocked(estimateBatchUserOpFee).mockResolvedValue({ maxCost: 1000n });
+    jest.mocked(submitBatchUserOp).mockImplementation(async (...args) => {
+      const options = args[5]!;
+      await options.onSigned!(SIGNED_COST);
+      await options.onSent!('call-1');
+      return { error: ApiTransactionError.UnsuccesfulTransfer };
+    });
+    return submitVtTransfer('base', 'mainnet', buildSubmit(), 'history', onUpdate);
+  }
+  const stored = () => (journal as Record<string, { gasSpent: string; batch?: { callId?: string } }>)['account:123'];
+
+  test('keeps its id and cost and is never signed again while pending', async () => {
+    expect(await submitLostBatch()).toEqual({ error: expect.stringContaining('not known yet') });
+    expect(stored()).toEqual(expect.objectContaining({ gasSpent: String(SIGNED_COST), batch: { callId: 'call-1' } }));
+    jest.mocked(getBatchUserOpOutcome).mockResolvedValue('pending');
+    expect(await submitVtTransfer('base', 'mainnet', buildSubmit(), 'history', onUpdate))
+      .toEqual({ error: expect.stringContaining('not known yet') });
+    expect(submitBatchUserOp).toHaveBeenCalledTimes(1);
+    expect(broadcast).not.toHaveBeenCalled();
+  });
+
+  test('reports the bridge once the batch confirms', async () => {
+    await submitLostBatch();
+    jest.mocked(getBatchUserOpOutcome).mockResolvedValue({ txHash: '0xlate' });
+    expect(await submitVtTransfer('base', 'mainnet', buildSubmit(), 'history', onUpdate))
+      .toEqual({ activityId: 'local', submittedHashes: ['0xlate'] });
+    expect(patchSwapItem).toHaveBeenCalledWith(expect.objectContaining({ msgHash: '0xlate' }));
+    expect(submitBatchUserOp).toHaveBeenCalledTimes(1);
+    expect(broadcast).not.toHaveBeenCalled();
+  });
+
+  test('reports a confirmed batch done and records it in history again after a failed record', async () => {
+    await submitLostBatch();
+    jest.mocked(getBatchUserOpOutcome).mockResolvedValue({ txHash: '0xlate' });
+    jest.mocked(patchSwapItem).mockRejectedValueOnce(new Error('offline'));
+    expect(await submitVtTransfer('base', 'mainnet', buildSubmit(), 'history', onUpdate))
+      .toEqual({ activityId: 'local', submittedHashes: ['0xlate'] });
+    jest.mocked(patchSwapItem).mockClear();
+    expect(await submitVtTransfer('base', 'mainnet', buildSubmit(), 'history', onUpdate))
+      .toEqual({ activityId: 'local', submittedHashes: ['0xlate'] });
+    expect(patchSwapItem).toHaveBeenCalledWith(expect.objectContaining({ msgHash: '0xlate' }));
+    expect(submitBatchUserOp).toHaveBeenCalledTimes(1);
+  });
+
+  test('stays blocked after a drop, since the signed batch can still execute', async () => {
+    await submitLostBatch();
+    jest.mocked(getBatchUserOpOutcome).mockResolvedValue('dropped');
+    expect(await submitVtTransfer('base', 'mainnet', buildSubmit(), 'history', onUpdate))
+      .toEqual({ error: expect.stringContaining('dropped') });
+    expect(submitBatchUserOp).toHaveBeenCalledTimes(1);
+    expect(broadcast).not.toHaveBeenCalled();
+  });
+
+  test('finishes with separate transactions after a revert, counting its cost', async () => {
+    await submitLostBatch();
+    jest.mocked(getBatchUserOpOutcome).mockResolvedValue('reverted');
+    const result = await submitVtTransfer('base', 'mainnet', buildSubmit(), 'history', onUpdate);
+    expect('error' in result).toBe(false);
+    expect(submitBatchUserOp).toHaveBeenCalledTimes(1);
+    expect(broadcast).toHaveBeenCalledTimes(3);
+    expect(BigInt(stored().gasSpent)).toBeGreaterThan(SIGNED_COST);
+  });
 });

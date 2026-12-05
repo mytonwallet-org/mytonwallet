@@ -1,0 +1,63 @@
+@use "agentField";
+
+.dictation {
+  position: absolute;
+  inset-block: 0;
+  inset-inline: agentField.$buttonStep + 0.5rem agentField.$buttonStep;
+
+  overflow: hidden;
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+
+  padding-inline-end: 0.25rem;
+
+  font-size: 0.9375rem;
+  line-height: 1.25rem;
+}
+
+.ribbon {
+  position: relative;
+  flex: 1;
+  align-self: stretch;
+  min-width: 0;
+}
+
+.dictationEnding {
+  overflow: hidden;
+  color: var(--color-red);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+// The cross stands at the start through the recognition, so the status starts after it, as the recording row does
+.dictationRecognizing {
+  padding-inline-end: 0.5rem;
+}
+
+.dictationRecognizingText {
+  overflow: hidden;
+  flex: 1;
+
+  min-width: 0;
+
+  color: var(--color-gray-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  animation: dictation-recognizing-fade-in 200ms ease-out;
+
+  :global(html.animation-level-0) & {
+    animation: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+
+@keyframes dictation-recognizing-fade-in {
+  from {
+    opacity: 0;
+  }
+}

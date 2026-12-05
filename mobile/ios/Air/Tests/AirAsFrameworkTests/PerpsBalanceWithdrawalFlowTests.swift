@@ -205,7 +205,6 @@ final class PerpsBalanceWithdrawalFlowTests: XCTestCase {
         _ = try await accounts.accountForActivation(accountId: account.id)
         let store = PerpsStore(client: client, load: { saved }, save: { _ in },
                                loadDismissedStatuses: { [] }, saveDismissedStatuses: { _ in })
-        await store.loadCapabilities()
         await store.refresh(accountId: Self.accountId)
         try await withDependencies {
             $0.accountStore = accounts

@@ -3,7 +3,7 @@ import WalletContext
 public enum SellFeeEstimate {
     public static func maximumAmount(
         accountId: String,
-        tokenSlug: String,
+        tokenId: String,
         chain: ApiChain,
         balance: BigInt,
         checkDraft: @Sendable (ApiChain, ApiCheckTransactionDraftOptions) async throws -> ApiCheckTransactionDraftResult = { chain, options in
@@ -34,7 +34,7 @@ public enum SellFeeEstimate {
         }
         return getMaxTransferAmount(.init(
             tokenBalance: balance,
-            tokenSlug: tokenSlug,
+            tokenId: tokenId,
             fullFee: fullFee.terms,
             canTransferFullBalance: fee.canTransferFullBalance
         ))

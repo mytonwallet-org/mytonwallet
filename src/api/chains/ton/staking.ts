@@ -2,7 +2,7 @@ import { Address } from '@ton/core';
 
 import type {
   ApiBackendStakingState,
-  ApiBalanceBySlug,
+  ApiBalanceByTokenId,
   ApiCheckTransactionDraftResult,
   ApiEthenaStakingState,
   ApiJettonStakingState,
@@ -36,7 +36,8 @@ import { fromDecimal } from '../../../util/decimals';
 import { getDevSettings } from '../../../util/devSettings';
 import { explainApiTransferFee } from '../../../util/fee/transferFee';
 import { logDebugError } from '../../../util/logs';
-import { getIsActiveStakingState } from '../../../util/staking';
+import { getIsActiveStakingState, getIsStakingUnstakeable, getUnstakeableBalance } from '../../../util/staking';
+import { buildTokenId } from '../../../util/tokenId';
 import { getNativeToken } from '../../../util/tokens';
 import calcJettonStakingApr from '../../../util/ton/calcJettonStakingApr';
 import {
@@ -58,7 +59,7 @@ import { NominatorPool } from './contracts/NominatorPool';
 import { fetchStoredChainAccount, fetchStoredWallet } from '../../common/accounts';
 import { callBackendGet } from '../../common/backend';
 import { getAccountCache, getStakingCommonCache, updateAccountCache } from '../../common/cache';
-import { buildTokenSlug, getTokenByAddress, getTokenBySlug } from '../../common/tokens';
+import { getTokenByAddress, getTokenById } from '../../common/tokens';
 import { isKnownStakingPool } from '../../common/utils';
 import { MINUTE } from '../../constants';
 import { STAKE_COMMENT, TON_GAS, UNSTAKE_COMMENT } from './constants';
@@ -92,7 +93,7 @@ export async function checkStakeDraft(accountId: string, amount: bigint, state: 
         result.explainedFee = explainApiTransferFee({
           fee: baseFee + TON_GAS.stakeNominators,
           realFee: baseRealFee + TON_GAS.stakeNominators,
-          tokenSlug: getNativeToken('ton').slug,
+          tokenId: getNativeToken('ton').tokenId,
         });
       }
       break;
@@ -111,14 +112,14 @@ export async function checkStakeDraft(accountId: string, amount: bigint, state: 
         result.explainedFee = explainApiTransferFee({
           fee: baseFee + TON_GAS.stakeLiquid,
           realFee: baseRealFee + TON_GAS.stakeLiquid,
-          tokenSlug: getNativeToken('ton').slug,
+          tokenId: getNativeToken('ton').tokenId,
         });
       }
       break;
     }
     case 'jetton': {
-      const { tokenSlug, pool, period } = state;
-      const { tokenAddress } = getTokenBySlug(tokenSlug)!;
+      const { tokenId, pool, period } = state;
+      const { tokenAddress } = getTokenById(tokenId)!;
 
       result = await checkTransactionDraft({
         accountId,
@@ -163,6 +164,10 @@ export async function checkUnstakeDraft(
 
   switch (state.type) {
     case 'nominators': {
+      if (!getIsStakingUnstakeable(state)) {
+        return { error: ApiTransactionDraftError.InsufficientBalance };
+      }
+
       result = await checkTransactionDraft({
         accountId,
         toAddress: state.pool,
@@ -172,12 +177,18 @@ export async function checkUnstakeDraft(
       break;
     }
     case 'liquid': {
-      if (amount > state.balance) {
+      const unstakeableBalance = getUnstakeableBalance(state);
+
+      if (amount > unstakeableBalance) {
         return { error: ApiTransactionDraftError.InsufficientBalance };
-      } else if (amount === state.balance) {
+      } else if (amount === unstakeableBalance) {
         tokenAmount = state.tokenBalance;
       } else {
         tokenAmount = bigintDivideToNumber(amount, commonData.liquid.currentRate);
+      }
+
+      if (!tokenAmount) {
+        return { error: ApiTransactionDraftError.InvalidAmount };
       }
 
       const params = await buildLiquidStakingWithdraw(network, address, tokenAmount);
@@ -202,9 +213,11 @@ export async function checkUnstakeDraft(
       break;
     }
     case 'ethena': {
-      if (amount > state.balance) {
+      const unstakeableBalance = getUnstakeableBalance(state);
+
+      if (amount > unstakeableBalance) {
         return { error: ApiTransactionDraftError.InsufficientBalance };
-      } else if (amount === state.balance) {
+      } else if (amount === unstakeableBalance) {
         tokenAmount = state.tokenBalance;
       } else {
         const rate = network === 'testnet' ? 1 : commonData.ethena.rate;
@@ -269,8 +282,8 @@ export async function submitStake(
       break;
     }
     case 'jetton': {
-      const { tokenSlug, pool, period } = state;
-      const { tokenAddress } = getTokenBySlug(tokenSlug)!;
+      const { tokenId, pool, period } = state;
+      const { tokenAddress } = getTokenById(tokenId)!;
       toAddress = pool;
 
       result = await submitGasfullTransfer({
@@ -328,7 +341,7 @@ export async function submitUnstake(
 
   let result: ApiSubmitGasfullTransferResult | { error: string };
   let toAddress: string;
-  let tokenSlug: string = TONCOIN.slug;
+  let tokenId: string = TONCOIN.tokenId;
 
   switch (state.type) {
     case 'nominators': {
@@ -372,7 +385,7 @@ export async function submitUnstake(
     }
     case 'ethena': {
       toAddress = TON_TSUSDE.tokenAddress;
-      tokenSlug = TON_TSUSDE.slug;
+      tokenId = TON_TSUSDE.tokenId;
       result = await submitGasfullTransfer({
         accountId,
         enclaveToken,
@@ -393,7 +406,7 @@ export async function submitUnstake(
     localActivityParams: {
       ...result.localActivityParams,
       toAddress,
-      slug: tokenSlug,
+      tokenId,
     },
   };
 }
@@ -427,7 +440,7 @@ type StakingStateOptions = {
   address: string;
   loyaltyType?: ApiLoyaltyType;
   network: ApiNetwork;
-  balances: ApiBalanceBySlug;
+  balances: ApiBalanceByTokenId;
   previousStates?: ApiStakingState[];
 };
 
@@ -435,7 +448,7 @@ export async function getStakingStates(
   accountId: string,
   commonData: ApiStakingCommonData,
   backendState: ApiBackendStakingState,
-  balances: ApiBalanceBySlug,
+  balances: ApiBalanceByTokenId,
   previousStates?: ApiStakingState[],
 ): Promise<ApiStakingState[]> {
   const { network } = parseAccountId(accountId);
@@ -465,8 +478,8 @@ export async function getStakingStates(
       continue;
     }
 
-    const slug = buildTokenSlug('ton', poolConfig.token);
-    if (slug in balances) {
+    const tokenId = buildTokenId('ton', poolConfig.token);
+    if (tokenId in balances) {
       promises.push(buildJettonState(options, poolConfig));
     }
   }
@@ -498,8 +511,8 @@ function buildLiquidState({
   balances,
 }: StakingStateOptions): ApiStakingState {
   const { currentRate } = commonData.liquid;
-  const tokenSlug = buildTokenSlug('ton', LIQUID_JETTON);
-  const tokenBalance = balances[tokenSlug] ?? 0n;
+  const tokenId = buildTokenId('ton', LIQUID_JETTON);
+  const tokenBalance = balances[tokenId] ?? 0n;
   const unstakeRequestAmount = fromDecimal(backendState.liquid?.unstakeRequestAmount ?? 0);
 
   const accountCache = getAccountCache(accountId, address);
@@ -519,7 +532,7 @@ function buildLiquidState({
   return {
     type: 'liquid',
     id: 'liquid',
-    tokenSlug: TONCOIN.slug,
+    tokenId: TONCOIN.tokenId,
     pool: LIQUID_POOL,
     balance,
     annualYield: liquidApy,
@@ -559,7 +572,7 @@ async function buildNominatorsState({
   return {
     type: 'nominators',
     id: 'nominators',
-    tokenSlug: TONCOIN.slug,
+    tokenId: TONCOIN.tokenId,
     balance,
     annualYield: apy,
     yieldType: 'APY',
@@ -583,7 +596,7 @@ async function buildJettonState(
     poolConfig,
   } = pool;
 
-  const { decimals, slug: tokenSlug } = getTokenByAddress(tokenAddress)!;
+  const { decimals, tokenId: tokenId } = getTokenByAddress(tokenAddress)!;
 
   // pool
   const { tvl, rewardJettons } = unpackDicts(poolConfig) as StakingPoolConfigUnpacked;
@@ -602,7 +615,7 @@ async function buildJettonState(
   // wallet
   const { address, balances } = options;
   const periodConfig = pool.periods[0];
-  const stakedTokenSlug = buildTokenSlug('ton', periodConfig.token);
+  const stakedTokenId = buildTokenId('ton', periodConfig.token);
 
   const stakeWallet = await getJettonPoolStakeWallet(network, poolAddress, periodConfig.period, address);
 
@@ -610,7 +623,7 @@ async function buildJettonState(
   let balance = 0n;
   let poolWallets: string[] | undefined;
 
-  if (stakedTokenSlug in balances) { // Avoiding the request when it's unnecessary
+  if (stakedTokenId in balances) { // Avoiding the request when it's unnecessary
     const walletData = await stakeWallet.getStorageData().catch(() => undefined);
 
     if (walletData) {
@@ -627,7 +640,7 @@ async function buildJettonState(
     id: poolAddress,
     pool: poolAddress,
     tokenAddress,
-    tokenSlug,
+    tokenId,
     annualYield: apr,
     yieldType: 'APR',
     balance,
@@ -650,13 +663,13 @@ export function isKnownJettonStakingPool(pool: string, token: string) {
   ));
 }
 
-/** Checks the pool and the jetton that a stake sends, which is resolved from the state's token slug */
+/** Checks the pool and the jetton that a stake sends, which is resolved from the state's token tokenId */
 function isUnexpectedJettonStakingPool(state: ApiStakingState) {
   if (state.type !== 'jetton') {
     return false;
   }
 
-  const tokenAddress = getTokenBySlug(state.tokenSlug)?.tokenAddress;
+  const tokenAddress = getTokenById(state.tokenId)?.tokenAddress;
   return !tokenAddress || !isKnownJettonStakingPool(state.pool, tokenAddress);
 }
 
@@ -685,7 +698,7 @@ async function buildEthenaState(options: StakingStateOptions): Promise<ApiEthena
 
   const rate = network === 'testnet' ? 1 : commonData.ethena.rate;
 
-  const tokenBalance = balances[TON_TSUSDE.slug] ?? 0n;
+  const tokenBalance = balances[TON_TSUSDE.tokenId] ?? 0n;
   const previousState = previousStates?.find((state) => state.type === 'ethena');
   const accountCache = getAccountCache(accountId, walletAddress);
   const previousTokenBalance = accountCache.ethenaTokenBalance ?? previousState?.tokenBalance ?? 0n;
@@ -716,7 +729,7 @@ async function buildEthenaState(options: StakingStateOptions): Promise<ApiEthena
   const state: ApiEthenaStakingState = {
     id: 'ethena',
     type: 'ethena',
-    tokenSlug: TON_USDE.slug,
+    tokenId: TON_USDE.tokenId,
     yieldType: 'APY',
     annualYield: isVerified && isBoostAvailable ? verifiedApy : apy,
     annualYieldStandard: apy,
@@ -808,7 +821,7 @@ export async function submitTokenStakingClaim(
       ...result.localActivityParams,
       toAddress,
       amount,
-      slug: TONCOIN.slug,
+      tokenId: TONCOIN.tokenId,
     },
   };
 }
@@ -844,7 +857,7 @@ export async function submitUnstakeEthenaLocked(
       type: 'unstake' as const,
       amount: state.unstakeRequestAmount,
       isIncoming: true,
-      slug: TON_USDE.slug,
+      tokenId: TON_USDE.tokenId,
       fromAddress: ETHENA_STAKING_VAULT,
       toAddress: address,
     },

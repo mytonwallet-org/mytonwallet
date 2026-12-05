@@ -16,6 +16,16 @@ final class HomeLegacyLayoutTests: XCTestCase {
         withDependencies { $0.context = .live } operation: { super.invokeTest() }
     }
 
+    private static let sampleSectionID = "home-sample-addon-positions"
+    private static let sampleAddonSection: Void = HomeSectionAddons.hooks.install(
+        HomeSectionAddon(sectionID: sampleSectionID, product: .futures) { _ in SampleSectionController() }
+    )
+
+    private final class SampleSectionController: HomeSectionAddonController {
+        func start() {}
+        func visibilityDidChange() {}
+    }
+
     func testHomeAllocatesTokenRowsCardSpacingAndCollectibles() async throws {
         _ = WalletResourcesBundle.bundle.load()
         let db = try DatabaseQueue()
@@ -25,7 +35,7 @@ final class HomeLegacyLayoutTests: XCTestCase {
         try await db.write { db in
             try account.insert(db)
             try _ActivityStore.AccountState(accountId: account.id, byId: [:], idsMain: [],
-                idsBySlug: [:], isMainHistoryEndReached: true, isHistoryEndReachedBySlug: [:]).insert(db)
+                idsByTokenId: [:], isMainHistoryEndReached: true, isHistoryEndReachedByTokenId: [:]).insert(db)
         }
         SettingsStore.liveValue.use(db: db)
         await _ActivityStore.shared.use(db: db)
@@ -42,7 +52,7 @@ final class HomeLegacyLayoutTests: XCTestCase {
             _ = EarnVM.sharedTon
             AppStorageHelper.hideNoCostTokens = false
             BalancesStore.for(accountId: account.id).replace(chain: .ton, balances: [
-                TONCOIN_SLUG: 1_000_000_000, "layout-token-2": 100, "layout-token-3": 200,
+                TONCOIN_TOKEN_ID: 1_000_000_000, "layout-token-2": 100, "layout-token-3": 200,
             ])
             BalanceDataStore.walletCore(event: .rawBalancesChanged(accountId: account.id))
             var nft = ApiNft.sample
@@ -55,6 +65,7 @@ final class HomeLegacyLayoutTests: XCTestCase {
                 || NftStore.getAccountNfts(accountId: account.id)?.count != 1 {
                 try await Task.sleep(for: .milliseconds(10))
             }
+            _ = Self.sampleAddonSection
             let home = HomeVC(accountSource: .constant(account))
             let navigation = WNavigationController(rootViewController: home)
             let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
@@ -120,7 +131,6 @@ final class HomeLegacyLayoutTests: XCTestCase {
                 XCTAssertEqual(row.bounds.height, WalletTokenCell.defaultHeight, accuracy: 0.5, "Token height after expanding the card")
             }
 
-            // Optional Perps content belongs between tokens/collectibles and after activity.
             XCTAssertFalse(home.activeCustomSectionIDs.contains("home-perps-positions"))
             var emptyPositions = PerpsPositionsDisplayData(accountID: account.id, totalValue: .fromDouble(0, .USD),
                 profitLoss: .init("$0"), positions: [])
@@ -132,7 +142,7 @@ final class HomeLegacyLayoutTests: XCTestCase {
             }
             let positions = PerpsPositionsDisplayData(accountID: account.id, totalValue: .fromDouble(130, .USD),
                 profitLoss: .init("+$30", tone: .positive), positions: [
-                    .init(id: "position", token: .TONCOIN, directionAndLeverage: "Long 5x", value: "$130", profitLoss: .init("+$30")),
+                    .init(id: "position", token: .TONCOIN, detail: "Long 5x", value: "$130", profitLoss: .init("+$30")),
                 ])
             home.updatePerpsSections(data: positions, onPositionAction: { _ in }, onExplore: { _ in })
             for _ in 0..<50 where home.firstItemFrame(inCustomSection: "home-perps-positions") == nil {
@@ -146,7 +156,24 @@ final class HomeLegacyLayoutTests: XCTestCase {
             let ids = home.activeCustomSectionIDs
             XCTAssertLessThan(try XCTUnwrap(ids.firstIndex(of: "tokens")), try XCTUnwrap(ids.firstIndex(of: "home-perps-positions")))
             XCTAssertLessThan(try XCTUnwrap(ids.firstIndex(of: "home-perps-positions")), try XCTUnwrap(ids.firstIndex(of: "assets")))
-            XCTAssertLessThan(try XCTUnwrap(ids.firstIndex(of: "activity")), try XCTUnwrap(ids.firstIndex(of: "home-explore")))
+            XCTAssertFalse(ids.contains("activity"))
+            XCTAssertEqual(ids.suffix(2), ["assets", "home-explore"])
+
+            // An add-on's positions follow the futures positions, with their own section
+            let addonPositions = PerpsPositionsDisplayData(accountID: account.id, totalValue: .fromDouble(4, .USD), profitLoss: .init("-$1"), positions: [
+                .init(id: "addon", token: .TONCOIN, detail: "Market", value: "$4", profitLoss: .init("-$1")),
+            ])
+            home.updateAddonPositionsSection(id: Self.sampleSectionID, data: addonPositions, onAction: { _ in })
+            for _ in 0..<50 where home.firstItemFrame(inCustomSection: Self.sampleSectionID) == nil {
+                try await Task.sleep(for: .milliseconds(10))
+                window.layoutIfNeeded()
+            }
+            let withAddon = home.activeCustomSectionIDs
+            XCTAssertLessThan(try XCTUnwrap(withAddon.firstIndex(of: "home-perps-positions")), try XCTUnwrap(withAddon.firstIndex(of: Self.sampleSectionID)))
+            XCTAssertLessThan(try XCTUnwrap(withAddon.firstIndex(of: Self.sampleSectionID)), try XCTUnwrap(withAddon.firstIndex(of: "assets")))
+            home.updateAddonPositionsSection(id: Self.sampleSectionID, data: nil, onAction: { _ in })
+            XCTAssertEqual(home.activeCustomSectionIDs, ids, "A wallet without an add-on's positions has no section of them")
+
             let otherAccount = PerpsPositionsDisplayData(accountID: "another-wallet", totalValue: .fromDouble(0, .USD), profitLoss: .init("$0"), positions: [])
             home.updatePerpsSections(data: otherAccount, onPositionAction: { _ in }, onExplore: { _ in })
             XCTAssertEqual(home.activeCustomSectionIDs, ids, "A late response must not remove or replace this wallet's sections")
@@ -154,6 +181,23 @@ final class HomeLegacyLayoutTests: XCTestCase {
             home.updatePerpsSections(data: emptyPositions, onPositionAction: { _ in }, onExplore: { _ in })
             XCTAssertFalse(home.activeCustomSectionIDs.contains("home-perps-positions"), "Closing the last position removes its section")
             XCTAssertTrue(home.activeCustomSectionIDs.contains("home-explore"))
+
+            let transfer = ApiActivity.transaction(.init(
+                id: "first-transfer", kind: "transaction", externalMsgHashNorm: nil, timestamp: 1000,
+                amount: 1_000_000_000, fromAddress: "layout-fixture", toAddress: "recipient", comment: nil,
+                encryptedComment: nil, fee: 0, tokenId: TONCOIN_TOKEN_ID, isIncoming: false,
+                normalizedAddress: nil, type: nil, metadata: nil, nft: nil, status: .confirmed
+            ))
+            WalletCoreData.notify(event: .initialActivities(.init(
+                accountId: account.id, chain: .ton, mainActivities: [transfer], mainHistoryHasMore: false, byTokenId: [:]
+            )))
+            for _ in 0..<100 where home.firstItemFrame(inCustomSection: "activity") == nil {
+                try await Task.sleep(for: .milliseconds(10))
+                window.layoutIfNeeded()
+            }
+            XCTAssertNotNil(home.firstItemFrame(inCustomSection: "activity"))
+            XCTAssertEqual(home.activeCustomSectionIDs.suffix(2), ["activity", "home-explore"])
+
             home.updatePerpsSections(data: nil, onPositionAction: { _ in }, onExplore: { _ in })
             XCTAssertFalse(home.activeCustomSectionIDs.contains("home-perps-positions"))
             XCTAssertFalse(home.activeCustomSectionIDs.contains("home-explore"))

@@ -24,7 +24,7 @@ export class AgentV2StreamTransportError extends Error {
 // A journaled tool call that this client cannot run
 export interface AgentV2UnsupportedToolCall {
   type: 'unsupported_tool_call';
-  protocolVersion: 3;
+  protocolVersion: 4;
   runId: string;
   sequence: number;
   toolCall: { id: string; name: string };
@@ -46,16 +46,30 @@ export interface AgentV2StreamBinding {
 export async function* parseAgentV2Ndjson(
   body: ReadableStream<Uint8Array>,
   binding: AgentV2StreamBinding,
-  /** Ends the read at once, since a fetch whose response has arrived may no longer stop its body on its own signal */
   signal?: AbortSignal,
 ): AsyncGenerator<AgentV2StreamItem> {
+  for await (const line of readAgentV2NdjsonLines(body, signal)) {
+    const accepted = acceptLine(line, binding);
+    if (accepted) {
+      yield accepted.event;
+      accepted.commit();
+    }
+  }
+}
+
+export function getIsAgentV2NdjsonResponse(response: Pick<Response, 'headers'>) {
+  return response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() === 'application/x-ndjson';
+}
+
+export async function* readAgentV2NdjsonLines(
+  body: ReadableStream<Uint8Array>,
+  /** Ends the read at once, since a fetch whose response has arrived may no longer stop its body on its own signal */
+  signal?: AbortSignal,
+): AsyncGenerator<string> {
   const reader = body.getReader();
   const decoder = new TextDecoder('utf-8', { fatal: true });
   let buffered = '';
   let bufferedBytes = 0;
-  const cancelRead = () => {
-    reader.cancel(signal!.reason).catch(() => undefined);
-  };
   signal?.addEventListener('abort', cancelRead, { once: true });
   if (signal?.aborted) cancelRead();
 
@@ -72,7 +86,7 @@ export async function* parseAgentV2Ndjson(
       if (done) break;
       bufferedBytes += value.byteLength;
       if (bufferedBytes > MAX_LINE_BYTES && !value.includes(10)) {
-        throw new AgentV2StreamProtocolError('Agent V2 stream line is too large');
+        assertLineSize(bufferedBytes);
       }
       try {
         buffered += decoder.decode(value, { stream: true });
@@ -85,16 +99,8 @@ export async function* parseAgentV2Ndjson(
         const line = buffered.slice(0, newline).replace(/\r$/u, '');
         buffered = buffered.slice(newline + 1);
         bufferedBytes = new TextEncoder().encode(buffered).byteLength;
-        if (new TextEncoder().encode(line).byteLength > MAX_LINE_BYTES) {
-          throw new AgentV2StreamProtocolError('Agent V2 stream line is too large');
-        }
-        if (line.length) {
-          const accepted = acceptLine(line, binding);
-          if (accepted) {
-            yield accepted.event;
-            accepted.commit();
-          }
-        }
+        assertLineSize(new TextEncoder().encode(line).byteLength);
+        if (line.length) yield line;
         newline = buffered.indexOf('\n');
       }
     }
@@ -105,19 +111,22 @@ export async function* parseAgentV2Ndjson(
       throw new AgentV2StreamProtocolError('Agent V2 stream contains invalid UTF-8');
     }
     if (buffered.length) {
-      if (new TextEncoder().encode(buffered).byteLength > MAX_LINE_BYTES) {
-        throw new AgentV2StreamProtocolError('Agent V2 stream line is too large');
-      }
-      const accepted = acceptLine(buffered.replace(/\r$/u, ''), binding);
-      if (accepted) {
-        yield accepted.event;
-        accepted.commit();
-      }
+      assertLineSize(new TextEncoder().encode(buffered).byteLength);
+      yield buffered.replace(/\r$/u, '');
     }
   } finally {
     signal?.removeEventListener('abort', cancelRead);
+    await reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
+
+  function cancelRead() {
+    void reader.cancel(signal!.reason).catch(() => undefined);
+  }
+}
+
+function assertLineSize(bytes: number) {
+  if (bytes > MAX_LINE_BYTES) throw new AgentV2StreamProtocolError('Agent V2 stream line is too large');
 }
 
 interface AcceptedLine {
@@ -208,7 +217,7 @@ function acceptLine(line: string, binding: AgentV2StreamBinding): AcceptedLine |
   if (frame.disposition === 'unsupportedTool') {
     const { runId, sequence } = envelope;
     return {
-      event: { type: 'unsupported_tool_call', protocolVersion: 3, runId, sequence, toolCall: frame.toolCall },
+      event: { type: 'unsupported_tool_call', protocolVersion: 4, runId, sequence, toolCall: frame.toolCall },
       commit: () => {
         binding.lastSequence = sequence;
       },

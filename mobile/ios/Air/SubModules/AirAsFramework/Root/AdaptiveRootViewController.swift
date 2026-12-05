@@ -42,7 +42,6 @@ final class AdaptiveRootViewController: UIViewController, VisibleContentProvidin
     override var childForStatusBarStyle: UIViewController? { activeContentViewController }
     let searchController = RootSearchToolbarController()
     private var activeLayout: RootContainerLayout?
-    private var activeShowsActionButtonsRow = WalletActionButtonsSettings.showsActionButtonsRow
 
     var visibleContentProviderViewController: UIViewController {
         activeContentViewController ?? self
@@ -57,12 +56,6 @@ final class AdaptiveRootViewController: UIViewController, VisibleContentProvidin
         AppTabManager.shared.addObserver(self) { [weak self] ids in
             self?.applyTabConfigurationToActiveContainer(ids)
         }
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(actionButtonsConfigurationDidChange),
-            name: WalletActionButtonsSettings.didChangeNotification,
-            object: nil
-        )
     }
 
     nonisolated deinit {
@@ -106,10 +99,7 @@ final class AdaptiveRootViewController: UIViewController, VisibleContentProvidin
         guard width > 0 || traitCollection.horizontalSizeClass != .unspecified else { return }
 
         let layout = RootContainerLayout.preferred(for: traitCollection, fallbackWidth: width)
-        let showsActionButtonsRow = WalletActionButtonsSettings.showsActionButtonsRow
-        let actionButtonsSettingChanged = layout == .tab
-            && showsActionButtonsRow != activeShowsActionButtonsRow
-        guard layout != activeLayout || actionButtonsSettingChanged else {
+        guard layout != activeLayout else {
             return
         }
 
@@ -153,7 +143,6 @@ final class AdaptiveRootViewController: UIViewController, VisibleContentProvidin
         }
 
         activeLayout = layout
-        activeShowsActionButtonsRow = WalletActionButtonsSettings.showsActionButtonsRow
         activeContentViewController = contentViewController
 
         addChild(contentViewController)
@@ -169,10 +158,6 @@ final class AdaptiveRootViewController: UIViewController, VisibleContentProvidin
             "rootContainer.activeRoot.layout",
             details: "layout=\(layout.rawValue) horizontalSizeClass=\(horizontalSizeClassDescription) width=\(Int(width.rounded()))"
         )
-    }
-
-    @objc private func actionButtonsConfigurationDidChange() {
-        updateLayoutIfNeeded()
     }
 
     private var horizontalSizeClassDescription: String {
@@ -265,7 +250,7 @@ struct AdaptiveRootNavigationState {
         selectedTabId = topTabsRootViewController.currentTabId
         var homePath: [AdaptiveRootHomeStackItem]?
         var navigationStacks: [AppTabId: [UIViewController]] = [:]
-        for id in [.wallet, .market, .agent, .explore, .settings] as [AppTabId] {
+        for id in AppTabManager.defaultTabIds {
             if id == .wallet {
                 if let stack = topTabsRootViewController.takeNavigationStack(for: id, keepingRoot: true) {
                     homePath = Self.homePath(from: stack)
@@ -310,15 +295,17 @@ struct AdaptiveRootNavigationState {
             var selectedTabId = configuredTabIds.contains(self.selectedTabId) ? self.selectedTabId : .wallet
             var homePath = restoredHomePath(for: layout)
             var navigationStacks = self.navigationStacks
-            if !configuredTabIds.contains(.agent),
-               let agentStack = navigationStacks.removeValue(forKey: .agent),
-               agentStack.count > 1 {
-                let agentPath = Array(agentStack.dropFirst())
+            // A chat or a discussion open on a tab the user hid goes on over the tab shown
+            for hiddenId in [AppTabId.agent, .news] where !configuredTabIds.contains(hiddenId) {
+                guard let hiddenStack = navigationStacks.removeValue(forKey: hiddenId), hiddenStack.count > 1 else {
+                    continue
+                }
+                let hiddenPath = Array(hiddenStack.dropFirst())
                 if selectedTabId != .wallet, var destinationStack = navigationStacks[selectedTabId] {
-                    destinationStack.append(contentsOf: agentPath)
+                    destinationStack.append(contentsOf: hiddenPath)
                     navigationStacks[selectedTabId] = destinationStack
                 } else {
-                    homePath = (homePath ?? []) + agentPath
+                    homePath = (homePath ?? []) + hiddenPath
                     selectedTabId = .wallet
                 }
             }
@@ -390,8 +377,7 @@ struct AdaptiveRootNavigationState {
         case .tab:
             return HomeVC(
                 accountSource: accountSource,
-                rootNavigationStyle: .topTabsNavigationBar,
-                showsActionsRow: WalletActionButtonsSettings.showsActionButtonsRow
+                rootNavigationStyle: .topTabsNavigationBar
             )
         case .split:
             return SplitHomeVC(accountSource: accountSource)

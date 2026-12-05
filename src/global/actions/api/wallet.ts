@@ -1,4 +1,4 @@
-import type { ApiAnyDisplayError, ApiChain, ApiSwapAsset, ApiToken, ApiTokenWithPrice } from '../../../api/types';
+import type { ApiChain, ApiSwapAsset } from '../../../api/types';
 import { ApiHardwareError } from '../../../api/types';
 
 import { getChainTitle } from '../../../util/chain';
@@ -65,12 +65,12 @@ addActionHandler('cancelSignature', (global) => {
 });
 
 addActionHandler('addToken', (global, actions, { token }) => {
-  if (!global.tokenInfo?.bySlug?.[token.slug]) {
+  if (!global.tokenInfo?.byTokenId?.[token.tokenId]) {
     global = updateTokenInfo(global, {
-      [token.slug]: {
+      [token.tokenId]: {
         name: token.name,
         symbol: token.symbol,
-        slug: token.slug,
+        tokenId: token.tokenId,
         decimals: token.decimals,
         chain: token.chain,
         image: token.image,
@@ -83,13 +83,13 @@ addActionHandler('addToken', (global, actions, { token }) => {
 
   const { balances } = selectCurrentAccountState(global) ?? {};
 
-  if (!balances?.bySlug[token.slug]) {
+  if (!balances?.byTokenId[token.tokenId]) {
     global = updateCurrentAccountState(global, {
       balances: {
         ...balances,
-        bySlug: {
-          ...balances?.bySlug,
-          [token.slug]: 0n,
+        byTokenId: {
+          ...balances?.byTokenId,
+          [token.tokenId]: 0n,
         },
       },
     });
@@ -97,15 +97,15 @@ addActionHandler('addToken', (global, actions, { token }) => {
 
   const settings = selectCurrentAccountSettings(global);
   global = updateCurrentAccountSettings(global, {
-    importedSlugs: [...settings?.importedSlugs ?? [], token.slug],
+    importedTokenIds: [...settings?.importedTokenIds ?? [], token.tokenId],
   });
 
   const accountSettings = selectCurrentAccountSettings(global) ?? {};
   global = updateCurrentAccountSettings(global, {
     ...accountSettings,
-    alwaysShownSlugs: unique([...accountSettings.alwaysShownSlugs ?? [], token.slug]),
-    alwaysHiddenSlugs: accountSettings.alwaysHiddenSlugs?.filter((slug) => slug !== token.slug),
-    deletedSlugs: accountSettings.deletedSlugs?.filter((slug) => slug !== token.slug),
+    alwaysShownItemIds: unique([...accountSettings.alwaysShownItemIds ?? [], token.tokenId]),
+    alwaysHiddenItemIds: accountSettings.alwaysHiddenItemIds?.filter((tokenId) => tokenId !== token.tokenId),
+    deletedTokenIds: accountSettings.deletedTokenIds?.filter((tokenId) => tokenId !== token.tokenId),
   });
 
   if (token.tokenAddress) {
@@ -127,43 +127,26 @@ addActionHandler('importToken', async (global, actions, { chain, address }) => {
   });
   setGlobal(global);
 
-  const slug = (await callApi('buildTokenSlug', chain, address))!;
+  const token = await loadTokenToTokenInfo(accountId, chain, address, IMPORT_TOKEN_PAUSE);
   global = getGlobal();
 
-  let token: ApiTokenWithPrice | ApiToken | { error: ApiAnyDisplayError } | undefined = global.tokenInfo.bySlug?.[slug];
-
-  if (!token) {
-    token = await callApi('fetchToken', accountId, chain, address);
-    await pause(IMPORT_TOKEN_PAUSE);
-    global = getGlobal();
-
-    if (isErrorTransferResult(token)) {
-      global = updateSettings(global, {
-        importToken: {
-          isLoading: false,
-          token: undefined,
-          error: errorCodeToMessage(token?.error),
-        },
-      });
-      setGlobal(global);
-      return;
-    } else {
-      const apiToken: ApiTokenWithPrice = {
-        ...token,
-        priceUsd: 0,
-        percentChange24h: 0,
-      };
-      global = updateTokenInfo(global, { [apiToken.slug]: apiToken });
-      setGlobal(global);
-    }
+  if (isErrorTransferResult(token)) {
+    global = updateSettings(global, {
+      importToken: {
+        isLoading: false,
+        token: undefined,
+        error: errorCodeToMessage(token?.error),
+      },
+    });
+    setGlobal(global);
+    return;
   }
 
-  const balances = selectAccountState(global, accountId)?.balances?.bySlug ?? {};
-  const shouldUpdateBalance = !(token.slug in balances);
+  const balances = selectAccountState(global, accountId)?.balances?.byTokenId ?? {};
+  const shouldUpdateBalance = !(token.tokenId in balances);
 
   const userToken = buildUserToken(token);
 
-  global = getGlobal();
   global = updateSettings(global, {
     importToken: {
       isLoading: false,
@@ -172,9 +155,13 @@ addActionHandler('importToken', async (global, actions, { chain, address }) => {
     },
   });
   if (shouldUpdateBalance) {
-    global = changeBalance(global, accountId, token.slug, 0n);
+    global = changeBalance(global, accountId, token.tokenId, 0n);
   }
   setGlobal(global);
+});
+
+addActionHandler('loadTokenByAddress', async (global, actions, { chain, address }) => {
+  await loadTokenToTokenInfo(selectCurrentAccountId(global)!, chain, address);
 });
 
 addActionHandler('resetImportToken', (global) => {
@@ -187,6 +174,24 @@ addActionHandler('resetImportToken', (global) => {
   });
   setGlobal(global);
 });
+
+/** Puts the token of a contract into `tokenInfo` with a zero price, unless it is there already */
+async function loadTokenToTokenInfo(accountId: string, chain: ApiChain, address: string, fetchPauseMs?: number) {
+  const tokenId = await callApi('buildTokenId', chain, address);
+  // A transport error is a failed load, as with the token itself
+  if (!tokenId) return undefined;
+
+  const knownToken = getGlobal().tokenInfo.byTokenId?.[tokenId];
+  if (knownToken) return knownToken;
+
+  const token = await callApi('fetchToken', accountId, chain, address);
+  if (fetchPauseMs) await pause(fetchPauseMs);
+  if (isErrorTransferResult(token)) return token;
+
+  setGlobal(updateTokenInfo(getGlobal(), { [token.tokenId]: { ...token, priceUsd: 0, percentChange24h: 0 } }));
+
+  return token;
+}
 
 addActionHandler('verifyHardwareAddress', async (global, actions, { chain }) => {
   const accountId = selectCurrentAccountId(global)!;
@@ -248,7 +253,7 @@ addActionHandler('setActiveContentTab', (global, actions, { tab }) => {
 });
 
 addActionHandler('addSwapToken', (global, actions, { token }) => {
-  const isAlreadyExist = token.slug in global.swapTokenInfo.bySlug;
+  const isAlreadyExist = token.tokenId in global.swapTokenInfo.byTokenId;
 
   if (isAlreadyExist) {
     return;
@@ -258,7 +263,7 @@ addActionHandler('addSwapToken', (global, actions, { token }) => {
     name: token.name,
     symbol: token.symbol,
     chain: token.chain,
-    slug: token.slug,
+    tokenId: token.tokenId,
     decimals: token.decimals,
     image: token.image,
     tokenAddress: token.tokenAddress,
@@ -271,9 +276,9 @@ addActionHandler('addSwapToken', (global, actions, { token }) => {
     ...global,
     swapTokenInfo: {
       ...global.swapTokenInfo,
-      bySlug: {
-        ...global.swapTokenInfo.bySlug,
-        [apiSwapAsset.slug]: apiSwapAsset,
+      byTokenId: {
+        ...global.swapTokenInfo.byTokenId,
+        [apiSwapAsset.tokenId]: apiSwapAsset,
       },
     },
   });

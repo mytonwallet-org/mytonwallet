@@ -2,7 +2,7 @@ import type { ApiActivity, ApiTransaction } from '../api/types';
 import type { GlobalState } from '../global/types';
 
 import { TRANSACTION_ADDRESS_SHIFT } from '../config';
-import { getIsActivityPendingForUser } from './activities';
+import { getIsActivityPending } from './activities';
 import { shortenAddress } from './shortenAddress';
 
 const cache = new Map<string, {
@@ -52,7 +52,8 @@ function updatePoisoningCache(tx: ApiTransaction) {
 
 export function updatePoisoningCacheFromActivities(activities: readonly ApiActivity[]) {
   activities.forEach((activity) => {
-    if (activity.kind === 'transaction' && !getIsActivityPendingForUser(activity)) {
+    // A transfer is known once the chain confirms it, whatever it still waits for
+    if (activity.kind === 'transaction' && !getIsActivityPending(activity)) {
       updatePoisoningCache(activity);
     }
   });
@@ -64,14 +65,14 @@ export function updatePoisoningCacheFromGlobalState(global: GlobalState) {
   // Since the `global` can be restored from the cache, it may not contain data for the current account
   if (!currentAccountId || !byAccountId[currentAccountId]) return;
 
-  const { byId, newestActivitiesBySlug } = byAccountId[currentAccountId].activities || {};
+  const { byId, newestActivitiesByTokenId } = byAccountId[currentAccountId].activities || {};
 
   if (byId) {
     updatePoisoningCacheFromActivities(Object.values(byId));
   }
 
-  if (newestActivitiesBySlug) {
-    updatePoisoningCacheFromActivities(Object.values(newestActivitiesBySlug));
+  if (newestActivitiesByTokenId) {
+    updatePoisoningCacheFromActivities(Object.values(newestActivitiesByTokenId));
   }
 }
 

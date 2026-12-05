@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import WalletContext
 import WalletCore
 
 @Suite("Deeplink Parser")
@@ -50,7 +51,7 @@ struct DeeplinkParserTests {
         let url = try #require(URL(string: "mtw://send/ton:\(address)?token=gram&amount=3000000000&text=Hello"))
         let deeplink = try #require(Deeplink(url: url))
 
-        guard case .send(let chain, let recipient, let amount, let comment, let binaryPayload, let tokenSlug, let stateInit) = deeplink else {
+        guard case .send(let chain, let recipient, let amount, let comment, let binaryPayload, let tokenId, let stateInit) = deeplink else {
             Issue.record("Expected send deeplink")
             return
         }
@@ -59,7 +60,7 @@ struct DeeplinkParserTests {
         #expect(recipient == address)
         #expect(amount == 3_000_000_000)
         #expect(comment == "Hello")
-        #expect(tokenSlug == "gram")
+        #expect(tokenId == "gram")
         #expect(binaryPayload == nil)
         #expect(stateInit == nil)
     }
@@ -246,14 +247,82 @@ struct DeeplinkParserTests {
         #expect(passcode == "1111")
         #expect(next?.absoluteString == "mtw://swap?in=toncoin&amountIn=1")
     }
+
+    @Test
+    func parsesE2EResetProviderTermsDeeplink() throws {
+        let url = try #require(URL(string: "mtw://e2e-reset-provider-terms"))
+        let deeplink = try #require(Deeplink(url: url))
+
+        guard case .e2eResetProviderTerms = deeplink else {
+            Issue.record("Expected e2eResetProviderTerms deeplink")
+            return
+        }
+    }
+
+    @Test
+    func parsesE2EScanResultDeeplink() throws {
+        let url = try #require(URL(string: "mtw://e2e-scan-result?data=ton%3A%2F%2Ftransfer%2FEQabc%3Famount%3D1"))
+        let deeplink = try #require(Deeplink(url: url))
+
+        guard case .e2eScanResult(let data) = deeplink else {
+            Issue.record("Expected e2eScanResult deeplink")
+            return
+        }
+
+        #expect(data == "ton://transfer/EQabc?amount=1")
+    }
+
+    @Test
+    func parsesE2ESendTokenDeeplink() throws {
+        let url = try #require(URL(string: "mtw://e2e-send-token?account=1&token=toncoin&amount=0.5&recipient=EQabc&comment=hi%20there"))
+        let deeplink = try #require(Deeplink(url: url))
+
+        guard case .e2eSendToken(let account, let tokenId, let amount, let recipient, let comment) = deeplink else {
+            Issue.record("Expected e2eSendToken deeplink")
+            return
+        }
+
+        #expect(account == "1")
+        #expect(tokenId == "toncoin")
+        #expect(amount == 0.5)
+        #expect(recipient == "EQabc")
+        #expect(comment == "hi there")
+    }
+
+    @Test
+    func parsesE2ESendTokenDeeplinkWithoutParameters() throws {
+        let url = try #require(URL(string: "mtw://e2e-send-token"))
+        let deeplink = try #require(Deeplink(url: url))
+
+        guard case .e2eSendToken(let account, let tokenId, let amount, let recipient, let comment) = deeplink else {
+            Issue.record("Expected e2eSendToken deeplink")
+            return
+        }
+
+        #expect(account == nil)
+        #expect(tokenId == nil)
+        #expect(amount == nil)
+        #expect(recipient == nil)
+        #expect(comment == nil)
+    }
     #endif
+
+    @Test
+    func rejectsE2EResetProviderTermsUniversalLink() throws {
+        let url = try #require(URL(string: "https://my.tt/e2e-reset-provider-terms"))
+        #expect(Deeplink(url: url) == nil)
+    }
 
     @Test(arguments: [
         "mtw://e2e-unlock",
         "mtw://e2e-unlock?passcode=",
         "https://my.tt/e2e-unlock?passcode=1111",
+        "mtw://e2e-scan-result",
+        "mtw://e2e-scan-result?data=",
+        "https://my.tt/e2e-scan-result?data=EQabc",
+        "https://my.tt/e2e-send-token?token=toncoin",
     ])
-    func rejectsInvalidE2EUnlockDeeplink(value: String) throws {
+    func rejectsInvalidE2EDeeplink(value: String) throws {
         let url = try #require(URL(string: value))
         #expect(Deeplink(url: url) == nil)
     }

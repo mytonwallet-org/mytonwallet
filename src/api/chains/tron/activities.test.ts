@@ -42,7 +42,7 @@ describe('getTokenActivitySlice', () => {
     await expect(getTokenActivitySlice(
       'mainnet',
       TEST_TRC20_ADDRESS,
-      TRC20_USDT_MAINNET.slug,
+      TRC20_USDT_MAINNET.tokenId,
       undefined,
       undefined,
       1,
@@ -53,7 +53,7 @@ describe('getTokenActivitySlice', () => {
         fromAddress: TEST_OWNER_ADDRESS,
         toAddress: TEST_TRC20_ADDRESS,
         isIncoming: true,
-        slug: TRC20_USDT_MAINNET.slug,
+        tokenId: TRC20_USDT_MAINNET.tokenId,
         type: 'approval',
         isApprovalUnlimited: true,
       }],
@@ -79,7 +79,7 @@ describe('getTokenActivitySlice', () => {
     await expect(getTokenActivitySlice(
       'mainnet',
       TEST_OWNER_ADDRESS,
-      TRC20_USDT_MAINNET.slug,
+      TRC20_USDT_MAINNET.tokenId,
     )).resolves.toMatchObject({
       activities: [{
         id: 'approval-tx',
@@ -109,7 +109,7 @@ describe('getTokenActivitySlice', () => {
     await expect(getTokenActivitySlice(
       'mainnet',
       TEST_TRC20_ADDRESS,
-      TRC20_USDT_MAINNET.slug,
+      TRC20_USDT_MAINNET.tokenId,
       undefined,
       undefined,
       2,
@@ -118,7 +118,7 @@ describe('getTokenActivitySlice', () => {
         id: 'transfer-tx',
         amount: 1000000n,
         isIncoming: true,
-        slug: TRC20_USDT_MAINNET.slug,
+        tokenId: TRC20_USDT_MAINNET.tokenId,
       }],
       hasMore: false,
     });
@@ -166,7 +166,7 @@ describe('getTokenActivitySlice', () => {
     const result = await getTokenActivitySlice(
       'mainnet',
       TEST_OWNER_ADDRESS,
-      TRC20_USDT_MAINNET.slug,
+      TRC20_USDT_MAINNET.tokenId,
     );
 
     expect(result.activities).toHaveLength(1);
@@ -181,8 +181,8 @@ describe('getTokenActivitySlice', () => {
 
 describe('mergeActivities', () => {
   it('merges and sorts activities', () => {
-    const txsBySlug = {
-      [TRX.slug]: [
+    const txsByTokenId = {
+      [TRX.tokenId]: [
         makeMockTransactionActivity({ id: 'a', timestamp: 2 }),
         makeMockTransactionActivity({ id: 'b', timestamp: 1 }),
       ],
@@ -190,16 +190,16 @@ describe('mergeActivities', () => {
         makeMockTransactionActivity({ id: 'c', timestamp: 3 }),
       ],
     };
-    const result = mergeActivities(txsBySlug);
+    const result = mergeActivities(txsByTokenId);
     expect(result.map((a) => a.id)).toEqual(['c', 'a', 'b']);
   });
 
   it('takes token transaction fee from corresponding TRX transaction', () => {
-    const txsBySlug = {
-      [TRX.slug]: [makeMockTransactionActivity({ id: 'a', timestamp: 1, fee: 123n })],
+    const txsByTokenId = {
+      [TRX.tokenId]: [makeMockTransactionActivity({ id: 'a', timestamp: 1, fee: 123n })],
       'mock-token': [makeMockTransactionActivity({ id: 'a', timestamp: 1, fee: 0n })],
     };
-    const result = mergeActivities(txsBySlug);
+    const result = mergeActivities(txsByTokenId);
     // tokenTx should have fee from trxTx
     const resultTokenTx = result.find((a) => a.id === 'a') as ApiTransactionActivity;
     expect(resultTokenTx.fee).toBe(123n);
@@ -207,18 +207,18 @@ describe('mergeActivities', () => {
 
   it('does not duplicate swap activities shared between TRX and token', () => {
     const swap = makeMockSwapActivity({ id: 'swap1', timestamp: 1 });
-    const txsBySlug = {
-      [TRX.slug]: [swap],
+    const txsByTokenId = {
+      [TRX.tokenId]: [swap],
       'mock-token': [swap],
     };
-    const result = mergeActivities(txsBySlug);
+    const result = mergeActivities(txsByTokenId);
     // Only one swap activity should be present
     expect(result.filter((a) => a.id === 'swap1').length).toBe(1);
   });
 
   it('filters out TRX transactions with shouldHide flag', () => {
-    const txsBySlug = {
-      [TRX.slug]: [
+    const txsByTokenId = {
+      [TRX.tokenId]: [
         makeMockTransactionActivity({ id: 'a', timestamp: 2, shouldHide: false }),
         makeMockTransactionActivity({ id: 'b', timestamp: 1, shouldHide: true }),
       ],
@@ -226,20 +226,20 @@ describe('mergeActivities', () => {
         makeMockTransactionActivity({ id: 'c', timestamp: 3 }),
       ],
     };
-    const result = mergeActivities(txsBySlug);
+    const result = mergeActivities(txsByTokenId);
     expect(result.map((a) => a.id)).toEqual(['c', 'a']);
   });
 
   it('filters out token transfer TRX transaction but keeps token transaction', () => {
-    const txsBySlug = {
-      [TRX.slug]: [
+    const txsByTokenId = {
+      [TRX.tokenId]: [
         makeMockTransactionActivity({ id: 'token-tx', timestamp: 1, fee: 100n, shouldHide: true }),
       ],
       'tron:TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t': [
         makeMockTransactionActivity({ id: 'token-tx', timestamp: 1, fee: 0n }),
       ],
     };
-    const result = mergeActivities(txsBySlug);
+    const result = mergeActivities(txsByTokenId);
     expect(result.length).toBe(1);
     expect(result[0].id).toBe('token-tx');
     const resultTx = result[0];
@@ -250,28 +250,28 @@ describe('mergeActivities', () => {
   });
 
   it('prefers a transfer over an approval emitted for another token in the same transaction', () => {
-    const txsBySlug = {
+    const txsByTokenId = {
       'approval-token': [makeMockTransactionActivity({
         id: 'compound-tx',
         timestamp: 1,
-        slug: 'approval-token',
+        tokenId: 'approval-token',
         amount: 0n,
         type: 'approval',
       })],
       'transfer-token': [makeMockTransactionActivity({
         id: 'compound-tx',
         timestamp: 1,
-        slug: 'transfer-token',
+        tokenId: 'transfer-token',
         amount: -100n,
       })],
     };
 
-    const result = mergeActivities(txsBySlug);
+    const result = mergeActivities(txsByTokenId);
 
     expect(result).toHaveLength(1);
     expect(result[0]).toMatchObject({
       id: 'compound-tx',
-      slug: 'transfer-token',
+      tokenId: 'transfer-token',
       amount: -100n,
     });
   });

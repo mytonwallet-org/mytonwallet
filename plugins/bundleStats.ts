@@ -43,7 +43,7 @@ export function createBundleStatsPlugins(baselinePath?: string) {
   ];
 
   const workerPlugins = (): Plugin[] => [{
-    name: 'mtw:collect-worker-bundle',
+    name: 'mw:collect-worker-bundle',
     generateBundle(_, bundle) {
       workerBundles.push({ ...bundle });
     },

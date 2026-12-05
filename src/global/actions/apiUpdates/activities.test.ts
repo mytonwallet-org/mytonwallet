@@ -7,8 +7,16 @@ import type { ApiActivity, ApiNft, ApiSwapActivity, ApiTransactionActivity, OnAp
 import type { GlobalState } from '../../types';
 
 import { MW_CARDS_COLLECTION } from '../../../config';
+import {
+  activitiesFromBackendRows,
+  activitiesFromSocketMessage,
+  backendRowsOf,
+  fixtures,
+  socketMessage,
+} from '../../../../tests/helpers/swapReconcilerFixtures';
 import { callApi } from '../../../api';
 import { setupUtxoBackendActivityTracking } from '../../../api/chains/utxo/polling';
+import { projectSwapActivities, reconcileActivityUpdate } from '../../../api/common/activities/swapReconciler';
 import { getUtxoBackendSocket } from '../../../api/common/backendSocket';
 import { getActions, getGlobal, setGlobal } from '../../index';
 import { INITIAL_STATE } from '../../initialState';
@@ -62,10 +70,10 @@ function makePendingCexSwap(overrides: Partial<ApiSwapActivity> = {}): ApiSwapAc
     kind: 'swap',
     id: 'backend-swap-id::backend-swap',
     timestamp: 1_700_000_000_000,
-    from: 'trx',
+    from: 'tron:native',
     fromAmount: '10',
     fromAddress: 'trx-source',
-    to: 'toncoin',
+    to: 'ton:native',
     toAmount: '5',
     networkFee: '0.1',
     swapFee: '0',
@@ -86,7 +94,7 @@ function makeRawReceive(overrides: Partial<ApiTransactionActivity> = {}): ApiTra
     toAddress: 'ton-payout',
     normalizedAddress: 'sender',
     fee: 0n,
-    slug: 'toncoin',
+    tokenId: 'ton:native',
     isIncoming: true,
     status: 'completed',
     ...overrides,
@@ -128,7 +136,7 @@ describe('apiUpdate activity reconciliation bridge', () => {
   it('applies UTXO confirmation metadata through generic newActivities', async () => {
     const bitcoinActivity = makeRawReceive({
       id: 'btc-tx-id',
-      slug: 'bitcoin',
+      tokenId: 'bitcoin',
       status: 'pending',
       confirmations: 1,
       maxConfirmations: 2,
@@ -171,7 +179,7 @@ describe('apiUpdate activity reconciliation bridge', () => {
   }) => {
     const bitcoinActivity = makeRawReceive({
       id: 'btc-tx-id',
-      slug: 'bitcoin',
+      tokenId: 'bitcoin',
       status: 'pending',
       confirmations: 0,
       maxConfirmations: 2,
@@ -205,7 +213,7 @@ describe('apiUpdate activity reconciliation bridge', () => {
   it('tracks pending UTXO activities from generic newActivities when chain is present', async () => {
     const bitcoinActivity = makeRawReceive({
       id: 'btc-new-pending-tx-id',
-      slug: 'bitcoin',
+      tokenId: 'bitcoin',
       status: 'pending',
       confirmations: 1,
       maxConfirmations: 2,
@@ -236,14 +244,14 @@ describe('apiUpdate activity reconciliation bridge', () => {
   it('preserves existing pending UTXO activities when partial updates omit pendingActivities', async () => {
     const pendingActivity = makeRawReceive({
       id: 'btc-pending-a',
-      slug: 'bitcoin',
+      tokenId: 'bitcoin',
       status: 'pending',
       confirmations: 1,
       maxConfirmations: 2,
     });
     const newActivity = makeRawReceive({
       id: 'btc-new-b',
-      slug: 'bitcoin',
+      tokenId: 'bitcoin',
       status: 'completed',
       confirmations: 2,
       maxConfirmations: 2,
@@ -286,14 +294,14 @@ describe('apiUpdate activity reconciliation bridge', () => {
     };
     const localActivity = makeRawReceive({
       id: `${txId}::local`,
-      slug: 'bitcoin',
+      tokenId: 'bitcoin',
       status: 'pendingTrusted',
       confirmations: 0,
       maxConfirmations: 2,
     });
     const parsedActivity = makeRawReceive({
       id: txId,
-      slug: 'bitcoin',
+      tokenId: 'bitcoin',
       status: 'pending',
       confirmations: 1,
       maxConfirmations: 2,
@@ -547,6 +555,23 @@ describe('apiUpdate activity reconciliation bridge', () => {
     expect(getAccountActivities().byId[confirmedActivity.id]?.shouldHide).toBeUndefined();
   });
 
+  it('keeps the state of closed modals when an update replaces no activity', async () => {
+    const { currentTransfer, currentSwap, currentDomainRenewal } = getGlobal();
+    (callApi as jest.Mock).mockResolvedValue(undefined);
+
+    await (getActions().apiUpdate({
+      type: 'newActivities',
+      accountId: ACCOUNT_ID,
+      activities: [makeRawReceive()],
+      pendingActivities: [],
+      chain: 'ton',
+    }) as unknown as Promise<void>);
+
+    expect(getGlobal().currentTransfer).toBe(currentTransfer);
+    expect(getGlobal().currentSwap).toBe(currentSwap);
+    expect(getGlobal().currentDomainRenewal).toBe(currentDomainRenewal);
+  });
+
   it('keeps a new local activity visible when SDK reconciliation is unavailable', async () => {
     const chainActivity = makeRawReceive({ id: 'chain-id', externalMsgHashNorm: 'shared-hash' });
     const localActivity = makeRawReceive({
@@ -636,6 +661,34 @@ describe('apiUpdate activity reconciliation bridge', () => {
       id: localActivity.id,
       shouldHide: true,
     }));
+  });
+
+  it('keeps a settled DEX swap completed when its backend row arrives again without the chain legs', async () => {
+    const chainRows = activitiesFromSocketMessage(socketMessage(fixtures.case2WsActions, 'finalized'));
+    const [backendRow] = activitiesFromBackendRows(backendRowsOf(fixtures.case2Backend.history));
+    const settledRow = projectSwapActivities(chainRows, [backendRow], { fromTime: 0, toTime: Infinity })
+      .find(({ id }) => id === backendRow.id)!;
+    const [rowWithoutLegs] = projectSwapActivities([], [backendRow], { fromTime: 0, toTime: Infinity });
+    expect([settledRow.status, rowWithoutLegs.status]).toEqual(['completed', 'pendingTrusted']);
+
+    setGlobal(buildGlobal([settledRow]));
+    // The SDK projection itself runs, so the test covers what the store sends it as context
+    (callApi as jest.Mock).mockImplementation((_name, accountId, previous, confirmed, pending, options) => {
+      const result = reconcileActivityUpdate(previous, confirmed, pending, options.contextActivities);
+      const { upsert, removeIds, replacedIds } = result;
+      return Promise.resolve({ ...result, patch: { accountId, upsert, removeIds, replacedIds } });
+    });
+
+    await (getActions().apiUpdate({
+      type: 'newActivities',
+      accountId: ACCOUNT_ID,
+      activities: [rowWithoutLegs],
+      pendingActivities: [],
+      chain: 'ethereum',
+    }) as unknown as Promise<void>);
+
+    expect(getAccountActivities().byId[backendRow.id]).toEqual(settledRow);
+    expect(getAccountActivities().idsMain).toEqual([backendRow.id]);
   });
 
   it('commits the SDK patch after generic indexing without merging stale reconciliation metadata', async () => {
@@ -780,7 +833,7 @@ describe('NFT trade visibility', () => {
   });
 });
 
-describe('MyTonWallet card auto-install', () => {
+describe('My Wallet card auto-install', () => {
   function makeCard(address: string): ApiNft {
     return {
       chain: 'ton',

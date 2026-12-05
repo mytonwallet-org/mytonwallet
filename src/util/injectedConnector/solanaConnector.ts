@@ -8,7 +8,7 @@ type LegacyPublicKey = Uint8Array<ArrayBuffer> & {
 declare global {
   interface Window {
     solana: {
-      isMyTonWallet: boolean;
+      isMyWallet: boolean;
       publicKey: LegacyPublicKey | null;
       isConnected: boolean;
       connect: (options: any) => Promise<{
@@ -99,7 +99,7 @@ export function registerSolanaInjectedWallet(connector: SolanaStandardWallet) {
 
   if (!window.solana) {
     window.solana = {
-      isMyTonWallet: true, // maybe it helps, who knows
+      isMyWallet: true, // maybe it helps, who knows
       // eslint-disable-next-line no-null/no-null
       publicKey: null,
       isConnected: false,
@@ -120,16 +120,11 @@ export function registerSolanaInjectedWallet(connector: SolanaStandardWallet) {
         // eslint-disable-next-line no-null/no-null
         window.solana.publicKey = null;
       },
-      signTransaction: signLegacyTransaction,
-      signAllTransactions: async (txs: any[]) => {
-        // One at a time, so that each transaction gets its own confirmation
-        const signed = [];
-        for (const tx of txs) {
-          signed.push(await signLegacyTransaction(tx));
-        }
-
+      signTransaction: async (tx: any) => {
+        const [signed] = await signLegacyTransactions([tx]);
         return signed;
       },
+      signAllTransactions: signLegacyTransactions,
       on: (event: any, cb: any) => {
         return solanaWallet.features['standard:events'].on(event, cb);
       },
@@ -144,29 +139,39 @@ export function registerSolanaInjectedWallet(connector: SolanaStandardWallet) {
   setTimeout(() => clearInterval(interval), 10_000);
   return solanaWallet;
 
-  // Accepts a web3.js `Transaction`/`VersionedTransaction` (or raw bytes) and returns the same kind, signed
-  async function signLegacyTransaction(tx: any) {
+  // Accepts web3.js `Transaction`/`VersionedTransaction` objects (or raw bytes) and returns the same kinds, signed
+  async function signLegacyTransactions(txs: any[]) {
     const account = solanaWallet.accounts[0];
     if (!account) {
       throw new Error('Wallet is not connected');
     }
 
-    const transaction: Uint8Array = tx instanceof Uint8Array
-      ? tx
-      : tx.serialize({ requireAllSignatures: false, verifySignatures: false });
-    const [output] = await solanaWallet.features['solana:signTransaction'].signTransaction({ account, transaction });
-    if (!output) {
+    if (!txs.length) {
+      return [];
+    }
+
+    const inputs = txs.map((tx) => ({
+      account,
+      transaction: tx instanceof Uint8Array
+        ? tx
+        : tx.serialize({ requireAllSignatures: false, verifySignatures: false }) as Uint8Array,
+    }));
+    const outputs = await solanaWallet.features['solana:signTransaction'].signTransaction(...inputs);
+    if (outputs.length !== txs.length) {
       throw new Error('Transaction was not signed');
     }
 
-    if (tx instanceof Uint8Array) {
-      return output.signedTransaction;
-    }
+    return txs.map((tx, i) => {
+      const { signedTransaction } = outputs[i];
+      if (tx instanceof Uint8Array) {
+        return signedTransaction;
+      }
 
-    const TransactionClass = tx.constructor;
-    return typeof TransactionClass.deserialize === 'function'
-      ? TransactionClass.deserialize(output.signedTransaction)
-      : TransactionClass.from(output.signedTransaction);
+      const TransactionClass = tx.constructor;
+      return typeof TransactionClass.deserialize === 'function'
+        ? TransactionClass.deserialize(signedTransaction)
+        : TransactionClass.from(signedTransaction);
+    });
   }
 }
 

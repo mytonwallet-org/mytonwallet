@@ -210,6 +210,7 @@ $seed_phrase_scam_warning: |
   **อย่าเติมเงิน** ของคุณเองเพราะคุณอาจสูญเสียเงิน! เรียนรู้เพิ่มเติมเกี่ยวกับการหลอกลวงนี้และรูปแบบอื่นๆ ใน %help_center_link% ของเรา
 $help_center_prepositional: ฐานความรู้
 Optional: ไม่จำเป็น
+What went wrong?: เกิดปัญหาอะไรขึ้น?
 $send_token_symbol: ส่ง %symbol%
 Is it all ok?: ทุกอย่างเรียบร้อยดีใช่ไหม?
 Receiving Address: ที่อยู่บัญชีผู้รับ
@@ -477,11 +478,8 @@ $swap_cex_to_wallet_description: ส่ง %value% ไปยังที่อ�
 Exchange failed and coins were refunded to your wallet.: การแลกเปลี่ยนไม่สำเร็จและโทเคนถูกคืนเงินไปยังวอลเล็ตของคุณ.
 Swap Expired: การสับเปลี่ยนได้หมดอายุ
 Address for %blockchain% transfer: ที่อยู่สำหรับการโอน %blockchain%
-Cross-chain exchange provided by %provider%: การแลกเปลี่ยนระหว่างเชนทำอยู่บน %provider%
 $swap_cex_terms_of_use: ข้อกำหนดการใช้งาน
 $swap_cex_privacy_policy: นโยบายความเป็นส่วนตัว
-$swap_cex_aml_kyc_policy: AML/KYC
-AML/KYC Policy: นโยบาย AML/KYC
 $swap_cex_legal_message: "โดยการดำเนินการต่อ คุณตกลงตาม %terms% และ %policy%"
 $swap_cex_legal_message_with_aml: โดยการดำเนินการต่อ คุณตกลงตาม %terms% และ %policy% และเข้าใจว่าการโอนอาจกระตุ้นการตรวจสอบตาม %aml%
 Password must contain %length% digits.: รหัสผ่านต้องมีอย่างน้อย %length% หลัก.
@@ -628,6 +626,7 @@ Open %provider% to swap this pair in the browser.: เปิด %provider% เ�
 Buy %token%: ซื้อ %token%
 Open %provider%: เปิด %provider%
 Cannot load widget: ไม่สามารถโหลดวิดเจ็ตได้
+Cannot open this page in the app: ไม่สามารถเปิดหน้านี้ในแอปได้
 Explore: สำรวจ
 $lockdown_mode_enabled_title: เปิดใช้งานโหมดล็อกดาวน์แล้ว
 $lockdown_mode_walletconnect_unavailable: "WalletConnect ไม่พร้อมใช้งานในโหมดล็อกดาวน์ หากต้องการใช้งาน ให้ปิดโหมดล็อกดาวน์สำหรับ %app_name% ใน การตั้งค่า > ความเป็นส่วนตัวและความปลอดภัย > โหมดล็อกดาวน์ > กำหนดค่าการท่องเว็บ"
@@ -873,6 +872,7 @@ $fee_details: |
   จำเป็นต้องหัก %full_fee% จากกระเป๋าเงินของคุณทันทีเพื่อชำระค่าธรรมเนียม ส่วนหนึ่งของจำนวนนี้จะถูกคืนให้คุณ **เป็น** %excess_symbol% ในรูปแบบส่วนเกินภายในไม่กี่นาที
 
   %chain_name% Blockchain ทำงานแบบนี้
+$fee_details_reserve: "กระเป๋าเงินของคุณต้องมี %full_fee% เพื่อส่งธุรกรรมนี้ ระบบจะหักเฉพาะค่าธรรมเนียมสุดท้าย ส่วนที่เหลือจะยังอยู่ในกระเป๋าเงินของคุณ"
 Got It: เข้าใจแล้ว
 Wallet: กระเป๋าสตางค์
 Trending: มาแรง
@@ -912,10 +912,10 @@ $mint_action: การมิ้นท์
 Burning: กำลังเผา
 Burned: เผาแล้ว
 $burn_action: การเผา
-Perps Deposit: ฝาก Perps
-$perps_deposit_action: ฝาก Perps
-Perps Withdrawal: ถอน Perps
-$perps_withdraw_action: ถอน Perps
+Futures Deposit: ฝากฟิวเจอร์ส
+$futures_deposit_action: ฝากฟิวเจอร์ส
+Futures Withdrawal: ถอนฟิวเจอร์ส
+$futures_withdraw_action: ถอนฟิวเจอร์ส
 Updating Address: กำลังอัปเดตที่อยู่
 Updated Address: อัพเดทที่อยู่แล้ว
 $update_address_action: การอัปเดตที่อยู่
@@ -1330,9 +1330,8 @@ Top Address: ที่อยู่หลัก
 Highest-Balance Address: ที่อยู่ที่มียอดคงเหลือสูงสุด
 3 Highest-Balance Addresses: 3 ที่อยู่ที่มียอดคงเหลือสูงสุด
 3 Top Addresses: 3 ที่อยู่หลัก
-Action Buttons: ปุ่มดำเนินการ
 Collectibles Section: ส่วนของสะสม
-$settings_wallet_card_description: ปรับแต่งสิ่งที่แสดงบนการ์ดกระเป๋าเงินและกำหนดว่าจะแสดงปุ่มดำเนินการหรือไม่
+$settings_wallet_card_description: ปรับแต่งสิ่งที่แสดงบนการ์ดกระเป๋าเงิน
 Retry: ลองอีกครั้ง
 $agent_chat_running: กำลังทำงานในเบื้องหลัง
 $agent_connection_interrupted: การเชื่อมต่อผู้ช่วยถูกขัดจังหวะ โปรดลองอีกครั้ง
@@ -1408,6 +1407,10 @@ $agent_hint_staking_options_title: ตัวเลือกการสเตก
 $agent_hint_staking_options_prompt: มีตัวเลือกการสเตกอะไรบ้าง?
 $agent_hint_multisend_title: ส่งให้หลายคน
 $agent_hint_multisend_prompt: จะส่งให้หลายคนได้อย่างไร?
+$agent_hint_tips_title: เคล็ดลับกระเป๋าเงิน
+$agent_hint_tips_prompt: ขอเคล็ดลับการใช้กระเป๋าเงินหน่อย
+$agent_hint_fun_fact_title: เกร็ดน่ารู้
+$agent_hint_fun_fact_prompt: เล่าเกร็ดน่ารู้เกี่ยวกับคริปโตให้ฟังหน่อย
 $agent_hint_action_swap_title: สวอปโทเค็น
 $agent_hint_action_send_title: ส่งคริปโต
 $agent_hint_action_stake_title: เริ่มสเตก
@@ -1433,7 +1436,6 @@ $agent_dictation_microphone_denied_browser: "อนุญาตให้เข�
 $agent_dictation_microphone_denied_system: "อนุญาตให้เข้าถึงไมโครโฟนในการตั้งค่าระบบเพื่อพูดเพื่อพิมพ์"
 $agent_dictation_hold_hint: "กดค้างไว้แล้วพูดเพื่อพิมพ์ ปัดขึ้นเพื่อบันทึกโดยไม่ต้องกดค้าง"
 $agent_dictation_too_short: "สั้นเกินไป กดค้างไว้ขณะพูด"
-$agent_dictation_slide_to_cancel: "เลื่อนไปทางซ้ายเพื่อยกเลิก"
 $agent_dictation_deleted: "ลบการบันทึกแล้ว"
 $agent_error_invalid_response: ไม่สามารถอ่านคำตอบของเอเจนต์ได้ โปรดลองอีกครั้ง
 $agent_error_update_required: อัปเดตแอปเพื่อดำเนินการต่อ
@@ -1619,7 +1621,6 @@ App Icon: ไอคอนแอป
 Rounded Toolbars: แถบเครื่องมือโค้งมน
 Toolbar: แถบเครื่องมือ
 Toolbars: แถบเครื่องมือ
-Shared Background: พื้นหลังร่วมกัน
 Side Gutters: ขอบด้านข้าง
 Gradient Navigation Bar: แถบนำทางไล่สี
 Tokens on Home Screen: โทเคนบนหน้าจอหลัก
@@ -2122,7 +2123,6 @@ $dapp_identity_not_confirmed: ตัวตนของแอป **ไม่ไ�
 "Fiat": "เงินตรา"
 "Stocks": "หุ้น"
 "Popular Currencies": "สกุลเงินยอดนิยม"
-"Cross-chain Provider": "ผู้ให้บริการข้ามเชน"
 "Min": "ต่ำสุด"
 Ruble: รูเบิล
 $token_price_value: "ราคา: %value%"
@@ -2201,6 +2201,10 @@ $perps_open_interest_hint: "มูลค่ารวมของสัญญา�
 "$perps_closing_value_hint": "จำนวนเงินที่เหลือหลังจากสถานะของคุณถูกล้างพอร์ต จำนวนนี้อาจน้อยกว่าเงินที่ลงทุนหรือเป็นศูนย์ ขึ้นอยู่กับผลของการล้างพอร์ต"
 "$perps_fees_hint": "ค่าธรรมเนียมทั้งหมดที่เรียกเก็บสำหรับธุรกรรมนี้ อาจรวมค่าธรรมเนียมการซื้อขาย การแลกเปลี่ยน และเครือข่าย ขึ้นอยู่กับธุรกรรม"
 "$perps_liquidation_price_hint": "ราคาโดยประมาณที่สถานะของคุณอาจถูกปิดโดยอัตโนมัติ เนื่องจากมีเงินไม่เพียงพอที่จะคงสถานะไว้"
+"Max. Slippage": "ค่าความคลาดเคลื่อนสูงสุด"
+"$perps_max_slippage_hint": "ราคาซื้อขายอาจต่างจากราคาด้านบนได้มากเพียงใด หากราคาเปลี่ยนไปมากกว่านี้ คำสั่งจะไม่ถูกดำเนินการ"
+"$perps_slippage_receipt_hint": "ราคาซื้อขายต่างจาก %price% ซึ่งเป็นราคาที่คุณยืนยันไว้มากเพียงใด เครื่องหมายลบหมายถึงราคาที่แย่ลงสำหรับคุณ"
+"$perps_near_liquidation": "ราคา %asset% ใกล้ราคาบังคับปิดสถานะที่ %price% แล้ว หากราคาไปถึง สถานะจะถูกปิดโดยอัตโนมัติ และคุณอาจสูญเสียเงินที่ลงทุนไป"
 "$perps_leverage_disclaimer": "เลเวอเรจที่สูงขึ้นจะเพิ่มทั้งกำไรและขาดทุนที่อาจเกิดขึ้น แม้ราคาเปลี่ยนแปลงสวนทางกับสถานะของคุณเพียงเล็กน้อย ก็อาจทำให้สถานะถูกปิดโดยอัตโนมัติได้"
 
 "Open Position": "เปิดสถานะ"
@@ -2227,7 +2231,6 @@ $perps_open_interest_hint: "มูลค่ารวมของสัญญา�
 "$perps_edit_long": "แก้ไข %asset% Long"
 "$perps_edit_short": "แก้ไข %asset% Short"
 "Current:": "ปัจจุบัน:"
-"Liquidation": "การบังคับปิดสถานะ"
 "You Pay or Receive": "คุณจ่ายหรือรับ"
 "Reset to Current Amount": "รีเซ็ตเป็นจำนวนปัจจุบัน"
 "Network Fee": "ค่าธรรมเนียมเครือข่าย"
@@ -2239,6 +2242,7 @@ $perps_open_interest_hint: "มูลค่ารวมของสัญญา�
 "Current Value": "มูลค่าปัจจุบัน"
 "Closing Value": "มูลค่าเมื่อปิด"
 "Entry / Exit Price": "ราคาเข้า / ออก"
+"Time in Position": "ระยะเวลาถือ"
 "Entry / Liquidation Price": "ราคาเข้า / บังคับปิด"
 "You Paid": "คุณจ่ายแล้ว"
 "You Received": "คุณได้รับแล้ว"
@@ -2256,6 +2260,7 @@ $perps_open_interest_hint: "มูลค่ารวมของสัญญา�
 "$perps_liquidated_message": "ราคาตลาดแตะราคาบังคับปิดสถานะ ทำให้เกิดการขาดทุน"
 
 "Open Positions": "สถานะที่เปิดอยู่"
+"My Positions": "สถานะของฉัน"
 "Show All Positions": "แสดงทุกสถานะ"
 "Futures": "ฟิวเจอร์ส"
 "Futures Market": "ตลาดฟิวเจอร์ส"
@@ -2272,15 +2277,24 @@ $perps_open_interest_hint: "มูลค่ารวมของสัญญา�
 "PerpsReviewChanged": "คำสั่งเปลี่ยนไป กลับไปตรวจสอบอีกครั้ง"
 "PerpsInsufficientUsdc": "USDC บน Arbitrum ไม่เพียงพอเมื่อรวมค่าธรรมเนียมบริดจ์"
 "EvmUserOperationMismatch": "การชำระค่าแก๊สไม่ตรงกับธุรกรรมนี้"
-"PerpsInsufficientBalance": "USDC ในยอดคงเหลือ Hyperliquid ของคุณไม่เพียงพอเมื่อรวมค่าธรรมเนียมการซื้อขาย"
+"EvmUserOperationPending": "ส่งธุรกรรมแล้ว แต่ยังไม่ทราบผลลัพธ์ อย่าส่งซ้ำ โปรดตรวจสอบประวัติในอีกไม่กี่นาที"
+"EvmGaslessFeeAboveLimit": "ค่าธรรมเนียมเครือข่ายสูงเกินไปที่จะชำระด้วยโทเคนนี้ในขณะนี้ โปรดลองอีกครั้งในภายหลัง"
+"PerpsInsufficientBalance": "USDC ในยอดคงเหลือฟิวเจอร์สของคุณไม่เพียงพอเมื่อรวมค่าธรรมเนียมการซื้อขาย"
+"PerpsInsufficientDeposit": "โทเค็นนี้ไม่พอสำหรับฝาก"
 "PerpsMarketNeedsUnifiedAccount": "ไม่สามารถเติมเงินตลาดนี้จากกระเป๋าเงินของคุณด้วยประเภทบัญชี Hyperliquid ปัจจุบันได้"
 "PerpsRequiresMultichainWallet": "สลับไปใช้กระเป๋าเงินแบบหลายเชนหรือสร้างใหม่เพื่อเริ่มซื้อขาย"
+"$perps_wallet_multichain_needed": "ต้องใช้กระเป๋าเงินแบบหลายเชน"
+"$perps_wallet_multichain_message": "สลับกระเป๋าเงินหรือสร้างใหม่"
+"$perps_wallet_view_only": "กระเป๋าแบบดูข้อมูลเท่านั้น"
+"$perps_wallet_switch": "สลับ"
 "PerpsSwitchesToUnifiedAccount": "คำสั่งนี้จะเปลี่ยนบัญชี Hyperliquid ของคุณเป็น Unified ด้วย เพื่อให้ยอดคงเหลือ USDC เดียวครอบคลุมทุกตลาด"
 "PerpsAmountTooSmall": "จำนวนนี้ต่ำกว่าขั้นต่ำของตลาด"
-"$perps_minimum_amount": "จำนวนเงินขั้นต่ำ: %amount% USDC"
+"$perps_minimum_amount": "จำนวนเงินขั้นต่ำ: %amount% %symbol%"
 "$perps_minimum_reduction": "ลดจำนวนเงินลงมากกว่า %amount% USDC เพื่อให้ครอบคลุมค่าธรรมเนียมบริดจ์"
-"$perps_required_balance": "ต้องใช้: %required% USDC รวมค่าธรรมเนียม ยอดที่ใช้ได้บน Hyperliquid: %available% USDC"
-"$perps_available_balance": "ยอดที่ใช้ได้บน Hyperliquid: %available% USDC ลดจำนวนเงินลงเพื่อเผื่อค่าธรรมเนียมการซื้อขาย"
+"$perps_required_balance": "ต้องใช้ %required% USDC รวมค่าธรรมเนียมแล้ว ยอดคงเหลือฟิวเจอร์สที่ใช้ได้: %available% USDC"
+"$perps_available_balance": "ยอดคงเหลือฟิวเจอร์สที่ใช้ได้: %available% USDC ลดจำนวนลงเพื่อเผื่อค่าธรรมเนียมการซื้อขาย"
+"$perps_required_deposit": "ต้องใช้: %required% %symbol% ยอดที่ใช้ได้: %available% %symbol%"
+"$perps_available_deposit": "ยอดที่ใช้ได้: %available% %symbol%"
 "PerpsUnchanged": "ใส่จำนวนอื่นเพื่อเปลี่ยนแปลงสถานะ"
 "PerpsPositionChanged": "สถานะนี้เปลี่ยนไป รีเฟรชแล้วลองอีกครั้ง"
 "PerpsPositionExists": "คุณมีสถานะในตลาดนี้อยู่แล้ว ให้แก้ไขสถานะเดิม"
@@ -2296,13 +2310,13 @@ $perps_open_interest_hint: "มูลค่ารวมของสัญญา�
 "PerpsFeesAtExecution": "ค่าธรรมเนียมจะสรุปเมื่อดำเนินการ"
 "PerpsWithdrawalPending": "สถานะได้รับการอัปเดตแล้ว แต่การถอน USDC ยังไม่เสร็จ อย่าส่งคำสั่งซ้ำ"
 "PerpsOperationStatus": "สถานะคำสั่ง"
-"PerpsExecutionUnknown": "ยังไม่ได้ยืนยันผล รีเฟรชเพื่อตรวจสอบสถานะและการโอนก่อนดำเนินการอย่างอื่น"
+"PerpsExecutionUnknown": "ยังไม่ได้ยืนยันผล ตรวจสอบสถานะและการโอนก่อนดำเนินการอย่างอื่น"
 "PerpsProcessing": "กำลังประมวลผลคำสั่ง การโอนผ่านบริดจ์และการชำระบัญชีอาจใช้เวลาหลายนาที"
 "PerpsCompleted": "คำสั่งเสร็จสมบูรณ์"
 "PerpsReconciled": "รีเฟรชบัญชีแล้ว รายละเอียดการซื้อขายจะปรากฏเมื่อมีบันทึกการดำเนินการ"
 
 PerpsWithdrawReleased: "ถอนเงินที่ปลดล็อกแล้ว"
-PerpsWithdrawDescription: "โอน USDC ที่ใช้ได้จาก Hyperliquid ไปยังกระเป๋านี้บน Arbitrum มีค่าธรรมเนียมการส่งต่อ 0.20 USDC"
+"PerpsWithdrawDescription": "โอน USDC ที่ใช้ได้จากยอดคงเหลือฟิวเจอร์สไปยังกระเป๋าเงินนี้บน Arbitrum มีค่าธรรมเนียมการโอนต่อ 0.20 USDC"
 PerpsPartialFill: "คำสั่งสำเร็จบางส่วน จำนวนที่ดำเนินการแล้วแสดงด้านล่าง ตรวจสอบสถานะปัจจุบันก่อนส่งคำสั่งใหม่"
 
 Receiver %blockchain% Address: ที่อยู่ %blockchain% ของผู้รับ
@@ -2325,7 +2339,7 @@ Could not save the image. Please try again.: ไม่สามารถบั�
 "$perps_funding_usdc": "คุณต้องมีอย่างน้อย %minUSDC% USDC บน Arbitrum เพื่อเปิดสถานะ"
 "$perps_funding_usdc_increase": "คุณต้องมีอย่างน้อย %minUSDC% USDC บน Arbitrum เพื่อเพิ่มสถานะนี้"
 "PerpsFundingGasTitle": "ETH ไม่เพียงพอสำหรับค่าธรรมเนียม"
-"$perps_funding_gas": "ค่าธรรมเนียมบน Arbitrum ชำระด้วย ETH รับ %feeETH% ETH (~%feeFiat%)"
+"$perps_funding_gas": "ค่าธรรมเนียมบน Arbitrum ชำระด้วย ETH รับ %feeETH% ETH (%feeFiat%)"
 "Not Enough Funds": "เงินไม่เพียงพอ"
 "Unsupported Token": "ไม่รองรับโทเคนนี้"
 "PerpsReviewUpdated": "ราคาได้รับการอัปเดตแล้ว ตรวจสอบคำสั่งอีกครั้งก่อนยืนยัน"
@@ -2346,8 +2360,10 @@ Could not save the image. Please try again.: ไม่สามารถบั�
 "PerpsBridgeFee": "ค่าธรรมเนียมบริดจ์"
 "PerpsFirstWithdrawalFee": "ค่าธรรมเนียมการถอนครั้งแรก"
 "PerpsTotalFees": "ค่าธรรมเนียม USDC รวม"
-"PerpsFeeEstimateHint": "ค่าธรรมเนียมที่มีเครื่องหมาย ≈ เป็นค่าประมาณและอาจเปลี่ยนเมื่อดำเนินการ ค่าธรรมเนียมเครือข่าย Arbitrum จ่ายแยกเป็น ETH"
+"PerpsFeeEstimateHint": "ค่าธรรมเนียมเป็นค่าประมาณและอาจเปลี่ยนเมื่อดำเนินการ ค่าธรรมเนียมเครือข่าย Arbitrum จ่ายแยกเป็น ETH"
 "PerpsUnallocatedCollateral": "หลักประกันที่ยังไม่ได้จัดสรร"
+"PerpsReviewPositionSizeHint": "มูลค่ารวมของสถานะของคุณโดยคำนึงถึงเลเวอเรจ\n\nตัวอย่างเช่น หากคุณลงทุน %collateral% ด้วยเลเวอเรจ %leverage%x ขนาดสถานะของคุณจะเป็น %position_size%\n\nขนาดสุดท้ายอาจแตกต่างเล็กน้อย: ตลาดจะปัดเศษขนาดและดำเนินการคำสั่งที่ราคาปัจจุบัน"
+"PerpsPositionSizeEstimateHint": "ขนาดโพซิชันเป็นค่าประมาณ ตลาดจะปัดเศษขนาดคำสั่งซื้อขาย ขนาดโพซิชันสุดท้ายจึงอาจแตกต่างกัน"
 "PerpsUnallocatedCollateralHint": "การปัดเศษตามขนาดการซื้อขายของตลาดอาจทำให้ USDC บางส่วนอยู่นอกสถานะ เงินนี้ยังอยู่ในบัญชีฟิวเจอร์สของคุณและไม่ใช่ค่าธรรมเนียม"
 "PerpsOnboardingTitle": "ฟิวเจอร์ส\nใน %app_name%!"
 "PerpsOnboardingDescription": "เปิด Long หรือ Short ได้ในไม่กี่แตะ"
@@ -2393,8 +2409,6 @@ Liked: ถูกใจแล้ว
 Disliked: ไม่ถูกใจแล้ว
 $agent_feedback_liked_toast: "ผู้ช่วยจะตอบแบบนี้มากขึ้น"
 $agent_feedback_disliked_toast: "เราจะตรวจสอบเรื่องนี้เพื่อช่วยปรับปรุงผู้ช่วย"
-$agent_voice_pause: "หยุดบันทึกชั่วคราว"
-$agent_voice_resume: "บันทึกต่อ"
 $agent_message_copied: คัดลอกข้อความแล้ว
 $agent_copied: "คัดลอกแล้ว"
 $agent_news_empty: "ยังไม่มีข่าว"
@@ -2405,28 +2419,30 @@ $agent_chats_unavailable: "ไม่สามารถโหลดแชตไ�
 "PerpsBalanceWithdrawalTitle": "ถอนเข้ากระเป๋า"
 "PerpsWithdrawalFromHyperliquid": "จาก Hyperliquid"
 "PerpsWithdrawalToWallet": "ไปยังกระเป๋า Arbitrum"
+"PerpsWithdrawalDestinationWallet": "ไปยังกระเป๋า"
+"PerpsWithdrawalComplete": "ถอนเสร็จสมบูรณ์"
+"PerpsWithdrawalInWallet": "%amount% อยู่ในกระเป๋าของคุณบน Arbitrum แล้ว"
 "PerpsBalanceWithdrawalNote": "USDC จะเข้ากระเป๋า Arbitrum ของคุณภายในไม่กี่นาที 0.03 USDC จะอยู่บน Hyperliquid เพื่อเป็นค่าแก๊สของการถอน"
-"PerpsBalanceWithdrawalUpdated": "ยอดคงเหลือ Hyperliquid ของคุณเปลี่ยนแปลง ตรวจสอบการถอนอีกครั้งก่อนยืนยัน"
+"PerpsBalanceWithdrawalUpdated": "ยอดคงเหลือฟิวเจอร์สของคุณเปลี่ยนแปลงแล้ว ตรวจสอบจำนวนก่อนยืนยัน"
 "PerpsWithdrawalStatus": "สถานะการถอน"
 "PerpsWithdrawalCompleted": "ส่งคำขอถอนแล้ว"
 "PerpsWithdrawalOnItsWay": "USDC กำลังเดินทางไปยังกระเป๋า Arbitrum ของคุณ อาจใช้เวลาสักครู่"
 "PerpsWithdrawalProcessing": "กำลังประมวลผลการถอน การโอนผ่านบริดจ์อาจใช้เวลาสักครู่"
-"PerpsWithdrawalUnknown": "ยังไม่ได้ยืนยันผล ตรวจสอบยอดคงเหลือ Hyperliquid และกระเป๋าของคุณก่อนดำเนินการอย่างอื่น"
-"PerpsAcknowledgeWithdrawalUnknown": "การถอนอาจยังดำเนินการสำเร็จได้ ตรวจสอบยอดคงเหลือ Hyperliquid และกระเป๋าของคุณก่อน การอนุญาตคำสั่งใหม่ไม่ได้ยกเลิกการถอนนี้"
-"PerpsNothingToWithdraw": "ขณะนี้ไม่มียอดที่ถอนได้จาก Hyperliquid"
-"PerpsWithdrawalRejected": "Hyperliquid ปฏิเสธการถอนนี้ USDC ของคุณยังอยู่ในยอดคงเหลือ Hyperliquid"
+"PerpsWithdrawalUnknown": "ยังไม่ยืนยันผล ตรวจสอบยอดคงเหลือฟิวเจอร์สและกระเป๋าเงินของคุณก่อนดำเนินการต่อ"
+"PerpsAcknowledgeWithdrawalUnknown": "การถอนยังอาจสำเร็จได้ ตรวจสอบยอดคงเหลือฟิวเจอร์สและกระเป๋าเงินก่อน การอนุญาตให้ส่งคำสั่งใหม่จะไม่ยกเลิกการถอน"
+"PerpsNothingToWithdraw": "ขณะนี้ไม่มียอดคงเหลือฟิวเจอร์สให้ถอน"
+"PerpsWithdrawalRejected": "Hyperliquid ปฏิเสธการถอนนี้ USDC ของคุณยังอยู่ในยอดคงเหลือฟิวเจอร์ส"
+"PerpsWithdrawalLeftOnBalance": "เงินของคุณยังอยู่ในยอดคงเหลือฟิวเจอร์ส"
 "View your assets and activity": "ดูสินทรัพย์และกิจกรรมของคุณ"
 "Ask AI and follow the news": "ถาม AI และติดตามข่าวสาร"
 $underlying_stock: 'หุ้น %symbol%'
-$agent_support_requested: "คุณขอความช่วยเหลือแล้ว เจ้าหน้าที่จะตอบกลับที่นี่ โดยปกติภายในไม่กี่นาที"
+$agent_support_requested: "เจ้าหน้าที่จะตอบกลับภายในไม่กี่นาที"
 $agent_support_operator_joined: "ฝ่ายสนับสนุนเข้าร่วมแชตแล้ว: %name%"
-$agent_support_closed_operator: "ฝ่ายสนับสนุนปิดคำขอแล้ว จากนี้ผู้ช่วยจะเป็นผู้ตอบ"
+$agent_support_closed_operator: "คำขอของคุณถูกปิดแล้ว"
 $agent_support_closed_inactivity: "คำขอถูกปิดหลังจากไม่มีการตอบกลับเป็นเวลา 48 ชั่วโมง จากนี้ผู้ช่วยจะเป็นผู้ตอบ"
-$agent_support_waiting: "ฝ่ายสนับสนุน · กำลังรอเจ้าหน้าที่"
-$agent_support_with_operator: "ฝ่ายสนับสนุน · %name%"
+$agent_support_waiting: "กำลังรอเจ้าหน้าที่"
 $agent_support_label: "ฝ่ายสนับสนุน"
-$agent_support_badge: "ฝ่ายสนับสนุน %app_name%"
-$agent_support_placeholder: "ข้อความถึงฝ่ายสนับสนุน"
+$agent_support_placeholder: "ข้อความ"
 "PerpsStoryFinaleTitle": "พร้อมลองเทรดฟิวเจอร์สหรือยัง?"
 "PerpsStoryFinaleBody": "เลือกตลาด เปิดสถานะ และติดตามได้โดยตรงใน %app_name%!"
 "PerpsStoryViewMarkets": "ดูตลาด"
@@ -2434,7 +2450,14 @@ Unlink Wallet: ยกเลิกการเชื่อมโยงกระ�
 Confirm Unlinking: ยืนยันการยกเลิกการเชื่อมโยง
 Domain Unlinked: ยกเลิกการเชื่อมโยงโดเมนเรียบร้อยแล้ว
 Drag here to add to the toolbar: ลากมาที่นี่เพื่อเพิ่มลงในแถบเครื่องมือ
-$toolbar_settings_hint: แตะปุ่มค้างไว้แล้วลากเพื่อจัดเรียงแถบใหม่ ปุ่มที่ลากออกจากแถบเครื่องมือจะถูกนำออก ส่วนปุ่มบัญชีจะย้ายไปที่แถบด้านบน
+Switch Wallet: สลับวอลเล็ต
+"Awaiting Resolution": "รอผลการตัดสิน"
+"shares": "หุ้น"
+"Minimum": "ขั้นต่ำ"
+"End Date": "วันที่สิ้นสุด"
+"Options": "ตัวเลือก"
+"Closed": "ปิดแล้ว"
+$toolbar_settings_hint: แตะปุ่มเพื่อวาง หรือแตะ − เพื่อนำออก ลากปุ่มเพื่อวางไว้ที่ใดก็ได้
 $toolbar_full_title: แถบเครื่องมือเต็มแล้ว
 $toolbar_full_hint: นำปุ่มออกหนึ่งปุ่มเพื่อเพิ่มปุ่มใหม่
 $send_only_chain_and_token: ส่งเฉพาะ %symbol%, %tokenSymbol% หรือสินทรัพย์อื่นบน %chain% ไปยังที่อยู่นี้ การส่งโทเคนอื่นจะทำให้สูญหาย
@@ -2462,13 +2485,12 @@ $agent_dictation_microphone_denied_device: "อนุญาตให้เข้
 "PerpsOrderNotPlaced": "ไม่ได้ส่งคำสั่งซื้อขาย USDC ที่โอนไปสำหรับคำสั่งนี้ยังอยู่ในยอดคงเหลือ Hyperliquid"
 $agent_feedback_support_liked_toast: "ขอบคุณ! คะแนนของคุณจะถูกส่งไปยังทีมสนับสนุน"
 $agent_feedback_support_disliked_toast: "ทีมสนับสนุนจะตรวจสอบคำตอบนี้"
-$agent_support_request_message: "ฉันต้องการคุยกับเจ้าหน้าที่"
 $agent_support_contact: "ติดต่อฝ่ายสนับสนุน"
 $agent_support_confirm_title: "เรียกเจ้าหน้าที่หรือไม่?"
-$agent_support_confirm_text: "เจ้าหน้าที่ฝ่ายสนับสนุนจะเห็นแชตนี้และที่อยู่กระเป๋าเงินของคุณ และจะตอบกลับที่นี่"
-$agent_support_confirm_text_no_wallet: "เจ้าหน้าที่ฝ่ายสนับสนุนจะเห็นแชตนี้และจะตอบกลับที่นี่"
+$agent_support_confirm_text: "เจ้าหน้าที่ฝ่ายสนับสนุนจะเห็นแชตนี้ ที่อยู่กระเป๋าเงินของคุณ และรหัสข้อผิดพลาดล่าสุดของแอป และจะตอบกลับในแชตนี้"
+$agent_support_confirm_text_no_wallet: "เจ้าหน้าที่ฝ่ายสนับสนุนจะเห็นแชตนี้และรหัสข้อผิดพลาดล่าสุดของแอป และจะตอบกลับในแชตนี้"
 $agent_support_confirm_action: "เรียก"
-$agent_support_rate_limited: "วันนี้คุณติดต่อฝ่ายสนับสนุนครบสามครั้งแล้ว โปรดลองอีกครั้งพรุ่งนี้ หรือส่งข้อความถึง @mysupport ทาง Telegram"
+$agent_support_rate_limited: "วันนี้คุณติดต่อฝ่ายสนับสนุนบ่อยเกินไป โปรดลองอีกครั้งพรุ่งนี้ หรือส่งข้อความถึง @mysupport ทาง Telegram"
 $agent_news_digests_empty: "ยังไม่มีสรุปข่าว"
 $agent_news_view_all: "ข่าวทั้งหมด"
 $agent_news_view_digests: "สรุปข่าว"
@@ -2485,6 +2507,248 @@ $biometric_recovery_failed: "ไม่สามารถตั้งค่าช
 "$perps_leverage_value": "เลเวอเรจ %value%"
 "$perps_edit_action": "แก้ไข"
 "PerpsRequiresOwnWallet": "สลับไปใช้กระเป๋าเงินของคุณหรือสร้างใหม่เพื่อเริ่มซื้อขาย"
+$system_update_banner_title: "ถึงเวลาอัปเดต %os% แล้ว"
+$system_update_banner_description: "อัปเดตระบบเพื่อช่วยปกป้องกระเป๋าเงินของคุณ"
+$system_update_title: "อัปเดต %os%"
+$system_update_description: "ความปลอดภัยของกระเป๋าเงินขึ้นอยู่กับอุปกรณ์ของคุณ Apple แก้ไขช่องโหว่ของระบบผ่านการอัปเดต หากยังไม่ได้ติดตั้ง อุปกรณ์จะยังเสี่ยงต่อช่องโหว่ที่เป็นที่รู้จัก"
+$system_update_steps_description: "ในแอปการตั้งค่า ไปที่ ทั่วไป → รายการอัปเดตซอฟต์แวร์"
+$system_update_macos_steps_description: "ในการตั้งค่าระบบ ไปที่ ทั่วไป → รายการอัปเดตซอฟต์แวร์"
+$system_update_how_update: "อัปเดตอย่างไร?"
+$system_update_wallet_safe: "จะปกป้องกระเป๋าเงินของฉันได้อย่างไร?"
+$system_update_update_now: "อัปเดตตอนนี้"
+$system_update_recent_attacks: "เรียนรู้เกี่ยวกับการโจมตี iPhone ล่าสุด"
+$agent_support_contact_message: "ติดต่อฝ่ายสนับสนุน"
+$agent_support_chat_title: "ฝ่ายสนับสนุน"
+"Lost access to Telegram?": "เข้าใช้ Telegram ไม่ได้ใช่ไหม?"
+"Remove 2FA": "นำ 2FA ออก"
+"Your recovery phrase can remove Telegram confirmation. It takes 14 days.": "วลีกู้คืนของคุณใช้ยกเลิกการยืนยันผ่าน Telegram ได้ โดยใช้เวลา 14 วัน"
+"The 14-day wait is fixed by the blockchain.": "บล็อกเชนกำหนดระยะเวลารอไว้ที่ 14 วัน"
+"Sending is paused while you wait.": "การส่งจะถูกระงับระหว่างรอ"
+"Progress lives on the blockchain. Come back on any device.": "สถานะถูกบันทึกไว้บนบล็อกเชน คุณจึงดำเนินการต่อจากอุปกรณ์ใดก็ได้"
+"Start Removal": "เริ่มนำออก"
+"Removal Started": "เริ่มการนำออกแล้ว"
+"Nothing is needed from you until the wait is over.": "คุณไม่จำเป็นต้องทำอะไรจนกว่าจะสิ้นสุดระยะเวลารอ"
+"Ready": "พร้อม"
+"Ready to Finish": "พร้อมดำเนินการให้เสร็จ"
+"The 14-day wait is over. Confirm once more and Telegram confirmation is gone.": "ครบระยะเวลารอ 14 วันแล้ว ยืนยันอีกครั้งเพื่อยกเลิกการยืนยันผ่าน Telegram"
+"Request sent": "ส่งคำขอแล้ว"
+"Funds stay locked for 14 days": "เงินจะถูกล็อกไว้ 14 วัน"
+"Unlocks %date%": "ปลดล็อกวันที่ %date%"
+"The wait is over": "สิ้นสุดระยะเวลารอแล้ว"
+"%time% left": "เหลือเวลา %time%"
+"Less than a minute": "น้อยกว่าหนึ่งนาที"
+"Come back and confirm": "กลับมาแล้วยืนยัน"
+"Removal is not automatic - you finish it here": "การนำออกไม่ได้เสร็จสิ้นโดยอัตโนมัติ คุณต้องดำเนินการให้เสร็จที่นี่"
+"Finish Removal": "ดำเนินการนำออกให้เสร็จ"
+"Stop Removal, Keep 2FA": "หยุดและคง 2FA ไว้"
+"Removal Stopped": "หยุดการนำออกแล้ว"
+"Telegram confirmation stays on, and sending works again.": "การยืนยันผ่าน Telegram ยังคงเปิดอยู่ และส่งเงินได้อีกครั้ง"
+"You can start the removal over on %date%.": "คุณสามารถเริ่มการนำออกใหม่ได้ในวันที่ %date%"
+"Did not start this removal? Someone else has your recovery phrase - move your funds to a wallet with a new one.": "คุณไม่ได้เริ่มการนำออกนี้ใช่ไหม? มีคนอื่นรู้วลีกู้คืนของคุณ ให้ย้ายเงินไปยังกระเป๋าที่มีวลีกู้คืนใหม่"
+"Create a New Wallet": "สร้างกระเป๋าใหม่"
+"2FA Removed": "นำ 2FA ออกแล้ว"
+"Your wallet works with the passcode and recovery phrase again.": "กระเป๋าของคุณกลับมาใช้งานด้วยรหัสปลดล็อกและวลีกู้คืนได้อีกครั้ง"
+"Transfers, swaps and staking work as usual.": "การโอน การแลกเปลี่ยน และการสเตกใช้งานได้ตามปกติ"
+"You can connect Telegram again at any time from Security settings.": "คุณสามารถเชื่อมต่อ Telegram อีกครั้งได้ทุกเมื่อในการตั้งค่าความปลอดภัย"
+"Continuing starts the 14-day wait.": "เมื่อดำเนินการต่อ จะเริ่มระยะเวลารอ 14 วัน"
+"Continuing unlinks your Telegram account and ends the second factor.": "เมื่อดำเนินการต่อ จะยกเลิกการเชื่อมต่อบัญชี Telegram และนำปัจจัยยืนยันตัวตนที่สองออก"
+"Continuing stops the countdown. Starting over becomes available in 24 hours.": "เมื่อดำเนินการต่อ จะหยุดการนับถอยหลัง คุณจะเริ่มใหม่ได้ในอีก 24 ชั่วโมง"
+"Stop Removal": "หยุดการนำออก"
+"More Info": "ข้อมูลเพิ่มเติม"
+"Back to Wallet": "กลับไปที่กระเป๋า"
+"Someone started removing your 2FA": "มีคนเริ่มนำ 2FA ของคุณออก"
+"2FA Removal in Progress": "กำลังนำ 2FA ออก"
+"2FA Removal Almost Ready": "การนำ 2FA ออกใกล้พร้อมแล้ว"
+"Completes %date%. Nothing is needed from you until then.": "สิ้นสุดวันที่ %date% คุณไม่จำเป็นต้องทำอะไรจนกว่าจะถึงตอนนั้น"
+"The 14-day wait is over - finish it to unlink Telegram.": "ครบระยะเวลารอ 14 วันแล้ว ดำเนินการให้เสร็จเพื่อยกเลิกการเชื่อมต่อ Telegram"
+"Completes %date%. If this was not you, your recovery phrase is compromised - stop it now and move your funds to a new wallet.": "สิ้นสุดวันที่ %date% หากคุณไม่ได้เป็นผู้เริ่ม แสดงว่าวลีกู้คืนของคุณถูกเปิดเผย ให้หยุดการนำออกแล้วย้ายเงินไปยังกระเป๋าใหม่"
+"The wait is over and it can be finished at any moment. If this was not you, stop it now and move your funds to a new wallet.": "สิ้นสุดระยะเวลารอแล้ว และการนำออกสามารถดำเนินการให้เสร็จได้ทุกเมื่อ หากคุณไม่ได้เป็นผู้เริ่ม ให้หยุดทันทีแล้วย้ายเงินไปยังกระเป๋าใหม่"
+"$mfa_recovery_not_confirmed": "ไม่สามารถยืนยันผลลัพธ์ได้ โปรดตรวจสอบสถานะการกู้คืนก่อนลองอีกครั้ง"
+"State Unavailable": "สถานะไม่พร้อมใช้งาน"
+"The 2FA service did not answer. Check your connection and try again.": "บริการ 2FA ไม่ตอบสนอง โปรดตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง"
+
+Service provided by %provider%: "ให้บริการโดย %provider%"
+Don't show again: "ไม่ต้องแสดงอีก"
+$provider_terms_consent: "รวมถึงการยอมรับ%terms%"
+$provider_terms_extended: "ข้อกำหนดและนโยบายเพิ่มเติม"
+Provider: "ผู้ให้บริการ"
+Third-Party Provider Terms: "ข้อกำหนดของผู้ให้บริการภายนอก"
+$swap_cex_legal_message_with_aml_screening: "โดยการดำเนินการต่อ คุณตกลงตาม %terms% และ %policy% และเข้าใจว่าที่อยู่ในการโอนอาจถูกตรวจสอบกับรายการที่อยู่ที่ถูกตั้งค่าสถานะตาม %aml%"
+$swap_cex_aml_screening_with_provider: "กฎด้านความเสี่ยงและการปฏิบัติตามข้อกำหนดของ %provider%"
 $agent_dictation_release_to_stop: "ปล่อยเพื่อหยุด"
 $agent_dictation_release_to_cancel: "ปล่อยเพื่อยกเลิก"
 $agent_dictation_release_to_send: "ปล่อยเพื่อส่ง"
+$agent_support_confirm_separate_chat_text: "เจ้าหน้าที่ฝ่ายสนับสนุนจะเห็นที่อยู่กระเป๋าเงินของคุณและรหัสข้อผิดพลาดล่าสุดของแอป และจะตอบกลับในแชตแยก"
+$agent_support_confirm_separate_chat_text_no_wallet: "เจ้าหน้าที่ฝ่ายสนับสนุนจะเห็นรหัสข้อผิดพลาดล่าสุดของแอป และจะตอบกลับในแชตแยก"
+Toolbars and Buttons: แถบและปุ่ม
+Top Bar: แถบด้านบน
+Under the Card: ใต้การ์ด
+Bottom Bar: แถบด้านล่าง
+Not Added: ยังไม่ได้เพิ่ม
+$put_under_card: ไว้ใต้การ์ด
+To the Bottom Bar: ไปที่แถบด้านล่าง
+No Room: ไม่มีที่ว่าง
+On the Left: ด้านซ้าย
+On the Right: ด้านขวา
+$card_actions_full_title: ใต้การ์ดไม่มีที่ว่าง
+$search_request_blocked_by_security_policy: "ไม่สามารถดำเนินการคำขอนี้ได้เนื่องจากนโยบายความปลอดภัย"
+"Futures Balance": "ยอดคงเหลือฟิวเจอร์ส"
+"$perps_funding_not_enough": "ไม่เพียงพอ"
+"PerpsBalanceHint": "USDC ที่พร้อมใช้งานในบัญชีฟิวเจอร์สของคุณ ยอดนี้ไม่ได้ใช้ในสถานะใด คุณจึงใช้เปิดการซื้อขายใหม่หรือถอนออกได้"
+$agent_digest_more_below:
+  otherValue: "และอีก %count% ข่าว — อยู่ด้านล่างในฟีด"
+$agent_news_all_caught_up: "🎉 คุณอ่านข่าวใหม่ครบแล้ว"
+$news_explore: "ข่าวคริปโตและสรุปข่าว"
+"PerpsAddingAmount": "กำลังเพิ่ม %amount%"
+"PerpsAddingToBalance": "ไปยังยอดคงเหลือฟิวเจอร์ส โดยปกติใช้เวลาไม่กี่นาที"
+"PerpsRiskDisclosure": "Risk Disclosure"
+"PerpsRiskDisclosureDescription": "Trading futures with leverage involves risk. Your position may be liquidated, and you could lose the entire amount you put in."
+"PerpsRiskDisclosureUnderstand": "I understand the risks."
+"PerpsRiskDisclosureUSPerson": "I confirm that I am not a U.S. Person (as defined in Regulation S under the U.S. Securities Act of 1933), nor am I located in the United States, or acting on behalf of or for the account or benefit of a U.S. Person."
+"$perps_status_close_only": "ฟิวเจอร์สถูกจำกัดในภูมิภาคของคุณ"
+"$perps_status_restricted": "ฟิวเจอร์สไม่พร้อมใช้งานในภูมิภาคของคุณ"
+"PerpsRegionCloseOnly": "การเปิดและเพิ่มสถานะไม่พร้อมใช้งานในภูมิภาคของคุณ คุณยังปิดสถานะและถอนเงินได้"
+"PerpsRegionRestricted": "การเทรดฟิวเจอร์สไม่พร้อมใช้งานในภูมิภาคของคุณ คุณยังถอนยอดคงเหลือฟิวเจอร์สได้"
+"PerpsBalance": "ยอดคงเหลือฟิวเจอร์ส"
+"PerpsBalanceHelp": "USDC ที่ใช้ได้ในบัญชีฟิวเจอร์สของคุณ ส่วนนี้ไม่ได้ใช้ในสถานะใด คุณสามารถใช้เปิดสถานะใหม่หรือถอนได้"
+"PerpsTooLittleToWithdraw": "ยอดไม่พอสำหรับการถอน"
+"PerpsTooLittleToWithdrawHelp": "ถอนได้เมื่อยอดมากกว่า 0.25 USDC การถอนมีค่าใช้จ่าย 0.23 USDC แบ่งเป็นค่าธรรมเนียมบริดจ์ 0.2 และค่าแก๊ส 0.03 การถอนครั้งแรกมีค่าใช้จ่ายสูงกว่า เพราะมีค่าธรรมเนียมครั้งเดียวเพิ่มเติม"
+"PerpsPositionSizeApproximation": "ขนาดสุดท้ายอาจต่างเล็กน้อย ตลาดจะปัดเศษขนาดและดำเนินการตามคำสั่งที่ราคาปัจจุบัน"
+"PerpsFromBalance": "จากยอดคงเหลือฟิวเจอร์ส"
+"PerpsWithdrawalAuthorization": "ถอนจากยอดคงเหลือฟิวเจอร์สไปยังกระเป๋าเงิน"
+"PerpsWithdrawalBridgeHelp": "ค่าธรรมเนียมการโอน USDC ไปยังกระเป๋าเงินของคุณบน Arbitrum อีก 0.03 USDC จะอยู่ในยอดคงเหลือฟิวเจอร์สสำหรับค่าแก๊ส"
+"PerpsReceiveToken": "รับ %token%"
+"PerpsViewOnlyTitle": "กระเป๋าเงินสำหรับดูเท่านั้น"
+"PerpsViewOnlyDescription": "นำเข้ากระเป๋าเงินนี้หรือสลับไปยังกระเป๋าเงินของคุณเพื่อซื้อขาย"
+"PerpsSwitchWalletTitle": "ต้องใช้กระเป๋าเงินหลายเชน"
+"PerpsSwitchWalletDescription": "สลับกระเป๋าเงินหรือสร้างใหม่"
+"PerpsDataOutdated": "อัปเดตข้อมูลไม่สำเร็จ"
+"PerpsDataOutdatedDescription": "พักการซื้อขายและการถอนชั่วคราว"
+"$perps_saved_at": "บันทึกเมื่อ %date%"
+"PerpsWithdrawalFailedTitle": "ถอนเงินไม่สำเร็จ"
+"$perps_withdrawal_failed_status": "%amount% กลับมาอยู่ในยอดคงเหลือฟิวเจอร์สแล้ว"
+"PerpsWithdrawalNotConfirmedTitle": "ยังไม่ยืนยันการถอน"
+"PerpsWithdrawalNotConfirmedDescription": "รีเฟรชสถานะก่อนถอนอีกครั้ง"
+"PerpsWithdrawalTakingLonger": "การถอนใช้เวลานานกว่าปกติ"
+"PerpsWithdrawalUsuallyArrives": "โดยปกติจะได้รับภายในไม่กี่นาที"
+"$perps_withdrawing": "กำลังถอน %amount%"
+"$perps_withdrawal_still_on_way": "%amount% ยังอยู่ระหว่างทางไปยังกระเป๋าเงินของคุณ"
+"PerpsPositionNotConfirmedTitle": "ยังไม่ยืนยันสถานะการซื้อขาย"
+"PerpsPositionNotConfirmedDescription": "รีเฟรชสถานะก่อนซื้อขายอีกครั้ง"
+"$perps_adding": "กำลังเพิ่ม %amount%"
+"PerpsAddingDescription": "เข้ายอดคงเหลือฟิวเจอร์ส โดยปกติใช้เวลาไม่กี่นาที"
+"$perps_opening_status": "กำลังเปิด %position%"
+"$perps_opening_description": "%amount% · อาจใช้เวลาสักครู่"
+"$perps_open_failed_status": "เปิด %position% ไม่สำเร็จ"
+"$perps_toast_opening": "กำลังเปิด %position%"
+"$perps_toast_opened": "เปิด %position% แล้ว"
+"$perps_toast_closing": "กำลังปิด %position%"
+"$perps_toast_increasing": "กำลังเพิ่มขนาด %position%"
+"$perps_toast_reducing": "กำลังลดขนาด %position%"
+"PerpsToastOpenFailed": "เปิดสถานะไม่สำเร็จ"
+"PerpsToastCloseFailed": "ปิดสถานะไม่สำเร็จ"
+"PerpsToastIncreaseFailed": "เพิ่มขนาดสถานะไม่สำเร็จ"
+"PerpsToastReduceFailed": "ลดขนาดสถานะไม่สำเร็จ"
+"PerpsWithdrawalFailedNotice": "การถอนเงินไม่สำเร็จ"
+"$perps_open_failed_balance": "%amount% ยังอยู่ในยอดคงเหลือฟิวเจอร์ส"
+"$perps_feedback_position": "%leverage% %direction% %asset%"
+"$perps_toast_increased": "เพิ่มขนาด %position% แล้ว"
+"$perps_toast_reduced": "ลดขนาด %position% แล้ว"
+"$perps_toast_closed_pnl": "ปิดสถานะแล้ว %pnl%"
+"PerpsTradeTakingLonger": "อาจใช้เวลาไม่กี่นาที"
+"Import": "นำเข้า"
+"Switch": "สลับ"
+"Status": "สถานะ"
+"$perps_review_updated": "**ราคาได้รับการอัปเดตแล้ว**\nตรวจสอบคำสั่งอีกครั้งก่อนยืนยัน"
+"New to Futures?": "เพิ่งเริ่มต้นกับฟิวเจอร์สใช่ไหม?"
+"See how it works in under 1 minute.": "เรียนรู้วิธีใช้งานในเวลาไม่ถึง 1 นาที"
+"How Futures Work": "ฟิวเจอร์สทำงานอย่างไร"
+"$perps_consent_feature_leverage": "เลเวอเรจเพิ่มทั้งกำไรและขาดทุน"
+"$perps_consent_feature_liquidation": "สถานะของคุณอาจถูกบังคับปิด"
+"$perps_consent_feature_availability": "การซื้อขายฟิวเจอร์สไม่พร้อมให้บริการในทุกภูมิภาค"
+"Opening %leverage% %side% %asset%": "กำลังเปิด %leverage% %side% %asset%"
+"%leverage% %side% %asset% Opened": "เปิด %leverage% %side% %asset% แล้ว"
+"Position Didn't Open": "เปิดสถานะไม่สำเร็จ"
+"Closing %leverage% %side% %asset%": "กำลังปิด %leverage% %side% %asset%"
+"Position Didn't Close": "ปิดสถานะไม่สำเร็จ"
+"Increasing %leverage% %side% %asset%": "กำลังเพิ่ม %leverage% %side% %asset%"
+"Position Didn't Increase": "เพิ่มสถานะไม่สำเร็จ"
+"Reducing %leverage% %side% %asset%": "กำลังลด %leverage% %side% %asset%"
+"Position Didn't Reduce": "ลดสถานะไม่สำเร็จ"
+"$perps_feedback_long": "Long"
+"$perps_feedback_short": "Short"
+"$perps_review_updated_title": "ราคาได้รับการอัปเดตแล้ว"
+"$perps_review_updated_message": "ตรวจสอบคำสั่งอีกครั้งก่อนยืนยัน"
+Play: เล่น
+Pause: หยุดชั่วคราว
+"$agent_support_attach": "แนบรูปภาพหรือวิดีโอ"
+"$agent_support_logs_requested": "ฝ่ายสนับสนุนขอไฟล์บันทึกของแอป"
+"$agent_support_logs_explanation": "ไฟล์บันทึกมีข้อมูลแอปและอุปกรณ์ ตัวระบุบัญชี และกิจกรรมในแอป โดยไม่มีวลีกู้คืนหรือคีย์ของคุณ"
+"$agent_support_logs_share": "แชร์ไฟล์บันทึก"
+"$agent_support_logs_shared": "แชร์ไฟล์บันทึกแล้ว"
+"$agent_support_logs_file": "ไฟล์บันทึก"
+"$agent_support_attachment_failed": "แนบไฟล์ไม่สำเร็จ"
+"$agent_support_logs_failed": "เตรียมไฟล์บันทึกไม่สำเร็จ"
+"$agent_support_video": "วิดีโอ"
+"$agent_support_video_too_large": "ส่งวิดีโอได้ไม่เกิน 25 MB"
+"$agent_support_video_failed": "เล่นวิดีโอไม่สำเร็จ"
+"$agent_support_attachment_removed": "ไม่มีให้ใช้งานแล้ว"
+"$agent_support_video_play": "เล่นวิดีโอ"
+"$agent_support_upload_video_too_large": "วิดีโอมีขนาดเกิน 25 MB"
+"$agent_support_upload_too_large": "ไฟล์มีขนาดใหญ่เกินไป"
+"$agent_support_upload_unsupported": "ไม่รองรับไฟล์ประเภทนี้"
+"$agent_support_upload_closed": "ฝ่ายสนับสนุนปิดแชทนี้แล้ว"
+"$agent_support_upload_offline": "ไม่มีการเชื่อมต่อ แตะเพื่อลองอีกครั้ง"
+"$agent_support_upload_failed": "ส่งไม่สำเร็จ แตะเพื่อลองอีกครั้ง"
+"$agent_support_upload_cancel": "ยกเลิกการอัปโหลด"
+No expiry: ไม่มีวันหมดอายุ
+Your address: ที่อยู่ของคุณ
+Scroll To Top: เลื่อนขึ้นบนสุด
+"$perps_operation_finish": "ถอนให้เสร็จ"
+"$perps_operation_in_balance": "เงินอยู่ในยอดคงเหลือฟิวเจอร์สของคุณ"
+"$perps_operation_nothing_changed": "ไม่มีอะไรเปลี่ยนแปลง"
+"$operation_step_deposit": "กำลังส่งเงินฝาก"
+"$operation_step_arrival": "กำลังรอเงินเข้า"
+"$operation_step_authorize": "ยืนยันเพื่อดำเนินการให้เสร็จ"
+"$operation_step_withdraw": "กำลังส่ง"
+"$operation_step_order": "กำลังส่งคำสั่ง"
+"$operation_nothing_spent": "ไม่มีการใช้จ่าย"
+"$operation_check_activity": "ตรวจสอบกิจกรรมในวอลเล็ต"
+"$operation_check_positions": "ตรวจสอบโพซิชันของคุณ"
+"$operation_withdrawing_title": "กำลังถอน %amount%"
+"$operation_withdrawn_title": "ถอน %amount% แล้ว"
+"$operation_withdrawal_failed_title": "ถอน %amount% ไม่สำเร็จ"
+"$operation_live_activity_needs_confirmation": "ต้องการการยืนยันจากคุณ"
+"$operation_live_activity_stopped": "หยุดแล้ว"
+"$operation_live_activity_open_app": "เปิดแอปเพื่อดำเนินการต่อ"
+"$perps_receive_estimate_hint": "จำนวนโดยประมาณ: %amount% จำนวนสุดท้ายขึ้นอยู่กับราคาเมื่อดำเนินการ"
+$card_actions_full_kept_hint: บางตำแหน่งถูกใช้โดยการทำงานที่กระเป๋านี้ใช้ไม่ได้
+"$perps_activity_partially_liquidated": "บังคับปิดบางส่วน %asset%"
+"Position Partially Liquidated": "ถูกบังคับปิดสถานะบางส่วนแล้ว"
+"$perps_partially_liquidated_title": "สถานะบางส่วนถูกปิดโดยอัตโนมัติ"
+"$agent_support_media_warning_title": "ส่งถึงฝ่ายสนับสนุนหรือไม่?"
+"$agent_support_media_warning": "ตรวจสอบให้แน่ใจว่ารูปภาพและวิดีโอของคุณไม่แสดงวลีกู้คืนหรือคีย์ส่วนตัวของคุณ"
+"$agent_support_secret_phrase_warning_title": "พบวลีกู้คืนในข้อความ"
+"$agent_support_secret_phrase_warning": "ดูเหมือนว่าข้อความของคุณมีวลีกู้คืน ฝ่ายสนับสนุนจะไม่ขอวลีนี้จากคุณ และวลีจะถูกลบออกก่อนส่ง"
+"$agent_support_send_anyway": "ส่งต่อเลย"
+"$agent_support_safety_notice": "ฝ่ายสนับสนุนจะไม่ขอวลีกู้คืนหรือคีย์ส่วนตัวของคุณ"
+"$agent_support_close": "ปิดคำขอ"
+"$agent_support_close_confirm_title": "ปิดคำขอหรือไม่?"
+"$agent_support_close_confirm_text": "ฝ่ายสนับสนุนจะหยุดตอบในแชทนี้ และข้อความถัดไปของคุณจะส่งถึงผู้ช่วย"
+"$agent_support_close_failed": "ไม่สามารถปิดคำขอได้ โปรดลองอีกครั้ง"
+"$agent_support_closed_user": "คุณปิดคำขอแล้ว"
+"$agent_support_rating_title": "ฝ่ายสนับสนุนช่วยคุณได้ดีแค่ไหน?"
+"$agent_support_rating_thanks": "ขอบคุณสำหรับการให้คะแนน"
+"$shake_to_report": "เขย่าเพื่อรายงานปัญหา"
+"$shake_to_report_description": "เขย่าโทรศัพท์เพื่อรายงานปัญหาไปยังฝ่ายสนับสนุนพร้อมภาพหน้าจอ"
+"$agent_support_report_title": "รายงานปัญหาหรือไม่?"
+"$agent_support_report_screenshot": "ภาพหน้าจอนี้จะแนบไปกับข้อความของคุณ คุณสามารถลบออกได้ก่อนส่ง"
+"$agent_support_report_action": "รายงาน"
+"$agent_support_reply_minutes": "โดยปกติฝ่ายสนับสนุนจะตอบภายใน %minutes% นาที"
+"$agent_support_back_at": "ฝ่ายสนับสนุนจะกลับมาเวลา %time%"
+"$agent_support_private_key_warning_title": "คีย์ส่วนตัวในข้อความ"
+"$agent_support_private_key_warning": "ดูเหมือนว่าข้อความของคุณมีคีย์ส่วนตัว ฝ่ายสนับสนุนจะไม่ขอคีย์นี้จากคุณ และใครก็ตามที่มีคีย์นี้จะควบคุมกระเป๋าเงินของคุณได้ ส่งเฉพาะเมื่อเป็นแฮชของธุรกรรมเท่านั้น"
+"Current Price": "ราคาปัจจุบัน"
+"$perps_current_price_hint": "ราคามาร์กปัจจุบันของสินทรัพย์ ซึ่งใช้คำนวณกำไรหรือขาดทุนของสถานะของคุณ"
+"$perps_chart_entry": "จุดเข้า"
+"$perps_chart_liquidation": "บังคับปิด"

@@ -16,22 +16,36 @@ import Pill from './Pill';
 import styles from './TimeRangeSelector.module.scss';
 
 interface RangeButtonProps {
-  range: ApiPriceHistoryPeriod;
+  index: number;
   isActive: boolean;
   isSelected: boolean;
   label: string;
-  onClick: (range: ApiPriceHistoryPeriod) => void;
+  onClick: (index: number) => void;
 }
 
-interface OwnProps {
-  value: ApiPriceHistoryPeriod;
+interface BaseProps {
   /** Drops the frosted-glass surface for a flat one, for use on top of an opaque card */
   isPlain?: boolean;
   className?: string;
+}
+
+/** The token chart's ranges */
+interface TokenRangeProps extends BaseProps {
+  value: ApiPriceHistoryPeriod;
+  ranges?: undefined;
+  labels?: undefined;
   onChange: (range: ApiPriceHistoryPeriod) => void;
 }
 
-const TAB_COUNT = TIME_RANGES.length;
+/** Other ranges, which bring their translated labels */
+interface CustomRangeProps<T extends string> extends BaseProps {
+  value: T;
+  ranges: readonly T[];
+  labels: Record<T, string>;
+  onChange: (range: T) => void;
+}
+
+type OwnProps<T extends string> = TokenRangeProps | CustomRangeProps<T>;
 
 // The range value matches the backend (`1D/7D/…`); these are the short display labels
 const RANGE_LABEL_KEYS: Record<ApiPriceHistoryPeriod, string> = {
@@ -43,15 +57,26 @@ const RANGE_LABEL_KEYS: Record<ApiPriceHistoryPeriod, string> = {
   '1D': 'D',
 };
 
-function TimeRangeSelector({ value, isPlain, className, onChange }: OwnProps) {
+function TimeRangeSelector<T extends string>(props: OwnProps<T>) {
+  const { isPlain, className } = props;
   const lang = useLang();
 
-  const activeIndex = Math.max(0, TIME_RANGES.indexOf(value));
+  const ranges: readonly string[] = props.ranges ?? TIME_RANGES;
+  const activeIndex = Math.max(0, ranges.indexOf(props.value));
 
-  const handleCommit = useLastCallback((index: number) => {
-    const range = TIME_RANGES[index];
-    if (range !== undefined) onChange(range);
+  const handleSelect = useLastCallback((index: number) => {
+    if (props.ranges) {
+      const range = props.ranges[index];
+      if (range !== undefined) props.onChange(range);
+    } else {
+      const range = TIME_RANGES[index];
+      if (range !== undefined) props.onChange(range);
+    }
   });
+
+  function getLabel(index: number) {
+    return props.ranges ? props.labels[props.ranges[index]] : lang(RANGE_LABEL_KEYS[TIME_RANGES[index]]);
+  }
 
   const {
     capsuleRef,
@@ -60,13 +85,13 @@ function TimeRangeSelector({ value, isPlain, className, onChange }: OwnProps) {
     renderedActiveIndex,
     pointerHandlers,
   } = useDraggablePill({
-    tabCount: TAB_COUNT,
+    tabCount: ranges.length,
     activeIndex,
-    onCommit: handleCommit,
+    onCommit: handleSelect,
   });
 
   const rootStyle = buildStyle(
-    `--tab-count: ${TAB_COUNT}`,
+    `--tab-count: ${ranges.length}`,
     `--active-index: ${activeIndex}`,
   );
 
@@ -85,14 +110,14 @@ function TimeRangeSelector({ value, isPlain, className, onChange }: OwnProps) {
       {...pointerHandlers}
     >
       <Pill isDragging={isDragging} squeeze={squeeze} />
-      {TIME_RANGES.map((range, index) => (
+      {ranges.map((range, index) => (
         <RangeButton
           key={range}
-          range={range}
+          index={index}
           isActive={renderedActiveIndex === index}
-          isSelected={range === value}
-          label={lang(RANGE_LABEL_KEYS[range])}
-          onClick={onChange}
+          isSelected={range === props.value}
+          label={getLabel(index)}
+          onClick={handleSelect}
         />
       ))}
     </div>
@@ -101,18 +126,22 @@ function TimeRangeSelector({ value, isPlain, className, onChange }: OwnProps) {
 
 export default memo(TimeRangeSelector);
 
-const RangeButton = memo(({
-  range, isActive, isSelected, label, onClick,
-}: RangeButtonProps) => {
+function RangeButtonItem({
+  index, isActive, isSelected, label, onClick,
+}: RangeButtonProps) {
+  const handleClick = useLastCallback(() => onClick(index));
+
   return (
     <button
       type="button"
       role="tab"
       aria-selected={isSelected}
       className={buildClassName(styles.option, isActive && styles.optionActive)}
-      onClick={() => onClick(range)}
+      onClick={handleClick}
     >
       {label}
     </button>
   );
-});
+}
+
+const RangeButton = memo(RangeButtonItem);

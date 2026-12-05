@@ -10,6 +10,7 @@ import { CURRENCIES } from '../../../config';
 import {
   selectAccount,
   selectAllowedOnOffRampCurrencies,
+  selectAreProviderTermsAccepted,
   selectCurrentAccountTokenBalance,
   selectHasMultipleAccounts,
 } from '../../../global/selectors';
@@ -20,15 +21,19 @@ import {
 } from '../../../util/rampCurrencies';
 import resolveSlideTransitionName from '../../../util/resolveSlideTransitionName';
 import { getNativeToken } from '../../../util/tokens';
+import { getRampProviderDocuments } from './helpers/onRamp';
 
 import useAccountSwitcherScreen, { AccountSwitcherScreen } from '../../../hooks/useAccountSwitcherScreen';
 import useAppTheme from '../../../hooks/useAppTheme';
+import useCurrentOrPrev from '../../../hooks/useCurrentOrPrev';
 import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
 import useOffRampUrl from '../hooks/useOffRampUrl';
+import useRampProviderConsent from '../hooks/useRampProviderConsent';
 
 import AccountSwitcherPill from '../../common/AccountSwitcherPill';
 import AccountSwitcherSlide from '../../common/AccountSwitcherSlide';
+import ProviderTermsDialog from '../../common/ProviderTermsDialog';
 import Button from '../../ui/Button';
 import Dropdown, { type DropdownItem } from '../../ui/Dropdown';
 import Modal from '../../ui/Modal';
@@ -52,13 +57,14 @@ interface StateProps {
   baseCurrency: ApiBaseCurrency;
   countryCode?: ApiCountryCode;
   allowedCurrencies?: ApiBaseCurrency[];
+  areProviderTermsAccepted?: boolean;
 }
 
 const ANIMATION_TIMEOUT = 200;
 
 function OffRampWidgetModal({
   chain, requestedCurrency, requestedAmount, address, token, balance, theme, accountId, accountTitle,
-  hasMultipleAccounts, baseCurrency, countryCode, allowedCurrencies,
+  hasMultipleAccounts, baseCurrency, countryCode, allowedCurrencies, areProviderTermsAccepted,
 }: StateProps) {
   const {
     closeOffRampWidgetModal,
@@ -75,10 +81,14 @@ function OffRampWidgetModal({
     () => new Set(getEffectiveRampCurrencies(getOffRampBaselineCurrencies(chain), allowedCurrencies)),
     [chain, allowedCurrencies],
   );
-  const [selectedCurrency, setSelectedCurrency] = useState<ApiBaseCurrency | undefined>(
-    getDefaultRampCurrency(supportedCurrencies, baseCurrency, countryCode),
-  );
+  // Chosen once the modal opens, so a reopened modal never names the provider of the previous choice first
+  const [selectedCurrency, setSelectedCurrency] = useState<ApiBaseCurrency | undefined>();
   const isOpen = Boolean(chain) && Boolean(address);
+  const { provider, isConsentPending, confirmConsent } = useRampProviderConsent(
+    isOpen, chain, selectedCurrency, areProviderTermsAccepted,
+  );
+  // Closing the modal drops the provider, and the dialog still has to play its closing animation
+  const renderedProvider = useCurrentOrPrev(provider, true);
 
   const {
     renderingKey, nextKey, updateNextKey, openSelector, closeSelector,
@@ -86,8 +96,9 @@ function OffRampWidgetModal({
 
   const { url, error, isLoading: isUrlLoading } = useOffRampUrl({
     // Re-checked at build time, not only at dropdown render: the allowed set can shrink while the modal is open
-    isOpen: isOpen && Boolean(selectedCurrency && supportedCurrencies.has(selectedCurrency)),
+    isOpen: isOpen && !isConsentPending && Boolean(selectedCurrency && supportedCurrencies.has(selectedCurrency)),
     currency: selectedCurrency,
+    provider,
     chain,
     address,
     token,
@@ -109,6 +120,7 @@ function OffRampWidgetModal({
       // Recompute the default once the modal opens with the actual chain (e.g. RUB for RU users on TON)
       setSelectedCurrency(getDefaultRampCurrency(supportedCurrencies, baseCurrency, countryCode, requestedCurrency));
     } else {
+      setSelectedCurrency(undefined);
       setIsAnimationInProgress(true);
       setIsIframeLoading(true);
     }
@@ -129,7 +141,8 @@ function OffRampWidgetModal({
       return;
     }
 
-    if (!selectedCurrency || !supportedCurrencies.has(selectedCurrency)) {
+    // The open transition above picks the first currency, and an empty allowed set closes the modal above
+    if (selectedCurrency && !supportedCurrencies.has(selectedCurrency)) {
       setSelectedCurrency(getDefaultRampCurrency(supportedCurrencies, baseCurrency, countryCode));
     }
   }, [isOpen, supportedCurrencies, selectedCurrency, baseCurrency, countryCode]);
@@ -269,23 +282,33 @@ function OffRampWidgetModal({
   }
 
   return (
-    <Modal
-      isOpen={isOpen}
-      dialogClassName={styles.modalDialog}
-      onClose={closeOffRampWidgetModal}
-      onCloseAnimationEnd={updateNextKey}
-    >
-      <Transition
-        name={resolveSlideTransitionName()}
-        className={buildClassName(modalStyles.transition, modalStyles.transition_stableScroll, 'custom-scroll')}
-        slideClassName={modalStyles.transitionSlide}
-        activeKey={renderingKey}
-        nextKey={nextKey}
-        onStop={updateNextKey}
+    <>
+      <Modal
+        isOpen={isOpen}
+        dialogClassName={styles.modalDialog}
+        onClose={closeOffRampWidgetModal}
+        onCloseAnimationEnd={updateNextKey}
       >
-        {renderContent}
-      </Transition>
-    </Modal>
+        <Transition
+          name={resolveSlideTransitionName()}
+          className={buildClassName(modalStyles.transition, modalStyles.transition_stableScroll, 'custom-scroll')}
+          slideClassName={modalStyles.transitionSlide}
+          activeKey={renderingKey}
+          nextKey={nextKey}
+          onStop={updateNextKey}
+        >
+          {renderContent}
+        </Transition>
+      </Modal>
+      {renderedProvider && (
+        <ProviderTermsDialog
+          isOpen={isConsentPending}
+          {...getRampProviderDocuments(renderedProvider, lang.code)}
+          onContinue={confirmConsent}
+          onCancel={closeOffRampWidgetModal}
+        />
+      )}
+    </>
   );
 }
 
@@ -300,7 +323,7 @@ export default memo(withGlobal((global): StateProps => {
   const chain = offRampWidgetModal?.chain;
 
   const token = chain ? getNativeToken(chain) : undefined;
-  const balance = token?.slug ? selectCurrentAccountTokenBalance(global, token.slug) : undefined;
+  const balance = token?.tokenId ? selectCurrentAccountTokenBalance(global, token.tokenId) : undefined;
 
   return {
     chain,
@@ -316,5 +339,6 @@ export default memo(withGlobal((global): StateProps => {
     baseCurrency,
     countryCode,
     allowedCurrencies: selectAllowedOnOffRampCurrencies(global),
+    areProviderTermsAccepted: selectAreProviderTermsAccepted(global),
   };
 })(OffRampWidgetModal));

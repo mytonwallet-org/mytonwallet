@@ -46,17 +46,17 @@ function BalanceWithdrawal({ isActive, trade }: OwnProps) {
 
   return (
     <>
-      <ModalHeader title={lang('PerpsBalanceWithdrawalTitle')} onClose={cancelPerpsTrade} />
+      <ModalHeader
+        title={lang('PerpsBalanceWithdrawalTitle')}
+        onBackButtonClick={cancelPerpsTrade}
+        onClose={cancelPerpsTrade}
+      />
       {balanceWithdrawal && (
         <div className={buildClassName(modalStyles.transitionContent, styles.content)}>
           <BalanceWithdrawalSummary withdrawal={balanceWithdrawal} />
 
-          <div className={styles.cardGroup}>
-            <WithdrawalDetails withdrawal={balanceWithdrawal} />
-            <p className={styles.cardNote}>{lang('PerpsBalanceWithdrawalNote')}</p>
-          </div>
-
           {reviewNotice && !error && <WarningMessage>{lang(reviewNotice)}</WarningMessage>}
+          <WithdrawalDetails withdrawal={balanceWithdrawal} isReview />
           {error && <ErrorText error={error} />}
 
           <ModalFooter>

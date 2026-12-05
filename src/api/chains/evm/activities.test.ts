@@ -19,11 +19,6 @@ import { fetchActivityDetails, fetchActivitySlice, fetchEvmTxs, transformEvmTxTo
 import { normalizeAddress } from './address';
 import { fetchNftByAddress } from './nfts';
 
-jest.mock('../../../config', () => ({
-  ...jest.requireActual('../../../config'),
-  IS_PERPS_ENABLED: true,
-}));
-
 // Mock only the network call; keep isNegativeCacheableStatus real so the adapter's classification
 // is exercised end to end.
 jest.mock('../../../util/fetch', () => ({
@@ -32,6 +27,7 @@ jest.mock('../../../util/fetch', () => ({
 }));
 
 jest.mock('../../common/accounts', () => ({
+  ...jest.requireActual('../../common/accounts'),
   fetchStoredAccount: jest.fn(),
 }));
 
@@ -169,7 +165,7 @@ describe('fetchEvmTxs untrackable handling', () => {
     setNegVerdictCacheFlag(true);
     fetchJsonMock.mockRejectedValue(new ApiServerError('bad fungible filter', 422));
 
-    await expect(fetchEvmTxs({ ...BASE, address: '0xuser', slug: 'ethereum-0xtoken' }))
+    await expect(fetchEvmTxs({ ...BASE, address: '0xuser', tokenId: 'ethereum-0xtoken' }))
       .rejects.toBeInstanceOf(ApiServerError);
     expect(untrackableRegistry.has('mainnet', '0xuser')).toBe(false);
   });
@@ -266,7 +262,7 @@ describe('transformEvmTxToUnified on allowance transactions', () => {
       isIncoming: false,
       fromAddress: OWNER,
       toAddress: SPENDER,
-      slug: 'ethereum-0xa27ec000',
+      tokenId: 'ethereum:0xA27EC0006e59f245217Ff08CD52A7E8b169E62D2',
     });
   });
 
@@ -350,7 +346,7 @@ describe('transformEvmTxToUnified on token mints', () => {
       isIncoming: true,
       fromAddress: OWNER,
       toAddress: OWNER,
-      slug: 'ethereum-0xa27ec000',
+      tokenId: 'ethereum:0xA27EC0006e59f245217Ff08CD52A7E8b169E62D2',
     });
   });
 
@@ -360,7 +356,7 @@ describe('transformEvmTxToUnified on token mints', () => {
     expect(activity).toMatchObject({
       type: 'mint',
       amount: MINTED_AMOUNT,
-      slug: 'ethereum-0xa27ec000',
+      tokenId: 'ethereum:0xA27EC0006e59f245217Ff08CD52A7E8b169E62D2',
     });
   });
 
@@ -397,7 +393,7 @@ describe('transformEvmTxToUnified on token mints', () => {
     expect(activity).toMatchObject({
       kind: 'transaction',
       type: 'perps_withdraw',
-      slug: ARBITRUM_USDC_MAINNET.slug,
+      tokenId: ARBITRUM_USDC_MAINNET.tokenId,
       fromAddress: normalizeAddress(PERPS_HYPERCORE_BRIDGE_RELAYER),
       amount: MINTED_AMOUNT,
       isIncoming: true,
@@ -468,7 +464,7 @@ describe('transformEvmTxToUnified on perps deposits', () => {
     expect(activity).toMatchObject({
       kind: 'transaction',
       type: 'perps_deposit',
-      slug: ARBITRUM_USDC_MAINNET.slug,
+      tokenId: ARBITRUM_USDC_MAINNET.tokenId,
       amount: -NET_DEPOSIT,
       isIncoming: false,
       toAddress: normalizeAddress(PERPS_CCTP_EXTENSION_ADDRESS),
@@ -618,7 +614,7 @@ describe('transformEvmTxToUnified on gasless transfers', () => {
       fromAddress: normalizeAddress(OWNER),
       toAddress: normalizeAddress(RECIPIENT),
       amount: -TRANSFER_AMOUNT,
-      slug: ARBITRUM_USDC_MAINNET.slug,
+      tokenId: ARBITRUM_USDC_MAINNET.tokenId,
       isIncoming: false,
       fee: FEE_AMOUNT,
       extra: { isGasless: true },
@@ -671,9 +667,9 @@ describe('transformEvmTxToUnified on gasless swaps', () => {
   const ARB_ADDRESS = '0x912ce59144191c1204e64559fe8253a0e49e6548';
 
   beforeEach(() => {
-    jest.spyOn(tokenApi, 'getTokenBySlug').mockImplementation((slug) => ({
-      slug,
-      decimals: slug === ARBITRUM_USDC_MAINNET.slug ? 6 : 18,
+    jest.spyOn(tokenApi, 'getTokenById').mockImplementation((tokenId) => ({
+      tokenId,
+      decimals: tokenId === ARBITRUM_USDC_MAINNET.tokenId ? 6 : 18,
       symbol: 'T',
       name: 'T',
       chain: 'arbitrum',
@@ -772,7 +768,7 @@ describe('transformEvmTxToUnified on gasless swaps', () => {
 
     expect(activity).toMatchObject({
       kind: 'swap',
-      from: ARBITRUM_USDC_MAINNET.slug,
+      from: ARBITRUM_USDC_MAINNET.tokenId,
       fromAmount: '1',
       toAmount: '5',
       networkFee: '0.021319',
@@ -790,9 +786,9 @@ describe('transformEvmTxToUnified on gasless swaps', () => {
       id: '1::backend-swap',
       kind: 'swap',
       timestamp: 1,
-      from: ARBITRUM_USDC_MAINNET.slug,
+      from: ARBITRUM_USDC_MAINNET.tokenId,
       fromAmount: '1',
-      to: 'arbitrum-0x912ce591',
+      to: 'arbitrum:0x912CE59144191C1204E64559FE8253a0e49E6548',
       toAmount: '5',
       fromAddress: OWNER,
       networkFee: '0',

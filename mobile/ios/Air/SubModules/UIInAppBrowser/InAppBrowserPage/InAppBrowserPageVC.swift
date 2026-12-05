@@ -105,6 +105,12 @@ final class InAppBrowserPageVC: WViewController {
     private var titleObserver: NSKeyValueObservation?
     private var backObserver: NSKeyValueObservation?
     private lazy var downloadManager = DownloadManager(presentingViewController: self)
+    private var loadFailureView: UIView?
+    private var canDismissLoadFailure = false
+    /// The page a failed load was opening, which Reload and Open in Safari open again
+    private var failedUrl: URL?
+    /// The failed URL is a page the web view cannot show, only Safari: a reload retries the page beneath the error
+    private var isFailedUrlSafariOnly = false
 
     isolated deinit {
         webView?.configuration.userContentController.removeScriptMessageHandler(forName: "inAppBrowserHandler")
@@ -236,14 +242,18 @@ final class InAppBrowserPageVC: WViewController {
                 }
             }
         }
-        self.backObserver = webView?.observe(\.canGoBack) { [weak self] webView, _ in
-            Task { @MainActor in
-                if let self {
-                    self.state.canGoBack = webView.canGoBack
-                    self.delegate?.inAppBrowserPageStateChanged(self)
-                }
-            }
+        self.backObserver = webView?.observe(\.canGoBack) { [weak self] _, _ in
+            Task { @MainActor in self?.updateBackState() }
         }
+    }
+
+    private func updateBackState() {
+        // A swipe goes back in WebKit's history and would skip the page beneath the error
+        webView?.allowsBackForwardNavigationGestures = !canDismissLoadFailure
+        let canGoBack = canDismissLoadFailure || webView?.canGoBack == true
+        guard state.canGoBack != canGoBack else { return }
+        state.canGoBack = canGoBack
+        delegate?.inAppBrowserPageStateChanged(self)
     }
 
     private func updateTheme() {
@@ -253,7 +263,17 @@ final class InAppBrowserPageVC: WViewController {
     }
 
     func reload() {
-        webView?.reload()
+        if isFailedUrlSafariOnly {
+            // Without a page beneath, the error and its Safari button are all the tab has
+            guard webView?.backForwardList.currentItem != nil else { return }
+            hideLoadFailure()
+            webView?.reload()
+        } else if let failedUrl {
+            hideLoadFailure()
+            navigate(to: failedUrl)
+        } else {
+            webView?.reload()
+        }
     }
 
     func navigate(to url: URL) {
@@ -261,7 +281,11 @@ final class InAppBrowserPageVC: WViewController {
     }
 
     func goBackInHistory() {
-        webView?.goBack()
+        if canDismissLoadFailure {
+            hideLoadFailure()
+        } else {
+            webView?.goBack()
+        }
     }
 
     func hasOrigin(_ origin: String) -> Bool {
@@ -306,7 +330,8 @@ final class InAppBrowserPageVC: WViewController {
         InAppBrowserPageConfig(
             url: url,
             injectDappConnect: config.injectDappConnect,
-            historyTag: config.historyTag
+            historyTag: config.historyTag,
+            isOpenedByPage: true
         )
     }
 
@@ -335,9 +360,14 @@ final class InAppBrowserPageVC: WViewController {
         }
     }
 
+    private var safariUrl: URL? {
+        let url = failedUrl ?? state.url
+        return ["http", "https"].contains(url.scheme?.lowercased()) ? url : nil
+    }
+
     func openInSafari() {
-        guard UIApplication.shared.canOpenURL(state.url) else { return }
-        UIApplication.shared.open(state.url, options: [:], completionHandler: nil)
+        guard let url = safariUrl, UIApplication.shared.canOpenURL(url) else { return }
+        UIApplication.shared.open(url, options: [:], completionHandler: nil)
     }
 
     func copyUrl() {
@@ -400,12 +430,85 @@ extension InAppBrowserPageVC: WKNavigationDelegate, WKUIDelegate {
         }
     }
 
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        hideLoadFailure()
+    }
+
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+        showLoadFailure(error)
     }
 
     func webView(_ webView: WKWebView,
                         didFailProvisionalNavigation navigation: WKNavigation!,
                         withError error: any Error) {
+        showLoadFailure(error, isProvisional: true)
+    }
+
+    /// WebKit shows nothing for a page it fails to load, so the page says so and offers to retry
+    private func showLoadFailure(_ error: any Error, isProvisional: Bool = false, isSafariOnly: Bool = false) {
+        guard isInAppBrowserLoadFailureShown(error), let webView else { return }
+        let error = error as NSError
+        log.error("in-app browser load failed: \(error.domain, .public) (\(error.code))")
+        canDismissLoadFailure = isProvisional && webView.backForwardList.currentItem != nil
+        let failingUrl = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL
+        failedUrl = failingUrl.flatMap { ["http", "https"].contains($0.scheme?.lowercased()) ? $0 : nil }
+            ?? webView.url ?? config.url
+        isFailedUrlSafariOnly = isSafariOnly
+        loadFailureView?.removeFromSuperview()
+
+        let messageLabel = UILabel()
+        // An error the app makes itself has no localized description, only "NSURLErrorDomain error -1002"
+        messageLabel.text = error.userInfo[NSLocalizedDescriptionKey] as? String ?? lang("Cannot open this page in the app")
+        messageLabel.textAlignment = .center
+        messageLabel.textColor = .air.secondaryLabel
+        messageLabel.applyTextStyle(.body)
+        messageLabel.numberOfLines = 0
+
+        let reloadButton = UIButton(configuration: .plain())
+        reloadButton.configuration?.title = lang("Reload Page")
+        reloadButton.accessibilityIdentifier = "browser_load_error_reload"
+        reloadButton.isHidden = isSafariOnly
+        reloadButton.addAction(UIAction { [weak self] _ in self?.reload() }, for: .primaryActionTriggered)
+
+        let openInSafariButton = UIButton(configuration: .plain())
+        openInSafariButton.configuration?.title = lang("Open in Safari")
+        openInSafariButton.isHidden = safariUrl == nil
+        openInSafariButton.accessibilityIdentifier = "browser_load_error_open_in_safari"
+        openInSafariButton.addAction(UIAction { [weak self] _ in self?.openInSafari() }, for: .primaryActionTriggered)
+
+        let stack = UIStackView(arrangedSubviews: [messageLabel, reloadButton, openInSafariButton])
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = 8
+        stack.setCustomSpacing(16, after: messageLabel)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        let failureView = UIView()
+        failureView.backgroundColor = .air.background
+        failureView.accessibilityIdentifier = "browser_load_error"
+        failureView.translatesAutoresizingMaskIntoConstraints = false
+        failureView.addSubview(stack)
+        view.addSubview(failureView)
+        NSLayoutConstraint.activate([
+            failureView.topAnchor.constraint(equalTo: webView.topAnchor),
+            failureView.leadingAnchor.constraint(equalTo: webView.leadingAnchor),
+            failureView.trailingAnchor.constraint(equalTo: webView.trailingAnchor),
+            failureView.bottomAnchor.constraint(equalTo: webView.bottomAnchor),
+            stack.centerYAnchor.constraint(equalTo: failureView.centerYAnchor),
+            stack.leadingAnchor.constraint(equalTo: failureView.layoutMarginsGuide.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: failureView.layoutMarginsGuide.trailingAnchor),
+        ])
+        loadFailureView = failureView
+        updateBackState()
+    }
+
+    private func hideLoadFailure() {
+        loadFailureView?.removeFromSuperview()
+        loadFailureView = nil
+        failedUrl = nil
+        isFailedUrlSafariOnly = false
+        canDismissLoadFailure = false
+        updateBackState()
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse) async -> WKNavigationResponsePolicy {
@@ -421,11 +524,19 @@ extension InAppBrowserPageVC: WKNavigationDelegate, WKUIDelegate {
             return .cancel
         }
 
-        switch resolveInAppBrowserNavigationUrlRouting(
+        let routing = resolveInAppBrowserNavigationUrlRouting(
             url,
             isMainFrame: navigationAction.sourceFrame.isMainFrame,
-            shouldOpenInNewPage: navigationAction.targetFrame == nil
-        ) {
+            shouldOpenInNewPage: navigationAction.targetFrame == nil,
+            // WebKit reports no tap (a scripted `a.click()` is `.linkActivated` too), so only the first load of a tab
+            // the app opened may leave for Safari, as an Agent link to X does
+            mayOpenSystemBrowser: !config.isOpenedByPage && webView.backForwardList.currentItem == nil
+        )
+        if navigationAction.targetFrame?.isMainFrame == false {
+            return routing == .allow ? .allow : .cancel
+        }
+
+        switch routing {
         // Returning `.cancel` is the whole mechanism: the navigation never starts. Never call
         // `webView.stopLoading()` here - it aborts every in-flight load of the page (lazy JS
         // chunks, fetches), not just the navigation being refused. A sub-frame `about:blank`
@@ -439,7 +550,20 @@ extension InAppBrowserPageVC: WKNavigationDelegate, WKUIDelegate {
             }
             return .cancel
         case .openSystemUrl:
-            openSystemUrl(url)
+            await openOutsideBrowser(url, from: webView)
+            return .cancel
+        case .openSystemBrowser(let browserUrl):
+            await openOutsideBrowser(browserUrl, from: webView)
+            return .cancel
+        case .offerSystemBrowser(let browserUrl):
+            // Another window's script can navigate this tab: it may not put its link under this tab's address
+            if navigationAction.targetFrame != nil, navigationAction.sourceFrame.webView === webView {
+                showLoadFailure(
+                    URLError(.unsupportedURL, userInfo: [NSURLErrorFailingURLErrorKey: browserUrl]),
+                    isProvisional: true,
+                    isSafariOnly: true
+                )
+            }
             return .cancel
         case .openNewPage:
             openNewPage(url: url)
@@ -447,13 +571,23 @@ extension InAppBrowserPageVC: WKNavigationDelegate, WKUIDelegate {
         case .allow:
             return .allow
         case .ignore:
+            if navigationAction.targetFrame != nil, webView.backForwardList.currentItem == nil {
+                showLoadFailure(URLError(.unsupportedURL))
+            }
             return .cancel
         }
     }
 
-    private func openSystemUrl(_ url: URL) {
+    private func openOutsideBrowser(_ url: URL, from webView: WKWebView) async {
+        var opened = false
         if UIApplication.shared.canOpenURL(url) {
-            UIApplication.shared.open(url, options: [:])
+            opened = await UIApplication.shared.open(url)
+        }
+        guard webView.backForwardList.currentItem == nil else { return }
+        if opened {
+            delegate?.inAppBrowserPageWantsClose(self)
+        } else {
+            showLoadFailure(URLError(.unsupportedURL, userInfo: [NSURLErrorFailingURLErrorKey: url]))
         }
     }
 
@@ -461,7 +595,7 @@ extension InAppBrowserPageVC: WKNavigationDelegate, WKUIDelegate {
         guard navigationAction.sourceFrame.isMainFrame else { return nil }
 
         switch resolveInAppBrowserWebKitPopupUrlRouting(navigationAction.request.url) {
-        case .consume, .allow, .ignore:
+        case .consume, .allow, .ignore, .openSystemBrowser, .offerSystemBrowser:
             return nil
         case .handleDeeplink(let source):
             if let url = navigationAction.request.url {
@@ -471,8 +605,8 @@ extension InAppBrowserPageVC: WKNavigationDelegate, WKUIDelegate {
             }
             return nil
         case .openSystemUrl:
-            if let url = navigationAction.request.url {
-                openSystemUrl(url)
+            if let url = navigationAction.request.url, UIApplication.shared.canOpenURL(url) {
+                UIApplication.shared.open(url)
             }
             return nil
         case .openNewPage:

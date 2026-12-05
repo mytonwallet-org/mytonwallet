@@ -39,7 +39,7 @@ final class PerpsOnboardingBannerCell: UICollectionViewCell, UIGestureRecognizer
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        accessibilityIdentifier = "perps.onboarding.banner"
+        accessibilityIdentifier = "futures_home_onboarding_banner"
         contentView.layer.cornerRadius = 26
         contentView.layer.cornerCurve = .continuous
         contentView.clipsToBounds = true
@@ -56,20 +56,20 @@ final class PerpsOnboardingBannerCell: UICollectionViewCell, UIGestureRecognizer
         bannerBackgroundView.addSubview(artwork)
 
         titleLabel.accessibilityTraits.insert(.header)
-        titleLabel.accessibilityIdentifier = "perps.onboarding.title"
-        descriptionLabel.accessibilityIdentifier = "perps.onboarding.description"
+        titleLabel.accessibilityIdentifier = "futures_home_onboarding_title"
+        descriptionLabel.accessibilityIdentifier = "futures_home_onboarding_description"
         for label in [titleLabel, descriptionLabel] { label.numberOfLines = 0 }
         illustration.contentMode = .scaleAspectFit
         illustration.isAccessibilityElement = false
-        illustration.accessibilityIdentifier = "perps.onboarding.illustration"
+        illustration.accessibilityIdentifier = "futures_home_onboarding_illustration"
         button.setTitle(lang("PerpsOnboardingOpen"), for: .normal)
         button.layer.cornerRadius = 26
-        button.accessibilityIdentifier = "perps.onboarding.open"
+        button.accessibilityIdentifier = "futures_home_onboarding_open"
         button.addAction(UIAction { [weak self] _ in self?.onOpen?() }, for: .touchUpInside)
         closeButton.setImage(UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold)), for: .normal)
         closeButton.tintColor = .white.withAlphaComponent(0.92)
         closeButton.accessibilityLabel = lang("Close")
-        closeButton.accessibilityIdentifier = "perps.onboarding.dismiss"
+        closeButton.accessibilityIdentifier = "futures_home_onboarding_dismiss"
         closeButton.addAction(UIAction { [weak self] _ in self?.onDismiss?() }, for: .touchUpInside)
         let closeBackground = UIView()
         closeBackground.backgroundColor = .white.withAlphaComponent(0.18)

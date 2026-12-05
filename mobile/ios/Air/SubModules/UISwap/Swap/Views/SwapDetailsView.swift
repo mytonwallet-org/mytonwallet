@@ -44,7 +44,7 @@ private let swapDetailsInfoButtonOffset = CGSize(width: 0, height: 1.333)
     
     var feeDetails: ExplainedTransferFee? {
         guard let displayEstimate, let fromToken,
-              let nativeToken = TokenStore.tokens[fromToken.nativeTokenSlug] else {
+              let nativeToken = TokenStore.tokens[fromToken.nativeTokenId] else {
             return nil
         }
         let explainedFee = explainSwapFee(.init(
@@ -54,7 +54,7 @@ private let swapDetailsInfoButtonOffset = CGSize(width: 0, height: 1.333)
             realNetworkFee: displayEstimate.realNetworkFee,
             dieselStatus: displayEstimate.dieselStatus,
             dieselFee: displayEstimate.dieselFee,
-            nativeTokenInBalance: inputModel.$account.balances[nativeToken.slug]
+            nativeTokenInBalance: inputModel.$account.balances[nativeToken.tokenId]
         ))
         return explainedFee.networkFeeDetails
     }
@@ -110,7 +110,8 @@ struct SwapDetailsView: View {
                     InfoButton(
                         title: lang("Slippage"),
                         message: lang("$swap_slippage_tooltip1") + "\n\n" + lang("$swap_slippage_tooltip2"),
-                        offset: swapDetailsInfoButtonOffset
+                        offset: swapDetailsInfoButtonOffset,
+                        identifier: "swap_slippage_info_button"
                     )
                 }
                 
@@ -181,7 +182,7 @@ struct SwapDetailsView: View {
     @ViewBuilder
     var blockchainFeeRow: some View {
         if let displayEstimate, let sellingToken {
-            let nativeToken = TokenStore.tokens[sellingToken.nativeTokenSlug]
+            let nativeToken = TokenStore.tokens[sellingToken.nativeTokenId]
             let feeDetails = model.feeDetails
             if let nativeToken, let feeDetails {
                 SwapBlockchainFeeRow(nativeToken: nativeToken, feeDetails: feeDetails) {
@@ -195,7 +196,7 @@ struct SwapDetailsView: View {
                         isError: isFeeError
                     )
                 }
-            } else if let tonToken = TokenStore.tokens[TONCOIN_SLUG] {
+            } else if let tonToken = TokenStore.tokens[TONCOIN_TOKEN_ID] {
                 SwapBlockchainFeeRow(nativeToken: nil, feeDetails: nil) {
                     let fee = isFeeError || sellingToken.chain != .ton ? displayEstimate.networkFee : displayEstimate.realNetworkFee
                     let feeAmountString = DecimalAmount.fromDouble(fee.value, tonToken).formatted(.fee)
@@ -216,7 +217,7 @@ struct SwapDetailsView: View {
         if let displayEstimate {
             SwapDetailCell {
                 SwapDetailLabel(title: lang("Price Impact")) {
-                    InfoButton(title: lang("Price Impact"), message: lang("$swap_price_impact_tooltip1") + "\n\n" +  lang("$swap_price_impact_tooltip2"), offset: swapDetailsInfoButtonOffset)
+                    InfoButton(title: lang("Price Impact"), message: lang("$swap_price_impact_tooltip1") + "\n\n" +  lang("$swap_price_impact_tooltip2"), offset: swapDetailsInfoButtonOffset, identifier: "swap_price_impact_info_button")
                 }
             } value: {
                 HStack(spacing: 3) {
@@ -245,11 +246,11 @@ struct SwapDetailsView: View {
         if let displayEstimate, let buyingToken {
             SwapDetailCell {
                 SwapDetailLabel(title: lang("Minimum Received")) {
-                    InfoButton(title: lang("Minimum Received"), message: lang("$swap_minimum_received_tooltip2"), offset: swapDetailsInfoButtonOffset)
+                    InfoButton(title: lang("Minimum Received"), message: lang("$swap_minimum_received_tooltip2"), offset: swapDetailsInfoButtonOffset, identifier: "swap_minimum_received_info_button")
                 }
             } value: {
-                let minAmount = DecimalAmount.fromDouble(displayEstimate.toMinAmount.value, buyingToken)
-                Text(minAmount.formatted(.baseCurrencyHighPrecision, roundHalfUp: false))
+                let minAmount = TokenAmount(displayEstimate.toMinAmount.exactBigintAmount(decimals: buyingToken.decimals), buyingToken)
+                Text(minAmount.formatted(.defaultAdaptive, roundHalfUp: false))
                     .textStyle(
                         .body,
                         content: .technical,
@@ -333,6 +334,7 @@ private struct SwapFeeDetailsInfoButton: View {
             .offset(swapDetailsInfoButtonOffset)
             .accessibilityLabel(lang("Blockchain Fee Details"))
             .accessibilityHint(lang("Shows more information"))
+            .accessibilityIdentifier("swap_fee_details_button")
         }
     }
 

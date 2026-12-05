@@ -22,6 +22,10 @@ $avatarSize: 2.625rem;
   background: linear-gradient(to bottom, var(--start-color) 0%, var(--end-color) 100%);
 }
 
+.awaitingImage {
+  background: none;
+}
+
 .imageWrapper {
   position: absolute;
   inset: 0;
