@@ -1,6 +1,6 @@
 //
 //  IntroView.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by nikstar on 04.09.2025.
 //

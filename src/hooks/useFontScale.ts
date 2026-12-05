@@ -1,5 +1,6 @@
 import { type ElementRef, useRef } from '../lib/teact/teact';
 
+import { requestForcedReflow } from '../lib/fasterdom/fasterdom';
 import { suppressStrict } from '../lib/fasterdom/stricterdom';
 import buildClassName from '../util/buildClassName';
 import useLastCallback from './useLastCallback';
@@ -12,12 +13,30 @@ const FULL_SIZE_STEP = Math.round((1 - MIN_SIZE_SCALE) / SCALE_STEP);
 function useFontScale(inputRef: ElementRef<HTMLElement>, shouldGetParentWidth?: boolean) {
   const isFontChangedRef = useRef(false);
   const measureEl = useRef(document.createElement('div'));
+  const isMeasurePendingRef = useRef(false);
 
+  // Measures after the layout effects of the frame, since an ancestor's layout effect may still show the text or
+  // change the width it gets, as `Transition` does with its slides
   const updateFontScale = useLastCallback(() => {
-    const input = inputRef.current;
+    if (isMeasurePendingRef.current) return;
 
-    suppressStrict(() => {
-      if (!input?.offsetParent) return;
+    isMeasurePendingRef.current = true;
+    requestForcedReflow(() => {
+      isMeasurePendingRef.current = false;
+
+      const input = inputRef.current;
+      const scale = measureFontScale(input);
+      if (scale === undefined) return undefined;
+
+      return () => {
+        input!.style.setProperty('--font-size-scale', scale.toString());
+      };
+    });
+  });
+
+  function measureFontScale(input?: HTMLElement): number | undefined {
+    return suppressStrict(() => {
+      if (!input?.offsetParent) return undefined;
 
       let { clientWidth: width } = shouldGetParentWidth ? input.parentElement! : input;
 
@@ -68,14 +87,15 @@ function useFontScale(inputRef: ElementRef<HTMLElement>, shouldGetParentWidth?: 
       isFontChangedRef.current = scale < 1;
       document.body.removeChild(measureEl.current);
       measureEl.current.className = '';
-      input.style.setProperty('--font-size-scale', scale.toString());
+
+      return scale;
 
       function getIsFittingAtStep(step: number) {
         measureEl.current.style.setProperty('--font-size-scale', getScaleAtStep(step).toString());
         return measureEl.current.scrollWidth <= width;
       }
     });
-  });
+  }
 
   return { updateFontScale, isFontChangedRef };
 }

@@ -5,6 +5,23 @@ import NativeEnclave
 import WalletContext
 import WalletCoreTypes
 
+/// Provider documents the user accepts once for all wallets on this install, each kind on its own
+public struct ProviderTerms: Hashable, Sendable {
+    public let rawValue: String
+    /// Increasing it asks every user to accept the documents again
+    public let version: Int
+
+    public init(rawValue: String, version: Int) {
+        self.rawValue = rawValue
+        self.version = version
+    }
+
+    /// The documents of the swap, buy and sell providers, listed on the third-party provider page
+    public static let thirdPartyProviders = Self(rawValue: "thirdPartyProviders", version: THIRD_PARTY_PROVIDERS_TERMS_VERSION)
+    /// The risks of futures and the statement of not being a U.S. person, under the key Android keeps them
+    public static let futures = Self(rawValue: "futures", version: FUTURES_RISK_DISCLOSURE_VERSION)
+}
+
 private let log = Log("SettingsStore")
 
 private func makeAuthConfigJson(kind: String) -> String? {
@@ -21,14 +38,20 @@ public final class SettingsStore: Sendable {
     private let _row: UnfairLock<MSettings> = .init(initialState: .init())
     private let _db: UnfairLock<(any DatabaseWriter)?> = .init(initialState: nil)
 
+    private let initialSettingsLoaded = UnfairLock(initialState: false)
+
+    var hasLoadedSettings: Bool { initialSettingsLoaded.withLock { $0 } }
+
     init() {}
 
     func use(db: any DatabaseWriter) {
         _db.withLock { $0 = db }
+        initialSettingsLoaded.withLock { $0 = false }
         loadFromDb()
     }
 
     func clean() {
+        initialSettingsLoaded.withLock { $0 = false }
         _db.withLock { $0 = nil }
         _row.withLock { $0 = .init() }
     }
@@ -56,6 +79,26 @@ public final class SettingsStore: Sendable {
     public var is3dCardDisabled: Bool {
         _row.withLock { $0.is3dCardDisabled }
     }
+
+    public func areProviderTermsAccepted(_ terms: ProviderTerms) -> Bool {
+        _row.withLock {
+            ($0.acceptedTermsVersions[terms.rawValue] ?? 0) >= terms.version
+        }
+    }
+
+    public func acceptProviderTerms(_ terms: ProviderTerms) {
+        update {
+            $0.acceptedTermsVersions[terms.rawValue] = terms.version
+        }
+    }
+
+    #if DEBUG
+    public func resetProviderTerms() {
+        update {
+            $0.acceptedTermsVersions = [:]
+        }
+    }
+    #endif
 
     public func setIs3dCardDisabled(_ isDisabled: Bool) {
         update {
@@ -329,6 +372,7 @@ public final class SettingsStore: Sendable {
                 try row.upsert(db)
             }
             _row.withLock { $0 = row }
+            initialSettingsLoaded.withLock { $0 = true }
         } catch {
             log.error("initial load failed: \(error, .public)")
         }

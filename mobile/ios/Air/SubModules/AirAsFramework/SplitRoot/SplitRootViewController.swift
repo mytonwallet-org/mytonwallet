@@ -47,9 +47,12 @@ final class SplitRootViewController: UISplitViewController, VisibleContentProvid
            let lazyNC = navigationController as? AppTabLazyNavigationController {
             lazyNC.ensureRootViewControllerInstalled()
         }
-        let stack = navigationController.viewControllers
-        guard !stack.isEmpty else { return nil }
-        if keepingRoot, let rootViewController = stack.first {
+        var stack = navigationController.viewControllers
+        guard let rootViewController = stack.first else { return nil }
+        if let news = rootViewController as? AgentNewsTabVC {
+            stack.insert(contentsOf: news.takeDiscussionViewControllersForLayoutChange(), at: 1)
+        }
+        if keepingRoot {
             navigationController.setViewControllers([rootViewController], animated: false)
         } else {
             navigationController.setViewControllers([Self.makeNavigationStackPlaceholder()], animated: false)
@@ -159,6 +162,7 @@ final class SplitRootViewController: UISplitViewController, VisibleContentProvid
             let account = AccountStore.account
             (sideToolbar as? SplitRootToolbarView)?.accountButton.configure(account: account)
         }
+        viewModel.onTabSelect = { [weak self] tab in self?.onTabSelect(tab: tab) }
         viewModel.onCurrentTabTap = { [weak self] tab in
             guard let self else { return }
             if let nc = navControllersByTabId[tab] {
@@ -181,7 +185,12 @@ final class SplitRootViewController: UISplitViewController, VisibleContentProvid
         usesSideToolbar = DuoNavigationSettings.usesToolbar && traitCollection.verticalBarEdge != .unspecified
         sidebarViewController.hiddenTabIds = usesSideToolbar
             ? Set(tabIds + [.settings]) : []
-        updateAgentBottomBar()
+        // A layout can follow the sidebar's choice before the tab is selected, and the toolbar takes the tab's state at
+        // once then too
+        UIView.performWithoutAnimation {
+            updateAgentBottomBar()
+            updateNewsToolbar()
+        }
         guard usesSideToolbar else {
             (sideToolbar as? SplitRootToolbarView)?.tabBar.cancelInteraction()
             sideToolbar?.removeFromSuperview()
@@ -253,7 +262,13 @@ final class SplitRootViewController: UISplitViewController, VisibleContentProvid
         // Remove nav controllers for tabs no longer in the list.
         let removedIds = Set(navControllersByTabId.keys).subtracting(orderedIds)
         for id in removedIds {
-            navControllersByTabId.removeValue(forKey: id)
+            guard let navigation = navControllersByTabId.removeValue(forKey: id) else { continue }
+            if id == .futures || AppTabAddons.addon(for: id) != nil, navigation.presentedViewController != nil { navigation.dismiss(animated: false) }
+            sidebarEdgeCoverEntries.removeAll { entry in
+                guard entry.navigationController === navigation else { return false }
+                entry.view.removeFromSuperview()
+                return true
+            }
         }
 
         // Install sidebar edge covers for all tabs (idempotent; color comes from registration).
@@ -298,6 +313,7 @@ final class SplitRootViewController: UISplitViewController, VisibleContentProvid
     }
 
     func select(tab: AppTabId, popToRoot: Bool = false) {
+        guard tab != .futures && AppTabAddons.addon(for: tab) == nil || AppTabManager.shared.contains(tab) else { return }
         viewModel.selectedTab = tab
         // Navigation restoration needs the selected host immediately; observation
         // can run after AdaptiveRoot has already finished transferring Search.
@@ -310,23 +326,60 @@ final class SplitRootViewController: UISplitViewController, VisibleContentProvid
     func onTabSelect(tab: AppTabId) {
         guard let nc = navControllersByTabId[tab] else { return }
         (nc as? AppTabLazyNavigationController)?.ensureRootViewControllerInstalled()
-        if isCollapsed {
-            if viewController(for: .secondary) !== nc {
-                showDetailViewController(nc, sender: self)
-            }
-        } else if viewController(for: .secondary) !== nc {
-            setViewController(nc, for: .secondary)
-        }
         if let home = nc.viewControllers.first as? SplitHomeVC {
             home.onWalletAssetsEditingStateChange = { [weak self] in
                 self?.searchController.updatePresentation()
                 self?.updateNavigationPlacement()
             }
         }
-        searchController.attach(to: self)
-        updateAgentBottomBar()
-        updateNavigationPlacement()
+        // The tab shows at once, and the toolbar takes its state at once too, without the folds and morphs that follow
+        // the iPhone's paging between the tabs. The tab's screen joins the window before the toolbar moves into it, so
+        // the toolbar settles in the same frame rather than on the next turn of the run loop.
+        UIView.performWithoutAnimation {
+            if isCollapsed {
+                if viewController(for: .secondary) !== nc {
+                    showDetailViewController(nc, sender: self)
+                }
+            } else if viewController(for: .secondary) !== nc {
+                setViewController(nc, for: .secondary)
+            }
+            view.layoutIfNeeded()
+            searchController.attach(to: self)
+            updateAgentBottomBar()
+            updateNewsToolbar()
+            updateNavigationPlacement()
+            view.layoutIfNeeded()
+        }
         setNeedsStatusBarAppearanceUpdate()
+    }
+
+    private func updateNewsToolbar() {
+        let isNews = selectedTab == .news
+        let navigation = navControllersByTabId[.news]
+        let news = navigation?.viewControllers.first as? AgentNewsTabVC
+        news?.setPagedAway(!isNews)
+        if let news, isNews {
+            news.getToolbarTopInWindow = { [weak self] in
+                guard let self, selectedTab == .news else { return nil }
+                return searchController.getToolbarTopInWindow()
+            }
+            news.getHeaderLineInWindow = { [weak self, weak navigation] in
+                guard let self, usesSideToolbar, let view = navigation?.viewIfLoaded, let window = view.window else {
+                    return nil
+                }
+                let barTop = max(view.safeAreaInsets.top, 24)
+                return view.convert(CGPoint(x: 0, y: barTop + 24), to: window).y
+            }
+            news.onDiscussionColumnWidthChange = { [weak self, weak news] _ in
+                guard let self, let news, searchNavigationController?.topViewController === news else { return }
+                searchController.discussionColumnWidthDidChange()
+            }
+            searchController.hostNewsScrollButton(news.makeToolbarScrollButton())
+        } else if news == nil {
+            searchController.hostNewsScrollButton(nil)
+        }
+        searchController.agentBar.isTrailingPlaceKept = news?.isScrollButtonWanted == true
+        searchController.setSearchCircleOnly(isNews)
     }
 
     /// The Agent list's question field rides the bottom toolbar beside the search circle, as on the iPhone, so it
@@ -350,15 +403,16 @@ final class SplitRootViewController: UISplitViewController, VisibleContentProvid
         } else {
             list.presentComposedChat = nil
         }
-        // The bar grows out of the toolbar's trailing button on its spring, and folds back into it, once the selected
-        // tab's screen, which the toolbar moves into, has joined the window
+        // The bar takes the toolbar's trailing button's place, or gives it back, at once, as the tabs switch at once,
+        // once the selected tab's screen, which the toolbar moves into, has joined the window
         guard list.bottomBar.window == nil else {
             searchController.agentBar.setMorphProgress(isBarHostedInToolbar && selectedTab == .agent ? 1 : 0)
             return
         }
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            searchController.agentBar.setMorphProgress(isBarHostedInToolbar && selectedTab == .agent ? 1 : 0)
+            let progress: CGFloat = isBarHostedInToolbar && selectedTab == .agent ? 1 : 0
+            UIView.performWithoutAnimation { self.searchController.agentBar.setMorphProgress(progress) }
         }
     }
 
@@ -405,35 +459,62 @@ final class SplitRootViewController: UISplitViewController, VisibleContentProvid
         return true
     }
 
+    /// Opens the news's discussion beside the News feed, with room for its column, or pushes it over the News tab
     func showAgentNewsChat(_ controller: UIViewController) {
-        guard AppTabManager.shared.contains(.agent) else {
-            presentHiddenTab(.agent, topViewController() ?? self, { _ in [controller] })
+        guard AppTabManager.shared.contains(.news) else {
+            presentHiddenTab(.news, topViewController() ?? self, { _ in [controller] })
             return
         }
         searchController.discardSearch()
-        select(tab: .agent)
+        select(tab: .news)
         currentNavigationController.popToRootViewController(animated: false)
+        if let news = currentNavigationController.viewControllers.first as? AgentNewsTabVC,
+           news.showDiscussion(controller) {
+            return
+        }
         currentNavigationController.pushViewController(
             controller, animated: currentNavigationController.viewIfLoaded?.window != nil
         )
     }
 
+    /// Opens the News tab at the digest
     func showAgentNewsFeed(digestId: String) {
-        guard AppTabManager.shared.contains(.agent) else {
+        guard AppTabManager.shared.contains(.news) else {
+            presentHiddenTab(.news, topViewController() ?? self) { root in
+                (root as? AgentNewsTabVC)?.openNewsDigest(id: digestId)
+                return []
+            }
+            return
+        }
+        searchController.discardSearch()
+        select(tab: .news)
+        currentNavigationController.popToRootViewController(animated: false)
+        (currentNavigationController.viewControllers.first as? AgentNewsTabVC)?.openNewsDigest(id: digestId)
+    }
+
+    /// Asks over what shows, as the settings, whether to call an operator, and on Call takes the user to the Agent's
+    /// list, which calls one. With `screenshot` it asks whether to report a problem, and over a screen presented above
+    /// the root the list comes over that screen, which stays.
+    func showAgentSupportRequest(screenshot: UIImage? = nil) {
+        let isOverPresentedScreen = screenshot != nil && presentedViewController != nil
+        AgentThreadListVC.confirmSupportRequest(over: topViewController() ?? self, screenshot: screenshot) {
+            [weak self] attachedScreenshot in
+            self?.openAgentSupportRequest(isOverPresentedScreen: isOverPresentedScreen, screenshot: attachedScreenshot)
+        }
+    }
+
+    private func openAgentSupportRequest(isOverPresentedScreen: Bool, screenshot: UIImage?) {
+        guard AppTabManager.shared.contains(.agent), !isOverPresentedScreen else {
             presentHiddenTab(.agent, topViewController() ?? self) { root in
-                let list = root as! AgentThreadListVC
-                return [list.makeNewsFeedViewController(requestedDigestId: digestId)]
+                (root as? AgentThreadListVC)?.requestSupport(screenshot: screenshot)
+                return []
             }
             return
         }
         searchController.discardSearch()
         select(tab: .agent)
         currentNavigationController.popToRootViewController(animated: false)
-        guard let list = currentNavigationController.viewControllers.first as? AgentThreadListVC else { return }
-        currentNavigationController.pushViewController(
-            list.makeNewsFeedViewController(requestedDigestId: digestId),
-            animated: currentNavigationController.viewIfLoaded?.window != nil
-        )
+        (currentNavigationController.viewControllers.first as? AgentThreadListVC)?.requestSupport(screenshot: screenshot)
     }
 
     func showAgent(query: String?, entryPoint: ApiAgentV2EntryPoint?) {
@@ -657,7 +738,11 @@ extension SplitRootViewController: RootSearchToolbarHost {
     }
 
     var searchNavigationController: WNavigationController? { navControllersByTabId[selectedTab] }
-    var showsRootSearchToolbar: Bool { [.wallet, .market, .agent, .explore].contains(selectedTab) }
+    var showsRootSearchToolbar: Bool { [.wallet, .market, .news, .agent, .explore].contains(selectedTab) }
+    var isToolbarAccountsShown: Bool { false }
+    var searchSideView: UIView? {
+        sidebarNavigationController.viewIfLoaded.flatMap { $0.window == nil ? nil : $0 }
+    }
     var searchRootContentControllers: [UIViewController] {
         guard showsRootSearchToolbar, let root = searchNavigationController?.viewControllers.first else { return [] }
         return [root]

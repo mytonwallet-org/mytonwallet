@@ -2,7 +2,7 @@ import type { EVMChain } from '../../../types';
 import type { ZerionFungibleInfo, ZerionTransaction } from '../types';
 
 import { getChainConfig } from '../../../../util/chain';
-import { buildTokenSlug } from '../../../common/tokens';
+import { buildTokenId } from '../../../../util/tokenId';
 import { normalizeAddress } from '../address';
 
 export function getZerionFungibleImplementation(
@@ -24,22 +24,22 @@ export function isZerionNativeFungible(
   return (!!implementation && !implementation.address)
     || (chain === 'polygon' && implementation?.address === '0x0000000000000000000000000000000000001010') // polygon native token
     || (chain === 'arc' && implementation?.address === '0x3600000000000000000000000000000000000000') // arc native token
-    || fungibleId === nativeToken.slug
+    || fungibleId === getChainConfig(chain).zerionNativeAssetId
     || (nativeToken.symbol === 'ETH' && fungibleId === 'eth');
 }
 
-export function getZerionFungibleTokenSlug(
+export function getZerionFungibleTokenId(
   chain: EVMChain,
   zerionChain: string,
   fungibleInfo: Pick<ZerionFungibleInfo, 'id' | 'implementations'>,
 ) {
   if (isZerionNativeFungible(chain, zerionChain, fungibleInfo, fungibleInfo.id)) {
-    return getChainConfig(chain).nativeToken.slug;
+    return getChainConfig(chain).nativeToken.tokenId;
   }
 
   const implementation = getZerionFungibleImplementation(fungibleInfo, zerionChain);
 
-  return implementation?.address ? buildTokenSlug(chain, implementation.address) : undefined;
+  return implementation?.address ? buildTokenId(chain, implementation.address) : undefined;
 }
 
 export function collectZerionTxTokenAddresses(

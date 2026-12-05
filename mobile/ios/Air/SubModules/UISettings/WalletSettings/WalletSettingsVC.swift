@@ -284,9 +284,7 @@ public final class WalletSettingsVC: SettingsBaseVC, WSegmentedController.Delega
                 sheet.selectedDetentIdentifier = .large
             }
         }
-        if #available(iOS 26.1, *) {
-            sheet.backgroundEffect = UIColorEffect(color: .air.sheetBackground)
-        }
+        sheet.setOpaqueBackgroundEffect(color: .air.sheetBackground)
     }
     
     private func updateNavigation() {

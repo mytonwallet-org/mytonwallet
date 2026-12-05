@@ -25,10 +25,11 @@ import styles from './ActivityPreview.module.scss';
 type OwnProps = {
   activities?: ApiActivity[];
   realFee?: bigint;
-  feeToken?: Pick<ApiToken, 'slug' | 'symbol' | 'decimals'>;
-  tokensBySlug: Record<string, ApiTokenWithPrice>;
-  swapTokensBySlug?: Record<string, ApiSwapAsset>;
+  feeToken?: Pick<ApiToken, 'tokenId' | 'symbol' | 'decimals'>;
+  tokensByTokenId: Record<string, ApiTokenWithPrice>;
+  swapTokensByTokenId?: Record<string, ApiSwapAsset>;
   appTheme: AppTheme;
+  isFuturesEnabled?: boolean;
   nftsByAddress?: Record<string, ApiNft>;
   currentAccountId: string;
   stakingStateByPool: Record<string, ApiStakingState>;
@@ -45,9 +46,10 @@ function ActivityPreview({
   activities,
   realFee,
   feeToken,
-  tokensBySlug,
-  swapTokensBySlug,
+  tokensByTokenId,
+  swapTokensByTokenId,
   appTheme,
+  isFuturesEnabled,
   nftsByAddress,
   currentAccountId,
   stakingStateByPool,
@@ -87,8 +89,9 @@ function ActivityPreview({
             activity={activity}
             isFuture
             isLast={index === visibleActivities.length - 1}
-            tokensBySlug={tokensBySlug}
-            swapTokensBySlug={swapTokensBySlug}
+            tokensByTokenId={tokensByTokenId}
+            swapTokensByTokenId={swapTokensByTokenId}
+            isFuturesEnabled={isFuturesEnabled}
             appTheme={appTheme}
             nftsByAddress={nftsByAddress}
             currentAccountId={currentAccountId}

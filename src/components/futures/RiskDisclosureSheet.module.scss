@@ -1,0 +1,28 @@
+@use "../../styles/mixins";
+
+// On wide screens the design shows the sheet as a white dialog, not the gray window of other modals. The close button
+// takes the gray of the page, so it still stands out on the white background.
+.dialog {
+  @include mixins.respond-above(xs) {
+    --color-close-button-background: var(--color-background-second);
+
+    background-color: var(--color-background-first);
+
+    // In the dark theme `--color-background-second` is black, so the button keeps the theme's own color
+    :global(html.theme-dark) & {
+      --color-close-button-background: inherit;
+    }
+  }
+}
+
+.acknowledgments {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.checkbox {
+  min-height: 1.5rem;
+  margin-bottom: 0;
+  text-align: start;
+}

@@ -27,8 +27,13 @@
   height: 100%;
   min-height: 0;
   padding-top: var(--app-padding-top);
-  padding-bottom: max(var(--safe-area-bottom), 1rem);
+  padding-bottom: max(var(--device-safe-area-bottom), 1rem);
   padding-inline-end: 1rem;
+}
+
+// The search circle stands at the start of the Agent's own field rather than over the screen
+.agentWrapper {
+  --safe-area-bottom: var(--device-safe-area-bottom);
 }
 
 // `Market` caps the width of its panels itself, so its token screen spans the whole column like the wallet one

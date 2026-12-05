@@ -27,6 +27,7 @@ import {
   selectDappTransferInsufficientTokens,
   selectNetworkAccounts,
 } from '../../global/selectors';
+import { getAssetAmountFractionDigits } from '../../util/assetPrecision';
 import buildClassName from '../../util/buildClassName';
 import captureKeyboardListeners from '../../util/captureKeyboardListeners';
 import { getChainConfig } from '../../util/chain';
@@ -67,7 +68,7 @@ interface OwnProps {
 
 interface StateProps {
   transactions?: ApiDappTransfer[];
-  totalAmountsBySlug: Record<string, bigint>;
+  totalAmountsByTokenId: Record<string, bigint>;
   totalAmountInBaseCurrency?: string;
   emulation?: Pick<ApiEmulationResult, 'activities' | 'realFee'>;
   isScam: boolean;
@@ -75,8 +76,8 @@ interface StateProps {
   hasStateInit: boolean;
   dapp?: StoredDappConnection;
   isLoading?: boolean;
-  tokensBySlug: Record<string, ApiTokenWithPrice>;
-  swapTokensBySlug?: Record<string, ApiSwapAsset>;
+  tokensByTokenId: Record<string, ApiTokenWithPrice>;
+  swapTokensByTokenId?: Record<string, ApiSwapAsset>;
   theme: Theme;
   baseCurrency: ApiBaseCurrency;
   currencyRates: ApiCurrencyRates;
@@ -86,12 +87,13 @@ interface StateProps {
   savedAddresses?: SavedAddress[];
   accounts?: Record<string, Account>;
   insufficientTokens?: string;
-  balancesBySlug?: Record<string, bigint>;
+  balancesByTokenId?: Record<string, bigint>;
   chain: ApiChain | undefined;
   shouldHideTransfers: boolean;
   isWaitingForRequest?: boolean;
   returnUrl?: string;
   isSensitiveDataHidden?: true;
+  isFuturesEnabled?: boolean;
   isAppLocked?: boolean;
 }
 
@@ -111,7 +113,7 @@ const skeletonRows: DappSkeletonRow[] = [
 
 function DappTransferInitial({
   transactions,
-  totalAmountsBySlug,
+  totalAmountsByTokenId,
   totalAmountInBaseCurrency,
   emulation,
   isScam,
@@ -119,8 +121,8 @@ function DappTransferInitial({
   hasStateInit,
   dapp,
   isLoading,
-  tokensBySlug,
-  swapTokensBySlug,
+  tokensByTokenId,
+  swapTokensByTokenId,
   theme,
   baseCurrency,
   currencyRates,
@@ -130,7 +132,7 @@ function DappTransferInitial({
   savedAddresses,
   accounts,
   insufficientTokens,
-  balancesBySlug,
+  balancesByTokenId,
   isActive,
   onClose,
   chain,
@@ -138,6 +140,7 @@ function DappTransferInitial({
   isWaitingForRequest,
   returnUrl,
   isSensitiveDataHidden,
+  isFuturesEnabled,
   isAppLocked,
 }: OwnProps & StateProps) {
   const { showDappTransferTransaction, submitDappTransferConfirm, showDialog } = getActions();
@@ -147,8 +150,8 @@ function DappTransferInitial({
   const [isFeeDetailsOpen, openFeeDetails, closeFeeDetails] = useFlag();
   const renderingTransactions = useCurrentOrPrev(transactions, true);
   const sortedTransactions = useMemo(
-    () => sortTransactions(renderingTransactions, tokensBySlug),
-    [renderingTransactions, tokensBySlug],
+    () => sortTransactions(renderingTransactions, tokensByTokenId),
+    [renderingTransactions, tokensByTokenId],
   );
   const isDappLoading = dapp === undefined;
   const hasSufficientBalance = !insufficientTokens;
@@ -185,8 +188,8 @@ function DappTransferInitial({
   );
 
   const tokenToDisplay = useMemo(() => (
-    calculateTokenToDisplay(chain || DEFAULT_CHAIN, totalAmountsBySlug, balancesBySlug, tokensBySlug)
-  ), [chain, totalAmountsBySlug, balancesBySlug, tokensBySlug]);
+    calculateTokenToDisplay(chain || DEFAULT_CHAIN, totalAmountsByTokenId, balancesByTokenId, tokensByTokenId)
+  ), [chain, totalAmountsByTokenId, balancesByTokenId, tokensByTokenId]);
 
   const excess = useMemo(() => calculateExcess(emulation?.activities), [emulation]);
 
@@ -276,12 +279,21 @@ function DappTransferInitial({
     if (isNftTransferPayload(payload)) {
       amountText.push('1 NFT');
     } else if (isTokenTransferPayload(payload)) {
-      const { slug: tokenSlug, amount } = payload;
-      const { decimals, symbol } = tokensBySlug[tokenSlug] ?? UNKNOWN_TOKEN;
-      amountText.push(formatCurrency(toDecimal(amount, decimals), symbol));
+      const { tokenId, amount } = payload;
+      const token = tokensByTokenId[tokenId] ?? UNKNOWN_TOKEN;
+      const tokenAmountDecimal = toDecimal(amount, token.decimals);
+      amountText.push(formatCurrency(
+        tokenAmountDecimal, token.symbol, getAssetAmountFractionDigits(token, tokenAmountDecimal),
+      ));
     }
 
-    amountText.push(formatCurrency(toDecimal(transaction.amount + transaction.networkFee), TONCOIN.symbol));
+    const feeAmountDecimal = toDecimal(transaction.amount + transaction.networkFee);
+    const tonToken = tokensByTokenId[TONCOIN.tokenId] ?? TONCOIN;
+    amountText.push(formatCurrency(
+      feeAmountDecimal,
+      TONCOIN.symbol,
+      getAssetAmountFractionDigits(tonToken, feeAmountDecimal),
+    ));
 
     return (
       <div
@@ -334,8 +346,9 @@ function DappTransferInitial({
         activities={emulation.activities}
         realFee={emulation.realFee}
         feeToken={getChainConfig(chain || DEFAULT_CHAIN).nativeToken}
-        tokensBySlug={tokensBySlug}
-        swapTokensBySlug={swapTokensBySlug}
+        tokensByTokenId={tokensByTokenId}
+        swapTokensByTokenId={swapTokensByTokenId}
+        isFuturesEnabled={isFuturesEnabled}
         appTheme={appTheme}
         nftsByAddress={nftsByAddress}
         currentAccountId={currentAccountId}
@@ -382,12 +395,12 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
   const accounts = selectNetworkAccounts(global);
 
   const {
-    amountsBySlug: totalAmountsBySlug, isScam, isDangerous, hasStateInit,
+    amountsByTokenId: totalAmountsByTokenId, isScam, isDangerous, hasStateInit,
   } = selectCurrentDappTransferTotals(global);
 
   return {
     transactions,
-    totalAmountsBySlug,
+    totalAmountsByTokenId,
     totalAmountInBaseCurrency: selectCurrentDappTransferTotalInBaseCurrency(global),
     emulation,
     isScam,
@@ -395,8 +408,8 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
     hasStateInit,
     dapp,
     isLoading,
-    tokensBySlug: global.tokenInfo.bySlug,
-    swapTokensBySlug: global.swapTokenInfo?.bySlug,
+    tokensByTokenId: global.tokenInfo.byTokenId,
+    swapTokensByTokenId: global.swapTokenInfo?.byTokenId,
     theme: global.settings.theme,
     baseCurrency: global.settings.baseCurrency,
     currencyRates: global.currencyRates,
@@ -406,11 +419,12 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
     savedAddresses: accountState?.savedAddresses,
     accounts,
     insufficientTokens: selectDappTransferInsufficientTokens(global),
-    balancesBySlug: accountState?.balances?.bySlug,
+    balancesByTokenId: accountState?.balances?.byTokenId,
     chain: operationChain,
     shouldHideTransfers: !!shouldHideTransfers,
     isWaitingForRequest,
     returnUrl,
+    isFuturesEnabled: global.isFuturesEnabled,
     isSensitiveDataHidden: global.settings.isSensitiveDataHidden,
     isAppLocked: global.isAppLockActive,
   };
@@ -436,22 +450,22 @@ interface TokenDisplayInfo {
 
 function calculateTokenToDisplay(
   chain: ApiChain,
-  totalAmountsBySlug?: Record<string, bigint>,
-  balancesBySlug?: Record<string, bigint>,
-  tokensBySlug?: Record<string, ApiTokenWithPrice>,
+  totalAmountsByTokenId?: Record<string, bigint>,
+  balancesByTokenId?: Record<string, bigint>,
+  tokensByTokenId?: Record<string, ApiTokenWithPrice>,
 ): TokenDisplayInfo {
   const nativeToken = getChainConfig(chain || DEFAULT_CHAIN).nativeToken;
   // Default to this operation native coin if no data
-  if (!totalAmountsBySlug || !balancesBySlug || !tokensBySlug) {
+  if (!totalAmountsByTokenId || !balancesByTokenId || !tokensByTokenId) {
     return {
-      balance: balancesBySlug?.[nativeToken.slug] ?? 0n,
+      balance: balancesByTokenId?.[nativeToken.tokenId] ?? 0n,
       symbol: nativeToken.symbol,
       decimals: nativeToken.decimals,
     };
   }
 
   const insufficientTokens: Array<{
-    slug: string;
+    tokenId: string;
     insufficientUsdValue: number;
     balance: bigint;
     symbol: string;
@@ -459,7 +473,7 @@ function calculateTokenToDisplay(
   }> = [];
 
   const sufficientTokens: Array<{
-    slug: string;
+    tokenId: string;
     transactionUsdValue: number;
     balance: bigint;
     symbol: string;
@@ -467,9 +481,9 @@ function calculateTokenToDisplay(
   }> = [];
 
   // Analyze each token in the transaction
-  for (const [slug, requiredAmount] of Object.entries(totalAmountsBySlug)) {
-    const availableBalance = balancesBySlug[slug] ?? 0n;
-    const token = tokensBySlug[slug];
+  for (const [tokenId, requiredAmount] of Object.entries(totalAmountsByTokenId)) {
+    const availableBalance = balancesByTokenId[tokenId] ?? 0n;
+    const token = tokensByTokenId[tokenId];
 
     if (!token) continue;
 
@@ -481,7 +495,7 @@ function calculateTokenToDisplay(
       const insufficientUsdValue = toBig(insufficientAmount, decimals).toNumber() * priceUsd;
 
       insufficientTokens.push({
-        slug,
+        tokenId,
         insufficientUsdValue,
         balance: availableBalance,
         symbol,
@@ -492,7 +506,7 @@ function calculateTokenToDisplay(
       const transactionUsdValue = toBig(requiredAmount, decimals).toNumber() * priceUsd;
 
       sufficientTokens.push({
-        slug,
+        tokenId,
         transactionUsdValue,
         balance: availableBalance,
         symbol,
@@ -529,7 +543,7 @@ function calculateTokenToDisplay(
 
   // Fallback to TON
   return {
-    balance: balancesBySlug[nativeToken.slug] ?? 0n,
+    balance: balancesByTokenId[nativeToken.tokenId] ?? 0n,
     symbol: nativeToken.symbol,
     decimals: nativeToken.decimals,
   };
@@ -537,7 +551,7 @@ function calculateTokenToDisplay(
 
 function sortTransactions(
   transactions: readonly ApiDappTransfer[] | undefined,
-  tokensBySlug: Record<string, ApiTokenWithPrice>,
+  tokensByTokenId: Record<string, ApiTokenWithPrice>,
 ) {
   if (!transactions) {
     return transactions;
@@ -547,18 +561,22 @@ function sortTransactions(
     .map((transaction, index): SortedDappTransfer => ({
       ...transaction,
       index,
-      sortingCost: getTransactionCostForSorting(transaction, tokensBySlug),
+      sortingCost: getTransactionCostForSorting(transaction, tokensByTokenId),
     }))
     .sort((transaction0, transaction1) => transaction1.sortingCost - transaction0.sortingCost);
 }
 
-function getTransactionCostForSorting(transaction: ApiDappTransfer, tokensBySlug: Record<string, ApiTokenWithPrice>) {
+function getTransactionCostForSorting(
+  transaction: ApiDappTransfer,
+  tokensByTokenId: Record<string,
+    ApiTokenWithPrice>,
+) {
   const tonAmount = toBig(transaction.amount + transaction.networkFee, TONCOIN.decimals).toNumber();
-  let cost = tokensBySlug[TONCOIN.slug].priceUsd * tonAmount;
+  let cost = tokensByTokenId[TONCOIN.tokenId].priceUsd * tonAmount;
 
   if (isTokenTransferPayload(transaction.payload)) {
-    const { amount, slug } = transaction.payload;
-    const token = tokensBySlug[slug];
+    const { amount, tokenId } = transaction.payload;
+    const token = tokensByTokenId[tokenId];
     if (token) {
       cost += token.priceUsd * toBig(amount, token.decimals).toNumber();
     }

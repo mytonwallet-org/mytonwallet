@@ -1,6 +1,7 @@
 import type { ApiSwapBuildTransactionRequest } from '../../../api/types';
 import type { GlobalState } from '../../types';
 import type { SwapEstimateResult } from './swap';
+import { ApiTransactionError } from '../../../api/types';
 import { URANUS_PRICE_DRIFT_ERROR } from '../../../api/types/swap';
 import { SwapErrorType, SwapInputSource, SwapState } from '../../types';
 
@@ -16,13 +17,16 @@ import {
   MYCOIN_MAINNET,
   SOLANA,
   SOLANA_USDC_MAINNET,
+  SOLANA_USDT_MAINNET,
   TON_USDT_MAINNET,
   TONCOIN,
   TRX,
 } from '../../../config';
 import * as schedulers from '../../../util/schedulers';
 import { callApi } from '../../../api';
-import { addActionHandler, getActions, getGlobal, setGlobal } from '../../index';
+import {
+  addActionHandler, getActions, getGlobal, getPromiseActions, setGlobal,
+} from '../../index';
 import { clearCurrentSwap, updateCurrentSwap, updateLastSwapPair } from '../../reducers';
 import {
   buildSwapBuildRequest,
@@ -78,15 +82,15 @@ describe('estimateSwapConcurrently', () => {
   it('keeps the spinner, ignores the result and tells the `estimate` function to stop,'
     + ' if the form input changes during estimation', async () => {
     const input1 = {
-      tokenInSlug: TONCOIN.slug,
-      tokenOutSlug: TRX.slug,
+      tokenInId: TONCOIN.tokenId,
+      tokenOutId: TRX.tokenId,
       amountIn: '1',
       inputSource: SwapInputSource.In,
     } satisfies Partial<GlobalState['currentSwap']>;
     const input2 = {
       ...input1,
-      tokenInSlug: TRX.slug,
-      tokenOutSlug: TONCOIN.slug,
+      tokenInId: TRX.tokenId,
+      tokenOutId: TONCOIN.tokenId,
     } satisfies Partial<GlobalState['currentSwap']>;
 
     const initialGlobal = getGlobal();
@@ -199,7 +203,7 @@ describe('startSwap', () => {
 
   beforeEach(() => {
     const base = clearCurrentSwap(getGlobal());
-    const { bySlug } = base.tokenInfo;
+    const { byTokenId } = base.tokenInfo;
 
     setGlobal({
       ...base,
@@ -216,32 +220,32 @@ describe('startSwap', () => {
       },
       byAccountId: {
         [ACCOUNT_ID]: {
-          balances: { bySlug: { [TONCOIN.slug]: 1_000_000_000n, [TON_USDT_MAINNET.slug]: 50_000_000n } },
+          balances: { byTokenId: { [TONCOIN.tokenId]: 1_000_000_000n, [TON_USDT_MAINNET.tokenId]: 50_000_000n } },
         },
       },
       tokenInfo: {
-        bySlug: {
-          ...bySlug,
-          [TONCOIN.slug]: { ...bySlug[TONCOIN.slug], priceUsd: 3 },
-          [TON_USDT_MAINNET.slug]: { ...bySlug[TON_USDT_MAINNET.slug], priceUsd: 1 },
+        byTokenId: {
+          ...byTokenId,
+          [TONCOIN.tokenId]: { ...byTokenId[TONCOIN.tokenId], priceUsd: 3 },
+          [TON_USDT_MAINNET.tokenId]: { ...byTokenId[TON_USDT_MAINNET.tokenId], priceUsd: 1 },
         },
       },
     } as unknown as GlobalState);
   });
 
-  it('sells a funded token when only the token to buy is given', () => {
-    getActions().startSwap({ tokenOutSlug: TRX.slug });
+  it('sells a funded token when only the token to buy is given', async () => {
+    await getPromiseActions().startSwap({ tokenOutId: TRX.tokenId });
 
     expect(getGlobal().currentSwap).toMatchObject({
-      tokenInSlug: TON_USDT_MAINNET.slug,
-      tokenOutSlug: TRX.slug,
+      tokenInId: TON_USDT_MAINNET.tokenId,
+      tokenOutId: TRX.tokenId,
       state: SwapState.Initial,
     });
     expect(getGlobal().currentSwap.amountIn).toBeUndefined();
     expect(getGlobal().currentSwap.amountOut).toBeUndefined();
   });
 
-  it('pays with the default token when the account has nothing to pair with the token to buy', () => {
+  it('pays with the default token when the account has nothing to pair with the token to buy', async () => {
     const global = getGlobal();
     setGlobal({
       ...global,
@@ -251,47 +255,49 @@ describe('startSwap', () => {
       },
     });
 
-    getActions().startSwap({ tokenOutSlug: BITCOIN.slug });
+    await getPromiseActions().startSwap({ tokenOutId: BITCOIN.tokenId });
 
-    expect(getGlobal().currentSwap).toMatchObject({ tokenInSlug: TONCOIN.slug, tokenOutSlug: BITCOIN.slug });
+    expect(getGlobal().currentSwap).toMatchObject({ tokenInId: TONCOIN.tokenId, tokenOutId: BITCOIN.tokenId });
   });
 
-  it('keeps both tokens when both are given', () => {
-    getActions().startSwap({ tokenInSlug: TONCOIN.slug, tokenOutSlug: SOLANA.slug });
+  it('keeps both tokens when both are given', async () => {
+    await getPromiseActions().startSwap({ tokenInId: TONCOIN.tokenId, tokenOutId: SOLANA.tokenId });
 
-    expect(getGlobal().currentSwap).toMatchObject({ tokenInSlug: TONCOIN.slug, tokenOutSlug: SOLANA.slug });
+    expect(getGlobal().currentSwap).toMatchObject({ tokenInId: TONCOIN.tokenId, tokenOutId: SOLANA.tokenId });
   });
 
   describe('startTokenSwap', () => {
-    function rememberSwap(tokenInSlug: string, tokenOutSlug: string) {
-      setGlobal(updateLastSwapPair(updateCurrentSwap(getGlobal(), { tokenInSlug, tokenOutSlug })));
+    function rememberSwap(tokenInId: string, tokenOutId: string) {
+      setGlobal(updateLastSwapPair(updateCurrentSwap(getGlobal(), { tokenInId, tokenOutId })));
     }
 
-    it('sells a token with balance', () => {
-      getActions().startTokenSwap({ tokenSlug: TONCOIN.slug });
+    it('sells a token with balance', async () => {
+      await getPromiseActions().startTokenSwap({ tokenId: TONCOIN.tokenId });
 
-      expect(getGlobal().currentSwap).toMatchObject({ tokenInSlug: TONCOIN.slug, tokenOutSlug: TON_USDT_MAINNET.slug });
+      expect(getGlobal().currentSwap).toMatchObject(
+        { tokenInId: TONCOIN.tokenId, tokenOutId: TON_USDT_MAINNET.tokenId },
+      );
     });
 
-    it('buys a token without balance with a funded token', () => {
-      getActions().startTokenSwap({ tokenSlug: SOLANA_USDC_MAINNET.slug });
+    it('buys a token without balance with a funded token', async () => {
+      await getPromiseActions().startTokenSwap({ tokenId: SOLANA_USDC_MAINNET.tokenId });
 
       expect(getGlobal().currentSwap)
-        .toMatchObject({ tokenInSlug: TON_USDT_MAINNET.slug, tokenOutSlug: SOLANA_USDC_MAINNET.slug });
+        .toMatchObject({ tokenInId: TON_USDT_MAINNET.tokenId, tokenOutId: SOLANA_USDC_MAINNET.tokenId });
     });
 
-    it('repeats the last swap made with the token', () => {
-      rememberSwap(SOLANA.slug, TONCOIN.slug);
+    it('repeats the last swap made with the token', async () => {
+      rememberSwap(SOLANA.tokenId, TONCOIN.tokenId);
 
-      getActions().startTokenSwap({ tokenSlug: TONCOIN.slug });
+      await getPromiseActions().startTokenSwap({ tokenId: TONCOIN.tokenId });
 
-      expect(getGlobal().currentSwap).toMatchObject({ tokenInSlug: SOLANA.slug, tokenOutSlug: TONCOIN.slug });
+      expect(getGlobal().currentSwap).toMatchObject({ tokenInId: SOLANA.tokenId, tokenOutId: TONCOIN.tokenId });
     });
 
     it('repeats an MFA swap once it is confirmed', async () => {
       setGlobal(updateCurrentSwap(getGlobal(), {
-        tokenInSlug: SOLANA.slug,
-        tokenOutSlug: TONCOIN.slug,
+        tokenInId: SOLANA.tokenId,
+        tokenOutId: TONCOIN.tokenId,
         mfaRequestHash: 'hash',
         swapId: 'swap',
       }));
@@ -300,18 +306,18 @@ describe('startSwap', () => {
       ));
 
       await (getActions().updateSwapMfaRequestStatus() as unknown as Promise<void>);
-      getActions().startTokenSwap({ tokenSlug: TONCOIN.slug });
+      await getPromiseActions().startTokenSwap({ tokenId: TONCOIN.tokenId });
 
-      expect(getGlobal().currentSwap).toMatchObject({ tokenInSlug: SOLANA.slug, tokenOutSlug: TONCOIN.slug });
+      expect(getGlobal().currentSwap).toMatchObject({ tokenInId: SOLANA.tokenId, tokenOutId: TONCOIN.tokenId });
     });
 
-    it('buys a token that was sold last time but has no balance now', () => {
-      rememberSwap(SOLANA_USDC_MAINNET.slug, SOLANA.slug);
+    it('buys a token that was sold last time but has no balance now', async () => {
+      rememberSwap(SOLANA_USDC_MAINNET.tokenId, SOLANA.tokenId);
 
-      getActions().startTokenSwap({ tokenSlug: SOLANA_USDC_MAINNET.slug });
+      await getPromiseActions().startTokenSwap({ tokenId: SOLANA_USDC_MAINNET.tokenId });
 
       expect(getGlobal().currentSwap)
-        .toMatchObject({ tokenInSlug: TON_USDT_MAINNET.slug, tokenOutSlug: SOLANA_USDC_MAINNET.slug });
+        .toMatchObject({ tokenInId: TON_USDT_MAINNET.tokenId, tokenOutId: SOLANA_USDC_MAINNET.tokenId });
     });
   });
 });
@@ -325,10 +331,10 @@ describe('buildSwapBuildRequest', () => {
       accounts: { byId: { acc: { byChain: { ton: { address: ACCOUNT_ADDRESS } } } } },
       byAccountId: { acc: {} },
       swapTokenInfo: {
-        bySlug: {
-          [TONCOIN.slug]: { slug: TONCOIN.slug, chain: 'ton', decimals: TONCOIN.decimals },
-          [MYCOIN_MAINNET.slug]: {
-            slug: MYCOIN_MAINNET.slug,
+        byTokenId: {
+          [TONCOIN.tokenId]: { tokenId: TONCOIN.tokenId, chain: 'ton', decimals: TONCOIN.decimals },
+          [MYCOIN_MAINNET.tokenId]: {
+            tokenId: MYCOIN_MAINNET.tokenId,
             chain: 'ton',
             decimals: MYCOIN_MAINNET.decimals,
             tokenAddress: MYCOIN_MAINNET.minterAddress,
@@ -336,8 +342,8 @@ describe('buildSwapBuildRequest', () => {
         },
       },
       currentSwap: {
-        tokenInSlug: TONCOIN.slug,
-        tokenOutSlug: MYCOIN_MAINNET.slug,
+        tokenInId: TONCOIN.tokenId,
+        tokenOutId: MYCOIN_MAINNET.tokenId,
         amountIn: '10',
         amountOutMin: '900',
         slippage: 5,
@@ -365,7 +371,7 @@ describe('buildSwapBuildRequest', () => {
       slippage: 1,
     }));
 
-    expect(request.to).toBe(MYCOIN_MAINNET.minterAddress);
+    expect(request.to).toBe(MYCOIN_MAINNET.tokenId);
     expect(request.toAmount).toBe('999.87');
     expect(request.toMinAmount).toBe('989.87');
     expect(request.slippage).toBe(1);
@@ -399,9 +405,9 @@ describe('estimateSwap', () => {
   const cexEstimate = {
     route: 'cex',
     cexLabel: 'near-intents',
-    from: BASE_USDC_MAINNET.slug,
+    from: BASE_USDC_MAINNET.tokenId,
     fromAmount: '10',
-    to: SOLANA.slug,
+    to: SOLANA.tokenId,
     toAmount: '0.05',
     swapFee: '0',
     fromMin: '1',
@@ -416,7 +422,7 @@ describe('estimateSwap', () => {
 
   const dexEstimate = {
     route: 'dex' as const,
-    from: BASE.slug,
+    from: BASE.tokenId,
     to: BASE_USDC_MAINNET.tokenAddress,
     fromAmount: '300',
     toAmount: '900',
@@ -455,16 +461,16 @@ describe('estimateSwap', () => {
         },
       },
       byAccountId: {
-        [ACCOUNT_ID]: { balances: { bySlug: { [BASE_USDC_MAINNET.slug]: 20_000_000n, [BASE.slug]: 0n } } },
+        [ACCOUNT_ID]: { balances: { byTokenId: { [BASE_USDC_MAINNET.tokenId]: 20_000_000n, [BASE.tokenId]: 0n } } },
       },
       swapTokenInfo: {
         ...base.swapTokenInfo,
-        bySlug: { [BASE_USDC_MAINNET.slug]: BASE_USDC_MAINNET, [SOLANA.slug]: SOLANA },
+        byTokenId: { [BASE_USDC_MAINNET.tokenId]: BASE_USDC_MAINNET, [SOLANA.tokenId]: SOLANA },
       },
     } as unknown as GlobalState, {
       state: SwapState.Initial,
-      tokenInSlug: BASE_USDC_MAINNET.slug,
-      tokenOutSlug: SOLANA.slug,
+      tokenInId: BASE_USDC_MAINNET.tokenId,
+      tokenOutId: SOLANA.tokenId,
       amountIn: '10',
       inputSource: SwapInputSource.In,
     }));
@@ -523,7 +529,7 @@ describe('estimateSwap', () => {
   });
 
   it.each([DOGECOIN, BITCOIN, LITECOIN, BITCOINCASH, TONCOIN, SOLANA, TRX])(
-    'prices native $slug Max against the full balance and ordinary swaps against their amount',
+    'prices native $tokenId Max against the full balance and ordinary swaps against their amount',
     async (token) => {
       const balance = 300n * 10n ** BigInt(token.decimals);
       const base = getGlobal();
@@ -538,13 +544,13 @@ describe('estimateSwap', () => {
             },
           },
         },
-        byAccountId: { [ACCOUNT_ID]: { balances: { bySlug: { [token.slug]: balance } } } },
+        byAccountId: { [ACCOUNT_ID]: { balances: { byTokenId: { [token.tokenId]: balance } } } },
         swapTokenInfo: {
           ...base.swapTokenInfo,
-          bySlug: { [token.slug]: token, [BASE_USDC_MAINNET.slug]: BASE_USDC_MAINNET },
+          byTokenId: { [token.tokenId]: token, [BASE_USDC_MAINNET.tokenId]: BASE_USDC_MAINNET },
         },
       } as unknown as GlobalState, {
-        tokenInSlug: token.slug, tokenOutSlug: BASE_USDC_MAINNET.slug, amountIn: '299', isMaxAmount: true,
+        tokenInId: token.tokenId, tokenOutId: BASE_USDC_MAINNET.tokenId, amountIn: '299', isMaxAmount: true,
       }));
       mockApi({ explainedFee: { fullFee: { nativeSum: 488_000n }, realFee: { nativeSum: 488_000n } } });
       await estimateSwap(getGlobal(), () => false);
@@ -559,6 +565,72 @@ describe('estimateSwap', () => {
       }));
     },
   );
+
+  function setSolanaUsdcSwap(solBalance: bigint) {
+    const base = getGlobal();
+    setGlobal(updateCurrentSwap({
+      ...base,
+      byAccountId: {
+        [ACCOUNT_ID]: {
+          balances: { byTokenId: { [SOLANA_USDC_MAINNET.tokenId]: 356_218_776n, [SOLANA.tokenId]: solBalance } },
+        },
+      },
+      swapTokenInfo: {
+        ...base.swapTokenInfo,
+        byTokenId: {
+          [SOLANA_USDC_MAINNET.tokenId]: SOLANA_USDC_MAINNET,
+          [SOLANA_USDT_MAINNET.tokenId]: SOLANA_USDT_MAINNET,
+        },
+      },
+    } as unknown as GlobalState, {
+      tokenInId: SOLANA_USDC_MAINNET.tokenId,
+      tokenOutId: SOLANA_USDT_MAINNET.tokenId,
+      amountIn: '356.218776',
+      isMaxAmount: true,
+    }));
+    (callApi as jest.Mock).mockImplementation((method: string, _: string, options?: { allowGasless?: boolean }) => {
+      if (method === 'swapEstimate') {
+        return Promise.resolve({
+          ...cexEstimate,
+          cexLabel: 'changelly',
+          from: SOLANA_USDC_MAINNET.tokenId,
+          to: SOLANA_USDT_MAINNET.tokenId,
+          fromAmount: '356.218776',
+          toAmount: '356.218776',
+        });
+      }
+      // The transfer costs 0.005 SOL; the relayer quotes 0.35 USDC for it
+      return Promise.resolve(options?.allowGasless
+        ? { diesel: { status: 'available', amount: 350_000n, realFee: 350_000n } }
+        : { explainedFee: { fullFee: { nativeSum: 5_000_000n }, realFee: { nativeSum: 5_000_000n } } });
+    });
+  }
+
+  it('lets the relayer pay a Solana deposit fee in the token and leaves room for it under Max', async () => {
+    setSolanaUsdcSwap(0n);
+
+    const result = await estimateSwap(getGlobal(), () => false);
+
+    // 0.35 USDC quoted, 0.42 USDC reserved for the quote to move before the deposit is sent
+    expect(result).toMatchObject({
+      route: 'cex',
+      networkFee: '0.005',
+      dieselStatus: 'available',
+      dieselFee: '0.42',
+      amountIn: '355.798776',
+    });
+  });
+
+  it('keeps a Solana deposit on SOL when the wallet can pay the fee', async () => {
+    setSolanaUsdcSwap(5_000_000n);
+
+    const result = await estimateSwap(getGlobal(), () => false);
+
+    expect(callApi).not.toHaveBeenCalledWith('checkTransactionDraft', 'solana', expect.objectContaining({
+      allowGasless: true,
+    }));
+    expect(result).toMatchObject({ dieselStatus: 'not-available', amountIn: '356.218776' });
+  });
 
   it('prices on-chain native Max via swapEstimate and ordinary swaps against their amount', async () => {
     const token = BASE;
@@ -575,13 +647,13 @@ describe('estimateSwap', () => {
           },
         },
       },
-      byAccountId: { [ACCOUNT_ID]: { balances: { bySlug: { [token.slug]: balance } } } },
+      byAccountId: { [ACCOUNT_ID]: { balances: { byTokenId: { [token.tokenId]: balance } } } },
       swapTokenInfo: {
         ...base.swapTokenInfo,
-        bySlug: { [token.slug]: token, [BASE_USDC_MAINNET.slug]: BASE_USDC_MAINNET },
+        byTokenId: { [token.tokenId]: token, [BASE_USDC_MAINNET.tokenId]: BASE_USDC_MAINNET },
       },
     } as unknown as GlobalState, {
-      tokenInSlug: token.slug, tokenOutSlug: BASE_USDC_MAINNET.slug, amountIn: '299', isMaxAmount: true,
+      tokenInId: token.tokenId, tokenOutId: BASE_USDC_MAINNET.tokenId, amountIn: '299', isMaxAmount: true,
     }));
     mockDexApi();
     await estimateSwap(getGlobal(), () => false);
@@ -633,16 +705,16 @@ describe('estimateSwap', () => {
       },
       byAccountId: {
         [ACCOUNT_ID]: {
-          balances: { bySlug: { [BASE_USDC_MAINNET.slug]: 10_000_000n, [BASE.slug]: 0n } },
+          balances: { byTokenId: { [BASE_USDC_MAINNET.tokenId]: 10_000_000n, [BASE.tokenId]: 0n } },
         },
       },
       swapTokenInfo: {
         ...base.swapTokenInfo,
-        bySlug: { [BASE_USDC_MAINNET.slug]: BASE_USDC_MAINNET, [BASE.slug]: BASE },
+        byTokenId: { [BASE_USDC_MAINNET.tokenId]: BASE_USDC_MAINNET, [BASE.tokenId]: BASE },
       },
     } as unknown as GlobalState, {
-      tokenInSlug: BASE_USDC_MAINNET.slug,
-      tokenOutSlug: BASE.slug,
+      tokenInId: BASE_USDC_MAINNET.tokenId,
+      tokenOutId: BASE.tokenId,
       amountIn: '1',
       networkFee: '0.001',
       inputSource: SwapInputSource.In,
@@ -660,6 +732,62 @@ describe('estimateSwap', () => {
     expect(result).toMatchObject({ dieselStatus: 'available', dieselFee: '0.015582' });
   });
 
+  it('leaves the gasless diesel of an EVM Max quote in the wallet', async () => {
+    const balance = 10_000_000n;
+    const base = getGlobal();
+    setGlobal(updateCurrentSwap({
+      ...base,
+      accounts: {
+        ...base.accounts,
+        byId: {
+          [ACCOUNT_ID]: {
+            type: 'mnemonic', title: 'Test',
+            byChain: { base: { address: '0x1' } },
+          },
+        },
+      },
+      byAccountId: {
+        [ACCOUNT_ID]: {
+          balances: { byTokenId: { [BASE_USDC_MAINNET.tokenId]: balance, [BASE.tokenId]: 0n } },
+        },
+      },
+      swapTokenInfo: {
+        ...base.swapTokenInfo,
+        byTokenId: { [BASE_USDC_MAINNET.tokenId]: BASE_USDC_MAINNET, [BASE.tokenId]: BASE },
+      },
+    } as unknown as GlobalState, {
+      tokenInId: BASE_USDC_MAINNET.tokenId,
+      tokenOutId: BASE.tokenId,
+      amountIn: '10',
+      networkFee: '0.001',
+      inputSource: SwapInputSource.In,
+      isMaxAmount: true,
+    }));
+    (callApi as jest.Mock).mockImplementation((method: string) => Promise.resolve(
+      method === 'swapEstimate'
+        ? {
+          ...dexEstimate,
+          fromAmount: '10',
+          dieselStatus: 'available',
+          dieselFee: '0.015582',
+        }
+        : undefined,
+    ));
+
+    const result = await estimateSwap(getGlobal(), () => false);
+
+    expect(callApi).toHaveBeenCalledWith('swapEstimate', ACCOUNT_ID, expect.objectContaining({
+      fromAmount: '10',
+      isFromAmountMax: true,
+      shouldTryDiesel: true,
+    }));
+    expect(result).toMatchObject({
+      amountIn: '9.984418',
+      maxAmountFromBackend: '10',
+      dieselFee: '0.015582',
+    });
+  });
+
   it('keeps an EVM swap gasfull when the native balance covers the quoted fee', async () => {
     const base = getGlobal();
     setGlobal(updateCurrentSwap({
@@ -675,16 +803,16 @@ describe('estimateSwap', () => {
       },
       byAccountId: {
         [ACCOUNT_ID]: {
-          balances: { bySlug: { [BASE_USDC_MAINNET.slug]: 10_000_000n, [BASE.slug]: 10n ** 18n } },
+          balances: { byTokenId: { [BASE_USDC_MAINNET.tokenId]: 10_000_000n, [BASE.tokenId]: 10n ** 18n } },
         },
       },
       swapTokenInfo: {
         ...base.swapTokenInfo,
-        bySlug: { [BASE_USDC_MAINNET.slug]: BASE_USDC_MAINNET, [BASE.slug]: BASE },
+        byTokenId: { [BASE_USDC_MAINNET.tokenId]: BASE_USDC_MAINNET, [BASE.tokenId]: BASE },
       },
     } as unknown as GlobalState, {
-      tokenInSlug: BASE_USDC_MAINNET.slug,
-      tokenOutSlug: BASE.slug,
+      tokenInId: BASE_USDC_MAINNET.tokenId,
+      tokenOutId: BASE.tokenId,
       amountIn: '1',
       networkFee: '0.001',
       inputSource: SwapInputSource.In,
@@ -717,15 +845,15 @@ describe('estimateSwap', () => {
         },
       },
       byAccountId: {
-        [ACCOUNT_ID]: { balances: { bySlug: { [tokenIn.slug]: 300n * 10n ** BigInt(tokenIn.decimals) } } },
+        [ACCOUNT_ID]: { balances: { byTokenId: { [tokenIn.tokenId]: 300n * 10n ** BigInt(tokenIn.decimals) } } },
       },
       swapTokenInfo: {
         ...base.swapTokenInfo,
-        bySlug: { [tokenIn.slug]: tokenIn, [tokenOut.slug]: tokenOut },
+        byTokenId: { [tokenIn.tokenId]: tokenIn, [tokenOut.tokenId]: tokenOut },
       },
     } as unknown as GlobalState, {
-      tokenInSlug: tokenIn.slug,
-      tokenOutSlug: tokenOut.slug,
+      tokenInId: tokenIn.tokenId,
+      tokenOutId: tokenOut.tokenId,
       amountIn: '10',
       inputSource: SwapInputSource.In,
     }));
@@ -734,7 +862,7 @@ describe('estimateSwap', () => {
         ? {
           ...cexEstimate,
           hint: { type: 'oneToOneUnavailable', title: 'Market rate', description: 'Try again later' },
-          from: tokenIn.slug,
+          from: tokenIn.tokenId,
           to: tokenOut.tokenAddress,
           fromAmount: '10',
           toAmount: '9',
@@ -783,18 +911,18 @@ describe('estimateSwap', () => {
         },
       },
       byAccountId: {
-        [ACCOUNT_ID]: { balances: { bySlug: { [ETH_USDC_MAINNET.slug]: 20_000_000n } } },
+        [ACCOUNT_ID]: { balances: { byTokenId: { [ETH_USDC_MAINNET.tokenId]: 20_000_000n } } },
       },
       swapTokenInfo: {
         ...base.swapTokenInfo,
-        bySlug: {
-          [ETH_USDC_MAINNET.slug]: ETH_USDC_MAINNET,
-          [ARBITRUM_USDC_MAINNET.slug]: ARBITRUM_USDC_MAINNET,
+        byTokenId: {
+          [ETH_USDC_MAINNET.tokenId]: ETH_USDC_MAINNET,
+          [ARBITRUM_USDC_MAINNET.tokenId]: ARBITRUM_USDC_MAINNET,
         },
       },
     } as unknown as GlobalState, {
-      tokenInSlug: ETH_USDC_MAINNET.slug,
-      tokenOutSlug: ARBITRUM_USDC_MAINNET.slug,
+      tokenInId: ETH_USDC_MAINNET.tokenId,
+      tokenOutId: ARBITRUM_USDC_MAINNET.tokenId,
       amountIn: '10',
       inputSource: SwapInputSource.In,
     }));
@@ -802,8 +930,8 @@ describe('estimateSwap', () => {
       method === 'swapEstimate'
         ? {
           ...dexEstimate,
-          from: ETH_USDC_MAINNET.tokenAddress,
-          to: ARBITRUM_USDC_MAINNET.tokenAddress,
+          from: ETH_USDC_MAINNET.tokenId,
+          to: ARBITRUM_USDC_MAINNET.tokenId,
           fromAmount: '10',
           toAmount: '9.9',
           toMinAmount: '9.4',
@@ -816,8 +944,8 @@ describe('estimateSwap', () => {
     const result = await estimateSwap(getGlobal(), () => false);
 
     expect(callApi).toHaveBeenCalledWith('swapEstimate', ACCOUNT_ID, expect.objectContaining({
-      from: ETH_USDC_MAINNET.tokenAddress,
-      to: ARBITRUM_USDC_MAINNET.tokenAddress,
+      from: ETH_USDC_MAINNET.tokenId,
+      to: ARBITRUM_USDC_MAINNET.tokenId,
       fromAddress: '0xSource',
       toAddress: '0xDestination',
     }));
@@ -871,8 +999,8 @@ describe('estimateSwap', () => {
 
 describe('submitSwap Uranus price drift', () => {
   const accountId = '0-mainnet';
-  const master = 'EQAmemepadMaster';
-  const outputToken = { ...TON_USDT_MAINNET, slug: 'ton-uranus-test', tokenAddress: master };
+  const master = 'EQAvlWFDxGF2lXm67y4yzC17wYKD9A0guwPkMs1gOsM__NOT';
+  const outputToken = { ...TON_USDT_MAINNET, tokenId: `ton:${master}`, tokenAddress: master };
   const releaseEnclaveSession = jest.fn();
   const showError = jest.fn();
   addActionHandler('releaseEnclaveSession', releaseEnclaveSession);
@@ -890,16 +1018,16 @@ describe('submitSwap Uranus price drift', () => {
           [accountId]: { type: 'mnemonic', title: 'Test', byChain: { ton: { address: 'UQowner' } } },
         },
       },
-      byAccountId: { [accountId]: { balances: { bySlug: { [TONCOIN.slug]: 5_000_000_000n } } } },
+      byAccountId: { [accountId]: { balances: { byTokenId: { [TONCOIN.tokenId]: 5_000_000_000n } } } },
       swapTokenInfo: {
         ...base.swapTokenInfo,
-        bySlug: { [TONCOIN.slug]: TONCOIN, [outputToken.slug]: outputToken },
+        byTokenId: { [TONCOIN.tokenId]: TONCOIN, [outputToken.tokenId]: outputToken },
       },
     } as unknown as GlobalState, {
       state: SwapState.Password,
       swapId: 'confirmed-swap',
-      tokenInSlug: TONCOIN.slug,
-      tokenOutSlug: outputToken.slug,
+      tokenInId: TONCOIN.tokenId,
+      tokenOutId: outputToken.tokenId,
       inputSource: SwapInputSource.In,
       amountIn: '1', amountOut: '100', quotedAmountOut: '100', amountOutMin: '99',
       slippage: 1, route: 'dex', dexLabel: 'dedust',
@@ -965,7 +1093,7 @@ describe('submitSwap Uranus price drift', () => {
     await submit();
     expect(calls.builds).toHaveLength(2);
     expect(calls.builds[1]).toMatchObject({
-      to: master, fromAmount: '1', fromAddress: 'UQowner', toAmount: '110', toMinAmount: '108',
+      to: `ton:${master}`, fromAmount: '1', fromAddress: 'UQowner', toAmount: '110', toMinAmount: '108',
       networkFee: '0.04',
     });
     expect(calls.submits).toBe(1);
@@ -1038,7 +1166,7 @@ describe('submitSwap Uranus price drift', () => {
 
   it('requotes a direct Uranus sell once without changing the selected master or gross input', async () => {
     setGlobal(updateCurrentSwap(getGlobal(), {
-      tokenInSlug: outputToken.slug, tokenOutSlug: TONCOIN.slug,
+      tokenInId: outputToken.tokenId, tokenOutId: TONCOIN.tokenId,
       amountIn: '1', amountOut: '0.0074', quotedAmountOut: '0.0074', amountOutMin: '0.0073',
       ourFee: '0.00875', networkFee: '0.1', realNetworkFee: '0.09',
     }, true));
@@ -1050,8 +1178,8 @@ describe('submitSwap Uranus price drift', () => {
     expect(calls.builds).toHaveLength(2);
     expect(calls.builds.map(({ from, to, fromAmount, ourFee }) => ({ from, to, fromAmount, ourFee })))
       .toEqual([
-        { from: master, to: 'TON', fromAmount: '1', ourFee: '0.00875' },
-        { from: master, to: 'TON', fromAmount: '1', ourFee: '0.00875' },
+        { from: `ton:${master}`, to: 'ton:native', fromAmount: '1', ourFee: '0.00875' },
+        { from: `ton:${master}`, to: 'ton:native', fromAmount: '1', ourFee: '0.00875' },
       ]);
     expect(calls.submits).toBe(1);
   });
@@ -1071,6 +1199,108 @@ describe('submitSwap Uranus price drift', () => {
     expect(calls.builds).toHaveLength(1);
     expect(calls.submits).toBe(1);
     expect((callApi as jest.Mock).mock.calls.map(([method]) => method)).not.toContain('swapEstimate');
+  });
+});
+
+describe('submitSwap native fee shortage', () => {
+  type SwapToken = { tokenId: string; chain: string };
+  const accountId = '0-mainnet';
+  const showError = jest.fn();
+  const showDialog = jest.fn();
+  addActionHandler('releaseEnclaveSession', jest.fn());
+  addActionHandler('showError', showError);
+  addActionHandler('showDialog', showDialog);
+
+  function setUp(tokenIn: SwapToken, tokenOut: SwapToken, swap: Partial<GlobalState['currentSwap']> = {}) {
+    jest.clearAllMocks();
+    const base = clearCurrentSwap(getGlobal());
+    setGlobal(updateCurrentSwap({
+      ...base,
+      currentAccountId: accountId,
+      accounts: {
+        ...base.accounts,
+        byId: {
+          [accountId]: {
+            type: 'mnemonic', title: 'Test', byChain: { base: { address: '0x1' }, ton: { address: 'UQowner' } },
+          },
+        },
+      },
+      byAccountId: { [accountId]: { balances: { byTokenId: { [BASE.tokenId]: 11_490_000_000_000n } } } },
+      swapTokenInfo: {
+        ...base.swapTokenInfo,
+        byTokenId: { [tokenIn.tokenId]: tokenIn, [tokenOut.tokenId]: tokenOut },
+      },
+    } as unknown as GlobalState, {
+      state: SwapState.Password,
+      swapId: 'confirmed-swap',
+      tokenInId: tokenIn.tokenId,
+      tokenOutId: tokenOut.tokenId,
+      inputSource: SwapInputSource.In,
+      amountIn: '1', amountOut: '100', quotedAmountOut: '100', amountOutMin: '99',
+      slippage: 1, route: 'dex', dexRouterLabel: 'uniswap',
+      networkFee: '0.0000072', realNetworkFee: '0.0000072', swapFee: '0', ourFee: '0',
+      dieselStatus: 'not-available',
+      ...swap,
+    }, true));
+    (callApi as jest.Mock).mockImplementation((method: string) => (
+      method === 'swapBuildTransfer' ? { error: ApiTransactionError.InsufficientBalance } : undefined
+    ));
+  }
+
+  async function submit() {
+    await (getActions().submitSwap({ enclaveToken: 'test-session' }) as unknown as Promise<void>);
+  }
+
+  it('names the native coin when an EVM swap is refused for the fee of its batch', async () => {
+    setUp(BASE_USDC_MAINNET, BASE);
+    await submit();
+
+    expect(showDialog).toHaveBeenCalledWith(expect.anything(), expect.anything(), {
+      message: '$dapp_insufficient_network_fee_warning',
+      entities: { token: 'ETH' },
+    });
+    expect(showError).not.toHaveBeenCalled();
+    expect(getGlobal().currentSwap).toMatchObject({ state: SwapState.Password, isLoading: undefined });
+    expect((callApi as jest.Mock).mock.calls.map(([method]) => method)).not.toContain('swapSubmit');
+  });
+
+  it('names the native coin when the batch is refused for its fee at sending', async () => {
+    setUp(BASE_USDC_MAINNET, BASE);
+    (callApi as jest.Mock).mockImplementation((method: string) => {
+      if (method === 'swapBuildTransfer') return { id: 'built', chain: 'base', transfers: [], needsBatch: true };
+      if (method === 'swapSubmit') return { error: ApiTransactionError.InsufficientBalance };
+      return undefined;
+    });
+    await submit();
+
+    expect((callApi as jest.Mock).mock.calls.map(([method]) => method)).toContain('swapSubmit');
+    expect(showDialog).toHaveBeenCalledWith(expect.anything(), expect.anything(), {
+      message: '$dapp_insufficient_network_fee_warning',
+      entities: { token: 'ETH' },
+    });
+    expect(showError).not.toHaveBeenCalled();
+  });
+
+  it('keeps the plain message when the fee of an EVM swap is paid in the sold token', async () => {
+    setUp(BASE_USDC_MAINNET, BASE, {
+      networkFee: '0.0000516', dieselStatus: 'available', dieselFee: '0.1',
+    });
+    await submit();
+
+    expect(showDialog).not.toHaveBeenCalled();
+    expect(showError).toHaveBeenCalledWith(
+      expect.anything(), expect.anything(), { error: ApiTransactionError.InsufficientBalance },
+    );
+  });
+
+  it('keeps the plain message outside EVM chains', async () => {
+    setUp(TON_USDT_MAINNET, TONCOIN, { dexLabel: 'dedust', dexRouterLabel: undefined });
+    await submit();
+
+    expect(showDialog).not.toHaveBeenCalled();
+    expect(showError).toHaveBeenCalledWith(
+      expect.anything(), expect.anything(), { error: ApiTransactionError.InsufficientBalance },
+    );
   });
 });
 
@@ -1104,15 +1334,15 @@ describe('submitSwapCex', () => {
           },
         },
       },
-      byAccountId: { [ACCOUNT_ID]: { balances: { bySlug: {} } } },
+      byAccountId: { [ACCOUNT_ID]: { balances: { byTokenId: {} } } },
       swapTokenInfo: {
         ...base.swapTokenInfo,
-        bySlug: { [TON_USDT_MAINNET.slug]: TON_USDT_MAINNET, [BASE.slug]: BASE },
+        byTokenId: { [TON_USDT_MAINNET.tokenId]: TON_USDT_MAINNET, [BASE.tokenId]: BASE },
       },
     } as unknown as GlobalState, {
       state: SwapState.Password,
-      tokenInSlug: TON_USDT_MAINNET.slug,
-      tokenOutSlug: BASE.slug,
+      tokenInId: TON_USDT_MAINNET.tokenId,
+      tokenOutId: BASE.tokenId,
       amountIn: '10',
       amountOut: '0.0036',
       inputSource: SwapInputSource.In,
@@ -1182,7 +1412,7 @@ describe('submitSwapCex', () => {
     await submitSwapCex();
 
     const request = (callApi as jest.Mock).mock.calls.find(([method]) => method === 'swapCexCreateTransaction')![3];
-    expect(request).toMatchObject({ from: TON_USDT_MAINNET.tokenAddress, to: BASE.slug });
+    expect(request).toMatchObject({ from: TON_USDT_MAINNET.tokenId, to: BASE.tokenId });
     expect(request).not.toHaveProperty('slippage');
   });
 

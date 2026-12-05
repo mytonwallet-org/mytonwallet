@@ -226,7 +226,7 @@ function Input({
 
 export default memo(Input);
 
-function updateTextAreaHeight(el: HTMLTextAreaElement) {
+export function updateTextAreaHeight(el: HTMLTextAreaElement) {
   forceMeasure(() => {
     el.style.height = '0';
     el.style.height = `${el.scrollHeight}px`;

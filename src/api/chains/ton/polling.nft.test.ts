@@ -417,7 +417,7 @@ describe('TON domain polling', () => {
   });
 
   function start(isConnected = false) {
-    stop = setupActivePolling(ACCOUNT_ID, MOCK_ACCOUNT, onUpdate, jest.fn(), { toncoin: 1 });
+    stop = setupActivePolling(ACCOUNT_ID, MOCK_ACCOUNT, onUpdate, jest.fn(), { 'ton:native': 1 });
     if (isConnected) {
       watchers.forEach((watcher, index) => {
         watcher.isConnected = true;
@@ -438,7 +438,7 @@ describe('TON domain polling', () => {
       activities: [{
         kind: 'transaction', id: 'new-activity', timestamp: 2, status: 'completed',
         amount: 1n, fromAddress: ADDRESS, toAddress: ADDRESS, normalizedAddress: ADDRESS,
-        slug: 'toncoin', isIncoming: true, fee: 0n,
+        tokenId: 'ton:native', isIncoming: true, fee: 0n,
       }],
     });
   }
@@ -936,7 +936,7 @@ describe('TON NFT protocol polling', () => {
       [{ type: 'updateNfts', accountId, chain: 'ton', nfts: restoredNfts, isFullLoading: true }],
       [{
         type: 'updateNfts', accountId, chain: 'ton', nfts: restoredNfts, isFullLoading: false,
-        streamedAddresses: restoredNfts.map((nft) => nft.address),
+        snapshotVersion: expect.any(String), streamedAddresses: restoredNfts.map((nft) => nft.address),
       }],
     ]);
     fullLoad.resolve();
@@ -1001,7 +1001,7 @@ describe('TON NFT protocol polling', () => {
       [{ type: 'updateNfts', accountId, chain: 'ton', nfts: restoredNfts, isFullLoading: true }],
       [{
         type: 'updateNfts', accountId, chain: 'ton', nfts: restoredNfts, isFullLoading: false,
-        streamedAddresses: restoredNfts.map((nft) => nft.address),
+        snapshotVersion: expect.any(String), streamedAddresses: restoredNfts.map((nft) => nft.address),
       }],
     ]);
     fullLoad.resolve();
@@ -1076,7 +1076,7 @@ describe('TON NFT protocol polling', () => {
       [{ type: 'updateNfts', accountId, chain: 'ton', nfts: restoredNfts, isFullLoading: true }],
       [{
         type: 'updateNfts', accountId, chain: 'ton', nfts: restoredNfts, isFullLoading: false,
-        streamedAddresses: restoredNfts.map((nft) => nft.address),
+        snapshotVersion: expect.any(String), streamedAddresses: restoredNfts.map((nft) => nft.address),
       }],
     ]);
     fullLoad.resolve();

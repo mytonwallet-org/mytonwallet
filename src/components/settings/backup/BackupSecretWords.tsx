@@ -83,7 +83,7 @@ function BackupSecretWords({
         </div>
       )}
       <div
-        className={buildClassName(settingsStyles.content, styles.content)}
+        className={buildClassName(settingsStyles.content, styles.content, 'custom-scroll')}
         onScroll={handleContentScroll}
       >
         <SecretWordsContent

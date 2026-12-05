@@ -1,19 +1,24 @@
+import CryptoKit
 import Foundation
 import LocalAuthentication
 import Security
+import WalletKeychain
 
 enum HardwareKeyManager {
     private static let dataKeyAlias = "mtw_enclave_data"
-    private static let biometricKeyAlias = "mtw_enclave_biometric"
+    private static let biometricKeyAlias = WalletKeychain.biometricKeyAccount
 
     static func encrypt(_ plaintext: String) throws -> String {
-        let keyData = try getOrCreateDataKey()
-        return try AesGcm.encrypt(Data(plaintext.utf8), keyData: keyData)
+        let key = try getOrCreateDataKey()
+        return try AesGcm.encrypt(Data(plaintext.utf8), key: key)
     }
 
     static func decrypt(_ encrypted: String) throws -> String {
-        let keyData = try getOrCreateDataKey()
-        let data = try AesGcm.decrypt(encrypted, keyData: keyData)
+        // A key created here could not open anything, and would replace the one a later read might find.
+        guard let key = try KeychainStore.getKey(account: dataKeyAlias) else {
+            throw EnclaveError.keychainError(errSecItemNotFound)
+        }
+        let data = try AesGcm.decrypt(encrypted, key: key)
         guard let string = String(data: data, encoding: .utf8) else {
             throw EnclaveError.malformedEncryptedPayload
         }
@@ -21,26 +26,27 @@ enum HardwareKeyManager {
     }
 
     static func ensureBiometricKey() throws {
-        let random = try KeyDerivation.generateMasterKey()
+        var random = try KeyDerivation.generateKeyBytes()
+        defer { random.erase() }
         try KeychainStore.addBiometricDataIfMissing(random, account: biometricKeyAlias)
     }
 
-    static func loadBiometricKey(context: LAContext) throws -> Data {
-        try loadBiometricKey { try KeychainStore.getData(account: biometricKeyAlias, context: context) }
+    static func loadBiometricKey(context: LAContext) throws -> SymmetricKey {
+        try loadBiometricKey { try KeychainStore.getKey(account: biometricKeyAlias, context: context) }
     }
 
-    static func loadBiometricKey(loadData: () throws -> Data?) throws -> Data {
+    static func loadBiometricKey(loadKey: () throws -> SymmetricKey?) throws -> SymmetricKey {
         do {
-            guard let keyData = try loadData() else {
+            guard let key = try loadKey() else {
                 throw EnclaveError.biometricKeyInvalidated
             }
-            return keyData
+            return key
         } catch EnclaveError.keychainError(errSecAuthFailed) {
             throw EnclaveError.biometricKeyInvalidated
         }
     }
 
-    static func loadBiometricKeyForSetup(context: LAContext) throws -> Data {
+    static func loadBiometricKeyForSetup(context: LAContext) throws -> SymmetricKey {
         try loadBiometricKeyForSetup(
             ensureKey: ensureBiometricKey,
             loadKey: { try loadBiometricKey(context: context) },
@@ -50,9 +56,9 @@ enum HardwareKeyManager {
 
     static func loadBiometricKeyForSetup(
         ensureKey: () throws -> Void,
-        loadKey: () throws -> Data,
+        loadKey: () throws -> SymmetricKey,
         deleteKey: () throws -> Void
-    ) throws -> Data {
+    ) throws -> SymmetricKey {
         try ensureKey()
         do {
             return try loadKey()
@@ -63,6 +69,11 @@ enum HardwareKeyManager {
         }
     }
 
+    /// Moves a biometric key still outside the wallet access group, using a completed authorization's context.
+    static func finishBiometricKeyMove(context: LAContext) {
+        WalletKeychainMigration.finishBiometricKeyMove(context: context)
+    }
+
     static func deleteDataKey() {
         KeychainStore.remove(account: dataKeyAlias)
     }
@@ -71,53 +82,57 @@ enum HardwareKeyManager {
         KeychainStore.remove(account: biometricKeyAlias)
     }
 
-    private static func getOrCreateDataKey() throws -> Data {
-        if let data = try KeychainStore.getData(account: dataKeyAlias) {
-            return data
+    private static func getOrCreateDataKey() throws -> SymmetricKey {
+        if let key = try KeychainStore.getKey(account: dataKeyAlias) {
+            return key
         }
 
-        let key = try KeyDerivation.generateMasterKey()
-        try KeychainStore.setData(key, account: dataKeyAlias)
-        return key
+        var keyData = try KeyDerivation.generateKeyBytes()
+        defer { keyData.erase() }
+        try KeychainStore.setData(keyData, account: dataKeyAlias)
+        return SymmetricKey(data: keyData)
     }
 }
 
 private enum KeychainStore {
-    private static let service = "org.mytonwallet.native-enclave"
+    private static let service = WalletKeychain.enclaveKeysService
 
     static func setData(_ data: Data, account: String) throws {
-        let addQuery: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlocked,
-        ]
-
-        let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
-        if addStatus == errSecDuplicateItem {
-            let updateQuery: [String: Any] = [
+        let status = WalletKeychain.upsert(
+            [
                 kSecClass as String: kSecClassGenericPassword,
                 kSecAttrService as String: service,
                 kSecAttrAccount as String: account,
-            ]
-            let updateAttrs: [String: Any] = [
+            ],
+            attributes: [
                 kSecValueData as String: data,
                 kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlocked,
             ]
-            let updateStatus = SecItemUpdate(updateQuery as CFDictionary, updateAttrs as CFDictionary)
-            guard updateStatus == errSecSuccess else {
-                throw EnclaveError.keychainError(updateStatus)
-            }
-            return
-        }
-
-        guard addStatus == errSecSuccess else {
-            throw EnclaveError.keychainError(addStatus)
+        )
+        guard status == errSecSuccess else {
+            throw EnclaveError.keychainError(status)
         }
     }
 
     static func addBiometricDataIfMissing(_ data: Data, account: String) throws {
+        // A duplicate is detected per group, so a key not yet moved has to be looked for in every group.
+        // A second key would silently replace the one that wraps the biometric master key.
+        let silentContext = LAContext()
+        silentContext.interactionNotAllowed = true
+        let existingStatus = WalletKeychain.copyMatching([
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnAttributes as String: true,
+            kSecUseAuthenticationContext as String: silentContext,
+        ]).status
+        if existingStatus == errSecSuccess || WalletKeychain.isAuthenticationRefusal(existingStatus) {
+            return
+        }
+        guard existingStatus == errSecItemNotFound else {
+            throw EnclaveError.keychainError(existingStatus)
+        }
+
         var cfError: Unmanaged<CFError>?
         guard let accessControl = SecAccessControlCreateWithFlags(
             nil,
@@ -136,7 +151,7 @@ private enum KeychainStore {
             kSecAttrAccessControl as String: accessControl,
         ]
 
-        let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
+        let addStatus = WalletKeychain.add(addQuery)
         if addStatus == errSecDuplicateItem {
             return
         }
@@ -146,7 +161,9 @@ private enum KeychainStore {
         }
     }
 
-    static func getData(account: String, context: LAContext? = nil) throws -> Data? {
+    /// The Keychain returns the key in an immutable buffer of its own, which no wipe can reach, so the
+    /// key is copied straight out of it while the result is alive rather than through a `Data`.
+    static func getKey(account: String, context: LAContext? = nil) throws -> SymmetricKey? {
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -159,8 +176,7 @@ private enum KeychainStore {
             query[kSecUseAuthenticationContext as String] = context
         }
 
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        let (status, item) = WalletKeychain.copyMatching(query)
 
         if status == errSecItemNotFound {
             return nil
@@ -169,7 +185,13 @@ private enum KeychainStore {
             throw EnclaveError.keychainError(status)
         }
 
-        return item as? Data
+        guard let item, CFGetTypeID(item) == CFDataGetTypeID() else {
+            return nil
+        }
+        let bytes = unsafeDowncast(item, to: CFData.self)
+        return withExtendedLifetime(bytes) {
+            SymmetricKey(data: UnsafeRawBufferPointer(start: CFDataGetBytePtr(bytes), count: CFDataGetLength(bytes)))
+        }
     }
 
     static func remove(account: String) {
@@ -182,7 +204,7 @@ private enum KeychainStore {
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
         ]
-        let status = SecItemDelete(query as CFDictionary)
+        let status = WalletKeychain.delete(query)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw EnclaveError.keychainError(status)
         }

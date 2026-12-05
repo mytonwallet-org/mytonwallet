@@ -1,6 +1,6 @@
 import type { TronWeb } from 'tronweb';
 
-import type { ApiAddressInfo, ApiBalanceBySlug, ApiNetwork } from '../../types';
+import type { ApiAddressInfo, ApiBalanceByTokenId, ApiNetwork } from '../../types';
 import { ApiCommonError } from '../../types';
 
 import { TRX } from '../../../config';
@@ -9,7 +9,7 @@ import isEmptyObject from '../../../util/isEmptyObject';
 import { logDebugError } from '../../../util/logs';
 import { getTronClient } from './util/tronweb';
 import { getKnownAddressInfo } from '../../common/addresses';
-import { buildTokenSlug } from '../../methods';
+import { buildTokenId } from '../../methods';
 import { isValidAddress } from './address';
 import { NETWORK_CONFIG } from './constants';
 
@@ -41,10 +41,10 @@ export async function getWalletAssets(
   address: string,
   sendUpdateTokens: NoneToVoidFunction,
   options?: { signal?: AbortSignal },
-): Promise<ApiBalanceBySlug> {
+): Promise<ApiBalanceByTokenId> {
   const { signal } = options ?? {};
   const { usdtAddress } = NETWORK_CONFIG[network];
-  const usdtSlug = buildTokenSlug('tron', usdtAddress);
+  const usdtTokenId = buildTokenId('tron', usdtAddress);
 
   const [trxBalance, usdtBalance] = await Promise.all([
     raceWithAbortSignal(() => getWalletBalance(network, address), signal),
@@ -52,8 +52,8 @@ export async function getWalletAssets(
   ]);
 
   return {
-    [TRX.slug]: trxBalance,
-    [usdtSlug]: usdtBalance,
+    [TRX.tokenId]: trxBalance,
+    [usdtTokenId]: usdtBalance,
   };
 }
 

@@ -29,7 +29,7 @@ public final class TradeConversionControl: TradePressButton {
         converter.tintColor = .air.secondaryLabel
         content.addSubview(shine)
         content.addSubview(converter)
-        accessibilityIdentifier = "tokenTrade.unit"
+        accessibilityIdentifier = "token_trade_unit"
         accessibilityLabel = lang("Switch Amount Currency")
     }
 
@@ -102,7 +102,7 @@ public final class TradePaymentControl: TradePressButton {
             replacement.maximumBlurRadius = 4
             replacement.animationDuration = TradeMotion.duration
         }
-        accessibilityIdentifier = "tokenTrade.method"
+        accessibilityIdentifier = "token_trade_method"
     }
 
     public required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -129,7 +129,7 @@ public final class TradePaymentControl: TradePressButton {
 
     public func update(token: ApiToken?, currency: MBaseCurrency?, amountText: String?, symbolText: String,
                 isStale: Bool, animated: Bool) {
-        let identity = currency?.rawValue ?? token?.slug ?? ""
+        let identity = currency?.rawValue ?? token?.tokenId ?? ""
         if iconIdentity != identity {
             iconIdentity = identity
             let image: UIView

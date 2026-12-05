@@ -38,9 +38,9 @@ describe('selectToken', () => {
       currentSwap: {},
     };
 
-    getHandler('selectToken')(global as unknown as GlobalState, actions, { slug: BASE_USDC_MAINNET.slug });
+    getHandler('selectToken')(global as unknown as GlobalState, actions, { tokenId: BASE_USDC_MAINNET.tokenId });
 
-    expect(actions.changeTransferToken).toHaveBeenCalledWith({ tokenSlug: BASE_USDC_MAINNET.slug });
+    expect(actions.changeTransferToken).toHaveBeenCalledWith({ tokenId: BASE_USDC_MAINNET.tokenId });
     expect(actions.setDefaultSwapParams).not.toHaveBeenCalled();
   });
 
@@ -56,14 +56,14 @@ describe('selectToken', () => {
       currentSwap: {},
     };
 
-    getHandler('selectToken')(global as unknown as GlobalState, actions, { slug: BASE_USDC_MAINNET.slug });
+    getHandler('selectToken')(global as unknown as GlobalState, actions, { tokenId: BASE_USDC_MAINNET.tokenId });
 
-    expect(actions.changeTransferToken).toHaveBeenCalledWith({ tokenSlug: BASE_USDC_MAINNET.slug });
+    expect(actions.changeTransferToken).toHaveBeenCalledWith({ tokenId: BASE_USDC_MAINNET.tokenId });
   });
 
   it.each([
     ['closing', {}],
-    ['switching to another token', { slug: BASE.slug }],
+    ['switching to another token', { tokenId: BASE.tokenId }],
   ])('resets a swap that carries the token of the screen it is %s', (_, payload) => {
     const actions = {
       changeTransferToken: jest.fn(),
@@ -72,8 +72,8 @@ describe('selectToken', () => {
     const global = {
       currentAccountId: ACCOUNT_ID,
       accounts: { byId: { [ACCOUNT_ID]: {} } },
-      byAccountId: { [ACCOUNT_ID]: { currentTokenSlug: BASE_USDC_MAINNET.slug } },
-      currentSwap: { tokenInSlug: BASE.slug, tokenOutSlug: BASE_USDC_MAINNET.slug },
+      byAccountId: { [ACCOUNT_ID]: { currentTokenId: BASE_USDC_MAINNET.tokenId } },
+      currentSwap: { tokenInId: BASE.tokenId, tokenOutId: BASE_USDC_MAINNET.tokenId },
       currentTransfer: {},
     };
 
@@ -88,21 +88,21 @@ describe('selectToken with a market token', () => {
     const global = {
       currentAccountId: ACCOUNT_ID,
       accounts: { byId: { [ACCOUNT_ID]: {} } },
-      byAccountId: { [ACCOUNT_ID]: { currentTokenSlug: BASE.slug } },
+      byAccountId: { [ACCOUNT_ID]: { currentTokenId: BASE.tokenId } },
       currentSwap: {},
       currentTransfer: {},
       isMarketOpen,
-      marketTokenSlug: BASE.slug,
+      marketTokenId: BASE.tokenId,
     };
     const handler = getHandler('selectToken') as unknown as (...args: Parameters<ActionHandler>) => GlobalState;
 
     return handler(global as unknown as GlobalState, { changeTransferToken: jest.fn() }, {
-      slug: BASE_USDC_MAINNET.slug,
-    }).marketTokenSlug;
+      tokenId: BASE_USDC_MAINNET.tokenId,
+    }).marketTokenId;
   }
 
   it('follows a switch to another token in the open market', () => {
-    expect(selectToken(true)).toBe(BASE_USDC_MAINNET.slug);
+    expect(selectToken(true)).toBe(BASE_USDC_MAINNET.tokenId);
   });
 
   it('gives a token selected after the market closes to the wallet', () => {

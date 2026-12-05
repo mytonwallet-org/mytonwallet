@@ -17,7 +17,7 @@ final class MintCardHeroView: UIView {
     private let previousButton = UIButton(type: .system)
     private let nextButton = UIButton(type: .system)
     private let dots = UIStackView()
-    private var displayedType: ApiMtwCardType?
+    private var displayedType: ApiMwCardType?
     private var showsCountdown = false
     private var transitionGeneration = 0
     private var playbackActive = false

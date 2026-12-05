@@ -20,6 +20,10 @@ public final class NativeTradeNoticeView: UIView {
     }
 
     public var onAction: (() -> Void)?
+    public var actionAccessibilityIdentifier: String? {
+        get { action.accessibilityIdentifier }
+        set { action.accessibilityIdentifier = newValue }
+    }
     public private(set) var configuration: Configuration?
     private let textReplacement = BlurReplaceView()
     private var textLabel = UILabel()
@@ -44,7 +48,7 @@ public final class NativeTradeNoticeView: UIView {
         actionLabel.textAlignment = .center
         actionLabel.adjustsFontForContentSizeCategory = true
         action.addAction(UIAction { [weak self] _ in self?.onAction?() }, for: .touchUpInside)
-        action.accessibilityIdentifier = "tokenTrade.hintAction"
+        action.accessibilityIdentifier = "token_trade_hint_action"
     }
 
     public required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -85,7 +89,7 @@ public final class NativeTradeNoticeView: UIView {
         let label = UILabel()
         label.attributedText = attributed
         label.numberOfLines = 0
-        label.accessibilityLabel = configuration.title + " " + configuration.message
+        label.accessibilityLabel = [configuration.title, configuration.message].filter { !$0.isEmpty }.joined(separator: " ")
         label.isAccessibilityElement = true
         textLabel = label
         textReplacement.replaceContent(with: label, animated: animated && TradeMotion.enabled)

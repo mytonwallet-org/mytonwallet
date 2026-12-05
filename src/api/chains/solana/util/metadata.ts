@@ -1,14 +1,15 @@
 import type { ApiNetwork } from '../../../types';
 
-import { buildTokenSlug, getTokenBySlug, updateTokensFetchedTogether } from '../../../common/tokens';
+import { buildTokenId } from '../../../../util/tokenId';
+import { getTokenById, updateFetchedTokens } from '../../../common/tokens';
 import { fetchAssetsByAddresses } from '../wallet';
 
 export async function updateTokensMetadataByAddress(network: ApiNetwork, addresses: string[], signal?: AbortSignal) {
-  const slugs = addresses.map((e) => ({ address: e, slug: buildTokenSlug('solana', e) }));
+  const tokenIds = addresses.map((e) => ({ address: e, tokenId: buildTokenId('solana', e) }));
 
   const uncachedTokenAddresses: string[] = [];
-  for (const asset of slugs) {
-    const metadata = getTokenBySlug(asset.slug);
+  for (const asset of tokenIds) {
+    const metadata = getTokenById(asset.tokenId);
     if (!metadata) {
       uncachedTokenAddresses.push(asset.address);
     }
@@ -16,6 +17,6 @@ export async function updateTokensMetadataByAddress(network: ApiNetwork, address
 
   if (uncachedTokenAddresses.length) {
     const fetched = await fetchAssetsByAddresses(network, uncachedTokenAddresses, signal);
-    await updateTokensFetchedTogether(fetched, { signal });
+    await updateFetchedTokens(fetched, { signal });
   }
 }

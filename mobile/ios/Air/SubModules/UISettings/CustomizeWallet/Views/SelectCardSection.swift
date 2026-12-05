@@ -129,12 +129,12 @@ private struct CardView: View {
     
     var body: some View {
         WithPerceptionTracking {
-            MtwCard(aspectRatio: MEDIUM_CARD_RATIO)
+            MwCard(aspectRatio: MEDIUM_CARD_RATIO)
                 .overlay {
-                    MtwCardBalanceView(balance: viewModel.balance, style: .grid)
+                    MwCardBalanceView(balance: viewModel.balance, style: .grid)
                         .padding(10)
                         .sourceAtop {
-                            MtwCardBalanceGradient(nft: nft)
+                            MwCardBalanceGradient(nft: nft)
                         }
                         .padding(-10)
                         .padding(.horizontal, 8)
@@ -147,13 +147,13 @@ private struct CardView: View {
                         .fill(.white.opacity(0.75))
                         .frame(height: 5)
                         .sourceAtop {
-                            MtwCardInverseCenteredGradient(nft: nft)
+                            MwCardInverseCenteredGradient(nft: nft)
                         }
                         .padding(.horizontal, 32)
                         .padding(.bottom, 8)
                 }
                 .background {
-                    MtwCardBackground(nft: nft, borderWidthMultiplier: 0.5, resolution: .thumbnail)
+                    MwCardBackground(nft: nft, borderWidthMultiplier: 0.5, resolution: .thumbnail)
                         .allowsHitTesting(false)
                 }
                 .clipShape(.containerRelative)

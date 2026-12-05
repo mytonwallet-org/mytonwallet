@@ -6,7 +6,7 @@ import type {
   ApiActivityTimestamps,
   ApiAnyDisplayError,
   ApiAuthImportViewAccountResult,
-  ApiBalanceBySlug,
+  ApiBalanceByTokenId,
   ApiBip39Account,
   ApiChain,
   ApiDerivation,
@@ -30,13 +30,15 @@ import isMnemonicPrivateKey from '../../util/isMnemonicPrivateKey';
 import { range } from '../../util/iteratees';
 import { logDebug, logDebugError } from '../../util/logs';
 import { createTaskQueue } from '../../util/schedulers';
-import { getChainBySlug } from '../../util/tokens';
+import { getChainByTokenId } from '../../util/tokens';
+import { getApiAddon } from '../addons';
 import chains from '../chains';
 // The TON backend auth token is signed from the already-decrypted mnemonic during import; it is a backend
 // concern rather than a chain capability, so it stays a direct import until it gets its own SDK group.
 import * as ton from '../chains/ton';
 import { getIsTestnetSubwalletId, getTelegramWalletInfo } from '../chains/ton/wallet';
 import {
+  fetchMaybeStoredAccount,
   fetchStoredAccount,
   fetchStoredAccounts,
   fetchStoredChainAccount,
@@ -55,6 +57,7 @@ import {
   validateBip39Mnemonic,
 } from '../common/mnemonic';
 import { removeNftSyncSnapshots } from '../common/nftSync';
+import { removeOperations } from '../common/operations';
 import { sendUpdateTokens } from '../common/tokens';
 import { bytesToHex, hexToBytes } from '../common/utils';
 import { tokenRepository } from '../db';
@@ -574,6 +577,8 @@ export async function removeNetworkAccounts(network: ApiNetwork) {
       await removeNftSyncSnapshots(undefined, network);
     }),
     getEnvironment().isDappSupported && removeNetworkDapps(network),
+    removeAddonStorage(network),
+    removeOperations((operation) => parseAccountId(operation.accountId).network === network),
   ]);
 
   await clearDnsCaches();
@@ -594,6 +599,8 @@ export async function resetAccounts() {
       await removeNftSyncSnapshots();
     }),
     getEnvironment().isDappSupported && removeAllDapps(),
+    removeAddonStorage(),
+    storage.removeItem('operations'),
     tokenRepository.clear(),
     agentV2Reset,
   ]);
@@ -607,6 +614,7 @@ export async function removeAccount(
   newestActivityTimestamps?: ApiActivityTimestamps,
 ) {
   if (IS_EXTENSION && IS_GRAM_WALLET) await retireLegacyCoreMigration(accountId);
+  const removedAccount = await fetchMaybeStoredAccount(accountId);
 
   await Promise.all([
     removeAccountValue(accountId, 'accounts').then(async () => {
@@ -614,6 +622,7 @@ export async function removeAccount(
       await removeNftSyncSnapshots(accountId);
     }),
     getEnvironment().isDappSupported && removeAccountDapps(accountId),
+    removeOperations((operation) => operation.accountId === accountId),
   ]);
 
   try {
@@ -622,6 +631,9 @@ export async function removeAccount(
     if (!Object.keys(accounts).some((id) => parseAccountId(id).network === network)) {
       await clearDnsCaches();
     }
+    if (removedAccount) {
+      await getApiAddon()?.onAccountRemoved?.(removedAccount, Object.values(accounts));
+    }
   } catch (err) {
     logDebugError('removeAccount: check remaining accounts', err);
   }
@@ -629,6 +641,12 @@ export async function removeAccount(
   if (nextAccountId !== undefined) {
     await activateAccount(nextAccountId, newestActivityTimestamps);
   }
+}
+
+function removeAddonStorage(network?: ApiNetwork) {
+  const addon = getApiAddon();
+  if (!addon?.storageKeys || (network && addon.storageNetwork && addon.storageNetwork !== network)) return undefined;
+  return Promise.all(addon.storageKeys.map((key) => storage.removeItem(key)));
 }
 
 async function clearDnsCaches() {
@@ -761,6 +779,7 @@ export async function importViewAccount(
   network: ApiNetwork,
   addressByChain: ApiImportAddressByChain,
   isTemporary?: true,
+  shouldSkipActivation = false,
 ): Promise<{ error: ApiAnyDisplayError } | { error: string; chain: ApiChain } | ApiAuthImportViewAccountResult> {
   try {
     const account: ApiViewAccount = {
@@ -797,7 +816,7 @@ export async function importViewAccount(
     }
 
     const accountId = await addAccount(network, account);
-    void activateAccount(accountId);
+    if (!shouldSkipActivation) void activateAccount(accountId);
 
     return {
       accountId,
@@ -994,10 +1013,10 @@ export async function getWalletVariants(
           anyPositive = true;
         }
 
-        const crosschainAssetsByChain = new Map<ApiChain, ApiBalanceBySlug>();
+        const crosschainAssetsByChain = new Map<ApiChain, ApiBalanceByTokenId>();
 
-        for (const [slug, balance] of Object.entries(crosschainAssets)) {
-          const assetChain = getChainBySlug(slug);
+        for (const [tokenId, balance] of Object.entries(crosschainAssets)) {
+          const assetChain = getChainByTokenId(tokenId);
 
           if (!knownChains.includes(assetChain)) {
             continue;
@@ -1005,7 +1024,7 @@ export async function getWalletVariants(
 
           crosschainAssetsByChain.set(assetChain, {
             ...crosschainAssetsByChain.get(assetChain),
-            [slug]: balance,
+            [tokenId]: balance,
           });
         }
 
@@ -1014,18 +1033,18 @@ export async function getWalletVariants(
         for (const chainOfStandard of chainsByStandard) {
           byChain[chainOfStandard] = {
             wallet: walletRest as Omit<ApiWalletByChain[typeof chainOfStandard], 'index'>,
-            balancesBySlug: crosschainAssetsByChain.get(chainOfStandard) ?? {},
+            balancesByTokenId: crosschainAssetsByChain.get(chainOfStandard) ?? {},
             hasDerivation: true,
           };
         }
       } else {
-        const balancesBySlug = await chains[chain].getWalletAssets(network, walletRest.address, () => {});
+        const balancesByTokenId = await chains[chain].getWalletAssets(network, walletRest.address, () => {});
 
-        if (Object.values(balancesBySlug).some((balance) => balance > 0n)) anyPositive = true;
+        if (Object.values(balancesByTokenId).some((balance) => balance > 0n)) anyPositive = true;
 
         byChain[chain] = {
           wallet: walletRest as Omit<ApiWalletByChain[typeof chain], 'index'>,
-          balancesBySlug,
+          balancesByTokenId,
           hasDerivation: true,
         };
       }

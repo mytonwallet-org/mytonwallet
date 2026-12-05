@@ -24,6 +24,7 @@ interface OwnProps {
 
   onBackClick: () => void;
   openMfaPassword: () => void;
+  openMfaRecovery: NoneToVoidFunction;
 }
 
 interface StateProps {
@@ -49,6 +50,7 @@ function Mfa(
     isSlideActive,
     isActive,
     openMfaPassword,
+    openMfaRecovery,
     mfa,
     installMfa,
   }: OwnProps & StateProps,
@@ -101,7 +103,13 @@ function Mfa(
         onScroll={handleContentScroll}
       >
         {isInstalled
-          ? <ManageMfa isSlideActive={isSlideActive} openMfaPassword={openMfaPassword} />
+          ? (
+            <ManageMfa
+              isSlideActive={isSlideActive}
+              openMfaPassword={openMfaPassword}
+              openMfaRecovery={openMfaRecovery}
+            />
+          )
           : <InstallMfa isActive={isActive} isSlideActive={isSlideActive} />}
       </div>
     </div>

@@ -1,12 +1,14 @@
+import type { GlobalState } from '../../types';
+
 import { MFA_BOT_URL } from '../../../config';
 import { buildMfaStartParam } from '../../../util/mfa';
+import { openSite } from '../../../util/sites';
 import { callApi } from '../../../api';
-import { openSite } from '../../../components/explore/helpers/utils';
 import { addActionHandler, getGlobal, setGlobal } from '../..';
 import { withEnclaveSessionRelease } from '../../helpers/enclave';
 import { errorCodeToMessage } from '../../helpers/errors';
-import { updateAccount, updateInstallMfa, updateRemoveMfa, updateSettings } from '../../reducers';
-import { selectCurrentAccount, selectCurrentAccountId } from '../../selectors';
+import { updateAccount, updateAccountState, updateInstallMfa, updateRemoveMfa, updateSettings } from '../../reducers';
+import { selectAccountState, selectCurrentAccount, selectCurrentAccountId } from '../../selectors';
 
 addActionHandler('updateInstallMfaRequest', async (global) => {
   const reqId = global.settings.installMfa?.requestId;
@@ -97,3 +99,51 @@ addActionHandler('updateRemoveMfaRequest', async (global) => {
     await callApi('confirmMfaRemovalRequest', accountId);
   }
 });
+
+addActionHandler('refreshMfaRecoveryState', async (global) => {
+  const accountId = selectCurrentAccountId(global)!;
+  const state = await callApi('fetchMfaRecoveryState', accountId);
+  global = getGlobal();
+  if (state) global = updateAccountState(global, accountId, { mfaRecovery: state }, true);
+  global = updateMfaRecoveryFlow(global, accountId, { hasLoadFailed: !state });
+  setGlobal(global);
+});
+
+addActionHandler('startMfaRecoveryProcess', withEnclaveSessionRelease(async (global, _, payload) => {
+  await submitRecovery(global, 'startOrFinishMfaRecovery', payload.enclaveToken, payload.isFinishing);
+}));
+
+addActionHandler('cancelMfaRecoveryProcess', withEnclaveSessionRelease(async (global, _, { enclaveToken }) => {
+  await submitRecovery(global, 'cancelMfaRecovery', enclaveToken);
+}));
+
+addActionHandler('clearMfaRecoveryError', (global) => {
+  setGlobal(updateMfaRecoveryFlow(global, selectCurrentAccountId(global)!, { error: undefined }));
+});
+
+async function submitRecovery(
+  global: GlobalState,
+  method: 'startOrFinishMfaRecovery' | 'cancelMfaRecovery',
+  enclaveToken?: string,
+  isFinishing = false,
+) {
+  const accountId = selectCurrentAccountId(global)!;
+  setGlobal(updateMfaRecoveryFlow(global, accountId, { isLoading: true, error: undefined }));
+  const result = method === 'cancelMfaRecovery'
+    ? await callApi(method, accountId, enclaveToken)
+    : await callApi(method, accountId, enclaveToken, isFinishing);
+  global = getGlobal();
+  const error = !result || 'error' in result ? errorCodeToMessage(result?.error) : undefined;
+  if (result && !('error' in result)) {
+    global = updateAccountState(global, accountId, { mfaRecovery: result });
+  }
+  setGlobal(updateMfaRecoveryFlow(global, accountId, { isLoading: false, error }));
+}
+
+function updateMfaRecoveryFlow(
+  global: GlobalState, accountId: string, update: NonNullable<GlobalState['byAccountId'][string]['mfaRecoveryFlow']>,
+) {
+  return updateAccountState(global, accountId, {
+    mfaRecoveryFlow: { ...selectAccountState(global, accountId)?.mfaRecoveryFlow, ...update },
+  }, true);
+}

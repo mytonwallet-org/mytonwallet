@@ -18,7 +18,7 @@ struct PerpsPositionsSummaryTests {
     private func data(_ amount: Double) -> PerpsPositionsDisplayData {
         .init(accountID: "header-test", totalValue: .fromDouble(amount, .USD),
               profitLoss: .init("−$110 · 36.7%", tone: .negative), positions: [
-                  .init(id: "position", token: .TONCOIN, directionAndLeverage: "Long 2x",
+                  .init(id: "position", token: .TONCOIN, detail: "Long 2x",
                         value: "$20", profitLoss: .init("+$1")),
               ])
     }

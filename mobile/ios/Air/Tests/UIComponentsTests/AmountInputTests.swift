@@ -116,6 +116,51 @@ struct AmountInputTests {
         #expect(selection(input) == NSRange(location: 6, length: 0))
     }
 
+    @Test(arguments: [".", ","])
+    func `a whole number input rejects a decimal separator`(separator: String) throws {
+        let input = makeInput(maximumFractionDigits: 0, onChange: { _ in })
+        input.text = "12"
+        try edit(input, range: NSRange(location: 2, length: 0), replacement: separator)
+        #expect(input.text == "12")
+        #expect(input.amountValueOrNil == 12)
+    }
+
+    @Test
+    func `typing beyond the maximum is rejected and typing up to it is accepted`() throws {
+        var changes: [BigInt?] = []
+        let input = makeInput(maximumFractionDigits: 0, onChange: { changes.append($0) })
+        input.maximumValue = 40
+        input.text = "4"
+        try edit(input, range: NSRange(location: 1, length: 0), replacement: "1")
+        #expect(input.text == "4")
+        try edit(input, range: NSRange(location: 1, length: 0), replacement: "0")
+        #expect(input.text == "40")
+        try edit(input, range: NSRange(location: 0, length: 2), replacement: "7777")
+        #expect(input.text == "40")
+        #expect(changes == [40])
+    }
+
+    @Test
+    func `a maximum leaves a fraction below it editable`() throws {
+        let input = makeInput(maximumFractionDigits: 1, onChange: { _ in })
+        input.maximumValue = 500
+        input.text = "49."
+        try edit(input, range: NSRange(location: 3, length: 0), replacement: "9")
+        #expect(input.amountValueOrNil == 499)
+        input.text = "50."
+        try edit(input, range: NSRange(location: 3, length: 0), replacement: "1")
+        #expect(input.text == "50.")
+    }
+
+    @Test
+    func `deleting stays possible above the maximum`() throws {
+        let input = makeInput(maximumFractionDigits: 0, onChange: { _ in })
+        input.text = "777"
+        input.maximumValue = 40
+        try edit(input, range: NSRange(location: 2, length: 1), replacement: "")
+        #expect(input.text == "77")
+    }
+
     private func makeInput(maximumFractionDigits: Int, onChange: @escaping (BigInt?) -> Void) -> WAmountInput {
         let input = WAmountInput(maximumFractionDigits: maximumFractionDigits, onChange: onChange)
         input.integerFont = .systemFont(ofSize: 28)

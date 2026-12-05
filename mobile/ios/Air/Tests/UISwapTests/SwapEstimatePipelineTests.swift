@@ -52,7 +52,7 @@ struct SwapEstimatePipelineTests {
     @Test
     func `token pair change moves the request`() {
         let before = deriveRequest(inputSource: .selling, sellingAmount: 100, buyingAmount: nil)
-        let after = deriveRequest(buyingSlug: "eth", inputSource: .selling, sellingAmount: 100, buyingAmount: 250)
+        let after = deriveRequest(buyingTokenId: "eth", inputSource: .selling, sellingAmount: 100, buyingAmount: 250)
 
         #expect(before != after)
     }
@@ -128,8 +128,8 @@ struct SwapEstimatePipelineTests {
     @Test
     func `external to external pairs are outside account scope`() {
         let isScoped = isSwapPairInAccountScope(
-            selling: token(slug: "ethereum-eth", symbol: "ETH", chain: .ethereum),
-            buying: token(slug: "solana-sol", symbol: "SOL", chain: .solana),
+            selling: token(tokenId: "ethereum-eth", symbol: "ETH", chain: .ethereum),
+            buying: token(tokenId: "solana-sol", symbol: "SOL", chain: .solana),
             accountChains: [.ton]
         )
 
@@ -139,8 +139,8 @@ struct SwapEstimatePipelineTests {
     @Test
     func `external to wallet pairs remain inside account scope`() {
         let isScoped = isSwapPairInAccountScope(
-            selling: token(slug: "ethereum-eth", symbol: "ETH", chain: .ethereum),
-            buying: token(slug: "toncoin", symbol: "TON", chain: .ton),
+            selling: token(tokenId: "ethereum-eth", symbol: "ETH", chain: .ethereum),
+            buying: token(tokenId: "ton:native", symbol: "TON", chain: .ton),
             accountChains: [.ton]
         )
 
@@ -152,8 +152,8 @@ struct SwapEstimatePipelineTests {
     func `pair resolver rejects external to external without loading pairs`() async throws {
         let resolver = SwapPairResolver()
         let resolution = try await resolver.resolve(
-            selling: token(slug: "ethereum-eth", symbol: "ETH", chain: .ethereum),
-            buying: token(slug: "solana-sol", symbol: "SOL", chain: .solana),
+            selling: token(tokenId: "ethereum-eth", symbol: "ETH", chain: .ethereum),
+            buying: token(tokenId: "solana-sol", symbol: "SOL", chain: .solana),
             accountChains: [.ton]
         )
 
@@ -180,8 +180,8 @@ struct SwapEstimatePipelineTests {
             _ = try await executor.performSwap(
                 swapType: .crosschainToWallet,
                 swapEstimate: nil,
-                sellingToken: token(slug: "ethereum-eth", symbol: "ETH", chain: .ethereum),
-                buyingToken: token(slug: "toncoin", symbol: "TON", chain: .ton),
+                sellingToken: token(tokenId: "ethereum-eth", symbol: "ETH", chain: .ethereum),
+                buyingToken: token(tokenId: "ton:native", symbol: "TON", chain: .ton),
                 account: account,
                 enclaveToken: "test-token"
             )
@@ -200,8 +200,8 @@ struct SwapEstimatePipelineTests {
     func `cross chain estimate engine rejects buy side estimates`() async {
         let engine = CrosschainSwapEstimateEngine()
         let input = makeInput(
-            sellingToken: token(slug: "ethereum-eth", symbol: "ETH", chain: .ethereum),
-            buyingToken: token(slug: "toncoin", symbol: "TON", chain: .ton),
+            sellingToken: token(tokenId: "ethereum-eth", symbol: "ETH", chain: .ethereum),
+            buyingToken: token(tokenId: "ton:native", symbol: "TON", chain: .ton),
             sellingAmount: 0,
             buyingAmount: 200,
             inputSource: .buying
@@ -288,14 +288,14 @@ struct SwapEstimatePipelineTests {
                 byChain: [.tron: AccountChain(address: "tron-address")]
             ),
             balances: [
-                TRON_USDT_SLUG: 100,
-                TRX_SLUG: 0,
+                TRON_USDT_TOKEN_ID: 100,
+                TRX_TOKEN_ID: 0,
             ]
         )
         let issue = validator.validationIssue(
             input: SwapValidationInput(
-                sellingToken: token(slug: TRON_USDT_SLUG, symbol: "USDT", chain: .tron),
-                buyingToken: token(slug: "toncoin", symbol: "TON", chain: .ton),
+                sellingToken: token(tokenId: TRON_USDT_TOKEN_ID, symbol: "USDT", chain: .tron),
+                buyingToken: token(tokenId: "ton:native", symbol: "TON", chain: .ton),
                 sellingAmount: 10,
                 maxAmount: nil,
                 swapType: .crosschainInsideWallet
@@ -320,12 +320,12 @@ struct SwapEstimatePipelineTests {
                 type: .mnemonic,
                 byChain: [.tron: AccountChain(address: "tron-address")]
             ),
-            balances: [TRX_SLUG: hasInsufficientAmount ? 5 : 100]
+            balances: [TRX_TOKEN_ID: hasInsufficientAmount ? 5 : 100]
         )
         let issue = validator.validationIssue(
             input: SwapValidationInput(
-                sellingToken: token(slug: TRX_SLUG, symbol: "TRX", chain: .tron),
-                buyingToken: token(slug: "toncoin", symbol: "TON", chain: .ton),
+                sellingToken: token(tokenId: TRX_TOKEN_ID, symbol: "TRX", chain: .tron),
+                buyingToken: token(tokenId: "ton:native", symbol: "TON", chain: .ton),
                 sellingAmount: 10,
                 maxAmount: nil,
                 swapType: .crosschainInsideWallet
@@ -343,7 +343,7 @@ struct SwapEstimatePipelineTests {
         let validator = CrosschainSwapValidator()
         var estimate = makeCexEstimate(fromAmount: 10, toAmount: 20)
         estimate.isEnoughNative = nil
-        let account = tronAccount(balances: [TRON_USDT_SLUG: 100, TRX_SLUG: 100])
+        let account = tronAccount(balances: [TRON_USDT_TOKEN_ID: 100, TRX_TOKEN_ID: 100])
 
         let issue = validator.validationIssue(
             input: usdtToTonInput(sellingAmount: 10),
@@ -360,7 +360,7 @@ struct SwapEstimatePipelineTests {
         let validator = CrosschainSwapValidator()
         var estimate = makeCexEstimate(fromAmount: 10, toAmount: 20)
         estimate.isEnoughNative = nil
-        let account = tronAccount(balances: [TRON_USDT_SLUG: 5, TRX_SLUG: 100])
+        let account = tronAccount(balances: [TRON_USDT_TOKEN_ID: 5, TRX_TOKEN_ID: 100])
 
         let issue = validator.validationIssue(
             input: usdtToTonInput(sellingAmount: 10),
@@ -374,7 +374,7 @@ struct SwapEstimatePipelineTests {
     @Test
     @MainActor
     func `cross chain fee gate is unknown only when the fee is unknown`() {
-        let selling = TokenAmount(10, token(slug: TRON_USDT_SLUG, symbol: "USDT", chain: .tron))
+        let selling = TokenAmount(10, token(tokenId: TRON_USDT_TOKEN_ID, symbol: "USDT", chain: .tron))
         let account = tronAccount(balances: [:])
 
         #expect(isEnoughNativeForCrosschain(selling: selling, swapType: .crosschainInsideWallet, fee: nil, account: account) == nil)
@@ -384,8 +384,8 @@ struct SwapEstimatePipelineTests {
     @Test
     @MainActor
     func `cross chain fee gate needs the token for the swap and the native token for the fee`() {
-        let selling = TokenAmount(10, token(slug: TRON_USDT_SLUG, symbol: "USDT", chain: .tron))
-        let account = tronAccount(balances: [TRON_USDT_SLUG: 10, TRX_SLUG: 1])
+        let selling = TokenAmount(10, token(tokenId: TRON_USDT_TOKEN_ID, symbol: "USDT", chain: .tron))
+        let account = tronAccount(balances: [TRON_USDT_TOKEN_ID: 10, TRX_TOKEN_ID: 1])
 
         #expect(isEnoughNativeForCrosschain(selling: selling, swapType: .crosschainInsideWallet, fee: 1, account: account) == true)
         #expect(isEnoughNativeForCrosschain(selling: selling, swapType: .crosschainInsideWallet, fee: 2, account: account) == false)
@@ -395,7 +395,7 @@ struct SwapEstimatePipelineTests {
     @Test
     @MainActor
     func `cross chain fee gate passes without a fee when the wallet does not send the transfer`() {
-        let selling = TokenAmount(10, token(slug: TRON_USDT_SLUG, symbol: "USDT", chain: .tron))
+        let selling = TokenAmount(10, token(tokenId: TRON_USDT_TOKEN_ID, symbol: "USDT", chain: .tron))
         let foreignAccount = SwapAccountSnapshot(
             account: MAccount(id: "test-mainnet", title: nil, type: .mnemonic, byChain: [:]),
             balances: [:]
@@ -418,12 +418,12 @@ struct SwapEstimatePipelineTests {
                 type: .mnemonic,
                 byChain: [.tron: AccountChain(address: "tron-address")]
             ),
-            balances: [TRX_SLUG: 100]
+            balances: [TRX_TOKEN_ID: 100]
         )
         let issue = validator.validationIssue(
             input: SwapValidationInput(
-                sellingToken: token(slug: TRX_SLUG, symbol: "TRX", chain: .tron),
-                buyingToken: token(slug: "toncoin", symbol: "TON", chain: .ton),
+                sellingToken: token(tokenId: TRX_TOKEN_ID, symbol: "TRX", chain: .tron),
+                buyingToken: token(tokenId: "ton:native", symbol: "TON", chain: .ton),
                 sellingAmount: 100,
                 maxAmount: nil,
                 swapType: .crosschainInsideWallet
@@ -437,7 +437,7 @@ struct SwapEstimatePipelineTests {
 
     @Test
     func `cross chain native max subtracts source transfer fee before cex estimate`() {
-        let trx = token(slug: TRX_SLUG, symbol: "TRX", chain: .tron, decimals: 6)
+        let trx = token(tokenId: TRX_TOKEN_ID, symbol: "TRX", chain: .tron, decimals: 6)
         let account = SwapAccountSnapshot(
             account: MAccount(
                 id: "test-mainnet",
@@ -445,7 +445,7 @@ struct SwapEstimatePipelineTests {
                 type: .mnemonic,
                 byChain: [.tron: AccountChain(address: "tron-address")]
             ),
-            balances: [TRX_SLUG: 105_240_099]
+            balances: [TRX_TOKEN_ID: 105_240_099]
         )
 
         let maxAmount = crosschainAdjustedNativeMaxAmount(
@@ -470,7 +470,7 @@ struct SwapEstimatePipelineTests {
                 type: .mnemonic,
                 byChain: [.ton: AccountChain(address: "ton-address", mfa: AccountMfa(address: "extension-address"))]
             ),
-            balances: [sellingToken.slug: 1_001_464_057]
+            balances: [sellingToken.tokenId: 1_001_464_057]
         )
         let input = SwapEstimateInput(
             accountId: account.id,
@@ -533,7 +533,7 @@ struct SwapEstimatePipelineTests {
                 type: .mnemonic,
                 byChain: [.ton: AccountChain(address: "ton-address")]
             ),
-            balances: balance == 0 ? [:] : [sellingToken.slug: BigInt(balance)]
+            balances: balance == 0 ? [:] : [sellingToken.tokenId: BigInt(balance)]
         )
         let input = SwapEstimateInput(
             accountId: account.id,
@@ -619,9 +619,9 @@ struct SwapEstimatePipelineTests {
 
     @Test
     func `internal cross chain native max uses a fee reserved CEX quote`() async throws {
-        let trx = token(slug: TRX_SLUG, symbol: "TRX", chain: .tron, decimals: 6)
+        let trx = token(tokenId: TRX_TOKEN_ID, symbol: "TRX", chain: .tron, decimals: 6)
         let ton = ApiChain.ton.nativeToken
-        let account = tronAccount(balances: [TRX_SLUG: 105_240_099])
+        let account = tronAccount(balances: [TRX_TOKEN_ID: 105_240_099])
         let input = SwapEstimateInput(
             accountId: account.id,
             selling: TokenAmount(105_240_099, trx),
@@ -672,7 +672,7 @@ struct SwapEstimatePipelineTests {
     @Test
     func `internal cross chain native max rejects a CEX quote that leaves less than the fee`() async throws {
         let trx = ApiChain.tron.nativeToken
-        let account = tronAccount(balances: [TRX_SLUG: 105_240_099])
+        let account = tronAccount(balances: [TRX_TOKEN_ID: 105_240_099])
         let quote = try await CrosschainSwapEstimateEngine().enrich(
             estimate: makeCexEstimate(fromAmount: 104.240099, toAmount: 199),
             selling: TokenAmount(105_240_099, trx),
@@ -700,7 +700,7 @@ struct SwapEstimatePipelineTests {
     @Test
     func `internal cross chain native max keeps a fallback reserve for a zero CEX fee`() async throws {
         let trx = ApiChain.tron.nativeToken
-        let account = tronAccount(balances: [TRX_SLUG: 105_240_099])
+        let account = tronAccount(balances: [TRX_TOKEN_ID: 105_240_099])
         let quote = try await CrosschainSwapEstimateEngine().enrich(
             estimate: makeCexEstimate(fromAmount: 105.240099, toAmount: 200),
             selling: TokenAmount(105_240_099, trx),
@@ -728,7 +728,7 @@ struct SwapEstimatePipelineTests {
     @Test
     func `internal cross chain native max reserves the native transfer fee for a zero CEX fee`() async throws {
         let trx = ApiChain.tron.nativeToken
-        let account = tronAccount(balances: [TRX_SLUG: 105_240_099])
+        let account = tronAccount(balances: [TRX_TOKEN_ID: 105_240_099])
         let quote = try await CrosschainSwapEstimateEngine().enrich(
             estimate: makeCexEstimate(fromAmount: 104.240099, toAmount: 199),
             selling: TokenAmount(105_240_099, trx),
@@ -761,17 +761,17 @@ struct SwapEstimatePipelineTests {
             account: MAccount(id: "test-mainnet", title: nil, type: .mnemonic, byChain: [
                 .ethereum: AccountChain(address: "0xsender"), .base: AccountChain(address: "0xrecipient")
             ]),
-            balances: [eth.slug: 1_000_000_000_000_000_000]
+            balances: [eth.tokenId: 1_000_000_000_000_000_000]
         )
         let input = SwapEstimateInput(
             accountId: account.id,
             selling: TokenAmount(990_000_000_000_000_000, eth),
             buying: TokenAmount(0, baseEth),
-            inputSource: .selling, isMaxAmount: true, maxAmount: nil, slippage: 1
+            inputSource: .selling, isMaxAmount: true, maxAmount: 990_000_000_000_000_000, slippage: 1
         )
         let quote = try JSONDecoder().decode(ApiSwapDexEstimateResponse.self, from: Data("""
         {
-          "route":"dex", "from":"\(eth.swapIdentifier)", "to":"\(baseEth.swapIdentifier)",
+          "route":"dex", "from":"\(eth.tokenId)", "to":"\(baseEth.tokenId)",
           "fromAmount":"0.98", "toAmount":"0.97", "toMinAmount":"0.96",
           "impact":0.1, "dieselStatus":"not-available", "networkFee":"0.01", "realNetworkFee":"0.01",
           "swapFee":"0", "swapFeePercent":0, "ourFee":"0", "ourFeePercent":0
@@ -793,7 +793,7 @@ struct SwapEstimatePipelineTests {
 
     @Test
     func `cross chain evm native max drafts transfer fee with full balance`() {
-        let eth = token(slug: ETH_SLUG, symbol: "ETH", chain: .ethereum, decimals: 18)
+        let eth = token(tokenId: ETH_TOKEN_ID, symbol: "ETH", chain: .ethereum, decimals: 18)
         let balance: BigInt = 123_000_000_000_000_000
         let account = SwapAccountSnapshot(
             account: MAccount(
@@ -802,7 +802,7 @@ struct SwapEstimatePipelineTests {
                 type: .mnemonic,
                 byChain: [.ethereum: AccountChain(address: "ethereum-address")]
             ),
-            balances: [ETH_SLUG: balance]
+            balances: [ETH_TOKEN_ID: balance]
         )
 
         let draftAmount = crosschainNetworkFeeDraftAmount(
@@ -820,7 +820,7 @@ struct SwapEstimatePipelineTests {
         let native = chain.nativeToken
         let account = SwapAccountSnapshot(
             account: MAccount(id: "test-mainnet", title: nil, type: .mnemonic, byChain: [:]),
-            balances: [native.slug: 300_000_000]
+            balances: [native.tokenId: 300_000_000]
         )
         #expect(crosschainNetworkFeeDraftAmount(
             sellingToken: native, isMaxAmount: true, account: account, amount: 299_774_000
@@ -868,17 +868,17 @@ struct SwapEstimatePipelineTests {
 
     @Test
     func `amount limit issues use token amount formatting`() {
-        let token = token(slug: "usdt", symbol: "USDT", chain: .ton, decimals: 9)
+        let token = token(tokenId: "usdt", symbol: "USDT", chain: .ton, decimals: 9)
 
-        #expect(SwapIssue.minimumAmount(1.23456789, token).buttonTitle == L10n.minimumAmount(value: "1.23 USDT"))
-        #expect(SwapIssue.maximumAmount(123.456789, token).buttonTitle == L10n.maximumAmount(value: "123.46 USDT"))
+        #expect(SwapIssue.minimumAmount(1.23456789, token).buttonTitle == L10n.minimumAmount(value: "1.24 USDT"))
+        #expect(SwapIssue.maximumAmount(123.456789, token).buttonTitle == L10n.maximumAmount(value: "123.45 USDT"))
     }
 
 }
 
 private func makeInput(
-    sellingToken: ApiToken = token(slug: "toncoin", symbol: "TON", chain: .ton),
-    buyingToken: ApiToken = token(slug: "usdt", symbol: "USDT", chain: .ton),
+    sellingToken: ApiToken = token(tokenId: "ton:native", symbol: "TON", chain: .ton),
+    buyingToken: ApiToken = token(tokenId: "usdt", symbol: "USDT", chain: .ton),
     sellingAmount: BigInt,
     buyingAmount: BigInt,
     inputSource: SwapSide,
@@ -898,8 +898,8 @@ private func makeInput(
 }
 
 @MainActor private func deriveRequest(
-    sellingSlug: String = "toncoin",
-    buyingSlug: String = "usdt",
+    sellingTokenId: String = "toncoin",
+    buyingTokenId: String = "usdt",
     inputSource: SwapSide,
     isBuyAmountInputDisabled: Bool = false,
     sellingAmount: BigInt?,
@@ -913,15 +913,15 @@ private func makeInput(
         $0[_TokenStore.self] = TokenStore
     } operation: {
         let input = SwapInputModel(
-            sellingTokenSlug: nil,
-            buyingTokenSlug: nil,
+            sellingToken: nil,
+            buyingToken: nil,
             tokenBalance: tokenBalance,
             accountContext: AccountContext(source: .constant(MAccount(
                 id: "test-mainnet", title: nil, type: .mnemonic, byChain: [:]
             )))
         )
-        input.sellingToken = token(slug: sellingSlug, symbol: "SELL", chain: .ton)
-        input.buyingToken = token(slug: buyingSlug, symbol: "BUY", chain: .ton)
+        input.sellingToken = token(tokenId: sellingTokenId, symbol: "SELL", chain: .ton)
+        input.buyingToken = token(tokenId: buyingTokenId, symbol: "BUY", chain: .ton)
         input.inputSource = inputSource
         input.buyingAmountInputDisabled = isBuyAmountInputDisabled
         input.isUsingMax = isUsingMax
@@ -943,8 +943,8 @@ private func makeCrosschainPayment(
     isInternalSwap: Bool = false
 ) -> CrosschainToWalletPayment {
     CrosschainToWalletPayment(
-        sellingAmount: TokenAmount(100, token(slug: "ethereum-eth", symbol: "ETH", chain: .ethereum)),
-        buyingAmount: TokenAmount(200, token(slug: "toncoin", symbol: "TON", chain: .ton)),
+        sellingAmount: TokenAmount(100, token(tokenId: "ethereum-eth", symbol: "ETH", chain: .ethereum)),
+        buyingAmount: TokenAmount(200, token(tokenId: "ton:native", symbol: "TON", chain: .ton)),
         payinAddress: "payin-address",
         payoutAddress: "payout-address",
         payinExtraId: payinExtraId,
@@ -990,17 +990,17 @@ private func tronAccount(balances: [String: BigInt]) -> SwapAccountSnapshot {
 
 private func usdtToTonInput(sellingAmount: BigInt) -> SwapValidationInput {
     SwapValidationInput(
-        sellingToken: token(slug: TRON_USDT_SLUG, symbol: "USDT", chain: .tron),
-        buyingToken: token(slug: "toncoin", symbol: "TON", chain: .ton),
+        sellingToken: token(tokenId: TRON_USDT_TOKEN_ID, symbol: "USDT", chain: .tron),
+        buyingToken: token(tokenId: "ton:native", symbol: "TON", chain: .ton),
         sellingAmount: sellingAmount,
         maxAmount: nil,
         swapType: .crosschainInsideWallet
     )
 }
 
-private func token(slug: String, symbol: String, chain: ApiChain, decimals: Int = 9) -> ApiToken {
+private func token(tokenId: String, symbol: String, chain: ApiChain, decimals: Int = 9) -> ApiToken {
     ApiToken(
-        slug: slug,
+        tokenId: tokenId,
         name: symbol,
         symbol: symbol,
         decimals: decimals,

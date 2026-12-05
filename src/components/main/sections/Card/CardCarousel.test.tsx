@@ -1,7 +1,9 @@
-import React from '../../../../lib/teact/teact';
+import type { TeactNode } from '../../../../lib/teact/teact';
+import React, { useLayoutEffect, useRef } from '../../../../lib/teact/teact';
 import TeactDOM from '../../../../lib/teact/teact-dom';
 
 import type { Account } from '../../../../global/types';
+import type { Signal } from '../../../../util/signals';
 
 import { preloadCardArtworks } from '../../../../hooks/useCardArtwork';
 
@@ -19,7 +21,7 @@ const mockSettingsByAccountId = Object.fromEntries(
 const mockShowCardAccount = jest.fn();
 const mockSwitchToCardAccount = jest.fn();
 const mockRenderCard = jest.fn();
-const mockCardLayoutEffect = jest.fn();
+const mockFitCardBalance = jest.fn();
 const mockHandleYieldClick = jest.fn();
 
 jest.mock('../../../../global', () => ({
@@ -50,12 +52,19 @@ jest.mock('./Card', () => {
 
   return {
     __esModule: true,
-    default: (props: unknown) => {
+    // Fits its balance as `Card` does, once the carousel reports the width of its cards
+    default: (props: { getCarouselCardWidth: Signal<number | undefined> }) => {
       const content = mockRenderCard(props);
+      const { getCarouselCardWidth } = props;
 
       useLayoutEffect(() => {
-        mockCardLayoutEffect(mockGetCarouselCardWidth());
-      }, []);
+        function fitBalance() {
+          if (getCarouselCardWidth() !== undefined) mockFitCardBalance(mockGetCarouselCardWidth());
+        }
+
+        fitBalance();
+        return getCarouselCardWidth.subscribe(fitBalance);
+      }, [getCarouselCardWidth]);
 
       return content;
     },
@@ -72,7 +81,7 @@ beforeEach(() => {
   mockShownAccountId = undefined;
   isMotionDisabled = false;
   mockRenderCard.mockReset();
-  mockCardLayoutEffect.mockReset();
+  mockFitCardBalance.mockReset();
   mockShowCardAccount.mockReset();
   mockShowCardAccount.mockImplementation(({ accountId }: { accountId: string }) => {
     if (mockShownAccountId === undefined && accountId === mockAccountId) return;
@@ -98,16 +107,18 @@ afterEach(async () => {
   jest.useRealTimers();
 });
 
-function renderCarouselWithGlobal() {
-  const props = {
+function getCarouselProps() {
+  return {
     accountId: mockAccountId,
     selectedId: mockShownAccountId ?? mockAccountId,
     accounts: ACCOUNT_IDS.map((id) => [id, { title: id }] as [string, Account]),
     isMotionDisabled,
     onYieldClick: mockHandleYieldClick,
   };
+}
 
-  TeactDOM.render(<CardCarousel {...props} />, root);
+function renderCarouselWithGlobal() {
+  TeactDOM.render(<CardCarousel {...getCarouselProps()} />, root);
 }
 
 async function renderCarousel() {
@@ -209,11 +220,37 @@ it('drags the card with the mouse and stops at the neighbouring account', async 
 });
 
 it('gives the cards their width before they fit the balance font', async () => {
-  mockCardLayoutEffect.mockClear();
+  mockFitCardBalance.mockClear();
   await renderCarousel();
 
-  expect(mockCardLayoutEffect).toHaveBeenCalled();
-  expect(mockCardLayoutEffect.mock.calls[0][0]).toBe('300px');
+  expect(mockFitCardBalance).toHaveBeenCalled();
+  expect(mockFitCardBalance.mock.calls[0][0]).toBe('300px');
+});
+
+it('fits the cards to the width that an ancestor leaves the carousel in its own layout effect', async () => {
+  const SCROLLBAR_WIDTH_PX = 6;
+  jest.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function getClientWidth(
+    this: HTMLElement,
+  ) {
+    return this.closest('.with-scrollbar') ? 300 - SCROLLBAR_WIDTH_PX : 300;
+  });
+
+  // Gives its content a scrollbar in its own layout effect, as `Transition` adds its slide classes
+  function SlideWithScrollbar({ children }: { children: TeactNode }) {
+    const slideRef = useRef<HTMLDivElement>();
+
+    useLayoutEffect(() => {
+      slideRef.current!.classList.add('with-scrollbar');
+    }, []);
+
+    return <div ref={slideRef}>{children}</div>;
+  }
+
+  TeactDOM.render(<SlideWithScrollbar><CardCarousel {...getCarouselProps()} /></SlideWithScrollbar>, root);
+  await jest.advanceTimersByTimeAsync(50);
+
+  expect(mockFitCardBalance).toHaveBeenCalledWith('294px');
+  expect(mockFitCardBalance).not.toHaveBeenCalledWith('300px');
 });
 
 it('mounts a far account before moving there and keeps the shown card until then', async () => {
@@ -286,7 +323,7 @@ it('keeps the settled card mounted while the destination artwork decodes', async
   mockRenderCard.mockImplementation(({ accountId }: { accountId: string }) => (
     <div data-rendered-account={accountId}>{accountId === 'fifth' && <img alt="" />}</div>
   ));
-  mockCardLayoutEffect.mockImplementation(() => {
+  mockFitCardBalance.mockImplementation(() => {
     const artwork = root.querySelector('img');
     if (artwork) artwork.decode = () => decoding;
   });
@@ -330,6 +367,25 @@ it('follows an account that another flow has activated during a gesture', async 
   await jest.advanceTimersByTimeAsync(100);
 
   expect(mockAccountId).toBe('third');
+  expect(viewport.scrollLeft).toBe(2 * CARD_STEP_PX);
+});
+
+it('keeps the account chosen outside the carousel while the card still slides to the previous one', async () => {
+  await renderCarousel();
+  mockShowCardAccount.mockClear();
+  mockAccountId = 'second';
+  renderCarouselWithGlobal();
+  await jest.advanceTimersByTimeAsync(30);
+
+  expect(viewport.scrollLeft).toBeGreaterThan(0);
+  expect(viewport.scrollLeft).toBeLessThan(CARD_STEP_PX / 2);
+
+  mockAccountId = 'third';
+  renderCarouselWithGlobal();
+  await jest.advanceTimersByTimeAsync(1000);
+
+  expect(mockShowCardAccount).not.toHaveBeenCalled();
+  expect(mockSwitchToCardAccount).not.toHaveBeenCalled();
   expect(viewport.scrollLeft).toBe(2 * CARD_STEP_PX);
 });
 

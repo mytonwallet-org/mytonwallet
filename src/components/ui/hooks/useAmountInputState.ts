@@ -11,7 +11,7 @@ import { DEFAULT_DECIMALS } from '../../../api/chains/ton/constants';
 import useLastCallback from '../../../hooks/useLastCallback';
 import useSyncEffect from '../../../hooks/useSyncEffect';
 
-type CurrentToken = Pick<ApiTokenWithPrice, 'slug' | 'decimals'> & { price: number };
+type CurrentToken = Pick<ApiTokenWithPrice, 'tokenId' | 'decimals'> & { price: number };
 
 interface AmountInputStateInput {
   /** The `token` amount from the state. Expressed in `token` regardless of `isBaseCurrency`. */
@@ -20,7 +20,7 @@ interface AmountInputStateInput {
   baseCurrency: ApiBaseCurrency;
   isAmountReadonly?: boolean;
   onAmountChange: (amount?: bigint, isValueReplaced?: boolean) => void;
-  /** `id` is the token slug unless `id` is specified explicitly in the token dropdown items */
+  /** `id` is the token tokenId unless `id` is specified explicitly in the token dropdown items */
   onTokenChange?: (id: string) => void;
 }
 

@@ -1,78 +1,54 @@
-import React, { memo } from '../../../lib/teact/teact';
-import { getActions, withGlobal } from '../../../global';
+import type { TeactNode } from '../../../lib/teact/teact';
+import React from '../../../lib/teact/teact';
 
-import type { ApiPerpsBalanceWithdrawalPreview } from '../../../api/types';
-
-import { ARBITRUM_USDC_MAINNET } from '../../../config';
-import { selectCurrentAccountPerps } from '../../../global/selectors';
-import { formatPerpsMoney } from '../helpers/formatPerps';
+import buildClassName from '../../../util/buildClassName';
 import { PERPS_ROW_AMOUNT_MASK } from '../helpers/sensitiveDataMasks';
 
-import useLang from '../../../hooks/useLang';
-import useLastCallback from '../../../hooks/useLastCallback';
-
-import TokenIcon from '../../common/TokenIcon';
-import Button from '../../ui/Button';
 import SensitiveData from '../../ui/SensitiveData';
 
 import styles from './BalanceRow.module.scss';
 
 interface OwnProps {
-  withdrawal: ApiPerpsBalanceWithdrawalPreview;
-}
-
-interface StateProps {
-  canWithdraw: boolean;
-  isPreparing: boolean;
+  icon: TeactNode;
+  /** The formatted amount, which hides with the wallet's other amounts */
+  value: string;
+  subtitle: TeactNode;
+  /** A second line under the subtitle */
+  note?: TeactNode;
+  /** Keeps the mask of the hidden amount the same between renders */
+  seed: string;
   isSensitiveDataHidden?: true;
+  valueClassName?: string;
+  /** The row's buttons, which take `buttonClassName` of this module */
+  children?: TeactNode;
 }
 
-/** The USDC on the Hyperliquid balance that one withdrawal can send to the wallet */
+/** A balance that a list of positions keeps on top of them, with the buttons that move it */
 function BalanceRow({
-  withdrawal, canWithdraw, isPreparing, isSensitiveDataHidden,
-}: OwnProps & StateProps) {
-  const { startPerpsBalanceWithdrawal } = getActions();
-  const lang = useLang();
-
-  const handleWithdrawClick = useLastCallback(() => {
-    startPerpsBalanceWithdrawal();
-  });
-
+  icon, value, subtitle, note, seed, isSensitiveDataHidden, valueClassName, children,
+}: OwnProps) {
   return (
     <div className={styles.root}>
-      <TokenIcon token={ARBITRUM_USDC_MAINNET} size="large" />
+      {icon}
       <span className={styles.primary}>
         <SensitiveData
           isActive={isSensitiveDataHidden}
           {...PERPS_ROW_AMOUNT_MASK}
-          seed="perps-balance"
-          className={styles.value}
+          seed={seed}
+          className={buildClassName(styles.value, valueClassName)}
         >
-          {formatPerpsMoney(withdrawal.balance)}
+          {value}
         </SensitiveData>
-        <span className={styles.subtitle}>{`${lang('PerpsAvailable')} · ${ARBITRUM_USDC_MAINNET.symbol}`}</span>
+        <span className={styles.subtitle}>{subtitle}</span>
+        {Boolean(note) && <span className={styles.subtitle}>{note}</span>}
       </span>
-      <Button
-        isSmall
-        isText
-        isLoading={isPreparing}
-        isDisabled={!canWithdraw || isPreparing}
-        className={styles.button}
-        onClick={handleWithdrawClick}
-      >
-        {lang('PerpsWithdraw')}
-      </Button>
+      {children}
     </div>
   );
 }
 
-export default memo(withGlobal<OwnProps>((global): StateProps => {
-  const { trade } = global.perps;
+export default BalanceRow;
 
-  return {
-    // View and Ledger accounts cannot sign the withdrawal
-    canWithdraw: selectCurrentAccountPerps(global)?.snapshot?.tradingAvailability?.isAvailable === true,
-    isPreparing: trade?.step === 'balanceWithdrawal' && !trade.balanceWithdrawal,
-    isSensitiveDataHidden: global.settings.isSensitiveDataHidden,
-  };
-})(BalanceRow));
+export const buttonClassName = styles.button;
+/** The question mark next to a subtitle that explains it */
+export const helpClassName = styles.help;

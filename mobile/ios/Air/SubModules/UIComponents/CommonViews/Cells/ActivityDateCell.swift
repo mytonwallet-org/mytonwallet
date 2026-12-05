@@ -1,6 +1,6 @@
 //
 //  ActivityDateCell.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by Sina on 11/8/24.
 //
@@ -51,6 +51,20 @@ public enum ActivityDateFormatting {
         } else {
             date.formatted(format.year(.defaultDigits).month(.abbreviated).day())
         }
+    }
+
+    public static func shortDateTimeText(for date: Date, relativeTo now: Date = .now) -> String {
+        let calendar = LocalizationSupport.shared.calendar
+        let format = Date.FormatStyle(locale: LocalizationSupport.shared.locale, calendar: calendar, timeZone: calendar.timeZone)
+        return shortDateText(for: date, relativeTo: now) + " · " + date.formatted(format.hour().minute())
+    }
+
+    /// A time today, or a date and time before
+    public static func timeOrDateTimeText(for date: Date, relativeTo now: Date = .now) -> String {
+        let calendar = LocalizationSupport.shared.calendar
+        guard calendar.isDate(date, inSameDayAs: now) else { return shortDateTimeText(for: date, relativeTo: now) }
+        let format = Date.FormatStyle(locale: LocalizationSupport.shared.locale, calendar: calendar, timeZone: calendar.timeZone)
+        return date.formatted(format.hour().minute())
     }
 
     public static func headerText(

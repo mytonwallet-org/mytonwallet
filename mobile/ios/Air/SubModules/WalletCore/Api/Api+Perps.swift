@@ -5,9 +5,15 @@ public enum ApiPerpsPositionSide: String, Codable, Sendable {
     case long, short
 }
 
-/// Where an order's margin comes from: an Arbitrum USDC deposit, or USDC already on Hyperliquid.
+/// Where an order's margin comes from. `bridge` is a CCTP deposit from Arbitrum and the default.
+/// `balance` is USDC already on Hyperliquid. `nearIntents` swaps an origin token into that USDC.
 public enum ApiPerpsFundingSource: String, Codable, Sendable {
-    case wallet, balance
+    case bridge, balance, nearIntents
+}
+
+/// What a quote reports. A CCTP deposit is the default, so `bridge` is absent rather than a value.
+public enum ApiPerpsQuoteFunding: String, Codable, Sendable {
+    case balance, nearIntents
 }
 
 public enum ApiPerpsFillEvent: String, Codable, Sendable {
@@ -54,6 +60,18 @@ public struct ApiPerpsAsset: Codable, Sendable, Equatable {
         public var openInterestUsd: String?
         public var dayNtlVlm: String?
     }
+}
+
+public struct ApiPerpsOpenOrder: Codable, Sendable, Equatable {
+    public var oid: String
+    public var coin: String
+    public var side: String
+    public var limitPx: String
+    public var sz: String
+    public var orderType: String
+    public var isTrigger: Bool
+    public var triggerPx: String
+    public var reduceOnly: Bool
 }
 
 public struct ApiPerpsPosition: Codable, Sendable, Equatable {
@@ -173,6 +191,55 @@ public struct ApiPerpsOnboardingStory: Codable, Sendable, Equatable, Identifiabl
     }
 }
 
+/// Origin token of a Near Intents open or increase. `amount` on the draft stays the USDC collateral.
+public struct ApiPerpsNearDeposit: Codable, Sendable, Equatable {
+    public var tokenId: String
+    public var symbol: String
+    public var decimals: Int
+    public var blockchain: String
+    public var contract: String?
+
+    public init(tokenId: String, symbol: String, decimals: Int, blockchain: String, contract: String? = nil) {
+        self.tokenId = tokenId; self.symbol = symbol; self.decimals = decimals
+        self.blockchain = blockchain; self.contract = contract
+    }
+}
+
+/// A token `GET /perps/depositAssets` can swap into the perps balance.
+public struct ApiPerpsDepositAsset: Codable, Sendable, Equatable, Identifiable {
+    public var tokenId: String
+    public var symbol: String
+    public var name: String
+    public var decimals: Int
+    public var blockchain: String
+    public var contract: String?
+    public var image: String
+    public var priceUsd: Double
+
+    public var id: String { tokenId }
+
+    public init(tokenId: String, symbol: String, name: String, decimals: Int, blockchain: String,
+                contract: String? = nil, image: String = "", priceUsd: Double = 0) {
+        self.tokenId = tokenId; self.symbol = symbol; self.name = name; self.decimals = decimals
+        self.blockchain = blockchain; self.contract = contract; self.image = image; self.priceUsd = priceUsd
+    }
+
+    public var nearDeposit: ApiPerpsNearDeposit {
+        ApiPerpsNearDeposit(tokenId: tokenId, symbol: symbol, decimals: decimals, blockchain: blockchain, contract: contract)
+    }
+}
+
+/// Origin amount of a Near Intents quote. `amountOut` is the USDC credited to the perps balance.
+public struct ApiPerpsNearIntentsQuote: Codable, Sendable, Equatable {
+    public var tokenId: String
+    public var symbol: String
+    public var decimals: Int
+    public var blockchain: String
+    public var contract: String?
+    public var amountIn: String
+    public var amountOut: String
+}
+
 public struct ApiPerpsDraft: Encodable, Sendable {
     public var assetId: String
     public var side: ApiPerpsPositionSide
@@ -183,15 +250,21 @@ public struct ApiPerpsDraft: Encodable, Sendable {
     public var fraction: Int?
     public var reset: Bool?
     public var leverageOnly: Bool?
-    /// Omitted for a wallet deposit.
+    /// Omitted for a CCTP deposit. `balance` pays from Hyperliquid.
     public var funding: ApiPerpsFundingSource?
+    /// Set on an open or an increase funded by a Near Intents swap. The SDK then builds, executes and attaches the hash.
+    public var depositFrom: ApiPerpsNearDeposit?
+    /// How far the order may fill from the reviewed price, as a fraction of it. Omitted for the SDK default.
+    public var slippage: Double?
 
     public init(assetId: String, side: ApiPerpsPositionSide, amount: String, leverage: Int,
                 editing: Bool = false, close: Bool = false, fraction: Int? = nil, reset: Bool = false,
-                leverageOnly: Bool = false, funding: ApiPerpsFundingSource? = nil) {
+                leverageOnly: Bool = false, funding: ApiPerpsFundingSource? = nil,
+                depositFrom: ApiPerpsNearDeposit? = nil, slippage: Double? = nil) {
         self.assetId = assetId; self.side = side; self.amount = amount; self.leverage = leverage
         self.editing = editing; self.close = close; self.fraction = fraction; self.reset = reset
-        self.leverageOnly = leverageOnly; self.funding = funding
+        self.leverageOnly = leverageOnly; self.funding = funding; self.depositFrom = depositFrom
+        self.slippage = slippage
     }
 }
 
@@ -229,6 +302,9 @@ public struct ApiPerpsReceiptDetails: Codable, Sendable, Equatable {
     public var receiveAmount: String?
     public var fees: ApiPerpsFees?
     public var remainingCollateral: String?
+    /// How far the trade went from `reviewedPrice`, as a signed fraction, negative for a worse price. Absent while small.
+    public var slippage: String?
+    public var reviewedPrice: String?
 }
 
 public struct ApiPerpsReceiptInput: Encodable, Sendable {
@@ -249,6 +325,7 @@ public struct ApiPerpsQuote: Codable, Sendable, Equatable, Identifiable {
     public var leverage: Int
     public var inputAmount: String
     public var previousLeverage: Int?
+    public var isCross: Bool?
     public var collateral: String
     public var previousCollateral: String?
     /// Margin of the resulting position.
@@ -265,8 +342,10 @@ public struct ApiPerpsQuote: Codable, Sendable, Equatable, Identifiable {
     /// Paymaster cost of the deposit, in USDC. Set when the wallet pays gas in USDC.
     public var estimatedNetworkFeeUsdc: String?
     public var fundingRequirements: ApiPerpsFundingRequirements?
-    /// `.balance` when the margin comes from the Hyperliquid balance: `paymentAmount` is that margin, with no bridge fee.
-    public var funding: ApiPerpsFundingSource?
+    /// `.balance` from the Hyperliquid balance. `.nearIntents` from an origin-token swap. Absent means a CCTP deposit.
+    public var funding: ApiPerpsQuoteFunding?
+    /// Origin token and amounts when `funding` is `.nearIntents`.
+    public var nearIntents: ApiPerpsNearIntentsQuote?
     /// The order also switches the whole Hyperliquid account to Unified, which the review shows.
     public var switchesToUnified: Bool?
     public var previousFunding: String?
@@ -278,10 +357,19 @@ public struct ApiPerpsQuote: Codable, Sendable, Equatable, Identifiable {
     public var notional: String
     public var previousNotional: String?
     public var markPrice: String
+    /// How far the order may fill from the mid it was reviewed at, as a fraction of it. Absent on a quote without an order.
+    public var slippage: Double?
     public var entryPrice: String?
     public var liquidationPrice: String?
     public var estimatedLiquidationPrice: String?
     public var paymentAmount: String
+    public var estimatedBalanceCharge: String?
+    public var chargedAmount: String {
+        if let estimatedBalanceCharge { return estimatedBalanceCharge }
+        guard funding == .balance, kind != "leverage", let trading = estimatedFees?.trading,
+              let margin = Decimal(string: paymentAmount), let fee = Decimal(string: trading) else { return paymentAmount }
+        return NSDecimalNumber(decimal: margin + fee).stringValue
+    }
     /// Released margin of a reduce or close is known only after it settles.
     public var receiveStatus: ReceiveStatus?
     public var bridgeFee: String
@@ -298,6 +386,8 @@ public struct ApiPerpsOperation: Codable, Sendable, Equatable, Identifiable {
     public var stage: String
     public var createdAt: Int64
     public var depositTxHash: String?
+    /// Chain of `depositTxHash`. Arbitrum for a CCTP burn, the origin chain for Near Intents.
+    public var depositChain: String?
     public var acknowledgedAt: Int64?
     public var orderId: Int64?
     /// Kept so that reconciling a restored record can tell a partial fill.
@@ -318,10 +408,8 @@ public struct ApiPerpsOperation: Codable, Sendable, Equatable, Identifiable {
     public var receiptDetails: ApiPerpsReceiptDetails?
 
     public var needsReconciliation: Bool { !["completed", "failed"].contains(state) }
-    public var blocksTrading: Bool { needsReconciliation && !(state == "unknown" && acknowledgedAt != nil) }
+    public var blocksTrading: Bool { state == "running" || state == "partial" }
     public var isBalanceWithdrawal: Bool { kind == Self.balanceWithdrawalKind }
-    /// A submitted order that failed. An order refused before submission never reached Hyperliquid.
-    public var isFailedOrder: Bool { state == "failed" && stage != "preparing" && !isBalanceWithdrawal }
     /// The order filled, and Hyperliquid refused to send its proceeds, which stay on the Hyperliquid balance.
     public var isWithdrawalRejected: Bool { !isBalanceWithdrawal && error?.hasPrefix("PerpsWithdrawalRejected") == true }
 
@@ -331,6 +419,23 @@ public struct ApiPerpsOperation: Codable, Sendable, Equatable, Identifiable {
     public init(id: String, accountId: String, assetId: String, kind: String, createdAt: Int64) {
         self.id = id; self.accountId = accountId; self.assetId = assetId; self.kind = kind
         self.createdAt = createdAt; self.state = "running"; self.stage = "preparing"
+    }
+
+    /// The order as the long operation that records it reads, as the SDK mirrors that record: running while it runs,
+    /// completed once it traded, and failed otherwise. Nil for a long operation of another kind.
+    public init?(mirroring recorded: ApiOperation) {
+        guard let order = recorded.order else { return nil }
+        self.init(id: recorded.id, accountId: recorded.accountId, assetId: order.assetId, kind: order.kind, createdAt: recorded.createdAt)
+        let isActive = recorded.canContinueUnattended
+        let isTraded = recorded.state == .completed || recorded.stepState("trade") == "done"
+        state = isActive ? "running" : isTraded ? "completed" : "failed"
+        stage = isActive ? recorded.steps.first(where: { $0.state == "running" })?.id ?? "trade" : "finished"
+        depositTxHash = order.deposit?.txHash
+        orderId = order.result?.orderId.map { Int64($0) }
+        filledSize = order.result?.filledSize
+        averagePrice = order.result?.averagePrice
+        withdrawalAmount = order.withdrawalAmount
+        error = isActive ? nil : recorded.error?.message
     }
 }
 
@@ -380,6 +485,8 @@ public struct ApiPerpsFill: Codable, Sendable, Equatable, Identifiable {
         public var grossAmount: String
         public var bridgeFee: String
         public var creditedAmount: String
+        /// Chain `txHash` was broadcast on. Arbitrum for a CCTP burn, the origin chain for Near Intents.
+        public var chain: String?
         public var txHash: String?
     }
     public struct Withdrawal: Codable, Sendable, Equatable {
@@ -393,19 +500,46 @@ public struct ApiPerpsFill: Codable, Sendable, Equatable, Identifiable {
     public var oid: Int64?
     public var time: Int64
     public var px: String?
+    public var size: String?
     public var sz: String?
     public var fee: String?
     public var feeToken: String
     public var eventKind: ApiPerpsFillEvent
+    /// A reduction that a liquidation forced. The rest of the position stays open, unlike after `liquidated`.
+    public var isPartialLiquidation: Bool?
     public var positionSide: ApiPerpsPositionSide
     public var netPnl: String?
     public var notional: String?
+    public var sizeBefore: String?
+    public var sizeAfter: String?
+    public var notionalBefore: String?
+    public var notionalAfter: String?
     public var positionSize: String?
     public var previousNotional: String?
     public var positionNotional: String?
     public var entryPrice: String?
     public var positionOpenedAt: Int64?
+    /// Expected liquidation price after an open.
+    public var liquidationPrice: String?
+    /// Liquidation price before a size or leverage change.
+    public var liquidationPriceBefore: String?
+    /// Liquidation price after a size or leverage change.
+    public var liquidationPriceAfter: String?
+    /// A journal row that failed and has no Hyperliquid fill. A venue fill leaves this unset.
+    public var status: String?
     public var id: String { activityId ?? "\(coin)/\(time)/\(oid ?? 0)" }
+}
+
+extension ApiPerpsFill {
+    public var tradeSize: String? { size ?? sz }
+
+    public var resolvedSizeBefore: String? { sizeBefore }
+
+    public var resolvedSizeAfter: String? { sizeAfter ?? positionSize }
+
+    public var resolvedNotionalBefore: String? { notionalBefore ?? previousNotional }
+
+    public var resolvedNotionalAfter: String? { notionalAfter ?? positionNotional }
 }
 
 public struct ApiPerpsActivityHistory: Codable, Sendable, Equatable {
@@ -426,9 +560,12 @@ public struct ApiPerpsAssetDetail: Codable, Sendable {
 }
 
 @MainActor public struct PerpsClient {
-    public var supported: () async throws -> Bool = { try await Api.bridge.callApi("isPerpsSupported", decoding: Bool.self) }
+    public var supported: () -> Bool = { ConfigStore.shared.config?.isFuturesEnabled == true }
     public var positions: (String) async throws -> ApiPerpsAccountSnapshot = {
         try await Api.bridge.callApi("perpsRefreshPositions", $0, decoding: ApiPerpsAccountSnapshot.self)
+    }
+    public var openOrders: (String, String) async throws -> [ApiPerpsOpenOrder] = { accountId, dex in
+        try await Api.bridge.callApi("perpsGetOpenOrders", accountId, dex, decoding: [ApiPerpsOpenOrder].self)
     }
     public var marketSnapshot: () async throws -> ApiPerpsMarketSnapshot = {
         try await Api.bridge.callApi("perpsGetMarketSnapshot", LocalizationSupport.shared.langCode, decoding: ApiPerpsMarketSnapshot.self)
@@ -440,7 +577,7 @@ public struct ApiPerpsAssetDetail: Codable, Sendable {
         try await Api.bridge.callApi("perpsGetActivityHistory", $0, ["cursor": $1], decoding: ApiPerpsActivityHistory.self)
     }
     public var assetDetail: (String, String, String?) async throws -> ApiPerpsAssetDetail = { accountId, assetId, cursor in
-        try await Api.bridge.callApi("perpsGetAssetDetail", accountId, assetId, cursor.map { ["cursor": $0] } ?? [:], decoding: ApiPerpsAssetDetail.self)
+        try await Api.bridge.callApi("perpsGetAssetDetail", accountId, assetId, cursor.map { ["cursor": $0] } ?? [:], LocalizationSupport.shared.langCode, decoding: ApiPerpsAssetDetail.self)
     }
     public var candles: (String, String) async throws -> [[Double]] = {
         try await Api.bridge.callApi("perpsGetCandles", $0, $1, decoding: [[Double]].self)
@@ -466,9 +603,6 @@ public struct ApiPerpsAssetDetail: Codable, Sendable {
     public var reconcile: (String, ApiPerpsOperation) async throws -> ApiPerpsOperation = {
         try await Api.bridge.callApi("perpsReconcileOperation", $0, $1, decoding: ApiPerpsOperation.self)
     }
-    public var acknowledge: (String, ApiPerpsOperation) async throws -> ApiPerpsOperation = {
-        try await Api.bridge.callApi("perpsAcknowledgeOperation", $0, $1, decoding: ApiPerpsOperation.self)
-    }
     public var prepareWithdrawal: (String, String) async throws -> String = {
         try await Api.bridge.callApi("perpsPrepareWithdrawal", $0, $1, decoding: String.self)
     }
@@ -480,6 +614,9 @@ public struct ApiPerpsAssetDetail: Codable, Sendable {
     }
     public var executeBalanceWithdrawal: (String, EnclaveToken, String, String) async throws -> ApiPerpsOperation = {
         try await Api.bridge.callApi("perpsExecuteBalanceWithdrawal", $0, $1, $2, $3, decoding: ApiPerpsOperation.self)
+    }
+    public var depositAssets: () async throws -> [ApiPerpsDepositAsset] = {
+        try await Api.bridge.callApi("perpsGetDepositAssets", decoding: [ApiPerpsDepositAsset].self)
     }
     public init() {}
 }

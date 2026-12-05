@@ -70,7 +70,7 @@ struct PendingCardMintsTests {
             activity(nft: card(), isIncoming: false),
             activity(nft: card(), type: .nftTrade),
             activity(nft: unrelated),
-            activity(nft: card(), slug: "trx"),
+            activity(nft: card(), tokenId: "tron:native"),
         ]
         for activity in ignored {
             #expect(pending.consume(accountId: "minting", activities: [activity]) == nil)
@@ -134,11 +134,11 @@ struct PendingCardMintsTests {
             other.setAccentColorNft(oldCard)
 
             let store = _NftStore()
-            store.installMtwCardIfNeeded(accountId: "minting", nft: card())
+            store.installMwCardIfNeeded(accountId: "minting", nft: card())
             #expect(settings.backgroundNft == oldCard)
             #expect(settings.accentColorNft == oldCard)
 
-            store.installMtwCardIfNeeded(accountId: "minting", nft: card(), replacingCurrent: true)
+            store.installMwCardIfNeeded(accountId: "minting", nft: card(), replacingCurrent: true)
             #expect(settings.backgroundNft == card())
             #expect(settings.accentColorNft == card())
             settings.setAccentColorIndex(index: ACCENT_GOLD_INDEX, for: card())
@@ -150,7 +150,7 @@ struct PendingCardMintsTests {
     }
 
     private func card(address: String = "minted-card") -> ApiNft {
-        ApiNft(chain: .ton, address: address, collectionAddress: MTW_CARDS_COLLECTION, isOnSale: false)
+        ApiNft(chain: .ton, address: address, collectionAddress: MW_CARDS_COLLECTION, isOnSale: false)
     }
 
     private func activity(
@@ -161,13 +161,13 @@ struct PendingCardMintsTests {
         comment: String? = nil,
         status: ApiTransactionStatus = .completed,
         isIncoming: Bool = true,
-        slug: String = "toncoin",
+        tokenId: String = "ton:native",
         type: ApiTransactionType? = nil
     ) -> ApiActivity {
         .transaction(.init(
             id: id, kind: "transaction", externalMsgHashNorm: nil,
             timestamp: timestamp, amount: 0, fromAddress: from, toAddress: "wallet",
-            comment: comment, encryptedComment: nil, fee: 0, slug: slug,
+            comment: comment, encryptedComment: nil, fee: 0, tokenId: tokenId,
             isIncoming: isIncoming, normalizedAddress: nil, type: type,
             metadata: nil, nft: nft, status: status
         ))

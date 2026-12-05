@@ -1,7 +1,3 @@
-import { Interface } from 'ethers';
-
-import type { ApiEvmSwapTransactionRequest, ApiPerpsCctpDeposit, ApiPerpsExchangeSignature } from '../types';
-
 /** Arbitrum One: the chain of the USDC bridge and of Hyperliquid's user-signed actions. */
 export const HYPERLIQUID_BRIDGE_CHAIN_ID = 42161;
 
@@ -14,6 +10,15 @@ export const PERPS_BUILD_REQUEST_TIMEOUT_MS = 60_000;
 /** Matches backend `HYPERLIQUID_DEPOSIT_WAIT_TIMEOUT_MS` plus HTTP margin. */
 export const PERPS_EXECUTE_DEPOSIT_WAIT_TIMEOUT_MS = 200_000;
 
+/** How often a client asks `POST /perps/checkActivityStatus` after execute returns `accepted`. */
+export const PERPS_ACTIVITY_STATUS_POLL_INTERVAL_MS = 2_000;
+
+/** Matches backend `HYPERLIQUID_WITHDRAW_ARB_WAIT_TIMEOUT_MS` plus HTTP margin. */
+export const PERPS_WITHDRAW_EXECUTE_TIMEOUT_MS = 200_000;
+
+/** Matches backend `NEAR_INTENTS_DEPOSIT_WAIT_TIMEOUT_MS` (10 min) plus the order and HTTP margin. */
+export const PERPS_NEAR_INTENTS_EXECUTE_TIMEOUT_MS = 10 * 60 * 1000;
+
 export const PERPS_TRADE_LOOKUP_INTERVAL_MS = 5_000;
 
 /**
@@ -25,8 +30,26 @@ export const PERPS_TRADE_WINDOW_MS = 5 * 60_000;
 /** Phase-1 close/execute: backend polls until flat + withdrawable (see `HYPERLIQUID_CLOSE_SETTLE_EXECUTE_TIMEOUT_MS`). */
 export const PERPS_CLOSE_EXECUTE_TIMEOUT_MS = 195_000;
 
-/** Market IOC slippage shared with the backend's default order builder. */
-export const PERPS_REVIEW_PRICE_TOLERANCE = '0.03';
+/** Widest slippage of a market order from the reviewed mid, whatever the review asks for. */
+export const PERPS_REVIEW_PRICE_TOLERANCE = '0.05';
+
+/**
+ * Slippage a reviewed build asks of the backend's own mid. It stays below the reviewed tolerance, so a mid that moves
+ * by up to half a percent between review and build still yields a limit within the reviewed worst price.
+ */
+export const PERPS_BUILD_PRICE_TOLERANCE = '0.045';
+
+/** How far a market order may fill from the reviewed mid unless the review sets another bound. */
+export const PERPS_DEFAULT_SLIPPAGE = 0.05;
+
+/** The bounds the review offers, as fractions of the reviewed mid. */
+export const PERPS_SLIPPAGE_OPTIONS = [0.005, 0.01, 0.02, 0.05];
+
+/**
+ * Share of a Near Intents deposit's dry quote that the review adds to its origin amount. The live quote of the build
+ * may name up to that much of the token, and the wallet must hold it.
+ */
+export const PERPS_NEAR_INTENTS_ORIGIN_TOLERANCE = '0.02';
 
 /** Share of the position's value a leverage decrease reviews above the margin it needs when previewed. */
 export const PERPS_LEVERAGE_MARGIN_HEADROOM = '0.005';
@@ -65,96 +88,10 @@ export const PERPS_HYPERCORE_BRIDGE_RELAYER = '0x8dF10E315A7a9B1A613df4D7791411B
 
 export const PERPS_CCTP_DEPOSIT_CHAIN = 'arbitrum' as const;
 
-const cctpExtensionInterface = new Interface([
-  `function batchDepositForBurnWithAuth(
-    (
-      uint256 amount,
-      uint256 authValidAfter,
-      uint256 authValidBefore,
-      bytes32 authNonce,
-      uint8 v,
-      bytes32 r,
-      bytes32 s
-    ) _receiveWithAuthorizationData,
-    (
-      uint256 amount,
-      uint32 destinationDomain,
-      bytes32 mintRecipient,
-      bytes32 destinationCaller,
-      uint256 maxFee,
-      uint32 minFinalityThreshold,
-      bytes hookData
-    ) _depositForBurnData
-  )`,
-]);
-
-type CctpPermitValues = {
-  value: string | number;
-  validAfter: string | number;
-  validBefore: string | number;
-  nonce: string;
-};
-
 export function getPerpsCctpCreditedAmountUsdc(grossDepositAmountUsdc: number | string): number {
   const amount = Number(grossDepositAmountUsdc);
   if (!Number.isFinite(amount)) {
     throw new Error('Invalid deposit amount');
   }
   return amount - PERPS_CCTP_FORWARD_FEE_USDC;
-}
-
-/**
- * Encode CctpExtension.batchDepositForBurnWithAuth after signTypedData(deposit.permitData).
- * Fills `deposit.swap.data` before the client EIP-7702-batches `[swap]`.
- */
-export function buildPerpsCctpDepositTx(params: {
-  from: string;
-  deposit: ApiPerpsCctpDeposit;
-  permitSignature: ApiPerpsExchangeSignature;
-}): ApiEvmSwapTransactionRequest {
-  const { deposit, from, permitSignature } = params;
-
-  if (permitSignature.v !== 27 && permitSignature.v !== 28) {
-    throw new Error('Permit signature v must be 27 or 28');
-  }
-
-  const permitValues = deposit.permitData.values as CctpPermitValues;
-  const { burnCall } = deposit;
-
-  return {
-    from,
-    to: PERPS_CCTP_EXTENSION_ADDRESS,
-    value: '0',
-    chainId: HYPERLIQUID_BRIDGE_CHAIN_ID,
-    data: cctpExtensionInterface.encodeFunctionData('batchDepositForBurnWithAuth', [
-      {
-        amount: BigInt(String(permitValues.value)),
-        authValidAfter: BigInt(String(permitValues.validAfter)),
-        authValidBefore: BigInt(String(permitValues.validBefore)),
-        authNonce: permitValues.nonce,
-        v: permitSignature.v,
-        r: permitSignature.r,
-        s: permitSignature.s,
-      },
-      {
-        amount: BigInt(burnCall.amount),
-        destinationDomain: burnCall.destinationDomain,
-        mintRecipient: burnCall.mintRecipient,
-        destinationCaller: burnCall.destinationCaller,
-        maxFee: BigInt(burnCall.maxFee),
-        minFinalityThreshold: burnCall.minFinalityThreshold,
-        hookData: burnCall.hookData,
-      },
-    ]),
-  };
-}
-
-/** Whether an address from a request or a backend build is the account's own wallet. */
-export function isPerpsWalletAddress(address: unknown, walletAddress: string): boolean {
-  return typeof address === 'string' && address.toLowerCase() === walletAddress.toLowerCase();
-}
-
-/** Hyperliquid wire coin of a catalogue asset ID: `hyperliquid:hl:BTC` → `BTC`, `hyperliquid:xyz:TSLA` → `xyz:TSLA`. */
-export function getPerpsCoinFromAssetId(assetId: string): string {
-  return assetId.replace(/^hyperliquid:(hl:)?/, '');
 }

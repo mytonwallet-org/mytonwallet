@@ -156,9 +156,9 @@ public struct MChainDisplayConfiguration: Equatable, Hashable, Codable, Sendable
         visibleTokenBalances: [MTokenBalance],
         isGramWallet: Bool
     ) -> Set<ApiChain> {
-        let tokensBySlug = TokenStore.tokens
+        let tokensByTokenId = TokenStore.tokens
         let chainsWithBalance = visibleTokenBalances.reduce(into: Set<ApiChain>()) { chains, token in
-            guard token.balance > 0, let chain = tokensBySlug[token.tokenSlug]?.chain else { return }
+            guard token.balance > 0, let chain = tokensByTokenId[token.tokenId]?.chain else { return }
             chains.insert(chain)
         }.intersection(defaultOrder)
 
@@ -225,45 +225,45 @@ public struct MAssetsAndActivityData: Equatable, Sendable {
     public static var empty: Self { MAssetsAndActivityData(dictionary: nil) }
 
     /// These tokens will be visible even if they are no cost tokens! Because user checked them manually!
-    // public private(set) var alwaysShownSlugs: Set<String>
+    // public private(set) var alwaysShownItemIds: Set<String>
 
     /// Hidden tokens won't be shown in Home-Page wallet tokens
-    private var alwaysHiddenSlugs: Set<String>
+    private var alwaysHiddenItemIds: Set<String>
 
     /// AddedTokens show tokens will be shown even if user don't have them!
-    public private(set) var importedSlugs: Set<String>
+    public private(set) var importedTokenIds: Set<String>
 
     /// Pinned tokens are shown at the top of  screen. Most recently pinned token is in the end of this Set.
-    private var pinnedSlugs: OrderedSet<String> { _pinnedSlugs ?? [] }
-    private var _pinnedSlugs: OrderedSet<String>?
+    private var pinnedItemIds: OrderedSet<String> { _pinnedItemIds ?? [] }
+    private var _pinnedItemIds: OrderedSet<String>?
 
     public private(set) var chainDisplayConfiguration: MChainDisplayConfiguration?
 
     init(dictionary: [String: Any]?) {
         if let dictionary {
-            // alwaysShownSlugs = Set(dictionary["alwaysShownSlugs"] as? [String] ?? [])
-            alwaysHiddenSlugs = Set(dictionary["alwaysHiddenSlugs"] as? [String] ?? [])
-            importedSlugs = Set(dictionary["importedSlugs"] as? [String] ?? [])
-            _pinnedSlugs = (dictionary["pinnedSlugs"] as? [String]).map { OrderedSet($0) }
+            // alwaysShownItemIds = Set(dictionary["alwaysShownItemIds"] as? [String] ?? [])
+            alwaysHiddenItemIds = Set((dictionary["alwaysHiddenItemIds"] ?? dictionary["alwaysHiddenSlugs"]) as? [String] ?? [])
+            importedTokenIds = Set((dictionary["importedTokenIds"] ?? dictionary["importedSlugs"]) as? [String] ?? [])
+            _pinnedItemIds = ((dictionary["pinnedItemIds"] ?? dictionary["pinnedSlugs"]) as? [String]).map { OrderedSet($0) }
             chainDisplayConfiguration = dictionary["chainDisplayConfiguration"] as? MChainDisplayConfiguration
         } else {
-            // alwaysShownSlugs = []
-            alwaysHiddenSlugs = []
-            importedSlugs = []
-            _pinnedSlugs = nil
+            // alwaysShownItemIds = []
+            alwaysHiddenItemIds = []
+            importedTokenIds = []
+            _pinnedItemIds = nil
             chainDisplayConfiguration = nil
         }
     }
 
     var toDictionary: [String: Any] {
         var dict: [String: Any] = [
-            // "alwaysShownSlugs": Array(alwaysShownSlugs),
-            "alwaysHiddenSlugs": Array(alwaysHiddenSlugs),
-            "importedSlugs": Array(importedSlugs),
+            // "alwaysShownItemIds": Array(alwaysShownItemIds),
+            "alwaysHiddenItemIds": Array(alwaysHiddenItemIds),
+            "importedTokenIds": Array(importedTokenIds),
         ]
 
-        if let _pinnedSlugs {
-            dict["pinnedSlugs"] = Array(_pinnedSlugs)
+        if let _pinnedItemIds {
+            dict["pinnedItemIds"] = Array(_pinnedItemIds)
         }
         if let chainDisplayConfiguration {
             dict["chainDisplayConfiguration"] = chainDisplayConfiguration
@@ -272,23 +272,38 @@ public struct MAssetsAndActivityData: Equatable, Sendable {
         return dict
     }
 
+    var legacyTokenIds: Set<String> {
+        let items = alwaysHiddenItemIds.union(importedTokenIds).union(pinnedItemIds)
+        return Set(items.compactMap { item in
+            let id = item.hasPrefix("staking-") ? String(item.dropFirst("staking-".count)) : item
+            return id.hasPrefix("legacy-address/") ? id : nil
+        })
+    }
+
+    mutating func resolveLegacyTokenIds(using resolve: (String) -> String?) {
+        func resolveItem(_ item: String) -> String { mapTokenPreference(item, using: resolve) }
+        alwaysHiddenItemIds = Set(alwaysHiddenItemIds.map(resolveItem))
+        importedTokenIds = Set(importedTokenIds.map(resolveItem))
+        _pinnedItemIds = _pinnedItemIds.map { OrderedSet($0.map(resolveItem)) }
+    }
+
     // MARK: Hide
 
-    public mutating func saveTokenHidden(slug: String, isStaking: Bool, isHidden: Bool) {
-        let tokenIdentity = makeTokenIdentity(slug: slug, isStaked: isStaking)
+    public mutating func saveTokenHidden(tokenId: String, isStaking: Bool, isHidden: Bool) {
+        let tokenIdentity = makeTokenIdentity(tokenId: tokenId, isStaked: isStaking)
 
         if isHidden {
-            alwaysHiddenSlugs.insert(tokenIdentity)
-            // alwaysShownSlugs.remove(tokenIdentity)
+            alwaysHiddenItemIds.insert(tokenIdentity)
+            // alwaysShownItemIds.remove(tokenIdentity)
         } else {
-            alwaysHiddenSlugs.remove(tokenIdentity)
-            // alwaysShownSlugs.insert(tokenIdentity)
+            alwaysHiddenItemIds.remove(tokenIdentity)
+            // alwaysShownItemIds.insert(tokenIdentity)
         }
     }
 
-    public func isTokenHidden(slug: String, isStaking: Bool) -> Bool {
-        let tokenIdentity = makeTokenIdentity(slug: slug, isStaked: isStaking)
-        return alwaysHiddenSlugs.contains(tokenIdentity)
+    public func isTokenHidden(tokenId: String, isStaking: Bool) -> Bool {
+        let tokenIdentity = makeTokenIdentity(tokenId: tokenId, isStaked: isStaking)
+        return alwaysHiddenItemIds.contains(tokenIdentity)
     }
 
     // MARK: Chains
@@ -359,14 +374,14 @@ public struct MAssetsAndActivityData: Equatable, Sendable {
 
     // MARK: Pinning
 
-    public mutating func saveTokenPinning(slug: String, isStaking: Bool, isPinned: Bool) {
-        if _pinnedSlugs == nil { _pinnedSlugs = [] }
+    public mutating func saveTokenPinning(tokenId: String, isStaking: Bool, isPinned: Bool) {
+        if _pinnedItemIds == nil { _pinnedItemIds = [] }
 
-        let tokenIdentity = makeTokenIdentity(slug: slug, isStaked: isStaking)
+        let tokenIdentity = makeTokenIdentity(tokenId: tokenId, isStaked: isStaking)
         if isPinned {
-            _pinnedSlugs?.append(tokenIdentity)
+            _pinnedItemIds?.append(tokenIdentity)
         } else {
-            _pinnedSlugs?.remove(tokenIdentity)
+            _pinnedItemIds?.remove(tokenIdentity)
         }
     }
 
@@ -376,30 +391,30 @@ public struct MAssetsAndActivityData: Equatable, Sendable {
     }
 
     public var hasPinnedTokens: Bool {
-        !pinnedSlugs.isEmpty
+        !pinnedItemIds.isEmpty
     }
 
-    public func isTokenPinned(slug: String, isStaked: Bool) -> PinningInfo {
-        let tokenIdentity = makeTokenIdentity(slug: slug, isStaked: isStaked)
+    public func isTokenPinned(tokenId: String, isStaked: Bool) -> PinningInfo {
+        let tokenIdentity = makeTokenIdentity(tokenId: tokenId, isStaked: isStaked)
 
-        return if let index = pinnedSlugs.firstIndex(of: tokenIdentity) {
+        return if let index = pinnedItemIds.firstIndex(of: tokenIdentity) {
             .pinned(index: index)
         } else {
             .notPinned
         }
     }
 
-    private func makeTokenIdentity(slug: String, isStaked: Bool) -> String {
-        isStaked ? "staking-" + slug : slug
+    private func makeTokenIdentity(tokenId: String, isStaked: Bool) -> String {
+        isStaked ? "staking-" + tokenId : tokenId
     }
 
     // MARK: Imported tokens
 
-    public mutating func saveImportedToken(slug: String) {
-        importedSlugs.insert(slug)
+    public mutating func saveImportedToken(tokenId: String) {
+        importedTokenIds.insert(tokenId)
     }
 
-    public mutating func removeImportedToken(slug: String) {
-        importedSlugs.remove(slug)
+    public mutating func removeImportedToken(tokenId: String) {
+        importedTokenIds.remove(tokenId)
     }
 }

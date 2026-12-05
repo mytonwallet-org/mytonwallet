@@ -26,16 +26,19 @@ final class WSegmentedPagingGesture: UIPanGestureRecognizer, UIGestureRecognizer
     private weak var touchedView: UIView?
     private let isPagingEnabled: () -> Bool
     private let forwardOnly: Bool
+    private let allowsPagingFromInactiveTextInput: Bool
     private var startedAtForwardEdge = false
     private var forwardTransition: WInteractivePushTransition?
 
     init(
         controller: any WSegmentedPagingGestureTarget,
         forwardOnly: Bool = false,
+        allowsPagingFromInactiveTextInput: Bool = false,
         isPagingEnabled: @escaping () -> Bool
     ) {
         self.controller = controller
         self.forwardOnly = forwardOnly
+        self.allowsPagingFromInactiveTextInput = allowsPagingFromInactiveTextInput
         self.isPagingEnabled = isPagingEnabled
         super.init(target: nil, action: nil)
         addTarget(self, action: #selector(handlePan))
@@ -54,7 +57,11 @@ final class WSegmentedPagingGesture: UIPanGestureRecognizer, UIGestureRecognizer
         touchedView = touch.view
         var candidate = touch.view
         while let candidateView = candidate {
-            if candidateView is UITextInput || candidateView is UISlider || candidateView is UISwitch {
+            if candidateView is UITextInput,
+               !allowsPagingFromInactiveTextInput || candidateView.isFirstResponder {
+                return false
+            }
+            if candidateView is UISlider || candidateView is UISwitch {
                 return false
             }
             if candidateView === view { break }

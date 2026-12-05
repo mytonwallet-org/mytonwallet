@@ -262,7 +262,7 @@ describe('transaction previews', () => {
       fromAddress: ADDRESS,
       toAddress: `recipient-${index}`,
       amount: -BigInt(index + 1),
-      slug: 'solana',
+      tokenId: 'solana',
       isIncoming: false,
       normalizedAddress: '',
       fee: BigInt(index + 1) * 10n + 1n,

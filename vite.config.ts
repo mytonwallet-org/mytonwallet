@@ -10,6 +10,7 @@ import webextensionPolyfillPackage from 'webextension-polyfill/package.json';
 import type { EmittedFiles } from './plugins/emittedFiles';
 
 import { resolveBuildStamp } from './dev/buildStamp';
+import { getAddonConnectSrc, getAddonEnvDefaults } from './plugins/addonBuild';
 import { createBundleStatsPlugins } from './plugins/bundleStats';
 import { emittedFiles } from './plugins/emittedFiles';
 import { defineEnv } from './plugins/env';
@@ -30,6 +31,7 @@ import {
   EXTENSION_DESCRIPTION,
   EXTENSION_NAME,
   GLOBAL_STATE_CACHE_KEY,
+  HYPERLIQUID_INFO_URL,
   IFRAME_WHITELIST,
   IPFS_GATEWAY_BASE_URL,
   IS_EXPLORER,
@@ -104,6 +106,7 @@ const cspFrameSrcExtra = Array.from(new Set([
 
 const cspConnectSrcHosts = Array.from(new Set([
   BRILLIANT_API_BASE_URL,
+  ...getAddonConnectSrc(ROOT_DIR),
   BRILLIANT_API_BASE_URL.replace(/^http(s?):/, 'ws$1:'),
   ensureTrailingSlash(PROXY_API_BASE_URL),
   MW_STATIC_BASE_URL,
@@ -133,6 +136,7 @@ const cspConnectSrcHosts = Array.from(new Set([
   UTXO_MAINNET_RPC_URL.replace(/^http(s?):/, 'ws$1:'),
   UTXO_TESTNET_RPC_URL.replace(/^http(s?):/, 'ws$1:'),
 
+  ...(IS_PERPS_SUPPORTED ? [new URL(HYPERLIQUID_INFO_URL).origin] : []),
   ensureTrailingSlash(IPFS_GATEWAY_BASE_URL),
   ensureTrailingSlash(SSE_BRIDGE_URL),
   MFA_API_BASE_URL,
@@ -140,10 +144,31 @@ const cspConnectSrcHosts = Array.from(new Set([
   TON_CONNECT_ANALYTICS_URL,
 ])).join(' ');
 
+// A support file's link on the agent redirects to the file in the agent's bucket, from which pictures load and videos
+// play. An agent this build does not know, as a local one or a proxy, may use any of them.
+const AGENT_PRODUCTION_ATTACHMENT_ORIGIN
+  = 'https://my-wallet-my-agent-support-attachments-prod.s3.eu-central-1.amazonaws.com';
+const AGENT_STAGING_ATTACHMENT_ORIGIN
+  = 'https://my-wallet-my-agent-support-attachments-staging.s3.eu-central-1.amazonaws.com';
+const AGENT_LOCAL_ATTACHMENT_ORIGIN = 'http://localhost:4569';
+const AGENT_ATTACHMENT_ORIGIN_BY_AGENT_HOST: Record<string, string> = {
+  'agent.mywallet.io': AGENT_PRODUCTION_ATTACHMENT_ORIGIN,
+  'agent.mytonwallet.org': AGENT_PRODUCTION_ATTACHMENT_ORIGIN,
+  'agent-beta.mytonwallet.org': AGENT_STAGING_ATTACHMENT_ORIGIN,
+};
+const knownAgentAttachmentOrigin = AGENT_API_URL
+  ? AGENT_ATTACHMENT_ORIGIN_BY_AGENT_HOST[new URL(AGENT_API_URL).hostname]
+  : undefined;
+const agentAttachmentOrigins = !AGENT_API_URL ? []
+  : knownAgentAttachmentOrigin ? [knownAgentAttachmentOrigin]
+    : [AGENT_PRODUCTION_ATTACHMENT_ORIGIN, AGENT_STAGING_ATTACHMENT_ORIGIN, AGENT_LOCAL_ATTACHMENT_ORIGIN];
+
 const cspImageSrcHosts = [
   MW_STATIC_BASE_URL,
-  // Operator photos come from the agent; `https:` already admits an https agent, so only a local http one is listed
+  // Operator photos and support files come from the agent and its bucket; `https:` already admits those over https,
+  // so only local http ones are listed
   ...(AGENT_API_URL?.startsWith('http:') ? [new URL(AGENT_API_URL).origin] : []),
+  ...agentAttachmentOrigins.filter((origin) => origin.startsWith('http:')),
   'https://imgproxy.mytonwallet.org',
   'https://dns-image.mytonwallet.org',
   'https://mytonwallet.s3.eu-central-1.amazonaws.com',
@@ -152,8 +177,13 @@ const cspImageSrcHosts = [
   'https://web-api.changelly.com',
 ].join(' ');
 
-// The clips of the Perps onboarding stories
-const cspMediaSrcHosts = IS_PERPS_SUPPORTED ? 'https://s3.mywallet.io/public/perps/' : '';
+const cspMediaSrcHosts = [
+  // The clips of the Perps onboarding stories
+  ...(IS_PERPS_SUPPORTED ? ['https://s3.mywallet.io/public/perps/'] : []),
+  // The videos of support chats, whose links on the agent redirect to its bucket
+  ...(AGENT_API_URL ? [new URL(AGENT_API_URL).origin] : []),
+  ...agentAttachmentOrigins,
+].join(' ');
 
 // Kept out of `CSP` because that string is also served via a `<meta>` tag and the extension manifest,
 // where `frame-ancestors` is invalid. It only works as an HTTP header, so it is appended in `_headers`.
@@ -181,6 +211,7 @@ const ENV_DEFAULTS = {
   TONAPIIO_MAINNET_URL: '',
   TONAPIIO_TESTNET_URL: '',
   BRILLIANT_API_BASE_URL: '',
+  HYPERLIQUID_INFO_URL: '',
   TRON_MAINNET_API_URL: '',
   SOLANA_MAINNET_RPC_URL: '',
   SOLANA_TESTNET_RPC_URL: '',
@@ -285,7 +316,7 @@ export default defineConfig(({ command, mode }) => {
   // Extensions always ship their maps: AMO validation skips `.map` files, and user stack traces stay resolvable
   const sourcemap = IS_EXTENSION || !(APP_ENV === 'production' && !isWebApp);
   const banner = IS_EXTENSION ? EXTENSION_BANNER : undefined;
-  const define = defineEnv(ENV_DEFAULTS);
+  const define = defineEnv({ ...ENV_DEFAULTS, ...getAddonEnvDefaults(ROOT_DIR) });
   const bundleStats = process.env.BUNDLE_STATS === '1'
     ? createBundleStatsPlugins(process.env.BUNDLE_STATS_BASELINE_PATH)
     : undefined;
@@ -325,8 +356,12 @@ export default defineConfig(({ command, mode }) => {
 
     build: {
       // Binary data is loaded with `fetch`, and the CSP `connect-src` rule blocks the `data:` URL that an inlined
-      // asset becomes, so small `.bin` files stay separate files
-      assetsInlineLimit: (file: string) => (file.endsWith('.bin') ? false : undefined),
+      // asset becomes, so small `.bin` files stay separate files. The account button backgrounds stay separate as well:
+      // `card-image` names them in three modules, each JPEG twice, and every name would carry its own copy of the file
+      // into the stylesheet that blocks the first render.
+      assetsInlineLimit: (file: string) => (
+        file.endsWith('.bin') || /\/account_button(_gram)?_bg(@2x)?\.(jpg|avif)$/.test(file) ? false : undefined
+      ),
       rolldownOptions: {
         input: { main: path.resolve(ROOT_DIR, 'src/index.html') },
         output: {
@@ -476,7 +511,7 @@ function buildExtensionScripts({ mode, define, shouldMinify, sourcemap }: {
   let outDir: string;
 
   return {
-    name: 'mtw:extension-scripts',
+    name: 'mw:extension-scripts',
     apply: 'build',
 
     configResolved(config) {
@@ -523,7 +558,8 @@ function buildCsp(isDevServer: boolean) {
   // The dev server injects CSS with `<style>` elements
   const cspStyleSrcExtra = isDevServer ? ' \'unsafe-inline\'' : '';
 
-  // The `media-src` rule contains `data:` because of iOS sound initialization.
+  // The `media-src` rule contains `data:` because of iOS sound initialization, and `blob:` for the video picked for
+  // support, whose size, length and first frame are read before it uploads.
   return `
     default-src 'none';
     manifest-src 'self';
@@ -531,7 +567,7 @@ function buildCsp(isDevServer: boolean) {
     script-src 'self' 'wasm-unsafe-eval' ${cspScriptSrcExtra};
     style-src 'self' https://fonts.googleapis.com/${cspStyleSrcExtra};
     img-src 'self' data: blob: https: ${cspImageSrcHosts};
-    media-src 'self' data: https://static.mytonwallet.org/ ${cspMediaSrcHosts};
+    media-src 'self' data: blob: https://static.mytonwallet.org/ ${cspMediaSrcHosts};
     object-src 'none';
     base-uri 'none';
     font-src 'self' https://fonts.gstatic.com/;

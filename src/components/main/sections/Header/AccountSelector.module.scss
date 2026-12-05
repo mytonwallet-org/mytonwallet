@@ -2,72 +2,45 @@
 
 @use "../../../../styles/scssVariables" as v;
 
-$actionIconSize: 1.5rem;
-$iconGapSize: 1rem;
-
 .root {
   overflow: hidden;
-}
-
-.slide {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
 
+  min-width: 0;
   height: v.$portraitHeaderHeight;
-  padding: 0 0.75rem;
-
-  @include mixins.respond-below(xs) {
-    max-width: calc(100% - (var(--icons-amount, 1) * ($actionIconSize + $iconGapSize)) * 2);
-    margin: 0 calc(var(--icons-amount, 1) * ($actionIconSize + $iconGapSize));
-  }
 }
 
 .accountTitle {
   display: flex;
+  align-items: center;
   justify-content: center;
 
   max-width: 100%;
   padding: 0;
   border: none;
 
-  font-size: 1.0625rem;
+  font-size: 1rem;
   font-weight: 700;
-  line-height: 1.5rem;
+  line-height: 1.25rem;
   color: var(--color-black);
   text-align: center;
 
   appearance: none;
   background: none;
   outline: none;
-
-  &.withBalance {
-    font-size: 0.8125rem;
-    font-weight: 500;
-    line-height: 1rem;
-    color: var(--color-gray-2);
-  }
-
-  @include mixins.respond-above(xs) {
-    font-size: 1rem;
-    line-height: 1.25rem;
-  }
 }
 
-.accountTitleInteractive {
+.interactive {
   cursor: var(--custom-cursor, pointer);
 
   @include mixins.transition(opacity 150ms);
 
+  &:focus-visible,
   &:hover {
     opacity: 0.65;
-  }
-
-  &:focus-visible {
-    border-radius: 0.25rem;
-    outline: 0.125rem solid var(--color-accent);
-    outline-offset: 0.25rem;
   }
 
   @include mixins.active-transition-optimization(!important);
@@ -81,31 +54,7 @@ $iconGapSize: 1rem;
 }
 
 .expandIcon {
-  position: relative;
-  top: 0.3125rem;
-
+  flex-shrink: 0;
   margin-inline-start: 0.25rem;
-
   font-size: 0.5rem;
-  line-height: 1rem;
-  vertical-align: 0;
-
-  @include mixins.respond-above(xs) {
-    top: 0.125rem;
-  }
-}
-
-.balance {
-  font-size: 1rem;
-  font-weight: 800;
-  color: var(--color-black);
-}
-
-.balanceFractionPart,
-.balanceCurrency {
-  color: var(--color-gray-3);
-}
-
-.balanceCurrencyPrefix {
-  margin-inline-end: 0.125rem;
 }

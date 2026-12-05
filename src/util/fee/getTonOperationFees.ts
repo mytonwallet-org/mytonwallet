@@ -78,7 +78,7 @@ export function getToncoinAmountForTransfer(token: ApiToken, willClaimMintless: 
   let amount = 0n;
   let realAmount = 0n;
 
-  if (token.slug === TON_USDT_MAINNET.slug || token.slug === TON_USDT_TESTNET.slug) {
+  if (token.tokenId === TON_USDT_MAINNET.tokenId || token.tokenId === TON_USDT_TESTNET.tokenId) {
     amount += TINY_TOKEN_TRANSFER_AMOUNT;
     realAmount += TINIEST_TOKEN_TRANSFER_REAL_AMOUNT;
   } else if (token.isTiny) {

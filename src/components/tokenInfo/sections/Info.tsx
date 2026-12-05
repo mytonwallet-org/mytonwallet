@@ -30,7 +30,7 @@ import InfoMetric from './InfoMetric';
 import styles from './Info.module.scss';
 
 interface OwnProps {
-  tokenSlug: string;
+  tokenId: string;
   isActive?: boolean;
   className?: string;
 }
@@ -60,7 +60,7 @@ const SKELETON_LINE_COUNT = 3;
 const RETRY_INTERVAL = 5 * SECOND;
 
 function Info({
-  tokenSlug, isActive, className, details, baseCurrency, currencyRates,
+  tokenId, isActive, className, details, baseCurrency, currencyRates,
 }: OwnProps & StateProps) {
   const { loadTokenDetails } = getActions();
 
@@ -68,14 +68,14 @@ function Info({
   const rootRef = useRef<HTMLElement>();
 
   const refreshDetails = useLastCallback(() => {
-    loadTokenDetails({ slugs: [tokenSlug] });
+    loadTokenDetails({ tokenIds: [tokenId] });
   });
 
   // As in the native apps, an opened token always refreshes its details, fresh or not. The description comes
   // localized, so a language change refreshes them too.
   useEffect(() => {
     if (isActive) refreshDetails();
-  }, [isActive, refreshDetails, tokenSlug, lang.code]);
+  }, [isActive, refreshDetails, tokenId, lang.code]);
 
   // Retries while the last request failed or there are no details in the current language yet
   useInterval(refreshDetails, isActive && (!details || details.hasError) ? RETRY_INTERVAL : undefined, true);
@@ -210,9 +210,9 @@ function getSupply(lang: LangFn, { circulatingSupply, totalSupply }: ApiTokenDet
 }
 
 export default memo(
-  withGlobal<OwnProps>((global, { tokenSlug }): StateProps => {
+  withGlobal<OwnProps>((global, { tokenId }): StateProps => {
     return {
-      details: selectTokenDetails(global, tokenSlug),
+      details: selectTokenDetails(global, tokenId),
       baseCurrency: global.settings.baseCurrency,
       currencyRates: global.currencyRates,
     };

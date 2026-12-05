@@ -1,7 +1,7 @@
 import type { Cell, TupleItem } from '@ton/core';
 import { Address, beginCell, TupleReader } from '@ton/core';
 
-import { buildTokenSlug } from '../../../common/tokens';
+import { buildTokenId } from '../../../../util/tokenId';
 import { isTransferPayloadDangerous } from '../../../dappProtocols/adapters/tonConnect';
 import { parsePayloadBase64 } from './metadata';
 
@@ -39,7 +39,7 @@ const CAPTURED_PAYLOAD = 'te6cckEBAwEASQABbeoGGF067C2U7zJ3uEO5rKAIAbk2nSMtb1xl1c
   + '1aSIv7MdATAsSaKr2+QBAglq2plzDgICAAguHPqCsv2tSg==';
 const OPTIONS = { expectedOwnerAddress: SIGNER, messageAmount: 1_250_000_000n, supportsDedustSwap: true };
 const DUST_TOKEN = {
-  slug: buildTokenSlug('ton', DUST.toString()), name: 'Dust', symbol: 'DUST', decimals: 9,
+  tokenId: buildTokenId('ton', DUST.toString()), name: 'Dust', symbol: 'DUST', decimals: 9,
   chain: 'ton', tokenAddress: DUST.toString(),
 };
 
@@ -98,7 +98,7 @@ describe('DeDust native swap payload classification', () => {
     const result = await parsePayloadBase64('mainnet', VAULT, CAPTURED_PAYLOAD, OPTIONS);
     expect(result).toEqual({
       type: 'dedust:native-swap', queryId: 4245818666395006904n, amount: 1_000_000_000n,
-      poolAddress: POOL, toSlug: buildTokenSlug('ton', DUST.toString()), toToken: DUST_TOKEN,
+      poolAddress: POOL, toTokenId: buildTokenId('ton', DUST.toString()), toToken: DUST_TOKEN,
       minimumAmountOut: 2_586_492_350n, recipientAddress: Address.parse(SIGNER).toString(), deadline: 1792711027,
     });
     expect(isTransferPayloadDangerous(result, SIGNER)).toBe(false);

@@ -3,6 +3,7 @@ import * as bip39 from 'bip39';
 import * as idb from 'idb-keyval';
 import nacl from 'tweetnacl';
 
+import type { StorageKey } from '../storages/types';
 import { ApiCommonError, ApiTransactionError } from '../types';
 
 import Deferred from '../../util/Deferred';
@@ -22,6 +23,12 @@ import { removeAccountDapps, removeAllDapps, removeNetworkDapps } from './dapps'
 import { isBackendAuthTokenValid } from './other';
 import { removeAllPollingAccounts, removePollingAccount } from './polling';
 
+const ADDON_STORAGE_KEY = 'extraOrders' as StorageKey;
+
+jest.mock('../common/operations', () => ({ removeOperations: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('../addons', () => ({
+  getApiAddon: () => ({ storageKeys: ['extraOrders'], storageNetwork: 'mainnet' }),
+}));
 jest.mock('idb-keyval', () => {
   const items = new Map();
   return {
@@ -98,6 +105,7 @@ jest.mock('../common/accounts', () => ({
   setAccountValue: jest.fn(),
   getAccountChains: jest.fn().mockReturnValue({}),
   fetchStoredAccount: jest.fn(),
+  fetchMaybeStoredAccount: jest.fn(),
   fetchStoredAccounts: jest.fn().mockResolvedValue({}),
   fetchStoredChainAccount: jest.fn(),
   getCurrentAccountId: jest.fn(),
@@ -501,6 +509,18 @@ describe('resetAccounts', () => {
     await expect(storage.getItem('tonDnsCache')).resolves.toBeUndefined();
     expect(chains.ton.dns.clearCache).toHaveBeenCalledTimes(1);
     expect(storage.removeItem).toHaveBeenCalledWith('tonDnsCache');
+  });
+
+  it.each([
+    ['account reset', resetAccounts, true],
+    ['mainnet sign-out', () => removeNetworkAccounts('mainnet'), true],
+    ['testnet sign-out', () => removeNetworkAccounts('testnet'), false],
+  ])('removes the storage of a mainnet addon on %s: %s', async (_name, reset, isRemoved) => {
+    await storage.setItem(ADDON_STORAGE_KEY, { wallet: [] });
+
+    await reset();
+
+    await expect(storage.getItem(ADDON_STORAGE_KEY)).resolves.toEqual(isRemoved ? undefined : { wallet: [] });
   });
 
   it.each([true, false])('cleans Explorer snapshots with current account retained: %s', async (hasCurrent) => {

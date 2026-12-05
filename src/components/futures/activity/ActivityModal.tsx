@@ -2,9 +2,12 @@ import React, { memo, useEffect, useMemo } from '../../../lib/teact/teact';
 import { getActions, withGlobal } from '../../../global';
 
 import type { ApiPerpsMarketAsset, ApiPerpsOperation } from '../../../api/types';
-import type { PerpsOpenedActivity, PerpsOperationReceipt } from '../../../global/types';
+import type { PerpsCurrency, PerpsOpenedActivity, PerpsOperationReceipt } from '../../../global/types';
 
-import { selectCurrentAccountState, selectPerpsMarketAssetsByName } from '../../../global/selectors';
+import {
+  selectCurrentAccountState, selectPerpsCurrency, selectPerpsMarketAssetsByName,
+} from '../../../global/selectors';
+import { findSubmittedPerpsOperation } from '../helpers/perpsActivity';
 import { buildFillReceipt, buildOperationReceipt } from '../helpers/perpsReceipt';
 
 import useCurrentOrPrev from '../../../hooks/useCurrentOrPrev';
@@ -22,6 +25,7 @@ interface StateProps {
   assetsByName?: Record<string, ApiPerpsMarketAsset>;
   operations?: Record<string, ApiPerpsOperation>;
   receipts?: Record<string, PerpsOperationReceipt>;
+  currency: PerpsCurrency;
 }
 
 /**
@@ -29,7 +33,7 @@ interface StateProps {
  * it, as on iOS.
  */
 function ActivityModal({
-  activity, assetsByName, operations, receipts,
+  activity, assetsByName, operations, receipts, currency,
 }: StateProps) {
   const { closePerpsActivity, openPerpsOperation, loadPerpsReceiptDetails } = getActions();
 
@@ -37,11 +41,10 @@ function ActivityModal({
   const fill = useCurrentOrPrev(activity, true)?.fill;
   const asset = fill && assetsByName?.[fill.coin];
   // The operation this app submitted for the trade tells whether it still waits for a withdrawal
-  const operation = useMemo(() => {
-    if (fill?.oid === undefined || !operations) return undefined;
-
-    return Object.values(operations).find(({ orderId, assetId }) => orderId === fill.oid && assetId === asset?.id);
-  }, [asset, fill, operations]);
+  const operation = useMemo(
+    () => (fill ? findSubmittedPerpsOperation(fill, asset?.id, operations) : undefined),
+    [asset, fill, operations],
+  );
   const operationReceipt = operation && receipts?.[operation.id];
 
   const receipt = useMemo(() => {
@@ -82,6 +85,7 @@ function ActivityModal({
         <Receipt
           data={receipt}
           asset={asset}
+          currency={currency}
           isExpanded={isExpanded}
           onDetailsClick={expand}
           onStatusClick={operation && handleStatusClick}
@@ -100,5 +104,6 @@ export default memo(withGlobal((global): StateProps => {
     assetsByName: selectPerpsMarketAssetsByName(global),
     operations: accountState?.perpsOperations,
     receipts: accountState?.perpsReceipts,
+    currency: selectPerpsCurrency(global),
   };
 })(ActivityModal));

@@ -13,14 +13,14 @@ import styles from './Market.module.scss';
 
 interface OwnProps {
   token: MarketToken;
-  onClick: (slug: string) => void;
+  onClick: (tokenId: string) => void;
 }
 
 function GridItem({ token, onClick }: OwnProps) {
-  const { slug, token: apiToken, name, change, withChainIcon } = token;
+  const { tokenId, token: apiToken, name, change, withChainIcon } = token;
 
   const handleClick = useLastCallback(() => {
-    onClick(slug);
+    onClick(tokenId);
   });
 
   return (

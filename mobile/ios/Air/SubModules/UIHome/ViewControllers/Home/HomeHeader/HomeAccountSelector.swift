@@ -294,7 +294,7 @@ public final class HomeAccountSelector: UIView, UICollectionViewDelegate {
             for id in neighbors {
                 guard !Task.isCancelled, let self, window != nil, viewModel.isVisible,
                       !viewModel.isAccountScrolling else { return }
-                await MtwCardBackgroundView.prepareBackground(nft: accountContext(for: id).nft)
+                await MwCardBackgroundView.prepareBackground(nft: accountContext(for: id).nft)
             }
         }
     }

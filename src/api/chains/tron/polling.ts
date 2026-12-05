@@ -2,7 +2,7 @@ import type {
   ApiAccountWithChain,
   ApiActivity,
   ApiActivityTimestamps,
-  ApiBalanceBySlug,
+  ApiBalanceByTokenId,
   OnApiUpdate,
   OnUpdatingStatusChange,
 } from '../../types';
@@ -12,13 +12,13 @@ import { parseAccountId } from '../../../util/account';
 import { areDeepEqual } from '../../../util/areDeepEqual';
 import isEmptyObject from '../../../util/isEmptyObject';
 import { logDebugError } from '../../../util/logs';
-import { getTokenSlugs } from './util/tokens';
+import { buildTokenId } from '../../../util/tokenId';
+import { getTokenIds } from './util/tokens';
 import { fetchStoredWallet } from '../../common/accounts';
 import { setupInactiveChainPolling } from '../../common/polling/setupInactiveChainPolling';
 import { activeWalletTiming, withDoubleCheck } from '../../common/polling/utils';
 import { WalletPolling } from '../../common/polling/walletPolling';
 import { swapReplaceActivities } from '../../common/swap';
-import { buildTokenSlug } from '../../common/tokens';
 import { txCallbacks } from '../../common/txCallbacks';
 import { FIRST_TRANSACTIONS_LIMIT, MINUTE, SEC } from '../../constants';
 import { getTokenActivitySlice, mergeActivities } from './activities';
@@ -117,9 +117,9 @@ function setupBalancePolling(
 ) {
   const { network } = parseAccountId(accountId);
   const { usdtAddress } = NETWORK_CONFIG[network];
-  const usdtSlug = buildTokenSlug('tron', usdtAddress);
+  const usdtTokenId = buildTokenId('tron', usdtAddress);
 
-  let balances: ApiBalanceBySlug | undefined;
+  let balances: ApiBalanceByTokenId | undefined;
 
   /** Returns `true` if the balances have changed since the last update */
   async function update() {
@@ -131,8 +131,8 @@ function setupBalancePolling(
         getTrc20Balance(network, usdtAddress, address),
       ]);
       const newBalances = {
-        [TRX.slug]: trxBalance,
-        [usdtSlug]: usdtBalance,
+        [TRX.tokenId]: trxBalance,
+        [usdtTokenId]: usdtBalance,
       };
       const hasChanged = !areDeepEqual(balances, newBalances);
       balances = newBalances;
@@ -199,18 +199,18 @@ function setupActivityPolling(
   onUpdatingStatusChange: (isUpdating: boolean) => void,
 ) {
   const { network } = parseAccountId(accountId);
-  const slugs = getTokenSlugs(network);
+  const tokenIds = getTokenIds(network);
 
   async function update() {
     onUpdatingStatusChange(true);
 
     try {
       if (isEmptyObject(newestActivityTimestamps)) {
-        newestActivityTimestamps = await loadInitialActivities(accountId, slugs, onUpdate);
+        newestActivityTimestamps = await loadInitialActivities(accountId, tokenIds, onUpdate);
         return false;
       } else {
         const { timestamps, hadActivities } = await loadNewActivities(
-          accountId, newestActivityTimestamps, slugs, onUpdate,
+          accountId, newestActivityTimestamps, tokenIds, onUpdate,
         );
         newestActivityTimestamps = timestamps;
         return hadActivities;
@@ -241,29 +241,29 @@ export function setupInactivePolling(
 
 async function loadInitialActivities(
   accountId: string,
-  tokenSlugs: string[],
+  tokenIds: string[],
   onUpdate: OnApiUpdate,
 ) {
   try {
     const { network } = parseAccountId(accountId);
     const { address } = await fetchStoredWallet(accountId, 'tron');
     const result: ApiActivityTimestamps = {};
-    const bySlug: Record<string, ApiActivity[]> = {};
+    const byTokenId: Record<string, ApiActivity[]> = {};
     let mainHistoryHasMore = false;
 
-    await Promise.all(tokenSlugs.map(async (slug) => {
+    await Promise.all(tokenIds.map(async (tokenId) => {
       const slice = await getTokenActivitySlice(
-        network, address, slug, undefined, undefined, FIRST_TRANSACTIONS_LIMIT,
+        network, address, tokenId, undefined, undefined, FIRST_TRANSACTIONS_LIMIT,
       );
       mainHistoryHasMore ||= slice.hasMore;
 
-      const activities = await swapReplaceActivities(accountId, slice.activities, slug, true);
+      const activities = await swapReplaceActivities(accountId, slice.activities, tokenId, true);
 
-      result[slug] = activities[0]?.timestamp;
-      bySlug[slug] = activities;
+      result[tokenId] = activities[0]?.timestamp;
+      byTokenId[tokenId] = activities;
     }));
 
-    const mainActivities = mergeActivities(bySlug);
+    const mainActivities = mergeActivities(byTokenId);
 
     mainActivities.slice().reverse().forEach((transaction) => {
       txCallbacks.runCallbacks(transaction);
@@ -275,7 +275,7 @@ async function loadInitialActivities(
       accountId,
       mainActivities,
       mainHistoryHasMore,
-      bySlug,
+      byTokenId,
     });
 
     return result;
@@ -287,7 +287,7 @@ async function loadInitialActivities(
       chain: 'tron',
       accountId,
       mainActivities: [],
-      bySlug: {},
+      byTokenId: {},
     });
     throw err;
   }
@@ -296,28 +296,28 @@ async function loadInitialActivities(
 async function loadNewActivities(
   accountId: string,
   newestActivityTimestamps: ApiActivityTimestamps,
-  tokenSlugs: string[],
+  tokenIds: string[],
   onUpdate: OnApiUpdate,
 ): Promise<{ timestamps: ApiActivityTimestamps; hadActivities: boolean }> {
   const { network } = parseAccountId(accountId);
   const { address } = await fetchStoredWallet(accountId, 'tron');
   const result: ApiActivityTimestamps = {};
-  const bySlug: Record<string, ApiActivity[]> = {};
+  const byTokenId: Record<string, ApiActivity[]> = {};
 
-  await Promise.all(tokenSlugs.map(async (slug) => {
-    let newestActivityTimestamp = newestActivityTimestamps[slug];
+  await Promise.all(tokenIds.map(async (tokenId) => {
+    let newestActivityTimestamp = newestActivityTimestamps[tokenId];
     const { activities } = await getTokenActivitySlice(
-      network, address, slug, undefined, newestActivityTimestamp, FIRST_TRANSACTIONS_LIMIT,
+      network, address, tokenId, undefined, newestActivityTimestamp, FIRST_TRANSACTIONS_LIMIT,
     );
 
     newestActivityTimestamp = activities[0]?.timestamp ?? newestActivityTimestamp;
-    result[slug] = newestActivityTimestamp;
-    bySlug[slug] = activities;
+    result[tokenId] = newestActivityTimestamp;
+    byTokenId[tokenId] = activities;
   }));
 
-  let activities = mergeActivities(bySlug);
+  let activities = mergeActivities(byTokenId);
 
-  activities = await swapReplaceActivities(accountId, activities, undefined, true);
+  activities = await swapReplaceActivities(accountId, activities, undefined, true, undefined, 'live');
 
   activities.slice().reverse().forEach((activity) => {
     txCallbacks.runCallbacks(activity);

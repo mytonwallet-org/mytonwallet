@@ -2,9 +2,10 @@ import './useAccountContentFade';
 
 import { addCallback } from '../lib/teact/teactn';
 
-import type { GlobalState } from '../global/types';
+import type { AnimationLevel, GlobalState } from '../global/types';
 
 import { ANIMATION_LEVEL_MAX, ANIMATION_LEVEL_MIN } from '../config';
+import { INITIAL_STATE } from '../global/initialState';
 import { captureAccountContent } from '../util/accountContentTransition';
 
 jest.mock('../lib/teact/teactn', () => ({ ...jest.requireActual('../lib/teact/teactn'), addCallback: jest.fn() }));
@@ -12,8 +13,14 @@ jest.mock('../util/accountContentTransition', () => ({ captureAccountContent: je
 
 const onGlobalChange = jest.mocked(addCallback).mock.calls[0][0] as (global: GlobalState) => void;
 
-function makeGlobal(currentAccountId: string, animationLevel = ANIMATION_LEVEL_MAX) {
-  return { currentAccountId, settings: { animationLevel } } as GlobalState;
+// The wallet has its balances, so only the account decides the content
+function makeGlobal(currentAccountId: string, animationLevel: AnimationLevel = ANIMATION_LEVEL_MAX) {
+  return {
+    ...INITIAL_STATE,
+    currentAccountId,
+    byAccountId: { [currentAccountId]: { balances: { byTokenId: {} } } },
+    settings: { ...INITIAL_STATE.settings, animationLevel },
+  } satisfies GlobalState;
 }
 
 it('snapshots the screen only when the current account changes', () => {

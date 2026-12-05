@@ -15,10 +15,14 @@ interface TransferRow {
   resolvedAddress?: string;
 }
 
+// The coin's name before the rebranding, still written in the token column of existing CSV files
+const FORMER_NATIVE_TOKEN_NAME = 'toncoin';
+
 export function isNativeTokenIdentifier(identifier: string): boolean {
   const lower = identifier.toLowerCase();
-  // The native token slug and its chain name are accepted alongside the current symbol
-  return lower === TONCOIN.symbol.toLowerCase() || lower === TONCOIN.slug || lower === TONCOIN.chain;
+  // The native token ID, its chain name and its former name are accepted alongside the current symbol
+  return lower === TONCOIN.symbol.toLowerCase() || lower === TONCOIN.tokenId || lower === TONCOIN.chain
+    || lower === FORMER_NATIVE_TOKEN_NAME;
 }
 
 async function validateTokenIdentifier(tokenIdentifier: string): Promise<{

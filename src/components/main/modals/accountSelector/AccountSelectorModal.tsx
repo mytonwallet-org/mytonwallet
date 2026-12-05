@@ -4,12 +4,13 @@ import { getActions, getGlobal, withGlobal } from '../../../../global';
 import type {
   ApiBaseCurrency, ApiCurrencyRates, ApiStakingState, ApiWalletWithVersionInfo,
 } from '../../../../api/types';
-import type { Account, AccountSettings, GlobalState } from '../../../../global/types';
+import type { Account, AccountSettings, AccountType, GlobalState } from '../../../../global/types';
 import { AccountSelectorState } from '../../../../global/types';
 import { SettingsState } from '../../../../global/types';
 
 import { SHOULD_RENDER_TEST_IDS } from '../../../../config';
 import {
+  selectAccount,
   selectCurrentAccountId,
   selectEnclaveToken,
   selectHasPassword,
@@ -26,6 +27,7 @@ import getTestId from '../../../../util/getTestId';
 import { vibrate } from '../../../../util/haptics';
 import { disableSwipeToClose, enableSwipeToClose } from '../../../../util/modalSwipeManager';
 import { IS_LEDGER_SUPPORTED, IS_TOUCH_ENV } from '../../../../util/windowEnvironment';
+import { getIsSettingAvailable, getIsWalletVersionListed } from '../../../settings/helpers/settingsAvailability';
 import { buildTabs, getCurrentTabIndex } from './helpers/tabsHelper';
 import { AccountTab, DEFAULT_TAB, OPEN_CONTEXT_MENU_CLASS_NAME } from './constants';
 
@@ -75,6 +77,8 @@ interface AccountSelectorOpenProps {
   isLoading?: boolean;
   error?: string;
   hasPassword: boolean;
+  accountType?: AccountType;
+  isTemporaryAccount?: boolean;
   accountWalletVersions?: ApiWalletWithVersionInfo[];
   canAddSubwallet: boolean;
   forceAddingTonOnlyAccount?: boolean;
@@ -110,6 +114,8 @@ function AccountSelectorModal({
   isLoading,
   error,
   hasPassword,
+  accountType,
+  isTemporaryAccount,
   accountWalletVersions,
   canAddSubwallet = false,
   forceAddingTonOnlyAccount,
@@ -147,9 +153,11 @@ function AccountSelectorModal({
   const [previousViewMode, setPreviousViewMode] = useState<AccountSelectorState>(initialRenderingKey);
   const [shouldReturnToStartScreen, setShouldReturnToStartScreen] = useState<boolean>(false);
 
-  const hasOtherWalletVersions = useMemo(() => (
-    (accountWalletVersions?.filter((v) => v.lastTxId || v.version === 'W5').length ?? 0) > 1
-  ), [accountWalletVersions]);
+  const hasOtherWalletVersions = useMemo(() => getIsSettingAvailable(SettingsState.WalletVersions, {
+    accountType,
+    isTemporaryAccount,
+    hasWalletVersions: (accountWalletVersions?.filter(getIsWalletVersionListed).length ?? 0) > 1,
+  }), [accountType, isTemporaryAccount, accountWalletVersions]);
 
   const tabs = useMemo(() => buildTabs(isTestnet ?? false, lang), [isTestnet, lang]);
   // A slide on its way out keeps its tabs, so only the active slide's tabs carry test ids
@@ -698,6 +706,7 @@ export default memo(withGlobal(
     // Same rule as the Subwallets item in Settings: a single-chain account usually holds TON-native words
     // or a private key, and the API derives no subwallets from those
     const canAddSubwallet = selectIsMnemonicAccount(global) && selectIsMultichainAccount(global, currentAccountId);
+    const account = selectAccount(global, currentAccountId);
     const accountWalletVersions = walletVersions?.byId?.[currentAccountId];
     const { isLoading, error } = accounts ?? {};
 
@@ -720,6 +729,8 @@ export default memo(withGlobal(
       isLoading,
       error,
       hasPassword,
+      accountType: account?.type,
+      isTemporaryAccount: account?.isTemporary,
       accountWalletVersions,
       canAddSubwallet,
       forceAddingTonOnlyAccount,

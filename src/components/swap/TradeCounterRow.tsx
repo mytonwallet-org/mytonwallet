@@ -1,6 +1,6 @@
 import React, { memo } from '../../lib/teact/teact';
 
-import type { ApiBaseCurrency, ApiToken } from '../../api/types';
+import type { ApiBaseCurrency, ApiSwapAsset, ApiToken } from '../../api/types';
 import type { UserSwapToken } from '../../global/types';
 
 import buildClassName from '../../util/buildClassName';
@@ -11,7 +11,7 @@ import TokenIcon from '../common/TokenIcon';
 import styles from './TokenTrade.module.scss';
 
 interface OwnProps {
-  token?: UserSwapToken | ApiToken;
+  token?: UserSwapToken | ApiToken | ApiSwapAsset;
   /** A card payment shows its currency in place of a token */
   currency?: ApiBaseCurrency;
   label: string;

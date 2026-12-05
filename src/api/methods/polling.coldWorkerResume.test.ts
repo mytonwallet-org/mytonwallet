@@ -14,7 +14,6 @@ jest.mock('../chains', () => ({
 }));
 jest.mock('../common/addresses', () => ({ tryUpdateKnownAddresses: jest.fn() }));
 jest.mock('../common/backend', () => ({ callBackendGet: jest.fn(), callBackendPost: jest.fn() }));
-jest.mock('../common/cache', () => ({ setBackendConfigCache: jest.fn() }));
 jest.mock('../common/heldTokens', () => ({
   forgetAllHeldTokens: mockForgetAllHeldTokens, forgetHeldTokens: jest.fn(), forgetNetworkHeldTokens: jest.fn(),
   forgetOtherNetworksHeldTokens: jest.fn(), recordHeldTokens: jest.fn(),
@@ -138,6 +137,28 @@ it('does not let delayed cleanup stop a successor cold resume', async () => {
   expect(mockSetupInactivePolling.mock.calls.map(([id]) => id)).toEqual([otherId, otherId]);
   expect(mockSetupInactivePolling.mock.results.map(({ value }) => value.mock.calls.length)).toEqual([1, 0]);
   expect(mockForgetAllHeldTokens).not.toHaveBeenCalled();
+});
+
+it('starts each chain from the newest activity of every token on it', async () => {
+  mockGetItem.mockImplementation((key: string) => (
+    Promise.resolve(key === 'accounts' ? { [ACCOUNT_ID]: account } : undefined)
+  ));
+
+  const { destroyPolling, initPolling, setActivePollingAccount } = await import('./polling');
+  initPolling(jest.fn());
+  await setActivePollingAccount(ACCOUNT_ID, {
+    'ton:native': 1,
+    'ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs': 2,
+    'tron:native': 3,
+    'tron:TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t': 4,
+  });
+
+  expect(mockSetupActivePolling).toHaveBeenCalledTimes(1);
+  expect((mockSetupActivePolling.mock.calls[0] as unknown[])[4]).toEqual({
+    'ton:native': 1,
+    'ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs': 2,
+  });
+  await destroyPolling();
 });
 
 function deferred<T>() {

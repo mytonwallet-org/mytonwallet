@@ -157,7 +157,7 @@ function successRequest(
   result: Extract<AgentToolResultRequestV2, { status: 'success'; toolName: 'wallet.data.query' }>['result']['result'],
 ): AgentToolResultRequestV2 {
   return {
-    protocolVersion: 3,
+    protocolVersion: 4,
     runId: '33333333-3333-4333-8333-333333333333',
     threadId: '44444444-4444-4444-8444-444444444444',
     toolCallId: '11111111-1111-4111-8111-111111111111',
@@ -213,7 +213,7 @@ function transaction(rowId: string, timestamp: string, quantity = '1'): AgentWal
     direction: 'incoming',
     status: 'completed',
     timestamp,
-    asset: { slug: 'toncoin', chain: 'ton', symbol: 'TON', decimals: 9 },
+    asset: { tokenId: 'ton:native', chain: 'ton', symbol: 'TON', decimals: 9 },
     quantity,
     decimals: 9,
     safeDescription: 'Received TON',

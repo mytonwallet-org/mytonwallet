@@ -17,7 +17,7 @@ import { getChainConfig } from '../../../util/chain';
 import { getDieselTokenAmount, isBalanceSufficientForTransfer } from '../../../util/fee/transferFee';
 import { split } from '../../../util/iteratees';
 import { shouldShowDomainScamWarning, shouldShowSeedPhraseScamWarning } from '../../../util/scamDetection';
-import { getChainBySlug } from '../../../util/tokens';
+import { getChainByTokenId } from '../../../util/tokens';
 import { callApi } from '../../../api';
 import { withEnclaveSessionRelease } from '../../helpers/enclave';
 import { isToAddressError } from '../../helpers/errors';
@@ -34,7 +34,7 @@ import {
 } from '../../reducers';
 import {
   selectAccountState,
-  selectAccountTokenBySlug,
+  selectAccountTokenByTokenId,
   selectCurrentAccount,
   selectCurrentAccountId,
   selectCurrentAccountTokenBalance,
@@ -61,7 +61,7 @@ addActionHandler('switchTransferAccount', async (global, actions, { accountId })
     amount,
     comment,
     shouldEncrypt,
-    tokenSlug,
+    tokenId,
     binPayload,
     stateInit,
     isMemoRequired,
@@ -79,7 +79,7 @@ addActionHandler('switchTransferAccount', async (global, actions, { accountId })
     amount,
     comment,
     shouldEncrypt,
-    tokenSlug,
+    tokenId,
     binPayload,
     stateInit,
     isMemoRequired,
@@ -88,7 +88,7 @@ addActionHandler('switchTransferAccount', async (global, actions, { accountId })
 
 addActionHandler('submitTransferInitial', async (global, actions, payload) => {
   const {
-    tokenSlug,
+    tokenId,
     toAddress,
     amount,
     comment,
@@ -119,7 +119,7 @@ addActionHandler('submitTransferInitial', async (global, actions, payload) => {
       isNftBurn,
     });
   } else {
-    const { tokenAddress, chain } = selectToken(global, tokenSlug);
+    const { tokenAddress, chain } = selectToken(global, tokenId);
     result = await callApi('checkTransactionDraft', chain, {
       accountId: currentAccountId,
       tokenAddress,
@@ -158,7 +158,7 @@ addActionHandler('submitTransferInitial', async (global, actions, payload) => {
     amount,
     comment,
     shouldEncrypt,
-    tokenSlug,
+    tokenId,
     isToNewAddress: result.isToAddressNew,
     isGasless,
     isGaslessWithStars,
@@ -172,10 +172,10 @@ addActionHandler('fetchTransferFee', async (global, actions, payload) => {
   setGlobal(global);
 
   const {
-    tokenSlug, toAddress, amount, comment, shouldEncrypt, binPayload, stateInit,
+    tokenId, toAddress, amount, comment, shouldEncrypt, binPayload, stateInit,
   } = payload;
 
-  const { tokenAddress, chain } = selectToken(global, tokenSlug);
+  const { tokenAddress, chain } = selectToken(global, tokenId);
   const accountId = selectCurrentAccountId(global)!;
 
   const result = await callApi('checkTransactionDraft', chain, {
@@ -197,7 +197,7 @@ addActionHandler('fetchTransferFee', async (global, actions, payload) => {
   const { currentTransfer } = global;
   // The user has changed the transfer before the result arrived
   if (
-    hasCurrentTokenChanged(global, tokenSlug)
+    hasCurrentTokenChanged(global, tokenId)
     || currentTransfer.amount !== amount
     || currentTransfer.toAddress !== toAddress
     // The form passes an empty comment when the transfer has none
@@ -227,7 +227,7 @@ addActionHandler('fetchTransferFee', async (global, actions, payload) => {
   if (result?.error === ApiTransactionDraftError.InsufficientBalance) {
     const currentAccount = selectCurrentAccount(global)!;
     const accountTokens = selectCurrentAccountTokens(global)!;
-    const { chain } = selectToken(global, tokenSlug);
+    const { chain } = selectToken(global, tokenId);
 
     if (shouldShowSeedPhraseScamWarning(currentAccount, accountTokens, chain)) {
       global = getGlobal();
@@ -285,12 +285,12 @@ addActionHandler('fetchNftFee', async (global, actions, payload) => {
   setGlobal(global);
 
   if (result?.error === ApiTransactionDraftError.InsufficientBalance) {
-    const { tokenSlug, nfts: currentNfts, explainedFee, diesel } = global.currentTransfer;
-    const nftNativeTokenSlug = getChainConfig(currentNfts![0].chain).nativeToken.slug;
-    const nativeTokenSlug = getChainConfig(getChainBySlug(tokenSlug)).nativeToken.slug;
+    const { tokenId, nfts: currentNfts, explainedFee, diesel } = global.currentTransfer;
+    const nftNativeTokenId = getChainConfig(currentNfts![0].chain).nativeToken.tokenId;
+    const nativeTokenId = getChainConfig(getChainByTokenId(tokenId)).nativeToken.tokenId;
     const isEnoughBalance = isBalanceSufficientForTransfer({
-      tokenBalance: selectAccountTokenBySlug(global, nftNativeTokenSlug)?.amount,
-      nativeTokenBalance: selectCurrentAccountTokenBalance(global, nativeTokenSlug),
+      tokenBalance: selectAccountTokenByTokenId(global, nftNativeTokenId)?.amount,
+      nativeTokenBalance: selectCurrentAccountTokenBalance(global, nativeTokenId),
       transferAmount: 0n,
       fullFee: explainedFee?.fullFee?.terms,
       canTransferFullBalance: explainedFee?.canTransferFullBalance ?? false,
@@ -314,7 +314,7 @@ addActionHandler('submitTransfer', withEnclaveSessionRelease(async (global, acti
     comment,
     amount,
     promiseId,
-    tokenSlug,
+    tokenId,
     shouldEncrypt,
     binPayload,
     nfts,
@@ -378,7 +378,7 @@ addActionHandler('submitTransfer', withEnclaveSessionRelease(async (global, acti
       }
     }
   } else {
-    const { tokenAddress, chain } = selectToken(global, tokenSlug);
+    const { tokenAddress, chain } = selectToken(global, tokenId);
 
     const options: ApiSubmitTransferOptions = {
       accountId: selectCurrentAccountId(global)!,
@@ -415,11 +415,11 @@ addActionHandler('submitTransfer', withEnclaveSessionRelease(async (global, acti
     mfaRequestHash: ('mfaRequestHash' in result && result.mfaRequestHash) || undefined,
   }));
 
-  actions.fetchTransferDieselState({ tokenSlug });
+  actions.fetchTransferDieselState({ tokenId });
 }));
 
 addActionHandler('cancelTransfer', (global, actions, { shouldReset } = {}) => {
-  const { promiseId, tokenSlug } = global.currentTransfer;
+  const { promiseId, tokenId } = global.currentTransfer;
 
   if (shouldReset) {
     if (promiseId) {
@@ -427,7 +427,7 @@ addActionHandler('cancelTransfer', (global, actions, { shouldReset } = {}) => {
     }
 
     global = clearCurrentTransfer(global);
-    global = updateCurrentTransfer(global, { tokenSlug });
+    global = updateCurrentTransfer(global, { tokenId });
 
     setGlobal(global);
     return;
@@ -440,15 +440,15 @@ addActionHandler('cancelTransfer', (global, actions, { shouldReset } = {}) => {
   setGlobal(global);
 });
 
-addActionHandler('fetchTransferDieselState', async (global, actions, { tokenSlug }) => {
-  const { tokenAddress, chain } = selectToken(global, tokenSlug);
+addActionHandler('fetchTransferDieselState', async (global, actions, { tokenId }) => {
+  const { tokenAddress, chain } = selectToken(global, tokenId);
   if (!tokenAddress || chain !== 'ton') return;
 
   const diesel = await callApi('fetchEstimateDiesel', selectCurrentAccountId(global)!, chain, tokenAddress);
   if (!diesel) return;
 
   global = getGlobal();
-  if (hasCurrentTokenChanged(global, tokenSlug)) {
+  if (hasCurrentTokenChanged(global, tokenId)) {
     return;
   }
 
@@ -517,9 +517,9 @@ function getNftTransferComment(chain: ApiChain, comment?: string) {
 }
 
 /** For cases when the user switches the token before the API result arrives */
-function hasCurrentTokenChanged(currentGlobal: GlobalState, oldSlug: string) {
-  const { tokenSlug, nfts } = currentGlobal.currentTransfer;
-  return oldSlug !== tokenSlug || nfts?.length;
+function hasCurrentTokenChanged(currentGlobal: GlobalState, oldTokenId: string) {
+  const { tokenId, nfts } = currentGlobal.currentTransfer;
+  return oldTokenId !== tokenId || nfts?.length;
 }
 
 function isSameNftSelection(currentNfts: ApiNft[], requestedNfts: ApiNft[]) {

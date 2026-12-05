@@ -4,6 +4,7 @@ import { fetchStoredAccount } from '../../../common/accounts';
 import { fetchEvmWallet } from './account';
 
 jest.mock('../../../common/accounts', () => ({
+  ...jest.requireActual('../../../common/accounts'),
   fetchStoredAccount: jest.fn(),
 }));
 

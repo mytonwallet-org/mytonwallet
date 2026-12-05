@@ -21,7 +21,7 @@ import { getChainConfig, getChainTitle } from '../../util/chain';
 import { toDecimal } from '../../util/decimals';
 import { getLocalAddressName } from '../../util/getLocalAddressName';
 import { vibrate } from '../../util/haptics';
-import { getChainBySlug } from '../../util/tokens';
+import { getChainByTokenId } from '../../util/tokens';
 import { ANIMATED_STICKERS_PATHS } from '../ui/helpers/animatedAssets';
 
 import useHistoryBack from '../../hooks/useHistoryBack';
@@ -57,7 +57,7 @@ interface StateProps {
 
 function TransferConfirm({
   currentTransfer: {
-    tokenSlug,
+    tokenId,
     amount,
     toAddress,
     resolvedAddress,
@@ -92,10 +92,10 @@ function TransferConfirm({
   const isNftTransfer = Boolean(nfts?.length);
   if (isNftTransfer) {
     const nftChain = nfts[0].chain;
-    tokenSlug = getChainConfig(nftChain).nativeToken.slug;
+    tokenId = getChainConfig(nftChain).nativeToken.tokenId;
   }
 
-  const chain = getChainBySlug(tokenSlug);
+  const chain = getChainByTokenId(tokenId);
   const localAddressName = useMemo(() => getLocalAddressName({
     address: toAddress!,
     chain,

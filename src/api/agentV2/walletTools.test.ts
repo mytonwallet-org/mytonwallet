@@ -16,6 +16,9 @@ import { AgentV2ActionResolver } from './actionResolver';
 import { AgentV2WalletSession } from './walletSession';
 import { AgentV2WalletToolDispatcher } from './walletTools';
 
+const TON_USDT_TOKEN_ID = 'ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs';
+const TON_USDT_PARAM = encodeURIComponent(TON_USDT_TOKEN_ID);
+
 const RUN_ID = '11111111-1111-4111-8111-111111111111';
 const THREAD_ID = '22222222-2222-4222-8222-222222222222';
 const MESSAGE_ID = '33333333-3333-4333-8333-333333333333';
@@ -58,7 +61,7 @@ describe('AgentV2 wallet tools and actions', () => {
     const call = { ...queryCall(session, positionsListArgs()), name: 'market.asset.quote', version: 1,
       scopes: ['market.data.read'], timeoutMs: 15_000, maxResultBytes: 16_384,
       arguments: { schemaVersion: 1, selector: { kind: 'asset', asset: {
-        slug: 'toncoin', chain: 'ton', symbol: 'TON', decimals: 9,
+        tokenId: 'ton:native', chain: 'ton', symbol: 'TON', decimals: 9,
       } }, quoteCurrency: 'USD' } } as unknown as AgentToolCall;
     await expect(dispatcher.execute(call, execution())).resolves.toMatchObject({
       status: 'rejected', error: { code: 'tool_unsupported' },
@@ -70,7 +73,7 @@ describe('AgentV2 wallet tools and actions', () => {
     const call = {
       ...queryCall(session, positionsListArgs()), name: 'action.send.prepare', version: 1,
       scopes: ['action.send.prepare'],
-      arguments: { asset: { slug: 'toncoin', chain: 'ton' },
+      arguments: { asset: { tokenId: 'ton:native', chain: 'ton' },
         amount: { value: '1', valueType: 'decimal' },
         recipient: { kind: 'address', chain: 'ton', address: 'EQ-user-recipient' } },
     } as unknown as AgentToolCall;
@@ -160,7 +163,7 @@ describe('AgentV2 wallet tools and actions', () => {
     const expandedCatalog = {
       ...refreshedPrices,
       swapAssetCatalog: [...refreshedPrices.swapAssetCatalog, {
-        slug: 'gram', chain: 'ton', symbol: 'GRAM', decimals: 9, priceUsd: '1',
+        tokenId: 'ton:native', chain: 'ton', symbol: 'GRAM', decimals: 9, priceUsd: '1',
       }],
     };
     expect(session.update(expandedCatalog)).toEqual({
@@ -177,8 +180,8 @@ describe('AgentV2 wallet tools and actions', () => {
     const openSwap = {
       kind: 'openSwap',
       url: action.url,
-      tokenInSlug: 'toncoin',
-      tokenOutSlug: 'usdton',
+      tokenInId: 'ton:native',
+      tokenOutId: TON_USDT_TOKEN_ID,
       amount: '10',
       amountSide: 'source',
     };
@@ -193,7 +196,7 @@ describe('AgentV2 wallet tools and actions', () => {
     const { actions, session } = setup({ host: swapHostContext() });
     const action = {
       ...swapAction(session),
-      destinationAsset: { slug: 'sol', chain: 'solana', symbol: 'SOL', decimals: 9 },
+      destinationAsset: { tokenId: 'solana:native', chain: 'solana', symbol: 'SOL', decimals: 9 },
       amount: { value: '1', valueType: 'decimal' as const, side: 'destination' as const },
     };
     const persisted = { ...persistedSwapAction(action), id: 'persisted-swap' };
@@ -215,15 +218,15 @@ describe('AgentV2 wallet tools and actions', () => {
     const action = {
       ...swapAction(session),
       sourceAsset: undefined,
-      destinationAsset: { slug: 'trx', chain: 'tron', symbol: 'TRX', decimals: 6 },
+      destinationAsset: { tokenId: 'tron:native', chain: 'tron', symbol: 'TRX', decimals: 6 },
       amount: undefined,
-      url: 'https://my.tt/swap?out=trx',
+      url: 'https://my.tt/swap?out=tron%3Anative',
     };
     const persisted = { ...persistedSwapAction(action), id: 'persisted-partial-swap' };
     actions.registerAction(THREAD_ID, MESSAGE_ID, action);
     actions.registerPersistedAction(THREAD_ID, MESSAGE_ID, persisted);
 
-    const resolved = { kind: 'openSwap', url: action.url, tokenOutSlug: 'trx' };
+    const resolved = { kind: 'openSwap', url: action.url, tokenOutId: 'tron:native' };
     expect(actions.resolveAction(MESSAGE_ID, action.id)).toEqual(resolved);
     expect(actions.resolveAction(MESSAGE_ID, persisted.id)).toEqual(resolved);
   });
@@ -235,7 +238,7 @@ describe('AgentV2 wallet tools and actions', () => {
     const response = await dispatcher.execute(call, execution());
 
     expect(response).toMatchObject({
-      protocolVersion: 3,
+      protocolVersion: 4,
       runId: RUN_ID,
       threadId: THREAD_ID,
       toolCallId: TOOL_CALL_ID,
@@ -267,7 +270,7 @@ describe('AgentV2 wallet tools and actions', () => {
     host.accounts[0].chains = [...chains];
     host.accounts[0].addresses = Object.fromEntries(chains.map((chain) => [chain, `${chain}-public-address`]));
     host.accounts[0].holdings = [{
-      asset: { slug: 'final-chain-asset', chain: lastChain, symbol: 'LAST', decimals: 9 },
+      asset: { tokenId: 'final-chain-asset', chain: lastChain, symbol: 'LAST', decimals: 9 },
       balance: '5', availableBalance: '4', fiatValue: '10', valuationStatus: 'valued',
     }];
     const { dispatcher, session } = setup({ host });
@@ -279,7 +282,7 @@ describe('AgentV2 wallet tools and actions', () => {
       status: 'success',
       result: { result: {
         operation: 'positions.list', status: 'resolved',
-        positions: [{ chain: lastChain, asset: { slug: 'final-chain-asset' }, quantity: '5' }],
+        positions: [{ chain: lastChain, asset: { tokenId: 'final-chain-asset' }, quantity: '5' }],
         coverage: { status: 'complete', accountsRequested: 1, accountsIncluded: 1, rowsOmitted: 0 },
       } },
     });
@@ -336,7 +339,7 @@ describe('AgentV2 wallet tools and actions', () => {
     }));
     host.activeAccountId = host.accounts[0].accountId;
     const { dispatcher, session } = setup({ host });
-    expect(session.buildContext().capabilities.features).toContain('walletDirectory');
+    expect(session.buildContext({ isAgentConsentAccepted: true }).capabilities.features).toContain('walletDirectory');
 
     const response = await dispatcher.execute(directoryCall(session), execution());
 
@@ -368,6 +371,13 @@ describe('AgentV2 wallet tools and actions', () => {
       error: { code: 'consent_required', retryable: false },
     });
     expect(denied).not.toHaveProperty('result');
+    const deniedDirectory = await dispatcher.execute(directoryCall(session), execution());
+    expect(deniedDirectory).toMatchObject({
+      toolName: 'wallet.directory.query',
+      status: 'rejected',
+      error: { code: 'consent_required', retryable: false },
+    });
+    expect(deniedDirectory).not.toHaveProperty('result');
   });
 
   it('executes repeated direct calls independently because runtime owns replay', async () => {
@@ -486,7 +496,7 @@ describe('AgentV2 wallet tools and actions', () => {
         activeAccountRef: snapshot.accountRefs.get('account-main')!,
         activeNetwork: 'ton',
       },
-      asset: { slug: 'toncoin', chain: 'ton' },
+      asset: { tokenId: 'ton:native', chain: 'ton' },
       recipient: { kind: 'savedAddress', addressRef },
       localDraftRequired: false,
       requiresConfirmation: false,
@@ -495,7 +505,7 @@ describe('AgentV2 wallet tools and actions', () => {
     actions.registerAction(THREAD_ID, MESSAGE_ID, action);
     expect(actions.resolveAction(MESSAGE_ID, action.id)).toEqual({
       kind: 'sendForm',
-      url: 'mtw://send/ton:EQ-account-savings-private-address?token=toncoin',
+      url: 'mtw://send/ton:EQ-account-savings-private-address?token=ton%3Anative',
     });
     expect(JSON.stringify(action)).not.toContain('EQ-account-savings-private-address');
   });
@@ -507,13 +517,13 @@ describe('AgentV2 wallet tools and actions', () => {
       id: SEND_ACTION_ID, kind: 'send', labelCode: 'open_send', title: 'Open Send', effect: 'open_send',
       contextBinding: { sessionId: snapshot.sessionId, revision: snapshot.revision,
         activeAccountRef: snapshot.accountRefs.get('account-main')!, activeNetwork: 'ton' },
-      asset: { slug: 'toncoin', chain: 'ton' },
+      asset: { tokenId: 'ton:native', chain: 'ton' },
       isMaxAmount: true,
       localDraftRequired: false, requiresConfirmation: false,
     };
     actions.registerAction(THREAD_ID, MESSAGE_ID, action);
     expect(actions.resolveAction(MESSAGE_ID, action.id)).toEqual({
-      kind: 'sendForm', url: 'mtw://send/ton:?token=toncoin', isMaxAmount: true,
+      kind: 'sendForm', url: 'mtw://send/ton:?token=ton%3Anative', isMaxAmount: true,
     });
     actions.registerAction(THREAD_ID, MESSAGE_ID, { ...action, asset: undefined });
     expect(actions.resolveAction(MESSAGE_ID, action.id)).toEqual({ kind: 'inactive' });
@@ -594,7 +604,7 @@ describe('AgentV2 wallet tools and actions', () => {
         sessionId: snapshot.sessionId, revision: snapshot.revision,
         activeAccountRef: snapshot.accountRefs.get('account-main')!, activeNetwork: 'ton',
       },
-      ...(hasAsset ? { asset: { slug: 'toncoin', chain: 'ton' } } : {}),
+      ...(hasAsset ? { asset: { tokenId: 'ton:native', chain: 'ton' } } : {}),
       localDraftRequired: false, requiresConfirmation: false,
     };
     actions.registerAction(THREAD_ID, MESSAGE_ID, action);
@@ -604,7 +614,7 @@ describe('AgentV2 wallet tools and actions', () => {
       expect(actions.getActionPresentation(MESSAGE_ID, action.id)).toEqual(inactive);
     } else {
       expect(actions.resolveAction(MESSAGE_ID, action.id)).toEqual({
-        kind: 'sendForm', url: hasAsset ? 'mtw://send/ton:?token=toncoin' : 'mtw://send',
+        kind: 'sendForm', url: hasAsset ? 'mtw://send/ton:?token=ton%3Anative' : 'mtw://send',
       });
       expect(actions.getActionPresentation(MESSAGE_ID, action.id)).toMatchObject({ status: 'active' });
     }
@@ -622,7 +632,7 @@ describe('AgentV2 wallet tools and actions', () => {
         sessionId: snapshot.sessionId, revision: snapshot.revision,
         activeAccountRef: snapshot.accountRefs.get('account-main')!, activeNetwork: 'ton',
       },
-      asset: { slug: 'toncoin', chain: 'ton' }, amount: '5',
+      asset: { tokenId: 'ton:native', chain: 'ton' }, amount: '5',
       localDraftRequired: false, requiresConfirmation: false,
     };
     actions.registerAction(THREAD_ID, MESSAGE_ID, action);
@@ -634,7 +644,7 @@ describe('AgentV2 wallet tools and actions', () => {
     session.update(host);
 
     expect(actions.resolveAction(MESSAGE_ID, action.id)).toEqual({
-      kind: 'sendForm', url: 'mtw://send/ton:?token=toncoin&amount=5000000000',
+      kind: 'sendForm', url: 'mtw://send/ton:?token=ton%3Anative&amount=5000000000',
     });
     expect(actions.getActionPresentation(MESSAGE_ID, action.id)).toMatchObject({ status: 'active' });
   });
@@ -653,12 +663,12 @@ describe('AgentV2 wallet tools and actions', () => {
         sessionId: snapshot.sessionId, revision: snapshot.revision,
         activeAccountRef: snapshot.accountRefs.get('account-main')!, activeNetwork: 'ton',
       },
-      asset: { slug: 'toncoin', chain: 'ton' }, recipient: { kind: 'savedAddress', addressRef },
+      asset: { tokenId: 'ton:native', chain: 'ton' }, recipient: { kind: 'savedAddress', addressRef },
       localDraftRequired: false, requiresConfirmation: false,
     };
     actions.registerAction(THREAD_ID, MESSAGE_ID, action);
     expect(actions.resolveAction(MESSAGE_ID, action.id)).toEqual({
-      kind: 'sendForm', url: 'mtw://send/ton:EQ-studio-private-address?token=toncoin',
+      kind: 'sendForm', url: 'mtw://send/ton:EQ-studio-private-address?token=ton%3Anative',
     });
     host.accounts[1].savedAddresses = [];
     session.update(host);
@@ -685,7 +695,7 @@ describe('AgentV2 wallet tools and actions', () => {
         activeAccountRef: snapshot.accountRefs.get('account-main')!,
         activeNetwork: 'ton',
       },
-      asset: { slug: 'toncoin', chain: 'ton' },
+      asset: { tokenId: 'ton:native', chain: 'ton' },
       recipient,
       localDraftRequired: false,
       requiresConfirmation: false,
@@ -694,7 +704,7 @@ describe('AgentV2 wallet tools and actions', () => {
     actions.registerAction(THREAD_ID, MESSAGE_ID, action);
     expect(actions.resolveAction(MESSAGE_ID, action.id)).toEqual({
       kind: 'sendForm',
-      url: `mtw://send/ton:${toAddress}?token=toncoin`,
+      url: `mtw://send/ton:${toAddress}?token=ton%3Anative`,
     });
   });
 
@@ -703,13 +713,13 @@ describe('AgentV2 wallet tools and actions', () => {
     host.accounts[0].chains.push('ethereum');
     host.accounts[0].addresses.ethereum = '0x-account-main-private-address';
     host.accounts[0].holdings.push({
-      asset: { slug: 'ethereum', chain: 'ethereum', symbol: 'ETH', name: 'Ethereum', decimals: 18 },
+      asset: { tokenId: 'ethereum:native', chain: 'ethereum', symbol: 'ETH', name: 'Ethereum', decimals: 18 },
       balance: '0',
       availableBalance: '0',
       valuationStatus: 'unpriced',
     });
     host.assetCatalog!.push({
-      slug: 'ethereum', chain: 'ethereum', symbol: 'ETH', name: 'Ethereum', decimals: 18,
+      tokenId: 'ethereum:native', chain: 'ethereum', symbol: 'ETH', name: 'Ethereum', decimals: 18,
     });
     const { actions, session } = setup({ host });
     const snapshot = session.snapshot();
@@ -725,7 +735,7 @@ describe('AgentV2 wallet tools and actions', () => {
         activeAccountRef: snapshot.accountRefs.get('account-main')!,
         activeNetwork: 'ton',
       },
-      asset: { slug: 'ethereum', chain: 'ethereum' },
+      asset: { tokenId: 'ethereum:native', chain: 'ethereum' },
       localDraftRequired: false,
       requiresConfirmation: false,
     };
@@ -735,14 +745,14 @@ describe('AgentV2 wallet tools and actions', () => {
     actions.registerAction(THREAD_ID, MESSAGE_ID, action);
     expect(actions.resolveAction(MESSAGE_ID, action.id)).toEqual({
       kind: 'sendForm',
-      url: 'mtw://send/ethereum:?token=ethereum&amount=7250000000000000000&text=Invoice%20%26%20delivery',
+      url: 'mtw://send/ethereum:?token=ethereum%3Anative&amount=7250000000000000000&text=Invoice%20%26%20delivery',
     });
   });
 
   it('resolves a cross-network Send-form action from the selected asset', () => {
     const host = hostContext();
     const ethereumAsset = {
-      slug: 'ethereum', chain: 'ethereum' as const, symbol: 'ETH', name: 'Ethereum', decimals: 18,
+      tokenId: 'ethereum:native', chain: 'ethereum' as const, symbol: 'ETH', name: 'Ethereum', decimals: 18,
     };
     host.assetCatalog!.push(ethereumAsset);
     host.accounts[0].chains.push('ethereum');
@@ -767,7 +777,7 @@ describe('AgentV2 wallet tools and actions', () => {
         activeAccountRef: snapshot.accountRefs.get('account-main')!,
         activeNetwork: 'tron',
       },
-      asset: { slug: 'ethereum', chain: 'ethereum' },
+      asset: { tokenId: 'ethereum:native', chain: 'ethereum' },
       recipient: {
         kind: 'address',
         chain: 'ethereum',
@@ -785,7 +795,7 @@ describe('AgentV2 wallet tools and actions', () => {
     });
     expect(actions.resolveAction(MESSAGE_ID, action.id)).toEqual({
       kind: 'sendForm',
-      url: 'mtw://send/ethereum:0xabcdefabcdefabcdefabcdefabcdefabcdefabcd?token=ethereum',
+      url: 'mtw://send/ethereum:0xabcdefabcdefabcdefabcdefabcdefabcdefabcd?token=ethereum%3Anative',
     });
     actions.registerAction(THREAD_ID, MESSAGE_ID, {
       ...action,
@@ -794,7 +804,7 @@ describe('AgentV2 wallet tools and actions', () => {
     expect(actions.resolveAction(MESSAGE_ID, action.id)).toEqual({ kind: 'inactive' });
     actions.registerAction(THREAD_ID, MESSAGE_ID, {
       ...action,
-      asset: { slug: 'unknown-ethereum-token', chain: 'ethereum' },
+      asset: { tokenId: 'unknown-ethereum-token', chain: 'ethereum' },
     });
     expect(actions.resolveAction(MESSAGE_ID, action.id)).toEqual({ kind: 'inactive' });
     expect(actions.getActionPresentation(MESSAGE_ID, action.id)).toEqual({ kind: 'inactive' });
@@ -805,7 +815,7 @@ describe('AgentV2 wallet tools and actions', () => {
     host.accounts[0].holdings = [];
     host.accounts[0].domainStates = { ...freshDomainStates(), fungible: { state: 'notLoaded' } };
     const refreshWalletHoldings = jest.fn().mockResolvedValue(new Map([['account-main', {
-      byChain: { ton: { toncoin: 0n } }, failedChains: [],
+      byChain: { ton: { 'ton:native': 0n } }, failedChains: [],
     }]]));
     const { actions, dispatcher, session } = setup({ host, refreshWalletHoldings });
     const result = await dispatcher.execute(queryCall(session, {
@@ -816,16 +826,16 @@ describe('AgentV2 wallet tools and actions', () => {
       || result.result.result.operation !== 'positions.list' || result.result.result.status !== 'resolved') {
       throw new Error('Expected resolved positions');
     }
-    const found = result.result.result.positions.find(({ asset }) => asset?.slug === 'toncoin')?.asset;
+    const found = result.result.result.positions.find(({ asset }) => asset?.tokenId === 'ton:native')?.asset;
     expect(refreshWalletHoldings).toHaveBeenCalledTimes(1);
-    expect(found).toMatchObject({ slug: 'toncoin', chain: 'ton' });
+    expect(found).toMatchObject({ tokenId: 'ton:native', chain: 'ton' });
 
     const snapshot = session.snapshot();
     const action: Extract<AgentV2LiveAction, { kind: 'send'; effect: 'open_send' }> = {
       id: SEND_ACTION_ID, kind: 'send', labelCode: 'open_send', title: 'Open Send', effect: 'open_send',
       contextBinding: { sessionId: snapshot.sessionId, revision: snapshot.revision,
         activeAccountRef: snapshot.accountRefs.get('account-main')!, activeNetwork: 'ton' },
-      asset: { slug: found!.slug, chain: found!.chain },
+      asset: { tokenId: found!.tokenId, chain: found!.chain },
       recipient: {
         kind: 'savedAddress', addressRef: session.resolveSavedAddressRefs('account-main', 'alice')!.addressRef,
       },
@@ -836,11 +846,11 @@ describe('AgentV2 wallet tools and actions', () => {
       kind: 'send', status: 'active', network: 'ton', recipient: { kind: 'savedAddress', label: 'Alice' },
     });
     expect(actions.resolveAction(MESSAGE_ID, action.id)).toEqual({
-      kind: 'sendForm', url: 'mtw://send/ton:EQ-alice-private-address?token=toncoin',
+      kind: 'sendForm', url: 'mtw://send/ton:EQ-alice-private-address?token=ton%3Anative',
     });
 
     const usdtAction = {
-      ...action, id: ACTION_ID, asset: { slug: 'usdton', chain: 'ton' as const }, amount: '1.5',
+      ...action, id: ACTION_ID, asset: { tokenId: TON_USDT_TOKEN_ID, chain: 'ton' as const }, amount: '1.5',
     };
     actions.registerAction(THREAD_ID, MESSAGE_ID, usdtAction);
     expect(actions.getActionPresentation(MESSAGE_ID, usdtAction.id)).toMatchObject({
@@ -864,10 +874,10 @@ describe('AgentV2 wallet tools and actions', () => {
     expect(actions.getActionPresentation(MESSAGE_ID, action.id)).toMatchObject({ status: 'active' });
     actions.registerAction(THREAD_ID, MESSAGE_ID, { ...action, amount: '2' });
     expect(actions.resolveAction(MESSAGE_ID, action.id)).toEqual({
-      kind: 'sendForm', url: 'mtw://send/ton:EQ-alice-private-address?token=toncoin&amount=2000000000',
+      kind: 'sendForm', url: 'mtw://send/ton:EQ-alice-private-address?token=ton%3Anative&amount=2000000000',
     });
     expect(actions.resolveAction(MESSAGE_ID, usdtAction.id)).toEqual({
-      kind: 'sendForm', url: 'mtw://send/ton:EQ-alice-private-address?token=usdton&amount=1500000',
+      kind: 'sendForm', url: `mtw://send/ton:EQ-alice-private-address?token=${TON_USDT_PARAM}&amount=1500000`,
     });
   });
 
@@ -935,7 +945,7 @@ describe('AgentV2 wallet tools and actions', () => {
     const fetchPastActivities = jest.fn((
       _accountId: string,
       _limit: number,
-      _tokenSlug?: string,
+      _tokenId?: string,
       _toTimestamp?: number,
       options?: { signal?: AbortSignal; shouldThrowOnError?: boolean },
     ): Promise<{ activities: ApiActivity[]; hasMore: boolean } | undefined> => {
@@ -978,7 +988,7 @@ function setup(options: SetupOptions = {}) {
     now: options.now ?? (() => NOW_MS),
     fetchPastActivities: options.fetchPastActivities ?? defaultFetchPastActivities,
     fetchActivityDetails: options.fetchActivityDetails ?? defaultFetchActivityDetails,
-    getTokenBySlug: options.getTokenBySlug,
+    getTokenById: options.getTokenById,
     refreshWalletHoldings: options.refreshWalletHoldings,
   });
   const actions = new AgentV2ActionResolver(session, options.now ?? (() => NOW_MS));
@@ -1019,7 +1029,7 @@ function featureCapabilities(
   digest = contractManifest.walletFilterCatalogSha256,
 ): AgentFeatureCapabilitiesResponseV2 {
   return {
-    protocolVersion: 3,
+    protocolVersion: 4,
     walletQuery: {
       status: 'available',
       filterCatalog: { version: 1, digest, requiresClientTimeZone: true },
@@ -1083,14 +1093,14 @@ function swapAction(
     labelCode: 'open_swap',
     title: 'Review prepared action',
     effect: 'open_swap',
-    url: 'https://my.tt/swap?in=toncoin&out=usdton&amount=10',
+    url: `https://my.tt/swap?in=ton%3Anative&out=${TON_USDT_PARAM}&amount=10`,
     contextBinding: {
       sessionId: snapshot.sessionId,
       revision: snapshot.revision,
       activeAccountRef: snapshot.accountRefs.get(snapshot.host!.activeAccountId!)!,
     },
-    sourceAsset: { slug: 'toncoin', chain: 'ton', symbol: 'TON', decimals: 9 },
-    destinationAsset: { slug: 'usdton', chain: 'ton', symbol: 'USDT', decimals: 6 },
+    sourceAsset: { tokenId: 'ton:native', chain: 'ton', symbol: 'TON', decimals: 9 },
+    destinationAsset: { tokenId: TON_USDT_TOKEN_ID, chain: 'ton', symbol: 'USDT', decimals: 6 },
     amount: { value: '10', valueType: 'decimal', side: 'source' },
     localDraftRequired: false,
     requiresConfirmation: false,
@@ -1152,7 +1162,7 @@ function getQueryVariants(): QueryVariant[] {
         },
         positions: [expect.objectContaining({
           kind: 'position',
-          asset: expect.objectContaining({ slug: 'toncoin' }),
+          asset: expect.objectContaining({ tokenId: 'ton:native' }),
           quantity: '5',
           availableQuantity: '4.5',
           valuationStatus: 'valued',
@@ -1188,7 +1198,7 @@ function getQueryVariants(): QueryVariant[] {
           kind: 'transaction',
           direction: 'incoming',
           status: 'completed',
-          asset: expect.objectContaining({ slug: 'toncoin' }),
+          asset: expect.objectContaining({ tokenId: 'ton:native' }),
           quantity: '1.25',
           safeDescription: 'Received 1.25 TON',
         })],
@@ -1202,7 +1212,7 @@ function getQueryVariants(): QueryVariant[] {
           kind: 'transaction',
           direction: 'incoming',
           status: 'completed',
-          asset: expect.objectContaining({ slug: 'toncoin' }),
+          asset: expect.objectContaining({ tokenId: 'ton:native' }),
           quantity: '1.25',
         }),
       },
@@ -1316,7 +1326,7 @@ function transactionActivity(): Extract<ApiActivity, { kind: 'transaction' }> {
     fromAddress: 'EQ-external-private-address',
     toAddress: 'EQ-main-private-address',
     normalizedAddress: 'EQ-main-private-address',
-    slug: 'toncoin',
+    tokenId: 'ton:native',
     isIncoming: true,
   };
 }
@@ -1334,11 +1344,11 @@ function hostContext(): AgentV2HostContextSnapshot {
     isTestnet: false,
     assetCatalog: [
       {
-        slug: 'toncoin', chain: 'ton', symbol: 'TON', name: 'Toncoin', decimals: 9,
+        tokenId: 'ton:native', chain: 'ton', symbol: 'TON', name: 'Toncoin', decimals: 9,
         priceUsd: '2.5', percentChange24h: '-1.25',
       },
-      { slug: 'spam-token', chain: 'ton', symbol: 'SPAM', name: 'Spam Token', decimals: 9 },
-      { slug: 'usdton', chain: 'ton', symbol: 'USDT', name: 'Tether USD', decimals: 6 },
+      { tokenId: 'spam-token', chain: 'ton', symbol: 'SPAM', name: 'Spam Token', decimals: 9 },
+      { tokenId: TON_USDT_TOKEN_ID, chain: 'ton', symbol: 'USDT', name: 'Tether USD', decimals: 6 },
     ],
     accounts: [
       {
@@ -1352,14 +1362,14 @@ function hostContext(): AgentV2HostContextSnapshot {
         portfolioWalletKeys: ['ton:EQ-main-private-address'],
         holdings: [
           {
-            asset: { slug: 'toncoin', chain: 'ton', symbol: 'TON', name: 'Toncoin', decimals: 9 },
+            asset: { tokenId: 'ton:native', chain: 'ton', symbol: 'TON', name: 'Toncoin', decimals: 9 },
             balance: '5',
             availableBalance: '4.5',
             fiatValue: '25.5',
             valuationStatus: 'valued',
           },
           {
-            asset: { slug: 'spam-token', chain: 'ton', symbol: 'SPAM', name: 'Spam Token', decimals: 9 },
+            asset: { tokenId: 'spam-token', chain: 'ton', symbol: 'SPAM', name: 'Spam Token', decimals: 9 },
             balance: '1000000',
             fiatValue: '999999',
             valuationStatus: 'valued',
@@ -1384,10 +1394,10 @@ function swapHostContext(): AgentV2HostContextSnapshot {
     isTestnet: false,
     swapAssetCatalog: [
       {
-        slug: 'toncoin', chain: 'ton', symbol: 'TON', name: 'Toncoin', decimals: 9, priceUsd: '2.5',
+        tokenId: 'ton:native', chain: 'ton', symbol: 'TON', name: 'Toncoin', decimals: 9, priceUsd: '2.5',
       },
       {
-        slug: 'usdton', chain: 'ton', symbol: 'USDT', name: 'Tether USD', decimals: 6, priceUsd: '1',
+        tokenId: TON_USDT_TOKEN_ID, chain: 'ton', symbol: 'USDT', name: 'Tether USD', decimals: 6, priceUsd: '1',
       },
     ],
   };
@@ -1404,7 +1414,7 @@ function secondaryAccount(accountId: string, label: string) {
     addresses: { ton: `EQ-${accountId}-private-address` },
     portfolioWalletKeys: [`ton:EQ-${accountId}-private-address`],
     holdings: [{
-      asset: { slug: 'usdton', chain: 'ton' as const, symbol: 'USDT', name: 'Tether USD', decimals: 6 },
+      asset: { tokenId: TON_USDT_TOKEN_ID, chain: 'ton' as const, symbol: 'USDT', name: 'Tether USD', decimals: 6 },
       balance: '50',
       fiatValue: '50',
       valuationStatus: 'valued' as const,
@@ -1443,7 +1453,7 @@ function largeHostContext(): AgentV2HostContextSnapshot {
     chain: 'ton',
     label: `Collectible ${index} ${'Ж'.repeat(140)}`,
     asset: {
-      slug: `asset-${index}-${'s'.repeat(110)}`,
+      tokenId: `asset-${index}-${'s'.repeat(110)}`,
       chain: 'ton',
       symbol: `NFT${index}${'x'.repeat(24)}`.slice(0, 32),
       name: `Asset ${index} ${'名'.repeat(145)}`.slice(0, 160),

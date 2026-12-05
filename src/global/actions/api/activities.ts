@@ -27,12 +27,12 @@ addActionHandler('fetchPastActivities', (global, actions, payload) => {
   const accountId = payload.accountId ?? selectCurrentAccountId(global);
   if (!accountId) return;
 
-  const { slug, shouldLoadWithBudget } = payload;
-  const throttleKey = `${accountId} ${slug ?? '__main__'}`;
+  const { tokenId, shouldLoadWithBudget } = payload;
+  const throttleKey = `${accountId} ${tokenId ?? '__main__'}`;
 
   // Besides the throttling itself, the `throttle` avoids concurrent activity loading
   pastActivityThrottle[throttleKey] ||= throttle(
-    fetchPastActivities.bind(undefined, accountId, slug),
+    fetchPastActivities.bind(undefined, accountId, tokenId),
     PAST_ACTIVITY_DELAY,
     true,
   );
@@ -43,7 +43,7 @@ addActionHandler('fetchPastActivities', (global, actions, payload) => {
   }
 });
 
-async function fetchPastActivities(accountId: string, slug?: string) {
+async function fetchPastActivities(accountId: string, tokenId?: string) {
   // To avoid gaps in the history, we need to wait until the initial activities are loaded. The worker starts watching
   // for new activities at the moment the initial activities are loaded. This also prevents requesting the activities
   // that the worker is already loading.
@@ -51,26 +51,26 @@ async function fetchPastActivities(accountId: string, slug?: string) {
 
   let global = getGlobal();
 
-  if (selectIsHistoryEndReached(global, accountId, slug)) {
+  if (selectIsHistoryEndReached(global, accountId, tokenId)) {
     return;
   }
 
   // Every call is a fresh attempt, including a retry after a failure, so the list goes back to the
   // loading state instead of keeping the previous failure on screen
-  global = updateActivitiesLoadError(global, accountId, slug, false);
+  global = updateActivitiesLoadError(global, accountId, tokenId, false);
   setGlobal(global);
 
   let fetchedActivities: ApiActivity[] = [];
-  let toTimestamp = selectLastActivityTimestamp(global, accountId, slug);
+  let toTimestamp = selectLastActivityTimestamp(global, accountId, tokenId);
   let hasMore = true;
   let isEndReached = false;
 
   while (hasMore) {
-    const result = await callApi('fetchPastActivities', accountId, PAST_ACTIVITY_BATCH, slug, toTimestamp);
+    const result = await callApi('fetchPastActivities', accountId, PAST_ACTIVITY_BATCH, tokenId, toTimestamp);
     if (!result) {
       // The request failed and the list stays without ids. The flag tells the list apart from one
       // that is still loading, which would otherwise show a spinner until the screen is reopened.
-      setGlobal(updateActivitiesLoadError(getGlobal(), accountId, slug, true));
+      setGlobal(updateActivitiesLoadError(getGlobal(), accountId, tokenId, true));
       return;
     }
 
@@ -124,7 +124,7 @@ async function fetchPastActivities(accountId: string, slug?: string) {
     toTimestamp = nextTimestamp;
   }
 
-  global = addPastActivities(global, accountId, slug, fetchedActivities, isEndReached);
+  global = addPastActivities(global, accountId, tokenId, fetchedActivities, isEndReached);
   setGlobal(global);
 }
 

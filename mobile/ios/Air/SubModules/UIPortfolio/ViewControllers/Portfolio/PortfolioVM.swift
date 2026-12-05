@@ -535,7 +535,7 @@ final class PortfolioVM: Sendable {
             }
         }
 
-        let stablecoinSlugs = getStablecoinSlugs()
+        let stablecoinTokenIds = getStablecoinTokenIds()
         var totals = Dictionary(uniqueKeysWithValues: AssetClass.allCases.map { ($0, Double.zero) })
 
         for tokenBalance in $account.walletTokens ?? [] {
@@ -547,7 +547,7 @@ final class PortfolioVM: Sendable {
             let assetClass: AssetClass
             if tokenBalance.token?.isNative == true {
                 assetClass = .native
-            } else if stablecoinSlugs.contains(tokenBalance.tokenSlug) {
+            } else if stablecoinTokenIds.contains(tokenBalance.tokenId) {
                 assetClass = .stablecoins
             } else {
                 assetClass = .altcoins
@@ -637,7 +637,7 @@ final class PortfolioVM: Sendable {
         let baseCurrency = MBaseCurrency(rawValue: response.base.uppercased()) ?? TokenStore.baseCurrency
         let netChange = latest.value - start.value
         let netChangePercent = start.value > 0 ? netChange / start.value : nil
-        let formatter = MtwChartDateFormatter(
+        let formatter = MwChartDateFormatter(
             rangeAlwaysShowsYear: true,
             omitsCurrentYearInSingleDate: false
         )

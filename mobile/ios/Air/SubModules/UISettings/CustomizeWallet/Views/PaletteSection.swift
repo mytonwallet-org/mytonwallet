@@ -1,6 +1,6 @@
 //
 //  PaletteSection.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by nikstar on 17.10.2025.
 //
@@ -78,7 +78,7 @@ final class PaletteSettingsViewModel {
         
         loadTask?.cancel()
         loadTask = Task {
-            let nfts = NftStore.getAccountMtwCards(accountId: accountId)
+            let nfts = NftStore.getAccountMwCards(accountId: accountId)
             let nftsByColorIndex = await getAccentColorsFromNfts(nftAddresses: Array(nfts.keys), nftsByAddress: nfts)
             try Task.checkCancellation()
             self.nftsByColorIndex = nftsByColorIndex

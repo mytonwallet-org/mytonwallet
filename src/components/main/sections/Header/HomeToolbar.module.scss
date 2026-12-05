@@ -2,6 +2,10 @@
 
 @use "../../../../styles/scssVariables" as v;
 
+@use "../../../agent/agentField";
+
+@use "../../../agent/agentSurface";
+
 .root {
   flex-shrink: 0;
 }
@@ -33,6 +37,22 @@
   :global(html.is-windows.is-opera.is-extension) & {
     padding-top: v.$operaExtensionDeadZone;
   }
+
+  // The background of the open search. Its opacity changes rather than the color of the whole screen, which would be
+  // repainted in every frame. The layer exists before the search opens, so its opacity has a value to change from.
+  &::after {
+    pointer-events: none;
+    content: '';
+
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+
+    opacity: 0;
+    background-color: var(--search-background, var(--color-background-first));
+
+    @include mixins.transition('opacity #{v.$searchTransitionDuration}');
+  }
 }
 
 .hidden {
@@ -48,30 +68,285 @@
   }
 }
 
-// The header of the screen reaches up under the toolbar and paints one background for both
-.overScreenHeader {
+// The search takes the whole screen while its results are shown, closing included, and they fill the toolbar below
+// the row. The screen under the closing search takes the taps at once. The transition leaves out `background-color`,
+// which would fade over the whole screen. Declared after `.portrait`, so it wins.
+.portraitSearchLayout {
+  pointer-events: none;
+
+  bottom: 0;
+
+  display: flex;
+  flex-direction: column;
+
+  padding-bottom: 0;
+
   background-color: transparent;
   backdrop-filter: none;
+
+  @include mixins.transition('transform 200ms, visibility 200ms');
+}
+
+.portraitSearchOpen {
+  // Without the frosted look, e.g. on Android, the capsules stand out from the background by color
+  --home-toolbar-capsule: var(--color-background-second);
+
+  pointer-events: auto;
+
+  &::after {
+    opacity: 1;
+  }
+}
+
+// The items of an addon come in cards, so they have the background of its own lists. Declared after
+// `.portraitSearchOpen`, so it wins.
+.portraitAddonSearch {
+  --search-background: var(--color-background-second);
+  --home-toolbar-capsule: var(--color-background-first);
+}
+
+// Shown and hidden with `useShowTransition`. The row takes its final layout at once: a coming element grows in its
+// place, and a leaving one drops out of the flow and fades out where it was, at the offsets of its own class.
+.toggled {
+  @include mixins.transition('transform var(--toggle-duration), opacity var(--toggle-duration)');
+
+  &:global(.not-open) {
+    transform: scale(0.5);
+    opacity: 0;
+  }
+
+  &:global(.closing) {
+    position: absolute;
+  }
+}
+
+.toggledAtStart:global(.closing) {
+  top: 0;
+  inset-inline-start: 0;
+}
+
+.toggledAtEnd:global(.closing) {
+  top: 0;
+  inset-inline-end: 0;
+}
+
+.group {
+  display: flex;
+  flex-shrink: 0;
+  gap: inherit;
+  align-items: center;
+}
+
+.searchPanel {
+  @include mixins.transition('opacity #{v.$searchTransitionDuration}');
+
+  &:global(.not-open) {
+    opacity: 0;
+  }
+
+  // The screen under the fading results takes the taps at once
+  &:global(.closing) {
+    pointer-events: none;
+  }
+
+  // Kept under the page of an opened result, with its scroll
+  &:global(.not-shown) {
+    visibility: hidden;
+  }
+}
+
+// A panel kept under the page of a result would fade in on the return, while one that mounts anew does not
+.searchPanelAtOnce {
+  transition: none;
+}
+
+.frostedCapsule::before {
+  @include mixins.frostedGlass(0.8);
+}
+
+.glassCapsule::before {
+  @include agentSurface.glass-capsule;
+}
+
+.searchPanelPortrait {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+
+  min-height: 0;
+  margin-inline: calc(-1 * #{v.$homeToolbarPortraitPadding});
+}
+
+// Covers the screens of the right column, which `Main` hides once it has faded in, and leaves the left column as it is.
+// Its shadow is the background around it, so the screens do not show through the rest of the column either.
+.searchPanelLandscape {
+  --safe-area-bottom: calc(#{v.$homeToolbarHeight} + #{agentField.$barInset} + 0.75rem);
+
+  pointer-events: auto;
+
+  position: absolute;
+  top: var(--app-padding-top);
+  bottom: max(var(--device-safe-area-bottom), 1rem);
+  inset-inline-start: 0;
+
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+
+  width: calc(100% - 1rem);
+  max-width: v.$landscapeBlockMaxWidth;
+  border-radius: var(--border-radius-card);
+
+  background-color: var(--color-background-first);
+  clip-path: inset(calc(-1 * var(--app-padding-top)) -100vmax calc(-1 * max(var(--device-safe-area-bottom), 1rem)) 0);
+  box-shadow: 0 0 0 100vmax var(--color-app-background);
+
+  :global([dir="rtl"]) & {
+    clip-path: inset(calc(-1 * var(--app-padding-top)) 0 calc(-1 * max(var(--device-safe-area-bottom), 1rem)) -100vmax);
+  }
+}
+
+// The cards of an addon's items take the place of its own ones: on the background of the app, and under its fade behind
+// the field
+.landscapeAddonSearch {
+  z-index: -2;
+  border-radius: 0;
+  background-color: var(--color-app-background);
 }
 
 .landscape {
+  pointer-events: none;
+
+  position: absolute;
+  z-index: calc(var(--z-account-snapshot) + 1);
+  top: 0;
+  bottom: 0;
+  inset-inline-start: 0;
+
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+
   width: 100%;
   max-width: v.$landscapeMainContentMaxWidth;
-  padding-top: var(--app-padding-top);
-  padding-bottom: 1.25rem;
+  padding-bottom: v.$homeToolbarLandscapeBottom;
   padding-inline-end: 1rem;
+
+  &::before {
+    pointer-events: none;
+    content: '';
+
+    position: absolute;
+    z-index: -1;
+    bottom: 0;
+    inset-inline: 0 1rem;
+
+    height: var(--home-toolbar-inset);
+
+    opacity: 0.6;
+    background: linear-gradient(180deg, transparent 0%, var(--color-app-background) 100%);
+
+    @include mixins.transition(opacity v.$searchTransitionDuration);
+  }
 }
 
+.landscapeOverAgent::before {
+  opacity: 0;
+}
+
+// The closing search lets the taps through the rest of the toolbar, while its buttons take them at once
 .row {
+  --toggle-duration: #{v.$searchTransitionDuration};
+
+  pointer-events: auto;
+
+  position: relative;
+
   display: flex;
   gap: 0.5rem;
   align-items: center;
+
   height: v.$homeToolbarHeight;
 }
 
 .rowPortrait {
+  width: 100%;
   max-width: v.$portraitContentMaxWidth;
   margin: 0 auto;
+}
+
+// The glow of the dictating search field goes past the left column's edge, so the row must be above the card carousel
+.rowLandscape {
+  z-index: var(--z-header);
+  width: 100%;
+  max-width: v.$homeToolbarLandscapeMaxWidth;
+  margin-inline: auto;
+
+  @include mixins.transition(
+    'transform #{v.$searchTransitionDuration}, opacity #{v.$searchTransitionDuration}, visibility #{v.$searchTransitionDuration}'
+  );
+}
+
+// Must match `CIRCLE_INSET`
+.rowCircle {
+  width: v.$homeToolbarHeight;
+  margin-inline: agentField.$barInset auto;
+}
+
+// Must match `CIRCLE_INSET`
+.rowRaised {
+  margin-bottom: agentField.$barInset;
+}
+
+.closeButtonGone {
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.rowHidden {
+  pointer-events: none;
+  transform: scale(0.5);
+  visibility: hidden;
+  opacity: 0;
+}
+
+// The Explorer's way into the app, as wide as the row under it. The open search lays the toolbar out in a column,
+// where the button keeps its height and takes the taps, as the row does.
+.openApp {
+  pointer-events: auto;
+
+  display: flex;
+  flex-shrink: 0;
+  gap: 0.375rem;
+  align-items: center;
+  justify-content: center;
+
+  width: 100%;
+  max-width: v.$portraitContentMaxWidth;
+  height: v.$explorerOpenAppHeight;
+  margin: 0 auto v.$homeToolbarPortraitPadding;
+  border-radius: calc(#{v.$explorerOpenAppHeight} / 2);
+
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.25rem;
+  color: var(--color-accent-button-text);
+  text-decoration: none !important;
+
+  background-color: var(--color-accent-button-background);
+
+  &:hover,
+  &:focus-visible {
+    color: var(--color-accent-button-text-hover);
+    background: var(--color-accent-button-background-hover);
+  }
+
+  @include mixins.transition('color 200ms, background-color 200ms');
+}
+
+.openAppLogo {
+  width: 1.25rem;
+  height: 1.25rem;
 }
 
 .pill {
@@ -83,30 +358,6 @@
   padding: 0.625rem;
 
   @include mixins.homeToolbarCapsule();
-}
-
-.pillStart {
-  display: flex;
-  gap: 1rem;
-  align-items: center;
-}
-
-.lock {
-  display: flex;
-
-  @include mixins.transition('transform 200ms, opacity 200ms');
-
-  &:global(.not-open) {
-    transform: scale(0.5);
-    opacity: 0;
-  }
-
-  // The layout takes its final state at once, and the icon fades out over the place where the neighbour lands
-  &:global(.closing) {
-    position: absolute;
-    top: 0.625rem;
-    inset-inline-end: 0.625rem;
-  }
 }
 
 .avatarButton {
@@ -137,14 +388,4 @@
 
   font-size: 0.8125rem;
   font-weight: 800;
-}
-
-// The toolbar already places the buttons around the title, so the header's own side margins are not needed
-.accountTitle {
-  --icons-amount: 0;
-
-  display: flex;
-  flex: 1 1 auto;
-  justify-content: center;
-  min-width: 0;
 }

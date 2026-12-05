@@ -18,7 +18,7 @@ struct MfaView: View {
 
     var body: some View {
         WithPerceptionTracking {
-            let tonBalance = accountContext.balances[TONCOIN_SLUG]
+            let tonBalance = accountContext.balances[TONCOIN_TOKEN_ID]
             let mfa = accountContext.account.getChainInfo(chain: .ton)?.mfa
             let state = MfaScreenState(
                 mfa: mfa,
@@ -27,13 +27,21 @@ struct MfaView: View {
                 hasInstallBalance: tonBalance.map { $0 >= MfaFlowModel.installFee } ?? false,
                 isRefreshingMfa: model.isRefreshingMfa,
                 isWaitingForTelegramInstall: model.isWaitingForTelegramInstall,
-                isWaitingForTelegramRemoval: model.isWaitingForTelegramRemoval
+                isWaitingForTelegramRemoval: model.isWaitingForTelegramRemoval,
+                canRecover: accountContext.account.type == .mnemonic,
+                recovery: accountContext.account.getChainInfo(chain: .ton)?.mfaRecovery
             )
 
             MfaScreen(state: state) {
                 Task {
-                    await model.primaryAction(mfa: mfa)
+                    if state.canRecover && state.recovery?.isRunning == true {
+                        AppActions.showMfaRecovery(accountContext: accountContext)
+                    } else {
+                        await model.primaryAction(mfa: mfa)
+                    }
                 }
+            } onRecovery: {
+                AppActions.showMfaRecovery(accountContext: accountContext)
             } onAddInGramWallet: {
                 UIApplication.shared.open(URL(string: "https://gramwallet.io/ios-store?utm_source=mfa")!)
             }
@@ -63,6 +71,8 @@ private struct MfaScreenState {
     let isRefreshingMfa: Bool
     let isWaitingForTelegramInstall: Bool
     let isWaitingForTelegramRemoval: Bool
+    let canRecover: Bool
+    let recovery: ApiMfaRecoveryState?
 
     var isConfigured: Bool {
         mfa != nil
@@ -97,6 +107,7 @@ private struct MfaScreenState {
     }
 
     var primaryButtonTitle: String {
+        if canRecover && recovery?.isRunning == true { return lang("More Info") }
         if isConfigured {
             return lang("Unlink Account")
         }
@@ -128,6 +139,7 @@ private struct MfaScreenState {
 private struct MfaScreen: View {
     let state: MfaScreenState
     let onPrimaryAction: () -> Void
+    let onRecovery: () -> Void
     let onAddInGramWallet: () -> Void
 
     private let installBenefits: [MfaBenefit] = [
@@ -198,7 +210,7 @@ private struct MfaScreen: View {
                             .textStyle(.supporting) +
                         Text(" ")
                             .textStyle(.supporting) +
-                        Text(amount: TokenAmount(MfaFlowModel.installFee, .TONCOIN), format: .init())
+                        Text(amount: TokenAmount(MfaFlowModel.installFee, .TONCOIN), format: .init(preset: .fee))
                             .textStyle(.supporting, content: .technical)
                     )
                         .foregroundStyle(state.feeTextColor)
@@ -220,6 +232,9 @@ private struct MfaScreen: View {
                     )
                     .environment(\.isLoading, state.isPrimaryActionLoading)
                     .disabled(!state.isPrimaryActionEnabled)
+                }
+                if state.isConfigured && state.canRecover && state.recovery?.isRunning != true {
+                    Button(lang("Lost access to Telegram?"), action: onRecovery).padding(.vertical, 8)
                 }
             }
             .padding(.horizontal, 16)
@@ -339,9 +354,12 @@ struct MfaSettingsRowIcon: View {
             hasInstallBalance: true,
             isRefreshingMfa: false,
             isWaitingForTelegramInstall: false,
-            isWaitingForTelegramRemoval: false
+            isWaitingForTelegramRemoval: false,
+            canRecover: true,
+            recovery: nil
         ),
         onPrimaryAction: {},
+        onRecovery: {},
         onAddInGramWallet: {}
     )
 }
@@ -356,9 +374,12 @@ struct MfaSettingsRowIcon: View {
             hasInstallBalance: false,
             isRefreshingMfa: false,
             isWaitingForTelegramInstall: false,
-            isWaitingForTelegramRemoval: false
+            isWaitingForTelegramRemoval: false,
+            canRecover: true,
+            recovery: nil
         ),
         onPrimaryAction: {},
+        onRecovery: {},
         onAddInGramWallet: {}
     )
 }
@@ -376,9 +397,12 @@ struct MfaSettingsRowIcon: View {
             hasInstallBalance: true,
             isRefreshingMfa: false,
             isWaitingForTelegramInstall: false,
-            isWaitingForTelegramRemoval: false
+            isWaitingForTelegramRemoval: false,
+            canRecover: true,
+            recovery: nil
         ),
         onPrimaryAction: {},
+        onRecovery: {},
         onAddInGramWallet: {}
     )
 }

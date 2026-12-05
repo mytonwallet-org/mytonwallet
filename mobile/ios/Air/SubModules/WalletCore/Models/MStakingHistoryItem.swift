@@ -61,13 +61,13 @@ public struct MStakingHistoryItem: Equatable, Hashable, Encodable, Identifiable,
     
     public init(stakingHistory: ApiStakingHistory) {
         self.timestamp = stakingHistory.timestamp
-        self.amount = doubleToBigInt(stakingHistory.profit.value, decimals: 9)
+        self.amount = stakingHistory.profit.exactBigintAmount(decimals: 9)
         self.type = .profit
         self.isLocal = false
     }
     
-    public init?(tokenSlug: String, stakedTokenSlug: String, transaction: ApiActivity) {
-        guard transaction.slug == tokenSlug || transaction.slug == stakedTokenSlug else { return nil }
+    public init?(tokenId: String, stakedTokenId: String, transaction: ApiActivity) {
+        guard transaction.tokenId == tokenId || transaction.tokenId == stakedTokenId else { return nil }
         if transaction.type == .stake  {
             self.type = .staked
         } else if transaction.type == .unstake {

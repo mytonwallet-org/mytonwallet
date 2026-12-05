@@ -4,14 +4,14 @@ import type { FeePrecision, FeeTerms } from './types';
 import { Big } from '../../lib/big.js';
 import { bigintMax, bigintMin } from '../bigint';
 import { getChainConfig } from '../chain';
-import { getChainBySlug, getIsNativeToken } from '../tokens';
+import { getChainByTokenId, getIsNativeToken } from '../tokens';
 
 type ApiFee = {
   fee?: bigint;
   realFee?: bigint;
   diesel?: ApiFetchEstimateDieselResult;
-  /** The slug of the token that is being transferred */
-  tokenSlug: string;
+  /** The tokenId of the token that is being transferred */
+  tokenId: string;
 };
 
 export type ExplainedTransferFee = {
@@ -53,15 +53,15 @@ type ApiFeeWithDiesel = ApiFee & { diesel: AvailableDiesel };
 type MaxTransferAmountInput = {
   /** The wallet balance of the transferred token. Undefined means that it's unknown. */
   tokenBalance: bigint | undefined;
-  /** The slug of the token that is being transferred */
-  tokenSlug: string;
+  /** The tokenId of the token that is being transferred */
+  tokenId: string;
   /** The full fee terms calculated by `explainApiTransferFee`. Undefined means that they're unknown. */
   fullFee: FeeTerms<bigint> | undefined;
   /** Whether the full token balance can be transferred despite the fee. */
   canTransferFullBalance: boolean;
 };
 
-type BalanceSufficientForTransferInput = Omit<MaxTransferAmountInput, 'tokenSlug'> & {
+type BalanceSufficientForTransferInput = Omit<MaxTransferAmountInput, 'tokenId'> & {
   /** The wallet balance of the native token of the transfer chain. Undefined means that it's unknown. */
   nativeTokenBalance: bigint | undefined;
   /** The transferred amount. Use 0 for NFT transfers. Undefined means that it's unspecified. */
@@ -83,7 +83,7 @@ export function explainApiTransferFee(input: ApiFee): ExplainedTransferFee {
  */
 export function getMaxTransferAmount({
   tokenBalance,
-  tokenSlug,
+  tokenId,
   fullFee,
   canTransferFullBalance,
 }: MaxTransferAmountInput): bigint | undefined {
@@ -97,7 +97,7 @@ export function getMaxTransferAmount({
   }
 
   let fee = fullFee.token ?? 0n;
-  if (getIsNativeToken(tokenSlug)) {
+  if (getIsNativeToken(tokenId)) {
     // When the token is native, both `token` and `native` refer to the same currency, so they should be added
     fee += fullFee.native ?? 0n;
   }
@@ -145,8 +145,8 @@ function shouldUseDiesel(input: ApiFee): input is ApiFeeWithDiesel {
 function explainGasfullTransferFee(input: ApiFee) {
   const result: ExplainedTransferFee = {
     isGasless: false,
-    canTransferFullBalance: getIsNativeToken(input.tokenSlug)
-      && getChainConfig(getChainBySlug(input.tokenSlug)).canTransferFullNativeBalance,
+    canTransferFullBalance: getIsNativeToken(input.tokenId)
+      && getChainConfig(getChainByTokenId(input.tokenId)).canTransferFullNativeBalance,
   };
 
   if (input.fee !== undefined) {

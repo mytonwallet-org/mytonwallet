@@ -24,8 +24,8 @@ struct TokenWidgetTimelineProvider: AppIntentTimelineProvider {
         let tokens = await store.tokensDictionary()
         let cachedRates = await store.ratesDictionary()
         
-        let selectedSlug = configuration.token.tokenSlug
-        let requestToken = tokens[selectedSlug] ?? configuration.token.apiTokenFallback
+        let selectedTokenId = configuration.token.tokenId
+        let requestToken = tokens[selectedTokenId] ?? configuration.token.apiTokenFallback
 
         async let latestPrice = loadPrice(for: requestToken)
         async let latestRates = loadCurrencyRates()

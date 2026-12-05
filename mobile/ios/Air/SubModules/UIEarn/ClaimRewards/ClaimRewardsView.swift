@@ -113,7 +113,7 @@ struct ClaimRewardsButtonContent: View {
         VStack(alignment: .leading, spacing: 1) {
             Text(lang("Accumulated Rewards"))
                 .textStyle(.bodyEmphasized)
-            Text(amount: viewModel.amount, format: .init())
+            Text(amount: viewModel.amount, format: .init(preset: .defaultAdaptive, roundHalfUp: false))
                 .textStyle(.body, content: .technical)
                 .contentTransition(.numericText())
                 .foregroundStyle(earnGradient)
@@ -167,7 +167,11 @@ struct ClaimRewardsConfirmContent: View {
     
     var amountSection: some View {
         InsetSection(backgroundColor: .air.sheetBackground) {
-            AmountCell(amount: viewModel.amount.amount, token: viewModel.amount.token, format: .init(showPlus: true))
+            AmountCell(
+                amount: viewModel.amount.amount,
+                token: viewModel.amount.token,
+                format: .init(preset: .defaultAdaptive, showPlus: true, roundHalfUp: false)
+            )
                 .contentTransition(.numericText())
                 .animation(.default, value: viewModel.amount)
                 .backportGeometryGroup()
@@ -177,7 +181,7 @@ struct ClaimRewardsConfirmContent: View {
             HStack(alignment: .firstTextBaseline) {
                 let currency = TokenStore.baseCurrency
                 let rate = viewModel.amount.token.price ?? 1
-                let balance = accountContext.balances[TONCOIN_SLUG] ?? 0
+                let balance = accountContext.balances[TONCOIN_TOKEN_ID] ?? 0
                 let fees = getFee(.claimJettons)
                 let isEnoughNative = balance >= fees.gas ?? 0
                 let convAmount = viewModel.amount.convertTo(currency, exchangeRate: rate)

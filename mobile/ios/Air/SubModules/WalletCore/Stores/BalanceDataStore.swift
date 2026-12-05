@@ -231,8 +231,8 @@ public actor _BalanceDataStore: WalletCoreData.EventsObserver {
         let stakingData = stakingStore.stakingData(accountId: accountId)
         let account = accountStore.get(accountId: accountId)
         // Keep summation order stable so identical snapshots produce identical floating-point totals.
-        let walletTokens: [MTokenBalance] = balances.sorted { $0.key < $1.key }.map { slug, amount in
-            MTokenBalance(tokenSlug: slug, balance: amount, isStaking: false)
+        let walletTokens: [MTokenBalance] = balances.sorted { $0.key < $1.key }.map { tokenId, amount in
+            MTokenBalance(tokenId: tokenId, balance: amount, isStaking: false)
         }
 
         var allTokensFound = true
@@ -242,9 +242,9 @@ public actor _BalanceDataStore: WalletCoreData.EventsObserver {
         var totalBalanceUsdByChain: [ApiChain: Double] = [:]
 
         for token in walletTokens {
-            if token.tokenSlug == STAKED_TON_SLUG
-                || token.tokenSlug == STAKED_MYCOIN_SLUG
-                || token.tokenSlug == TON_TSUSDE_SLUG
+            if token.tokenId == STAKED_TON_TOKEN_ID
+                || token.tokenId == STAKED_MYCOIN_TOKEN_ID
+                || token.tokenId == TON_TSUSDE_TOKEN_ID
             {
                 continue
             }
@@ -256,7 +256,7 @@ public actor _BalanceDataStore: WalletCoreData.EventsObserver {
                 if let chain = token.token?.chain {
                     totalBalanceUsdByChain[chain, default: 0] += amountInUsd
                 }
-            } else if tokenStore.tokens[token.tokenSlug] == nil {
+            } else if tokenStore.tokens[token.tokenId] == nil {
                 allTokensFound = false
             }
         }
@@ -266,20 +266,20 @@ public actor _BalanceDataStore: WalletCoreData.EventsObserver {
 
         let prefs = assetsAndActivityDataStore.data(accountId: accountId) ?? MAssetsAndActivityData.empty
 
-        var stakingSlugsToAutoPin: [String] = []
+        var stakingTokenIdsToAutoPin: [String] = []
         let walletStaked: [MTokenBalance] = stakingData?.stateById.sorted { $0.key < $1.key }.compactMap { _, stakingState in
             let fullBalance = getFullStakingBalance(state: stakingState)
             guard fullBalance > 0 else {
                 return nil
             }
             if getHasPositiveStakingYield(state: stakingState) {
-                stakingSlugsToAutoPin.append(stakingState.tokenSlug)
+                stakingTokenIdsToAutoPin.append(stakingState.tokenId)
             }
-            return MTokenBalance(tokenSlug: stakingState.tokenSlug, balance: fullBalance, isStaking: true)
+            return MTokenBalance(tokenId: stakingState.tokenId, balance: fullBalance, isStaking: true)
         } ?? []
 
-        if !stakingSlugsToAutoPin.isEmpty {
-            assetsAndActivityDataStore.autoPinStakingIfNeeded(accountId: account.id, slugs: stakingSlugsToAutoPin)
+        if !stakingTokenIdsToAutoPin.isEmpty {
+            assetsAndActivityDataStore.autoPinStakingIfNeeded(accountId: account.id, tokenIds: stakingTokenIdsToAutoPin)
         }
 
         for token in walletStaked {

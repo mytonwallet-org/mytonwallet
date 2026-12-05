@@ -68,7 +68,7 @@ function TransactionBanner({
         )) : (
           <NftImage className={styles.image} />
         )}
-        {withChainIcon && tokenIn?.chain && tokenIn.slug && !getIsNativeToken(tokenIn.slug) && (
+        {withChainIcon && tokenIn?.chain && tokenIn.tokenId && !getIsNativeToken(tokenIn.tokenId) && (
           <img
             src={getChainNetworkIcon(tokenIn.chain)}
             alt=""

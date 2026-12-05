@@ -140,7 +140,7 @@ public enum SearchTextNormalizer {
 
     private static func transliterate(_ text: String) -> String? {
         // ICU transliteration is comparatively expensive. The overwhelming
-        // majority of token names, symbols, slugs, URLs, and addresses are
+        // majority of token names, symbols, tokenIds, URLs, and addresses are
         // already ASCII and cannot gain another useful representation from it.
         guard text.unicodeScalars.contains(where: { !$0.isASCII }) else {
             return nil

@@ -41,6 +41,8 @@ public struct MSettings: Equatable, Hashable, Codable, Sendable, FetchableRecord
     public var walletSettingsCurrentFilter: String?
     public var walletSettingsFilterOrder: [String]
     public var appTabOrder: [String]
+    /// Versions of the terms the user accepted, by kind, given once for all wallets on this install
+    public var acceptedTermsVersions: [String: Int]
 
     public init(
         id: Int64 = SINGLETON_TABLE_ROW_ID,
@@ -67,7 +69,8 @@ public struct MSettings: Equatable, Hashable, Codable, Sendable, FetchableRecord
         walletSettingsListLayout: String? = nil,
         walletSettingsCurrentFilter: String?  = nil,
         walletSettingsFilterOrder: [String] = [],
-        appTabOrder: [String] = []
+        appTabOrder: [String] = [],
+        acceptedTermsVersions: [String: Int] = [:]
     ) {
         self.id = id
         self.theme = theme
@@ -94,6 +97,7 @@ public struct MSettings: Equatable, Hashable, Codable, Sendable, FetchableRecord
         self.walletSettingsCurrentFilter = walletSettingsCurrentFilter
         self.walletSettingsFilterOrder = walletSettingsFilterOrder
         self.appTabOrder = appTabOrder
+        self.acceptedTermsVersions = acceptedTermsVersions
     }
 
     @MainActor public init(global: GlobalStorage, currentAccountId: String? = nil) {
@@ -114,7 +118,9 @@ public struct MSettings: Equatable, Hashable, Codable, Sendable, FetchableRecord
             pushNotifications: global["pushNotifications"]
                 .flatMap { try? JSONSerialization.decode(GlobalPushNotifications.self, from: $0) },
             currentTokenPeriod: MSettings.currentTokenPeriod(from: global, currentAccountId: currentAccountId),
-            walletTokensLimit: MSettings.defaultWalletTokensLimit
+            walletTokensLimit: MSettings.defaultWalletTokensLimit,
+            acceptedTermsVersions: global.getDict(key: "settings.acceptedTermsVersions")
+                .flatMap { try? JSONSerialization.decode([String: Int].self, from: $0) } ?? [:]
         )
     }
 

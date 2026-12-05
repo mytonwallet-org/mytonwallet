@@ -5,7 +5,11 @@ import type { ApiPerpsExchangeTypedData, ApiPerpsPermitData } from '../../types'
 import { HYPERLIQUID_BRIDGE_CHAIN_ID, HYPERLIQUID_BUILDER_ORDER_FEE } from '../../common/perps';
 
 const HYPERLIQUID_CHAIN = 'Mainnet';
-const HYPERLIQUID_SIGNATURE_CHAIN_ID = `0x${HYPERLIQUID_BRIDGE_CHAIN_ID.toString(16)}`;
+
+// Read after module init. `common/perps` imports the chain registry, which imports this file.
+function getHyperliquidSignatureChainId() {
+  return `0x${HYPERLIQUID_BRIDGE_CHAIN_ID.toString(16)}`;
+}
 const HYPERLIQUID_CCTP_ARBITRUM_DOMAIN = 3;
 const HYPERLIQUID_CCTP_WITHDRAW_GAS_LIMIT = 200_000;
 const HYPERLIQUID_CCTP_WITHDRAW_SOURCE_DEX_PERPS = '';
@@ -277,7 +281,7 @@ function assertHyperliquidExecuteApproveBuilderFeeAction(action: Record<string, 
   if (action.hyperliquidChain !== HYPERLIQUID_CHAIN) {
     throw new HyperliquidPayloadValidationError('approveBuilderFee hyperliquidChain is invalid');
   }
-  if (action.signatureChainId !== HYPERLIQUID_SIGNATURE_CHAIN_ID) {
+  if (action.signatureChainId !== getHyperliquidSignatureChainId()) {
     throw new HyperliquidPayloadValidationError('approveBuilderFee signatureChainId is invalid');
   }
   if (action.maxFeeRate !== HYPERLIQUID_BUILDER_MAX_FEE_RATE) {
@@ -328,7 +332,7 @@ function assertHyperliquidExecuteSpotToPerpAction(
   if (action.hyperliquidChain !== HYPERLIQUID_CHAIN) {
     throw new HyperliquidPayloadValidationError('spotToPerp hyperliquidChain is invalid');
   }
-  if (action.signatureChainId !== HYPERLIQUID_SIGNATURE_CHAIN_ID) {
+  if (action.signatureChainId !== getHyperliquidSignatureChainId()) {
     throw new HyperliquidPayloadValidationError('spotToPerp signatureChainId is invalid');
   }
   if (action.toPerp !== true) {
@@ -352,7 +356,7 @@ function assertHyperliquidSetUnifiedAccountAction(action: Record<string, unknown
   if (action.hyperliquidChain !== HYPERLIQUID_CHAIN) {
     throw new HyperliquidPayloadValidationError('setAbstraction hyperliquidChain is invalid');
   }
-  if (action.signatureChainId !== HYPERLIQUID_SIGNATURE_CHAIN_ID) {
+  if (action.signatureChainId !== getHyperliquidSignatureChainId()) {
     throw new HyperliquidPayloadValidationError('setAbstraction signatureChainId is invalid');
   }
   if (action.abstraction !== 'unifiedAccount') {
@@ -373,7 +377,7 @@ function assertHyperliquidExecuteSendToEvmWithdrawAction(
   if (action.hyperliquidChain !== HYPERLIQUID_CHAIN) {
     throw new HyperliquidPayloadValidationError('Withdraw hyperliquidChain is invalid');
   }
-  if (action.signatureChainId !== HYPERLIQUID_SIGNATURE_CHAIN_ID) {
+  if (action.signatureChainId !== getHyperliquidSignatureChainId()) {
     throw new HyperliquidPayloadValidationError('Withdraw signatureChainId is invalid');
   }
   if (action.token !== 'USDC') {

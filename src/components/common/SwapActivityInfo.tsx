@@ -18,7 +18,7 @@ import styles from './SwapActivityInfo.module.scss';
 
 interface OwnProps {
   activity: ApiSwapActivity;
-  tokensBySlug?: Record<string, ApiSwapAsset>;
+  tokensByTokenId?: Record<string, ApiSwapAsset>;
   isSensitiveDataHidden?: boolean;
   selectedExplorerIds?: Partial<Record<ApiChain, string>>;
 }
@@ -27,7 +27,7 @@ const ONCHAIN_ERROR_STATUSES = new Set(['expired', 'failed']);
 
 function SwapActivityInfo({
   activity,
-  tokensBySlug,
+  tokensByTokenId,
   isSensitiveDataHidden,
   selectedExplorerIds,
 }: OwnProps) {
@@ -45,14 +45,14 @@ function SwapActivityInfo({
   } = activity;
 
   const fromToken = useMemo(() => {
-    if (!from || !tokensBySlug) return undefined;
-    return resolveSwapAsset(tokensBySlug, from);
-  }, [from, tokensBySlug]);
+    if (!from || !tokensByTokenId) return undefined;
+    return resolveSwapAsset(tokensByTokenId, from);
+  }, [from, tokensByTokenId]);
 
   const toToken = useMemo(() => {
-    if (!to || !tokensBySlug) return undefined;
-    return getLifiReceivedToken(activity, resolveSwapAsset(tokensBySlug, to));
-  }, [activity, to, tokensBySlug]);
+    if (!to || !tokensByTokenId) return undefined;
+    return getLifiReceivedToken(activity, resolveSwapAsset(tokensByTokenId, to));
+  }, [activity, to, tokensByTokenId]);
 
   const isPending = getIsActivityPendingForUser(activity);
   const isError = ONCHAIN_ERROR_STATUSES.has(status) || (cex && status === 'failed');

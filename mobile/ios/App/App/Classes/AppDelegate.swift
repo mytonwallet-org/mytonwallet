@@ -6,7 +6,7 @@ import UIComponents
 import WalletCore
 import FirebaseCore
 import FirebaseMessaging
-#if canImport(FirebaseCrashlytics)
+#if !AIR_ONLY
 import FirebaseCrashlytics
 #endif
 
@@ -130,8 +130,9 @@ private var appVersion: String {
 }
 
 private func installCrashlyticsReporter() {
-    #if canImport(FirebaseCrashlytics)
-    let queue = DispatchQueue(label: "org.mytonwallet.air.crashlytics-reporter", qos: .utility)
+    #if !AIR_ONLY
+    guard Bundle.main.object(forInfoDictionaryKey: "FirebaseCrashlyticsCollectionEnabled") as? String == "YES" else { return }
+    let queue = DispatchQueue(label: "io.mywallet.air.crashlytics-reporter", qos: .utility)
     Log.setFaultReporter { event in
         // Crashlytics.log can synchronously write to disk. Keep each log/record
         // pair ordered without blocking the caller's executor.

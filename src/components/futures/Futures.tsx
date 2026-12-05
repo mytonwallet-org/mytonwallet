@@ -8,12 +8,14 @@ import {
 } from '../../global/selectors';
 import captureEscKeyListener from '../../util/captureEscKeyListener';
 import resolveSlideTransitionName from '../../util/resolveSlideTransitionName';
+import { PERPS_REFRESH_INTERVAL } from './helpers/perpsRefresh';
 
 import useCurrentOrPrev from '../../hooks/useCurrentOrPrev';
+import useHideHomeToolbar from '../../hooks/useHideHomeToolbar';
 import useHistoryBack from '../../hooks/useHistoryBack';
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
-import usePerpsPolling, { PERPS_REFRESH_INTERVAL } from './hooks/usePerpsPolling';
+import usePolling from '../../hooks/usePolling';
 import usePerpsSnapshotPolling from './hooks/usePerpsSnapshotPolling';
 
 import Transition from '../ui/Transition';
@@ -70,7 +72,7 @@ function Futures({
   usePerpsSnapshotPolling(isActive && canRead);
 
   // Section titles and descriptions come translated from the backend. A wallet without Futures still browses markets.
-  usePerpsPolling(loadPerpsMarket, isActive, undefined, [lang.code]);
+  usePolling(loadPerpsMarket, isActive, undefined, [lang.code]);
 
   // New trades reach the history together with the positions, and unfinished operations are read back from the SDK
   // while the user can see them
@@ -79,7 +81,7 @@ function Futures({
     reconcilePerpsOperations();
   });
 
-  usePerpsPolling(refreshAccount, isActive && canRead, PERPS_REFRESH_INTERVAL, [lang.code]);
+  usePolling(refreshAccount, isActive && canRead, PERPS_REFRESH_INTERVAL, [lang.code]);
 
   // The market and the position are two states of one screen, so a position that opens, even on another device, or
   // closes switches between them. The last complete snapshot without the position means it has closed.
@@ -101,6 +103,8 @@ function Futures({
     }
   });
 
+  useHideHomeToolbar(Boolean(isActive && !isHomeScreen));
+
   useHistoryBack({ isActive, onBack: switchToWallet });
   useHistoryBack({ isActive: isActive && !isHomeScreen, onBack: closeFuturesScreen });
   // A market opened from a section is one level deeper, so Back returns to the section before the home screen
@@ -116,7 +120,7 @@ function Futures({
 
     switch (currentKey) {
       case Slide.Home:
-        return <Home onBackClick={handleBack} />;
+        return <Home />;
       case Slide.Section:
         return <SectionList sectionId={renderedSectionId!} isActive={isScreenActive} onBackClick={handleBack} />;
       case Slide.Market:

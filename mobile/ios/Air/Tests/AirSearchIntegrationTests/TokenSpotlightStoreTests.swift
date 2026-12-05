@@ -62,11 +62,11 @@ struct TokenSpotlightStoreTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let writer = TokenSpotlightStore(fileURL: url, index: RecordingTokenIndex())
         let reader = TokenSpotlightStore(fileURL: url, index: RecordingTokenIndex())
-        let token = ApiToken(slug: "non-default-token", name: "Saved Token", symbol: "SAVED", decimals: 6, chain: .ton)
+        let token = ApiToken(tokenId: "non-default-token", name: "Saved Token", symbol: "SAVED", decimals: 6, chain: .ton)
         try await writer.update([.init(entity: .init(token: token), priority: 8)])
-        #expect(await reader.entities().contains { $0.id == token.slug })
+        #expect(await reader.entities().contains { $0.id == token.tokenId })
         try await writer.update([])
-        #expect(await reader.entities().allSatisfy { $0.id != token.slug })
+        #expect(await reader.entities().allSatisfy { $0.id != token.tokenId })
     }
 
     @Test
@@ -74,10 +74,10 @@ struct TokenSpotlightStoreTests {
         guard #available(iOS 18.4, *) else { return }
         let index = RecordingTokenIndex()
         let store = TokenSpotlightStore(fileURL: nil, index: index)
-        var token = ApiToken(slug: "test-token", name: "Example", symbol: "EX", decimals: 6, chain: .ton, priceUsd: 1)
+        var token = ApiToken(tokenId: "test-token", name: "Example", symbol: "EX", decimals: 6, chain: .ton, priceUsd: 1)
         func entry() -> TokenSpotlightEntry { .init(entity: .init(token: token), priority: 8) }
         try await store.update([entry(), entry()])
-        #expect(await index.ids == [token.slug])
+        #expect(await index.ids == [token.tokenId])
         await index.clearEvents()
         token.priceUsd = 2
         try await store.update([entry()])
@@ -141,7 +141,7 @@ struct TokenSpotlightStoreTests {
         guard #available(iOS 18.4, *) else { return }
         let store = TokenSpotlightStore(fileURL: nil, index: RecordingTokenIndex())
         for n in 0..<25 {
-            try await store.recordOpened(.init(token: ApiToken(slug: "token-\(n)", name: "Token", symbol: "T", decimals: 6, chain: .ton)))
+            try await store.recordOpened(.init(token: ApiToken(tokenId: "token-\(n)", name: "Token", symbol: "T", decimals: 6, chain: .ton)))
         }
         #expect(await store.recentEntities().count == 20)
         let recent = try #require(await store.recentEntities().last)

@@ -92,6 +92,8 @@
   /* stylelint-disable-next-line plugin/whole-pixel */
   inset-inline-start: -0.03125rem;
 
+  display: inline-block;
+
   font-size: 0.8125rem;
   line-height: 0.625rem;
   color: var(--color-red-warning-text-70);

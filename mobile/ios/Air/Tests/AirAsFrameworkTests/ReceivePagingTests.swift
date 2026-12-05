@@ -18,21 +18,21 @@ final class ReceivePagingTests: XCTestCase {
         ])
         let tonWarning = "Send only GRAM or TON-based assets to this address. Sending other tokens will result in loss."
         let cases: [(ApiChain, String?, String)] = [
-            (.ton, ApiToken.MYCOIN.slug, "Send only GRAM, MY, or other TON-based assets to this address. Sending other tokens will result in loss."),
-            (.ton, ApiToken.TON_USDT.slug, "Send only GRAM, USD₮, or other TON-based assets to this address. Sending other tokens will result in loss."),
-            (.ton, ApiToken.TONCOIN.slug, tonWarning),
+            (.ton, ApiToken.MYCOIN.tokenId, "Send only GRAM, MY, or other TON-based assets to this address. Sending other tokens will result in loss."),
+            (.ton, ApiToken.TON_USDT.tokenId, "Send only GRAM, USD₮, or other TON-based assets to this address. Sending other tokens will result in loss."),
+            (.ton, ApiToken.TONCOIN.tokenId, tonWarning),
             (.ton, nil, tonWarning),
             (.ton, "unknown-token", tonWarning),
-            (.ton, ApiToken.ETH.slug, tonWarning),
-            (.ethereum, ApiToken.MYCOIN.slug, "Send only ETH or Ethereum-based assets to this address. Sending other tokens will result in loss."),
-            (.bitcoin, ApiToken.MYCOIN.slug, "Send only BTC to this address. Sending other tokens will result in loss."),
+            (.ton, ApiToken.ETH.tokenId, tonWarning),
+            (.ethereum, ApiToken.MYCOIN.tokenId, "Send only ETH or Ethereum-based assets to this address. Sending other tokens will result in loss."),
+            (.bitcoin, ApiToken.MYCOIN.tokenId, "Send only BTC to this address. Sending other tokens will result in loss."),
         ]
         try await withDependencies {
             $0.context = .preview
             $0.accountStore = .makePreview(accounts: [account], selectedAccountId: account.id)
         } operation: {
-            for (chain, tokenSlug, expectedWarning) in cases {
-                let receive = ReceiveVC(accountContext: AccountContext(accountId: account.id), chain: chain, buyingToken: tokenSlug)
+            for (chain, tokenId, expectedWarning) in cases {
+                let receive = ReceiveVC(accountContext: AccountContext(accountId: account.id), chain: chain, buyingToken: tokenId)
                 let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
                 window.rootViewController = UINavigationController(rootViewController: receive)
                 window.makeKeyAndVisible()
@@ -43,7 +43,7 @@ final class ReceivePagingTests: XCTestCase {
                 for _ in 0..<40 where findTokenWarning(in: page.view) == nil {
                     try await Task.sleep(for: .milliseconds(25))
                 }
-                XCTAssertEqual(findTokenWarning(in: page.view), expectedWarning, "\(chain): \(tokenSlug ?? "none")")
+                XCTAssertEqual(findTokenWarning(in: page.view), expectedWarning, "\(chain): \(tokenId ?? "none")")
             }
         }
     }

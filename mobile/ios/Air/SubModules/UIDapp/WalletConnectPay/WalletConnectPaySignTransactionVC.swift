@@ -238,7 +238,8 @@ private struct WalletConnectPaySignTransactionView: View {
         InsetList(topPadding: 24) {
             WalletConnectPayPaymentHeaderView(
                 merchant: request.merchant,
-                paymentInfo: request.paymentInfo
+                paymentInfo: request.paymentInfo,
+                paymentOptions: request.paymentOption.map { [$0] } ?? []
             )
             .padding(.horizontal, 16)
 
@@ -345,7 +346,7 @@ private struct WalletConnectPayTransferRow: View {
         }
 
         amounts.append(contentsOf: transfer.displayedAmounts(chain: chain, includeNativeFee: true).map {
-            $0.formatted(.defaultAdaptive, maxDecimals: 4)
+            $0.formatted(.defaultAdaptive, roundHalfUp: false)
         })
 
         return amounts.joined(separator: " + ")

@@ -16,7 +16,7 @@ const storages = {
 
 // These singletons live on globalThis so that duplicated bundle chunks share the same state.
 // Without this, split chunks each get their own module-local copies and storage context is lost.
-const STORAGE_GLOBALS_KEY = '__mtwStorageGlobals';
+const STORAGE_GLOBALS_KEY = '__mwStorageGlobals';
 
 type NodeFileStorageFactory = (config: NodeFileStorageConfig) => Storage;
 
@@ -65,7 +65,7 @@ export function getCurrentStorage() {
 
   const globals = getStorageGlobals();
 
-  if (isBrowserSingleRuntimeStorageAllowed() && globals.legacyStorage) {
+  if (isSingleRuntimeStorageAllowed() && globals.legacyStorage) {
     return globals.legacyStorage;
   }
 
@@ -81,11 +81,27 @@ export function withStorage<T>(storageInstance: Storage, fn: () => T) {
 export function configureStorage(storageConfig?: ApiStorageConfig) {
   const nextStorage = createStorage(storageConfig);
 
-  if (isBrowserSingleRuntimeStorageAllowed()) {
+  if (isSingleRuntimeStorageAllowed()) {
     getStorageGlobals().legacyStorage = nextStorage;
   }
 
   return nextStorage;
+}
+
+export async function mutateStorageItem(
+  storageInstance: Storage, name: StorageKey, mutate: (currentValue: any) => any,
+) {
+  if (storageInstance.mutateItem) {
+    return storageInstance.mutateItem(name, mutate);
+  }
+
+  const nextValue = mutate(await storageInstance.getItem(name));
+  if (nextValue !== undefined) {
+    await storageInstance.setItem(name, nextValue);
+  } else {
+    await storageInstance.removeItem(name);
+  }
+  return nextValue;
 }
 
 export default {
@@ -102,19 +118,7 @@ function createStorageFacade(resolveStorageInstance: () => Storage): Storage {
       return resolveStorageInstance().setItem(name, value);
     },
     async mutateItem(name, mutate) {
-      const storageInstance = resolveStorageInstance();
-
-      if (storageInstance.mutateItem) {
-        return storageInstance.mutateItem(name, mutate);
-      }
-
-      const nextValue = mutate(await storageInstance.getItem(name));
-      if (nextValue !== undefined) {
-        await storageInstance.setItem(name, nextValue);
-      } else {
-        await storageInstance.removeItem(name);
-      }
-      return nextValue;
+      return mutateStorageItem(resolveStorageInstance(), name, mutate);
     },
     removeItem(name) {
       return resolveStorageInstance().removeItem(name);
@@ -172,12 +176,6 @@ function resolveStorage(storageConfig: ApiStorageConfig) {
 }
 
 function createNodeFileStorage(storageConfig: NodeFileStorageConfig) {
-  const bundledNodeFileModule = loadBundledNodeFileStorageModule();
-
-  if (bundledNodeFileModule) {
-    return bundledNodeFileModule.createNodeFileStorage(storageConfig);
-  }
-
   const { nodeFileStorageFactory } = getStorageGlobals();
 
   if (!nodeFileStorageFactory) {
@@ -187,26 +185,6 @@ function createNodeFileStorage(storageConfig: NodeFileStorageConfig) {
   return nodeFileStorageFactory(storageConfig);
 }
 
-function loadBundledNodeFileStorageModule() {
-  const payloadDir = process.env.MTW_HEADLESS_BUNDLE_PAYLOAD_DIR;
-
-  if (!payloadDir) {
-    return undefined;
-  }
-
-  const modulePath = resolveBundledNodeFileModulePath(payloadDir);
-
-  if (typeof process.mainModule?.require !== 'function') {
-    return undefined;
-  }
-
-  return process.mainModule.require(modulePath) as typeof import('./nodeFile');
-}
-
-function resolveBundledNodeFileModulePath(payloadDir: string) {
-  return joinFilePath(payloadDir, 'nodeFile.cjs');
-}
-
 function getStorageContext() {
   const globals = getStorageGlobals();
 
@@ -214,30 +192,36 @@ function getStorageContext() {
     return globals.storageContext || undefined;
   }
 
-  const require = getNodeBuiltinRequire();
-
-  if (!require) {
-    globals.storageContext = false;
-    return undefined;
-  }
-
   try {
-    const { AsyncLocalStorage } = require('node:async_hooks') as typeof import('node:async_hooks');
+    const asyncHooks = loadAsyncHooks();
 
-    globals.storageContext = new AsyncLocalStorage<Storage>();
-    return globals.storageContext;
+    globals.storageContext = asyncHooks ? new asyncHooks.AsyncLocalStorage<Storage>() : false;
   } catch (_err) {
     globals.storageContext = false;
-    return undefined;
   }
+
+  return globals.storageContext || undefined;
 }
 
-function isBrowserSingleRuntimeStorageAllowed() {
+function loadAsyncHooks() {
+  // The headless runtime is an ES module bundle, where `require` does not exist
+  if (process.env.IS_HEADLESS === '1') {
+    return process.getBuiltinModule('node:async_hooks');
+  }
+
+  const require = getNodeBuiltinRequire();
+
+  return require ? require('node:async_hooks') as typeof import('node:async_hooks') : undefined;
+}
+
+function isSingleRuntimeStorageAllowed() {
   return typeof window !== 'undefined'
     || typeof document !== 'undefined'
     || typeof importScripts === 'function'
     || typeof WorkerGlobalScope !== 'undefined'
-    || Boolean(process.env.MTW_HEADLESS_BUNDLE_PAYLOAD_DIR);
+    // A headless process serves a single profile, so its one storage also covers callbacks that run
+    // outside a storage context, such as socket and timer handlers
+    || process.env.IS_HEADLESS === '1';
 }
 
 function getOptionalRequire() {
@@ -275,17 +259,6 @@ function getNodeBuiltinRequire() {
   }
 
   return getOptionalRequire();
-}
-
-function joinFilePath(directoryPath: string, fileName: string) {
-  if (!directoryPath) {
-    return fileName;
-  }
-
-  const separator = directoryPath.includes('\\') ? '\\' : '/';
-  const trimmedDirectoryPath = directoryPath.replace(/[\\/]+$/, '');
-
-  return `${trimmedDirectoryPath}${separator}${fileName}`;
 }
 
 type StorageContext = {

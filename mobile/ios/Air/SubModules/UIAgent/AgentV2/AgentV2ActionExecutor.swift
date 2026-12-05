@@ -37,7 +37,7 @@ final class AgentV2ActionExecutor {
             let chain = action.chain.flatMap(ApiChain.init(rawValue:))
             AppActions.showReceive(accountContext: accountContext, chain: chain)
         case .openStaking:
-            guard let tokenSlug = action.tokenSlug else { return }
+            guard let tokenId = action.tokenId else { return }
             let prefilledAmount: StakePrefilledAmount?
             switch action.stakeAmount?.kind {
             case .exact:
@@ -49,7 +49,7 @@ final class AgentV2ActionExecutor {
             }
             AppActions.showEarn(
                 accountContext: accountContext,
-                tokenSlug: tokenSlug,
+                tokenId: tokenId,
                 prefilledAmount: prefilledAmount
             )
         case .openSwap:
@@ -82,13 +82,13 @@ final class AgentV2ActionExecutor {
                 AppActions.showSendForm(accountContext: sendAccountContext, prefilledValues: .init())
             } else {
                 guard let deeplink = Deeplink(url: url),
-                      case .send(let chain, let address, let amount, let comment, let binaryPayload, let tokenSlug, let stateInit) = deeplink else {
+                      case .send(let chain, let address, let amount, let comment, let binaryPayload, let tokenId, let stateInit) = deeplink else {
                     showUnavailableAction()
                     return
                 }
                 // A link without `token` still names the network the resolver validated the recipient in
                 AppActions.showSendForm(accountContext: sendAccountContext, prefilledValues: .init(
-                    address: address, amount: amount, token: tokenSlug ?? chain.nativeToken.slug,
+                    address: address, amount: amount, token: tokenId ?? chain.nativeToken.tokenId,
                     commentOrMemo: comment, binaryPayload: binaryPayload, stateInit: stateInit,
                     isMaxAmount: action.isMaxAmount
                 ))
@@ -111,22 +111,22 @@ final class AgentV2ActionExecutor {
         swapAssets: [ApiToken]?
     ) -> (sellingToken: String?, buyingToken: String?, sellingAmount: Double?, buyingAmount: Double?)? {
         guard action.kind == .openSwap else { return nil }
-        for slug in [action.tokenInSlug, action.tokenOutSlug].compactMap({ $0 }) {
-            guard swapAssets?.contains(where: { $0.slug == slug }) == true else { return nil }
+        for tokenId in [action.tokenInId, action.tokenOutId].compactMap({ $0 }) {
+            guard swapAssets?.contains(where: { $0.tokenId == tokenId }) == true else { return nil }
         }
         let amount: Double?
         if let rawAmount = action.swapAmount {
             guard let value = Double(rawAmount), value.isFinite, value > 0,
                   let side = action.amountSide,
-                  (side == .source ? action.tokenInSlug : action.tokenOutSlug) != nil else { return nil }
+                  (side == .source ? action.tokenInId : action.tokenOutId) != nil else { return nil }
             amount = value
         } else {
             guard action.amountSide == nil else { return nil }
             amount = nil
         }
         return (
-            action.tokenInSlug,
-            action.tokenOutSlug,
+            action.tokenInId,
+            action.tokenOutId,
             action.amountSide == .source ? amount : nil,
             action.amountSide == .destination ? amount : nil
         )

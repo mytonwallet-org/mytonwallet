@@ -34,9 +34,9 @@
   color: var(--color-accent);
 }
 
-// Without WebGL, Android's lights: soft blue lights drift through the field and along its bottom and leading side, and
-// its border gives light, a bright core in a blue bloom spilling out over the background and in as a haze, with lit
-// stretches running along it
+// Without WebGL, Android's lights: soft blue lights wander over the field, one low along its bottom and two through
+// it, so neither side is favoured, and its border gives light, a bright core in a blue bloom spilling out over the
+// background and in as a haze, with lit stretches running along it
 .lights {
   position: absolute;
   inset: 0;
@@ -48,59 +48,65 @@
   box-shadow:
     inset 0 0 0 0.0625rem rgb(0 136 255 / 0.2),
     inset 0 -0.75rem 1.25rem -0.75rem rgb(0 136 255 / 0.35);
-
-  :global(html[dir="rtl"]) & {
-    transform: scaleX(-1);
-  }
 }
 
-// Each light sways on a track across the field, as Android's do on their sines
+// Each light sways on tracks across the whole field and up and down, each at its own pace, as Android's wander on
+// their sines, so together they turn up anywhere. Each glow starts them at a random point, `--agent-glow-offset`.
 .bottomTrack,
-.driftTrack {
+.driftTrack,
+.strayTrack {
   position: absolute;
   inset: 0;
   animation: agent-glow-sway-x var(--agent-glow-sway-duration) ease-in-out infinite alternate;
 }
 
 .driftRise,
-.sideTrack {
+.strayRise {
   position: absolute;
   inset: 0;
   animation: agent-glow-sway-y var(--agent-glow-sway-duration) ease-in-out infinite alternate;
 }
 
 .bottomTrack {
-  --agent-glow-sway: 50%;
+  --agent-glow-sway: 90%;
   --agent-glow-sway-duration: 2.86s;
 
-  animation-delay: -1.43s;
+  animation-delay: calc(-1.43s - var(--agent-glow-offset, 0s));
 }
 
 .driftTrack {
-  --agent-glow-sway: 65%;
+  --agent-glow-sway: 80%;
   --agent-glow-sway-duration: 4.25s;
 
-  animation-delay: -3.2s;
+  animation-delay: calc(-3.2s - var(--agent-glow-offset, 0s));
 }
 
 .driftRise {
   --agent-glow-sway: 55%;
   --agent-glow-sway-duration: 1.96s;
 
-  animation-delay: -0.98s;
+  animation-delay: calc(-0.98s - var(--agent-glow-offset, 0s));
 }
 
-.sideTrack {
-  --agent-glow-sway: 70%;
+.strayTrack {
+  --agent-glow-sway: 80%;
   --agent-glow-sway-duration: 3.49s;
 
-  animation-delay: -2.5s;
+  animation-delay: calc(-0.6s - var(--agent-glow-offset, 0s));
+}
+
+.strayRise {
+  --agent-glow-sway: 70%;
+  --agent-glow-sway-duration: 2.57s;
+
+  animation-delay: calc(-2.1s - var(--agent-glow-offset, 0s));
 }
 
 .bottomTrack,
 .driftTrack,
 .driftRise,
-.sideTrack,
+.strayTrack,
+.strayRise,
 .coreSweep,
 .bloomSweep {
   :global(html.animation-level-0) & {
@@ -115,7 +121,7 @@
 // A light is a gaussian drawn out to 2.5 sigma, centred where it stands
 .bottomLight,
 .driftLight,
-.sideLight {
+.strayLight {
   position: absolute;
   transform: translate(-50%, -50%);
   aspect-ratio: 1;
@@ -130,31 +136,31 @@
   );
 }
 
-// Along the bottom, from a tenth to six tenths of the width from the leading side
+// Along the bottom, from one side to the other
 .bottomLight {
   --agent-glow-light: 0.225;
 
   top: 100%;
-  left: 10%;
+  left: 5%;
   width: 8.75rem;
 }
 
-// Through the field, from a quarter to nine tenths of its width and from 45% of its height to its bottom
+// Through the field, from a tenth to nine tenths of its width and from 45% of its height to its bottom
 .driftLight {
   --agent-glow-light: 0.11;
 
   top: 45%;
-  left: 25%;
+  left: 10%;
   width: 12.5rem;
 }
 
-// Up and down the leading side, from 30% of the height to the bottom
-.sideLight {
+// Through the field, from a tenth to nine tenths of its width and from 30% of its height to its bottom
+.strayLight {
   --agent-glow-light: 0.175;
 
   top: 30%;
-  left: 0;
-  width: 6.875rem;
+  left: 10%;
+  width: 7.5rem;
 }
 
 // The bloom: a band 1.25rem wide astride the border, blurred, so it spills out over the background and in as a haze

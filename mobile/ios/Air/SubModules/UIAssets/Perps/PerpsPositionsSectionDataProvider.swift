@@ -10,9 +10,10 @@ public final class PerpsPositionsSectionDataProvider: ActivityListViewController
     public var data: PerpsPositionsDisplayData?
     public var onAction: ((PerpsHomeAction) -> Void)?
     public var sectionAccountId: String? { data?.accountID }
+    private let product: PerpsPositionsDisplayData.Product
     private let showsHeader: Bool
     private let previewLimit: Int?
-    private let topSpacing: CGFloat
+    public var topSpacing: CGFloat
     private var showAllID: String { id + ":all:" + (data?.accountID ?? "") }
     private var statusID: String { id + ":status:" + (data?.accountID ?? "") }
     private func rowID(_ positionID: String) -> String { id + ":position:" + (data?.accountID ?? "") + ":" + positionID }
@@ -28,17 +29,19 @@ public final class PerpsPositionsSectionDataProvider: ActivityListViewController
         return rows.count < data.positions.count ? rows + [showAllID] : rows
     }
 
-    public init(id: String, showsHeader: Bool = true, previewLimit: Int? = 5, topSpacing: CGFloat = 16) {
+    public init(id: String, product: PerpsPositionsDisplayData.Product = .futures, showsHeader: Bool = true, previewLimit: Int? = 5, topSpacing: CGFloat = 16) {
         self.id = id
+        self.product = product
         self.showsHeader = showsHeader
         self.previewLimit = previewLimit
         self.topSpacing = topSpacing
     }
 
     private lazy var positionRegistration = UICollectionView.CellRegistration<PerpsPositionCell, PerpsPositionRowDisplayData> { [weak self] cell, _, position in
-        cell.configure(position, isStale: self?.data?.isStale == true)
+        cell.configure(position, isStale: self?.data?.isStale == true, isDimmed: self?.data?.isDimmed == true)
         cell.configurationUpdateHandler = { cell, state in cell.isHighlighted = state.isHighlighted }
     }
+    private lazy var badgeRowCell: PerpsPositionsDisplayData.Product.RowCellDequeuer? = product.makeBadgeRowCell?(self)
     private lazy var showAllRegistration = UICollectionView.CellRegistration<WalletSeeAllCell, String> { [weak self] cell, _, _ in
         guard let self else { return }
         cell.baseBackgroundColor = .air.groupedItem
@@ -68,11 +71,12 @@ public final class PerpsPositionsSectionDataProvider: ActivityListViewController
         cell.backgroundConfiguration = background
     }
     private lazy var headerRegistration = UICollectionView.SupplementaryRegistration<InsetSectionHeaderCell>(elementKind: UICollectionView.elementKindSectionHeader) { [weak self] view, _, _ in
-        view.configure(title: lang("Open Positions"), topSpacing: self?.topSpacing ?? 0)
+        guard let self else { return }
+        view.configure(title: data?.title(for: product) ?? "", topSpacing: topSpacing)
     }
 
     public func prepareForUse() {
-        _ = positionRegistration; _ = showAllRegistration; _ = statusRegistration; _ = headerRegistration
+        _ = positionRegistration; _ = badgeRowCell; _ = showAllRegistration; _ = statusRegistration; _ = headerRegistration
     }
 
     public func makeLayoutSection(layoutEnvironment: NSCollectionLayoutEnvironment) -> NSCollectionLayoutSection? {
@@ -108,6 +112,9 @@ public final class PerpsPositionsSectionDataProvider: ActivityListViewController
 
     public func dequeueCell(_ collectionView: UICollectionView, _ indexPath: IndexPath, itemIdentifier: String) -> UICollectionViewCell {
         if let position = visiblePositions.first(where: { rowID($0.id) == itemIdentifier }) {
+            if position.badge != nil, let badgeRowCell {
+                return badgeRowCell(collectionView, indexPath, position)
+            }
             return collectionView.dequeueConfiguredReusableCell(using: positionRegistration, for: indexPath, item: position)
         }
         if itemIdentifier == showAllID {

@@ -28,6 +28,9 @@ enum SettingsMorphTiming {
     static let blurRadius: CGFloat = 6
     static let avatarSwap: (delay: Double, duration: Double) = (0.02, 0.16)
     static let avatarSwapBack: (delay: Double, duration: Double) = (0.08, 0.16)
+    /// Leaving the Dynamic Island, the avatar eases into its flight over about this long, so its join to the island
+    /// stretches before it parts, and then flies and lands on the usual curve, this much later
+    static let islandFlightEaseIn: Double = 0.06
 
     static let pressGlow: (avatar: CGFloat, glass: CGFloat, duration: Double) = (0.35, 0.6, 0.22)
 
@@ -53,13 +56,18 @@ struct SettingsMorphSource {
     }
 }
 
-@available(iOS 26, *)
+// UIKit throws when keyframing Liquid Glass geometry on iOS 26.0.x
+@available(iOS 26.1, *)
 @MainActor
 final class SettingsMorphTransition: NSObject, UIViewControllerAnimatedTransitioning {
     private let isPush: Bool
     private let source: SettingsMorphSource
     private weak var navigationController: UINavigationController?
     private var cleanup: (() -> Void)?
+    private var flightLink: CADisplayLink?
+    private var flightEasesIn = false
+    /// Moves the avatar to where it is at a frame's time and tells whether the flight is over
+    private var flightStep: ((CFTimeInterval) -> Bool)?
 
     private static let slide = MorphSpring(response: SettingsMorphTiming.response,
                                           damping: SettingsMorphTiming.slideDamping,
@@ -161,6 +169,7 @@ final class SettingsMorphTransition: NSObject, UIViewControllerAnimatedTransitio
             labels.transform = CGAffineTransform(scaleX: fold, y: 1)
         }
 
+        let T = SettingsMorphTiming.self
         let largeAvatar = settings.morphAvatarView
         let avatarState = settings.morphAvatarState(
             navigationBarMidY: navView.convert(CGPoint(x: 0, y: barMidY), to: settings.view).y
@@ -170,21 +179,51 @@ final class SettingsMorphTransition: NSObject, UIViewControllerAnimatedTransitio
         largeContent.config(with: AccountStore.account)
         let smallContent = IconView(size: source.avatarFrame.width)
         smallContent.config(with: AccountStore.account)
-        let flyer = WBlurredContentView()
-        flyer.translatesAutoresizingMaskIntoConstraints = true
-        flyer.bounds = CGRect(origin: .zero, size: largeFrame.size)
-        flyer.addSubview(largeContent)
-        flyer.addSubview(smallContent)
+        let flyer = UIView(frame: CGRect(origin: .zero, size: largeFrame.size))
+        let content = WBlurredContentView()
+        content.translatesAutoresizingMaskIntoConstraints = true
+        content.frame = flyer.bounds
+        flyer.addSubview(content)
+        content.addSubview(largeContent)
+        content.addSubview(smallContent)
         NSLayoutConstraint.activate([
-            largeContent.centerXAnchor.constraint(equalTo: flyer.centerXAnchor),
-            largeContent.centerYAnchor.constraint(equalTo: flyer.centerYAnchor),
-            smallContent.centerXAnchor.constraint(equalTo: flyer.centerXAnchor),
-            smallContent.centerYAnchor.constraint(equalTo: flyer.centerYAnchor),
+            largeContent.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            largeContent.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+            smallContent.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            smallContent.centerYAnchor.constraint(equalTo: content.centerYAnchor),
         ])
-        flyer.layoutIfNeeded()
+        content.layoutIfNeeded()
         let smallScale = source.avatarFrame.width / largeFrame.width
         smallContent.transform = CGAffineTransform(scaleX: 1 / smallScale, y: 1 / smallScale)
         overlay.addSubview(flyer)
+        // Sinking into the Dynamic Island, the avatar is shaded black from the island down and joined to the island like
+        // a liquid. The drop that draws it in Settings follows the flying avatar, so the join stretches and parts as the
+        // avatar leaves the island, or forms as it arrives, and the shade clears on the way.
+        var updateIslandDrop: ((CGPoint, CGFloat, CGFloat) -> Void)?
+        if avatarState.islandShade.top > 0, let island = avatarState.island {
+            clipToCircle(content)
+            let drop = AvatarIslandDropView(frame: overlay.bounds)
+            overlay.addSubview(drop)
+            let islandInOverlay = settings.view.convert(island, to: overlay)
+            let shade = avatarState.islandShade
+            let radius = largeFrame.width / 2
+            // Joined in Settings, the avatar pulls the join out as it leaves and parts from it a few frames later, or
+            // the join reaches out for it as it arrives
+            let stretches = drop.update(avatarCenter: largeFrame.center, avatarRadius: radius, island: islandInOverlay, shade: shade)
+            flightEasesIn = stretches && !isPush
+            updateIslandDrop = { center, scale, appearance in
+                let currentShade = (top: shade.top * appearance, bottom: shade.bottom * appearance)
+                // As in Settings, the avatar all black is left to the drop, which may then not cover its circle
+                content.isHidden = currentShade.bottom >= 1
+                drop.update(
+                    avatarCenter: center,
+                    avatarRadius: radius * scale,
+                    island: islandInOverlay,
+                    shade: currentShade,
+                    stretches: stretches
+                )
+            }
+        }
         let wasAvatarHidden = largeAvatar.isHidden
         largeAvatar.isHidden = true
 
@@ -194,7 +233,6 @@ final class SettingsMorphTransition: NSObject, UIViewControllerAnimatedTransitio
         let toTabs = isPush ? backFrame : source.segmentedFrame
         let fromAccount = isPush ? source.avatarGlassFrame : trailingFrame
         let toAccount = isPush ? trailingFrame : source.avatarGlassFrame
-        let T = SettingsMorphTiming.self
         let direction: CGFloat = isRTL ? -1 : 1
         let screenWidth = container.bounds.width * direction
         cleanup = {
@@ -238,7 +276,7 @@ final class SettingsMorphTransition: NSObject, UIViewControllerAnimatedTransitio
                 avatarGlow.backgroundColor = .white
                 avatarGlow.layer.cornerRadius = flyer.bounds.width / 2
                 avatarGlow.alpha = T.pressGlow.avatar * glow
-                flyer.addSubview(avatarGlow)
+                content.addSubview(avatarGlow)
                 glows.append(avatarGlow)
             }
             let pressedGlass = isPush ? accountGlass : tabsGlass
@@ -256,14 +294,21 @@ final class SettingsMorphTransition: NSObject, UIViewControllerAnimatedTransitio
             fromView.transform = fromTransform.translatedBy(x: (self.isPush ? -screenWidth * T.parallax : screenWidth) * progress, y: 0)
         }, completion: pieceDone)
 
-        CATransaction.begin()
-        CATransaction.setCompletionBlock(pieceDone)
-        animateFlight(of: flyer,
-                      from: isPush ? source.avatarFrame.center : largeFrame.center,
-                      to: isPush ? largeFrame.center : source.avatarFrame.center,
-                      fromScale: isPush ? smallScale * lift : 1, toScale: isPush ? 1 : smallScale,
-                      settingsAlpha: avatarState.alpha, settingsBlur: avatarState.blurRadius)
-        CATransaction.commit()
+        let start = isPush ? source.avatarFrame.center : largeFrame.center
+        let end = isPush ? largeFrame.center : source.avatarFrame.center
+        let fromScale = isPush ? smallScale * lift : 1
+        let toScale = isPush ? 1 : smallScale
+        if let updateIslandDrop {
+            // The shaded avatar stays opaque, even within the island, where it is black on black
+            stepFlight(of: flyer, content: content, from: start, to: end, fromScale: fromScale, toScale: toScale,
+                       settingsBlur: avatarState.blurRadius, onFrame: updateIslandDrop, completion: pieceDone)
+        } else {
+            CATransaction.begin()
+            CATransaction.setCompletionBlock(pieceDone)
+            animateFlight(of: flyer, content: content, from: start, to: end, fromScale: fromScale, toScale: toScale,
+                          settingsAlpha: avatarState.alpha, settingsBlur: avatarState.blurRadius)
+            CATransaction.commit()
+        }
     }
 
     func animationEnded(_ transitionCompleted: Bool) {
@@ -271,6 +316,9 @@ final class SettingsMorphTransition: NSObject, UIViewControllerAnimatedTransitio
     }
 
     private func finish() {
+        flightLink?.invalidate()
+        flightLink = nil
+        flightStep = nil
         let cleanup = cleanup
         self.cleanup = nil
         cleanup?()
@@ -460,48 +508,99 @@ final class SettingsMorphTransition: NSObject, UIViewControllerAnimatedTransitio
         )
     }
 
-    private func animateFlight(of view: WBlurredContentView, from start: CGPoint, to end: CGPoint,
-                               fromScale: CGFloat, toScale: CGFloat, settingsAlpha: CGFloat, settingsBlur: CGFloat) {
-        let T = SettingsMorphTiming.self
-        let across = Self.slide
-        let vertical = vertical
-        let scale = scale
-        let duration = [across, vertical, scale].map(\.settlingDuration).max() ?? across.settlingDuration
+    private var flightDuration: Double {
+        ([Self.slide, vertical, scale].map(\.settlingDuration).max() ?? Self.slide.settlingDuration)
+            + (flightEasesIn ? SettingsMorphTiming.islandFlightEaseIn : 0)
+    }
 
-        let n = T.keyframeCount
-        let times = (0...n).map { Double($0) / Double(n) }
-        func at(_ s: MorphSpring, _ t: Double) -> CGFloat { CGFloat(s.value(at: t * duration)) }
-        var positions: [Any] = times.map { t in
-            NSValue(cgPoint: CGPoint(
-                x: start.x + (end.x - start.x) * at(across, t),
-                y: start.y + (end.y - start.y) * at(vertical, t)))
+    /// Clips the avatar to its circle, as Settings does while the avatar sinks into the Dynamic Island, so its blur
+    /// stays within the island's black
+    private func clipToCircle(_ content: UIView) {
+        let circle = CAShapeLayer()
+        circle.path = UIBezierPath(ovalIn: content.bounds).cgPath
+        content.layer.mask = circle
+    }
+
+    /// Where the avatar is `time` into its flight, and how much it still looks as it does in Settings
+    private func getFlightFrame(at time: Double, from start: CGPoint, to end: CGPoint, fromScale: CGFloat,
+                                toScale: CGFloat) -> (center: CGPoint, scale: CGFloat, appearance: CGFloat) {
+        // Exact end values, so nothing shifts when the real avatar takes over
+        guard time < flightDuration else { return (end, toScale, isPush ? 1 : 0) }
+        // Starts at rest and lags the usual curve by the ease-in once up to speed
+        let easeIn = SettingsMorphTiming.islandFlightEaseIn
+        let springTime = flightEasesIn ? time - easeIn * (1 - exp(-time / easeIn)) : time
+        let progress = CGFloat(scale.value(at: springTime))
+        let center = CGPoint(
+            x: start.x + (end.x - start.x) * CGFloat(Self.slide.value(at: springTime)),
+            y: start.y + (end.y - start.y) * CGFloat(vertical.value(at: springTime))
+        )
+        let shownProgress = min(1, max(0, progress))
+        return (center, fromScale + (toScale - fromScale) * progress, isPush ? shownProgress : 1 - shownProgress)
+    }
+
+    private func animateFlight(of view: UIView, content: WBlurredContentView, from start: CGPoint, to end: CGPoint,
+                               fromScale: CGFloat, toScale: CGFloat, settingsAlpha: CGFloat, settingsBlur: CGFloat) {
+        let n = SettingsMorphTiming.keyframeCount
+        let duration = flightDuration
+        let frames = (0...n).map {
+            getFlightFrame(at: duration * Double($0) / Double(n), from: start, to: end, fromScale: fromScale, toScale: toScale)
         }
-        var scales: [Any] = times.map { t in
-            NSNumber(value: Double(fromScale + (toScale - fromScale) * at(scale, t)))
-        }
-        var appearance: [CGFloat] = times.map { t in
-            let progress = min(1, max(0, at(scale, t)))
-            return isPush ? progress : 1 - progress
-        }
-        appearance[n] = isPush ? 1 : 0
-        let opacity: [Any] = appearance.map { NSNumber(value: Double(1 + (settingsAlpha - 1) * $0)) }
-        let blur: [Any] = appearance.map { NSNumber(value: Double(settingsBlur * $0)) }
         view.alpha = isPush ? settingsAlpha : 1
-        view.blurRadius = isPush ? settingsBlur : 0
-        // Exact end values, so nothing shifts when the real avatar takes over.
-        positions[n] = NSValue(cgPoint: end)
-        scales[n] = NSNumber(value: Double(toScale))
+        content.blurRadius = isPush ? settingsBlur : 0
         view.center = end
         view.transform = CGAffineTransform(scaleX: toScale, y: toScale)
-        let keyTimes = times.map { NSNumber(value: $0) }
-        for (keyPath, values) in [("position", positions), ("transform.scale", scales), ("opacity", opacity), ("filters.gaussianBlur.inputRadius", blur)] {
+        let keyTimes = (0...n).map { NSNumber(value: Double($0) / Double(n)) }
+        let animations: [(layer: CALayer, keyPath: String, values: [Any])] = [
+            (view.layer, "position", frames.map { NSValue(cgPoint: $0.center) }),
+            (view.layer, "transform.scale", frames.map { NSNumber(value: Double($0.scale)) }),
+            (view.layer, "opacity", frames.map { NSNumber(value: Double(1 + (settingsAlpha - 1) * $0.appearance)) }),
+            (content.layer, "filters.gaussianBlur.inputRadius", frames.map { NSNumber(value: Double(settingsBlur * $0.appearance)) }),
+        ]
+        for (layer, keyPath, values) in animations {
             let animation = CAKeyframeAnimation(keyPath: keyPath)
             animation.values = values
             animation.keyTimes = keyTimes
             animation.calculationMode = .linear
             animation.duration = duration
-            view.layer.add(animation, forKey: keyPath)
+            layer.add(animation, forKey: keyPath)
         }
+    }
+
+    /// Flies the avatar frame by frame, so `onFrame` can draw what has to match its position in the same frame
+    private func stepFlight(of view: UIView, content: WBlurredContentView, from start: CGPoint, to end: CGPoint,
+                            fromScale: CGFloat, toScale: CGFloat, settingsBlur: CGFloat,
+                            onFrame: @escaping (CGPoint, CGFloat, CGFloat) -> Void, completion: @escaping () -> Void) {
+        let duration = flightDuration
+        // From the first frame the flight gets, as setting the transition up delays it
+        var startTime: CFTimeInterval?
+        let apply = { [unowned self] (time: Double) in
+            let frame = getFlightFrame(at: time, from: start, to: end, fromScale: fromScale, toScale: toScale)
+            view.center = frame.center
+            view.transform = CGAffineTransform(scaleX: frame.scale, y: frame.scale)
+            content.blurRadius = settingsBlur * frame.appearance
+            onFrame(frame.center, frame.scale, frame.appearance)
+        }
+        apply(0)
+        flightStep = { timestamp in
+            let start = startTime ?? timestamp
+            startTime = start
+            let time = timestamp - start
+            apply(time)
+            guard time >= duration else { return false }
+            completion()
+            return true
+        }
+        let link = CADisplayLink(target: self, selector: #selector(advanceFlight))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        flightLink = link
+    }
+
+    @objc private func advanceFlight(_ link: CADisplayLink) {
+        guard let flightStep, flightStep(link.targetTimestamp) else { return }
+        link.invalidate()
+        flightLink = nil
+        self.flightStep = nil
     }
 }
 

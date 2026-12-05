@@ -241,6 +241,26 @@ struct ApiAgentV2ThreadCreateRequest: Encodable, Equatable, Sendable {
     var digest: ApiAgentV2ThreadDigestRequest? = nil
 }
 
+/// The device's push token as the SDK keeps it for support's replies
+struct ApiAgentV2SupportPushToken: Encodable, Sendable {
+    let platform: String
+    let token: String
+}
+
+/// When support replies: within `replyMinutes`, whole five minutes, while someone is on shift, or from `backAt`, a time in
+/// milliseconds, otherwise
+public struct ApiAgentV2SupportReplyTime: Codable, Equatable, Sendable {
+    public let isOnShift: Bool
+    public let replyMinutes: Int?
+    public let backAt: Double?
+
+    public init(isOnShift: Bool, replyMinutes: Int? = nil, backAt: Double? = nil) {
+        self.isOnShift = isOnShift
+        self.replyMinutes = replyMinutes
+        self.backAt = backAt
+    }
+}
+
 public struct ApiAgentV2ThreadSupport: Codable, Equatable, Hashable, Sendable {
     public enum State: String, Codable, Equatable, Hashable, Sendable {
         case waiting, `operator`, closed
@@ -248,10 +268,13 @@ public struct ApiAgentV2ThreadSupport: Codable, Equatable, Hashable, Sendable {
 
     public let state: State
     public let lastOperatorMessageAt: String?
+    /// The user's rating of the latest closed request
+    public let rating: ApiAgentV2AnswerFeedback?
 
-    public init(state: State, lastOperatorMessageAt: String? = nil) {
+    public init(state: State, lastOperatorMessageAt: String? = nil, rating: ApiAgentV2AnswerFeedback? = nil) {
         self.state = state
         self.lastOperatorMessageAt = lastOperatorMessageAt
+        self.rating = rating
     }
 }
 
@@ -435,7 +458,7 @@ public struct ApiAgentV2TranscriptionResponse: Codable, Equatable, Sendable {
     public let outcome: Outcome
     public let text: String?
 
-    public init(protocolVersion: Int = 3, outcome: Outcome, text: String? = nil) {
+    public init(protocolVersion: Int = 4, outcome: Outcome, text: String? = nil) {
         self.protocolVersion = protocolVersion
         self.outcome = outcome
         self.text = text
@@ -447,6 +470,8 @@ public enum ApiAgentV2ErrorCode: String, Codable, Equatable, Hashable, Sendable 
     case invalidEvent = "invalid_event"
     case clientUpdateRequired = "client_update_required"
     case supportEscalationRateLimited = "support_escalation_rate_limited"
+    /// A message names a file the server no longer has, as one no message took within an hour of its upload
+    case attachmentInvalid = "attachment_invalid"
     case networkError = "network_error"
     case deviceIdInvalid = "device_id_invalid"
     case deviceTokenMissing = "device_token_missing"
@@ -483,6 +508,8 @@ public enum ApiAgentV2ErrorCode: String, Codable, Equatable, Hashable, Sendable 
     case followupReferenceInvalid = "followup_reference_invalid"
     case feedbackTargetInvalid = "feedback_target_invalid"
     case feedbackRevisionConflict = "feedback_revision_conflict"
+    /// Nothing is left to rate of a support request, as once it reopened
+    case supportRatingUnavailable = "support_rating_unavailable"
     case recordingTooLarge = "recording_too_large"
     case audioUnreadable = "audio_unreadable"
     case transcriptionUnavailable = "transcription_unavailable"
@@ -495,6 +522,8 @@ public enum ApiAgentV2ErrorCode: String, Codable, Equatable, Hashable, Sendable 
     case emptyResponse = "empty_response"
     case internalError = "internal_error"
     case profileDeleted = "profile_deleted"
+    /// The SDK's own refusal of what needs the user's consent to the Agent
+    case consentRequired = "consent_required"
 }
 
 public struct ApiAgentV2MutationError: Codable, Equatable, Error, Sendable {
@@ -636,7 +665,7 @@ public struct ApiAgentV2PersistedAction: Codable, Equatable, Hashable, Sendable 
 }
 
 public struct ApiAgentV2AssetIdentity: Codable, Equatable, Hashable, Sendable {
-    public let slug: String
+    public let tokenId: String
     public let chain: String
     public let symbol: String
     public let name: String?
@@ -644,14 +673,14 @@ public struct ApiAgentV2AssetIdentity: Codable, Equatable, Hashable, Sendable {
     public let decimals: Int?
 
     public init(
-        slug: String,
+        tokenId: String,
         chain: String,
         symbol: String,
         name: String?,
         tokenAddress: String?,
         decimals: Int?
     ) {
-        self.slug = slug
+        self.tokenId = tokenId
         self.chain = chain
         self.symbol = symbol
         self.name = name
@@ -856,10 +885,12 @@ public enum ApiAgentV2SupportEventCode: String, Codable, Equatable, Hashable, Se
     case supportRequested = "support_requested"
     case operatorJoined = "operator_joined"
     case supportClosed = "support_closed"
+    /// Support asked for the app's logs, which the user then shares as a file
+    case logsRequested = "logs_requested"
 }
 
 public enum ApiAgentV2SupportClosedReason: String, Codable, Equatable, Hashable, Sendable {
-    case `operator`, inactivity
+    case `operator`, inactivity, user
 }
 
 public enum ApiAgentV2PersistedMessageStatus: String, Codable, Equatable, Hashable, Sendable {
@@ -875,6 +906,61 @@ public struct ApiAgentV2AnswerFeedbackResponse: Codable, Equatable, Sendable {
     public let protocolVersion: Int
     /// The rating the server keeps, absent once it is withdrawn
     public let feedback: ApiAgentV2AnswerFeedback?
+}
+
+public enum ApiAgentV2AttachmentKind: String, Codable, Equatable, Hashable, Sendable {
+    case image, logs, video
+}
+
+/// A file of a message to or from support; `url` stops working at `urlExpiresAt`, which a history refetch renews
+public struct ApiAgentV2Attachment: Codable, Equatable, Hashable, Sendable {
+    public let id: String
+    public let kind: ApiAgentV2AttachmentKind
+    public let mime: String
+    public let fileName: String?
+    public let byteSize: Int
+    public let width: Int?
+    public let height: Int?
+    public let durationMs: Int?
+    public let url: String
+    public let urlExpiresAt: String
+    /// The server removed the file, as some time after its ticket closed; its `url` no longer serves it
+    public let isRemoved: Bool?
+
+    public init(
+        id: String,
+        kind: ApiAgentV2AttachmentKind,
+        mime: String,
+        fileName: String? = nil,
+        byteSize: Int,
+        width: Int? = nil,
+        height: Int? = nil,
+        durationMs: Int? = nil,
+        url: String,
+        urlExpiresAt: String,
+        isRemoved: Bool? = nil
+    ) {
+        self.id = id
+        self.kind = kind
+        self.mime = mime
+        self.fileName = fileName
+        self.byteSize = byteSize
+        self.width = width
+        self.height = height
+        self.durationMs = durationMs
+        self.url = url
+        self.urlExpiresAt = urlExpiresAt
+        self.isRemoved = isRemoved
+    }
+}
+
+/// An attachment that fails to decode, as one of a kind this app doesn't know, is left out of its message
+private struct ApiAgentV2LossyAttachment: Decodable {
+    let value: ApiAgentV2Attachment?
+
+    init(from decoder: Decoder) throws {
+        value = try? ApiAgentV2Attachment(from: decoder)
+    }
 }
 
 public struct ApiAgentV2PersistedMessage: Codable, Equatable, Hashable, Sendable {
@@ -895,10 +981,12 @@ public struct ApiAgentV2PersistedMessage: Codable, Equatable, Hashable, Sendable
     public let author: ApiAgentV2OperatorAuthor?
     public let code: ApiAgentV2SupportEventCode?
     public let reason: ApiAgentV2SupportClosedReason?
+    /// The files of a message of the user or an operator in a chat support has
+    public let attachments: [ApiAgentV2Attachment]?
 
     private enum CodingKeys: String, CodingKey {
         case id, threadId, role, status, content, createdAt, runId, responseLanguage, error, actions, followups, feedback, newsPost
-        case text, author, code, reason, textFormat, widget
+        case text, author, code, reason, attachments, textFormat, widget
     }
 
     public init(from decoder: Decoder) throws {
@@ -933,6 +1021,9 @@ public struct ApiAgentV2PersistedMessage: Codable, Equatable, Hashable, Sendable
         author = try container.decodeIfPresent(ApiAgentV2OperatorAuthor.self, forKey: .author)
         code = try container.decodeIfPresent(String.self, forKey: .code).flatMap(ApiAgentV2SupportEventCode.init(rawValue:))
         reason = try container.decodeIfPresent(ApiAgentV2SupportClosedReason.self, forKey: .reason)
+        let attachments = (try? container.decodeIfPresent([ApiAgentV2LossyAttachment].self, forKey: .attachments))?
+            .compactMap(\.value)
+        self.attachments = attachments?.isEmpty == false ? attachments : nil
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -954,6 +1045,7 @@ public struct ApiAgentV2PersistedMessage: Codable, Equatable, Hashable, Sendable
         try container.encodeIfPresent(author, forKey: .author)
         try container.encodeIfPresent(code, forKey: .code)
         try container.encodeIfPresent(reason, forKey: .reason)
+        try container.encodeIfPresent(attachments, forKey: .attachments)
     }
 }
 
@@ -1030,6 +1122,8 @@ public struct ApiAgentV2StarterHint: Decodable, Equatable, Hashable, Sendable {
         case stakingYield = "staking.yield"
         case stakingOptions = "staking.options"
         case learnMultisend = "learn.multisend"
+        case learnTips = "learn.tips"
+        case learnFunFact = "learn.fun_fact"
         case actionSwap = "action.swap"
         case actionSend = "action.send"
         case actionStake = "action.stake"
@@ -1053,7 +1147,11 @@ public enum ApiAgentV2HintWalletState: String, Encodable, Equatable, Sendable {
     case funded, empty
 }
 
-/// One hint per group, picked anew on every call
+public enum ApiAgentV2SupportHandoffStatus: String, Decodable, Sendable {
+    case available, disabled
+}
+
+/// Starter hints ordered with one per eligible group first
 public struct ApiAgentV2StarterHints: Decodable, Equatable, Sendable {
     private struct LossyHint: Decodable {
         let value: ApiAgentV2StarterHint?
@@ -1082,7 +1180,7 @@ public struct ApiAgentV2StarterHints: Decodable, Equatable, Sendable {
 }
 
 public struct ApiAgentV2HostAsset: Codable, Equatable, Sendable {
-    public let slug: String
+    public let tokenId: String
     public let chain: String
     public let symbol: String
     public let name: String?
@@ -1092,7 +1190,7 @@ public struct ApiAgentV2HostAsset: Codable, Equatable, Sendable {
     public let percentChange24h: String?
 
     public init(
-        slug: String,
+        tokenId: String,
         chain: String,
         symbol: String,
         name: String?,
@@ -1101,7 +1199,7 @@ public struct ApiAgentV2HostAsset: Codable, Equatable, Sendable {
         priceUsd: String? = nil,
         percentChange24h: String? = nil
     ) {
-        self.slug = slug
+        self.tokenId = tokenId
         self.chain = chain
         self.symbol = symbol
         self.name = name
@@ -1160,6 +1258,8 @@ public struct ApiAgentV2HostPosition: Codable, Equatable, Sendable {
     public let kind: String
     public let chain: String
     public let label: String
+    /// An NFT's own address; the SDK derives the token ID the agent accepts from it
+    public let nftAddress: String?
     public let asset: ApiAgentV2HostAsset?
     public let quantity: String?
     public let valuationStatus: String
@@ -1177,6 +1277,7 @@ public struct ApiAgentV2HostPosition: Codable, Equatable, Sendable {
         kind: String,
         chain: String,
         label: String,
+        nftAddress: String? = nil,
         asset: ApiAgentV2HostAsset? = nil,
         quantity: String? = nil,
         valuationStatus: String,
@@ -1193,6 +1294,7 @@ public struct ApiAgentV2HostPosition: Codable, Equatable, Sendable {
         self.kind = kind
         self.chain = chain
         self.label = label
+        self.nftAddress = nftAddress
         self.asset = asset
         self.quantity = quantity
         self.valuationStatus = valuationStatus
@@ -1278,6 +1380,8 @@ public struct ApiAgentV2HostUiCapabilities: Codable, Equatable, Sendable {
     public let supportsSendRecipientWithoutAsset: Bool?
     /// The host shows live support in the chat, so the SDK tells the Agent it can hand the chat over to support
     public let supportsSupportHandoff: Bool?
+    /// The host shows and sends the files of a chat support has, so the SDK opts in to them
+    public let supportsSupportAttachments: Bool?
 
     public init(
         supportedActions: [String],
@@ -1287,7 +1391,8 @@ public struct ApiAgentV2HostUiCapabilities: Codable, Equatable, Sendable {
         supportsMessageEdit: Bool,
         supportsRegenerate: Bool,
         supportsSendRecipientWithoutAsset: Bool? = nil,
-        supportsSupportHandoff: Bool? = nil
+        supportsSupportHandoff: Bool? = nil,
+        supportsSupportAttachments: Bool? = nil
     ) {
         self.supportedActions = supportedActions
         self.supportsFollowups = supportsFollowups
@@ -1297,6 +1402,7 @@ public struct ApiAgentV2HostUiCapabilities: Codable, Equatable, Sendable {
         self.supportsRegenerate = supportsRegenerate
         self.supportsSendRecipientWithoutAsset = supportsSendRecipientWithoutAsset
         self.supportsSupportHandoff = supportsSupportHandoff
+        self.supportsSupportAttachments = supportsSupportAttachments
     }
 }
 
@@ -1359,20 +1465,24 @@ public struct ApiAgentV2HostContext: Codable, Equatable, Sendable {
 }
 
 public enum ApiAgentV2RunInput: Encodable, Equatable, Sendable {
-    case append(text: String)
+    /// `attachmentIds` names files uploaded to the thread's open support ticket, with which `text` may be empty
+    case append(text: String, attachmentIds: [String] = [])
     case edit(targetUserMessageId: String, text: String)
     case regenerate(targetAssistantMessageId: String)
 
     private enum CodingKeys: String, CodingKey {
-        case kind, text, targetUserMessageId, targetAssistantMessageId
+        case kind, text, attachmentIds, targetUserMessageId, targetAssistantMessageId
     }
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         switch self {
-        case .append(let text):
+        case .append(let text, let attachmentIds):
             try container.encode("append", forKey: .kind)
             try container.encode(text, forKey: .text)
+            if !attachmentIds.isEmpty {
+                try container.encode(attachmentIds, forKey: .attachmentIds)
+            }
         case .edit(let messageId, let text):
             try container.encode("edit", forKey: .kind)
             try container.encode(messageId, forKey: .targetUserMessageId)
@@ -1386,12 +1496,12 @@ public enum ApiAgentV2RunInput: Encodable, Equatable, Sendable {
 
 public enum ApiAgentV2EntryPoint: Codable, Equatable, Sendable {
     public struct TokenAsset: Codable, Equatable, Sendable {
-        public let slug: String
+        public let tokenId: String
         public let chain: String
         public let tokenAddress: String?
 
-        public init(slug: String, chain: String, tokenAddress: String?) {
-            self.slug = slug
+        public init(tokenId: String, chain: String, tokenAddress: String?) {
+            self.tokenId = tokenId
             self.chain = chain
             self.tokenAddress = tokenAddress
         }
@@ -1664,13 +1774,13 @@ public struct ApiAgentV2ResolvedAction: Codable, Equatable, Sendable {
 
     public let kind: Kind
     public let chain: String?
-    public let tokenSlug: String?
+    public let tokenId: String?
     public let toAddress: String?
     public let range: String?
     public let productId: String?
     public let stakeAmount: StakeAmount?
-    public let tokenInSlug: String?
-    public let tokenOutSlug: String?
+    public let tokenInId: String?
+    public let tokenOutId: String?
     public let swapAmount: String?
     public let amountSide: AmountSide?
     public let url: String?
@@ -1680,20 +1790,20 @@ public struct ApiAgentV2ResolvedAction: Codable, Equatable, Sendable {
     public let inactiveReason: InactiveReason?
 
     private enum CodingKeys: String, CodingKey {
-        case kind, chain, tokenSlug, toAddress, range
-        case productId, tokenInSlug, tokenOutSlug, amount, amountSide, url, isMaxAmount, reason
+        case kind, chain, tokenId, toAddress, range
+        case productId, tokenInId, tokenOutId, amount, amountSide, url, isMaxAmount, reason
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         kind = try container.decode(Kind.self, forKey: .kind)
         chain = try container.decodeIfPresent(String.self, forKey: .chain)
-        tokenSlug = try container.decodeIfPresent(String.self, forKey: .tokenSlug)
+        tokenId = try container.decodeIfPresent(String.self, forKey: .tokenId)
         toAddress = try container.decodeIfPresent(String.self, forKey: .toAddress)
         range = try container.decodeIfPresent(String.self, forKey: .range)
         productId = try container.decodeIfPresent(String.self, forKey: .productId)
-        tokenInSlug = try container.decodeIfPresent(String.self, forKey: .tokenInSlug)
-        tokenOutSlug = try container.decodeIfPresent(String.self, forKey: .tokenOutSlug)
+        tokenInId = try container.decodeIfPresent(String.self, forKey: .tokenInId)
+        tokenOutId = try container.decodeIfPresent(String.self, forKey: .tokenOutId)
         amountSide = try container.decodeIfPresent(AmountSide.self, forKey: .amountSide)
         url = try container.decodeIfPresent(String.self, forKey: .url)
         isMaxAmount = try container.decodeIfPresent(Bool.self, forKey: .isMaxAmount) ?? false
@@ -1714,12 +1824,12 @@ public struct ApiAgentV2ResolvedAction: Codable, Equatable, Sendable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(kind, forKey: .kind)
         try container.encodeIfPresent(chain, forKey: .chain)
-        try container.encodeIfPresent(tokenSlug, forKey: .tokenSlug)
+        try container.encodeIfPresent(tokenId, forKey: .tokenId)
         try container.encodeIfPresent(toAddress, forKey: .toAddress)
         try container.encodeIfPresent(range, forKey: .range)
         try container.encodeIfPresent(productId, forKey: .productId)
-        try container.encodeIfPresent(tokenInSlug, forKey: .tokenInSlug)
-        try container.encodeIfPresent(tokenOutSlug, forKey: .tokenOutSlug)
+        try container.encodeIfPresent(tokenInId, forKey: .tokenInId)
+        try container.encodeIfPresent(tokenOutId, forKey: .tokenOutId)
         try container.encodeIfPresent(amountSide, forKey: .amountSide)
         try container.encodeIfPresent(url, forKey: .url)
         if isMaxAmount {
@@ -1845,6 +1955,9 @@ public enum ApiAgentV2ClientUpdate: Decodable, Sendable {
     case walletAuthorityChanged(threadId: String?, preservesActiveRuns: Bool)
     case walletContextChanged
     case threadChanged(threadId: String, thread: ApiAgentV2ThreadSummary)
+    case supportChanged(threadId: String)
+    case supportEventsState(isOpen: Bool)
+    case unknown
 
     public struct Bound: Decodable, Equatable, Sendable {
         public let clientRunId: String
@@ -1855,7 +1968,7 @@ public enum ApiAgentV2ClientUpdate: Decodable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case kind, generation, clientRunId, runId, threadId, threadRevision, messageId, inputMessageId, delta, finishReason, contentKind, responseLanguage
         case action, items, content, code, retryable, resetAt, availability, quota, thread
-        case toolCallId, toolName, operation, status, event, tables, tableReferences, link, preservesActiveRuns
+        case toolCallId, toolName, operation, status, event, tables, tableReferences, link, preservesActiveRuns, isOpen
     }
 
     public init(from decoder: Decoder) throws {
@@ -1980,8 +2093,116 @@ public enum ApiAgentV2ClientUpdate: Decodable, Sendable {
                 threadId: container.decode(String.self, forKey: .threadId),
                 thread: container.decode(ApiAgentV2ThreadSummary.self, forKey: .thread)
             )
+        case "supportChanged":
+            self = try .supportChanged(threadId: container.decode(String.self, forKey: .threadId))
+        case "supportEventsState":
+            self = try .supportEventsState(isOpen: container.decode(Bool.self, forKey: .isOpen))
         default:
-            throw DecodingError.dataCorruptedError(forKey: .kind, in: container, debugDescription: "Unsupported Agent V2 update")
+            self = .unknown
         }
+    }
+}
+
+public enum ApiAgentV2SupportAttachmentsStatus: String, Decodable, Sendable {
+    case available, disabled
+}
+
+/// A file, at most 2 MiB, for the open support ticket of `threadId`, which a message then names by its id
+public struct ApiAgentV2SupportAttachmentUpload: Encodable, Sendable {
+    public let threadId: String
+    public let kind: ApiAgentV2AttachmentKind
+    public let mime: String
+    public let fileName: String?
+    public let dataBase64: String
+
+    public init(threadId: String, kind: ApiAgentV2AttachmentKind, mime: String, fileName: String?, dataBase64: String) {
+        self.threadId = threadId
+        self.kind = kind
+        self.mime = mime
+        self.fileName = fileName
+        self.dataBase64 = dataBase64
+    }
+}
+
+public struct ApiAgentV2SupportAttachmentUploadResponse: Decodable, Sendable {
+    public let attachmentId: String
+}
+
+/// Starts a file for the open support ticket of `threadId` that goes in chunks, as a video always does
+public struct ApiAgentV2SupportUploadBegin: Encodable, Sendable {
+    public let threadId: String
+    public let kind: ApiAgentV2AttachmentKind
+    public let mime: String
+    public let fileName: String?
+    public let byteSize: Int
+    public let width: Int?
+    public let height: Int?
+    public let durationMs: Int?
+
+    public init(
+        threadId: String,
+        kind: ApiAgentV2AttachmentKind,
+        mime: String,
+        fileName: String?,
+        byteSize: Int,
+        width: Int?,
+        height: Int?,
+        durationMs: Int?
+    ) {
+        self.threadId = threadId
+        self.kind = kind
+        self.mime = mime
+        self.fileName = fileName
+        self.byteSize = byteSize
+        self.width = width
+        self.height = height
+        self.durationMs = durationMs
+    }
+}
+
+/// Every chunk but the last is exactly `chunkSize` bytes
+public struct ApiAgentV2SupportUploadBeginResponse: Decodable, Equatable, Sendable {
+    public let uploadId: String
+    public let chunkSize: Int
+    public let chunkCount: Int
+
+    public init(uploadId: String, chunkSize: Int, chunkCount: Int) {
+        self.uploadId = uploadId
+        self.chunkSize = chunkSize
+        self.chunkCount = chunkCount
+    }
+}
+
+/// The chunk at `index` of an upload; sending an index again replaces it
+public struct ApiAgentV2SupportUploadChunk: Encodable, Sendable {
+    public let threadId: String
+    public let uploadId: String
+    public let index: Int
+    public let dataBase64: String
+
+    public init(threadId: String, uploadId: String, index: Int, dataBase64: String) {
+        self.threadId = threadId
+        self.uploadId = uploadId
+        self.index = index
+        self.dataBase64 = dataBase64
+    }
+}
+
+public struct ApiAgentV2SupportUploadCompletion: Encodable, Sendable {
+    public let threadId: String
+    public let uploadId: String
+
+    public init(threadId: String, uploadId: String) {
+        self.threadId = threadId
+        self.uploadId = uploadId
+    }
+}
+
+/// A support upload the SDK failed: `code` is the server's, or nil when the request never reached the server
+public struct ApiAgentV2SupportUploadError: Error, Equatable, Sendable {
+    public let code: String?
+
+    public init(code: String?) {
+        self.code = code
     }
 }

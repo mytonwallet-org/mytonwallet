@@ -15,24 +15,19 @@ interface Frame {
 }
 
 /**
- * The flying card. `frame`, `shadow` and `tail` keep the card's size and are scaled to the current one, and `layers`
- * and the tail's shape are scaled back, so that the copies inside keep their own size while the frame clips them, and
- * the bubble's tail at the frame's corner keeps its own.
+ * The flying post. `frame` keeps the feed's post's size and is scaled to the current one, and `layers` are scaled back,
+ * so that the copies inside keep their own size while the frame clips them.
  */
 interface FlightElements {
   root: HTMLElement;
   frame: HTMLElement;
-  shadow: HTMLElement;
-  tail: HTMLElement;
   layers: HTMLElement[];
   from: Frame;
-  /** The frame's corner radius, read once its styles apply */
-  radius?: number;
 }
 
-/** The picture of a bubble that its copy draws, with the size the bubble shows it at */
+/** The picture of a post that its copy draws, with the size the post shows it at */
 interface Picture {
-  /** A loaded picture of the same address, which is the bubble's own or the card's */
+  /** A loaded picture of the same address, which is the post's own or the feed's */
   source: HTMLImageElement;
   width: number;
   height: number;
@@ -63,7 +58,6 @@ const MAX_YAW_DEG = 8;
 const PITCH_DISTANCE = 120;
 const YAW_DISTANCE = 160;
 const PERSPECTIVE = 900;
-const SHADOW_OPACITY = 0.22;
 // Shares of the turn: the card fades into the post's stand-in over its middle, and the stand-in shows from early on
 const CARD_FADE_START = 0.3;
 const CARD_FADE_END = 0.7;
@@ -90,9 +84,9 @@ export function getAgentNewsPostKey(post: { eventId: number } | { id: string }) 
 }
 
 /**
- * Telegram's message flight: the card of a news item or a digest lifts off the feed and lands in the chat that opens
- * to discuss it, turning into the post on the way, while the chat slides in. The post's suggestions then come in, as
- * an answer's do.
+ * Telegram's message flight: the post of a news item or a digest lifts off the feed and lands at the top of the chat
+ * that opens to discuss it, turning into the discussion's post on the way, while the chat slides in. Neither has a
+ * bubble, so the flight keeps their look. The post's suggestions then come in, as an answer's do.
  */
 export function startAgentNewsCardFlight(card: HTMLElement, postKey: string) {
   // A card still on its way lands in the post of the chat that opened last, so the same post does not fly twice
@@ -111,24 +105,18 @@ export function startAgentNewsCardFlight(card: HTMLElement, postKey: string) {
       const root = document.createElement('div');
       root.className = styles.flight;
       root.setAttribute('aria-hidden', 'true');
-      const shadow = document.createElement('div');
-      shadow.className = styles.flightShadow;
       const frame = document.createElement('div');
       frame.className = styles.flightFrame;
-      const tail = document.createElement('div');
-      tail.className = styles.flightTail;
-      [shadow, frame, tail].forEach((element) => {
-        element.style.width = `${from.width}px`;
-        element.style.height = `${from.height}px`;
-      });
+      frame.style.width = `${from.width}px`;
+      frame.style.height = `${from.height}px`;
       const cardLayer = createLayer(card, from.width, picture);
       frame.appendChild(cardLayer);
-      root.append(shadow, frame, tail);
+      root.append(frame);
       const clip: ChromeClip = {};
       clipUnderChrome(root, clip, chromeEdges);
       document.body.appendChild(root);
       const elements: FlightElements = {
-        root, frame, shadow, tail, layers: [cardLayer], from,
+        root, frame, layers: [cardLayer], from,
       };
       applyFrame(elements, from, 0, 0, 0);
       addExtraClass(card, styles.flightSource);
@@ -153,16 +141,24 @@ function fly({
   const startedAt = Date.now();
   let takeoffAt: number | undefined;
   let postMessage: HTMLElement | undefined;
+  // The composer of the chat the card flies to, which the card goes under. The chat that opens may give way to another
+  // copy of it, so it is found again for each copy of the post.
+  let composer: HTMLElement | undefined;
+  let composerPostMessage: HTMLElement | undefined;
   let standInLayer: HTMLElement | undefined;
   let target: Frame | undefined;
   let targetSeenAt = startedAt;
 
   animate(() => {
     const now = Date.now();
-    elements.radius ??= parseFloat(getComputedStyle(frame).borderTopLeftRadius) || 0;
     const found = findPost(postKey);
     if (found) {
-      const rect = found.bubble.getBoundingClientRect();
+      if (found.message !== composerPostMessage || !composer?.isConnected) {
+        composerPostMessage = found.message;
+        composer = found.message.closest('[data-agent-conversation]')
+          ?.querySelector<HTMLElement>('[data-agent-composer]') ?? undefined;
+      }
+      const rect = found.content.getBoundingClientRect();
       if (rect.width && rect.height) {
         target = {
           left: rect.left, top: rect.top, width: rect.width, height: rect.height,
@@ -171,12 +167,12 @@ function fly({
         if (!postMessage) {
           postMessage = found.message;
           takeoffAt = now;
-          const bubble = found.bubble;
+          const content = found.content;
           const width = rect.width;
-          const picture = measurePicture(bubble, card);
+          const picture = measurePicture(content, card);
           requestMutation(() => {
             addExtraClass(postMessage!, styles.flightTarget);
-            standInLayer = createLayer(bubble, width, picture);
+            standInLayer = createLayer(content, width, picture);
             standInLayer.style.opacity = '0';
             frame.appendChild(standInLayer);
             elements.layers.push(standInLayer);
@@ -187,7 +183,7 @@ function fly({
 
     if (takeoffAt === undefined || !target) {
       if (now - startedAt < HOLD_TIMEOUT) {
-        const chromeEdges = measureChromeEdges(from.left, from.left + from.width);
+        const chromeEdges = measureChromeEdges(from.left, from.left + from.width, composer);
         requestMutation(() => clipUnderChrome(root, clip, chromeEdges));
         return true;
       }
@@ -210,7 +206,7 @@ function fly({
     const pitch = -Math.sign(distanceY) * MAX_PITCH_DEG * lift * Math.min(1, Math.abs(distanceY) / PITCH_DISTANCE);
     const yaw = MAX_YAW_DEG * lift * clamp(distanceX / YAW_DISTANCE, -1, 1);
     const turn = Math.min(1, time / LIFT_DURATION);
-    const chromeEdges = measureChromeEdges(current.left, current.left + current.width);
+    const chromeEdges = measureChromeEdges(current.left, current.left + current.width, composer);
     const isLanded = time >= LIFT_DURATION
       && Math.abs(1 - progress) < SPRING_REST_DISTANCE
       && Math.abs(current.left - target.left) < TARGET_REST_DISTANCE
@@ -250,31 +246,23 @@ function clipUnderChrome(root: HTMLElement, clip: ChromeClip, edges: ChromeEdges
     + ` black ${Math.max(headerFadeEnd, bottom - COMPOSER_FADE_DISTANCE)}px, transparent ${bottom}px)`;
 }
 
-// Runs in a measure phase
-function measureChromeEdges(left: number, right: number): ChromeEdges {
+// Runs in a measure phase. The card goes under the composer of the chat it flies to, where that stands under the card.
+function measureChromeEdges(left: number, right: number, composer?: HTMLElement): ChromeEdges {
   const viewportHeight = window.innerHeight;
+  const composerRect = composer?.getBoundingClientRect();
+  const isComposerUnder = composerRect && composerRect.width > 0 && composerRect.top < viewportHeight
+    && composerRect.left < right && composerRect.right > left;
 
   return {
     top: getAgentHeaderBottom(left, right) ?? 0,
-    bottom: getComposerTop(viewportHeight),
+    bottom: isComposerUnder ? Math.max(0, composerRect.top) : viewportHeight,
     viewportHeight,
   };
 }
 
-// The last composer on the screen is the chat coming in
-function getComposerTop(viewportHeight: number) {
-  const composers = document.querySelectorAll<HTMLElement>('[data-agent-composer]');
-  for (let index = composers.length - 1; index >= 0; index--) {
-    const rect = composers[index].getBoundingClientRect();
-    if (rect.width > 0 && rect.bottom > 0 && rect.top < viewportHeight) return rect.top;
-  }
-
-  return viewportHeight;
-}
-
 // Runs in a measure phase. The post's picture may still be loading while the card shows the same one.
-function measurePicture(bubble: HTMLElement, card: HTMLElement): Picture | undefined {
-  const image = bubble.querySelector('img');
+function measurePicture(post: HTMLElement, card: HTMLElement): Picture | undefined {
+  const image = post.querySelector('img');
   if (!image) return undefined;
 
   const source = [image, card.querySelector('img')].find((candidate) => (
@@ -286,9 +274,8 @@ function measurePicture(bubble: HTMLElement, card: HTMLElement): Picture | undef
 }
 
 /**
- * A copy of the bubble, at its own width, without the tail, which the flight draws at the frame's corner. Its picture
- * is drawn from one already shown, since a new `img` may load and decode the picture again first, with the placeholder
- * in its place.
+ * A copy of the post, at its own width. Its picture is drawn from one already shown, since a new `img` may load and
+ * decode the picture again first, with the placeholder in its place.
  */
 function createLayer(source: HTMLElement, width: number, picture?: Picture) {
   const layer = source.cloneNode(true) as HTMLElement;
@@ -323,9 +310,7 @@ function drawPicture({ source, width, height }: Picture, className: string) {
 
 // The frame turns about its centre, as it would at the current size, and its corners are scaled back to stay round
 function applyFrame(
-  {
-    frame, shadow, tail, layers, from, radius,
-  }: FlightElements,
+  { frame, layers, from }: FlightElements,
   {
     left, top, width, height,
   }: Frame,
@@ -341,11 +326,6 @@ function applyFrame(
     + `scale(${scaleX * liftScale}, ${scaleY * liftScale})`;
 
   frame.style.transform = transform;
-  shadow.style.transform = transform;
-  shadow.style.opacity = String(SHADOW_OPACITY * lift);
-  tail.style.transform = transform;
-  tail.style.setProperty('--flight-tail-scale', `${1 / scaleX} ${1 / scaleY}`);
-  if (radius) frame.style.setProperty('--flight-frame-radius', `${radius / scaleX}px / ${radius / scaleY}px`);
   layers.forEach((layer) => {
     layer.style.transform = `scale(${1 / scaleX}, ${1 / scaleY})`;
   });
@@ -401,8 +381,8 @@ function finishFlight(postKey: string) {
 function findPost(postKey: string) {
   const messages = document.querySelectorAll<HTMLElement>(`[data-agent-news-post-key="${CSS.escape(postKey)}"]`);
   const message = messages[messages.length - 1];
-  const bubble = message?.querySelector<HTMLElement>('[data-agent-news-post-bubble]');
-  return message && bubble ? { message, bubble } : undefined;
+  const content = message?.querySelector<HTMLElement>('[data-agent-news-post-content]');
+  return message && content ? { message, content } : undefined;
 }
 
 function getSpringProgress(time: number) {

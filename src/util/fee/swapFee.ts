@@ -6,14 +6,15 @@ import { SwapType } from '../swap/types';
 import { Big } from '../../lib/big.js';
 import { bigintMax } from '../bigint';
 import { bigMax, bigMin } from '../bigNumber';
+import { getChainConfig, getEvmChains, getIsSupportedChain } from '../chain';
 import { fromDecimal, toBig } from '../decimals';
-import { findNativeToken, getChainBySlug, getIsNativeToken } from '../tokens';
+import { findNativeToken, getChainByTokenId, getIsNativeToken } from '../tokens';
 
 type ExplainSwapFeeInput = Pick<GlobalState['currentSwap'],
-'tokenInSlug' | 'networkFee' | 'realNetworkFee' | 'dieselStatus' | 'dieselFee'
+'tokenInId' | 'networkFee' | 'realNetworkFee' | 'dieselStatus' | 'dieselFee'
 > & {
   swapType: SwapType;
-  /** The venue that priced the swap. Diesel applies only to a DEX quote. */
+  /** The venue that priced the swap. Diesel applies to a DEX quote and to a Solana CEX deposit. */
   route: ApiSwapRouteType;
   /** The balance of the "in" token blockchain's native token. Undefined means that it's unknown. */
   nativeTokenInBalance: bigint | undefined;
@@ -52,7 +53,7 @@ type MaxSwapAmountInput = {
   route: ApiSwapRouteType;
   /** The balance of the "in" token. Undefined means that it's unknown. */
   tokenInBalance: bigint | undefined;
-  tokenIn: Pick<ApiToken, 'slug' | 'decimals'> | undefined;
+  tokenIn: Pick<ApiToken, 'tokenId' | 'decimals'> | undefined;
   /** The full network fee terms calculated by `explainSwapFee`. Undefined means that they're unknown. */
   fullNetworkFee: FeeTerms<string> | undefined;
   /** The maximum amount available for swap, as calculated by the backend. Undefined means it's unknown. */
@@ -70,7 +71,7 @@ type BalanceSufficientForSwapInput = MaxSwapAmountInput & {
 
 type CanAffordSwapVariant = {
   variant: ApiSwapEstimateVariant;
-  tokenIn: Pick<ApiToken, 'slug' | 'decimals'> | undefined;
+  tokenIn: Pick<ApiToken, 'tokenId' | 'decimals'> | undefined;
   /** The balance of the "in" token. Undefined means that it's unknown. */
   tokenInBalance: bigint | undefined;
   /** The wallet balance of the native token of the "in" token chain. Undefined means that it's unknown. */
@@ -81,14 +82,22 @@ type CanAffordSwapVariant = {
  * Converts the swap fee data returned from API into data that is ready to be displayed in the swap form UI.
  */
 export function explainSwapFee(input: ExplainSwapFeeInput): ExplainedSwapFee {
-  return shouldSwapBeGasless(input)
-    ? explainGaslessSwapFee(input)
-    : explainGasfullSwapFee(input);
+  if (!shouldSwapBeGasless(input)) {
+    return explainGasfullSwapFee(input);
+  }
+
+  // A CEX deposit diesel is a Solana relayer transfer, which pays the whole network fee in the token
+  return isPaymasterSwapDiesel(input.tokenInId) || input.route === 'cex'
+    ? explainPaymasterSwapFee(input)
+    : explainGaslessSwapFee(input);
 }
 
 /**
  * Calculates the maximum amount available for the swap.
  * Returns undefined when it can't be calculated because of insufficient input data.
+ *
+ * TON diesel is taken from inside `fromAmount`, so a backend Max must not reserve it again.
+ * EVM paymaster diesel is charged on top of `fromAmount`, so Max leaves that reserve.
  */
 export function getMaxSwapAmount({
   swapType,
@@ -98,15 +107,22 @@ export function getMaxSwapAmount({
   fullNetworkFee,
   maxAmountFromBackend,
 }: MaxSwapAmountInput): bigint | undefined {
-  if (maxAmountFromBackend) {
-    return maxAmountFromBackend;
-  }
-
-  if (swapType === SwapType.CrosschainToWallet || tokenInBalance === undefined) {
+  if (swapType === SwapType.CrosschainToWallet) {
     return undefined;
   }
 
-  let maxAmount = tokenInBalance;
+  if (tokenInBalance === undefined && !maxAmountFromBackend) {
+    return undefined;
+  }
+
+  const doesDieselReduceMax = isPaymasterSwapDiesel(tokenIn?.tokenId);
+
+  // TON (and similar): backend Max is already the gross spendable input
+  if (maxAmountFromBackend !== undefined && !doesDieselReduceMax) {
+    return maxAmountFromBackend;
+  }
+
+  let maxAmount = maxAmountFromBackend ?? tokenInBalance!;
 
   // For a better UX, assuming the fee is 0 when it's unknown
   if (fullNetworkFee) {
@@ -114,17 +130,35 @@ export function getMaxSwapAmount({
       return undefined;
     }
 
-    if (route === 'cex') {
+    // CEX token fee, or EVM paymaster diesel charged outside fromAmount
+    if (route === 'cex' || doesDieselReduceMax) {
       maxAmount -= fromDecimal(fullNetworkFee.token ?? '0', tokenIn.decimals);
     }
 
-    if (getIsNativeToken(tokenIn.slug)) {
+    // Backend max already reserved the native fee; only subtract it from a wallet-balance max
+    if (!maxAmountFromBackend && getIsNativeToken(tokenIn.tokenId)) {
       // When the "in" token is native, both `token` and `native` refer to the same currency, so we consider them both
       maxAmount -= fromDecimal(fullNetworkFee.native ?? '0', tokenIn.decimals);
     }
   }
 
   return bigintMax(maxAmount, 0n);
+}
+
+/**
+ * An EVM diesel is a paymaster: it takes the whole network fee in the sold token, on top of fromAmount, and none of
+ * the native balance. A TON diesel is taken from inside fromAmount and pays only what the native balance lacks.
+ */
+export function isPaymasterSwapDiesel(tokenId: string | undefined) {
+  return Boolean(tokenId && getEvmChains().includes(getChainByTokenId(tokenId)));
+}
+
+export function canCexDepositBeGasless(tokenId: string | undefined) {
+  const chain = tokenId ? getChainByTokenId(tokenId) : undefined;
+
+  return getIsSupportedChain(chain)
+    && Boolean(getChainConfig(chain).isCexDepositGaslessSupported)
+    && !getIsNativeToken(tokenId);
 }
 
 /**
@@ -155,7 +189,7 @@ export function isBalanceSufficientForSwap(input: BalanceSufficientForSwapInput)
     return undefined;
   }
 
-  const nativeTokenIn = findNativeToken(getChainBySlug(tokenIn.slug));
+  const nativeTokenIn = findNativeToken(getChainByTokenId(tokenIn.tokenId));
   if (!nativeTokenIn) {
     return undefined;
   }
@@ -180,7 +214,7 @@ export function canAffordSwapEstimateVariant(input: CanAffordSwapVariant) {
     return undefined;
   }
 
-  const nativeTokenIn = findNativeToken(getChainBySlug(input.tokenIn.slug));
+  const nativeTokenIn = findNativeToken(getChainByTokenId(input.tokenIn.tokenId));
   if (!nativeTokenIn) {
     return undefined;
   }
@@ -208,16 +242,16 @@ export function canAffordSwapEstimateVariant(input: CanAffordSwapVariant) {
 export function shouldSwapBeGasless(
   input: Pick<
     ExplainSwapFeeInput,
-    'tokenInSlug' | 'nativeTokenInBalance' | 'networkFee' | 'dieselStatus' | 'swapType' | 'route'
+    'tokenInId' | 'nativeTokenInBalance' | 'networkFee' | 'dieselStatus' | 'swapType' | 'route'
   >,
 ) {
-  const isNativeIn = getIsNativeToken(input.tokenInSlug);
+  const isNativeIn = getIsNativeToken(input.tokenInId);
   const nativeTokenBalance = getBigNativeTokenInBalance(input);
   const isInsufficientNative = input.networkFee !== undefined && nativeTokenBalance !== undefined
     && nativeTokenBalance.lt(input.networkFee);
 
   return (
-    input.route === 'dex'
+    (input.route === 'dex' || (input.route === 'cex' && canCexDepositBeGasless(input.tokenInId)))
     && isInsufficientNative
     && !isNativeIn
     && Boolean(input.dieselStatus) && input.dieselStatus !== 'not-available'
@@ -253,6 +287,24 @@ function explainGasfullSwapFee(input: ExplainSwapFeeInput) {
       networkTerms,
     };
   }
+
+  return result;
+}
+
+/**
+ * Converts the diesel of an EVM paymaster swap. The diesel is quoted with a reserve, so the paymaster takes less.
+ */
+function explainPaymasterSwapFee(input: ExplainSwapFeeInput): ExplainedSwapFee {
+  // The excess of the native estimate does not return as the native token: the paymaster charges the token it spent
+  const result: ExplainedSwapFee = { isGasless: true };
+
+  if (input.networkFee === undefined || input.dieselFee === undefined) {
+    return result;
+  }
+
+  const networkTerms = { token: input.dieselFee };
+  result.fullFee = { precision: 'lessThan', terms: networkTerms, networkTerms };
+  result.realFee = result.fullFee;
 
   return result;
 }
@@ -310,12 +362,12 @@ function explainGaslessSwapFee(input: ExplainSwapFeeInput): ExplainedSwapFee {
   return result;
 }
 
-function getBigNativeTokenInBalance(input: Pick<ExplainSwapFeeInput, 'tokenInSlug' | 'nativeTokenInBalance'>) {
-  if (!input.tokenInSlug || input.nativeTokenInBalance === undefined) {
+function getBigNativeTokenInBalance(input: Pick<ExplainSwapFeeInput, 'tokenInId' | 'nativeTokenInBalance'>) {
+  if (!input.tokenInId || input.nativeTokenInBalance === undefined) {
     return undefined;
   }
 
-  const nativeToken = findNativeToken(getChainBySlug(input.tokenInSlug));
+  const nativeToken = findNativeToken(getChainByTokenId(input.tokenInId));
   return nativeToken ? toBig(input.nativeTokenInBalance, nativeToken.decimals) : undefined;
 }
 

@@ -1,0 +1,14 @@
+// Over the strip, from its start to the field's end, so the thread can slide on into Send
+.root {
+  pointer-events: none;
+
+  position: absolute;
+  top: 0;
+  left: 0;
+
+  width: 100%;
+  height: 100%;
+
+  // The thread's colours come from the accent, which the canvas reads as its computed colour
+  color: var(--color-accent);
+}

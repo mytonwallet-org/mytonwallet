@@ -34,6 +34,14 @@ public struct ApiSwapActivity: BaseActivity, Codable, Equatable, Hashable, Senda
     public var cex: ApiSwapCexTransactionExtras?
     public var lifi: ApiSwapLifiDetails?
     public var layerzero: ApiSwapLayerzeroDetails?
+    /// Set on the swap the backend keeps for a Futures deposit. The SDK hides such a row and writes what it says on
+    /// the transfer of the deposit, so nothing here draws it. It is stored so that the SDK gets it back as it sent it.
+    public var perpsDeposit: ApiSwapPerpsDeposit?
+}
+
+public struct ApiSwapPerpsDeposit: Codable, Equatable, Hashable, Sendable {
+    /// The journal activity the deposit funds
+    public let activityId: String
 }
 
 public struct ApiSwapLifiDetails: Codable, Equatable, Hashable, Sendable {
@@ -169,7 +177,7 @@ public extension ApiSwapActivity {
         if transactionIds.outgoing != nil || transactionIds.incoming != nil {
             return transactionIds
         }
-        guard let chain = getChainBySlug(from) else { return .init() }
+        guard let chain = getChainByTokenId(from) else { return .init() }
 
         let hash: String?
         if cex == nil {
@@ -231,46 +239,50 @@ public extension ApiSwapActivity {
         }
     }
 
+    var isPerpsDeposit: Bool {
+        perpsDeposit != nil
+    }
+
     var fromToken: ApiToken? {
-        TokenStore.getToken(slugOrAddress: from)
+        TokenStore.getToken(tokenIdOrAddress: from)
     }
     
     var toToken: ApiToken? {
-        TokenStore.getToken(slugOrAddress: to)
+        TokenStore.getToken(tokenIdOrAddress: to)
     }
 
     var displayFromToken: ApiToken {
-        TokenStore.getDisplayToken(slugOrAddress: from)
+        TokenStore.getDisplayToken(tokenIdOrAddress: from)
     }
 
     var displayToToken: ApiToken {
-        TokenStore.getDisplayToken(slugOrAddress: to)
+        TokenStore.getDisplayToken(tokenIdOrAddress: to)
     }
     
-    var fromTokenSlug: String {
-        fromToken?.slug ?? from
+    var fromTokenId: String {
+        fromToken?.tokenId ?? from
     }
 
-    var toTokenSlug: String {
-        toToken?.slug ?? to
+    var toTokenId: String {
+        toToken?.tokenId ?? to
     }
 
     var fromAmountInt64: BigInt? {
         guard let decimals = fromToken?.decimals else { return nil }
-        return doubleToBigInt(fromAmount.value, decimals: decimals)
+        return fromAmount.exactBigintAmount(decimals: decimals)
     }
     
     var toAmountInt64: BigInt? {
         guard let decimals = toToken?.decimals else { return nil }
-        return doubleToBigInt(toAmount.value, decimals: decimals)
+        return toAmount.exactBigintAmount(decimals: decimals)
     }
 
     var displayFromAmount: TokenAmount {
-        TokenAmount.fromDouble(fromAmount.value, displayFromToken)
+        TokenAmount(fromAmount.exactBigintAmount(decimals: displayFromToken.decimals), displayFromToken)
     }
 
     var displayToAmount: TokenAmount {
-        TokenAmount.fromDouble(toAmount.value, displayToToken)
+        TokenAmount(toAmount.exactBigintAmount(decimals: displayToToken.decimals), displayToToken)
     }
     
     var fromSymbolName: String {
@@ -283,8 +295,8 @@ public extension ApiSwapActivity {
 }
 
 public func getSwapType(from: String, to: String, accountChains: Set<ApiChain>) -> SwapType {
-    let fromChain = getChainBySlug(from)
-    let toChain = getChainBySlug(to)
+    let fromChain = getChainByTokenId(from)
+    let toChain = getChainByTokenId(to)
     
     if let fromChain, fromChain == toChain && fromChain.isOnchainSwapSupported {
         return .onChain

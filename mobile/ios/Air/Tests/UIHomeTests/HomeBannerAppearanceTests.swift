@@ -41,7 +41,7 @@ final class HomeBannerAppearanceTests: XCTestCase {
         try await database.write { database in
             try fixtureAccount.insert(database)
             try _ActivityStore.AccountState(accountId: fixtureAccount.id, byId: [:], idsMain: [],
-                idsBySlug: [:], isMainHistoryEndReached: true, isHistoryEndReachedBySlug: [:]).insert(database)
+                idsByTokenId: [:], isMainHistoryEndReached: true, isHistoryEndReachedByTokenId: [:]).insert(database)
         }
         SettingsStore.liveValue.use(db: database)
         await _ActivityStore.shared.use(db: database)

@@ -1,0 +1,78 @@
+// The ring of a suggestion's pill
+/* stylelint-disable-next-line plugin/whole-pixel */
+$followupRingWidth: 0.0375rem;
+
+// The suggestions' purple, which ends the gradients of their pills
+$followupAccent: rgb(182, 86, 255);
+
+// The colors of a suggestion's pill on the light theme. `$accent` ends the glow and takes one point of the ring.
+
+@mixin followup-pill-colors($accent: $followupAccent) {
+  --followup-base: rgba(233, 233, 234, 0.16);
+  --followup-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.6) 0%, rgba(255, 255, 255, 0) 100%);
+  --followup-glow: linear-gradient(111deg, rgba(0, 136, 255, 0.048) 0%, rgba(0, 190, 255, 0.12) 48%, #{rgba($accent, 0.048)} 100%);
+  --followup-ring: conic-gradient(
+    from 48deg at 50% 50%,
+    rgba(0, 136, 255, 0.6) 0deg,
+    rgba(0, 190, 255, 0.6) 46.8deg,
+    rgba(0, 136, 255, 0.6) 90deg,
+    rgba(0, 190, 255, 0.6) 135deg,
+    rgba(0, 136, 255, 0.6) 180deg,
+    rgba(0, 190, 255, 0.6) 226.8deg,
+    #{rgba($accent, 0.6)} 270deg,
+    rgba(0, 190, 255, 0.6) 316.8deg,
+    rgba(0, 136, 255, 0.6) 360deg
+  );
+}
+
+// The colors of a suggestion's pill on the dark theme. `$accent` ends the glow and takes one point of the ring.
+
+@mixin followup-pill-dark-colors($accent: $followupAccent) {
+  --followup-base: #000;
+  --followup-sheen: linear-gradient(180deg, rgba(32, 32, 32, 0.6) 0%, rgba(32, 32, 32, 0) 100%);
+  --followup-glow: linear-gradient(111deg, rgba(0, 136, 255, 0.096) 0%, rgba(0, 190, 255, 0.144) 48%, #{rgba($accent, 0.096)} 100%);
+  --followup-ring: conic-gradient(
+    from 48deg at 50% 50%,
+    rgba(0, 190, 255, 0.5) 0deg,
+    rgba(0, 190, 255, 0.5) 51.8deg,
+    rgba(0, 136, 255, 0.5) 138.6deg,
+    #{rgba($accent, 0.5)} 270deg,
+    rgba(0, 190, 255, 0.5) 360deg
+  );
+}
+
+// A suggestion's pill: its fill and its ring, which the placeholder that stands in for it has too
+
+@mixin followup-pill {
+  @include followup-pill-colors;
+
+  position: relative;
+  border-radius: 5rem;
+  // The layers below let the screen show through, as in the design, rather than the button's default fill
+  background-color: transparent;
+  background-image:
+    var(--followup-sheen),
+    var(--followup-glow),
+    linear-gradient(var(--followup-base), var(--followup-base));
+
+  // Trims the conic gradient down to the border ring
+  &::after {
+    pointer-events: none;
+    content: "";
+
+    position: absolute;
+    inset: 0;
+
+    padding: $followupRingWidth;
+    border-radius: inherit;
+
+    background-image: var(--followup-ring);
+
+    mask:
+      linear-gradient(#FFF 0%, #FFF 100%) content-box,
+      linear-gradient(#FFF 0%, #FFF 100%);
+
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+  }
+}

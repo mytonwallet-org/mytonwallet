@@ -1,4 +1,4 @@
-const jwt = require('jsonwebtoken');
+const getAuthToken = require('./firefoxAuth');
 const fs = require('fs');
 
 const {
@@ -16,42 +16,32 @@ const baseUrl = 'https://addons.mozilla.org';
 const sourceFile = 'MyWallet-firefox-sources.tgz';
 const notesFile = 'MyWallet-firefox-notes.txt';
 
-const token = getAuthToken(WEB_EXT_API_KEY, WEB_EXT_API_SECRET);
-const headers = { Authorization: `JWT ${token}` };
+function getHeaders() {
+  return { Authorization: `JWT ${getAuthToken(WEB_EXT_API_KEY, WEB_EXT_API_SECRET)}` };
+}
 
 async function main() {
-  const lastId = await getLastVersionId();
+  const { version } = JSON.parse(await fs.promises.readFile('MyWallet-firefox-build.json', 'utf8'));
+  const versionId = await getVersionId(version);
   const approvalNotes = await fs.promises.readFile(notesFile, 'utf8');
 
-  console.log('Version ID:', lastId);
+  console.log('Version ID:', versionId);
 
-  await uploadSource(lastId);
-  await uploadApprovalNotes(lastId, approvalNotes);
+  await uploadSource(versionId);
+  await uploadApprovalNotes(versionId, approvalNotes);
 }
 
-function getAuthToken(key, secret) {
-  const issuedAt = Math.floor(Date.now() / 1000);
-  const payload = {
-    iss: key,
-    jti: Math.random().toString(),
-    iat: issuedAt,
-    exp: issuedAt + 60,
-  };
-
-  return jwt.sign(payload, secret, {
-    algorithm: 'HS256',
-  });
-}
-
-async function getLastVersionId() {
-  const res = await fetch(`${baseUrl}/api/v5/addons/addon/${extId}/versions/?filter=all_with_unlisted`, {
-    method: 'GET',
-    headers,
+async function getVersionId(version) {
+  if (!/^\d+(?:\.\d+){1,3}$/.test(version)) throw new Error('Invalid Firefox build version');
+  const res = await fetch(`${baseUrl}/api/v5/addons/addon/${encodeURIComponent(extId)}/versions/${version}/`, {
+    headers: getHeaders(),
   });
   handleFetchErrors(res);
-  const { results } = await res.json();
-
-  return results[0].id;
+  const target = await res.json();
+  if (target.version !== version || target.channel !== 'listed' || !Number.isInteger(target.id)) {
+    throw new Error('Firefox did not return the submitted listed version');
+  }
+  return target.id;
 }
 
 async function uploadSource(versionId) {
@@ -66,7 +56,7 @@ async function uploadSource(versionId) {
   const res = await fetch(`${baseUrl}/api/v5/addons/addon/${extId}/versions/${versionId}/`, {
     method: 'PATCH',
     body: form,
-    headers,
+    headers: getHeaders(),
   });
   handleFetchErrors(res);
 }
@@ -78,7 +68,7 @@ async function uploadApprovalNotes(versionId, approvalNotes) {
       approval_notes: approvalNotes,
     }),
     headers: {
-      ...headers,
+      ...getHeaders(),
       'Content-Type': 'application/json',
     },
   });
@@ -87,8 +77,7 @@ async function uploadApprovalNotes(versionId, approvalNotes) {
 
 function handleFetchErrors(response) {
   if (!response.ok) {
-    response.json().then(console.error);
-    throw new Error(response.statusText);
+    throw new Error(`Firefox version request failed (HTTP ${response.status})`);
   }
   return response;
 }

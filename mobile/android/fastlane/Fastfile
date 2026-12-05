@@ -41,16 +41,16 @@ $variant_config = {
   'mytonwallet' => {
     package_name: 'org.mytonwallet.app',
     firebase_app_id: '1:155616896352:android:2d448728d65b6d277eaa05',
-    beta_gradle_task: 'assembleMytonwalletBetaRelease',
-    release_gradle_task: 'bundleMytonwalletProdRelease',
-    direct_gradle_task: 'assembleMytonwalletProdRelease',
+    beta_gradle_task: ':app:assembleMytonwalletBetaRelease',
+    release_gradle_task: ':app:bundleMytonwalletProdRelease',
+    direct_gradle_task: ':app:assembleMytonwalletProdRelease',
   },
   'gram' => {
     package_name: 'io.gramwallet.app',
     firebase_app_id: '1:155616896352:android:539fe0c1f3fc36fa7eaa05',
-    beta_gradle_task: 'assembleGramBetaRelease',
-    release_gradle_task: 'bundleGramProdRelease',
-    direct_gradle_task: 'assembleGramProdRelease',
+    beta_gradle_task: ':app:assembleGramBetaRelease',
+    release_gradle_task: ':app:bundleGramProdRelease',
+    direct_gradle_task: ':app:assembleGramProdRelease',
   },
 }
 
@@ -105,12 +105,9 @@ def signing_properties
   }
 end
 
-def write_apk_output_path
+def write_apk_output_path(output_path)
   output_path_file = ENV['ANDROID_APK_OUTPUT_PATH_FILE']
   return if output_path_file.nil? || output_path_file.empty?
-
-  output_path = lane_context[SharedValues::GRADLE_APK_OUTPUT_PATH]
-  return if output_path.nil? || output_path.empty?
 
   File.write(output_path_file, output_path)
 end
@@ -120,8 +117,8 @@ def update_version_and_build_number
 
   version = JSON.parse(File.read("../../../package.json"))["version"]
 
-  # Version code = the identity of this CI execution plus a fixed offset, so it is monotonic by
-  # construction instead of by asking Play what is taken. Play never surrenders a code it has
+  # Each CI execution owns two consecutive codes after a fixed offset, so they are monotonic
+  # by construction instead of by asking Play what is taken. Play never surrenders a code it has
   # accepted - including into an edit that is never committed, where the code then appears in NO
   # listing, neither in the tracks nor in the artifact library - so any floor derived from what
   # Play reports is a lower bound that eventually collides. Nothing here is looked up, so nothing
@@ -165,9 +162,10 @@ def update_version_and_build_number
       'version code can hold; dispatch a fresh run instead of re-running this one again.')
   end
 
-  build_number = version_code_offset + run_number.to_i * attempts_per_run + (run_attempt.to_i - 1)
-  UI.message("Android version code: #{version_code_offset} + run #{run_number} * #{attempts_per_run} " \
-    "+ (attempt #{run_attempt} - 1) = #{build_number}")
+  # The code stays doubled: Play already holds codes from this scheme, and a new code must be higher.
+  build_number = (version_code_offset + run_number.to_i * attempts_per_run + (run_attempt.to_i - 1)) * 2
+  UI.message("Android version code: (#{version_code_offset} + run #{run_number} * #{attempts_per_run} " \
+    "+ (attempt #{run_attempt} - 1)) * 2 = #{build_number}")
 
   # RC builds carry the -rc.N ordinal in the version name so they stand out in the Firebase
   # list among the daily *.beta builds (the beta flavor still appends its own .beta suffix).
@@ -178,7 +176,7 @@ def update_version_and_build_number
 end
 
 platform :android do
-  desc "Deploy a new Beta Build to the Google Play"
+  desc "Distribute the beta to Firebase"
 
   $gradle_data = nil
 
@@ -207,7 +205,7 @@ platform :android do
     firebase_app_distribution(
       app: $firebase_app_id,
       android_artifact_type: "APK",
-      android_artifact_path: lane_context[SharedValues::GRADLE_APK_OUTPUT_PATH],
+      android_artifact_path: android_path("app/build/outputs/apk/#{$variant}Beta/release/app-#{$variant}-beta-release.apk"),
       service_credentials_file: $firebase_service_credentials_file,
       release_notes: release_notes,
       groups: $firebase_groups
@@ -245,7 +243,7 @@ platform :android do
       json_key: $play_json_key_file,
       track: "production",
       skip_upload_apk: true,
-      aab: lane_context[SharedValues::GRADLE_AAB_OUTPUT_PATH]
+      aab: android_path("app/build/outputs/bundle/#{$variant}ProdRelease/app-#{$variant}-prod-release.aab")
     }
 
     if full_rollout
@@ -255,7 +253,31 @@ platform :android do
       play_store_options[:rollout] = rollout_fraction.to_s
     end
 
+    if (listing = env_value('STORE_LISTING_PATH'))
+      play_store_options.merge!(metadata_path: File.join(listing, 'metadata'), sync_image_upload: true, skip_upload_changelogs: true)
+    end
     upload_to_play_store(play_store_options)
+  end
+
+  lane :update_listing do
+    mode = ENV.fetch('LISTING_MODE')
+    code = ENV.fetch('LISTING_TARGET')
+    UI.user_error!('Select text or all and enter the exact production version code') unless %w[text all].include?(mode) && code.match?(/\A[1-9]\d*\z/)
+    upload_to_play_store(
+      package_name: $package_name,
+      json_key: $play_json_key_file,
+      track: 'production',
+      version_code: code.to_i,
+      metadata_path: File.join(ENV.fetch('STORE_LISTING_PATH'), 'metadata'),
+      skip_upload_apk: true,
+      skip_upload_aab: true,
+      skip_upload_changelogs: true,
+      skip_upload_images: mode == 'text',
+      skip_upload_screenshots: mode == 'text',
+      sync_image_upload: true,
+      changes_not_sent_for_review: true,
+      rescue_changes_not_sent_for_review: false
+    )
   end
 
   lane :direct do
@@ -273,7 +295,7 @@ platform :android do
       properties: signing_properties
     )
 
-    write_apk_output_path
+    write_apk_output_path(android_path("app/build/outputs/apk/#{$variant}Prod/release/app-#{$variant}-prod-release.apk"))
   end
 
   after_all do |lane|

@@ -51,8 +51,8 @@ export function ensureMfaGlobalReady() {
 export async function ensureMfaTokenInfoReady() {
   await ensureMfaGlobalReady();
 
-  const initialTokensBySlug = getGlobal().tokenInfo.bySlug;
-  if (isMfaTokenInfoReady(initialTokensBySlug, initialTokensBySlug)) {
+  const initialTokensByTokenId = getGlobal().tokenInfo.byTokenId;
+  if (isMfaTokenInfoReady(initialTokensByTokenId, initialTokensByTokenId)) {
     return;
   }
 
@@ -74,7 +74,7 @@ export async function ensureMfaTokenInfoReady() {
       };
 
       const onGlobalChange = (global: ReturnType<typeof getGlobal>) => {
-        if (isMfaTokenInfoReady(global.tokenInfo.bySlug, initialTokensBySlug)) {
+        if (isMfaTokenInfoReady(global.tokenInfo.byTokenId, initialTokensByTokenId)) {
           // eslint-disable-next-line no-console
           console.info('[MFA] tokenInfo ready');
           finish();
@@ -91,18 +91,18 @@ export async function ensureMfaTokenInfoReady() {
 }
 
 function isMfaTokenInfoReady(
-  tokensBySlug = getGlobal().tokenInfo.bySlug,
-  initialTokensBySlug?: ReturnType<typeof getGlobal>['tokenInfo']['bySlug'],
+  tokensByTokenId = getGlobal().tokenInfo.byTokenId,
+  initialTokensByTokenId?: ReturnType<typeof getGlobal>['tokenInfo']['byTokenId'],
 ) {
-  const toncoin = tokensBySlug[TONCOIN.slug];
-  const initialToncoin = initialTokensBySlug?.[TONCOIN.slug];
+  const toncoin = tokensByTokenId[TONCOIN.tokenId];
+  const initialToncoin = initialTokensByTokenId?.[TONCOIN.tokenId];
 
   if (!toncoin?.image) {
     return false;
   }
 
-  return !initialTokensBySlug
-    || tokensBySlug !== initialTokensBySlug
+  return !initialTokensByTokenId
+    || tokensByTokenId !== initialTokensByTokenId
     || toncoin !== initialToncoin;
 }
 
@@ -120,7 +120,7 @@ function handleMfaApiUpdate(update: ApiUpdate) {
 
   switch (update.type) {
     case 'updateTokens':
-      global = updateTokens(global, update.tokens, update.kind, update.removedSlugs, true);
+      global = updateTokens(global, update.tokens, update.kind, update.removedTokenIds, true);
       break;
 
     case 'updateSwapTokens':
@@ -140,6 +140,7 @@ function handleMfaApiUpdate(update: ApiUpdate) {
       });
       global = {
         ...global,
+        isFuturesEnabled: update.isFuturesEnabled,
         isAppUpdateRequired: update.isAppUpdateRequired,
         seasonalTheme: update.seasonalTheme,
         swapVersion: update.swapVersion ?? global.swapVersion,

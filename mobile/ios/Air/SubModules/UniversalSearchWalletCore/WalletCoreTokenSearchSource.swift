@@ -7,18 +7,18 @@ public struct WalletCoreTokenSearchInput: Sendable {
     public let account: MAccount?
     public let tokens: [ApiToken]
     public let balances: [MTokenBalance]
-    public let trackedTokenSlugs: Set<String>
+    public let trackedTokenIds: Set<String>
 
     public init(
         account: MAccount?,
         tokens: [ApiToken],
         balances: [MTokenBalance],
-        trackedTokenSlugs: Set<String>
+        trackedTokenIds: Set<String>
     ) {
         self.account = account
         self.tokens = tokens
         self.balances = balances
-        self.trackedTokenSlugs = trackedTokenSlugs
+        self.trackedTokenIds = trackedTokenIds
     }
 }
 
@@ -62,7 +62,7 @@ public struct WalletCoreTokenSearchSource: UniversalSearchSource {
         return WalletCoreTokenSearchDocuments.documents(
             tokens: input.tokens.filter { account.supports(chain: $0.chain) },
             balances: input.balances,
-            trackedTokenSlugs: input.trackedTokenSlugs
+            trackedTokenIds: input.trackedTokenIds
         )
     }
 
@@ -75,31 +75,31 @@ public struct WalletCoreTokenSearchSource: UniversalSearchSource {
                 account: nil,
                 tokens: [],
                 balances: [],
-                trackedTokenSlugs: []
+                trackedTokenIds: []
             )
         }
 
         var tokens = TokenStore.tokens
-        for token in TokenStore.swapAssets ?? [] where tokens[token.slug] == nil {
-            tokens[token.slug] = token
+        for token in TokenStore.swapAssets ?? [] where tokens[token.tokenId] == nil {
+            tokens[token.tokenId] = token
         }
         let walletTokensData = await MainActor.run {
             BalanceDataStore.walletTokensData(accountId: accountID)
         }
         let balances = walletTokensData?.allTokenBalances ?? _BalancesStore.liveValue
             .getAccountBalances(accountId: accountID)
-            .map { slug, balance in
-                MTokenBalance(tokenSlug: slug, balance: balance, isStaking: false)
+            .map { tokenId, balance in
+                MTokenBalance(tokenId: tokenId, balance: balance, isStaking: false)
             }
-        let trackedTokenSlugs = AssetsAndActivityDataStore
+        let trackedTokenIds = AssetsAndActivityDataStore
             .data(accountId: accountID)?
-            .importedSlugs ?? []
+            .importedTokenIds ?? []
 
         return WalletCoreTokenSearchInput(
             account: account,
             tokens: Array(tokens.values),
             balances: balances,
-            trackedTokenSlugs: trackedTokenSlugs
+            trackedTokenIds: trackedTokenIds
         )
     }
 }

@@ -46,6 +46,8 @@ $labelSidePadding: 0.5rem;
 
 .fieldValue {
   min-width: 0;
+  // Without the cap a wide hint sets the width of the row, and the value before it stops wrapping
+  max-width: 100%;
 
   font-size: 1rem;
   font-weight: 600;
@@ -55,6 +57,31 @@ $labelSidePadding: 0.5rem;
 
   &_muted {
     color: var(--color-gray-1);
+  }
+}
+
+// A reading of the value beside it, shaped unlike the value so that it is not taken for what gets signed
+.hint {
+  display: inline-block;
+
+  max-width: 100%;
+  margin-inline-start: 0.125rem;
+  padding: 0.0625rem 0.5rem;
+  border-radius: 0.5rem;
+
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.125rem;
+  // The tag blue alone is too pale for text of this size on its own background in the light theme
+  color: color-mix(in srgb, var(--color-activity-blue) 88%, #000);
+  // A hint too long for the row wraps inside its shape: a number cut by an ellipsis would read as another number
+  overflow-wrap: anywhere;
+  vertical-align: bottom;
+
+  background-color: var(--color-activity-blue-background);
+
+  :global(html.theme-dark) & {
+    color: var(--color-activity-blue);
   }
 }
 

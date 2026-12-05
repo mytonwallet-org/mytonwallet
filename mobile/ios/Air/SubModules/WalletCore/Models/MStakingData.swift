@@ -25,7 +25,7 @@ extension MStakingData {
     /// presence answers whether this account stakes through nominators - `shouldUseNominators` is derived
     /// separately and can contradict the list. An active liquid stake wins the tie, nominators being legacy.
     public var tonState: ApiStakingState? {
-        let matching = stateById.values.filter { $0.tokenSlug == TONCOIN_SLUG }
+        let matching = stateById.values.filter { $0.tokenId == TONCOIN_TOKEN_ID }
         if matching.count < 2 {
             return matching.first
         }
@@ -51,7 +51,7 @@ extension MStakingData {
         return nil
     }
     public var mycoinState: ApiStakingState? {
-        stateById.values.first { $0.tokenSlug == MYCOIN_SLUG }
+        stateById.values.first { $0.tokenId == MYCOIN_TOKEN_ID }
     }
     public var hasMycoinStakeOrRewards: Bool {
         guard let mycoinState else { return false }
@@ -59,7 +59,7 @@ extension MStakingData {
     }
     public var mycoinJetton: ApiStakingStateJetton? {
         for state in stateById.values {
-            if case .jetton(let jetton) = state, jetton.tokenSlug == MYCOIN_SLUG {
+            if case .jetton(let jetton) = state, jetton.tokenId == MYCOIN_TOKEN_ID {
                 return jetton
             }
         }
@@ -69,45 +69,41 @@ extension MStakingData {
         stateById["ethena"]
     }
     
-    public func bySlug(_ tokenSlug: String) -> ApiStakingState? {
-        if tokenSlug == TONCOIN_SLUG {
+    public func byTokenId(_ tokenId: String) -> ApiStakingState? {
+        if tokenId == TONCOIN_TOKEN_ID {
             return tonState
-        } else if tokenSlug == MYCOIN_SLUG {
+        } else if tokenId == MYCOIN_TOKEN_ID {
             return mycoinState
-        } else if tokenSlug == TON_USDE_SLUG {
+        } else if tokenId == TON_USDE_TOKEN_ID {
+            return ethenaState
+        } else {
+            return byStakedTokenId(tokenId)
+        }
+    }
+
+    public func byStakedTokenId(_ tokenId: String) -> ApiStakingState? {
+        if tokenId == STAKED_TON_TOKEN_ID {
+            return tonState
+        } else if tokenId == STAKED_MYCOIN_TOKEN_ID {
+            return mycoinState
+        } else if tokenId == TON_TSUSDE_TOKEN_ID {
             return ethenaState
         } else {
             return nil
         }
     }
 
-    public func byStakedSlug(_ tokenSlug: String) -> ApiStakingState? {
-        if tokenSlug == STAKED_TON_SLUG {
-            return tonState
-        } else if tokenSlug == STAKED_MYCOIN_SLUG {
-            return mycoinState
-        } else if tokenSlug == TON_TSUSDE_SLUG {
-            return ethenaState
-        } else {
-            return nil
-        }
-    }
-
-    public func byTokenSlug(_ tokenSlug: String) -> ApiStakingState? {
-        bySlug(tokenSlug) ?? byStakedSlug(tokenSlug)
-    }
-
-    public func hasStakingPosition(forTokenSlug tokenSlug: String? = nil) -> Bool {
-        if let tokenSlug {
-            return byTokenSlug(tokenSlug).map(getHasStakingPosition(state:)) == true
+    public func hasStakingPosition(forTokenId tokenId: String? = nil) -> Bool {
+        if let tokenId {
+            return byTokenId(tokenId).map(getHasStakingPosition(state:)) == true
         }
         return stateById.values.contains(where: getHasStakingPosition(state:))
     }
 
-    public func stakingTokenPresentation(tokenSlug: String, isStaking: Bool) -> StakingTokenPresentation? {
-        guard let state = byTokenSlug(tokenSlug) else { return nil }
+    public func stakingTokenPresentation(tokenId: String, isStaking: Bool) -> StakingTokenPresentation? {
+        guard let state = byTokenId(tokenId) else { return nil }
 
-        let isStakedRepresentation = isStaking || byStakedSlug(tokenSlug) != nil
+        let isStakedRepresentation = isStaking || byStakedTokenId(tokenId) != nil
         let hasStakingPosition = getHasStakingPosition(state: state)
         let showsStakingPresentation = hasStakingPosition ? isStakedRepresentation : !isStakedRepresentation
         let accessory: StakingAccessoryContent? = if hasStakingPosition, showsStakingPresentation {
@@ -127,9 +123,9 @@ extension MStakingData {
         return StakingTokenPresentation(accessory: accessory, badge: badge)
     }
 
-    public func isEarnAvailable(forTokenSlug tokenSlug: String) -> Bool {
-        guard let state = byTokenSlug(tokenSlug) else { return false }
-        if state.tokenSlug == MYCOIN_SLUG, state.apy == 0 {
+    public func isEarnAvailable(forTokenId tokenId: String) -> Bool {
+        guard let state = byTokenId(tokenId) else { return false }
+        if state.tokenId == MYCOIN_TOKEN_ID, state.apy == 0 {
             return hasMycoinStakeOrRewards
         }
         return true

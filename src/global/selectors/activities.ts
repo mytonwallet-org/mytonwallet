@@ -7,7 +7,7 @@ import { selectAccountState } from './accounts';
 
 export function selectNewestActivityTimestamps(global: GlobalState, accountId: string): ApiActivityTimestamps {
   return mapValues(
-    selectAccountState(global, accountId)?.activities?.newestActivitiesBySlug || {},
+    selectAccountState(global, accountId)?.activities?.newestActivitiesByTokenId || {},
     ({ timestamp }) => timestamp,
   );
 }
@@ -15,13 +15,13 @@ export function selectNewestActivityTimestamps(global: GlobalState, accountId: s
 export function selectLastActivityTimestamp(
   global: GlobalState,
   accountId: string,
-  tokenSlug?: string,
+  tokenId?: string,
 ): number | undefined {
   const activities = selectAccountState(global, accountId)?.activities;
   if (!activities) return undefined;
 
-  const { byId, idsMain, idsBySlug } = activities;
-  const ids = (tokenSlug ? idsBySlug?.[tokenSlug] : idsMain) || [];
+  const { byId, idsMain, idsByTokenId } = activities;
+  const ids = (tokenId ? idsByTokenId?.[tokenId] : idsMain) || [];
 
   return getActivityContinuationTimestamp(ids, (id) => byId[id]);
 }
@@ -60,29 +60,29 @@ export function selectRecentNonLocalActivitiesSlow(global: GlobalState, accountI
   return result;
 }
 
-export function selectIsHistoryEndReached(global: GlobalState, accountId: string, tokenSlug?: string) {
+export function selectIsHistoryEndReached(global: GlobalState, accountId: string, tokenId?: string) {
   const accountState = selectAccountState(global, accountId);
-  const { isMainHistoryEndReached, isHistoryEndReachedBySlug } = accountState?.activities ?? {};
+  const { isMainHistoryEndReached, isHistoryEndReachedByTokenId } = accountState?.activities ?? {};
 
-  return tokenSlug
-    ? !!isHistoryEndReachedBySlug?.[tokenSlug]
+  return tokenId
+    ? !!isHistoryEndReachedByTokenId?.[tokenId]
     : !!isMainHistoryEndReached;
 }
 
 /** If returns `undefined`, the activities haven't been loaded yet. If returns `[]`, there are no activities. */
-export function selectActivityHistoryIds(global: GlobalState, accountId: string, tokenSlug?: string) {
-  const { idsMain, idsBySlug } = selectAccountState(global, accountId)?.activities ?? {};
+export function selectActivityHistoryIds(global: GlobalState, accountId: string, tokenId?: string) {
+  const { idsMain, idsByTokenId } = selectAccountState(global, accountId)?.activities ?? {};
 
-  return tokenSlug
-    ? idsBySlug?.[tokenSlug]
+  return tokenId
+    ? idsByTokenId?.[tokenId]
     : idsMain;
 }
 
 /** Whether the last activity history request failed. Tells an empty list apart from a failed one. */
-export function selectHasActivityHistoryError(global: GlobalState, accountId: string, tokenSlug?: string) {
-  const { hasMainHistoryError, hasHistoryErrorBySlug } = selectAccountState(global, accountId)?.activities ?? {};
+export function selectHasActivityHistoryError(global: GlobalState, accountId: string, tokenId?: string) {
+  const { hasMainHistoryError, hasHistoryErrorByTokenId } = selectAccountState(global, accountId)?.activities ?? {};
 
-  return tokenSlug
-    ? !!hasHistoryErrorBySlug?.[tokenSlug]
+  return tokenId
+    ? !!hasHistoryErrorByTokenId?.[tokenId]
     : !!hasMainHistoryError;
 }

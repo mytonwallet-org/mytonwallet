@@ -4,6 +4,8 @@
     <!-- App tabs (top segmented tabs on phones), from `AppTabsManager.registeredTabs` -->
     <item name="tab_wallet" type="id" />
     <item name="tab_market" type="id" />
+    <item name="tab_news" type="id" />
+    <item name="tab_futures" type="id" />
     <item name="tab_explore" type="id" />
     <item name="tab_agent" type="id" />
     <item name="tab_portfolio" type="id" />
@@ -19,6 +21,9 @@
     <item name="header_action_send" type="id" />
     <item name="header_action_swap" type="id" />
     <item name="header_action_earn" type="id" />
+    <item name="header_action_sell" type="id" />
+    <item name="header_action_buy" type="id" />
+    <item name="header_action_scan" type="id" />
     <item name="header_action_details" type="id" />
     <item name="header_action_repeat" type="id" />
     <item name="header_action_share" type="id" />
@@ -51,6 +56,7 @@
     <item name="intro_terms" type="id" />
     <item name="intro_create_wallet" type="id" />
     <item name="intro_import_wallet" type="id" />
+    <item name="intro_more_about" type="id" />
 
     <!-- Add / import wallet options (AddAccountOptionsVC) -->
     <item name="add_wallet_create" type="id" />
@@ -58,6 +64,9 @@
     <item name="add_wallet_secret_words" type="id" />
     <item name="add_wallet_ledger" type="id" />
     <item name="add_wallet_view" type="id" />
+
+    <!-- Ledger connection (LedgerConnectVC) -->
+    <item name="ledger_connect_steps" type="id" />
 
     <!-- Import by secret words (ImportWalletVC) -->
     <item name="import_paste" type="id" />
@@ -103,15 +112,18 @@
     <!-- View-only wallet (ImportViewWalletVC) -->
     <item name="view_address_input" type="id" />
     <item name="view_continue" type="id" />
+    <item name="view_paste" type="id" />
 
     <!-- Receive (ReceiveVC) -->
     <item name="receive_buy_card" type="id" />
     <item name="receive_buy_crypto" type="id" />
     <item name="receive_title" type="id" />
+    <item name="receive_chain_tabs" type="id" />
     <item name="receive_options" type="id" />
     <item name="receive_deposit_link" type="id" />
     <!-- Receive address (QRCodeVC), one per chain page -->
     <item name="receive_address" type="id" />
+    <item name="receive_address_title" type="id" />
 
     <!-- Send (SendVC) -->
     <item name="send_address_input" type="id" />
@@ -120,6 +132,11 @@
     <item name="send_comment_input" type="id" />
     <item name="send_continue" type="id" />
     <item name="send_max_button" type="id" />
+    <item name="send_paste_button" type="id" />
+    <item name="send_scan_button" type="id" />
+    <item name="send_amount_currency_toggle" type="id" />
+    <item name="send_fee_details_button" type="id" />
+    <item name="send_account_switcher" type="id" />
 
     <!-- Send confirmation (SendConfirmVC) -->
     <item name="send_confirm" type="id" />
@@ -132,7 +149,9 @@
     <item name="swap_buy_amount" type="id" />
     <item name="swap_continue" type="id" />
     <item name="swap_sell_max" type="id" />
+    <item name="swap_provider" type="id" />
     <item name="swap_price_impact_warning" type="id" />
+    <item name="swap_reverse_button" type="id" />
 
     <!-- Stake (StakingVC) -->
     <item name="stake_amount_input" type="id" />
@@ -147,6 +166,7 @@
     <item name="responsibility_title" type="id" />
     <item name="responsibility_terms" type="id" />
     <item name="responsibility_privacy" type="id" />
+    <item name="responsibility_third_party" type="id" />
 
     <!-- Settings sub-screens (NotificationSettingsVC, AssetsAndActivitiesHeaderCell, WalletVersionsHeaderCell) -->
     <item name="notifications_title" type="id" />
@@ -183,6 +203,7 @@
     <item name="token_buy" type="id" />
     <item name="token_sell" type="id" />
     <item name="token_receive" type="id" />
+    <item name="token_balance" type="id" />
 
     <!-- In-app browser top bar (InAppBrowserTopBarView) -->
     <item name="browser_title" type="id" />
@@ -198,6 +219,8 @@
     <item name="transaction_address" type="id" />
     <item name="transaction_address_row" type="id" />
     <item name="transaction_fee_row" type="id" />
+    <item name="transaction_swap_from_amount" type="id" />
+    <item name="transaction_swap_to_amount" type="id" />
 
     <!-- Shared alert dialog (WDialog) -->
     <item name="dialog_title" type="id" />
@@ -214,10 +237,13 @@
     <item name="agent_send" type="id" />
     <item name="agent_microphone" type="id" />
     <item name="agent_stop" type="id" />
+    <item name="agent_attach" type="id" />
+    <item name="agent_logs_share" type="id" />
     <item name="agent_menu_button" type="id" />
     <item name="agent_menu_retry" type="id" />
     <item name="agent_menu_report" type="id" />
-    <item name="agent_support_button" type="id" />
+    <item name="agent_menu_support" type="id" />
+    <item name="agent_menu_close_support" type="id" />
     <item name="agent_support_hint" type="id" />
     <item name="agent_menu_clear_chat" type="id" />
     <item name="agent_menu_delete_chat" type="id" />
@@ -251,7 +277,6 @@
     <item name="agent_thread_swipe_rename" type="id" />
     <item name="agent_thread_swipe_pin" type="id" />
     <item name="agent_thread_swipe_delete" type="id" />
-    <item name="agent_news_row" type="id" />
     <item name="agent_thread_menu_pin" type="id" />
     <item name="agent_thread_menu_rename" type="id" />
     <item name="agent_thread_menu_delete" type="id" />
@@ -262,6 +287,8 @@
     <item name="home_address" type="id" />
     <item name="home_balance" type="id" />
     <item name="home_portfolio_pill" type="id" />
+    <item name="home_card_seasonal_new_year" type="id" />
+    <item name="home_card_seasonal_valentine" type="id" />
 
     <!-- Address popover on the Home card -->
     <item name="address_share" type="id" />
@@ -277,6 +304,12 @@
     <item name="activity_row_title" type="id" />
     <item name="activity_row_details" type="id" />
     <item name="activity_date_header" type="id" />
+    <item name="activity_list_loading_row" type="id" />
+    <item name="activity_row_pending_clock" type="id" />
+    <item name="earn_row" type="id" />
+    <item name="earn_row_title" type="id" />
+    <item name="earn_row_details" type="id" />
+    <item name="save_address_name_input" type="id" />
 
     <!-- Tokens and Collectibles tabs -->
     <item name="assets_tab_tokens" type="id" />
@@ -351,6 +384,7 @@
     <!-- Market, Explore and search lists -->
     <item name="market_list" type="id" />
     <item name="market_see_all" type="id" />
+    <item name="market_section_title" type="id" />
     <item name="market_mover" type="id" />
     <item name="market_grid_item" type="id" />
     <item name="market_row" type="id" />

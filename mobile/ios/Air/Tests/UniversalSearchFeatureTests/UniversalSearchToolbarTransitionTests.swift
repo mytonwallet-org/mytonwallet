@@ -1,7 +1,6 @@
 import Testing
 import UIComponents
 import UIKit
-import UIUniversalSearch
 import WalletContext
 import WalletResources
 
@@ -70,7 +69,7 @@ struct UniversalSearchToolbarTransitionTests {
         #expect(toolbar.getHomeItemFrame(.send) == nil)
 
         // An action dragged out of the actions menu to the toolbar's leading end
-        let order = toolbar.getHomeOrder(moving: .send, toward: isRTL ? width - 10 : 10)
+        let order = toolbar.getHomeOrder(moving: .send, toward: CGPoint(x: isRTL ? width - 10 : 10, y: 0))
         #expect(order.first == .send)
         toolbar.setHomeEdit(.init(item: .send, order: order, reservesSlot: true), animated: false)
         let slot = try #require(toolbar.getHomeItemFrame(.send))
@@ -123,7 +122,8 @@ struct UniversalSearchToolbarTransitionTests {
         toolbar.setPresentation(.homeToolbar, animated: false)
         toolbar.layoutIfNeeded()
         let field = try #require(toolbar.getHomeItemFrame(.search))
-        #expect(field.width >= 64)
+        // The field may shrink to a circle with its magnifier, as wide as a button, before buttons give way
+        #expect(field.width >= HomeToolbarLayout.minimumFieldWidth)
         #expect(toolbar.getHomeItemFrame(.accounts) != nil)
         #expect(toolbar.getHomeItemFrame(.actions) != nil)
         #expect(toolbar.getHomeItemFrame(.trade) == nil)
@@ -302,7 +302,10 @@ struct UniversalSearchToolbarTransitionTests {
                 let fullOpacity = try #require(full.layer.presentation()?.opacity)
                 let shortOpacity = try #require(short.layer.presentation()?.opacity)
                 let fieldOpacity = try #require(field.layer.presentation()?.opacity)
-                #expect(abs(CGFloat(fullOpacity) - (1 - progress)) < 0.06)
+                // The compact toolbar's field is too narrow for a label, so the long placeholder never shows there
+                // and only the short one fades in with the field
+                let expectedFullOpacity = source == .compactToolbar ? 0 : 1 - progress
+                #expect(abs(CGFloat(fullOpacity) - expectedFullOpacity) < 0.06)
                 #expect(abs(CGFloat(shortOpacity) - progress) < 0.06)
                 #expect(abs(CGFloat(fieldOpacity) - (source == .compactToolbar ? progress : 1)) < 0.06)
             }
@@ -311,7 +314,7 @@ struct UniversalSearchToolbarTransitionTests {
             animator.finishAnimation(at: cancelled ? .start : .end)
             toolbar.layoutIfNeeded()
             #expect(field.attributedPlaceholder?.string == (cancelled ? "Search or Ask" : "Search"))
-            #expect(full.alpha == (cancelled ? 1 : 0))
+            #expect(full.alpha == (cancelled && source == .search ? 1 : 0))
             #expect(short.alpha == (cancelled ? 0 : 1))
             #expect(field.alpha == (cancelled && source == .compactToolbar ? 0 : 1))
         }
@@ -982,6 +985,39 @@ struct UniversalSearchToolbarTransitionTests {
         let clearance = left ? viewport.bounds.minX - frame.maxX : frame.minX - viewport.bounds.maxX
         // Enough room for the glass shadow, with no device-sized extra travel.
         #expect(clearance >= 31.5 && clearance <= 32.5)
+    }
+
+    /// News folds the side toolbar's column as it folds the row: the buttons over the search circle into it, and the
+    /// ones under it into the column's foot, where News's scroll button stands, or out past the foot without it
+    @Test(arguments: [false, true])
+    func `side column folds as the row does`(isFlyingOut: Bool) throws {
+        _ = WalletResourcesBundle.bundle.load()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 500, height: 900))
+        let controller = UIViewController()
+        window.rootViewController = controller
+        let toolbar = UniversalSearchFieldView(configuration: .init(placeholder: "Search"))
+        toolbar.translatesAutoresizingMaskIntoConstraints = true
+        controller.view.addSubview(toolbar)
+        // The account button over the search circle, the scan button under it
+        let configuration = HomeToolbarConfiguration(
+            order: [.accounts, .search, .scan, .actions],
+            hiddenItems: HomeToolbarConfiguration.defaultHiddenItems.subtracting([.accounts])
+        )
+        toolbar.setHomeConfiguration(configuration, animated: false)
+        let height = toolbar.sideToolbarHeight
+        toolbar.frame = CGRect(x: 420, y: 868 - height, width: 48, height: height)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        toolbar.setPresentation(.sideToolbar, animated: false)
+        toolbar.shrinksTrailingButtonGlyph = true
+        toolbar.foldsHomeActionsPastTrailingEdge = isFlyingOut
+        toolbar.setTrailingHandoffProgress(1)
+        toolbar.layoutIfNeeded()
+        #expect(toolbar.homeActionsContentSwap == 1)
+        let accounts = toolbar.accountsButton.convert(toolbar.accountsButton.bounds, to: toolbar)
+        #expect(accounts.minY == 0)
+        let action = toolbar.trailingButtonView.convert(toolbar.trailingButtonView.bounds, to: toolbar)
+        #expect(action.minY == (isFlyingOut ? height + 24 : height - 48))
     }
 
     @Test(arguments: [false, true], [false, true])

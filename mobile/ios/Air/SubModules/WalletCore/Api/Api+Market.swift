@@ -29,7 +29,6 @@ public enum ApiMarketSectionLayout: String, Codable, Sendable, Hashable {
 }
 
 public struct ApiMarketAsset: Codable, Sendable, Hashable {
-    public var newBackendId: String
     public var name: String
     public var symbol: String
     public var chain: ApiChain
@@ -40,7 +39,7 @@ public struct ApiMarketAsset: Codable, Sendable, Hashable {
     public var percentChange24h: Double
     public var sparkline: [Double]?
     public var tintColor: String?
-    public var slug: String
+    public var tokenId: String
 }
 
 public struct ApiMarketSection<Asset: Codable & Sendable & Equatable>: Codable, Sendable, Equatable {
@@ -70,12 +69,12 @@ actor MarketAssetsCache {
         let response: ApiMarketAssetsResponse
     }
 
-    private static let schemaVersion = 1
+    private static let schemaVersion = 2
     private let cacheURL: URL
 
     init(
         cacheURL: URL = URL.applicationSupportDirectory
-            .appending(components: "air", "market-assets.json")
+            .appending(components: "air", "market-assets-by-token-id.json")
     ) {
         self.cacheURL = cacheURL
     }

@@ -50,7 +50,7 @@ function MediaInfo({ title, description, descriptionUrl }: OwnProps & StateProps
 export default memo(withGlobal<OwnProps>((global, { mediaId }): StateProps => {
   const { mediaType = MediaType.Nft } = global.mediaViewer || {};
 
-  // A picture always has news, which `PictureInfo` shows in place of this header
+  // A picture given to the viewer has its time, which `PictureInfo` shows in place of this header
   if (!mediaId || mediaType !== MediaType.Nft) return {};
 
   const isTestnet = global.settings.isTestnet;

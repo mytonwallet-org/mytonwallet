@@ -23,7 +23,7 @@ public struct ChainConfig: Sendable {
     }
     
     public struct BuySwap: Sendable {
-        public var tokenInSlug: String
+        public var tokenInId: String
         /// Amount as perceived by the user
         public var amountIn: String
     }
@@ -73,7 +73,7 @@ public struct ChainConfig: Sendable {
     public var chainStandard: ApiChain? = nil
     /// Whether the chain supports domain names that resolve to regular addresses
     public var isDnsSupported: Bool
-    /// Whether MyTonWallet supports purchasing crypto in that blockchain with a bank card in Russia
+    /// Whether My Wallet supports purchasing crypto in that blockchain with a bank card in Russia
     public var canBuyWithCardInRussia: Bool
     /// Whether on-ramp providers support this chain
     public var isOnRampSupported: Bool = true
@@ -111,15 +111,18 @@ public struct ChainConfig: Sendable {
     public var doesSupportPushNotifications: Bool
     /// A random but valid address for checking transfer fees
     public var feeCheckAddress: String
+    /// Whether a transfer can cost dollars in fees, as a TRC-20 transfer that burns TRX for energy does. Paying defaults
+    /// to a token in another chain when one can.
+    public var hasHighTransferFees: Bool = false
     /// A swap configuration used to buy the native token in this chain
     public var buySwap: BuySwap? = nil
-    /// The slug of the USDT token in this chain, if it has USDT
-    public var usdtSlug: [ApiNetwork: String]
-    public var usdcSlug: [ApiNetwork: String] = [:]
-    /// The token slugs of this chain added to new accounts by default.
-    public var defaultEnabledSlugs: [ApiNetwork: [String]]
-    /// The token slugs of this chain supported by the crosschain (CEX) swap mechanism.
-    public var crosschainSwapSlugs: [String]
+    /// The tokenId of the USDT token in this chain, if it has USDT
+    public var usdtTokenId: [ApiNetwork: String]
+    public var usdcTokenId: [ApiNetwork: String] = [:]
+    /// The token tokenIds of this chain added to new accounts by default.
+    public var defaultEnabledTokenIds: [ApiNetwork: [String]]
+    /// The token tokenIds of this chain supported by the crosschain (CEX) swap mechanism.
+    public var crosschainSwapTokenIds: [String]
     /**
      The tokens to fill the token cache until it's loaded from the backend.
      Should include the tokens from the above lists, and the staking tokens.
@@ -212,22 +215,22 @@ public func getSupportedChains() -> [ApiChain] {
     CHAIN_ORDER
 }
 
-private let STABLECOIN_SLUGS: Set<String> = Set(CHAIN_CONFIG.values.flatMap {
-    Array($0.usdtSlug.values) + Array($0.usdcSlug.values)
+private let STABLECOIN_TOKEN_IDS: Set<String> = Set(CHAIN_CONFIG.values.flatMap {
+    Array($0.usdtTokenId.values) + Array($0.usdcTokenId.values)
 }.filter { !$0.isEmpty })
 
-public func getStablecoinSlugs() -> Set<String> {
-    STABLECOIN_SLUGS
+public func getStablecoinTokenIds() -> Set<String> {
+    STABLECOIN_TOKEN_IDS
 }
 
 public func isSupportedChain(_ chain: ApiChain) -> Bool {
     CHAIN_ORDER.contains(chain) && CHAIN_CONFIG[chain] != nil
 }
 
-private let TON_USDT_TESTNET_SLUG = "ton-kqd0gkbm8z"
+private let TON_USDT_TESTNET_TOKEN_ID = "ton:EQD0GKBM8ZbryVk2aESmzfU6b9b_8era_IkvBSELujFZPnc4"
 private let TON_USDT_TESTNET_ADDRESS = "kQD0GKBM8ZbryVk2aESmzfU6b9b_8era_IkvBSELujFZPsyy"
 
-private let TRON_USDT_TESTNET_SLUG = "tron-tg3xxyexbk"
+private let TRON_USDT_TESTNET_TOKEN_ID = "tron:TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs"
 private let TRON_USDT_TESTNET_ADDRESS = "TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs"
 
 private let SOLANA_USDT_MAINNET_ADDRESS = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"
@@ -236,7 +239,7 @@ private let SOLANA_USDC_MAINNET_ADDRESS = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZ
 private let MYCOIN_MAINNET_ADDRESS = "EQCFVNlRb-NHHDQfv3Q9xvDXBLJlay855_xREsq5ZDX6KN-w"
 private let MYCOIN_MAINNET_IMAGE = "https://mytonwallet.io/logo-256-blue.png"
 
-private let MYCOIN_TESTNET_SLUG = "ton-kqawlxpebw"
+private let MYCOIN_TESTNET_TOKEN_ID = "ton:EQAWlxpEbwhCDFX9gp824ee2xVBhAh5VRSGWfbNFDddAbbGa"
 private let MYCOIN_TESTNET_ADDRESS = "kQAWlxpEbwhCDFX9gp824ee2xVBhAh5VRSGWfbNFDddAbQoQ"
 
 private let TON_USDT_MAINNET_IMAGE = "https://imgproxy.mytonwallet.org/imgproxy/T3PB4s7oprNVaJkwqbGg54nexKE0zzKhcrPv8jcWYzU/rs:fill:200:200:1/g:no/aHR0cHM6Ly90ZXRoZXIudG8vaW1hZ2VzL2xvZ29DaXJjbGUucG5n.webp"
@@ -245,7 +248,7 @@ private let TRON_USDT_MAINNET_ADDRESS = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
 private extension ApiToken {
     static var tonUsdtMainnet: ApiToken {
         ApiToken(
-            slug: TON_USDT_SLUG,
+            tokenId: TON_USDT_TOKEN_ID,
             name: "Tether USD",
             symbol: "USD₮",
             decimals: 6,
@@ -260,7 +263,7 @@ private extension ApiToken {
     
     static var tonUsdtTestnet: ApiToken {
         ApiToken(
-            slug: TON_USDT_TESTNET_SLUG,
+            tokenId: TON_USDT_TESTNET_TOKEN_ID,
             name: "Tether USD",
             symbol: "USD₮",
             decimals: 6,
@@ -274,7 +277,7 @@ private extension ApiToken {
     
     static var tronUsdtMainnet: ApiToken {
         ApiToken(
-            slug: TRON_USDT_SLUG,
+            tokenId: TRON_USDT_TOKEN_ID,
             name: "Tether USD",
             symbol: "USDT",
             decimals: 6,
@@ -286,7 +289,7 @@ private extension ApiToken {
     
     static var tronUsdtTestnet: ApiToken {
         ApiToken(
-            slug: TRON_USDT_TESTNET_SLUG,
+            tokenId: TRON_USDT_TESTNET_TOKEN_ID,
             name: "Tether USD",
             symbol: "USDT",
             decimals: 6,
@@ -298,7 +301,7 @@ private extension ApiToken {
 
     static var solana: ApiToken {
         ApiToken(
-            slug: SOLANA_SLUG,
+            tokenId: SOLANA_TOKEN_ID,
             name: "Solana",
             symbol: "SOL",
             decimals: 9,
@@ -309,7 +312,7 @@ private extension ApiToken {
 
     static var solanaUsdtMainnet: ApiToken {
         ApiToken(
-            slug: SOLANA_USDT_MAINNET_SLUG,
+            tokenId: SOLANA_USDT_MAINNET_TOKEN_ID,
             name: "Tether USD",
             symbol: "USDT",
             decimals: 6,
@@ -324,7 +327,7 @@ private extension ApiToken {
 
     static var solanaUsdcMainnet: ApiToken {
         ApiToken(
-            slug: SOLANA_USDC_MAINNET_SLUG,
+            tokenId: SOLANA_USDC_MAINNET_TOKEN_ID,
             name: "USD Coin",
             symbol: "USDC",
             decimals: 6,
@@ -339,7 +342,7 @@ private extension ApiToken {
     
     static var mycoinMainnet: ApiToken {
         ApiToken(
-            slug: MYCOIN_SLUG,
+            tokenId: MYCOIN_TOKEN_ID,
             name: "My Wallet Coin",
             symbol: "MY",
             decimals: 9,
@@ -351,7 +354,7 @@ private extension ApiToken {
     
     static var mycoinTestnet: ApiToken {
         ApiToken(
-            slug: MYCOIN_TESTNET_SLUG,
+            tokenId: MYCOIN_TESTNET_TOKEN_ID,
             name: "My Wallet Coin",
             symbol: "MY",
             decimals: 9,
@@ -377,15 +380,15 @@ private func makeOpenSeaMarketplace() -> ChainConfig.Marketplace {
 private func makeEvmChainConfig(
     title: String,
     nativeToken: ApiToken,
-    buySwapTokenInSlug: String? = nil,
+    buySwapTokenInTokenId: String? = nil,
     buySwapAmountIn: String,
     isOnRampSupported: Bool = true,
     isOffRampSupported: Bool = true,
     isOnchainSwapSupported: Bool = true,
-    usdtSlug: String? = nil,
-    usdcSlug: [ApiNetwork: String] = [:],
-    defaultEnabledSlugs: [String],
-    crosschainSwapSlugs: [String],
+    usdtTokenId: String? = nil,
+    usdcTokenId: [ApiNetwork: String] = [:],
+    defaultEnabledTokenIds: [String],
+    crosschainSwapTokenIds: [String],
     tokenInfo: [ApiToken],
     explorerId: String,
     explorerName: String,
@@ -394,7 +397,7 @@ private func makeEvmChainConfig(
     isNftSupported: Bool,
     walletConnectChainIds: [ApiNetwork: Int]
 ) -> ChainConfig {
-    let usdtSlug = usdtSlug ?? ""
+    let usdtTokenId = usdtTokenId ?? ""
     return ChainConfig(
         title: title,
         chainStandard: .ethereum,
@@ -418,17 +421,17 @@ private func makeEvmChainConfig(
         shouldShowScamWarningIfNotEnoughGas: false,
         doesSupportPushNotifications: false,
         feeCheckAddress: EVM_FEE_CHECK_ADDRESS,
-        buySwap: .init(tokenInSlug: buySwapTokenInSlug ?? nativeToken.slug, amountIn: buySwapAmountIn),
-        usdtSlug: [
-            .mainnet: usdtSlug,
-            .testnet: usdtSlug,
+        buySwap: .init(tokenInId: buySwapTokenInTokenId ?? nativeToken.tokenId, amountIn: buySwapAmountIn),
+        usdtTokenId: [
+            .mainnet: usdtTokenId,
+            .testnet: usdtTokenId,
         ],
-        usdcSlug: usdcSlug,
-        defaultEnabledSlugs: [
-            .mainnet: defaultEnabledSlugs,
-            .testnet: defaultEnabledSlugs,
+        usdcTokenId: usdcTokenId,
+        defaultEnabledTokenIds: [
+            .mainnet: defaultEnabledTokenIds,
+            .testnet: defaultEnabledTokenIds,
         ],
-        crosschainSwapSlugs: crosschainSwapSlugs,
+        crosschainSwapTokenIds: crosschainSwapTokenIds,
         tokenInfo: tokenInfo,
         walletConnectChainIds: walletConnectChainIds,
         marketplaces: [makeOpenSeaMarketplace()],
@@ -499,12 +502,12 @@ private func makeUtxoChainConfig(
         shouldShowScamWarningIfNotEnoughGas: false,
         doesSupportPushNotifications: false,
         feeCheckAddress: feeCheckAddress,
-        usdtSlug: [:],
-        defaultEnabledSlugs: [
-            .mainnet: [nativeToken.slug],
-            .testnet: [nativeToken.slug],
+        usdtTokenId: [:],
+        defaultEnabledTokenIds: [
+            .mainnet: [nativeToken.tokenId],
+            .testnet: [nativeToken.tokenId],
         ],
-        crosschainSwapSlugs: [nativeToken.slug],
+        crosschainSwapTokenIds: [nativeToken.tokenId],
         tokenInfo: [nativeToken],
         explorers: [explorer],
         explorer: explorer,
@@ -534,16 +537,16 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
         shouldShowScamWarningIfNotEnoughGas: false,
         doesSupportPushNotifications: true,
         feeCheckAddress: "UQBE5NzPPnfb6KAy7Rba2yQiuUnihrfcFw96T-p5JtZjAl_c",
-        buySwap: .init(tokenInSlug: TRON_USDT_SLUG, amountIn: "100"),
-        usdtSlug: [
-            .mainnet: TON_USDT_SLUG,
-            .testnet: TON_USDT_TESTNET_SLUG,
+        buySwap: .init(tokenInId: TRON_USDT_TOKEN_ID, amountIn: "100"),
+        usdtTokenId: [
+            .mainnet: TON_USDT_TOKEN_ID,
+            .testnet: TON_USDT_TESTNET_TOKEN_ID,
         ],
-        defaultEnabledSlugs: [
-            .mainnet: [TONCOIN_SLUG],
-            .testnet: [TONCOIN_SLUG],
+        defaultEnabledTokenIds: [
+            .mainnet: [TONCOIN_TOKEN_ID],
+            .testnet: [TONCOIN_TOKEN_ID],
         ],
-        crosschainSwapSlugs: [TONCOIN_SLUG, TON_USDT_SLUG],
+        crosschainSwapTokenIds: [TONCOIN_TOKEN_ID, TON_USDT_TOKEN_ID],
         tokenInfo: [
             .TONCOIN,
             .tonUsdtMainnet,
@@ -660,16 +663,17 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
         shouldShowScamWarningIfNotEnoughGas: true,
         doesSupportPushNotifications: false,
         feeCheckAddress: "TW2LXSebZ7Br1zHaiA2W1zRojDkDwjGmpw",
-        buySwap: .init(tokenInSlug: TONCOIN_SLUG, amountIn: "10"),
-        usdtSlug: [
-            .mainnet: TRON_USDT_SLUG,
-            .testnet: TRON_USDT_TESTNET_SLUG,
+        hasHighTransferFees: true,
+        buySwap: .init(tokenInId: TONCOIN_TOKEN_ID, amountIn: "10"),
+        usdtTokenId: [
+            .mainnet: TRON_USDT_TOKEN_ID,
+            .testnet: TRON_USDT_TESTNET_TOKEN_ID,
         ],
-        defaultEnabledSlugs: [
-            .mainnet: [TRX_SLUG],
-            .testnet: [TRX_SLUG],
+        defaultEnabledTokenIds: [
+            .mainnet: [TRX_TOKEN_ID],
+            .testnet: [TRX_TOKEN_ID],
         ],
-        crosschainSwapSlugs: [TRX_SLUG, TRON_USDT_SLUG],
+        crosschainSwapTokenIds: [TRX_TOKEN_ID, TRON_USDT_TOKEN_ID],
         tokenInfo: [
             .TRX,
             .tronUsdtMainnet,
@@ -710,16 +714,16 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
         shouldShowScamWarningIfNotEnoughGas: false,
         doesSupportPushNotifications: false,
         feeCheckAddress: "35YT7tt9edJbroEKaC3T3XY4cLNWKtVzmyTEfW8LHPEA",
-        buySwap: .init(tokenInSlug: SOLANA_USDT_MAINNET_SLUG, amountIn: "100"),
-        usdtSlug: [
-            .mainnet: SOLANA_USDT_MAINNET_SLUG,
+        buySwap: .init(tokenInId: SOLANA_USDT_MAINNET_TOKEN_ID, amountIn: "100"),
+        usdtTokenId: [
+            .mainnet: SOLANA_USDT_MAINNET_TOKEN_ID,
         ],
-        usdcSlug: [.mainnet: SOLANA_USDC_MAINNET_SLUG],
-        defaultEnabledSlugs: [
-            .mainnet: [SOLANA_SLUG],
-            .testnet: [SOLANA_SLUG],
+        usdcTokenId: [.mainnet: SOLANA_USDC_MAINNET_TOKEN_ID],
+        defaultEnabledTokenIds: [
+            .mainnet: [SOLANA_TOKEN_ID],
+            .testnet: [SOLANA_TOKEN_ID],
         ],
-        crosschainSwapSlugs: [SOLANA_SLUG, SOLANA_USDT_MAINNET_SLUG],
+        crosschainSwapTokenIds: [SOLANA_TOKEN_ID, SOLANA_USDT_MAINNET_TOKEN_ID],
         tokenInfo: [
             .solana,
             .solanaUsdtMainnet,
@@ -830,17 +834,17 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
         shouldShowScamWarningIfNotEnoughGas: false,
         doesSupportPushNotifications: false,
         feeCheckAddress: EVM_FEE_CHECK_ADDRESS,
-        buySwap: .init(tokenInSlug: ETH_SLUG, amountIn: "0.001"),
-        usdtSlug: [
-            .mainnet: ETH_USDT_MAINNET_SLUG,
-            .testnet: ETH_USDT_MAINNET_SLUG,
+        buySwap: .init(tokenInId: ETH_TOKEN_ID, amountIn: "0.001"),
+        usdtTokenId: [
+            .mainnet: ETH_USDT_MAINNET_TOKEN_ID,
+            .testnet: ETH_USDT_MAINNET_TOKEN_ID,
         ],
-        usdcSlug: [.mainnet: ETH_USDC_MAINNET_SLUG],
-        defaultEnabledSlugs: [
-            .mainnet: [ETH_SLUG],
-            .testnet: [ETH_SLUG],
+        usdcTokenId: [.mainnet: ETH_USDC_MAINNET_TOKEN_ID],
+        defaultEnabledTokenIds: [
+            .mainnet: [ETH_TOKEN_ID],
+            .testnet: [ETH_TOKEN_ID],
         ],
-        crosschainSwapSlugs: [ETH_SLUG, ETH_USDT_MAINNET_SLUG],
+        crosschainSwapTokenIds: [ETH_TOKEN_ID, ETH_USDT_MAINNET_TOKEN_ID],
         tokenInfo: [
             .ETH,
             .ETH_USDT_MAINNET,
@@ -898,17 +902,17 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
         shouldShowScamWarningIfNotEnoughGas: false,
         doesSupportPushNotifications: false,
         feeCheckAddress: EVM_FEE_CHECK_ADDRESS,
-        buySwap: .init(tokenInSlug: BASE_SLUG, amountIn: "0.001"),
-        usdtSlug: [
-            .mainnet: BASE_USDT_MAINNET_SLUG,
-            .testnet: BASE_USDT_MAINNET_SLUG,
+        buySwap: .init(tokenInId: BASE_TOKEN_ID, amountIn: "0.001"),
+        usdtTokenId: [
+            .mainnet: BASE_USDT_MAINNET_TOKEN_ID,
+            .testnet: BASE_USDT_MAINNET_TOKEN_ID,
         ],
-        usdcSlug: [.mainnet: BASE_USDC_MAINNET_SLUG],
-        defaultEnabledSlugs: [
+        usdcTokenId: [.mainnet: BASE_USDC_MAINNET_TOKEN_ID],
+        defaultEnabledTokenIds: [
             .mainnet: [],
             .testnet: [],
         ],
-        crosschainSwapSlugs: [BASE_SLUG],
+        crosschainSwapTokenIds: [BASE_TOKEN_ID],
         tokenInfo: [
             .BASE,
             .BASE_USDT_MAINNET,
@@ -949,9 +953,9 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
         title: "BNB",
         nativeToken: .BNB,
         buySwapAmountIn: "1",
-        usdtSlug: BSC_USDT_MAINNET_SLUG,
-        defaultEnabledSlugs: [BNB_SLUG],
-        crosschainSwapSlugs: [BNB_SLUG],
+        usdtTokenId: BSC_USDT_MAINNET_TOKEN_ID,
+        defaultEnabledTokenIds: [BNB_TOKEN_ID],
+        crosschainSwapTokenIds: [BNB_TOKEN_ID],
         tokenInfo: [
             .BNB,
             .BSC_USDT_MAINNET,
@@ -971,8 +975,8 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
        nativeToken: .POLYGON,
        buySwapAmountIn: "100",
        isOnchainSwapSupported: false,
-       defaultEnabledSlugs: [],
-       crosschainSwapSlugs: [POLYGON_SLUG],
+       defaultEnabledTokenIds: [],
+       crosschainSwapTokenIds: [POLYGON_TOKEN_ID],
        tokenInfo: [
            .POLYGON,
        ],
@@ -990,9 +994,9 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
         title: "Arbitrum",
         nativeToken: .ARBITRUM,
         buySwapAmountIn: "0.001",
-        usdcSlug: [.mainnet: "arbitrum-0xaf88d065"],
-        defaultEnabledSlugs: [],
-        crosschainSwapSlugs: [ARBITRUM_SLUG],
+        usdcTokenId: [.mainnet: "arbitrum:0xaf88d065e77c8cC2239327C5EDb3A432268e5831"],
+        defaultEnabledTokenIds: [],
+        crosschainSwapTokenIds: [ARBITRUM_TOKEN_ID],
         tokenInfo: [
             .ARBITRUM,
         ],
@@ -1011,8 +1015,8 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
         nativeToken: .OPTIMISM,
         buySwapAmountIn: "0.001",
         isOffRampSupported: false,
-        defaultEnabledSlugs: [],
-        crosschainSwapSlugs: [OPTIMISM_SLUG],
+        defaultEnabledTokenIds: [],
+        crosschainSwapTokenIds: [OPTIMISM_TOKEN_ID],
         tokenInfo: [
             .OPTIMISM,
         ],
@@ -1033,8 +1037,8 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
        isOnRampSupported: false,
        isOffRampSupported: false,
        isOnchainSwapSupported: false,
-       defaultEnabledSlugs: [],
-       crosschainSwapSlugs: [MONAD_SLUG],
+       defaultEnabledTokenIds: [],
+       crosschainSwapTokenIds: [MONAD_TOKEN_ID],
        tokenInfo: [
            .MONAD,
        ],
@@ -1053,9 +1057,9 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
        nativeToken: .AVALANCHE,
        buySwapAmountIn: "0.1",
        isOnchainSwapSupported: false,
-       usdtSlug: AVALANCHE_USDT_MAINNET_SLUG,
-       defaultEnabledSlugs: [],
-       crosschainSwapSlugs: [AVALANCHE_SLUG],
+       usdtTokenId: AVALANCHE_USDT_MAINNET_TOKEN_ID,
+       defaultEnabledTokenIds: [],
+       crosschainSwapTokenIds: [AVALANCHE_TOKEN_ID],
        tokenInfo: [
            .AVALANCHE,
            .AVALANCHE_USDT_MAINNET,
@@ -1076,10 +1080,10 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
         buySwapAmountIn: "0.1",
         isOffRampSupported: false,
         isOnchainSwapSupported: false,
-        usdtSlug: HYPERLIQUID_USDC_MAINNET_SLUG,
-        usdcSlug: [.mainnet: HYPERLIQUID_USDC_MAINNET_SLUG],
-        defaultEnabledSlugs: [HYPERLIQUID_SLUG],
-        crosschainSwapSlugs: [HYPERLIQUID_SLUG, HYPERLIQUID_USDC_MAINNET_SLUG],
+        usdtTokenId: HYPERLIQUID_USDC_MAINNET_TOKEN_ID,
+        usdcTokenId: [.mainnet: HYPERLIQUID_USDC_MAINNET_TOKEN_ID],
+        defaultEnabledTokenIds: [HYPERLIQUID_TOKEN_ID],
+        crosschainSwapTokenIds: [HYPERLIQUID_TOKEN_ID, HYPERLIQUID_USDC_MAINNET_TOKEN_ID],
         tokenInfo: [
             .HYPERLIQUID,
             .HYPERLIQUID_USDC_MAINNET,
@@ -1097,11 +1101,11 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
     .robinhood: makeEvmChainConfig(
         title: "Robinhood",
         nativeToken: .ROBINHOOD,
-        buySwapTokenInSlug: TON_USDT_SLUG,
+        buySwapTokenInTokenId: TON_USDT_TOKEN_ID,
         buySwapAmountIn: "50",
         isOffRampSupported: false,
-        defaultEnabledSlugs: [ROBINHOOD_SLUG],
-        crosschainSwapSlugs: [ROBINHOOD_SLUG],
+        defaultEnabledTokenIds: [ROBINHOOD_TOKEN_ID],
+        crosschainSwapTokenIds: [ROBINHOOD_TOKEN_ID],
         tokenInfo: [
             .ROBINHOOD,
         ],
@@ -1118,11 +1122,11 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
     .arc: makeEvmChainConfig(
         title: "Arc",
         nativeToken: .ARC,
-        buySwapTokenInSlug: TON_USDT_SLUG,
+        buySwapTokenInTokenId: TON_USDT_TOKEN_ID,
         buySwapAmountIn: "50",
         isOffRampSupported: false,
-        defaultEnabledSlugs: [ARC_SLUG],
-        crosschainSwapSlugs: [ARC_SLUG],
+        defaultEnabledTokenIds: [ARC_TOKEN_ID],
+        crosschainSwapTokenIds: [ARC_TOKEN_ID],
         tokenInfo: [
             .ARC,
         ],
@@ -1141,7 +1145,7 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
 private func makeOtherChainConfig(for chain: ApiChain) -> ChainConfig {
     let title = getChainName(chain)
     let nativeToken = ApiToken(
-        slug: "\(chain.rawValue)-native",
+        tokenId: "\(chain.rawValue):native",
         name: title,
         symbol: title,
         decimals: 9,
@@ -1164,13 +1168,13 @@ private func makeOtherChainConfig(for chain: ApiChain) -> ChainConfig {
         shouldShowScamWarningIfNotEnoughGas: false,
         doesSupportPushNotifications: false,
         feeCheckAddress: "",
-        buySwap: .init(tokenInSlug: TONCOIN_SLUG, amountIn: "0"),
-        usdtSlug: [:],
-        defaultEnabledSlugs: [
+        buySwap: .init(tokenInId: TONCOIN_TOKEN_ID, amountIn: "0"),
+        usdtTokenId: [:],
+        defaultEnabledTokenIds: [
             .mainnet: [],
             .testnet: [],
         ],
-        crosschainSwapSlugs: [],
+        crosschainSwapTokenIds: [],
         tokenInfo: [],
         explorer: .init(
             name: "Explorer",

@@ -12,6 +12,8 @@ interface OwnProps {
   prefix?: string;
   suffix?: string;
   decimals?: number;
+  /** Colors the amount red, as when it is more than the balance */
+  hasError?: boolean;
   /** Shows a button that restores the amount the form started with, in place of the clear button */
   canReset?: boolean;
   /** Hides the clear button, which otherwise shows while the field has a value */
@@ -24,7 +26,7 @@ interface OwnProps {
 
 /** The amount field of a trade form together with its clear or reset button */
 function TradeAmountInput({
-  id, value, prefix, suffix, decimals, canReset, noClear, onChange, onPressEnter, onClear, onReset,
+  id, value, prefix, suffix, decimals, hasError, canReset, noClear, onChange, onPressEnter, onClear, onReset,
 }: OwnProps) {
   const lang = useLang();
 
@@ -59,6 +61,7 @@ function TradeAmountInput({
         prefix={prefix}
         suffix={suffix}
         decimals={decimals}
+        hasError={hasError}
         className={styles.amountInput}
         inputClassName={styles.amountInputWrapper}
         valueClassName={styles.amountValue}

@@ -95,7 +95,8 @@ it('restores wire data, requests since, persists the token and retains only refe
     undefined, expect.any(AbortSignal), { shouldReturnResponse: true, shouldRetry: false, timeout: 25000 });
   expect(result?.previous).toEqual(SNAPSHOT);
   expect(result?.snapshot).toEqual({
-    ...SNAPSHOT, syncToken: 'next-token', items: { 'raw-nft': { ...ITEM, on_sale: true } },
+    ...SNAPSHOT, syncToken: 'next-token', contentVersion: expect.any(String),
+    items: { 'raw-nft': { ...ITEM, on_sale: true } },
     metadata: { 'raw-nft': METADATA, 'raw-collection': METADATA },
   });
   expect(db[SNAPSHOT_KEY]).toEqual(result?.snapshot);
@@ -120,6 +121,17 @@ it('does nothing for unchanged empty pages after loading the saved snapshot', as
   expect(idb.set).not.toHaveBeenCalled();
   expect(idb.del).not.toHaveBeenCalled();
   expect(validate).not.toHaveBeenCalled();
+});
+
+it('keeps the content version on empty pages but renews it for metadata changes at the same cursor', async () => {
+  const client = start();
+  respond({ syncToken: 'advanced' });
+  const unchanged = await client.sync();
+  expect(unchanged?.snapshot.contentVersion).toBe(SNAPSHOT.syncToken);
+  respond({ syncToken: 'advanced', metadata: { [ITEM.address]: { ...METADATA, token_info: [] } } });
+  const changed = await client.sync();
+  expect(changed?.snapshot.contentVersion).toEqual(expect.any(String));
+  expect(changed?.snapshot.contentVersion).not.toBe(unchanged?.snapshot.contentVersion);
 });
 
 it('writes only the changed account and chain snapshot in its dedicated store', async () => {

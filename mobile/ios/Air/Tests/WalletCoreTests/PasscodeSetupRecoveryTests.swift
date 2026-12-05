@@ -1,5 +1,8 @@
 import Foundation
+import NativeEnclave
+import Security
 import Testing
+import WalletContext
 @testable import WalletCore
 
 @Suite("Passcode setup recovery", .serialized)
@@ -24,6 +27,50 @@ struct PasscodeSetupRecoveryTests {
         #expect(throws: AuthSupportError.self) {
             try AuthSupportImpl.validatePasscodeSetup(hasEncryptedAccounts: true, loadStoredAccounts: { nil })
         }
+    }
+
+    @Test
+    func `keychain failure does not read as having no accounts`() {
+        #expect(throws: KeychainStorageProviderError.self) {
+            _ = try DatabaseBootstrap.keychainAccountCount {
+                throw KeychainStorageProviderError.keychain(errSecInteractionNotAllowed)
+            }
+        }
+    }
+
+    @Test
+    func `malformed keychain accounts count as none`() throws {
+        #expect(try DatabaseBootstrap.keychainAccountCount { throw KeychainStorageProviderError.invalidValue } == 0)
+        #expect(try DatabaseBootstrap.keychainAccountCount { nil } == 0)
+        #expect(try DatabaseBootstrap.keychainAccountCount { ["id": [:]] } == 1)
+    }
+
+    @Test
+    func `keychain failure on a supplemental legacy source stops the migration`() throws {
+        #expect(throws: KeychainStorageProviderError.self) {
+            let _: [String: String] = try AuthSupportLegacy.loadSupplementalLegacySource(key: "backup_accounts", emptyValue: [:]) { _ in
+                throw KeychainStorageProviderError.keychain(errSecInteractionNotAllowed)
+            }
+        }
+        let malformed: [String: String] = try AuthSupportLegacy.loadSupplementalLegacySource(key: "backup_accounts", emptyValue: [:]) { _ in
+            throw KeychainStorageProviderError.invalidValue
+        }
+        #expect(malformed.isEmpty)
+    }
+
+    @Test
+    func `a missing data key surfaces as lost wallet data`() async throws {
+        await #expect(throws: AuthSupportError.walletDataMissing) {
+            _ = try await AuthSupportImpl.surfaceMissingWalletData {
+                throw EnclaveError.keychainError(errSecItemNotFound)
+            }
+        }
+        await #expect(throws: EnclaveError.self) {
+            _ = try await AuthSupportImpl.surfaceMissingWalletData {
+                throw EnclaveError.keychainError(errSecInteractionNotAllowed)
+            }
+        }
+        #expect(try await AuthSupportImpl.surfaceMissingWalletData { nil } == nil)
     }
 
     @Test

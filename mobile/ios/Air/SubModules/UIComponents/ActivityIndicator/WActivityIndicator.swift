@@ -1,6 +1,6 @@
 //
 //  WActivityIndicator.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by Sina on 11/29/24.
 //

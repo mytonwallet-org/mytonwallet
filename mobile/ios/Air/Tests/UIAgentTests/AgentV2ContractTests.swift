@@ -3,7 +3,7 @@ import Dependencies
 import XCTest
 import UIKit
 @testable import UIAgent
-import UIComponents
+@testable import UIComponents
 import WalletContext
 @testable import WalletCore
 import WalletResources
@@ -56,12 +56,11 @@ final class AgentV2ContractTests: XCTestCase {
         await model.waitForInitialLoad()
 
         let presented = model.itemIDs.compactMap { model.message(for: $0) }.filter { !$0.isDateTimeSystemMessage }
-        XCTAssertEqual(presented.count, messages.count)
+        // The lines of operators' joining are left out: the header names the operator, and their replies do
+        XCTAssertEqual(presented.count, messages.count - 2)
         XCTAssertEqual(presented.first?.author, .user)
         XCTAssertEqual(presented.dropFirst().first?.author, .agent)
-        XCTAssertEqual(presented.compactMap(\.supportEvent), [
-            .supportRequested, .operatorJoined(alex), .supportClosed(.inactivity), .supportRequested, .operatorJoined(maya)
-        ])
+        XCTAssertEqual(presented.compactMap(\.supportEvent), [.supportRequested, .supportClosed(.inactivity), .supportRequested])
         XCTAssertTrue(presented.filter { $0.supportEvent != nil }.allSatisfy { $0.role == .system })
         let reply = try XCTUnwrap(presented.last)
         XCTAssertEqual(reply.role, .assistant)
@@ -78,10 +77,10 @@ final class AgentV2ContractTests: XCTestCase {
         XCTAssertTrue(reply.canRate)
         XCTAssertEqual(model.supportState, .operator(maya))
         XCTAssertTrue(model.isSupportActive)
-        // Once an operator has joined, every answer names its author, the Agent's before it too
+        // Once an operator has joined, the first answer of each author names it, the Agent's before it too
         XCTAssertEqual(presented.filter(\.shouldShowAuthor).map(\.author), [.agent, .operator(maya)])
-        XCTAssertEqual(presented.compactMap(\.supportEvent).last?.text, L10n.agentSupportOperatorJoined(name: maya.name))
-        XCTAssertEqual(AgentSupportPresentation.getSubtitle(for: model.supportState), L10n.agentSupportWithOperator(name: maya.name))
+        XCTAssertEqual(presented.compactMap(\.supportEvent).last?.text, lang("$agent_support_requested"))
+        XCTAssertEqual(AgentSupportPresentation.getSubtitle(for: model.supportState), maya.name)
         XCTAssertEqual(AgentSupportPresentation.getComposerPlaceholder(for: model.supportState), lang("$agent_support_placeholder"))
         XCTAssertFalse(client.isAgentSupportEnabled)
         XCTAssertFalse(model.isSupportRequestVisible)
@@ -89,6 +88,51 @@ final class AgentV2ContractTests: XCTestCase {
         model.send(text: "Reply to the operator")
         try await waitForDiscussionUI { client.startedCommands.count == 1 }
         XCTAssertEqual(client.startedCommands.map(\.input), [.append(text: "Reply to the operator")])
+    }
+
+    /// The agent names itself in its first answer after another author's, or after a line about support, however many
+    /// messages of the user come between; an operator names themselves at the start of each run of theirs
+    @MainActor
+    func testAuthorsAreNamedAtTheStartOfTheirGroups() {
+        let roles: [(String, ApiAgentV2MessageRole)] = [
+            ("agent-1", .assistant), ("user-1", .user), ("agent-2", .assistant), ("operator-1", .operator),
+            ("operator-2", .operator), ("user-2", .user), ("operator-3", .operator), ("closed", .event),
+            ("agent-3", .assistant), ("user-3", .user), ("agent-4", .assistant)
+        ]
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let messages = roles.map {
+            AgentV2NativeMessage(id: $0.0, threadId: "thread", role: $0.1, text: $0.0, createdAt: start)
+        }
+
+        XCTAssertEqual(
+            AgentSupportPresentation.getAuthorHeadIDs(in: messages, calendar: calendar),
+            ["agent-1", "operator-1", "operator-3", "agent-3"]
+        )
+    }
+
+    /// The user's messages in a row, or one operator's, join while each comes within ten minutes of the one before; a
+    /// line about support or a longer pause ends a run, and the agent's answers stand alone
+    @MainActor
+    func testMessagesOfOneSenderWithinTenMinutesJoinARunAsInTelegram() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let messages: [(String, ApiAgentV2MessageRole, TimeInterval)] = [
+            ("user-1", .user, 0), ("user-2", .user, 60), ("operator-1", .operator, 120), ("operator-2", .operator, 180),
+            ("operator-3", .operator, 180 + 11 * 60), ("closed", .event, 900), ("operator-4", .operator, 960),
+            ("agent-1", .assistant, 1_000), ("agent-2", .assistant, 1_010)
+        ]
+        let joins = AgentSupportPresentation.getRunJoins(
+            in: messages.map {
+                AgentV2NativeMessage(id: $0.0, threadId: "thread", role: $0.1, text: $0.0, createdAt: start + $0.2)
+            },
+            calendar: calendar
+        )
+
+        XCTAssertEqual(joins.continued, ["user-1", "operator-1"])
+        XCTAssertEqual(joins.continuing, ["user-2", "operator-2"])
     }
 
     @MainActor
@@ -110,12 +154,14 @@ final class AgentV2ContractTests: XCTestCase {
             ]) { existing, _ in existing }
         }
         let client = FakeAgentV2Client(hydrationResult: try decodeHydration(threadId: thread.id, messages: messages, thread: thread))
+        client.hasConsent = false
         let model = AgentV2Model(client: client, thread: thread)
         defer { model.stop() }
         await model.waitForInitialLoad()
         let eventIDs = model.itemIDs.filter { presentedMessage($0, in: model)?.supportEvent != nil }
         let replyID = try XCTUnwrap(model.itemIDs.first { presentedMessage($0, in: model)?.author == .operator(alex) })
-        XCTAssertEqual(eventIDs.count, 3)
+        // The joining line is left out
+        XCTAssertEqual(eventIDs.count, 2)
 
         // Support events take no rating, as on the web
         XCTAssertFalse(eventIDs.contains { presentedMessage($0, in: model)?.canRate != false })
@@ -139,6 +185,57 @@ final class AgentV2ContractTests: XCTestCase {
         let didSave = await rating.value
         XCTAssertTrue(didSave)
         XCTAssertEqual(presentedMessage(replyID, in: model)?.feedback, .dislike)
+    }
+
+    @MainActor
+    func testClosingOfAnEarlierRequestAsksForNoRatingBeforeTheLatestOneHasItsClosing() async throws {
+        let base = try decodeRatedConversation(answerFeedback: nil)
+        let thread = try makeThread(base.thread, revision: 3, support: .init(state: .closed))
+        var messages = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(base.messages)) as? [[String: Any]])
+        let supportMessages: [[String: Any]] = [
+            ["id": "earlier-closing", "role": "event", "code": "support_closed", "reason": "operator"],
+            ["id": "reopening", "role": "event", "code": "support_requested"]
+        ]
+        messages += supportMessages.map { fields in
+            fields.merging([
+                "threadId": "thread-a", "status": "complete", "createdAt": "2026-07-22T00:00:04.000Z"
+            ]) { existing, _ in existing }
+        }
+        let client = FakeAgentV2Client(hydrationResult: try decodeHydration(threadId: thread.id, messages: messages, thread: thread))
+        let model = AgentV2Model(client: client, thread: thread)
+        defer { model.stop() }
+        await model.waitForInitialLoad()
+        let coordinator = try XCTUnwrap(Mirror(reflecting: model).children.first { $0.label == "coordinator" }?.value as? AgentV2Coordinator)
+
+        XCTAssertTrue(coordinator.messages.contains { $0.supportEvent == .supportClosed(.operator) })
+        XCTAssertNil(coordinator.supportRatingMessageId)
+    }
+
+    @MainActor
+    func testSupportCloseAnsweredAfterANewerChangeKeepsTheNewerState() async throws {
+        let base = try decodeRatedConversation(answerFeedback: nil)
+        let history = try decodeHydration(
+            threadId: base.thread.id,
+            messages: try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(base.messages)) as? [[String: Any]])
+        )
+        let client = FakeAgentV2Client(hydrationResult: history)
+        let model = AgentV2Model(client: client, thread: history.thread)
+        defer { model.stop() }
+        await model.waitForInitialLoad()
+        let coordinator = try XCTUnwrap(Mirror(reflecting: model).children.first { $0.label == "coordinator" }?.value as? AgentV2Coordinator)
+        let waiting = try makeThread(history.thread, revision: 3, support: .init(state: .waiting))
+        coordinator.walletCore(event: .agentV2(.threadChanged(threadId: waiting.id, thread: waiting)))
+        let operatorJoined = try makeThread(history.thread, revision: 5, support: .init(state: .operator))
+        // The operator's reply arrives while the close is on its way, whose answer the server made before it
+        client.closeSupportResult = {
+            coordinator.walletCore(event: .agentV2(.threadChanged(threadId: operatorJoined.id, thread: operatorJoined)))
+            return try self.makeThread(history.thread, revision: 4, support: .init(state: .closed))
+        }
+
+        _ = await coordinator.closeSupport()
+
+        XCTAssertEqual(model.supportState, .operator(nil))
+        XCTAssertTrue(model.isSupportActive)
     }
 
     @MainActor
@@ -166,6 +263,7 @@ final class AgentV2ContractTests: XCTestCase {
         XCTAssertEqual(model.supportState, .none)
         XCTAssertNil(AgentSupportPresentation.getSubtitle(for: model.supportState))
         XCTAssertEqual(AgentSupportPresentation.getComposerPlaceholder(for: model.supportState), lang("Ask anything"))
+        XCTAssertNotEqual(model.chatTitleText, lang("$agent_support_chat_title"))
         XCTAssertTrue(model.canEditMessage(questionID))
         XCTAssertTrue(model.canRegenerateMessage(answerID))
 
@@ -174,9 +272,12 @@ final class AgentV2ContractTests: XCTestCase {
             coordinator.walletCore(event: .agentV2(.threadChanged(threadId: thread.id, thread: thread)))
             XCTAssertTrue(model.isSupportActive)
             XCTAssertEqual(model.supportState, state == .waiting ? .waiting : .operator(nil))
+            // The chat goes by the support chat's name, without its emoji, as in the chat list
+            XCTAssertEqual(model.chatTitleText, lang("$agent_support_chat_title"))
+            XCTAssertNil(model.chatIcon)
             XCTAssertEqual(
                 AgentSupportPresentation.getSubtitle(for: model.supportState),
-                lang(state == .waiting ? "$agent_support_waiting" : "$agent_support_label")
+                state == .waiting ? lang("$agent_support_waiting") : nil
             )
             XCTAssertEqual(AgentSupportPresentation.getComposerPlaceholder(for: model.supportState), lang("$agent_support_placeholder"))
             // Before an operator joins, no author shows
@@ -274,198 +375,32 @@ final class AgentV2ContractTests: XCTestCase {
     }
 
     @MainActor
-    func testSupportAppendResendsARevisionConflictOnceWithoutReplacingItsBubble() async throws {
-        let base = try decodeRatedConversation(answerFeedback: nil)
-        let savedMessages = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(base.messages)) as? [[String: Any]])
+    func testReportsAnSdkSupportRevisionConflictWithoutResending() async throws {
+        let initial = try decodeHydration(threadId: "thread-a", messages: [])
+        let thread = try makeThread(initial.thread, revision: 2, support: .init(state: .operator))
+        let history = try decodeHydration(threadId: "thread-a", messages: [], thread: thread)
         let failure = try JSONDecoder().decode(ApiAgentV2ClientUpdate.self, from: JSONSerialization.data(withJSONObject: [
             "kind": "runFailed", "clientRunId": "client-thread-a", "threadId": "thread-a",
-            "code": "thread_revision_conflict", "retryable": false
+            "code": ApiAgentV2ErrorCode.threadRevisionConflict.rawValue, "retryable": true
         ]))
-        for state in [ApiAgentV2ThreadSupport.State.waiting, .operator] {
-            let initialThread = try makeThread(base.thread, revision: 2, support: .init(state: state))
-            let latestThread = try makeThread(base.thread, revision: 4, support: .init(state: state))
-            let initial = try decodeHydration(threadId: "thread-a", messages: savedMessages, thread: initialThread)
-            let latest = try decodeHydration(threadId: "thread-a", messages: savedMessages, thread: latestThread)
-            let accepted = try decodeHydration(threadId: "thread-a", messages: savedMessages + [[
-                "id": "accepted-help", "threadId": "thread-a", "role": "user", "status": "complete",
-                "content": ["kind": "markdown", "text": "Help"], "createdAt": "2026-11-08T10:30:00.000Z"
-            ]], thread: latestThread)
-            let client = FakeAgentV2Client(hydrationResult: initial, shouldCompleteRun: true)
-            let model = AgentV2Model(client: client, thread: initialThread)
-            defer { model.stop() }
-            await model.waitForInitialLoad()
-            let coordinator = try XCTUnwrap(Mirror(reflecting: model).children.first { $0.label == "coordinator" }?.value as? AgentV2Coordinator)
-            client.startRunObserver = { [weak client, weak coordinator] in
-                guard let client, let coordinator else { return }
-                if client.startedCommands.count == 1 {
-                    client.runResultRunId = nil
-                    client.runResultState = .failed
-                    client.setHydrationResult(latest)
-                    coordinator.walletCore(event: .agentV2(failure))
-                    XCTAssertNil(coordinator.error)
-                    XCTAssertTrue(coordinator.activeRun?.isRunning == true)
-                } else {
-                    XCTAssertNil(coordinator.error)
-                    XCTAssertEqual(coordinator.messages.filter { $0.text == "Help" }.count, 1)
-                    client.runResultRunId = "run-thread-a"
-                    client.runResultState = .completed
-                    client.runInputMessageId = "accepted-help"
-                    client.setHydrationResult(accepted)
-                }
-            }
-
-            model.send(text: "Help")
-            let inputID = try XCTUnwrap(model.itemIDs.first { model.message(for: $0)?.text == "Help" })
-            try await waitForDiscussionUI { client.startedCommands.count == 2 && !model.hasActiveRun }
-
-            XCTAssertEqual(client.startedCommands.map(\.expectedThreadRevision), [2, 4])
-            XCTAssertEqual(client.startedCommands.map(\.input), [.append(text: "Help"), .append(text: "Help")])
-            XCTAssertEqual(Set(client.startedCommands.map(\.clientRunId)).count, 1)
-            XCTAssertEqual(model.message(for: inputID)?.text, "Help")
-            XCTAssertEqual(coordinator.messages.filter { $0.text == "Help" }.map(\.id), ["accepted-help"])
-            XCTAssertNil(coordinator.error)
+        let client = FakeAgentV2Client(hydrationResult: history, shouldCompleteRun: true)
+        let coordinator = AgentV2Coordinator(client: client, thread: thread)
+        let observer = AgentV2CoordinatorObserverSpy()
+        coordinator.addObserver(observer)
+        defer { coordinator.stop() }
+        coordinator.start()
+        await coordinator.waitForInitialLoad()
+        client.runResultRunId = nil
+        client.runResultState = .failed
+        client.startRunObserver = { [weak coordinator] in
+            coordinator?.walletCore(event: .agentV2(failure))
         }
-    }
 
-    @MainActor
-    func testSupportConflictReportsTheOriginalErrorWhenItsRefreshFailsOrIsSuperseded() async throws {
-        let base = try decodeRatedConversation(answerFeedback: nil)
-        let thread = try makeThread(base.thread, revision: 2, support: .init(state: .operator))
-        let messages = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(base.messages)) as? [[String: Any]])
-        let history = try decodeHydration(threadId: "thread-a", messages: messages, thread: thread)
-        let failure = try JSONDecoder().decode(ApiAgentV2ClientUpdate.self, from: JSONSerialization.data(withJSONObject: [
-            "kind": "runFailed", "clientRunId": "client-thread-a", "threadId": "thread-a",
-            "code": "thread_revision_conflict", "retryable": false
-        ]))
-        for isSuperseded in [false, true] {
-            let client = FakeAgentV2Client(hydrationResult: history, shouldCompleteRun: true, blockedHydrationAttempt: 2)
-            let coordinator = AgentV2Coordinator(client: client, thread: thread)
-            let observer = AgentV2CoordinatorObserverSpy()
-            coordinator.addObserver(observer)
-            defer {
-                coordinator.stop()
-                client.resumeBlockedHydration()
-            }
-            coordinator.start()
-            await coordinator.waitForInitialLoad()
-            client.runResultRunId = nil
-            client.runResultState = .failed
-            client.startRunObserver = { [weak coordinator] in coordinator?.walletCore(event: .agentV2(failure)) }
-            coordinator.send(input: .append(text: "Help"), visibleText: "Help", localInputMessageId: "local-help")
-            try await waitForDiscussionUI { client.hydrationRequestCount == 2 }
-            XCTAssertNil(coordinator.error)
-            XCTAssertEqual(coordinator.messages.filter { $0.text == "Help" }.count, 1)
-            if isSuperseded {
-                let didHydrate = await coordinator.hydrate(isFailureSilent: true)
-                XCTAssertTrue(didHydrate)
-            } else {
-                client.hydrationError = FakeAgentV2ClientError.unavailable
-            }
+        coordinator.send(input: .append(text: "Help"), visibleText: "Help", localInputMessageId: "local-help")
+        try await waitForDiscussionUI { observer.changes.filter { $0 == .runTerminated(.failed) }.count >= 2 }
 
-            client.resumeBlockedHydration()
-            try await waitForDiscussionUI { observer.changes.contains(.runTerminated(.failed)) }
-
-            XCTAssertEqual(client.startedCommands.count, 1)
-            XCTAssertEqual(coordinator.error, AgentV2Copy.error(.threadRevisionConflict))
-            XCTAssertEqual(coordinator.messages.filter { $0.text == "Help" }.count, 1)
-        }
-    }
-
-    @MainActor
-    func testSupportConflictDoesNotResendAfterCancellationOrThreadRetirement() async throws {
-        let base = try decodeRatedConversation(answerFeedback: nil)
-        let thread = try makeThread(base.thread, revision: 2, support: .init(state: .operator))
-        let messages = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(base.messages)) as? [[String: Any]])
-        let history = try decodeHydration(threadId: "thread-a", messages: messages, thread: thread)
-        let failure = try JSONDecoder().decode(ApiAgentV2ClientUpdate.self, from: JSONSerialization.data(withJSONObject: [
-            "kind": "runFailed", "clientRunId": "client-thread-a", "threadId": "thread-a",
-            "code": "thread_revision_conflict", "retryable": false
-        ]))
-        for isThreadRetired in [false, true] {
-            let client = FakeAgentV2Client(hydrationResult: history, shouldCompleteRun: true, blockedHydrationAttempt: 2)
-            let coordinator = AgentV2Coordinator(client: client, thread: thread)
-            defer {
-                coordinator.stop()
-                client.resumeBlockedHydration()
-            }
-            coordinator.start()
-            await coordinator.waitForInitialLoad()
-            client.runResultRunId = nil
-            client.runResultState = .failed
-            client.startRunObserver = { [weak coordinator] in coordinator?.walletCore(event: .agentV2(failure)) }
-            coordinator.send(input: .append(text: "Help"), visibleText: "Help", localInputMessageId: "local-help")
-            try await waitForDiscussionUI { client.hydrationRequestCount == 2 }
-            if isThreadRetired {
-                coordinator.stop()
-            } else {
-                coordinator.stopRun()
-            }
-
-            client.resumeBlockedHydration()
-            try await waitForDiscussionUI { client.cancelledHydrationRequestCount == 1 }
-
-            XCTAssertEqual(client.startedCommands.count, 1)
-        }
-    }
-
-    @MainActor
-    func testSupportConflictDoesNotRepeatTwiceOrResendOtherAdmissions() async throws {
-        struct AdmissionCase {
-            let supportState: ApiAgentV2ThreadSupport.State?
-            let input: ApiAgentV2RunInput
-            var code: ApiAgentV2ErrorCode = .threadRevisionConflict
-            var hasAdmittedRun = false
-            var expectedCommands = 1
-        }
-        let base = try decodeRatedConversation(answerFeedback: nil)
-        let messages = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(base.messages)) as? [[String: Any]])
-        let cases: [AdmissionCase] = [
-            .init(supportState: .operator, input: .append(text: "Help"), expectedCommands: 2),
-            .init(supportState: nil, input: .append(text: "Help")),
-            .init(supportState: .closed, input: .append(text: "Help")),
-            .init(supportState: nil, input: .edit(targetUserMessageId: "question", text: "Help")),
-            .init(supportState: nil, input: .regenerate(targetAssistantMessageId: "answer")),
-            .init(supportState: .operator, input: .append(text: "Help"), code: .internalError),
-            .init(supportState: .operator, input: .append(text: "Help"), hasAdmittedRun: true)
-        ]
-        for admission in cases {
-            let supportState = admission.supportState
-            let input = admission.input
-            let code = admission.code
-            let hasAdmittedRun = admission.hasAdmittedRun
-            let thread = try makeThread(base.thread, revision: 2, support: supportState.map { .init(state: $0) })
-            let history = try decodeHydration(threadId: "thread-a", messages: messages, thread: thread)
-            var fields: [String: Any] = [
-                "kind": "runFailed", "clientRunId": "client-thread-a", "threadId": "thread-a",
-                "code": code.rawValue, "retryable": false
-            ]
-            if hasAdmittedRun { fields["runId"] = "run-thread-a" }
-            let failure = try JSONDecoder().decode(ApiAgentV2ClientUpdate.self, from: JSONSerialization.data(withJSONObject: fields))
-            let client = FakeAgentV2Client(hydrationResult: history, shouldCompleteRun: true)
-            let coordinator = AgentV2Coordinator(client: client, thread: thread)
-            let observer = AgentV2CoordinatorObserverSpy()
-            coordinator.addObserver(observer)
-            defer { coordinator.stop() }
-            coordinator.start()
-            await coordinator.waitForInitialLoad()
-            client.runResultRunId = hasAdmittedRun ? "run-thread-a" : nil
-            client.runResultState = .failed
-            client.startRunObserver = { [weak client, weak coordinator] in
-                guard let client, let coordinator else { return }
-                coordinator.walletCore(event: .agentV2(failure))
-                let shouldDeferConflict = admission.expectedCommands == 2 && client.startedCommands.count == 1
-                XCTAssertEqual(coordinator.error, shouldDeferConflict ? nil : AgentV2Copy.error(code))
-            }
-
-            if case .append = input {
-                coordinator.send(input: input, visibleText: "Help", localInputMessageId: "local-help")
-            } else {
-                coordinator.send(input: input)
-            }
-            try await waitForDiscussionUI { observer.changes.filter { $0 == .runTerminated(.failed) }.count >= 2 }
-
-            XCTAssertEqual(client.startedCommands.count, admission.expectedCommands)
-        }
+        XCTAssertEqual(client.startedCommands.count, 1)
+        XCTAssertEqual(coordinator.error, AgentV2Copy.error(.threadRevisionConflict))
     }
 
     @MainActor
@@ -519,7 +454,7 @@ final class AgentV2ContractTests: XCTestCase {
 
     func testDefaultThreadDecodesTheContractThreadSummary() throws {
         let json = #"""
-        {"ok":true,"value":{"protocolVersion":3,"thread":{"id":"5f0c1c1e-6a0a-4c8e-9a51-7b9d2b2f0a11","revision":4,"createdAt":"2026-09-29T10:00:00.000Z","updatedAt":"2026-09-30T04:00:00.000Z","lastActivityAt":"2026-09-30T04:00:00.000Z","messageCount":12},"created":false}}
+        {"ok":true,"value":{"protocolVersion":4,"thread":{"id":"5f0c1c1e-6a0a-4c8e-9a51-7b9d2b2f0a11","revision":4,"createdAt":"2026-09-29T10:00:00.000Z","updatedAt":"2026-09-30T04:00:00.000Z","lastActivityAt":"2026-09-30T04:00:00.000Z","messageCount":12},"created":false}}
         """#
         let result = try JSONDecoder().decode(
             ApiAgentV2MutationResult<ApiAgentV2DefaultThreadResponse>.self, from: Data(json.utf8)
@@ -563,14 +498,14 @@ final class AgentV2ContractTests: XCTestCase {
             ApiAgentV2MutationResult<ApiAgentV2ThreadListResponse>.self,
             from: JSONSerialization.data(withJSONObject: [
                 "ok": true, "value": [
-                    "protocolVersion": 3,
+                    "protocolVersion": 4,
                     "threads": [["thread": thread, "preview": "You hold 5 TON."], ["thread": thread]],
                     "nextCursor": "next-page"
                 ]
             ])
         )
         let list = try XCTUnwrap(response.value)
-        XCTAssertEqual(list.protocolVersion, 3)
+        XCTAssertEqual(list.protocolVersion, 4)
         XCTAssertEqual(list.threads.count, 2)
         XCTAssertEqual(list.nextCursor, "next-page")
         XCTAssertEqual(list.threads.first?.thread.title, "My portfolio")
@@ -582,7 +517,7 @@ final class AgentV2ContractTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(ApiAgentV2ThreadListResponse.self, from: JSONEncoder().encode(list)), list)
 
         let empty = try JSONDecoder().decode(
-            ApiAgentV2ThreadListResponse.self, from: Data(#"{"protocolVersion":3,"threads":[]}"#.utf8)
+            ApiAgentV2ThreadListResponse.self, from: Data(#"{"protocolVersion":4,"threads":[]}"#.utf8)
         )
         XCTAssertTrue(empty.threads.isEmpty)
         XCTAssertNil(empty.nextCursor)
@@ -635,7 +570,7 @@ final class AgentV2ContractTests: XCTestCase {
         let thread = try decodeHydration(threadId: "thread-a", messages: []).thread
         let threadJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode(thread))
 
-        probe.response = try threadOperationJSON(["protocolVersion": 3, "threads": [["thread": threadJSON]], "nextCursor": "next"])
+        probe.response = try threadOperationJSON(["protocolVersion": 4, "threads": [["thread": threadJSON]], "nextCursor": "next"])
         let list = try await client.listThreads(cursor: "cursor", limit: 20, query: "staking")
         XCTAssertEqual(list.threads.map(\.thread), [thread])
         XCTAssertEqual(list.nextCursor, "next")
@@ -645,20 +580,20 @@ final class AgentV2ContractTests: XCTestCase {
         _ = try await Api.listAgentV2Threads()
         XCTAssertEqual(probe.calls.last?.arguments as? NSArray, [[:]] as NSArray)
 
-        probe.response = try threadOperationJSON(["protocolVersion": 3, "thread": threadJSON, "created": true])
+        probe.response = try threadOperationJSON(["protocolVersion": 4, "thread": threadJSON, "created": true])
         let created = try await client.createThread()
         XCTAssertTrue(created.created)
         XCTAssertEqual(created.thread, thread)
         XCTAssertEqual(probe.calls.last?.method, "createAgentV2Thread")
         XCTAssertEqual(probe.calls.last?.arguments.count, 0)
 
-        probe.response = try threadOperationJSON(["protocolVersion": 3, "thread": threadJSON])
+        probe.response = try threadOperationJSON(["protocolVersion": 4, "thread": threadJSON])
         let updated = try await client.updateThread(id: thread.id, update: .init(title: nil, isPinned: false))
         XCTAssertEqual(updated.thread, thread)
         XCTAssertEqual(probe.calls.last?.method, "updateAgentV2Thread")
         XCTAssertEqual(probe.calls.last?.arguments as? NSArray, [thread.id, ["title": NSNull(), "isPinned": false]] as NSArray)
 
-        probe.response = try threadOperationJSON(["protocolVersion": 3, "threadId": thread.id, "duplicate": true])
+        probe.response = try threadOperationJSON(["protocolVersion": 4, "threadId": thread.id, "duplicate": true])
         let deleted = try await client.deleteThread(id: thread.id)
         XCTAssertEqual(deleted.threadId, thread.id)
         XCTAssertTrue(deleted.duplicate)
@@ -701,6 +636,38 @@ final class AgentV2ContractTests: XCTestCase {
             XCTAssertFalse(model.isStarted)
             XCTAssertTrue(client.startedCommands.isEmpty)
         }
+    }
+
+    @MainActor
+    func testDigestDiscussionFromTheFeedKeepsTheFeedsHeadlinesOnceItsThreadListsOthers() async throws {
+        let digestId = "ru:2026-11-08T18:00:00.000Z"
+        let thread = try JSONDecoder().decode(ApiAgentV2ThreadSummary.self, from: Data("""
+        {"id":"digest-thread","revision":1,"createdAt":"2026-11-08T18:00:00.000Z",
+         "updatedAt":"2026-11-08T18:00:00.000Z","lastActivityAt":"2026-11-08T18:00:00.000Z","messageCount":1,
+         "digest":{"id":"\(digestId)","windowEnd":"2026-11-08T18:00:00.000Z","total":2,
+                   "top":[{"eventId":2,"headline":"Second"},{"eventId":3,"headline":"Third"}]}}
+        """.utf8))
+        let history = try decodeHydration(threadId: thread.id, messages: [
+            newsPostMessage(id: "digest-post", text: "Daily digest", role: "assistant", threadId: thread.id, newsPost: true)
+        ], thread: thread)
+        let client = FakeAgentV2Client(hydrationResult: history)
+        client.hasConsent = false
+        let feedCard = try JSONDecoder().decode(ApiAgentV2ThreadDigestCard.self, from: Data("""
+        {"id":"\(digestId)","windowEnd":"2026-11-08T18:00:00.000Z","total":2,
+         "top":[{"eventId":1,"headline":"First"},{"eventId":2,"headline":"Second"}]}
+        """.utf8))
+        let preloader = AgentPreloader(client: client)
+        let model = try XCTUnwrap(preloader.acquireModel(thread: thread, digest: feedCard))
+        defer { model.stop() }
+        let fromFeed = AgentVC(model: model, feedDigest: feedCard)
+        await model.waitForInitialLoad()
+        let postID = try XCTUnwrap(model.newsPostItemID)
+        let fromChats = try XCTUnwrap(
+            AgentEntryPoint.makeRootViewController(thread: thread, preloader: preloader) as? AgentVC
+        )
+        XCTAssertTrue(fromChats.model === model)
+        XCTAssertEqual(fromChats.copyText(for: postID), AgentNewsPostView.Content(digest: try XCTUnwrap(thread.digest)).copyText)
+        XCTAssertEqual(fromFeed.copyText(for: postID), AgentNewsPostView.Content(digest: feedCard).copyText)
     }
 
     @MainActor
@@ -778,7 +745,7 @@ final class AgentV2ContractTests: XCTestCase {
 
         let thread = try decodeHydration(threadId: "news-thread", messages: []).thread
         probe.response = try threadOperationJSON([
-            "protocolVersion": 3,
+            "protocolVersion": 4,
             "thread": try JSONSerialization.jsonObject(with: JSONEncoder().encode(thread)),
             "created": true
         ])
@@ -986,80 +953,52 @@ final class AgentV2ContractTests: XCTestCase {
     }
 
     @MainActor
-    func testSupportChatFromTheChatListAsksOnlyWhileTheUserStaysOnItsLoadingScreen() async throws {
-        for isLeft in [false, true] {
-            let client = FakeAgentV2Client(
-                hydrationResult: try decodeHydration(threadId: "thread-a", messages: []), blockedHydrationAttempt: 1
-            )
-            client.isAgentSupportEnabled = true
-            let root = AgentRootVC(client: client, shouldRequestSupport: true)
-            let navigation = UINavigationController(rootViewController: root)
-            let window = makeKeyWindow(showing: navigation)
-            defer {
-                window.isHidden = true
-                navigation.setViewControllers([], animated: false)
-                client.resumeBlockedHydration()
-            }
-            window.layoutIfNeeded()
-            for _ in 0..<300 where client.hydrationRequestCount == 0 {
-                try await Task.sleep(for: .milliseconds(10))
-            }
-            XCTAssertEqual(client.hydrationRequestCount, 1, "left: \(isLeft)")
-
-            // The user goes back or switches tabs while the new chat's history loads, or stays
-            if isLeft {
-                root.beginAppearanceTransition(false, animated: false)
-                root.endAppearanceTransition()
-            }
-            client.resumeBlockedHydration()
-            await waitForChat(in: navigation)
-            XCTAssertTrue(navigation.topViewController is AgentVC, "left: \(isLeft)")
-            for _ in 0..<30 where client.startedCommands.isEmpty {
-                try await Task.sleep(for: .milliseconds(10))
-            }
-            XCTAssertEqual(
-                client.startedCommands.map(\.entryPoint),
-                isLeft ? [] : [.supportRequest(source: .starterHint)],
-                "left: \(isLeft)"
-            )
-        }
-    }
-
-    @MainActor
     func testLeavingConsentSuppressesBothCancellationAndLateServiceErrors() async throws {
+        AgentTestConsentSheetPresentation.install(in: self)
         for error in [CancellationError(), FakeAgentV2ClientError.unavailable] as [Error] {
             let client = FakeAgentV2Client()
             client.hasConsent = false
             client.blocksConsentAcceptance = true
             client.consentAcceptanceError = error
-            var errorCount = 0
-            let root = AgentRootVC(client: client, showError: { _ in errorCount += 1 })
+            let model = AgentV2Model(client: client, question: "Question")
+            let coordinator = try XCTUnwrap(Mirror(reflecting: model).children.first { $0.label == "coordinator" }?.value as? AgentV2Coordinator)
+            let chat = AgentVC(model: model)
             let home = UIViewController()
             let navigation = UINavigationController(rootViewController: home)
-            navigation.pushViewController(root, animated: false)
-            root.loadViewIfNeeded()
-            let consent = try await waitForConsentView(in: root)
+            navigation.pushViewController(chat, animated: false)
+            // An early exit leaves no acceptance waiting
+            defer {
+                client.resumeConsentAcceptance()
+                model.stop()
+            }
+            let consent = try await waitForConsentView(in: chat)
             consent.onContinue?()
-            await waitForRequest("acceptConsent", client: client)
-            XCTAssertFalse(consent.isUserInteractionEnabled)
+            try await waitForDiscussionUI { client.requestOrder.contains("acceptConsent") && model.isAcceptingOpeningConsent }
+            XCTAssertTrue(model.isAcceptingOpeningConsent)
             navigation.popViewController(animated: false)
+            for _ in 0..<20 { await Task.yield() }
             client.resumeConsentAcceptance()
             for _ in 0..<100 { await Task.yield() }
-            XCTAssertEqual(errorCount, 0)
+            XCTAssertNil(coordinator.error)
             XCTAssertTrue(navigation.topViewController === home)
             XCTAssertEqual(client.hydrationRequestCount, 0)
+            XCTAssertFalse(client.requestOrder.contains("createThread"))
         }
     }
 
     @MainActor
     func testConsentCancellationAllowsRetryAndRealErrorsStillAppear() async throws {
+        AgentTestConsentSheetPresentation.install(in: self)
         let client = FakeAgentV2Client()
         client.hasConsent = false
         var errors: [String] = []
-        let root = AgentRootVC(client: client, showError: { errors.append($0) })
-        let navigation = UINavigationController(rootViewController: root)
-        defer { navigation.setViewControllers([], animated: false) }
-        root.loadViewIfNeeded()
+        let root = UIViewController()
+        let window = makeKeyWindow(showing: root)
+        defer { window.isHidden = true }
+        AgentConsentPrompt.present(
+            from: root, accept: { try await client.acceptConsent() },
+            onError: { errors.append($0.text) }, onCancel: {}, onAllow: {}
+        )
         let consent = try await waitForConsentView(in: root)
         let cases: [(Error, String?)] = [
             (CancellationError(), nil),
@@ -1068,10 +1007,13 @@ final class AgentV2ContractTests: XCTestCase {
             (FakeAgentV2ClientError.unavailable, lang("$agent_error_generic"))
         ]
         var expectedErrors: [String] = []
-        for (error, expectedText) in cases {
+        for (index, testCase) in cases.enumerated() {
+            let (error, expectedText) = testCase
             client.consentAcceptanceError = error
             consent.onContinue?()
-            for _ in 0..<100 { await Task.yield() }
+            try await waitForDiscussionUI {
+                client.requestOrder.filter { $0 == "acceptConsent" }.count == index + 1 && consent.isUserInteractionEnabled
+            }
             if let expectedText { expectedErrors.append(expectedText) }
             XCTAssertEqual(errors, expectedErrors)
             XCTAssertTrue(consent.isUserInteractionEnabled)
@@ -1086,9 +1028,32 @@ final class AgentV2ContractTests: XCTestCase {
     }
 
     @MainActor
-    func testThreadEntryRequiresConsentBeforeHydratingTheSelectedThread() async throws {
+    func testHistoryLoadsWhenConsentLookupFailsAndKnownConsentSkipsTheLookup() async throws {
+        for isConsentKnownGiven in [false, true] {
+            let history = try decodeHydration(threadId: "saved-chat", messages: [
+                newsPostMessage(id: "saved-reply", text: "Your saved reply", role: "assistant", threadId: "saved-chat")
+            ])
+            let client = FakeAgentV2Client(hydrationResult: history)
+            client.hasConsent = false
+            client.isConsentKnownGiven = isConsentKnownGiven
+            client.consentError = FakeAgentV2ClientError.unavailable
+            let model = AgentV2Model(client: client, thread: history.thread)
+            defer { model.stop() }
+            await model.waitForInitialLoad()
+            XCTAssertEqual(client.hydratedThreadIds, ["saved-chat"])
+            XCTAssertTrue(model.itemIDs.contains { model.message(for: $0)?.text == "Your saved reply" })
+            XCTAssertFalse(model.hasFailedInitialLoad)
+            XCTAssertEqual(model.hasConsent, isConsentKnownGiven)
+            XCTAssertEqual(client.consentRequestCount, isConsentKnownGiven ? 0 : 1)
+        }
+    }
+
+    @MainActor
+    func testThreadEntryHydratesTheSelectedThreadWithoutConsent() async throws {
         let presentation = AgentTestConsentSheetPresentation.install(in: self)
-        let history = try decodeHydration(threadId: "thread-b", messages: [])
+        let history = try decodeHydration(threadId: "thread-b", messages: [
+            newsPostMessage(id: "saved-reply", text: "Your saved reply", role: "assistant", threadId: "thread-b")
+        ])
         let client = FakeAgentV2Client(hydrationResult: history)
         client.hasConsent = false
         let preloader = AgentPreloader(client: client)
@@ -1098,20 +1063,395 @@ final class AgentV2ContractTests: XCTestCase {
         let navigation = UINavigationController(rootViewController: root)
         defer { navigation.setViewControllers([], animated: false) }
         root.loadViewIfNeeded()
-        let consent = try await waitForConsentView(in: root)
-        XCTAssertEqual(presentation.presentedSheets.count, 1, "The thread asks in the sheet")
-        XCTAssertTrue(navigation.topViewController === root)
-        XCTAssertEqual(client.hydrationRequestCount, 0)
-        XCTAssertFalse(client.requestOrder.contains("defaultThread"))
-
-        client.hasConsent = true
-        consent.onContinue?()
         await waitForChat(in: navigation)
-        XCTAssertTrue(navigation.topViewController is AgentVC)
-        XCTAssertEqual(presentation.dismissalCount, 1, "Allow closes the sheet")
+        let chat = try XCTUnwrap(navigation.topViewController as? AgentVC)
+        let model = try chatModel(in: chat)
+        XCTAssertTrue(model.itemIDs.contains { model.message(for: $0)?.text == "Your saved reply" })
+        XCTAssertTrue(presentation.presentedSheets.isEmpty)
         XCTAssertEqual(client.hydratedThreadIds, ["thread-b"])
         XCTAssertFalse(client.requestOrder.contains("defaultThread"))
+        XCTAssertFalse(client.requestOrder.contains("acceptConsent"))
+        XCTAssertFalse(client.requestOrder.contains("availability"))
+        XCTAssertFalse(client.requestOrder.contains("userQuota"))
+        XCTAssertEqual(client.problemReportAvailabilityRequestCount, 0)
+    }
+
+    @MainActor
+    func testSupportMessagesSendWithoutConsentAndClosedSupportAsksBeforeSending() async throws {
+        for state in [ApiAgentV2ThreadSupport.State.waiting, .operator] {
+            let presentation = AgentTestConsentSheetPresentation.install(in: self)
+            let base = try decodeHydration(threadId: "support", messages: [])
+            let thread = try makeThread(base.thread, revision: 3, support: .init(state: state))
+            let history = try decodeHydration(threadId: thread.id, messages: [], thread: thread)
+            let client = FakeAgentV2Client(hydrationResult: history, shouldCompleteRun: true)
+            client.isAgentSupportEnabled = true
+            client.hasConsent = false
+            let model = AgentV2Model(client: client, thread: thread)
+            let chat = AgentVC(model: model)
+            let navigation = UINavigationController(rootViewController: chat)
+            let window = makeKeyWindow(showing: navigation)
+            defer {
+                model.stop()
+                window.isHidden = true
+                navigation.setViewControllers([], animated: false)
+            }
+            await model.waitForInitialLoad()
+            XCTAssertTrue(model.canRequestSupport == false, "Support already has the chat")
+            chat.composerView.setDraftText("Help with my transfer", focus: false)
+            chat.composerView.onSend?()
+            try await waitForDiscussionUI { client.startedCommands.count == 1 && !model.hasActiveRun }
+            XCTAssertTrue(presentation.presentedSheets.isEmpty)
+            XCTAssertEqual(client.startedCommands.first?.input, .append(text: "Help with my transfer"))
+            XCTAssertEqual(client.startedCommands.first?.entryPoint, .agentTab)
+            XCTAssertFalse(client.requestOrder.contains("acceptConsent"))
+            XCTAssertFalse(client.requestOrder.contains("availability"))
+            XCTAssertFalse(client.requestOrder.contains("userQuota"))
+
+            let closed = try makeThread(thread, revision: 4, support: .init(state: .closed))
+            client.setHydrationResult(try decodeHydration(threadId: thread.id, messages: [], thread: closed))
+            model.setPresentationActive(true, owner: ObjectIdentifier(chat))
+            let coordinator = try XCTUnwrap(Mirror(reflecting: model).children.first { $0.label == "coordinator" }?.value as? AgentV2Coordinator)
+            coordinator.walletCore(event: .agentV2(.threadChanged(threadId: thread.id, thread: closed)))
+            try await waitForDiscussionUI { !model.isSupportActive }
+            XCTAssertTrue(model.canRequestSupport, "The menu offers support without consent")
+            chat.composerView.setDraftText("Now ask the Agent", focus: false)
+            chat.composerView.onSend?()
+            let sheet = try await waitForConsentSheet(over: chat, in: self)
+            XCTAssertEqual(client.startedCommands.count, 1)
+            XCTAssertTrue(sheet.accessibilityPerformEscape())
+            try await waitForDiscussionUI { presentation.presentedViewController(of: chat) == nil }
+            XCTAssertEqual(chat.composerView.draftText, "Now ask the Agent")
+            XCTAssertEqual(client.startedCommands.count, 1)
+            chat.composerView.onSend?()
+            let allowed = try await waitForConsentSheet(over: chat, in: self)
+            allowed.consentView.onContinue?()
+            try await waitForDiscussionUI { client.startedCommands.count == 2 }
+            XCTAssertEqual(client.startedCommands.last?.input, .append(text: "Now ask the Agent"))
+            XCTAssertEqual(client.requestOrder.filter { $0 == "acceptConsent" }.count, 1)
+        }
+    }
+
+    /// A message to support goes without consent, but a recording goes to the Agent's transcription, which the consent
+    /// names: in a chat with support the microphone asks first, closing the sheet records nothing, and Allow records
+    @MainActor
+    func testDictationInASupportChatAsksForConsentBeforeItRecords() async throws {
+        for state in [ApiAgentV2ThreadSupport.State.waiting, .operator] {
+            let presentation = AgentTestConsentSheetPresentation.install(in: self)
+            let base = try decodeHydration(threadId: "support", messages: [])
+            let thread = try makeThread(base.thread, revision: 3, support: .init(state: state))
+            let history = try decodeHydration(threadId: thread.id, messages: [], thread: thread)
+            let client = FakeAgentV2Client(hydrationResult: history, shouldCompleteRun: true)
+            client.isAgentSupportEnabled = true
+            client.hasConsent = false
+            var recordingStarts = 0
+            let dictation = AgentDictationController(
+                scheduler: AgentDictationTestScheduler(),
+                requestPermission: { true },
+                makeRecorder: {
+                    recordingStarts += 1
+                    return AgentDictationTestRecorder()
+                },
+                transcribe: { _ in ApiAgentV2TranscriptionResponse(outcome: .transcribed, text: "Dictated") },
+                haptic: {},
+                observeLifecycle: false
+            )
+            let model = AgentV2Model(client: client, thread: thread)
+            let chat = AgentVC(model: model, dictationController: dictation)
+            let navigation = UINavigationController(rootViewController: chat)
+            let window = makeKeyWindow(showing: navigation)
+            defer {
+                model.stop()
+                window.isHidden = true
+                navigation.setViewControllers([], animated: false)
+            }
+            await model.waitForInitialLoad()
+            XCTAssertTrue(model.isSupportActive, "\(state)")
+            let microphone = try XCTUnwrap(
+                findDescendants(of: chat.composerView).compactMap { $0 as? AgentDictationButton }.first
+            )
+
+            XCTAssertTrue(microphone.accessibilityActivate())
+            let closed = try await waitForConsentSheet(over: chat, in: self)
+            XCTAssertEqual(recordingStarts, 0, "\(state): doesn't record before the consent")
+            XCTAssertTrue(closed.accessibilityPerformEscape())
+            try await waitForDiscussionUI { presentation.presentedViewController(of: chat) == nil }
+            for _ in 0..<20 { await Task.yield() }
+            XCTAssertEqual(recordingStarts, 0, "\(state): closing the sheet records nothing")
+            XCTAssertFalse(client.requestOrder.contains("acceptConsent"), "\(state)")
+
+            XCTAssertTrue(microphone.accessibilityActivate())
+            let allowed = try await waitForConsentSheet(over: chat, in: self)
+            allowed.consentView.onContinue?()
+            try await waitForDiscussionUI { recordingStarts == 1 }
+            XCTAssertEqual(client.requestOrder.filter { $0 == "acceptConsent" }.count, 1, "\(state)")
+            XCTAssertTrue(client.startedCommands.isEmpty, "\(state): dictating sends nothing")
+        }
+    }
+
+    @MainActor
+    func testDecliningRunConsentPutsTheMessageAheadOfTheTextTypedSinceIt() async throws {
+        let presentation = AgentTestConsentSheetPresentation.install(in: self)
+        let base = try decodeHydration(threadId: "support", messages: [])
+        let thread = try makeThread(base.thread, revision: 3, support: .init(state: .operator))
+        let history = try decodeHydration(threadId: thread.id, messages: [], thread: thread)
+        let client = FakeAgentV2Client(hydrationResult: history, shouldCompleteRun: true)
+        client.hasConsent = false
+        client.blocksRunStart = true
+        client.runStartError = SdkError.javaScriptException(.init(
+            methodName: "startAgentV2Run",
+            exceptionMessage: #"{"additionalData":{"code":"consent_required"}}"#
+        ))
+        let model = AgentV2Model(client: client, thread: thread)
+        let chat = AgentVC(model: model)
+        let window = makeKeyWindow(showing: UINavigationController(rootViewController: chat))
+        defer { client.resumeRunStart(); model.stop(); window.isHidden = true }
+        await model.waitForInitialLoad()
+        chat.composerView.setDraftText("First message", focus: false)
+        chat.composerView.onSend?()
+        try await waitForDiscussionUI { client.startedCommands.count == 1 }
+        chat.composerView.setDraftText("Typed meanwhile", focus: false)
+        let closed = try makeThread(thread, revision: 4, support: .init(state: .closed))
+        client.setHydrationResult(try decodeHydration(threadId: thread.id, messages: [], thread: closed))
+        let coordinator = try XCTUnwrap(Mirror(reflecting: model).children.first { $0.label == "coordinator" }?.value as? AgentV2Coordinator)
+        coordinator.walletCore(event: .agentV2(.threadChanged(threadId: thread.id, thread: closed)))
+        client.resumeRunStart()
+        let sheet = try await waitForConsentSheet(over: chat, in: self)
+        // A question asked for the chat from elsewhere waits behind the message
+        let elsewhere = AgentV2Model(client: FakeAgentV2Client(hydrationResult: history), question: "Asked elsewhere")
+        elsewhere.redirectOpening(to: model)
+        XCTAssertTrue(sheet.accessibilityPerformEscape())
+        try await waitForDiscussionUI { chat.composerView.draftText == "First message\nTyped meanwhile" }
+        XCTAssertEqual(client.startedCommands.count, 1)
+        // Declined, the message leaves the waiting question its turn, which asks for the consent itself
+        try await waitForDiscussionUI { presentation.presentedSheets.count == 2 }
+        XCTAssertEqual(client.startedCommands.count, 1)
+    }
+
+    /// A message the SDK refused without the consent belongs to the wallet it was sent from, and fails with Retry, as
+    /// a wallet switch fails the waiting questions, once the user leaves that wallet, or once a limit that came while the
+    /// sheet asked keeps it from going as they allow the Agent
+    @MainActor
+    func testARunWaitingForConsentFailsWithRetryForAnotherWalletOrPastALimit() async throws {
+        for isWalletSwitched in [true, false] {
+            try await withDependencies {
+                $0.accountStore = .makePreview(
+                    accounts: ["wallet-a", "wallet-b"].map { Self.makeWalletAccount(id: $0) },
+                    selectedAccountId: "wallet-a"
+                )
+                $0[SavedAddressesStore.self] = .liveValue
+            } operation: {
+                let presentation = AgentTestConsentSheetPresentation.install(in: self)
+                let base = try decodeHydration(threadId: "support", messages: [])
+                let thread = try makeThread(base.thread, revision: 3, support: .init(state: .operator))
+                let history = try decodeHydration(threadId: thread.id, messages: [], thread: thread)
+                let client = FakeAgentV2Client(hydrationResult: history, shouldCompleteRun: true)
+                client.hasConsent = false
+                client.blocksRunStart = true
+                client.runStartError = SdkError.javaScriptException(.init(
+                    methodName: "startAgentV2Run",
+                    exceptionMessage: #"{"additionalData":{"code":"consent_required"}}"#
+                ))
+                var accountID: String? = "wallet-a"
+                let model = AgentV2Model(
+                    client: client, thread: thread, activeAccount: { accountID.map { Self.makeWalletAccount(id: $0) } }
+                )
+                let chat = AgentVC(model: model)
+                let window = makeKeyWindow(showing: UINavigationController(rootViewController: chat))
+                defer { client.resumeRunStart(); model.stop(); window.isHidden = true }
+                await model.waitForInitialLoad()
+                let coordinator = try XCTUnwrap(Mirror(reflecting: model).children.first { $0.label == "coordinator" }?.value as? AgentV2Coordinator)
+                chat.composerView.setDraftText("First message", focus: false)
+                chat.composerView.onSend?()
+                try await waitForDiscussionUI { client.startedCommands.count == 1 }
+                let closed = try makeThread(thread, revision: 4, support: .init(state: .closed))
+                client.setHydrationResult(try decodeHydration(threadId: thread.id, messages: [], thread: closed))
+                coordinator.walletCore(event: .agentV2(.threadChanged(threadId: thread.id, thread: closed)))
+                client.resumeRunStart()
+                let sheet = try await waitForConsentSheet(over: chat, in: self)
+                client.runStartError = nil
+                if isWalletSwitched {
+                    accountID = "wallet-b"
+                    coordinator.walletCore(event: .agentV2(try JSONDecoder().decode(ApiAgentV2ClientUpdate.self, from: JSONSerialization.data(withJSONObject: [
+                        "kind": "walletAuthorityChanged", "preservesActiveRuns": true
+                    ]))))
+                } else {
+                    WalletCoreData.notify(event: .agentV2(.userQuotaChanged(.init(
+                        limit: 100, used: 100, remaining: 0, resetAt: "2099-08-27T00:00:00.000Z"
+                    ))))
+                    try await waitForDiscussionUI { model.isInputBlockedByLimit }
+                }
+                sheet.consentView.onContinue?()
+                try await waitForDiscussionUI { presentation.presentedViewController(of: chat) == nil }
+                let getLastMessages = {
+                    Array(model.itemIDs.compactMap { self.presentedMessage($0, in: model) }.suffix(2))
+                }
+                try await waitForDiscussionUI { getLastMessages().first?.text == "First message" }
+                XCTAssertEqual(getLastMessages().last?.isFailureCaption, true)
+                XCTAssertEqual(getLastMessages().last?.controls.map(\.id), ["retry-failed-questions"])
+                XCTAssertEqual(client.startedCommands.count, 1, "It doesn't go for another wallet or past the limit")
+                XCTAssertFalse(model.hasPendingConsentRun)
+            }
+        }
+    }
+
+    @MainActor
+    func testDecliningRunConsentTakesTheQueuedMessagesBackToTheFieldInOrder() async throws {
+        let presentation = AgentTestConsentSheetPresentation.install(in: self)
+        let base = try decodeHydration(threadId: "support", messages: [])
+        let thread = try makeThread(base.thread, revision: 3, support: .init(state: .operator))
+        let history = try decodeHydration(threadId: thread.id, messages: [], thread: thread)
+        let client = FakeAgentV2Client(hydrationResult: history, shouldCompleteRun: true)
+        client.hasConsent = false
+        client.blocksRunStart = true
+        client.runStartError = SdkError.javaScriptException(.init(
+            methodName: "startAgentV2Run",
+            exceptionMessage: #"{"additionalData":{"code":"consent_required"}}"#
+        ))
+        let model = AgentV2Model(client: client, thread: thread)
+        let chat = AgentVC(model: model)
+        let window = makeKeyWindow(showing: UINavigationController(rootViewController: chat))
+        defer { client.resumeRunStart(); model.stop(); window.isHidden = true }
+        await model.waitForInitialLoad()
+        chat.composerView.setDraftText("First message", focus: false)
+        chat.composerView.onSend?()
+        try await waitForDiscussionUI { client.startedCommands.count == 1 }
+        chat.composerView.setDraftText("Second message", focus: false)
+        chat.composerView.onSend?()
+        XCTAssertTrue(model.hasQueuedQuestions)
+        let closed = try makeThread(thread, revision: 4, support: .init(state: .closed))
+        client.setHydrationResult(try decodeHydration(threadId: thread.id, messages: [], thread: closed))
+        let coordinator = try XCTUnwrap(Mirror(reflecting: model).children.first { $0.label == "coordinator" }?.value as? AgentV2Coordinator)
+        coordinator.walletCore(event: .agentV2(.threadChanged(threadId: thread.id, thread: closed)))
+        client.resumeRunStart()
+        let sheet = try await waitForConsentSheet(over: chat, in: self)
+        XCTAssertTrue(sheet.accessibilityPerformEscape())
+        // The declined message goes back to the field with the one queued behind it, in the order they were sent
+        try await waitForDiscussionUI { chat.composerView.draftText == "First message\nSecond message" }
+        // Give a queued send and the next consent read their turn after the sheet closes
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertNil(presentation.presentedViewController(of: chat))
+        XCTAssertEqual(presentation.presentedSheets.count, 1)
+        XCTAssertEqual(client.startedCommands.count, 1)
+        XCTAssertFalse(model.hasQueuedQuestions)
+        XCTAssertFalse(model.itemIDs.contains {
+            ["First message", "Second message"].contains(model.message(for: $0)?.text)
+        })
+
+        client.runStartError = nil
+        chat.composerView.onSend?()
+        let allowed = try await waitForConsentSheet(over: chat, in: self)
+        allowed.consentView.onContinue?()
+        try await waitForDiscussionUI { client.startedCommands.count == 2 }
+        XCTAssertEqual(client.startedCommands.map(\.input), [
+            .append(text: "First message"), .append(text: "First message\nSecond message")
+        ])
+    }
+
+    @MainActor
+    func testNewSupportRequestCreatesItsThreadAndSendsWithoutConsent() async throws {
+        let client = FakeAgentV2Client(hydrationResult: try decodeHydration(threadId: "support", messages: []), shouldCompleteRun: true)
+        client.hasConsent = false
+        let model = AgentV2Model(client: client, question: AgentSupportRequest.messageText, entryPoint: .supportRequest(source: .starterHint))
+        defer { model.stop() }
+        await model.waitForInitialLoad()
+        try await waitForDiscussionUI { client.startedCommands.count == 1 }
+        XCTAssertEqual(client.startedCommands.first?.entryPoint, .supportRequest(source: .starterHint))
+        XCTAssertEqual(client.startedCommands.first?.input, .append(text: AgentSupportRequest.messageText))
+        XCTAssertEqual(client.requestOrder.filter { $0 == "createThread" }.count, 1)
+        XCTAssertFalse(model.needsOpeningConsent)
+        XCTAssertFalse(client.requestOrder.contains("acceptConsent"))
+    }
+
+    @MainActor
+    func testOrdinaryChatKeepsTheDraftUntilConsentAndSendsOnceOnAllow() async throws {
+        let presentation = AgentTestConsentSheetPresentation.install(in: self)
+        let history = try decodeHydration(threadId: "ordinary", messages: [])
+        let client = FakeAgentV2Client(hydrationResult: history, shouldCompleteRun: true)
+        client.hasConsent = false
+        let model = AgentV2Model(client: client, thread: history.thread)
+        let chat = AgentVC(model: model)
+        let window = makeKeyWindow(showing: UINavigationController(rootViewController: chat))
+        defer { model.stop(); window.isHidden = true }
+        await model.waitForInitialLoad()
+        chat.composerView.setDraftText("Explain my portfolio", focus: true)
+        XCTAssertTrue(chat.composerView.isTextInputActive)
+        chat.composerView.onSend?()
+        let sheet = try await waitForConsentSheet(over: chat, in: self)
+        XCTAssertTrue(client.startedCommands.isEmpty)
+        XCTAssertTrue(sheet.accessibilityPerformEscape())
+        try await waitForDiscussionUI { presentation.presentedViewController(of: chat) == nil }
+        XCTAssertEqual(chat.composerView.draftText, "Explain my portfolio")
+        XCTAssertTrue(chat.composerView.isTextInputActive)
+        XCTAssertTrue(client.startedCommands.isEmpty)
+        chat.composerView.onSend?()
+        let allowed = try await waitForConsentSheet(over: chat, in: self)
+        allowed.consentView.onContinue?()
+        allowed.consentView.onContinue?()
+        try await waitForDiscussionUI { client.startedCommands.count == 1 }
+        XCTAssertEqual(client.startedCommands.first?.input, .append(text: "Explain my portfolio"))
         XCTAssertEqual(client.requestOrder.filter { $0 == "acceptConsent" }.count, 1)
+    }
+
+    @MainActor
+    func testConsentRequiredFromStartOrRetryAsksAndRestartsWithANewRunID() async throws {
+        for isRetry in [false, true] {
+            _ = AgentTestConsentSheetPresentation.install(in: self)
+            let base = try decodeHydration(threadId: "support", messages: [])
+            let thread = try makeThread(base.thread, revision: 3, support: .init(state: .operator))
+            let history = try decodeHydration(threadId: thread.id, messages: [], thread: thread)
+            let client = FakeAgentV2Client(hydrationResult: history, shouldCompleteRun: true)
+            client.hasConsent = false
+            client.clientRunIds = ["before-consent", "after-consent"]
+            let consentError = SdkError.javaScriptException(.init(
+                methodName: isRetry ? "retryAgentV2Run" : "startAgentV2Run",
+                exceptionMessage: #"{"message":"Agent V2 consent is required","name":"AgentV2ConsentRequiredError","additionalData":{"code":"consent_required"}}"#
+            ))
+            client.runResultState = isRetry ? .failed : .completed
+            client.runStartError = isRetry ? nil : consentError
+            client.runRetryError = consentError
+            client.blocksRunStart = true
+            let model = AgentV2Model(client: client, thread: thread)
+            let chat = AgentVC(model: model)
+            let navigation = UINavigationController(rootViewController: chat)
+            let window = makeKeyWindow(showing: navigation)
+            defer {
+                client.resumeRunStart()
+                model.stop()
+                window.isHidden = true
+                navigation.setViewControllers([], animated: false)
+            }
+            await model.waitForInitialLoad()
+            chat.composerView.setDraftText("Help", focus: false)
+            chat.composerView.onSend?()
+            try await waitForDiscussionUI { client.startedCommands.count == 1 }
+            if isRetry {
+                let update = try JSONDecoder().decode(ApiAgentV2ClientUpdate.self, from: JSONSerialization.data(withJSONObject: [
+                    "kind": "runFailed", "clientRunId": "before-consent", "threadId": thread.id,
+                    "code": "rate_limited", "retryable": true, "resetAt": 1
+                ]))
+                let coordinator = try XCTUnwrap(Mirror(reflecting: model).children.first { $0.label == "coordinator" }?.value as? AgentV2Coordinator)
+                coordinator.walletCore(event: .agentV2(update))
+            }
+            client.resumeRunStart()
+            if isRetry {
+                try await waitForDiscussionUI { !model.hasActiveRun }
+                let retryMessage = try XCTUnwrap(model.itemIDs.compactMap { model.message(for: $0) }.first {
+                    $0.controls.contains { $0.title == lang("Retry") }
+                })
+                let retry = try XCTUnwrap(retryMessage.controls.first { $0.title == lang("Retry") })
+                model.performControl(messageID: retryMessage.id, controlID: retry.id)
+            }
+            let sheet = try await waitForConsentSheet(over: chat, in: self)
+            XCTAssertEqual(client.startedCommands.count, 1)
+            XCTAssertEqual(client.retriedClientRunIds, isRetry ? ["before-consent"] : [])
+            client.runStartError = nil
+            client.runResultState = .completed
+            sheet.consentView.onContinue?()
+            try await waitForDiscussionUI { client.startedCommands.count == 2 }
+            XCTAssertEqual(client.startedCommands.map(\.clientRunId), ["before-consent", "after-consent"])
+            XCTAssertEqual(client.startedCommands.last?.input, .append(text: "Help"))
+            XCTAssertEqual(client.retriedClientRunIds.count, isRetry ? 1 : 0)
+        }
     }
 
     @MainActor
@@ -1647,15 +1987,13 @@ final class AgentV2ContractTests: XCTestCase {
         let client = FakeAgentV2Client()
         client.blocksThreadCreation = true
         client.threadCreationError = FakeAgentV2ClientError.unavailable
-        var errorCount = 0
-        let root = AgentRootVC(client: client, showError: { _ in errorCount += 1 })
+        let root = AgentRootVC(client: client)
         let source = UINavigationController(rootViewController: root)
         root.loadViewIfNeeded()
         await waitForRequest("createThread", client: client)
         source.setViewControllers([UIViewController()], animated: false)
         client.resumeThreadCreation()
         for _ in 0..<100 { await Task.yield() }
-        XCTAssertEqual(errorCount, 0)
         // The failure shows in the chat's middle with Retry, as the News feed shows a failure with nothing to show
         let errorView = try XCTUnwrap(findDescendants(of: root.view).compactMap { $0 as? AgentLoadErrorView }.first)
         XCTAssertFalse(errorView.isHidden)
@@ -2034,6 +2372,92 @@ final class AgentV2ContractTests: XCTestCase {
     }
 
     @MainActor
+    func testSupportOpeningBypassesQuotaAndCapacity() async throws {
+        for hasQuotaLimit in [true, false] {
+            let client = FakeAgentV2Client(
+                hydrationResult: try decodeHydration(threadId: "support-opening", messages: []),
+                blockedHostContextAttempt: 1
+            )
+            client.isAgentSupportEnabled = true
+            client.blocksRunStart = true
+            let preloader = AgentPreloader(client: client)
+            let chat = try XCTUnwrap(AgentEntryPoint.makeSupportChatViewController(preloader: preloader) as? AgentVC)
+            let model = try chatModel(in: chat)
+            defer {
+                model.stop()
+                client.resumeBlockedHostContextUpdate()
+                client.resumeRunStart()
+                preloader.setWalletReady(false)
+            }
+            try await waitForDiscussionUI { client.hostContextUpdateCount == 1 }
+            if hasQuotaLimit {
+                WalletCoreData.notify(event: .agentV2(.userQuotaChanged(.init(
+                    limit: 100, used: 100, remaining: 0, resetAt: "2099-08-27T00:00:00.000Z"
+                ))))
+            } else {
+                WalletCoreData.notify(event: .agentV2(.availabilityChanged(.init(
+                    state: .capacityExhausted, resetAt: 4_102_444_800_000
+                ))))
+            }
+            try await waitForDiscussionUI { model.isInputBlockedByLimit }
+            let submitted = expectation(description: hasQuotaLimit ? "Support bypasses quota" : "Support bypasses capacity")
+            client.startRunObserver = { submitted.fulfill() }
+            client.resumeBlockedHostContextUpdate()
+            await model.waitForInitialLoad()
+            await fulfillment(of: [submitted], timeout: 2)
+
+            XCTAssertEqual(client.startedCommands.map(\.input), [.append(text: AgentSupportRequest.messageText)])
+            XCTAssertEqual(client.startedCommands.map(\.entryPoint), [.supportRequest(source: .starterHint)])
+        }
+    }
+
+    @MainActor
+    func testOpeningKeepsRateLimitedSupportAndQuotaLimitedQuestionsUnsent() async throws {
+        for isSupportRequest in [true, false] {
+            let client = FakeAgentV2Client(
+                hydrationResult: try decodeHydration(threadId: "limited-opening", messages: []),
+                blockedHostContextAttempt: 1
+            )
+            client.isAgentSupportEnabled = true
+            client.blocksRunStart = true
+            let preloader = AgentPreloader(client: client)
+            let chat = try XCTUnwrap((isSupportRequest
+                ? AgentEntryPoint.makeSupportChatViewController(preloader: preloader)
+                : AgentEntryPoint.makeNewChatViewController(query: "Question", preloader: preloader)) as? AgentVC)
+            let model = try chatModel(in: chat)
+            defer {
+                model.stop()
+                client.resumeBlockedHostContextUpdate()
+                client.resumeRunStart()
+                preloader.setWalletReady(false)
+            }
+            try await waitForDiscussionUI { client.hostContextUpdateCount == 1 }
+            WalletCoreData.notify(event: .agentV2(.userQuotaChanged(.init(
+                limit: 100, used: 100, remaining: 0, resetAt: "2099-08-27T00:00:00.000Z"
+            ))))
+            if isSupportRequest {
+                WalletCoreData.notify(event: .agentV2(.runFailed(
+                    nil, clientRunId: "rate-limited", threadId: "limited-opening", messageId: nil,
+                    code: .rateLimited, retryable: true, resetAt: 4_102_444_800_000
+                )))
+            }
+            try await waitForDiscussionUI { model.isInputBlockedByLimit && (!isSupportRequest || model.isRunFailed) }
+            let submitted = expectation(description: "Limited opening stays unsent")
+            submitted.isInverted = true
+            client.startRunObserver = { submitted.fulfill() }
+            client.resumeBlockedHostContextUpdate()
+            await model.waitForInitialLoad()
+            await fulfillment(of: [submitted], timeout: 0.1)
+
+            XCTAssertTrue(client.startedCommands.isEmpty)
+            XCTAssertTrue(model.isRunFailed)
+            if isSupportRequest {
+                XCTAssertTrue(model.itemIDs.compactMap { model.message(for: $0) }.contains { $0.text == AgentV2Copy.error(.rateLimited) })
+            }
+        }
+    }
+
+    @MainActor
     func testOpeningRunFailuresKeepTheirQuotaAndRateLimitCopy() async throws {
         for code in [ApiAgentV2ErrorCode.userQuotaExhausted, .rateLimited] {
             let client = FakeAgentV2Client(hydrationResult: try decodeHydration(threadId: "limited-opening", messages: []))
@@ -2246,6 +2670,15 @@ final class AgentV2ContractTests: XCTestCase {
             XCTAssertEqual(discussionThreadRequestCount(kind, in: client), 0)
             XCTAssertEqual(client.hydrationRequestCount, 0)
 
+            if kind == .news {
+                let rows = AgentRowPresenceRecorder(model: model)
+                rows.watchedID = postID
+                model.updateDiscussionNaming(.init(title: model.chatTitleText, icon: "📰", followups: []))
+                XCTAssertEqual(model.newsPostContent?.avatarEmoji, "📰")
+                XCTAssertEqual(rows.changeCount, 1)
+                XCTAssertEqual(rows.missingCount, 0)
+            }
+
             model.send(text: "First question")
             model.send(text: "First question")
             let inputID = try XCTUnwrap(presentedMessageID(in: model, role: .user))
@@ -2270,6 +2703,49 @@ final class AgentV2ContractTests: XCTestCase {
             XCTAssertEqual(createdThreads.map(\.id), [thread.id])
             XCTAssertTrue(model.isStarted)
             XCTAssertTrue(preloader.model(threadId: thread.id) === model)
+        }
+    }
+
+    @MainActor
+    func testUntouchedDiscussionMenuCallsSupportWithoutConsent() async throws {
+        try await withAccountStores {
+            for kind in DeferredDiscussion.allCases {
+                let presentation = AgentTestConsentSheetPresentation.install(in: self)
+                let history = try decodeHydration(threadId: "discussion-support", messages: [])
+                let client = FakeAgentV2Client(hydrationResult: history, shouldCompleteRun: true)
+                client.isAgentSupportEnabled = true
+                client.hasConsent = false
+                let account = Self.makeWalletAccount(id: "wallet")
+                let model = makeDeferredDiscussionModel(kind, client: client, activeAccount: { account })
+                let chat = AgentVC(model: model)
+                let window = makeKeyWindow(showing: UINavigationController(rootViewController: chat))
+                defer { model.stop(); window.isHidden = true }
+                await model.waitForInitialLoad()
+                XCTAssertNil(model.threadId)
+                var confirmations: [UIAlertController] = []
+                let actions = AgentChatActions(
+                    model: model, viewController: chat, cancelDictation: {}, refreshNavigationItemMenu: {},
+                    presentConfirmation: { alert, _ in confirmations.append(alert) }
+                )
+                let support = try XCTUnwrap(actions.makeOverflowMenu().children.compactMap { $0 as? UIAction }.first {
+                    $0.title == lang("$agent_support_contact")
+                })
+                XCTAssertFalse(support.attributes.contains(.disabled))
+                actions.confirmMenuSupportRequest()
+                let confirmation = try XCTUnwrap(confirmations.first)
+                XCTAssertEqual(confirmation.message, lang("$agent_support_confirm_text_no_wallet"))
+                performAlertAction(titled: lang("$agent_support_confirm_action"), in: confirmation)
+                try await waitForDiscussionUI { client.startedCommands.count == 1 }
+                XCTAssertEqual(client.startedCommands.first?.input, .append(text: AgentSupportRequest.messageText))
+                XCTAssertEqual(client.startedCommands.first?.entryPoint, .supportRequest(source: .menu))
+                XCTAssertEqual(client.requestOrder.filter { $0 == "createThread" }.count, 1)
+                XCTAssertTrue(client.newsThreadRequests.isEmpty)
+                XCTAssertTrue(client.digestThreadRequests.isEmpty)
+                XCTAssertTrue(presentation.presentedSheets.isEmpty)
+                XCTAssertFalse(client.requestOrder.contains("acceptConsent"))
+                XCTAssertFalse(client.requestOrder.contains("availability"))
+                XCTAssertFalse(client.requestOrder.contains("userQuota"))
+            }
         }
     }
 
@@ -2306,8 +2782,8 @@ final class AgentV2ContractTests: XCTestCase {
                 XCTAssertNil(model.threadId)
                 XCTAssertTrue(model.canRequestSupport)
                 guard model.canRequestSupport else { continue }
-                XCTAssertTrue(model.requestSupport(source: .header))
-                XCTAssertFalse(model.requestSupport(source: .header))
+                XCTAssertTrue(model.requestSupport(source: .menu))
+                XCTAssertFalse(model.requestSupport(source: .menu))
                 await waitForRequest("createThread", client: client)
                 XCTAssertEqual(discussionThreadRequestCount(kind, in: client), 1)
                 XCTAssertTrue(client.startedCommands.isEmpty)
@@ -2328,7 +2804,7 @@ final class AgentV2ContractTests: XCTestCase {
                     XCTAssertFalse(model.itemIDs.contains { model.message(for: $0)?.role == .user })
                     XCTAssertTrue(model.canRequestSupport)
                     guard model.canRequestSupport else { continue }
-                    XCTAssertTrue(model.requestSupport(source: .header))
+                    XCTAssertTrue(model.requestSupport(source: .menu))
                 }
                 await waitForHydrationRequest(client, count: 1)
                 XCTAssertFalse(model.canRequestSupport)
@@ -2338,8 +2814,8 @@ final class AgentV2ContractTests: XCTestCase {
                 client.resumeRunStart()
                 try await waitForDiscussionUI { !model.hasActiveRun && !model.isOpening }
                 XCTAssertEqual(client.startedCommands.map(\.threadId), [thread.id])
-                XCTAssertEqual(client.startedCommands.map(\.input), [.append(text: lang("$agent_support_request_message"))])
-                XCTAssertEqual(client.startedCommands.map(\.entryPoint), [.supportRequest(source: .header)])
+                XCTAssertEqual(client.startedCommands.map(\.input), [.append(text: AgentSupportRequest.messageText)])
+                XCTAssertEqual(client.startedCommands.map(\.entryPoint), [.supportRequest(source: .menu)])
                 let expectedCreationCount = hasCreationFailed ? 2 : 1
                 XCTAssertEqual(discussionThreadRequestCount(kind, in: client), expectedCreationCount)
                 switch kind {
@@ -2387,7 +2863,7 @@ final class AgentV2ContractTests: XCTestCase {
                     client.resumeBlockedHydration()
                 }
                 await model.waitForInitialLoad()
-                XCTAssertTrue(model.requestSupport(source: .header))
+                XCTAssertTrue(model.requestSupport(source: .menu))
                 await waitForRequest("createThread", client: client)
 
                 accountID = "wallet-b"
@@ -2443,10 +2919,11 @@ final class AgentV2ContractTests: XCTestCase {
                     client.resumeBlockedHostContextUpdate()
                 }
                 await model.waitForInitialLoad()
-                XCTAssertTrue(model.requestSupport(source: .header))
+                XCTAssertTrue(model.requestSupport(source: .menu))
                 await model.waitForInitialLoad()
                 try await waitForDiscussionUI { client.hostContextUpdateCount == 4 }
                 XCTAssertTrue(model.hasActiveRun)
+                XCTAssertFalse(model.canStopAnswer, "A support request gets no answer from the Agent to stop")
                 XCTAssertTrue(client.startedCommands.isEmpty)
                 let coordinator = try XCTUnwrap(Mirror(reflecting: model).children.first { $0.label == "coordinator" }?.value as? AgentV2Coordinator)
                 let runTask = try XCTUnwrap(Mirror(reflecting: coordinator).children.first { $0.label == "runTask" }?.value as? Task<Void, Never>)
@@ -3506,7 +3983,7 @@ final class AgentV2ContractTests: XCTestCase {
         client.threadListResult = try JSONDecoder().decode(
             ApiAgentV2ThreadListResponse.self,
             from: JSONSerialization.data(withJSONObject: [
-                "protocolVersion": 3,
+                "protocolVersion": 4,
                 "threads": [["thread": try JSONSerialization.jsonObject(with: JSONEncoder().encode(thread))]]
             ])
         )
@@ -3613,6 +4090,39 @@ final class AgentV2ContractTests: XCTestCase {
         XCTAssertEqual(client.newsThreadRequests.count, 1)
         XCTAssertEqual(client.hydrationRequestCount, 1)
         XCTAssertTrue(client.startedCommands.isEmpty)
+    }
+
+    /// While its host has room for a discussion beside the feed, the feed gives the host the discussion's chat rather
+    /// than pushing it, and can open another one at once
+    @MainActor
+    func testFeedGivesItsHostTheDiscussionToShowBesideIt() async throws {
+        let thread = try decodeNewsThread(id: "news-thread", eventId: 307, headline: "Server headline", messageCount: 1)
+        let history = try decodeHydration(
+            threadId: thread.id, messages: [newsPostMessage(id: "question", text: "Already discussed")], thread: thread
+        )
+        let client = FakeAgentV2Client(hydrationResult: history)
+        client.createdThreadIsNew = false
+        client.createdThread = thread
+        let preloader = AgentPreloader(client: client)
+        defer { preloader.setWalletReady(false) }
+        let feed = AgentNewsFeedVC(model: makeDiscussionFeedModel(threadId: thread.id), preloader: preloader)
+        var shownBeside: [UIViewController] = []
+        feed.showDiscussionBeside = { shownBeside.append($0) }
+        let (window, navigation) = presentDiscussionFeed(feed)
+        defer {
+            window.isHidden = true
+            navigation.setViewControllers([], animated: false)
+        }
+        let open = try await discussionAction(in: feed, window: window)
+        open()
+        try await waitForDiscussionUI { !shownBeside.isEmpty }
+        XCTAssertTrue(shownBeside.first is AgentVC)
+        XCTAssertTrue(navigation.topViewController === feed)
+        XCTAssertNil(navigation.transitionCoordinator)
+
+        open()
+        try await waitForDiscussionUI { shownBeside.count == 2 }
+        XCTAssertTrue(navigation.topViewController === feed)
     }
 
     @MainActor
@@ -3971,7 +4481,7 @@ final class AgentV2ContractTests: XCTestCase {
         var headline: UIButton?
         try await waitForDiscussionUI {
             window.layoutIfNeeded()
-            headline = collection.visibleCells.compactMap { $0 as? AgentNewsDigestCardCell }
+            headline = collection.visibleCells.compactMap { $0 as? AgentNewsStreamCell }
                 .flatMap { descendants(of: $0) }.compactMap { $0 as? UIButton }
                 .first { $0.accessibilityIdentifier == "AgentNewsDigestHeadline-307" }
             return headline != nil && !feedModel.isLoading
@@ -4041,7 +4551,6 @@ final class AgentV2ContractTests: XCTestCase {
                 return cell?.showsFollowupPlaceholders == false
             }
             XCTAssertFalse(model.isLoadingPostFollowups(for: try XCTUnwrap(presentedMessage(postID, in: model))))
-            XCTAssertEqual(cell?.newsView.hasTail, true)
             XCTAssertEqual(newsClient.requests.map(\.cursor), [nil, nil], "fails: \(fails)")
             // The feed's failure stays the feed's: the chat keeps what it showed and takes a question
             XCTAssertEqual(model.itemIDs.map { presentedMessage($0, in: model)?.text }, items, "fails: \(fails)")
@@ -4552,6 +5061,7 @@ final class AgentV2ContractTests: XCTestCase {
         client.clientRunIds = ["client-\(history.thread.id)"]
         client.blocksRunStart = true
         let coordinator = AgentV2Coordinator(client: client, thread: history.thread)
+        coordinator.markConsentGiven()
         defer {
             coordinator.stop()
             client.resumeBlockedHydration()
@@ -4794,6 +5304,7 @@ final class AgentV2ContractTests: XCTestCase {
     @MainActor
     func testNewChatWithoutQuestionCreatesTheThreadAndDoesNotSendAMessage() async throws {
         let client = FakeAgentV2Client(hydrationResult: try decodeHydration(threadId: "empty", messages: []))
+        client.hasConsent = false
         let preloader = AgentPreloader(client: client)
         let root = AgentEntryPoint.makeNewChatViewController(preloader: preloader)
         XCTAssertTrue(root is AgentRootVC)
@@ -5153,6 +5664,8 @@ final class AgentV2ContractTests: XCTestCase {
             client.startedCommands.map(\.entryPoint),
             [.emptyState(hintId: "action.send", catalogVersion: "agent-starter-hints-v2")]
         )
+        XCTAssertFalse(client.hintsShouldListAll.isEmpty)
+        XCTAssertFalse(client.hintsShouldListAll.contains(true), "The list's suggestions keep one hint per group")
     }
 
     @MainActor
@@ -5172,6 +5685,7 @@ final class AgentV2ContractTests: XCTestCase {
             XCTAssertEqual(client.hintsRequestCount, 1)
             XCTAssertEqual(client.hintsWalletStates, [nil], "Balances that have not loaded give no wallet state")
             XCTAssertEqual(client.hintsHosts.map { $0?.activeAccountId }, ["wallet"], "The hints read the active account's actions")
+            XCTAssertEqual(client.hintsShouldListAll, [false], "An empty chat keeps one hint per group")
             XCTAssertEqual(model.visibleHints.map(\.id), ["learn.swap"])
             XCTAssertFalse(model.isSupportRequestVisible)
             XCTAssertFalse(model.requestSupport(source: .header))
@@ -5241,30 +5755,43 @@ final class AgentV2ContractTests: XCTestCase {
         try await withAccountStores {
             let client = FakeAgentV2Client(hydrationResult: try decodeHydration(threadId: "unused", messages: []))
             client.hintsResult = try decodeStarterHints(#"[{"id":"action.swap","group":"action"}]"#)
+            // The search's scrolled rows ask for every eligible hint
             let suggestions = try await AgentSearchProvider.shared.loadSuggestions(
-                client: client, activeAccount: Self.makeWalletAccount(id: "wallet")
+                client: client, activeAccount: Self.makeWalletAccount(id: "wallet"), shouldListAll: true
             )
             XCTAssertEqual(suggestions.map(\.id), ["action.swap"])
             XCTAssertEqual(suggestions.map(\.catalogVersion), ["agent-starter-hints-v2"])
             XCTAssertEqual(client.hintsWalletStates, [nil])
             XCTAssertEqual(client.hintsHosts.map { $0?.activeAccountId }, ["wallet"])
+            XCTAssertEqual(client.hintsShouldListAll, [true])
             XCTAssertEqual(client.hostContextUpdateCount, 0, "Publishing the context stays with the chat")
 
-            // An unknown wallet state goes as `null`, which keeps the context the second argument
+            // The bridge sends an unknown wallet state as `null`, which keeps the context the second argument and
+            // the list request the third
             let host = try XCTUnwrap(client.hintsHosts.first ?? nil)
-            let arguments = try JSONSerialization.jsonObject(
-                with: JSONEncoder().encode(asAnyEncodables(nil as ApiAgentV2HintWalletState?, host))
-            ) as? [Any]
-            XCTAssertEqual(arguments?.count, 2)
-            XCTAssertTrue(arguments?.first is NSNull)
-            XCTAssertEqual((arguments?.last as? [String: Any])?["activeAccountId"] as? String, "wallet")
+            let probe = try installThreadBridgeProbe()
+            defer { Api.stop() }
+            probe.response = #"{"catalogVersion":"agent-starter-hints-v2","items":[{"id":"action.swap","group":"action"}]}"#
+            let listed = try await Api.getAgentV2StarterHints(walletState: nil, host: host, shouldListAll: true)
+            XCTAssertEqual(listed.items.map(\.id), [.actionSwap])
+            let call = try XCTUnwrap(probe.calls.last)
+            XCTAssertEqual(call.method, "getAgentV2StarterHints")
+            XCTAssertEqual(call.arguments.count, 3)
+            XCTAssertTrue(call.arguments.first is NSNull)
+            XCTAssertEqual((call.arguments[1] as? [String: Any])?["activeAccountId"] as? String, "wallet")
+            XCTAssertEqual(call.arguments[2] as? Bool, true)
+            // Without the argument, the default goes as `false`
+            _ = try await Api.getAgentV2StarterHints(walletState: nil, host: host)
+            XCTAssertEqual(probe.calls.last?.arguments.count, 3)
+            XCTAssertEqual(probe.calls.last?.arguments.last as? Bool, false)
 
-            // A known balance goes as its state
+            // A known balance goes as its state; the list's suggestions keep one hint per group
             client.hintWalletStateResult = .funded
             _ = try await AgentSearchProvider.shared.loadSuggestions(
                 client: client, activeAccount: Self.makeWalletAccount(id: "wallet")
             )
             XCTAssertEqual(client.hintsWalletStates, [nil, .funded])
+            XCTAssertEqual(client.hintsShouldListAll, [true, false])
         }
     }
 
@@ -5518,10 +6045,12 @@ final class AgentV2ContractTests: XCTestCase {
     ) async throws -> () -> Void {
         let collection = try XCTUnwrap(feed.view.subviews.compactMap { $0 as? UICollectionView }.first)
         func findAction() -> (() -> Void)? {
-            switch kind {
-            case .news: collection.visibleCells.compactMap { ($0 as? AgentNewsFeedCardCell)?.discussionAction }.first
-            case .digest: collection.visibleCells.compactMap { ($0 as? AgentNewsDigestCardCell)?.discussionAction }.first
+            let prefix = switch kind {
+            case .news: "AgentNewsStreamItem-"
+            case .digest: "AgentNewsStreamDigest-"
             }
+            return collection.visibleCells.compactMap { $0 as? AgentNewsStreamCell }
+                .first { $0.accessibilityIdentifier?.hasPrefix(prefix) == true }?.discussionAction
         }
         try await waitForDiscussionUI {
             window.layoutIfNeeded()
@@ -5977,35 +6506,35 @@ final class AgentV2ContractTests: XCTestCase {
 
         let staking = try JSONDecoder().decode(
             ApiAgentV2ResolvedAction.self,
-            from: Data(#"{"kind":"openStaking","productId":"liquid","tokenSlug":"toncoin","amount":{"kind":"exact","value":"10"}}"#.utf8)
+            from: Data(#"{"kind":"openStaking","productId":"liquid","tokenId":"ton:native","amount":{"kind":"exact","value":"10"}}"#.utf8)
         )
         XCTAssertEqual(staking.kind, .openStaking)
         XCTAssertEqual(staking.productId, "liquid")
-        XCTAssertEqual(staking.tokenSlug, "toncoin")
+        XCTAssertEqual(staking.tokenId, "ton:native")
         XCTAssertEqual(staking.stakeAmount?.kind, .exact)
         XCTAssertEqual(staking.stakeAmount?.value, "10")
 
         let swap = try JSONDecoder().decode(
             ApiAgentV2ResolvedAction.self,
-            from: Data(#"{"kind":"openSwap","tokenInSlug":"toncoin","tokenOutSlug":"usdton","amount":"10","amountSide":"source"}"#.utf8)
+            from: Data(#"{"kind":"openSwap","tokenInId":"ton:native","tokenOutId":"ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs","amount":"10","amountSide":"source"}"#.utf8)
         )
         XCTAssertEqual(swap.kind, .openSwap)
-        XCTAssertEqual(swap.tokenInSlug, "toncoin")
-        XCTAssertEqual(swap.tokenOutSlug, "usdton")
+        XCTAssertEqual(swap.tokenInId, "ton:native")
+        XCTAssertEqual(swap.tokenOutId, "ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs")
         XCTAssertEqual(swap.swapAmount, "10")
         XCTAssertEqual(swap.amountSide, .source)
         let swapAssets = [
-            ApiToken(slug: "toncoin", name: "Toncoin", symbol: "TON", decimals: 9, chain: .ton),
-            ApiToken(slug: "usdton", name: "Tether", symbol: "USDT", decimals: 6, chain: .ton)
+            ApiToken(tokenId: "ton:native", name: "Toncoin", symbol: "TON", decimals: 9, chain: .ton),
+            ApiToken(tokenId: "ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs", name: "Tether", symbol: "USDT", decimals: 6, chain: .ton)
         ]
         let sourceParameters = try XCTUnwrap(AgentV2ActionExecutor.resolveSwapParameters(swap, swapAssets: swapAssets))
-        XCTAssertEqual(sourceParameters.sellingToken, "toncoin")
-        XCTAssertEqual(sourceParameters.buyingToken, "usdton")
+        XCTAssertEqual(sourceParameters.sellingToken, "ton:native")
+        XCTAssertEqual(sourceParameters.buyingToken, "ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs")
         XCTAssertEqual(sourceParameters.sellingAmount, 10)
         XCTAssertNil(sourceParameters.buyingAmount)
         let buyAmountSwap = try JSONDecoder().decode(
             ApiAgentV2ResolvedAction.self,
-            from: Data(#"{"kind":"openSwap","tokenInSlug":"toncoin","tokenOutSlug":"usdton","amount":"10","amountSide":"destination"}"#.utf8)
+            from: Data(#"{"kind":"openSwap","tokenInId":"ton:native","tokenOutId":"ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs","amount":"10","amountSide":"destination"}"#.utf8)
         )
         let destinationParameters = try XCTUnwrap(AgentV2ActionExecutor.resolveSwapParameters(buyAmountSwap, swapAssets: swapAssets))
         XCTAssertNil(destinationParameters.sellingAmount)
@@ -6030,12 +6559,12 @@ final class AgentV2ContractTests: XCTestCase {
     func testSwapNavigationPreservesPartialPurchaseWithoutAnAmount() throws {
         let action = try JSONDecoder().decode(
             ApiAgentV2ResolvedAction.self,
-            from: Data(#"{"kind":"openSwap","tokenOutSlug":"trx"}"#.utf8)
+            from: Data(#"{"kind":"openSwap","tokenOutId":"tron:native"}"#.utf8)
         )
-        let token = ApiToken(slug: "trx", name: "TRON", symbol: "TRX", decimals: 6, chain: .tron)
+        let token = ApiToken(tokenId: "tron:native", name: "TRON", symbol: "TRX", decimals: 6, chain: .tron)
         let parameters = try XCTUnwrap(AgentV2ActionExecutor.resolveSwapParameters(action, swapAssets: [token]))
         XCTAssertNil(parameters.sellingToken)
-        XCTAssertEqual(parameters.buyingToken, "trx")
+        XCTAssertEqual(parameters.buyingToken, "tron:native")
         XCTAssertNil(parameters.sellingAmount)
         XCTAssertNil(parameters.buyingAmount)
         XCTAssertEqual(try JSONDecoder().decode(ApiAgentV2ResolvedAction.self, from: JSONEncoder().encode(action)), action)
@@ -6043,15 +6572,15 @@ final class AgentV2ContractTests: XCTestCase {
 
     @MainActor
     func testSwapNavigationRejectsMalformedAmountInsteadOfOpeningABlankForm() throws {
-        let token = ApiToken(slug: "trx", name: "TRON", symbol: "TRX", decimals: 6, chain: .tron)
+        let token = ApiToken(tokenId: "tron:native", name: "TRON", symbol: "TRX", decimals: 6, chain: .tron)
         let payloads = [
-            #"{"kind":"openSwap","tokenOutSlug":"trx","amount":"invalid","amountSide":"destination"}"#,
-            #"{"kind":"openSwap","tokenOutSlug":"trx","amount":"nan","amountSide":"destination"}"#,
-            #"{"kind":"openSwap","tokenOutSlug":"trx","amount":"0","amountSide":"destination"}"#,
-            #"{"kind":"openSwap","tokenOutSlug":"trx","amount":"-1","amountSide":"destination"}"#,
-            #"{"kind":"openSwap","tokenOutSlug":"trx","amount":"1"}"#,
-            #"{"kind":"openSwap","tokenOutSlug":"trx","amount":"1","amountSide":"source"}"#,
-            #"{"kind":"openSwap","tokenOutSlug":"trx","amountSide":"destination"}"#
+            #"{"kind":"openSwap","tokenOutId":"tron:native","amount":"invalid","amountSide":"destination"}"#,
+            #"{"kind":"openSwap","tokenOutId":"tron:native","amount":"nan","amountSide":"destination"}"#,
+            #"{"kind":"openSwap","tokenOutId":"tron:native","amount":"0","amountSide":"destination"}"#,
+            #"{"kind":"openSwap","tokenOutId":"tron:native","amount":"-1","amountSide":"destination"}"#,
+            #"{"kind":"openSwap","tokenOutId":"tron:native","amount":"1"}"#,
+            #"{"kind":"openSwap","tokenOutId":"tron:native","amount":"1","amountSide":"source"}"#,
+            #"{"kind":"openSwap","tokenOutId":"tron:native","amountSide":"destination"}"#
         ]
         for payload in payloads {
             let action = try JSONDecoder().decode(ApiAgentV2ResolvedAction.self, from: Data(payload.utf8))
@@ -6063,7 +6592,7 @@ final class AgentV2ContractTests: XCTestCase {
     func testSwapNavigationRejectsAnAssetRemovedFromTheCatalog() throws {
         let action = try JSONDecoder().decode(
             ApiAgentV2ResolvedAction.self,
-            from: Data(#"{"kind":"openSwap","tokenOutSlug":"trx"}"#.utf8)
+            from: Data(#"{"kind":"openSwap","tokenOutId":"trx"}"#.utf8)
         )
         XCTAssertNil(AgentV2ActionExecutor.resolveSwapParameters(action, swapAssets: []))
         XCTAssertNil(AgentV2ActionExecutor.resolveSwapParameters(action, swapAssets: nil))
@@ -6094,14 +6623,14 @@ final class AgentV2ContractTests: XCTestCase {
     @MainActor
     func testHostHoldingUsesCurrentBalanceAsAvailableBalance() {
         let token = ApiToken(
-            slug: "test-token",
+            tokenId: "test-token",
             name: "Test Token",
             symbol: "TEST",
             decimals: 9,
             chain: .ton
         )
         let tokenBalance = MTokenBalance(
-            tokenSlug: token.slug,
+            tokenId: token.tokenId,
             balance: 1_234_567_890,
             isStaking: false
         )
@@ -6120,7 +6649,7 @@ final class AgentV2ContractTests: XCTestCase {
         XCTAssertEqual(hiddenHolding.visibility, "hidden")
 
         let stakedHolding = AgentV2HostContextProvider.makeHolding(
-            tokenBalance: MTokenBalance(tokenSlug: token.slug, balance: 1_234_567_890, isStaking: true),
+            tokenBalance: MTokenBalance(tokenId: token.tokenId, balance: 1_234_567_890, isStaking: true),
             token: token
         )
         XCTAssertNil(stakedHolding.availableBalance)
@@ -6147,7 +6676,7 @@ final class AgentV2ContractTests: XCTestCase {
     func testSwapCatalogDoesNotApplyTheFormerIOSOnlyFiveHundredAssetCap() {
         let ordinary = (0..<600).map { index in
             ApiToken(
-                slug: "ordinary-\(index)",
+                tokenId: "ordinary-\(index)",
                 name: "Ordinary \(index)",
                 symbol: "O\(index)",
                 decimals: 9,
@@ -6156,7 +6685,7 @@ final class AgentV2ContractTests: XCTestCase {
             )
         }
         let tether = ApiToken(
-            slug: "ton-tether",
+            tokenId: "ton-tether",
             name: "Tether USD",
             symbol: "USD₮",
             decimals: 6,
@@ -6170,7 +6699,7 @@ final class AgentV2ContractTests: XCTestCase {
         )
 
         XCTAssertEqual(catalog?.count, 601)
-        XCTAssertTrue(catalog?.contains(where: { $0.slug == tether.slug }) == true)
+        XCTAssertTrue(catalog?.contains(where: { $0.tokenId == tether.tokenId }) == true)
     }
 
     func testHydratedMarkdownMessageUsesTheContentUnion() throws {
@@ -6666,9 +7195,11 @@ final class AgentV2ContractTests: XCTestCase {
         XCTAssertEqual(update.fetchedAtSlot, 7)
     }
 
-    func testRejectsUnknownUpdateKind() {
+    func testDecodesUnknownUpdateKind() throws {
         let data = Data(#"{"type":"agentV2","update":{"kind":"futureUpdate"}}"#.utf8)
-        XCTAssertThrowsError(try JSONDecoder().decode(ApiAgentV2ClientUpdateEnvelope.self, from: data))
+        guard case .unknown = try JSONDecoder().decode(ApiAgentV2ClientUpdateEnvelope.self, from: data).update else {
+            return XCTFail("Expected an unknown update")
+        }
     }
 
     @MainActor
@@ -6703,7 +7234,9 @@ final class AgentV2ContractTests: XCTestCase {
             "type": "agentV2",
             "update": ["kind": "widgetAvailable", "widget": ["kind": "removedWidget"]]
         ])
-        XCTAssertThrowsError(try JSONDecoder().decode(ApiAgentV2ClientUpdateEnvelope.self, from: removedEvent))
+        guard case .unknown = try JSONDecoder().decode(ApiAgentV2ClientUpdateEnvelope.self, from: removedEvent).update else {
+            return XCTFail("Expected an unknown update")
+        }
     }
 
     func testRunStartedPreservesCanonicalInputMessageId() throws {
@@ -6731,6 +7264,7 @@ final class AgentV2ContractTests: XCTestCase {
             )
             client.runInputMessageId = "canonical-input"
             let coordinator = AgentV2Coordinator(client: client)
+            coordinator.markConsentGiven()
             let observer = AgentV2CoordinatorObserverSpy()
             coordinator.addObserver(observer)
             defer {
@@ -6807,6 +7341,7 @@ final class AgentV2ContractTests: XCTestCase {
     func testWalletAuthorityUpdatePreservesOnlySelectionRuns() async throws {
         for preservesActiveRuns in [true, false, nil] as [Bool?] {
             let coordinator = AgentV2Coordinator(client: FakeAgentV2Client())
+            coordinator.markConsentGiven()
             defer { coordinator.stop() }
             await coordinator.loadDefaultThread()
             coordinator.send(input: .append(text: "Start response"))
@@ -6857,6 +7392,7 @@ final class AgentV2ContractTests: XCTestCase {
             shouldCompleteRun: true
         )
         let coordinator = AgentV2Coordinator(client: client)
+        coordinator.markConsentGiven()
         let messageStarted = try decodeUpdate(
             kind: "messageStarted",
             threadId: "thread-a",
@@ -7054,6 +7590,7 @@ final class AgentV2ContractTests: XCTestCase {
         )
         client.runResultState = .failed
         let coordinator = AgentV2Coordinator(client: client)
+        coordinator.markConsentGiven()
         let messageStarted = try decodeUpdate(kind: "messageStarted", threadId: "thread-a", messageId: "message-a")
         let runFailed = try decodeUpdate(
             kind: "runFailed",
@@ -7651,6 +8188,43 @@ final class AgentV2ContractTests: XCTestCase {
         XCTAssertEqual(client.startedCommands.last?.input, .append(text: "Second question"))
     }
 
+    /// A message support's closing left waiting for the consent, in a chat the user has left, stays loaded with its chat
+    /// past the recent chats' limit, so the chat asks for the consent once it opens again
+    @MainActor
+    func testChatLeftWithAMessageWaitingForConsentOutlivesTheRecentChatsLimit() async throws {
+        let base = try decodeHydration(threadId: "support", messages: [])
+        let thread = try makeThread(base.thread, revision: 3, support: .init(state: .operator))
+        let history = try decodeHydration(threadId: thread.id, messages: [], thread: thread)
+        let client = FakeAgentV2Client(hydrationResult: history, shouldCompleteRun: true)
+        client.hasConsent = false
+        client.runStartError = SdkError.javaScriptException(.init(
+            methodName: "startAgentV2Run",
+            exceptionMessage: #"{"additionalData":{"code":"consent_required"}}"#
+        ))
+        let preloader = AgentPreloader(client: client)
+        let model = try XCTUnwrap(preloader.acquireModel(thread: thread))
+        var others: [AgentV2Model] = []
+        defer {
+            model.stop()
+            others.forEach { $0.stop() }
+        }
+        await model.waitForInitialLoad()
+        model.send(text: "Help with my transfer")
+        try await waitForDiscussionUI { model.hasPendingConsentRun }
+        preloader.keepRecent(model)
+
+        // The user opens more chats than the list keeps loaded
+        for index in 0..<10 {
+            let other = AgentV2Model(
+                client: client, thread: try decodeHydration(threadId: "other-\(index)", messages: []).thread
+            )
+            others.append(other)
+            preloader.keepRecent(other)
+        }
+        XCTAssertTrue(preloader.getLoadedModels().contains { $0 === model })
+        XCTAssertTrue(model.hasPendingConsentRun)
+    }
+
     /// Deleting the chat holds its waiting questions until success; a failed deletion lets them go on
     @MainActor
     func testDeletingTheChatDropsItsWaitingQuestions() async throws {
@@ -7936,6 +8510,56 @@ final class AgentV2ContractTests: XCTestCase {
             try await waitForDiscussionUI { client.startedCommands.count == 2 }
             XCTAssertEqual(client.startedCommands.last?.input, .append(text: "Second question"))
             XCTAssertNil(model.message(for: failureID))
+        }
+    }
+
+    /// A question a wallet switch failed can be dropped, as one with files is by its cross, and the failure after it
+    /// leaves with the last of its questions
+    @MainActor
+    func testAQuestionAWalletSwitchFailedCanBeDropped() async throws {
+        // The host context reads the active account and its saved addresses from their stores
+        try await withDependencies {
+            $0.accountStore = .makePreview(
+                accounts: ["wallet-a", "wallet-b"].map { Self.makeWalletAccount(id: $0) },
+                selectedAccountId: "wallet-a"
+            )
+            $0[SavedAddressesStore.self] = .liveValue
+        } operation: {
+            let history = try decodeRatedConversation(answerFeedback: nil)
+            let client = FakeAgentV2Client(hydrationResult: history, shouldCompleteRun: true)
+            client.blocksRunStart = true
+            var accountID: String? = "wallet-a"
+            let model = AgentV2Model(client: client, thread: history.thread, activeAccount: { accountID.map { Self.makeWalletAccount(id: $0) } })
+            defer {
+                model.stop()
+                client.resumeRunStart()
+            }
+            await model.waitForInitialLoad()
+            let coordinator = try XCTUnwrap(Mirror(reflecting: model).children.first { $0.label == "coordinator" }?.value as? AgentV2Coordinator)
+            let getLastMessages = { (count: Int) in
+                Array(model.itemIDs.compactMap { self.presentedMessage($0, in: model) }.suffix(count))
+            }
+
+            model.send(text: "First question")
+            try await waitForDiscussionUI { client.startedCommands.count == 1 }
+            model.send(text: "Second question")
+            accountID = "wallet-b"
+            coordinator.walletCore(event: .agentV2(try JSONDecoder().decode(ApiAgentV2ClientUpdate.self, from: JSONSerialization.data(withJSONObject: [
+                "kind": "walletAuthorityChanged", "preservesActiveRuns": true
+            ]))))
+            let failed = getLastMessages(2)
+            let questionID = try XCTUnwrap(failed.first?.id)
+            let failureID = try XCTUnwrap(failed.last?.id)
+            XCTAssertEqual(failed.first?.text, "Second question")
+
+            model.discardAttachmentMessage(questionID)
+
+            XCTAssertNil(model.message(for: questionID))
+            XCTAssertNil(model.message(for: failureID))
+            client.resumeRunStart()
+            try await waitForDiscussionUI { !model.hasActiveRun }
+            for _ in 0..<20 { await Task.yield() }
+            XCTAssertEqual(client.startedCommands.count, 1, "The dropped question never goes")
         }
     }
 
@@ -8825,11 +9449,15 @@ private enum FakeAgentV2ClientError: Error {
 @MainActor
 final class FakeAgentV2Client: AgentV2Client, AgentThreadListClient {
     var isAgentSupportEnabled = false
+    /// The entry points the config lists; nil opens in-app support from all while it is enabled
+    var supportEntryPoints: Set<AgentSupportEntryPoint>?
+    var supportAttachmentsStatusResult: ApiAgentV2SupportAttachmentsStatus?
     var defaultThreadError: ApiAgentV2MutationError?
     var hintsResult: ApiAgentV2StarterHints?
     private(set) var hintsRequestCount = 0
     private(set) var hintsWalletStates: [ApiAgentV2HintWalletState?] = []
     private(set) var hintsHosts: [ApiAgentV2HostContext?] = []
+    private(set) var hintsShouldListAll: [Bool] = []
     var hintWalletStateResult: ApiAgentV2HintWalletState?
     var blocksHints = false
     private var hintsContinuations: [CheckedContinuation<Void, Never>] = []
@@ -8870,6 +9498,7 @@ final class FakeAgentV2Client: AgentV2Client, AgentThreadListClient {
     var runResultState: ApiAgentV2RunResultState = .completed
     var runResultRunId: String? = "run-thread-a"
     var runInputMessageId: String?
+    var runRetryError: Error?
     var runStartError: Error?
     var blocksRunStart = false
     private var runStartContinuation: CheckedContinuation<Void, Never>?
@@ -8877,6 +9506,14 @@ final class FakeAgentV2Client: AgentV2Client, AgentThreadListClient {
         blocksRunStart = false
         runStartContinuation?.resume()
         runStartContinuation = nil
+    }
+
+    func isAgentSupportEnabled(at entryPoint: AgentSupportEntryPoint) -> Bool {
+        isAgentSupportEnabled && supportEntryPoints?.contains(entryPoint) != false
+    }
+
+    func supportAttachmentsStatus() async throws -> ApiAgentV2SupportAttachmentsStatus? {
+        supportAttachmentsStatusResult
     }
 
     init(
@@ -8910,9 +9547,22 @@ final class FakeAgentV2Client: AgentV2Client, AgentThreadListClient {
 
     var hasConsent = true
     var consentError: Error?
+    var consentRequestCount = 0
+    /// Holds `consent()` until `resumeConsent()`
+    var blocksConsent = false
+    private var consentContinuations: [CheckedContinuation<Void, Never>] = []
     func consent() async throws -> Bool {
+        consentRequestCount += 1
+        if blocksConsent {
+            await withCheckedContinuation { consentContinuations.append($0) }
+        }
         if let consentError { throw consentError }
         return hasConsent
+    }
+    func resumeConsent() {
+        blocksConsent = false
+        consentContinuations.forEach { $0.resume() }
+        consentContinuations.removeAll()
     }
     var isConsentKnownGiven = false
     func forgetKnownConsent() {
@@ -8977,11 +9627,13 @@ final class FakeAgentV2Client: AgentV2Client, AgentThreadListClient {
     }
     func starterHints(
         walletState: ApiAgentV2HintWalletState?,
-        host: ApiAgentV2HostContext?
+        host: ApiAgentV2HostContext?,
+        shouldListAll: Bool
     ) async throws -> ApiAgentV2StarterHints {
         hintsRequestCount += 1
         hintsWalletStates.append(walletState)
         hintsHosts.append(host)
+        hintsShouldListAll.append(shouldListAll)
         if blocksHints {
             await withCheckedContinuation { hintsContinuations.append($0) }
         }
@@ -9028,6 +9680,11 @@ final class FakeAgentV2Client: AgentV2Client, AgentThreadListClient {
     }
     func setChatActive(_ isActive: Bool) async {
         chatActivity.append(isActive)
+    }
+    /// Whether each request asked for the support stream or let it go, in order
+    private(set) var supportEventsRequests: [Bool] = []
+    func setSupportEventsRequested(consumerId: String, isRequested: Bool) async {
+        supportEventsRequests.append(isRequested)
     }
     private func loadStatus(_ request: String) async {
         requestOrder.append(request)
@@ -9083,7 +9740,7 @@ final class FakeAgentV2Client: AgentV2Client, AgentThreadListClient {
         return try JSONDecoder().decode(
             ApiAgentV2ThreadCreateResponse.self,
             from: JSONSerialization.data(withJSONObject: [
-                "protocolVersion": 3,
+                "protocolVersion": 4,
                 "thread": try JSONSerialization.jsonObject(with: JSONEncoder().encode(thread)),
                 "created": createdThreadIsNew
             ])
@@ -9108,7 +9765,7 @@ final class FakeAgentV2Client: AgentV2Client, AgentThreadListClient {
         return try JSONDecoder().decode(
             ApiAgentV2ThreadDeleteResponse.self,
             from: JSONSerialization.data(withJSONObject: [
-                "protocolVersion": 3, "threadId": id, "duplicate": false
+                "protocolVersion": 4, "threadId": id, "duplicate": false
             ])
         )
     }
@@ -9157,6 +9814,7 @@ final class FakeAgentV2Client: AgentV2Client, AgentThreadListClient {
     }
     func retryRun(clientRunId: String) async throws -> ApiAgentV2RunResult? {
         retriedClientRunIds.append(clientRunId)
+        if let runRetryError { throw runRetryError }
         guard let retryResultState else { return nil }
         return try JSONDecoder().decode(
             ApiAgentV2RunResult.self,
@@ -9196,11 +9854,20 @@ final class FakeAgentV2Client: AgentV2Client, AgentThreadListClient {
             ])
         )
     }
+    var closeSupportResult: (() async throws -> ApiAgentV2ThreadSummary)?
+    func closeSupport(threadId: String) async throws -> ApiAgentV2ThreadSummary {
+        requestOrder.append("closeSupport")
+        guard let closeSupportResult else { throw FakeAgentV2ClientError.unavailable }
+        return try await closeSupportResult()
+    }
+    var rateSupportResult: ((ApiAgentV2AnswerFeedback) async throws -> ApiAgentV2ThreadSummary)?
+    func rateSupport(threadId: String, value: ApiAgentV2AnswerFeedback) async throws -> ApiAgentV2ThreadSummary {
+        requestOrder.append("rateSupport")
+        guard let rateSupportResult else { throw FakeAgentV2ClientError.unavailable }
+        return try await rateSupportResult(value)
+    }
     func reportProblem(threadId: String, report: ApiAgentV2ProblemReport) async throws {
         problemReports.append((threadId, report))
-    }
-    func transcribeAgentV2Audio(_ request: ApiAgentV2TranscriptionRequest) async throws -> ApiAgentV2TranscriptionResponse {
-        throw FakeAgentV2ClientError.unavailable
     }
     private(set) var feedbackRequests: [(messageId: String, feedback: ApiAgentV2AnswerFeedback?)] = []
     private var feedbackContinuations: [CheckedContinuation<Result<ApiAgentV2AnswerFeedback?, Error>, Never>] = []

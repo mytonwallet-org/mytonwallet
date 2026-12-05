@@ -138,10 +138,10 @@ public class NftDetailsVC: NftDetailsBaseVC {
     }
 
     override func nftDetailsDidSetActiveModel(_ model: NftDetailsItemModel) {
-        guard let nft = resolveNft(for: model), nft.isMtwCard, isOwnedByAccount(nft) else {
+        guard let nft = resolveNft(for: model), nft.isMwCard, isOwnedByAccount(nft) else {
             return
         }
-        MtwCardImagePreloader.preload(nft)
+        MwCardImagePreloader.preload(nft)
     }
         
     override func ntfDetailsOnConfigureAction(forModel model: NftDetailsItemModel, action: NftDetailsItemModel.Action) -> NftDetailsActionConfig? {
@@ -149,10 +149,10 @@ public class NftDetailsVC: NftDetailsBaseVC {
         
         switch action {
         case .wear:
-            guard nft.isMtwCard, isOwnedByAccount(nft) else { return nil }
+            guard nft.isMwCard, isOwnedByAccount(nft) else { return nil }
             return .init(
                 onMenuConfiguration: { [accountId] in
-                    MtwCardWearMenu.makeConfiguration(accountId: accountId, nft: nft, source: "nftDetails")
+                    MwCardWearMenu.makeConfiguration(accountId: accountId, nft: nft, source: "nftDetails")
                 }
             )
         case .send:
@@ -460,10 +460,7 @@ public class NftDetailsVC: NftDetailsBaseVC {
         
         DispatchQueue.main.asyncAfter(deadline: .now() + (delayToParentScreen ? delayEnoughToHideThisScreen : 0)) {
             if hide {
-                AppActions.showToast(style: .large,
-                                     message: lang("The NFT has been hidden"),
-                                     transition: .floatUp,
-                                     actionTitle: lang("Change")) { [weak self] in
+                AppActions.showToast(message: lang("The NFT has been hidden"), actionTitle: lang("Change")) { [weak self] in
                     
                     if !delayToParentScreen, let nc = self?.navigationController {
                         let vc = HiddenNftsVC(onUnhideNft: { [weak self] nftId in
@@ -476,10 +473,7 @@ public class NftDetailsVC: NftDetailsBaseVC {
 
                 }
             } else {
-                AppActions.showToast(style: .large,
-                                     message: lang("The NFT is no longer hidden"),
-                                     transition: .floatUp
-                )
+                AppActions.showToast(message: lang("The NFT is no longer hidden"))
             }
         }
     }

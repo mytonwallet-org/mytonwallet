@@ -8,7 +8,7 @@ import type {
 } from '../../types';
 
 import { parseAccountId } from '../../../util/account';
-import { getActivityTokenSlugs, getIsActivityPending } from '../../../util/activities';
+import { getActivityTokenIds, getIsActivityPending } from '../../../util/activities';
 import { getChainConfig } from '../../../util/chain';
 import { focusAwareDelay } from '../../../util/focusAwareDelay';
 import { compact } from '../../../util/iteratees';
@@ -308,19 +308,19 @@ async function loadInitialActivities(
       });
 
     const result: ApiActivityTimestamps = {};
-    const bySlug: Record<string, ApiActivity[]> = {};
+    const byTokenId: Record<string, ApiActivity[]> = {};
     for (const activity of activities) {
-      for (const slug of getActivityTokenSlugs(activity)) {
-        (bySlug[slug] ??= []).push(activity);
+      for (const tokenId of getActivityTokenIds(activity)) {
+        (byTokenId[tokenId] ??= []).push(activity);
         if (!getIsActivityPending(activity)) {
-          result[slug] ??= activity.timestamp;
+          result[tokenId] ??= activity.timestamp;
         }
       }
     }
 
     const newestConfirmedActivity = activities.find((activity) => !getIsActivityPending(activity));
     if (!Object.keys(result).length && newestConfirmedActivity) {
-      result[getChainConfig(chain).nativeToken.slug] = newestConfirmedActivity.timestamp;
+      result[getChainConfig(chain).nativeToken.tokenId] = newestConfirmedActivity.timestamp;
     }
 
     onUpdate({
@@ -329,7 +329,7 @@ async function loadInitialActivities(
       accountId,
       mainActivities: activities,
       mainHistoryHasMore,
-      bySlug,
+      byTokenId,
     });
 
     return result;
@@ -341,7 +341,7 @@ async function loadInitialActivities(
       chain,
       accountId,
       mainActivities: [],
-      bySlug: {},
+      byTokenId: {},
     });
     throw err;
   }
@@ -371,10 +371,10 @@ async function loadNewActivities(
   if (!rawActivities.length) return result;
 
   if (confirmedRawActivities.length) {
-    result[getChainConfig(chain).nativeToken.slug] = confirmedRawActivities[0].timestamp;
+    result[getChainConfig(chain).nativeToken.tokenId] = confirmedRawActivities[0].timestamp;
   }
 
-  const activities = await swapReplaceActivities(accountId, rawActivities, undefined, true);
+  const activities = await swapReplaceActivities(accountId, rawActivities, undefined, true, undefined, 'live');
 
   activities
     .slice()

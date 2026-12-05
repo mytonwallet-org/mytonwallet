@@ -121,6 +121,22 @@ public final class AgentListBottomBar: UIView {
             if toolbarLeadingInset != oldValue { setNeedsLayout() }
         }
     }
+    /// The bar grows out of the toolbar folded into its search circle, or folds back into it, as on News: the field
+    /// shrinks into the search circle, and the trailing circle, which has no plus to give way to, folds into it too
+    /// unless `keepsTrailingCircle`
+    public var isGrowingFromSearchCircle = false {
+        didSet {
+            if isGrowingFromSearchCircle { plusImageView.alpha = 0 }
+            if isGrowingFromSearchCircle != oldValue { setNeedsLayout() }
+        }
+    }
+    /// Folding into the search circle, the trailing circle stays at the row's trailing end, where a control of the
+    /// page folded to, as News's scroll button, takes its place
+    public var keepsTrailingCircle = false {
+        didSet {
+            if keepsTrailingCircle != oldValue { setNeedsLayout() }
+        }
+    }
     /// How far the field is widened to a thread composer's width, as `setExpansion` set it
     public private(set) var expansion: CGFloat = 0
     private weak var glassHost: UIView?
@@ -307,7 +323,10 @@ public final class AgentListBottomBar: UIView {
         // The field starts where the toolbar's search field is, beside the trailing button the trailing circle stands
         // in for, and its leading edge parts from the circle the search field shrinks into
         let listX = Self.height + Self.spacing
-        let restingX = max(listX * progress, toolbarLeadingInset * (1 - Self.getSearchCircleCollapse(at: progress)))
+        // Grown out of the search circle, as on News, the field starts as the circle and widens out of it
+        let restingX = isGrowingFromSearchCircle
+            ? listX * progress
+            : max(listX * progress, toolbarLeadingInset * (1 - Self.getSearchCircleCollapse(at: progress)))
         let minX = restingX - restingX * expansion
         let maxX = width
         // The field rests on the bar's bottom, which the host places as it places its search field, above the
@@ -320,10 +339,23 @@ public final class AgentListBottomBar: UIView {
             height: fieldHeight
         ))
         composerView.actionCircleHold = 1 - progress
-        // A chat's composer has no trailing circle: the headset merges into the field as it widens to the chat's
-        composerView.actionCircleRelease = expansion
-        composerView.fieldTrailingReserve = toolbarActionsWidth * (1 - Self.getSearchCircleCollapse(at: progress))
+        let collapse = Self.getSearchCircleCollapse(at: progress)
+        // A chat's composer has no trailing circle: the headset merges into the field as it widens to the chat's.
+        // Folding into the search circle, the circle merges into the field on the way, unless a control of the page
+        // takes its place.
+        let foldRelease = isGrowingFromSearchCircle && !keepsTrailingCircle ? 1 - progress : 0
+        composerView.actionCircleRelease = max(expansion, foldRelease)
+        // Folding into the search circle, the field shrinks into it from its trailing end, along with the morph rather
+        // than ahead of it, so it neither shoots out of the circle nor reaches the trailing circle while both swell.
+        // Otherwise it ends where the toolbar's search field does, before the buttons that fold into the trailing
+        // button.
+        composerView.fieldTrailingReserve = isGrowingFromSearchCircle
+            ? width * (1 - progress)
+            : toolbarActionsWidth * (1 - collapse)
         composerView.glassScale = Self.swell(at: min(1.15, max(-0.1, shown)))
+        // Flying out past the edge, with no control of the page at its place to fold into, the trailing circle keeps
+        // its size
+        composerView.isActionGlassScaleKept = isGrowingFromSearchCircle && !keepsTrailingCircle
         composerView.layoutIfNeeded()
         composerView.layoutHostedGlass()
         plusImageView.frame = getDirectionalFrame(CGRect(
@@ -339,6 +371,12 @@ public final class AgentListBottomBar: UIView {
     /// half of the morph and then part, the gap between them opening as the field settles.
     public nonisolated static func getSearchCircleCollapse(at progress: CGFloat) -> CGFloat {
         1 - pow(1 - min(1, max(0, progress)), 3.5)
+    }
+
+    /// How far the field's content and the trailing circle's glyph show at `progress` of the morph: they come in over
+    /// the second half, as the field parts from the circle
+    public nonisolated static func getActionContent(at progress: CGFloat) -> CGFloat {
+        max(0, (min(1, max(0, progress)) - 0.45) / 0.55)
     }
 
     /// The swell of a morphing piece: largest midway, slightly under its size while the spring overshoots
@@ -404,12 +442,12 @@ public final class AgentListBottomBar: UIView {
         let hidden = GlassMotion.matchScale
         let plusSwap = min(1, progress / 0.35)
         let plusScale = 1 + (hidden - 1) * plusSwap
-        plusImageView.alpha = 1 - plusSwap
+        plusImageView.alpha = isGrowingFromSearchCircle ? 0 : 1 - plusSwap
         // The plus turns a little as it goes, and back as it returns
         plusImageView.transform = progress == 0
             ? .identity
             : CGAffineTransform(rotationAngle: .pi / 4 * progress).scaledBy(x: plusScale, y: plusScale)
-        let content = max(0, (progress - 0.45) / 0.55)
+        let content = Self.getActionContent(at: progress)
         composerView.contentAlpha = content * (isInputBlockedByLimit ? 0.5 : 1)
         composerView.actionContentScale = hidden + (1 - hidden) * content
         composerView.isHeightUpdateSuspended = targetMorphProgress < 1 || morphProgress < 0.99

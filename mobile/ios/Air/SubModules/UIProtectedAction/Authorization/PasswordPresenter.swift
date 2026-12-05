@@ -152,6 +152,8 @@ enum PasswordPresenter {
             }
             navigationController = navigation
             authorizationUI.setAlertHost(navigation)
+            authorizationUI.setSuccessSource(screen: unlockVC.view, header: headerController.view,
+                                             compactHeader: compactHeaderController.view)
             authorizationUI.setDismissHandler { [weak navigation] in
                 navigation?.dismiss(animated: true)
             }
@@ -248,6 +250,8 @@ enum PasswordPresenter {
                 return
             }
             authorizationUI.setAlertHost(navigationController)
+            authorizationUI.setSuccessSource(screen: unlockController.view, header: headerController.view,
+                                             compactHeader: compactHeaderController.view)
             authorizationUI.setDismissHandler { [weak navigationController, weak unlockController] in
                 guard let navigationController, let unlockController else { return }
                 Task {

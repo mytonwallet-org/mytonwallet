@@ -25,6 +25,7 @@ type OwnProps = Partial<Pick<FeeProps, 'terms' | 'token'>> & Pick<FeeProps, 'pre
   keepDetailsButtonWithoutFee?: boolean;
   /** If true, the whole line acts as the details button, and only a chevron is added to the fee */
   noDetailsLabel?: boolean;
+  detailsTestId?: string;
   /** If undefined, the details button is not shown */
   onDetailsClick?(): void;
 };
@@ -38,6 +39,7 @@ function FeeLine({
   precision,
   keepDetailsButtonWithoutFee,
   noDetailsLabel,
+  detailsTestId,
   onDetailsClick,
 }: OwnProps) {
   const lang = useLang();
@@ -57,6 +59,7 @@ function FeeLine({
       className={className}
       isError={isError}
       noDetailsLabel={noDetailsLabel}
+      detailsTestId={detailsTestId}
       onDetailsClick={content || keepDetailsButtonWithoutFee ? onDetailsClick : undefined}
       transitionKey={content ? 1 : 0}
     >
@@ -67,7 +70,9 @@ function FeeLine({
 
 export default memo(FeeLine);
 
-type ContainerProps = Pick<OwnProps, 'className' | 'isError' | 'noDetailsLabel' | 'onDetailsClick'> & {
+type ContainerProps = Pick<
+  OwnProps, 'className' | 'isError' | 'noDetailsLabel' | 'detailsTestId' | 'onDetailsClick'
+> & {
   children?: TeactNode;
   transitionKey?: number;
 };
@@ -79,6 +84,7 @@ function FeeLineContainer({
   className,
   isError,
   noDetailsLabel,
+  detailsTestId,
   onDetailsClick,
   children,
   transitionKey = 0,
@@ -103,6 +109,7 @@ function FeeLineContainer({
           role="button"
           tabIndex={0}
           className={styles.plainDetails}
+          data-testid={detailsTestId}
           onClick={() => onDetailsClick()}
           onKeyDown={handleDetailsKeyDown}
         >
@@ -125,6 +132,7 @@ function FeeLineContainer({
           role="button"
           tabIndex={0}
           className={buildClassName(styles.details, isError && styles.detailsError)}
+          data-testid={detailsTestId}
           onClick={() => onDetailsClick()}
           onKeyDown={handleDetailsKeyDown}
         >

@@ -8,7 +8,7 @@ import WalletCore
 import WalletContext
 
 @MainActor
-public final class PerpsOrderVC: WViewController {
+public final class PerpsOrderVC: WViewController, WalletCoreData.EventsObserver {
     private let state: PerpsOrderState
     private let onSelectAccount: (@MainActor (String) async throws -> Void)?
     private var isChangingAccount = false
@@ -19,6 +19,7 @@ public final class PerpsOrderVC: WViewController {
     private var didRefreshInitialFunding = false
     private var isVisible = false
     private var estimateRefreshSuspended = false
+    private var hasPendingFundingRefresh = false
     private var estimateRefreshFailures = 0
     private var applicationSubscription: AnyCancellable?
     private let loadEstimate: (@MainActor (PerpsOrderInput) async throws -> PerpsOrderDisplayData)?
@@ -64,6 +65,10 @@ public final class PerpsOrderVC: WViewController {
 
     public func setEstimateRefreshSuspended(_ suspended: Bool) {
         estimateRefreshSuspended = suspended
+        if !suspended, hasPendingFundingRefresh {
+            hasPendingFundingRefresh = false
+            if !isChangingAccount, canRefreshBlockedFunding { refreshFunding() }
+        }
         updateEstimateRefreshActivity()
     }
 
@@ -75,13 +80,28 @@ public final class PerpsOrderVC: WViewController {
     }
 
     public func refreshFunding() {
+        hasPendingFundingRefresh = false
         state.request(.refreshFunding)
     }
 
-    public func refreshBlockedFunding() {
-        guard !isChangingAccount else { return }
+    public var depositShortfallTokenId: String? {
+        guard case .unavailable(_, true) = state.data.status else { return nil }
+        return state.data.paymentToken.tokenId
+    }
+
+    private var canRefreshBlockedFunding: Bool {
         let isIdleOpening = state.data.status == .idle && state.data.editingPosition == nil && !state.data.input.hasAmount
-        guard state.data.fundingRequirement != nil || state.canRetryFunding || isIdleOpening else { return }
+        return state.data.fundingRequirement != nil || state.canRetryFunding || isIdleOpening || depositShortfallTokenId != nil
+    }
+
+    public func refreshBlockedFunding() {
+        guard !isChangingAccount, canRefreshBlockedFunding else { return }
+        if estimateRefreshSuspended {
+            hasPendingFundingRefresh = true
+            return
+        }
+        guard presentedViewController == nil,
+              navigationController.map({ $0.topViewController === self }) ?? true else { return }
         refreshFunding()
     }
 
@@ -92,15 +112,30 @@ public final class PerpsOrderVC: WViewController {
         state.update(data: data, for: request)
     }
 
+    /// Origin tokens the payment picker offers. A late catalogue does not replace the quote on screen.
+    public func setDepositCatalogue(_ assets: [ApiPerpsDepositAsset]) {
+        state.setDepositCatalogue(assets)
+    }
+
+    /// Pays with the wallet's token while nothing but the default is chosen, as an order starts paying with the largest
+    /// supported token of a wallet without USDC
+    public func preselectFunding(tokenId: String) {
+        guard state.data.input.funding == .bridge, state.data.input.deposit == nil else { return }
+        state.selectFunding(tokenId: tokenId)
+    }
+
     public override func viewDidLoad() {
         super.viewDidLoad()
+        WalletCoreData.addImmediately(eventObserver: self)
+        state.updateSwapAssets()
         view.backgroundColor = .air.headerBackground
         configureNavigationItemWithTransparentBackground()
         navigationItem.backButtonDisplayMode = .minimal
         navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
             self?.dismiss(animated: true)
         })
-        accountSwitcher.button.accessibilityIdentifier = "perps.order.account"
+        navigationItem.rightBarButtonItem?.accessibilityIdentifier = "nav_close"
+        accountSwitcher.button.accessibilityIdentifier = "futures_order_account"
         if #available(iOS 27.1, *) { accountSwitcher.barButtonItem.axisBehavior = .verticalPreferred }
         observe { [weak self] in self?.updateAccountSwitcher() }
         let state = state
@@ -118,7 +153,7 @@ public final class PerpsOrderVC: WViewController {
                 // VoiceOver reads the full title even when the compact one is shown.
                 .accessibilityLabel(Text(verbatim: state.data.title(compact: false) + ", " + lang("Price") + " " + state.data.price))
                 .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("perps.order.title")
+                .accessibilityIdentifier("futures_order_title")
             }
         }
         configureInfoButton()
@@ -138,9 +173,17 @@ public final class PerpsOrderVC: WViewController {
                     Task { @MainActor [weak self] in self?.updateEstimateRefreshActivity() }
                 }
         }
-        PerpsOrderView(state: state, selectLeverage: { [weak self] in
+        PerpsOrderView(state: state, selectFunding: { [weak self] in
+            self?.showFundingSelection()
+        }, selectLeverage: { [weak self] in
             self?.showLeverage()
         }).install(in: view)
+    }
+
+    public func walletCore(event: WalletCoreData.Event) {
+        if case .swapTokensChanged = event {
+            state.updateSwapAssets()
+        }
     }
 
     private func updateAccountSwitcher() {
@@ -175,18 +218,16 @@ public final class PerpsOrderVC: WViewController {
     }
 
     private func configureInfoButton() {
-        let info = TradeInfoMenu.barButton(accessibilityIdentifier: "perps.order.info") { [weak self] in
+        let info = TradeInfoMenu.barButton(accessibilityIdentifier: "futures_order_info") { [weak self] in
             guard let self, isVisible else { return nil }
             let state = state
-            var items: [ContextMenuItem] = []
-            if state.data.bridgeFee != nil {
-                items.append(TradeInfoMenu.row(title: lang("PerpsBridgeFee"), value: { state.data.bridgeFee ?? "—" }, help: lang("PerpsFeeEstimateHint")))
-            }
+            var items: [ContextMenuItem] = [
+                TradeInfoMenu.row(title: lang("Fee"), value: { state.data.fee ?? "—" }, help: lang("PerpsFeeEstimateHint")),
+            ]
             if state.data.networkFee != nil {
                 items.append(TradeInfoMenu.row(title: lang("Network Fee"), value: { state.data.networkFee ?? "—" }, help: lang("$perps_network_fee_hint")))
             }
             items += [
-                TradeInfoMenu.row(title: lang("Trading Fee"), value: { state.data.tradingFee ?? "—" }, help: lang("$perps_trading_fee_hint")),
                 TradeInfoMenu.row(title: lang("Funding Rate"), value: { state.data.fundingRate ?? "—" }, help: lang("$perps_funding_rate_hint")),
                 .separator,
                 .custom(.swiftUI(preferredWidth: 242, sizing: .automatic(minHeight: 48), interaction: .contentHandlesTouches) { _ in
@@ -208,6 +249,26 @@ public final class PerpsOrderVC: WViewController {
         infoButton = info
     }
 
+    /// The token picker trades pay with: the Futures balance, which is no wallet token, above the wallet
+    /// tokens Futures accepts
+    private func showFundingSelection() {
+        guard state.canSelectFunding, presentedViewController == nil else { return }
+        let data = state.data
+        let futuresBalance = (data.hyperliquidBalance ?? (data.input.funding == .balance ? "0" : nil)).map { balance in
+            TokenSelectionVC.ExternalBalance(title: lang("Futures"), token: PerpsSDKAdapter.hyperliquidUsdc,
+                                             balance: amountValue(balance, digits: PerpsSDKAdapter.hyperliquidUsdc.decimals)) { [weak self] in
+                self?.dismiss(animated: true)
+                self?.state.selectFunding(.balance)
+            }
+        }
+        let selection = TokenSelectionVC(showOnlyMyAssets: true, myAssetsDisplayMode: .swap, title: lang("Pay With"), delegate: self,
+                                         isModal: true, onlySupportedChains: false, allowedTokenIds: state.fundingTokenIds,
+                                         externalBalances: futuresBalance.map { [$0] } ?? [], isTokenTrade: true)
+        let navigation = WNavigationController(rootViewController: selection)
+        navigation.sheetPresentationController?.detents = [.large()]
+        present(navigation, animated: true)
+    }
+
     private func showLeverage() {
         guard state.canSelectLeverage else { return }
         let controller = PerpsLeverageVC(data: state.data) { [weak self] in self?.state.selectLeverage($0) }
@@ -222,6 +283,18 @@ public final class PerpsOrderVC: WViewController {
             }
         }
         present(WNavigationController(rootViewController: controller), animated: true)
+    }
+}
+
+extension PerpsOrderVC: TokenSelectionVCDelegate {
+    public func didSelect(token: MTokenBalance) {
+        dismiss(animated: true)
+        state.selectFunding(tokenId: token.tokenId)
+    }
+
+    public func didSelect(token: ApiToken) {
+        dismiss(animated: true)
+        state.selectFunding(tokenId: token.tokenId)
     }
 }
 

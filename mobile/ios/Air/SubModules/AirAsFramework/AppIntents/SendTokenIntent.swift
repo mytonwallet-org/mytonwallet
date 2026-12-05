@@ -34,7 +34,7 @@ public struct SendTokenIntent: AppIntent {
         AirLauncher.handle(systemAction: .sendToken(
             accountId: sender?.id,
             recipient: recipient?.systemRecipient,
-            tokenSlug: token?.tokenSlug,
+            tokenId: token?.tokenId,
             amount: amount,
             comment: comment
         ))

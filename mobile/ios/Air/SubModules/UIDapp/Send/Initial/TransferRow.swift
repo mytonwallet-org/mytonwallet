@@ -40,7 +40,7 @@ struct TransferRow: View {
         }
 
         items.append(contentsOf: transfer.displayedAmounts(chain: chain, includeNativeFee: true).map {
-            $0.formatted(.defaultAdaptive, maxDecimals: 4)
+            $0.formatted(.defaultAdaptive, roundHalfUp: false)
         })
 
         return items.joined(separator: " + ")

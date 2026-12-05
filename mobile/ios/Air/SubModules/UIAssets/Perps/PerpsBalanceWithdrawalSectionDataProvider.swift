@@ -64,14 +64,14 @@ final class PerpsBalanceWithdrawalCell: WHighlightCollectionViewCell {
         balanceLabel.textColor = .label
         balanceLabel.adjustsFontSizeToFitWidth = true
         balanceLabel.minimumScaleFactor = 0.75
-        balanceLabel.accessibilityIdentifier = "perps.balance.amount"
+        balanceLabel.accessibilityIdentifier = "futures_home_balance_amount"
         balanceLabel.translatesAutoresizingMaskIntoConstraints = false
         let shine = TradeShineView(content: balanceLabel, usesAutoLayout: true)
         shine.translatesAutoresizingMaskIntoConstraints = false
         balanceShine = shine
         balanceAmount.addContent(shine)
         detailLabel.textColor = .air.secondaryLabel
-        detailLabel.accessibilityIdentifier = "perps.balance.detail"
+        detailLabel.accessibilityIdentifier = "futures_home_balance_detail"
         let details = UIStackView(arrangedSubviews: [balanceAmount, detailLabel])
         details.axis = .vertical
         details.alignment = .leading
@@ -81,7 +81,7 @@ final class PerpsBalanceWithdrawalCell: WHighlightCollectionViewCell {
         withdrawPill.translatesAutoresizingMaskIntoConstraints = false
         withdrawLabel.textColor = .tintColor
         withdrawLabel.text = lang("PerpsWithdraw")
-        withdrawLabel.accessibilityIdentifier = "perps.balance.withdraw"
+        withdrawLabel.accessibilityIdentifier = "futures_home_balance_withdraw"
         withdrawLabel.accessibilityTraits = .button
         withdrawLabel.translatesAutoresizingMaskIntoConstraints = false
         spinner.color = .tintColor
@@ -126,13 +126,22 @@ final class PerpsBalanceWithdrawalCell: WHighlightCollectionViewCell {
         withdrawPill.alpha = data.canWithdraw ? 1 : 0.5
         if data.isPreparing { spinner.startAnimating() } else { spinner.stopAnimating() }
         balanceShine?.setActive(data.isStale, animated: window != nil)
-        accessibilityIdentifier = "perps.balance"
+        let alpha = data.isDimmed ? PerpsPositionsDisplayData.dimmedAlpha : 1
+        if balanceAmount.alpha != alpha {
+            if window != nil {
+                UIView.animate(withDuration: 0.25, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) { self.balanceAmount.alpha = alpha }
+            } else {
+                balanceAmount.alpha = alpha
+            }
+        }
+        accessibilityIdentifier = "futures_home_balance"
     }
 
     override func prepareForReuse() {
         super.prepareForReuse()
         balanceAmount.resetReveal()
         balanceShine?.setActive(false, animated: false)
+        balanceAmount.alpha = 1
     }
     override func preferredLayoutAttributesFitting(_ layoutAttributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
         let attributes = layoutAttributes.copy() as! UICollectionViewLayoutAttributes

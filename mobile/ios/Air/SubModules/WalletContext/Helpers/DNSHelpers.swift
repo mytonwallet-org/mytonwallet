@@ -1,6 +1,6 @@
 //
 //  DNSHelpers.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by Sina on 10/17/24.
 //

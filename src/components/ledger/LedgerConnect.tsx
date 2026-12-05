@@ -9,6 +9,7 @@ import { HardwareConnectState } from '../../global/types';
 import { IS_GRAM_WALLET } from '../../config';
 import buildClassName from '../../util/buildClassName';
 import { getChainTitle } from '../../util/chain';
+import getTestId from '../../util/getTestId';
 import { closeLedgerTab } from '../../util/ledger/tab';
 import resolveSlideTransitionName from '../../util/resolveSlideTransitionName';
 import { IS_ANDROID, IS_IOS, IS_LEDGER_EXTENSION_TAB } from '../../util/windowEnvironment';
@@ -193,6 +194,7 @@ function LedgerConnect({
         {!isStatic ? (
           <ModalHeader
             title={title}
+            titleTestId={getTestId('ledger_connect_title')}
             onBackButtonClick={onBackClick}
             onClose={handleClose}
           />
@@ -202,7 +204,9 @@ function LedgerConnect({
               <i className={buildClassName(settingsStyles.iconChevron, 'icon-chevron-left')} aria-hidden />
               <span>{lang('Back')}</span>
             </Button>
-            <span className={settingsStyles.headerTitle}>{title}</span>
+            <span className={settingsStyles.headerTitle} data-testid={getTestId('ledger_connect_title')}>
+              {title}
+            </span>
           </div>
         )}
         <div

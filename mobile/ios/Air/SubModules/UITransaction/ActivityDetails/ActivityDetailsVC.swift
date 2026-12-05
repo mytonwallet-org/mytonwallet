@@ -61,9 +61,7 @@ public final class ActivityDetailsVC: WViewController, WSensitiveDataProtocol, W
             if IOS_26_MODE_ENABLED {
                 sheet.prefersGrabberVisible = viewModel.detailsCollapseEnabled
             }
-            if #available(iOS 26.1, *) {
-                sheet.backgroundEffect = UIColorEffect(color: .air.sheetBackground)
-            }
+            sheet.setOpaqueBackgroundEffect(color: .air.sheetBackground)
         }
         
         self.hostingController = addHostingController(makeView(), constraints: .fill)
@@ -431,7 +429,7 @@ extension ActivityDetailsVC: UISheetPresentationControllerDelegate {
 //                comment: "comment",
 //                encryptedComment: nil,
 //                fee: 45234678,
-//                slug: TON_USDT_SLUG,
+//                tokenId: TON_USDT_TOKEN_ID,
 //                isIncoming: false,
 //                normalizedAddress: nil,
 //                externalMsgHashNorm: nil,

@@ -3,6 +3,7 @@ export * from './decoders/coreRun';
 export * from './decoders/messages';
 export { decodeAgentV2NewsFeed } from './decoders/newsFeed';
 export * from './decoders/semantic';
+export * from './decoders/supportAttachments';
 export * from './decoders/transcription';
 export * from './decoders/transport';
 export * from './decoders/wallet';

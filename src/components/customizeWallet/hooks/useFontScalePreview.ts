@@ -1,5 +1,6 @@
 import { type ElementRef, useRef } from '../../../lib/teact/teact';
 
+import { requestForcedReflow } from '../../../lib/fasterdom/fasterdom';
 import { suppressStrict } from '../../../lib/fasterdom/stricterdom';
 import buildClassName from '../../../util/buildClassName';
 
@@ -10,12 +11,29 @@ const MIN_SIZE_SCALE = 0.25; // 12px
 function useFontScalePreview(inputRef: ElementRef<HTMLElement>, cssVarName = '--font-size-scale-preview') {
   const isFontChangedRef = useRef(false);
   const measureEl = useRef(document.createElement('div'));
+  const isMeasurePendingRef = useRef(false);
 
+  // Measures after the layout effects of the frame, as `useFontScale` does
   const updateFontScale = useLastCallback(() => {
-    const input = inputRef.current;
+    if (isMeasurePendingRef.current) return;
 
-    suppressStrict(() => {
-      if (!input?.offsetParent) return;
+    isMeasurePendingRef.current = true;
+    requestForcedReflow(() => {
+      isMeasurePendingRef.current = false;
+
+      const input = inputRef.current;
+      const scale = measureFontScale(input);
+      if (scale === undefined) return undefined;
+
+      return () => {
+        input!.style.setProperty(cssVarName, scale.toString());
+      };
+    });
+  });
+
+  function measureFontScale(input?: HTMLElement): number | undefined {
+    return suppressStrict(() => {
+      if (!input?.offsetParent) return undefined;
 
       const { clientWidth: width } = input.parentElement!;
       const { paddingLeft, paddingRight } = getComputedStyle(input.parentElement!);
@@ -39,9 +57,10 @@ function useFontScalePreview(inputRef: ElementRef<HTMLElement>, cssVarName = '--
       isFontChangedRef.current = scale < 1;
       document.body.removeChild(measureEl.current);
       measureEl.current.className = '';
-      input.style.setProperty(cssVarName, scale.toString());
+
+      return scale;
     });
-  });
+  }
 
   return { updateFontScale, isFontChangedRef };
 }

@@ -136,6 +136,9 @@ if (process.env.NO_EXTRA_FEATURES !== '1') {
     installMfaExtension: mfa.installMfaExtension,
     createRemoveMfaExtensionPayload: mfa.createRemoveMfaExtensionPayload,
     resolveExtensionAddress: mfa.resolveExtensionAddress,
+    fetchMfaRecoveryState: mfa.fetchMfaRecoveryState,
+    startOrFinishMfaRecovery: mfa.startOrFinishMfaRecovery,
+    cancelMfaRecovery: mfa.cancelMfaRecovery,
   };
 }
 

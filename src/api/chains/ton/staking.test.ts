@@ -1,14 +1,27 @@
 import { Address } from '@ton/core';
 
-import type { ApiJettonStakingState, ApiStakingCommonResponse } from '../../types';
+import type {
+  ApiJettonStakingState,
+  ApiLiquidStakingState,
+  ApiNominatorsStakingState,
+  ApiStakingCommonData,
+  ApiStakingCommonResponse,
+} from '../../types';
 import { ApiTransactionDraftError } from '../../types';
 
-import { MYCOIN_MAINNET, MYCOIN_STAKING_POOL, TON_USDE } from '../../../config';
+import {
+  DEFAULT_NOMINATORS_STAKING_STATE,
+  DEFAULT_STAKING_STATE,
+  MYCOIN_MAINNET,
+  MYCOIN_STAKING_POOL,
+  TON_USDE,
+} from '../../../config';
 import { getTonClient } from './util/tonCore';
 import { StakingPool } from './contracts/JettonStaking/StakingPool';
 import { fetchStoredWallet } from '../../common/accounts';
 import { callBackendGet } from '../../common/backend';
-import { getTokenBySlug } from '../../common/tokens';
+import { getStakingCommonCache } from '../../common/cache';
+import { getTokenById } from '../../common/tokens';
 import {
   checkStakeDraft,
   checkUnstakeDraft,
@@ -31,8 +44,10 @@ const POOL_CONFIG = { tvl: 1n, rewardJettons: {} };
 const WALLET_ADDRESS = 'EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c';
 const STATE_STAKE_WALLET = 'EQCqC6EhRJ_tpWngKxL6dV0k6DSnRUrs9GSVkLbfdCqsj6TE';
 const POOL_STAKE_WALLET = 'EQD2_4d91M4TVbEBVyBF8J1UwpMJc361LKVCz6bBlffMW05o';
+const LIQUID_JETTON_WALLET = 'EQAREREREREREREREREREREREREREREREREREREREREREeYT';
 const openMock = jest.fn();
 const mockGetJettonPoolStakeWallet = jest.fn();
+const mockResolveTokenWalletAddress = jest.fn();
 
 jest.mock('../../common/accounts', () => ({
   fetchStoredWallet: jest.fn(),
@@ -50,9 +65,9 @@ jest.mock('../../common/cache', () => ({
 }));
 
 jest.mock('../../common/tokens', () => ({
-  buildTokenSlug: jest.fn((chain, address) => `${chain}-${address.toLowerCase().slice(0, 10)}`),
+  buildTokenId: jest.fn((chain, address) => `${chain}-${address.toLowerCase().slice(0, 10)}`),
   getTokenByAddress: jest.fn(),
-  getTokenBySlug: jest.fn(() => ({
+  getTokenById: jest.fn(() => ({
     tokenAddress: mockTokenAddress,
   })),
 }));
@@ -73,6 +88,7 @@ jest.mock('./util/tonCore', () => ({
   ...jest.requireActual('./util/tonCore'),
   getJettonPoolStakeWallet: (...args: unknown[]) => mockGetJettonPoolStakeWallet(...args),
   getTonClient: jest.fn(),
+  resolveTokenWalletAddress: (...args: unknown[]) => mockResolveTokenWalletAddress(...args),
 }));
 
 describe('isKnownJettonStakingPool', () => {
@@ -162,9 +178,9 @@ describe('jetton staking pool guard', () => {
   });
 
   it('rejects a stake that sends a jetton other than the pool one', async () => {
-    jest.mocked(getTokenBySlug).mockReturnValueOnce({
+    jest.mocked(getTokenById).mockReturnValueOnce({
       tokenAddress: TON_USDE.tokenAddress,
-    } as ReturnType<typeof getTokenBySlug>);
+    } as ReturnType<typeof getTokenById>);
 
     const result = await submitStake(ACCOUNT_ID, ENCLAVE_TOKEN, AMOUNT, buildJettonState(MYCOIN_STAKING_POOL));
 
@@ -219,6 +235,78 @@ describe('jetton staking pool guard', () => {
   });
 });
 
+describe('unstake draft', () => {
+  const PARTLY_REQUESTED_STATE: ApiLiquidStakingState = {
+    ...DEFAULT_STAKING_STATE,
+    balance: 1_600_000_000n,
+    tokenBalance: 423_728_814n,
+    unstakeRequestAmount: 1_100_000_000n,
+  };
+
+  beforeEach(() => {
+    jest.mocked(fetchStoredWallet).mockResolvedValue({
+      address: WALLET_ADDRESS,
+    } as Awaited<ReturnType<typeof fetchStoredWallet>>);
+    jest.mocked(getStakingCommonCache).mockResolvedValue({
+      liquid: { currentRate: 1.18 },
+    } as ApiStakingCommonData);
+    jest.mocked(checkTransactionDraft).mockResolvedValue({});
+    mockResolveTokenWalletAddress.mockResolvedValue(LIQUID_JETTON_WALLET);
+  });
+
+  afterEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('refuses a liquid stake that is already requested in full', async () => {
+    const state: ApiLiquidStakingState = {
+      ...DEFAULT_STAKING_STATE,
+      balance: 1_100_401_425n,
+      tokenBalance: 0n,
+      unstakeRequestAmount: 1_100_401_425n,
+    };
+
+    const result = await checkUnstakeDraft(ACCOUNT_ID, 1_100_401_425n, state);
+
+    expect(result).toEqual({ error: ApiTransactionDraftError.InsufficientBalance });
+    expect(checkTransactionDraft).not.toHaveBeenCalled();
+  });
+
+  it('refuses a liquid amount above the part that is not requested yet', async () => {
+    const result = await checkUnstakeDraft(ACCOUNT_ID, 1_000_000_000n, PARTLY_REQUESTED_STATE);
+
+    expect(result).toEqual({ error: ApiTransactionDraftError.InsufficientBalance });
+    expect(checkTransactionDraft).not.toHaveBeenCalled();
+  });
+
+  it('burns every STAKED jetton when the whole rest is unstaked', async () => {
+    const result = await checkUnstakeDraft(ACCOUNT_ID, 500_000_000n, PARTLY_REQUESTED_STATE);
+
+    expect(result).toEqual(expect.objectContaining({ tokenAmount: 423_728_814n }));
+    expect(checkTransactionDraft).toHaveBeenCalledWith(expect.objectContaining({ toAddress: LIQUID_JETTON_WALLET }));
+  });
+
+  it('refuses an amount too small to burn a single jetton', async () => {
+    const result = await checkUnstakeDraft(ACCOUNT_ID, 1n, PARTLY_REQUESTED_STATE);
+
+    expect(result).toEqual({ error: ApiTransactionDraftError.InvalidAmount });
+    expect(checkTransactionDraft).not.toHaveBeenCalled();
+  });
+
+  it('refuses a nominators withdrawal that is already requested', async () => {
+    const state: ApiNominatorsStakingState = {
+      ...DEFAULT_NOMINATORS_STAKING_STATE,
+      balance: 10_000_000_000_000n,
+      unstakeRequestAmount: 10_000_000_000_000n,
+    };
+
+    const result = await checkUnstakeDraft(ACCOUNT_ID, 10_000_000_000_000n, state);
+
+    expect(result).toEqual({ error: ApiTransactionDraftError.InsufficientBalance });
+    expect(checkTransactionDraft).not.toHaveBeenCalled();
+  });
+});
+
 describe('getStakingCommonData', () => {
   beforeEach(() => {
     jest.mocked(callBackendGet).mockResolvedValue(buildStakingCommonResponse());
@@ -251,7 +339,7 @@ function buildJettonState(pool: string): ApiJettonStakingState {
   return {
     type: 'jetton',
     id: pool,
-    tokenSlug: MYCOIN_MAINNET.slug,
+    tokenId: MYCOIN_MAINNET.tokenId,
     pool,
     tokenAddress: mockTokenAddress,
     balance: 0n,

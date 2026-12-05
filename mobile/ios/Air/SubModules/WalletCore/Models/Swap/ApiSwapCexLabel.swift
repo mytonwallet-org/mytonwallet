@@ -18,6 +18,23 @@ public enum ApiSwapCexLabel: Equatable, Hashable, Codable, Sendable {
         }
     }
 
+    /// NEAR Intents checks the addresses of a swap against lists of flagged addresses instead of the user's identity
+    public var isAmlScreeningOnly: Bool {
+        self == .nearIntents
+    }
+
+    /// For an estimate that omits the provider name
+    public var providerName: String {
+        switch self {
+        case .changelly:
+            "Changelly"
+        case .nearIntents:
+            "NEAR Intents"
+        case .other(let rawValue):
+            rawValue
+        }
+    }
+
     public var rawValue: String {
         switch self {
         case .changelly:

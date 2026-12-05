@@ -1,4 +1,5 @@
 import ProtectedAction
+import UIKit
 import WalletContext
 import WalletCore
 
@@ -36,7 +37,9 @@ extension ProtectedAction where HeaderView == DappConfirmationHeaderView, Result
         request: ApiUpdate.DappSendTransactions,
         onCommitted: @escaping @MainActor () -> Void
     ) -> Self {
-        Self(
+        // The confirmation opens before the transfer is sent, so the transfer's activity can't be older
+        let confirmationTime = Int64(Date().timeIntervalSince1970 * 1000)
+        return Self(
             account: account,
             software: .single { enclaveToken in
                 try await TonConnect.shared.submitSendTransactions(request: request, enclaveToken: enclaveToken)
@@ -85,7 +88,11 @@ extension ProtectedAction where HeaderView == DappConfirmationHeaderView, Result
                 header: DappConfirmationHeaderView(
                     dapp: request.dapp,
                     action: .send(request)
-                )
+                ),
+                // The dapp's bridge sends the transfer, so only Activity tells its ID
+                successToast: SuccessToast(colors: UIColor.air.blueGradient, title: lang("Sent"), matchesActivity: { activity in
+                    request.matchesSentActivity(activity, since: confirmationTime)
+                })
             ),
             completion: .handoff { _ in
                 onCommitted()
@@ -236,5 +243,24 @@ extension ProtectedAction where HeaderView == WalletConnectPayAuthHeaderView, Re
                 onCommitted()
             }
         )
+    }
+}
+
+/// How much earlier than the device's clock a chain may date a transfer the device has just sent
+private let SENT_ACTIVITY_CLOCK_TOLERANCE_MS: Int64 = 5_000
+
+extension ApiUpdate.DappSendTransactions {
+    /// Whether `activity` can be what this request sent: an outgoing activity on its chain dated from `confirmationTime`
+    /// on, so a pending activity the chain lists again is not taken for it. A request of one transfer without a payload or
+    /// StateInit also gives the amount; any other request shows in Activity as what its payloads do.
+    func matchesSentActivity(_ activity: ApiActivity, since confirmationTime: Int64) -> Bool {
+        guard activity.shouldHide != true,
+              activity.timestamp >= confirmationTime - SENT_ACTIVITY_CLOCK_TOLERANCE_MS,
+              getChainByTokenId(activity.tokenId) == operationChain else { return false }
+        guard case .transaction(let transaction) = activity else { return true }
+        guard !transaction.isIncoming else { return false }
+        guard transactions.count == 1, let transfer = transactions.first,
+              transfer.payload == nil, transfer.rawPayload == nil, transfer.stateInit == nil else { return true }
+        return transaction.tokenId == operationChain.nativeToken.tokenId && transaction.amount == -transfer.amount
     }
 }

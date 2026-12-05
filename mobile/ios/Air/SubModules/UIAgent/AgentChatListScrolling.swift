@@ -1,8 +1,9 @@
 import UIKit
 import UIComponents
 
-/// A list of the Agent's that ends at its latest row, as a chat and the News feed do. It opens at that row, scrolls to
-/// it on Telegram's spring, and shows the scroll-to-bottom button while the row is out of reach.
+/// A list of the Agent's that ends at its latest row, as a chat and the News feed do, or starts with it, as the feed's
+/// posts do. It opens at that row, scrolls to it on Telegram's spring, and shows the scroll-to-bottom button while the
+/// row is out of reach.
 @MainActor
 protocol AgentChatListScrolling: AnyObject {
     /// What names a row the list keeps in place as rows come and go above it
@@ -13,6 +14,8 @@ protocol AgentChatListScrolling: AnyObject {
     var scrollToBottomButton: AgentScrollToBottomButton { get }
     /// The row the list ends at
     var lastItemIndexPath: IndexPath? { get }
+    /// The latest row is the list's first, at its top, rather than its last
+    var isLatestRowAtTop: Bool { get }
     /// The height at the list's bottom that what stands over it covers
     var occlusionBottomInset: CGFloat { get }
     /// The offset the list is heading to while it moves on its own, otherwise its offset
@@ -34,6 +37,13 @@ struct AgentListAnchor<ItemID: Hashable> {
 }
 
 extension AgentChatListScrolling {
+    var isLatestRowAtTop: Bool { false }
+
+    /// The offset that shows the list's top under what covers it
+    var topContentOffsetY: CGFloat {
+        -collectionView.adjustedContentInset.top
+    }
+
     var maxContentOffsetY: CGFloat {
         let minY = -collectionView.adjustedContentInset.top
         let contentHeight = collectionView.collectionViewLayout.collectionViewContentSize.height
@@ -46,6 +56,10 @@ extension AgentChatListScrolling {
 
     /// Goes to the latest row, as the scroll-to-bottom button and a tap on the current tab do
     func scrollToLatest(animated: Bool) {
+        guard !isLatestRowAtTop else {
+            scrollToTopRow(animated: animated)
+            return
+        }
         guard let indexPath = lastItemIndexPath else { return }
         scrollToBottom(of: indexPath, animated: animated)
         if !animated {
@@ -77,6 +91,24 @@ extension AgentChatListScrolling {
         }
     }
 
+    /// Goes to the list's top, where a list whose latest row comes first has it
+    private func scrollToTopRow(animated: Bool) {
+        guard animated else {
+            listScrollAnimator.stop()
+            collectionView.setContentOffset(
+                CGPoint(x: collectionView.contentOffset.x, y: topContentOffsetY), animated: false
+            )
+            return
+        }
+        collectionView.isScrollingToLatest = true
+        listScrollAnimator.scroll(to: { [weak self] in self?.topContentOffsetY }) { [weak self] _ in
+            guard let self, self.collectionView.isScrollingToLatest else { return }
+            self.collectionView.isScrollingToLatest = false
+            self.listDidEndScrollingToLatest()
+            self.updateScrollToBottomButtonVisibility(animated: false)
+        }
+    }
+
     /// The offset that puts the bottom of the row at `indexPath` just above what covers the list's bottom
     func getBottomOffsetY(of indexPath: IndexPath) -> CGFloat? {
         guard let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame else { return nil }
@@ -84,6 +116,10 @@ extension AgentChatListScrolling {
     }
 
     func revealLastItemIfNeeded(animated: Bool) {
+        guard !isLatestRowAtTop else {
+            if collectionView.contentOffset.y > topContentOffsetY + 0.5 { scrollToTopRow(animated: animated) }
+            return
+        }
         guard let indexPath = lastItemIndexPath else { return }
         collectionView.layoutIfNeeded()
         guard let attributes = collectionView.layoutAttributesForItem(at: indexPath) else { return }
@@ -95,6 +131,12 @@ extension AgentChatListScrolling {
     }
 
     func revealLastItemSettlingRowHeights() {
+        // The top stays where it is whatever heights the rows under it take
+        guard !isLatestRowAtTop else {
+            collectionView.layoutIfNeeded()
+            scrollToTopRow(animated: false)
+            return
+        }
         guard let indexPath = lastItemIndexPath else { return }
         // Each pass can expose another estimated row; allow a final pass to settle its bottom
         for _ in 0...collectionView.numberOfItems(inSection: indexPath.section) {
@@ -158,6 +200,9 @@ extension AgentChatListScrolling {
         // A scroll to the latest row is as good as there, so the scroll button goes as it starts
         if collectionView.isScrollingToLatest, listScrollAnimator.isRunning {
             return true
+        }
+        if isLatestRowAtTop {
+            return headingContentOffsetY <= topContentOffsetY + AgentVCLayout.nearBottomThreshold
         }
         guard collectionView.bounds.height > 0,
               let indexPath = lastItemIndexPath,

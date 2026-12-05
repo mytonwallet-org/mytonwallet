@@ -5,6 +5,16 @@ import XCTest
 
 @MainActor
 final class PagerViewControllerTests: XCTestCase {
+    func testRemovingTheInitialPageAfterSelectingBeforeLoad() {
+        let remaining = WPagerViewController.Page(id: "B", makeViewController: { UIViewController() })
+        let pager = WPagerViewController(pages: [.init(id: "A", makeViewController: { UIViewController() }), remaining])
+        pager.select(index: 1, animated: false)
+        pager.setPages([remaining])
+        XCTAssertFalse(pager.isViewLoaded)
+        XCTAssertEqual(pager.selectedIndex, 0)
+        XCTAssertEqual(pager.committedIndex, 0)
+    }
+
     func testRenderedPagesMeetWithoutAGapThroughoutSwipe() async throws {
         for rtl in [false, true] {
             let pager = WPagerViewController(pages: [UIColor.red, .blue].enumerated().map { index, color in
@@ -698,6 +708,17 @@ final class PagerViewControllerTests: XCTestCase {
         fixture.pager.onSelectionChanged = nil
         fixture.pager.isPagingEnabled = true
         XCTAssertTrue(fixture.pager.scrollView.isScrollEnabled)
+    }
+
+    func testSwipeStartedOnAPagesButtonPagesButOnASliderSlides() {
+        let fixture = Fixture()
+        let window = fixture.show()
+        defer { window.isHidden = true }
+        let scrollView: UIScrollView = fixture.pager.scrollView
+        XCTAssertTrue(scrollView.touchesShouldCancel(in: UIButton()))
+        XCTAssertTrue(scrollView.touchesShouldCancel(in: UIControl()))
+        XCTAssertFalse(scrollView.touchesShouldCancel(in: UISlider()))
+        XCTAssertFalse(scrollView.touchesShouldCancel(in: UISwitch()))
     }
 
     func testForwardNavigationAndToolbarGestureStayAvailable() {

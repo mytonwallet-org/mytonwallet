@@ -1,11 +1,11 @@
 import type { ApiNetwork } from '../../../types';
 
 import { TRX } from '../../../../config';
-import { buildTokenSlug } from '../../../common/tokens';
+import { buildTokenId } from '../../../../util/tokenId';
 import { NETWORK_CONFIG } from '../constants';
 
-export function getTokenSlugs(network: ApiNetwork) {
+export function getTokenIds(network: ApiNetwork) {
   const { usdtAddress } = NETWORK_CONFIG[network];
-  const usdtSlug = buildTokenSlug('tron', usdtAddress);
-  return [TRX.slug, usdtSlug];
+  const usdtTokenId = buildTokenId('tron', usdtAddress);
+  return [TRX.tokenId, usdtTokenId];
 }

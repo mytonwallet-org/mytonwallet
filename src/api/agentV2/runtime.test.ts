@@ -15,24 +15,36 @@ import type {
   AgentV2RunCommandInput,
 } from './types';
 
+import { pauseWithAbortSignal } from '../../util/abortSignal';
 import compatibilityFixture from '../../../tests/fixtures/agentV2/client-wire-compatibility.v1.json';
 import navigationActionFixture from '../../../tests/fixtures/agentV2/navigation-action-projection.v1.json';
 import terminalStructuredOutputFixture from '../../../tests/fixtures/agentV2/terminal-structured-output-stream.v1.json';
+import * as environment from '../environment';
+import { resetAgentV2 } from '../methods/agentV2Lifecycle';
 import contractManifest from './generated/manifest.json';
 import { hostUiCapabilities } from './testing/hostUiCapabilities';
 import { runSafeAgentV2Operation } from './mutation';
 import { AgentV2Runtime, type AgentV2ToolExecutionContext } from './runtime';
+import * as service from './service';
 import { beginThreadMessagesCacheRequest, cacheMessages, clearThreadCache } from './threadCache';
 import { AgentV2WalletSession } from './walletSession';
 import { AgentV2WalletToolDispatcher } from './walletTools';
 
+const TON_USDT_TOKEN_ID = 'ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs';
+const TON_USDT_PARAM = encodeURIComponent(TON_USDT_TOKEN_ID);
 const mockThreadCacheStore = new Map<string, unknown>();
 const mockUseThreadCacheStore = jest.fn(mockRunThreadCacheTransaction);
 let mockThreadCacheTransactions: Promise<unknown> = Promise.resolve();
 
 jest.mock('idb-keyval', () => ({
   ...jest.requireActual('idb-keyval'),
-  createStore: () => mockUseThreadCacheStore,
+  createStore() {
+    return runTransaction;
+
+    function runTransaction(...args: Parameters<typeof mockUseThreadCacheStore>) {
+      return mockUseThreadCacheStore(...args);
+    }
+  },
   get: jest.fn((key: string) => Promise.resolve(mockThreadCacheStore.get(key))),
   set: jest.fn((key: string, value: unknown) => {
     mockThreadCacheStore.set(key, value);
@@ -150,6 +162,51 @@ describe('AgentV2Runtime transport', () => {
     });
 
     await expect(runtime.getConsent()).resolves.toBe(expected);
+    await runtime.destroy();
+  });
+
+  it('keeps background positions only for the same wallet identity', async () => {
+    const walletSession = new AgentV2WalletSession();
+    const runtime = new AgentV2Runtime({
+      walletSession, storage: createMemoryStorage(), baseUrl: 'https://agent.test/api/v2',
+      fetch: jest.fn(), onUpdate: jest.fn(),
+    });
+    const host = stakeHost() as AgentV2HostContextSnapshot;
+    const positions = [{
+      id: 'nft-1', kind: 'nft' as const, label: 'Collectible', chain: 'ton' as const,
+      valuationStatus: 'not_applicable' as const,
+    }];
+    const asset = host.assetCatalog![0];
+    const holding = { asset, balance: '2', fiatPrice: '3', fiatValue: '6', valuationStatus: 'valued' as const };
+    const valuedPosition = {
+      id: 'stake', kind: 'staking' as const, chain: 'ton' as const, asset, label: 'Stake', quantity: '2',
+      fiatValue: '6', valuationStatus: 'valued' as const,
+    };
+    const account = {
+      ...host.accounts[0], label: 'Old name', holdings: [holding], positions: [...positions, valuedPosition],
+    };
+    await runtime.updateHostContext({ ...host, accounts: [account] });
+    const metadata = receiveHost('ton', false) as AgentV2HostContextSnapshot;
+    metadata.isTestnet = false;
+    await runtime.updateHostContext(metadata, true);
+    const kept = walletSession.snapshot().host!;
+    expect(kept.accounts[0].positions).toBe(account.positions);
+    expect(kept.assetCatalog).toBe(host.assetCatalog);
+    expect(kept.accounts[0].label).toBeUndefined();
+
+    await runtime.updateHostContext({ ...metadata, baseCurrency: 'EUR' }, true);
+    const changed = walletSession.snapshot().host!.accounts[0];
+    expect(changed.holdings).toEqual([{ asset, balance: '2', valuationStatus: 'unpriced' }]);
+    expect(changed.positions).toEqual([
+      positions[0], { ...valuedPosition, fiatValue: undefined, valuationStatus: 'unpriced' },
+    ]);
+
+    await runtime.updateHostContext({
+      ...metadata, accounts: [{ ...metadata.accounts[0], addresses: { ton: 'replacement' } }],
+    }, true);
+    expect(walletSession.snapshot().host!.accounts[0].positions).toBeUndefined();
+    await runtime.updateHostContext({ ...metadata, accounts: [] }, true);
+    expect(walletSession.snapshot().host!.assetCatalog).toBeUndefined();
     await runtime.destroy();
   });
 
@@ -454,7 +511,7 @@ describe('AgentV2Runtime transport', () => {
 
       await runtime.destroy();
       pendingResponses.get('https://agent.test/api/v2/quota')!(jsonResponse({
-        protocolVersion: 3,
+        protocolVersion: 4,
         quota: {
           limit: 20,
           used: 5,
@@ -463,7 +520,7 @@ describe('AgentV2Runtime transport', () => {
         },
       }));
       pendingResponses.get('https://agent.test/api/v2/availability')!(jsonResponse({
-        protocolVersion: 3,
+        protocolVersion: 4,
         state: 'capacity_exhausted',
         resetAt: '2026-08-12T00:00:00.000Z',
       }));
@@ -496,7 +553,7 @@ describe('AgentV2Runtime transport', () => {
       if (url.endsWith('/quota')) {
         quotaRequests += 1;
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           quota: {
             limit: 20,
             used: quotaRequests,
@@ -559,11 +616,11 @@ describe('AgentV2Runtime transport', () => {
         availabilityRequests += 1;
         return Promise.resolve(jsonResponse(availabilityRequests === 1
           ? {
-            protocolVersion: 3,
+            protocolVersion: 4,
             state: 'capacity_exhausted',
             resetAt: new Date(resetAt).toISOString(),
           }
-          : { protocolVersion: 3, state: 'available' }));
+          : { protocolVersion: 4, state: 'available' }));
       }
       return Promise.reject(new Error(`Unexpected URL ${url}`));
     }) as unknown as typeof fetch;
@@ -616,13 +673,13 @@ describe('AgentV2Runtime transport', () => {
       if (url.endsWith('/availability')) {
         availabilityRequests += 1;
         if (availabilityRequests === 1) {
-          return Promise.resolve(jsonResponse({ protocolVersion: 3, state: 'capacity_exhausted' }));
+          return Promise.resolve(jsonResponse({ protocolVersion: 4, state: 'capacity_exhausted' }));
         }
         if (availabilityRequests === 2) {
           markStaleAvailabilityRequested();
           return staleAvailability;
         }
-        return Promise.resolve(jsonResponse({ protocolVersion: 3, state: 'available' }));
+        return Promise.resolve(jsonResponse({ protocolVersion: 4, state: 'available' }));
       }
       if (url.includes('/hints')) return Promise.resolve(disabledHintsResponse());
       if (url.endsWith('/runs')) {
@@ -668,7 +725,7 @@ describe('AgentV2Runtime transport', () => {
       expectedThreadRevision: 1,
       input: { kind: 'append', text: 'Ready?' },
     })).resolves.toMatchObject({ state: 'completed' });
-    resolveStaleAvailability(jsonResponse({ protocolVersion: 3, state: 'capacity_exhausted' }));
+    resolveStaleAvailability(jsonResponse({ protocolVersion: 4, state: 'capacity_exhausted' }));
     await staleProbe;
     await terminalAvailabilityRefreshed;
 
@@ -698,7 +755,7 @@ describe('AgentV2Runtime transport', () => {
       if (url.endsWith('/availability')) {
         availabilityRequests += 1;
         if (availabilityRequests === 1) {
-          return Promise.resolve(jsonResponse({ protocolVersion: 3, state: 'available' }));
+          return Promise.resolve(jsonResponse({ protocolVersion: 4, state: 'available' }));
         }
         markStaleAvailabilityRequested();
         return staleAvailability;
@@ -742,7 +799,7 @@ describe('AgentV2Runtime transport', () => {
       availability: { state: 'capacity_exhausted' },
     });
 
-    resolveStaleAvailability(jsonResponse({ protocolVersion: 3, state: 'available' }));
+    resolveStaleAvailability(jsonResponse({ protocolVersion: 4, state: 'available' }));
     await staleProbe;
     await Promise.resolve();
 
@@ -774,7 +831,7 @@ describe('AgentV2Runtime transport', () => {
         const isAfterReset = now >= resetAt;
         const used = quotaRequests === 1 ? 1 : 5;
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           quota: {
             limit: 20,
             used: isAfterReset ? 0 : used,
@@ -874,7 +931,7 @@ describe('AgentV2Runtime transport', () => {
           return initialQuota;
         }
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           quota: { limit: 20, used: 1, remaining: 19, resetAt },
         }));
       }
@@ -914,7 +971,7 @@ describe('AgentV2Runtime transport', () => {
     });
 
     resolveInitialQuota(jsonResponse({
-      protocolVersion: 3,
+      protocolVersion: 4,
       quota: { limit: 20, used: 0, remaining: 20, resetAt },
     }));
     await initialProbe;
@@ -946,7 +1003,7 @@ describe('AgentV2Runtime transport', () => {
         quotaRequests += 1;
         const used = quotaRequests < 3 ? 1 : 5;
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           quota: { limit: 20, used, remaining: 20 - used, resetAt },
         }));
       }
@@ -1003,7 +1060,7 @@ describe('AgentV2Runtime transport', () => {
         runRequests.push(JSON.parse(init?.body as string));
         if (runRequests.length === 1) {
           return Promise.resolve(jsonResponse({
-            protocolVersion: 3,
+            protocolVersion: 4,
             error: {
               code: 'rate_limited',
               retryable: true,
@@ -1077,7 +1134,7 @@ describe('AgentV2Runtime transport', () => {
           runRequests.push(JSON.parse(init?.body as string));
           if (runRequests.length === 1) {
             return Promise.resolve(jsonResponse({
-              protocolVersion: 3,
+              protocolVersion: 4,
               error: { code: 'rate_limited', retryable: true, retryAfterMs: 5_000 },
             }, 429));
           }
@@ -1236,7 +1293,7 @@ describe('AgentV2Runtime transport', () => {
         }
         if (requests.length === 1) {
           return Promise.resolve(jsonResponse({
-            protocolVersion: 3,
+            protocolVersion: 4,
             error: {
               code: 'user_quota_exhausted', retryable: true, resetAt,
               quota: { limit: 20, used: 20, remaining: 0, resetAt },
@@ -1305,7 +1362,7 @@ describe('AgentV2Runtime transport', () => {
         if (url.includes('/hints')) return Promise.resolve(disabledHintsResponse());
         if (url.endsWith('/runs')) {
           return Promise.resolve(jsonResponse({
-            protocolVersion: 3,
+            protocolVersion: 4,
             error: {
               code: 'rate_limited',
               retryable: true,
@@ -1348,7 +1405,7 @@ describe('AgentV2Runtime transport', () => {
       if (url.includes('/hints')) return Promise.resolve(disabledHintsResponse());
       if (url.endsWith('/runs')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           error: {
             code: 'rate_limited',
             retryable: true,
@@ -1358,7 +1415,7 @@ describe('AgentV2Runtime transport', () => {
       }
       if (url.endsWith(`/threads/${THREAD_ID}/clear`)) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           thread: threadSummary({ revision: 2 }),
           duplicate: false,
         }));
@@ -1398,7 +1455,7 @@ describe('AgentV2Runtime transport', () => {
           requests.push(request);
           if (requests.filter(({ clientRunId }) => clientRunId === request.clientRunId).length === 1) {
             return Promise.resolve(jsonResponse({
-              protocolVersion: 3,
+              protocolVersion: 4,
               error: { code: 'rate_limited', retryable: true, retryAfterMs: 5_000 },
             }, 429));
           }
@@ -1419,11 +1476,11 @@ describe('AgentV2Runtime transport', () => {
         }
         if (url.endsWith(`/threads/${THREAD_ID}/clear`)) {
           return Promise.resolve(jsonResponse({
-            protocolVersion: 3, thread: threadSummary({ revision: 2 }), duplicate: false,
+            protocolVersion: 4, thread: threadSummary({ revision: 2 }), duplicate: false,
           }));
         }
         if (url.endsWith(`/threads/${THREAD_ID}/delete`)) {
-          return Promise.resolve(jsonResponse({ protocolVersion: 3, threadId: THREAD_ID, duplicate: false }));
+          return Promise.resolve(jsonResponse({ protocolVersion: 4, threadId: THREAD_ID, duplicate: false }));
         }
         return Promise.reject(new Error(`Unexpected URL ${url}`));
       });
@@ -1487,7 +1544,7 @@ describe('AgentV2Runtime transport', () => {
       if (url.includes('/messages?')) {
         const threadId = url.includes(THREAD_ID_2) ? THREAD_ID_2 : THREAD_ID;
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           thread: threadSummary({ id: threadId }),
           messages: [{
             id: threadId === THREAD_ID ? MESSAGE_ID : MESSAGE_ID_2,
@@ -1520,7 +1577,7 @@ describe('AgentV2Runtime transport', () => {
       if (url.endsWith(`/threads/${THREAD_ID}/delete`)) {
         expect(reconnectSignals.get(THREAD_ID)!.aborted).toBe(false);
         expect(reconnectSignals.get(THREAD_ID_2)!.aborted).toBe(false);
-        return Promise.resolve(jsonResponse({ protocolVersion: 3, threadId: THREAD_ID, duplicate: false }));
+        return Promise.resolve(jsonResponse({ protocolVersion: 4, threadId: THREAD_ID, duplicate: false }));
       }
       return Promise.reject(new Error(`Unexpected URL ${url}`));
     });
@@ -1606,7 +1663,7 @@ describe('AgentV2Runtime transport', () => {
         if (url.endsWith(`/threads/${THREAD_ID}/delete`)) {
           if (failure === 'network') return Promise.reject(new TypeError('Failed to fetch'));
           return Promise.resolve(jsonResponse({
-            protocolVersion: 3, error: { code: 'internal_error', retryable: true },
+            protocolVersion: 4, error: { code: 'internal_error', retryable: true },
           }, 503));
         }
         return Promise.reject(new Error(`Unexpected URL ${url}`));
@@ -1670,7 +1727,7 @@ describe('AgentV2Runtime transport', () => {
         clearRevisions.push(JSON.parse(init!.body as string).expectedThreadRevision);
         return Promise.resolve(clearRevisions.length === 1
           ? jsonResponse({
-            protocolVersion: 3,
+            protocolVersion: 4,
             error: {
               code: 'thread_revision_conflict',
               retryable: true,
@@ -1678,7 +1735,7 @@ describe('AgentV2Runtime transport', () => {
               currentThread: threadSummary({ revision: 3, messageCount: 2 }),
             },
           }, 409)
-          : jsonResponse({ protocolVersion: 3, thread: threadSummary({ revision: 4 }), duplicate: false }));
+          : jsonResponse({ protocolVersion: 4, thread: threadSummary({ revision: 4 }), duplicate: false }));
       }
       return Promise.reject(new Error(`Unexpected URL ${url}`));
     }) as unknown as typeof fetch;
@@ -1717,7 +1774,7 @@ describe('AgentV2Runtime transport', () => {
     const storage = createMemoryStorage();
     await storeIdentity(storage);
     const fetchMock = jest.fn(() => Promise.resolve(jsonResponse({
-      protocolVersion: 3,
+      protocolVersion: 4,
       error: {
         code: 'thread_revision_conflict',
         retryable: true,
@@ -1741,7 +1798,7 @@ describe('AgentV2Runtime transport', () => {
   it('reports a problem with a trimmed comment and repeats an unanswered report under the same id', async () => {
     const storage = createMemoryStorage();
     await storeIdentity(storage);
-    const report = jsonResponse({ protocolVersion: 3, reportId: RUN_ID, duplicate: false });
+    const report = jsonResponse({ protocolVersion: 4, reportId: RUN_ID, duplicate: false });
     const fetchMock = jest.fn((_input: string | URL | Request, _init?: RequestInit) => Promise.resolve(report))
       .mockRejectedValueOnce(new TypeError('Failed to fetch'));
     const ids = [CLIENT_RUN_ID, CLIENT_RUN_ID_2];
@@ -1757,18 +1814,18 @@ describe('AgentV2Runtime transport', () => {
     const answer = { messageId: MESSAGE_ID, comment: '  Wrong balance  ' };
     await expect(runtime.reportProblem(THREAD_ID, answer)).rejects.toThrow();
     await expect(runtime.reportProblem(THREAD_ID, answer))
-      .resolves.toEqual({ protocolVersion: 3, reportId: RUN_ID, duplicate: false });
+      .resolves.toEqual({ protocolVersion: 4, reportId: RUN_ID, duplicate: false });
     await runtime.reportProblem(THREAD_ID, { comment: '   ' });
 
     const [[url, lostInit], [, retryInit], [, blankCommentInit]] = fetchMock.mock.calls;
     expect(getRequestUrl(url)).toBe(`https://agent.test/api/v2/threads/${THREAD_ID}/reports`);
     expect(retryInit!.method).toBe('POST');
     expect(JSON.parse(retryInit!.body as string)).toEqual({
-      protocolVersion: 3, clientOperationId: CLIENT_RUN_ID, messageId: MESSAGE_ID, comment: 'Wrong balance',
+      protocolVersion: 4, clientOperationId: CLIENT_RUN_ID, messageId: MESSAGE_ID, comment: 'Wrong balance',
     });
     expect(lostInit!.body).toBe(retryInit!.body);
     expect(JSON.parse(blankCommentInit!.body as string))
-      .toEqual({ protocolVersion: 3, clientOperationId: CLIENT_RUN_ID_2 });
+      .toEqual({ protocolVersion: 4, clientOperationId: CLIENT_RUN_ID_2 });
     await runtime.destroy();
   });
 
@@ -1783,15 +1840,15 @@ describe('AgentV2Runtime transport', () => {
           const { clientOperationId } = JSON.parse(init!.body as string) as { clientOperationId: string };
           reports.push({ threadId: url.includes(THREAD_ID_2) ? THREAD_ID_2 : THREAD_ID, clientOperationId });
           if (reports.length <= 3) return Promise.reject(new TypeError('Failed to fetch'));
-          return Promise.resolve(jsonResponse({ protocolVersion: 3, reportId: RUN_ID, duplicate: false }));
+          return Promise.resolve(jsonResponse({ protocolVersion: 4, reportId: RUN_ID, duplicate: false }));
         }
         if (url.endsWith('/clear')) {
           return Promise.resolve(jsonResponse({
-            protocolVersion: 3, thread: threadSummary({ revision: 2 }), duplicate: false,
+            protocolVersion: 4, thread: threadSummary({ revision: 2 }), duplicate: false,
           }));
         }
         if (url.endsWith('/delete')) {
-          return Promise.resolve(jsonResponse({ protocolVersion: 3, threadId: THREAD_ID, duplicate: false }));
+          return Promise.resolve(jsonResponse({ protocolVersion: 4, threadId: THREAD_ID, duplicate: false }));
         }
         return Promise.reject(new Error(`Unexpected URL ${url}`));
       });
@@ -1824,13 +1881,43 @@ describe('AgentV2Runtime transport', () => {
     },
   );
 
+  // A recording goes to the Agent's speech providers, which the consent names, so a chat with support that needs no
+  // consent still asks for it before dictating
+  it('refuses a transcription before consent, sending nothing, and transcribes once allowed', async () => {
+    const storage = createMemoryStorage();
+    await storeIdentity(storage);
+    const fetchMock = jest.fn((_input: string | URL | Request, _init?: RequestInit) => Promise.resolve(
+      jsonResponse({ protocolVersion: 4, outcome: 'transcribed', text: 'Help with my transfer' }),
+    ));
+    const runtime = new AgentV2Runtime({
+      storage,
+      baseUrl: 'https://agent.test/api/v2',
+      fetch: fetchMock as unknown as typeof fetch,
+      onUpdate: jest.fn(),
+    });
+    try {
+      const recording = { audio: 'GkXfow==', format: 'webm' as const, lang: 'en' };
+      await expect(runtime.transcribe(recording)).rejects.toMatchObject({ code: 'consent_required' });
+      expect(fetchMock.mock.calls.map(([input]) => getRequestUrl(input)))
+        .not.toContain('https://agent.test/api/v2/transcriptions');
+
+      await runtime.acceptConsent();
+      await expect(runtime.transcribe(recording))
+        .resolves.toEqual({ protocolVersion: 4, outcome: 'transcribed', text: 'Help with my transfer' });
+      expect(fetchMock.mock.calls.map(([input]) => getRequestUrl(input))
+        .filter((url) => url === 'https://agent.test/api/v2/transcriptions')).toHaveLength(1);
+    } finally {
+      await runtime.destroy();
+    }
+  });
+
   it('transcribes in the app language and keeps the delay an unavailable transcription states', async () => {
     const storage = createMemoryStorage();
     await storeIdentity(storage);
     const fetchMock = jest.fn((_input: string | URL | Request, _init?: RequestInit) => Promise.resolve(
-      jsonResponse({ protocolVersion: 3, outcome: 'transcribed', text: 'Send 5 TON to Pete' }),
+      jsonResponse({ protocolVersion: 4, outcome: 'transcribed', text: 'Send 5 TON to Pete' }),
     )).mockResolvedValueOnce(jsonResponse({
-      protocolVersion: 3,
+      protocolVersion: 4,
       error: { code: 'transcription_unavailable', retryable: true, retryAfterMs: 2_000 },
     }, 503));
     const runtime = new AgentV2Runtime({
@@ -1846,23 +1933,186 @@ describe('AgentV2Runtime transport', () => {
       code: 'transcription_unavailable', retryable: true, retryAfterMs: 2_000,
     });
     await expect(runtime.transcribe(recording))
-      .resolves.toEqual({ protocolVersion: 3, outcome: 'transcribed', text: 'Send 5 TON to Pete' });
+      .resolves.toEqual({ protocolVersion: 4, outcome: 'transcribed', text: 'Send 5 TON to Pete' });
 
     const [[url, init]] = fetchMock.mock.calls;
     expect(getRequestUrl(url)).toBe('https://agent.test/api/v2/transcriptions');
     expect(init!.method).toBe('POST');
     expect(JSON.parse(init!.body as string)).toEqual({
-      protocolVersion: 3, audio: 'GkXfow==', format: 'webm', lang: 'ru',
+      protocolVersion: 4, audio: 'GkXfow==', format: 'webm', lang: 'ru',
     });
     await runtime.destroy();
   });
 
+  it('uploads a support file raw and asks history for its files', async () => {
+    const storage = createMemoryStorage();
+    await storeIdentity(storage);
+    const attachmentId = '66666666-6666-4666-8666-666666666666';
+    const messagesPage = {
+      protocolVersion: 4,
+      thread: threadSummary({ revision: 2, messageCount: 1, support: { state: 'operator' } }),
+      messages: [{
+        // A reply of files alone comes without its text
+        id: MESSAGE_ID, threadId: THREAD_ID, role: 'operator', status: 'complete',
+        createdAt: '2026-08-18T12:00:00.000Z', author: { operatorId: 'operator-id', name: 'Alice' },
+        attachments: [
+          {
+            id: attachmentId, kind: 'image', mime: 'image/jpeg', byteSize: 3, width: 1, height: 1,
+            url: `/api/v2/attachments/${attachmentId}?exp=1&sig=ab`, urlExpiresAt: '2026-08-18T13:00:00.000Z',
+          },
+          {
+            id: MESSAGE_ID_2, kind: 'video', mime: 'video/quicktime', byteSize: 3,
+            width: 4, height: 2, durationMs: 1500, isRemoved: true,
+            url: `/api/v2/attachments/${MESSAGE_ID_2}?exp=1&sig=cd`, urlExpiresAt: '2026-08-18T13:00:00.000Z',
+          },
+          {
+            id: THREAD_ID, kind: 'audio', mime: 'audio/mpeg', byteSize: 3,
+            url: `/api/v2/attachments/${THREAD_ID}`, urlExpiresAt: '2026-08-18T13:00:00.000Z',
+          },
+          {
+            id: MESSAGE_ID, kind: 'image', mime: 'image/png', byteSize: 3,
+            url: 'https://elsewhere.test/pixel.png', urlExpiresAt: '2026-08-18T13:00:00.000Z',
+          },
+        ],
+      }],
+    };
+    const fetchMock = jest.fn((input: string | URL | Request, _init?: RequestInit) => {
+      const url = getRequestUrl(input);
+      return Promise.resolve(url.endsWith('/support/attachments')
+        ? jsonResponse({ attachmentId }, 201)
+        : url.endsWith('/capabilities')
+          ? jsonResponse({
+            protocolVersion: 4, walletQuery: { status: 'disabled' }, supportHandoff: { status: 'available' },
+            supportAttachments: { status: 'available' },
+          })
+          : jsonResponse(messagesPage));
+    });
+    const runtime = new AgentV2Runtime({
+      storage,
+      baseUrl: 'https://agent.test/api/v2',
+      fetch: fetchMock as unknown as typeof fetch,
+      onUpdate: jest.fn(),
+    });
+
+    await expect(runtime.getSupportAttachmentsStatus()).resolves.toBe('available');
+    await expect(runtime.uploadSupportAttachment({
+      threadId: THREAD_ID, kind: 'logs', mime: 'application/zip', fileName: 'mw logs.zip', dataBase64: 'AQID',
+    })).resolves.toEqual({ attachmentId });
+    const [uploadUrl, uploadInit] = fetchMock.mock.calls.find(([url]) => getRequestUrl(url).endsWith('/attachments'))!;
+    expect(getRequestUrl(uploadUrl)).toBe(`https://agent.test/api/v2/threads/${THREAD_ID}/support/attachments`);
+    expect(uploadInit!.method).toBe('POST');
+    expect(Array.from(uploadInit!.body as Uint8Array)).toEqual([1, 2, 3]);
+    const uploadHeaders = new Headers(uploadInit!.headers);
+    expect(uploadHeaders.get('Content-Type')).toBe('application/zip');
+    expect(uploadHeaders.get('X-Agent-Attachment-Kind')).toBe('logs');
+    expect(uploadHeaders.get('X-Agent-Attachment-Name')).toBe('mw%20logs.zip');
+
+    // The host's context has not come yet, as on a page just loaded
+    const { messages } = await runtime.getMessages(THREAD_ID);
+    const messagesRequest = fetchMock.mock.calls.filter(([url]) => getRequestUrl(url).includes('/messages')).at(-1)!;
+    expect(new Headers(messagesRequest[1]!.headers).get('X-Agent-Client-Features'))
+      .toBe('supportAttachments,supportUserClose');
+    // A relative link is resolved on the agent's origin, and a file of an unknown kind or on another host is dropped
+    expect(messages[0].attachments).toEqual([
+      expect.objectContaining({
+        id: attachmentId, url: `https://agent.test/api/v2/attachments/${attachmentId}?exp=1&sig=ab`,
+      }),
+      expect.objectContaining({
+        id: MESSAGE_ID_2, kind: 'video', mime: 'video/quicktime', durationMs: 1500, isRemoved: true,
+        url: `https://agent.test/api/v2/attachments/${MESSAGE_ID_2}?exp=1&sig=cd`,
+      }),
+    ]);
+    await runtime.destroy();
+  });
+
+  it('uploads a support video in raw chunks and throws when a chunk is refused', async () => {
+    const storage = createMemoryStorage();
+    await storeIdentity(storage);
+    const uploadId = '77777777-7777-4777-8777-777777777777';
+    const attachmentId = '66666666-6666-4666-8666-666666666666';
+    const uploadsUrl = `https://agent.test/api/v2/threads/${THREAD_ID}/support/uploads`;
+    const fetchMock = jest.fn((input: string | URL | Request, _init?: RequestInit) => {
+      const url = getRequestUrl(input);
+      return Promise.resolve(url === uploadsUrl
+        ? jsonResponse({ uploadId, chunkSize: 8_388_608, chunkCount: 2 }, 201)
+        : url.endsWith('/complete')
+          ? jsonResponse({ attachmentId }, 201)
+          : url.endsWith('/chunks/1')
+            ? jsonResponse({ protocolVersion: 4, error: { code: 'invalid_request', retryable: false } }, 400)
+            : noContentResponse());
+    });
+    const runtime = new AgentV2Runtime({
+      storage,
+      baseUrl: 'https://agent.test/api/v2',
+      fetch: fetchMock as unknown as typeof fetch,
+      onUpdate: jest.fn(),
+    });
+
+    await expect(runtime.beginSupportUpload({
+      threadId: THREAD_ID, kind: 'video', mime: 'video/mp4', fileName: 'clip.mp4', byteSize: 8_388_611,
+      width: 1080, height: 1920, durationMs: 4200,
+    })).resolves.toEqual({ uploadId, chunkSize: 8_388_608, chunkCount: 2 });
+    const [, beginInit] = fetchMock.mock.calls.at(-1)!;
+    expect(beginInit!.method).toBe('POST');
+    expect(JSON.parse(beginInit!.body as string)).toEqual({
+      kind: 'video', mime: 'video/mp4', fileName: 'clip.mp4', byteSize: 8_388_611,
+      width: 1080, height: 1920, durationMs: 4200,
+    });
+
+    await expect(runtime.uploadSupportChunk({ threadId: THREAD_ID, uploadId, index: 0, dataBase64: 'AQID' }))
+      .resolves.toBeUndefined();
+    const [chunkUrl, chunkInit] = fetchMock.mock.calls.at(-1)!;
+    expect(getRequestUrl(chunkUrl)).toBe(`${uploadsUrl}/${uploadId}/chunks/0`);
+    expect(chunkInit!.method).toBe('PUT');
+    expect(new Headers(chunkInit!.headers).get('Content-Type')).toBe('application/octet-stream');
+    expect(Array.from(chunkInit!.body as Uint8Array)).toEqual([1, 2, 3]);
+
+    await expect(runtime.uploadSupportChunk({ threadId: THREAD_ID, uploadId, index: 1, dataBase64: 'BA==' }))
+      .rejects.toMatchObject({ status: 400, code: 'invalid_request' });
+
+    await expect(runtime.completeSupportUpload({ threadId: THREAD_ID, uploadId })).resolves.toEqual({ attachmentId });
+    const [completeUrl, completeInit] = fetchMock.mock.calls.at(-1)!;
+    expect(getRequestUrl(completeUrl)).toBe(`${uploadsUrl}/${uploadId}/complete`);
+    expect(completeInit!.method).toBe('POST');
+    await runtime.destroy();
+  });
+
+  it('reads a message\'s files alone with new links on the agent\'s origin', async () => {
+    const storage = createMemoryStorage();
+    await storeIdentity(storage);
+    const fetchMock = jest.fn((_input: string | URL | Request, _init?: RequestInit) => Promise.resolve(jsonResponse({
+      attachments: [
+        {
+          id: MESSAGE_ID, kind: 'image', mime: 'image/jpeg', byteSize: 3, width: 1, height: 1,
+          url: `/api/v2/attachments/${MESSAGE_ID}?exp=2&sig=ef`, urlExpiresAt: '2026-08-18T14:00:00.000Z',
+        },
+        {
+          id: THREAD_ID, kind: 'audio', mime: 'audio/mpeg', byteSize: 3,
+          url: `/api/v2/attachments/${THREAD_ID}`, urlExpiresAt: '2026-08-18T14:00:00.000Z',
+        },
+      ],
+    })));
+    const runtime = new AgentV2Runtime({
+      storage,
+      baseUrl: 'https://agent.test/api/v2',
+      fetch: fetchMock as unknown as typeof fetch,
+      onUpdate: jest.fn(),
+    });
+
+    await expect(runtime.getMessageAttachments(THREAD_ID, MESSAGE_ID)).resolves.toEqual([expect.objectContaining({
+      id: MESSAGE_ID, url: `https://agent.test/api/v2/attachments/${MESSAGE_ID}?exp=2&sig=ef`,
+    })]);
+    const [url] = fetchMock.mock.calls.at(-1)!;
+    expect(getRequestUrl(url))
+      .toBe(`https://agent.test/api/v2/threads/${THREAD_ID}/messages/${MESSAGE_ID}/attachments`);
+    await runtime.destroy();
+  });
   it('sets an answer rating, then withdraws it with an explicit null only after the rating is saved', async () => {
     const storage = createMemoryStorage();
     await storeIdentity(storage);
     let resolveLike!: (response: Response) => void;
     const fetchMock = jest.fn((_input: string | URL | Request, _init?: RequestInit) => Promise.resolve(
-      jsonResponse({ protocolVersion: 3 }),
+      jsonResponse({ protocolVersion: 4 }),
     )).mockReturnValueOnce(new Promise<Response>((resolve) => {
       resolveLike = resolve;
     }));
@@ -1880,16 +2130,16 @@ describe('AgentV2Runtime transport', () => {
       setTimeout(resolve, 0);
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    resolveLike(jsonResponse({ protocolVersion: 3, feedback: 'like' }));
+    resolveLike(jsonResponse({ protocolVersion: 4, feedback: 'like' }));
 
-    await expect(like).resolves.toEqual({ protocolVersion: 3, feedback: 'like' });
-    await expect(withdrawal).resolves.toEqual({ protocolVersion: 3 });
+    await expect(like).resolves.toEqual({ protocolVersion: 4, feedback: 'like' });
+    await expect(withdrawal).resolves.toEqual({ protocolVersion: 4 });
 
     const [[url, likeInit], [, withdrawInit]] = fetchMock.mock.calls;
     expect(getRequestUrl(url)).toBe(`https://agent.test/api/v2/threads/${THREAD_ID}/messages/${MESSAGE_ID}/feedback`);
     expect(likeInit!.method).toBe('POST');
-    expect(JSON.parse(likeInit!.body as string)).toEqual({ protocolVersion: 3, feedback: 'like' });
-    expect(withdrawInit!.body).toBe('{"protocolVersion":3,"feedback":null}');
+    expect(JSON.parse(likeInit!.body as string)).toEqual({ protocolVersion: 4, feedback: 'like' });
+    expect(withdrawInit!.body).toBe('{"protocolVersion":4,"feedback":null}');
     await runtime.destroy();
   });
 
@@ -1897,7 +2147,7 @@ describe('AgentV2Runtime transport', () => {
     const storage = createMemoryStorage();
     await storeIdentity(storage);
     const fetchMock = jest.fn((_input: string | URL | Request, _init?: RequestInit) => Promise.resolve(
-      jsonResponse({ protocolVersion: 3, reportId: RUN_ID, duplicate: false }),
+      jsonResponse({ protocolVersion: 4, reportId: RUN_ID, duplicate: false }),
     ));
     const runtime = new AgentV2Runtime({
       storage,
@@ -1913,7 +2163,7 @@ describe('AgentV2Runtime transport', () => {
     });
 
     expect(JSON.parse(fetchMock.mock.calls[0][1]!.body as string)).toEqual({
-      protocolVersion: 3,
+      protocolVersion: 4,
       clientOperationId: CLIENT_RUN_ID,
       comment: 'It cannot restore [secret words removed and not sent]',
     });
@@ -1939,7 +2189,7 @@ describe('AgentV2Runtime transport', () => {
         });
       }
       if (reports.length === 2) return Promise.reject(new TypeError('Failed to fetch'));
-      return Promise.resolve(jsonResponse({ protocolVersion: 3, reportId: RUN_ID_2, duplicate: true }));
+      return Promise.resolve(jsonResponse({ protocolVersion: 4, reportId: RUN_ID_2, duplicate: true }));
     });
     const ids = [CLIENT_RUN_ID, CLIENT_RUN_ID_2];
     const runtime = new AgentV2Runtime({
@@ -1955,7 +2205,7 @@ describe('AgentV2Runtime transport', () => {
     const earlier = runtime.reportProblem(THREAD_ID, { messageId: MESSAGE_ID });
     for (let attempt = 0; attempt < 20 && !resolveEarlier; attempt += 1) await Promise.resolve();
     await expect(runtime.reportProblem(THREAD_ID, { comment: 'Later' })).rejects.toThrow();
-    resolveEarlier!(jsonResponse({ protocolVersion: 3, reportId: RUN_ID, duplicate: false }));
+    resolveEarlier!(jsonResponse({ protocolVersion: 4, reportId: RUN_ID, duplicate: false }));
     await earlier;
     await runtime.reportProblem(THREAD_ID, { comment: 'Later' });
     await runtime.getProblemReportAvailability();
@@ -1969,7 +2219,7 @@ describe('AgentV2Runtime transport', () => {
   it.each([
     ['takes them', () => Promise.resolve(featureCapabilitiesResponse('disabled')), true],
     ['turned them off', () => Promise.resolve(jsonResponse({
-      protocolVersion: 3, walletQuery: { status: 'disabled' }, problemReport: { status: 'disabled' },
+      protocolVersion: 4, walletQuery: { status: 'disabled' }, problemReport: { status: 'disabled' },
     })), false],
     ['cannot be reached', () => Promise.reject(new TypeError('Failed to fetch')), false],
   ] as const)('offers problem reports only while the server takes them: it %s', async (_case, respond, expected) => {
@@ -2007,7 +2257,7 @@ describe('AgentV2Runtime transport', () => {
       }
       if (url.endsWith(`/threads/${THREAD_ID}/clear`)) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           thread: threadSummary({ revision: 2 }),
           duplicate: false,
         }));
@@ -2042,12 +2292,12 @@ describe('AgentV2Runtime transport', () => {
     await runtime.destroy();
   });
 
-  it('keeps the loaded hint pool and picks starter hints anew on each call', async () => {
+  it('keeps the loaded hint pool and picks up to five starter hints anew on each call', async () => {
     const storage = createMemoryStorage();
     await storeIdentity(storage);
     const pool = compatibilityFixture.fixtures.find(({ schema }) => schema === 'AgentHintPoolResponseV2')!.values[0];
     const nextPool = {
-      protocolVersion: 3,
+      protocolVersion: 4,
       catalogVersion: 'agent-starter-hints-v2',
       items: [
         { id: 'news.today', group: 'market' },
@@ -2057,7 +2307,12 @@ describe('AgentV2Runtime transport', () => {
       ],
     };
     let poolRequestCount = 0;
+    let capabilitiesRequestCount = 0;
     let now = 0;
+    let resolveCapabilities!: (response: Response) => void;
+    const pendingCapabilities = new Promise<Response>((resolve) => {
+      resolveCapabilities = resolve;
+    });
     let resolveDelayedPool!: () => void;
     let markDelayedPoolRequested!: () => void;
     const delayedPoolRequested = new Promise<void>((resolve) => {
@@ -2076,6 +2331,14 @@ describe('AgentV2Runtime transport', () => {
         }
         return Promise.resolve(jsonResponse(pool));
       }
+      if (url.endsWith('/capabilities')) {
+        capabilitiesRequestCount += 1;
+        if (capabilitiesRequestCount === 1) return pendingCapabilities;
+        if (capabilitiesRequestCount === 2 || capabilitiesRequestCount === 4) {
+          return Promise.reject(new Error('offline'));
+        }
+        return Promise.resolve(featureCapabilitiesResponse('disabled'));
+      }
       return Promise.reject(new Error(`Unexpected URL ${url}`));
     }) as unknown as typeof fetch;
     const runtime = new AgentV2Runtime({
@@ -2089,6 +2352,7 @@ describe('AgentV2Runtime transport', () => {
     const randomSpy = jest.spyOn(Math, 'random');
 
     try {
+      const status = runtime.getSupportHandoffStatus();
       await expect(runtime.getStarterHints('funded')).rejects.toThrow();
       randomSpy.mockReturnValue(0);
       const first = await runtime.getStarterHints('funded');
@@ -2096,6 +2360,7 @@ describe('AgentV2Runtime transport', () => {
       const second = await runtime.getStarterHints('funded');
 
       expect(poolRequestCount).toBe(2);
+      expect(capabilitiesRequestCount).toBe(1);
       expect(first).toEqual({
         catalogVersion: 'agent-starter-hints-v2',
         items: [
@@ -2103,15 +2368,38 @@ describe('AgentV2Runtime transport', () => {
           { id: 'market.today', group: 'market' },
           { id: 'staking.yield', group: 'learn' },
           { id: 'action.send', group: 'action' },
+          { id: 'wallet.spending', group: 'wallet' },
         ],
       });
       expect(second.items.map(({ id }) => id)).toEqual([
-        'wallet.last_transfer', 'market.price', 'learn.multisend', 'receive.tokens',
+        'wallet.last_transfer', 'market.price', 'learn.fun_fact', 'receive.tokens', 'wallet.assets',
       ]);
+      // eslint-disable-next-line no-null/no-null
+      const coldHints = (await runtime.getStarterHints(undefined, null)).items;
+      expect(coldHints).toHaveLength(5);
+      expect(new Set(coldHints.map(({ id }) => id)).size).toBe(5);
+      expect(new Set(coldHints.map(({ group }) => group))).toEqual(new Set(['market', 'learn']));
+
+      // Hints can fail or load while the independent handoff probe is still pending
+      resolveCapabilities(jsonResponse({
+        protocolVersion: 4, walletQuery: { status: 'disabled' }, supportHandoff: { status: 'disabled' },
+      }));
+      await expect(status).resolves.toBe('disabled');
+
+      now = 5 * 60_000;
+      randomSpy.mockReturnValue(0);
+      const allHints = await runtime.getStarterHints('funded', undefined, true);
+      expect(capabilitiesRequestCount).toBe(1);
+      expect(allHints).not.toHaveProperty('supportHandoffStatus');
+      expect(allHints.items.slice(0, 5)).toEqual(first.items);
+      expect(allHints.items.length).toBeGreaterThan(first.items.length);
+      expect(new Set(allHints.items.map(({ id }) => id)).size).toBe(allHints.items.length);
 
       now = 10 * 60_000 - 1;
-      await runtime.getStarterHints('funded');
+      await expect(runtime.getStarterHints('funded')).resolves.toEqual(first);
       expect(poolRequestCount).toBe(2);
+      await expect(runtime.getSupportHandoffStatus()).resolves.toBe('disabled');
+      expect(capabilitiesRequestCount).toBe(2);
       now = 10 * 60_000;
       randomSpy.mockReturnValue(0);
       const delayed = runtime.getStarterHints('funded');
@@ -2120,12 +2408,19 @@ describe('AgentV2Runtime transport', () => {
       resolveDelayedPool();
       expect((await delayed).items.map(({ id }) => id)).toEqual(['news.today', 'learn.security', 'action.send']);
       expect((await runtime.getStarterHints('funded')).items.map(({ id }) => id))
-        .toEqual(['news.today', 'learn.security', 'action.swap']);
+        .toEqual(['news.today', 'learn.security', 'action.swap', 'action.send']);
       expect(poolRequestCount).toBe(3);
+      expect(capabilitiesRequestCount).toBe(2);
+
+      now = 15 * 60_000;
+      await expect(runtime.getSupportHandoffStatus()).resolves.toBeNull();
+      expect(capabilitiesRequestCount).toBe(3);
 
       now = 20 * 60_000;
       await expect(runtime.getStarterHints('funded')).rejects.toThrow();
       expect(poolRequestCount).toBe(4);
+      await expect(runtime.getSupportHandoffStatus()).resolves.toBeNull();
+      expect(capabilitiesRequestCount).toBe(4);
     } finally {
       randomSpy.mockRestore();
       await runtime.destroy();
@@ -2136,7 +2431,7 @@ describe('AgentV2Runtime transport', () => {
     const storage = createMemoryStorage();
     await storeIdentity(storage);
     const pool = {
-      protocolVersion: 3,
+      protocolVersion: 4,
       catalogVersion: 'agent-starter-hints-v2',
       items: [
         { id: 'news.today', group: 'market' },
@@ -2351,7 +2646,7 @@ describe('AgentV2Runtime transport', () => {
     await runtime.updateHostContext(receiveHost('ton'));
 
     await expect(runtime.getHints()).resolves.toEqual({
-      protocolVersion: 3,
+      protocolVersion: 4,
       catalogVersion: 'agent-starter-hints-v1',
       items: [
         { id: 'learn.security' },
@@ -2502,7 +2797,7 @@ describe('AgentV2Runtime transport', () => {
       requestedUrls.push(url);
       if (url.endsWith('/device-token')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           deviceId: DEVICE_ID,
           deviceToken: `adt_v2.${'a'.repeat(43)}`,
           expiresAt: DEVICE_TOKEN_EXPIRES_AT,
@@ -2544,7 +2839,7 @@ describe('AgentV2Runtime transport', () => {
     expect(runRequest).toHaveProperty('context.permissions', { agentConsentAccepted: true });
     expect(runRequest).toMatchObject({
       capabilities: {
-        protocolVersion: 3,
+        protocolVersion: 4,
         features: ['followups', 'sendRecipientWithoutAsset'],
       },
     });
@@ -2558,7 +2853,7 @@ describe('AgentV2Runtime transport', () => {
       const url = getRequestUrl(input);
       if (url.endsWith('/device-token')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           deviceId: DEVICE_ID,
           deviceToken: `adt_v2.${'a'.repeat(43)}`,
           expiresAt: DEVICE_TOKEN_EXPIRES_AT,
@@ -2686,7 +2981,7 @@ describe('AgentV2Runtime transport', () => {
       const fetchMock = jest.fn((input: string | URL | Request, init?: RequestInit) => {
         const url = getRequestUrl(input);
         if (url.endsWith('/device-token')) {
-          return Promise.resolve(jsonResponse({ protocolVersion: 3,
+          return Promise.resolve(jsonResponse({ protocolVersion: 4,
             deviceId: JSON.parse(init?.body as string).deviceId, deviceToken: `adt_v2.${'a'.repeat(43)}`,
             expiresAt: DEVICE_TOKEN_EXPIRES_AT }));
         }
@@ -2733,7 +3028,7 @@ describe('AgentV2Runtime transport', () => {
     const fetchMock = jest.fn((input: string | URL | Request, init?: RequestInit) => {
       const url = getRequestUrl(input);
       if (url.endsWith('/device-token')) {
-        return Promise.resolve(jsonResponse({ protocolVersion: 3,
+        return Promise.resolve(jsonResponse({ protocolVersion: 4,
           deviceId: JSON.parse(init?.body as string).deviceId, deviceToken: `adt_v2.${'a'.repeat(43)}`,
           expiresAt: DEVICE_TOKEN_EXPIRES_AT }));
       }
@@ -2765,7 +3060,7 @@ describe('AgentV2Runtime transport', () => {
       const url = getRequestUrl(input);
       if (url.endsWith('/device-token')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           deviceId: JSON.parse(init?.body as string).deviceId,
           deviceToken: `adt_v2.${'a'.repeat(43)}`,
           expiresAt: DEVICE_TOKEN_EXPIRES_AT,
@@ -2830,7 +3125,7 @@ describe('AgentV2Runtime transport', () => {
       const url = getRequestUrl(input);
       if (url.endsWith('/device-token')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           deviceId: JSON.parse(init?.body as string).deviceId,
           deviceToken: `adt_v2.${'a'.repeat(43)}`,
           expiresAt: DEVICE_TOKEN_EXPIRES_AT,
@@ -2904,7 +3199,7 @@ describe('AgentV2Runtime transport', () => {
       const url = getRequestUrl(input);
       if (url.endsWith('/device-token')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           deviceId: JSON.parse(init?.body as string).deviceId,
           deviceToken: `adt_v2.${'a'.repeat(43)}`,
           expiresAt: DEVICE_TOKEN_EXPIRES_AT,
@@ -2960,8 +3255,8 @@ describe('AgentV2Runtime transport', () => {
     const snapshot = walletSession.snapshot();
     const swapAction = {
       ...liveSwapAction(),
-      url: 'https://my.tt/swap?in=toncoin&out=btc&amount=10',
-      destinationAsset: { slug: 'btc', chain: 'bitcoin', symbol: 'BTC', decimals: 8 },
+      url: 'https://my.tt/swap?in=ton%3Anative&out=bitcoin%3Anative&amount=10',
+      destinationAsset: { tokenId: 'bitcoin:native', chain: 'bitcoin', symbol: 'BTC', decimals: 8 },
       contextBinding: {
         sessionId: snapshot.sessionId,
         revision: snapshot.revision,
@@ -2972,7 +3267,7 @@ describe('AgentV2Runtime transport', () => {
       const url = getRequestUrl(input);
       if (url.endsWith('/device-token')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           deviceId: JSON.parse(init?.body as string).deviceId,
           deviceToken: `adt_v2.${'a'.repeat(43)}`,
           expiresAt: DEVICE_TOKEN_EXPIRES_AT,
@@ -3014,9 +3309,9 @@ describe('AgentV2Runtime transport', () => {
     expect(execute).not.toHaveBeenCalled();
     expect(runtime.resolveAction(MESSAGE_ID, swapAction.id)).toEqual({
       kind: 'openSwap',
-      url: 'https://my.tt/swap?in=toncoin&out=btc&amount=10',
-      tokenInSlug: 'toncoin',
-      tokenOutSlug: 'btc',
+      url: 'https://my.tt/swap?in=ton%3Anative&out=bitcoin%3Anative&amount=10',
+      tokenInId: 'ton:native',
+      tokenOutId: 'bitcoin:native',
       amount: '10',
       amountSide: 'source',
     });
@@ -3027,15 +3322,15 @@ describe('AgentV2Runtime transport', () => {
     await storeIdentity(storage);
     const persistedAction = {
       ...persistedSwapAction(),
-      url: 'https://my.tt/swap?in=usdton&out=btc&amount=10',
-      destinationAsset: { slug: 'btc', chain: 'bitcoin', symbol: 'BTC', decimals: 8 },
+      url: `https://my.tt/swap?in=${TON_USDT_PARAM}&out=bitcoin%3Anative&amount=10`,
+      destinationAsset: { tokenId: 'bitcoin:native', chain: 'bitcoin', symbol: 'BTC', decimals: 8 },
       amount: { value: '10', valueType: 'decimal' as const, side: 'source' as const },
     };
     const fetchMock = jest.fn((input: string | URL | Request) => {
       const url = getRequestUrl(input);
       if (url.includes('/messages?')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           thread: threadSummary(),
           messages: [{
             id: MESSAGE_ID,
@@ -3066,9 +3361,9 @@ describe('AgentV2Runtime transport', () => {
 
     expect(runtime.resolveAction(MESSAGE_ID, persistedAction.id)).toEqual({
       kind: 'openSwap',
-      url: 'https://my.tt/swap?in=usdton&out=btc&amount=10',
-      tokenInSlug: 'usdton',
-      tokenOutSlug: 'btc',
+      url: `https://my.tt/swap?in=${TON_USDT_PARAM}&out=bitcoin%3Anative&amount=10`,
+      tokenInId: TON_USDT_TOKEN_ID,
+      tokenOutId: 'bitcoin:native',
       amount: '10',
       amountSide: 'source',
     });
@@ -3094,7 +3389,7 @@ describe('AgentV2Runtime transport', () => {
       const url = getRequestUrl(input);
       if (url.includes('/messages?')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           thread: threadSummary(),
           messages: [
             {
@@ -3142,7 +3437,7 @@ describe('AgentV2Runtime transport', () => {
       const url = getRequestUrl(input);
       if (url.includes('/messages?')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           thread: threadSummary(),
           messages: [{
             id: MESSAGE_ID,
@@ -3323,7 +3618,7 @@ describe('AgentV2Runtime transport', () => {
       const url = getRequestUrl(input);
       if (url.endsWith('/device-token')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           deviceId: JSON.parse(init?.body as string).deviceId,
           deviceToken: `adt_v2.${'a'.repeat(43)}`,
           expiresAt: DEVICE_TOKEN_EXPIRES_AT,
@@ -3395,7 +3690,7 @@ describe('AgentV2Runtime transport', () => {
       const url = getRequestUrl(input);
       if (url.endsWith('/device-token')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           deviceId: JSON.parse(init?.body as string).deviceId,
           deviceToken: `adt_v2.${'a'.repeat(43)}`,
           expiresAt: DEVICE_TOKEN_EXPIRES_AT,
@@ -3451,7 +3746,7 @@ describe('AgentV2Runtime transport', () => {
       const url = getRequestUrl(input);
       if (url.endsWith('/device-token')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           deviceId: DEVICE_ID,
           deviceToken: `adt_v2.${'a'.repeat(43)}`,
           expiresAt: DEVICE_TOKEN_EXPIRES_AT,
@@ -3549,7 +3844,7 @@ describe('AgentV2Runtime transport', () => {
       const url = getRequestUrl(input);
       if (url.endsWith('/device-token')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           deviceId: DEVICE_ID,
           deviceToken: `adt_v2.${'a'.repeat(43)}`,
           expiresAt: DEVICE_TOKEN_EXPIRES_AT,
@@ -3565,7 +3860,7 @@ describe('AgentV2Runtime transport', () => {
             textDelta('Partial response'),
           ])
           : jsonResponse({
-            protocolVersion: 3,
+            protocolVersion: 4,
             error: {
               code: 'run_replay_expired',
               retryable: false,
@@ -3626,7 +3921,7 @@ describe('AgentV2Runtime transport', () => {
       const url = getRequestUrl(input);
       if (url.endsWith('/device-token')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           deviceId: DEVICE_ID,
           deviceToken: `adt_v2.${'a'.repeat(43)}`,
           expiresAt: DEVICE_TOKEN_EXPIRES_AT,
@@ -3634,7 +3929,7 @@ describe('AgentV2Runtime transport', () => {
       }
       if (url.endsWith('/tool-results')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           runId: RUN_ID,
           toolCallId: TOOL_CALL_ID,
           clientToolResultId: TOOL_RESULT_ID,
@@ -3697,7 +3992,7 @@ describe('AgentV2Runtime transport', () => {
     }]);
 
     resolveExecution({
-      protocolVersion: 3,
+      protocolVersion: 4,
       runId: RUN_ID,
       threadId: THREAD_ID,
       toolCallId: TOOL_CALL_ID,
@@ -3739,7 +4034,7 @@ describe('AgentV2Runtime transport', () => {
         const request = JSON.parse(init?.body as string) as AgentToolResultRequestV2;
         toolResultRequests.push(request);
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           runId: RUN_ID,
           toolCallId: TOOL_CALL_ID,
           clientToolResultId: request.clientToolResultId,
@@ -3764,7 +4059,7 @@ describe('AgentV2Runtime transport', () => {
       call: AgentToolCall,
       context: AgentV2ToolExecutionContext,
     ): Promise<AgentToolResultRequestV2> => Promise.resolve({
-      protocolVersion: 3,
+      protocolVersion: 4,
       runId: context.runId,
       threadId: context.threadId,
       toolCallId: call.id,
@@ -3809,7 +4104,7 @@ describe('AgentV2Runtime transport', () => {
         const request = JSON.parse(init?.body as string) as AgentToolResultRequestV2;
         toolResultRequests.push(request);
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           runId: RUN_ID,
           toolCallId: TOOL_CALL_ID,
           clientToolResultId: request.clientToolResultId,
@@ -3861,7 +4156,7 @@ describe('AgentV2Runtime transport', () => {
 
     expect(execute).not.toHaveBeenCalled();
     expect(toolResultRequests).toEqual([{
-      protocolVersion: 3,
+      protocolVersion: 4,
       runId: RUN_ID,
       threadId: THREAD_ID,
       toolCallId: TOOL_CALL_ID,
@@ -3978,7 +4273,7 @@ describe('AgentV2Runtime transport', () => {
           toolResultRequest = request;
           resultSignal = init?.signal;
           return Promise.resolve(jsonResponse({
-            protocolVersion: 3,
+            protocolVersion: 4,
             runId: RUN_ID,
             toolCallId: TOOL_CALL_ID,
             clientToolResultId: request.clientToolResultId,
@@ -4057,7 +4352,7 @@ describe('AgentV2Runtime transport', () => {
           });
         }
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           runId: RUN_ID,
           toolCallId: TOOL_CALL_ID,
           clientToolResultId: TOOL_RESULT_ID,
@@ -4081,7 +4376,7 @@ describe('AgentV2Runtime transport', () => {
       call: AgentToolCall,
       context: AgentV2ToolExecutionContext,
     ): Promise<AgentToolResultRequestV2> => Promise.resolve({
-      protocolVersion: 3,
+      protocolVersion: 4,
       runId: context.runId,
       threadId: context.threadId,
       toolCallId: call.id,
@@ -4174,7 +4469,7 @@ describe('AgentV2Runtime transport', () => {
       const url = getRequestUrl(input);
       if (url.endsWith('/device-token')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           deviceId: DEVICE_ID,
           deviceToken: `adt_v2.${'a'.repeat(43)}`,
           expiresAt: DEVICE_TOKEN_EXPIRES_AT,
@@ -4185,7 +4480,7 @@ describe('AgentV2Runtime transport', () => {
         toolResultRequests.push(JSON.parse(init?.body as string));
         if (resultFetch <= 3) return Promise.reject(new TypeError('offline'));
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           runId: RUN_ID,
           toolCallId: TOOL_CALL_ID,
           clientToolResultId: TOOL_RESULT_ID,
@@ -4214,7 +4509,7 @@ describe('AgentV2Runtime transport', () => {
       context: AgentV2ToolExecutionContext,
     ): Promise<AgentToolResultRequestV2> => {
       return Promise.resolve({
-        protocolVersion: 3,
+        protocolVersion: 4,
         runId: context.runId,
         threadId: context.threadId,
         toolCallId: call.id,
@@ -4269,7 +4564,7 @@ describe('AgentV2Runtime transport', () => {
       const walletSession = new AgentV2WalletSession();
       const host: AgentV2HostContextSnapshot = { ...stakeHost(), timeZone: 'UTC', currencyRate: '1' };
       host.accounts[0].domainStates = { fungible: { state: 'fresh' } };
-      host.accounts[0].holdings = [{ asset: { slug: 'toncoin', chain: 'ton', symbol: 'TON', decimals: 9 },
+      host.accounts[0].holdings = [{ asset: { tokenId: 'ton:native', chain: 'ton', symbol: 'TON', decimals: 9 },
         balance: '7', valuationStatus: 'unpriced' }];
       walletSession.update(host);
       const snapshot = walletSession.snapshot();
@@ -4297,17 +4592,17 @@ describe('AgentV2Runtime transport', () => {
           requests.push(result);
           if (requests.length === 1 || failure === 'errorResult413') {
             if (failure === 'typedSizeError') {
-              return jsonResponse({ protocolVersion: 3,
+              return jsonResponse({ protocolVersion: 4,
                 error: { code: 'tool_result_too_large', retryable: false } }, 400);
             }
             if (failure === 'conflict409') {
-              return jsonResponse({ protocolVersion: 3, error: { code: 'invalid_request', retryable: false } }, 409);
+              return jsonResponse({ protocolVersion: 4, error: { code: 'invalid_request', retryable: false } }, 409);
             }
             return { ...jsonResponse({}, isSizeFailure ? 413 : 412),
               json: () => Promise.reject(new SyntaxError('Unexpected HTML')) };
           }
           if (requests.length <= 4) throw new TypeError('offline');
-          return jsonResponse({ protocolVersion: 3, runId: RUN_ID, toolCallId: TOOL_CALL_ID,
+          return jsonResponse({ protocolVersion: 4, runId: RUN_ID, toolCallId: TOOL_CALL_ID,
             clientToolResultId: result.clientToolResultId, accepted: true, duplicate: true });
         }
         if (url.endsWith('/runs')) {
@@ -4369,7 +4664,7 @@ describe('AgentV2Runtime transport', () => {
       const url = getRequestUrl(input);
       if (url.endsWith('/device-token')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           deviceId: JSON.parse(init?.body as string).deviceId,
           deviceToken: `adt_v2.${'a'.repeat(43)}`,
           expiresAt: DEVICE_TOKEN_EXPIRES_AT,
@@ -4377,7 +4672,7 @@ describe('AgentV2Runtime transport', () => {
       }
       if (url.endsWith('/tool-results')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           runId: RUN_ID,
           toolCallId: TOOL_CALL_ID,
           clientToolResultId: '77777777-7777-4777-8777-777777777778',
@@ -4391,7 +4686,7 @@ describe('AgentV2Runtime transport', () => {
       call: AgentToolCall,
       context: AgentV2ToolExecutionContext,
     ): Promise<AgentToolResultRequestV2> => Promise.resolve({
-      protocolVersion: 3,
+      protocolVersion: 4,
       runId: context.runId,
       threadId: context.threadId,
       toolCallId: call.id,
@@ -4549,7 +4844,7 @@ describe('AgentV2Runtime transport', () => {
 
     await expect(runtime.updateHostContext(receiveHost('tron'))).resolves.toBe(true);
     const internals = runtime as unknown as { walletSession: AgentV2WalletSession };
-    expect(internals.walletSession.buildContext().walletContext).toMatchObject({
+    expect(internals.walletSession.buildContext({ isAgentConsentAccepted: true }).walletContext).toMatchObject({
       mode: 'wallet',
       activeNetwork: 'tron',
     });
@@ -4564,7 +4859,7 @@ describe('AgentV2Runtime transport', () => {
       if (url.endsWith('/device-token')) {
         const body = JSON.parse(init?.body as string);
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           deviceId: body.deviceId,
           deviceToken: `adt_v2.${'a'.repeat(43)}`,
           expiresAt: DEVICE_TOKEN_EXPIRES_AT,
@@ -4642,7 +4937,7 @@ describe('AgentV2Runtime transport', () => {
       if (url.endsWith('/device-token')) {
         const body = JSON.parse(init?.body as string);
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           deviceId: body.deviceId,
           deviceToken: `adt_v2.${'a'.repeat(43)}`,
           expiresAt: DEVICE_TOKEN_EXPIRES_AT,
@@ -4671,7 +4966,7 @@ describe('AgentV2Runtime transport', () => {
                 activeAccountRef: requestBody.walletContext.activeAccount.accountRef,
               },
               productId: 'liquid',
-              asset: { slug: 'toncoin', chain: 'ton', symbol: 'TON', decimals: 9 },
+              asset: { tokenId: 'ton:native', chain: 'ton', symbol: 'TON', decimals: 9 },
               amount: { kind: 'exact', value: '10' },
               localDraftRequired: false,
               requiresConfirmation: false,
@@ -4707,7 +5002,7 @@ describe('AgentV2Runtime transport', () => {
     expect(runtime.resolveAction(MESSAGE_ID, actionId)).toEqual({
       kind: 'openStaking',
       productId: 'liquid',
-      tokenSlug: 'toncoin',
+      tokenId: 'ton:native',
       amount: { kind: 'exact', value: '10' },
     });
 
@@ -4718,7 +5013,7 @@ describe('AgentV2Runtime transport', () => {
     expect(runtime.resolveAction(MESSAGE_ID, actionId)).toEqual({
       kind: 'openStaking',
       productId: 'liquid',
-      tokenSlug: 'toncoin',
+      tokenId: 'ton:native',
       amount: { kind: 'exact', value: '10' },
     });
 
@@ -4729,7 +5024,7 @@ describe('AgentV2Runtime transport', () => {
     expect(runtime.resolveAction(MESSAGE_ID, actionId)).toEqual({
       kind: 'openStaking',
       productId: 'liquid',
-      tokenSlug: 'toncoin',
+      tokenId: 'ton:native',
       amount: { kind: 'exact', value: '10' },
     });
 
@@ -4745,7 +5040,7 @@ describe('AgentV2Runtime transport', () => {
     expect(runtime.resolveAction(MESSAGE_ID, actionId)).toEqual({
       kind: 'openStaking',
       productId: 'liquid',
-      tokenSlug: 'toncoin',
+      tokenId: 'ton:native',
       amount: { kind: 'exact', value: '10' },
     });
 
@@ -4768,7 +5063,7 @@ describe('AgentV2Runtime transport', () => {
     expect(runtime.resolveAction(MESSAGE_ID, actionId)).toEqual({
       kind: 'openStaking',
       productId: 'liquid',
-      tokenSlug: 'toncoin',
+      tokenId: 'ton:native',
       amount: { kind: 'exact', value: '10' },
     });
 
@@ -4780,7 +5075,7 @@ describe('AgentV2Runtime transport', () => {
     expect(runtime.resolveAction(MESSAGE_ID, actionId)).toEqual({
       kind: 'openStaking',
       productId: 'liquid',
-      tokenSlug: 'toncoin',
+      tokenId: 'ton:native',
       amount: { kind: 'exact', value: '10' },
     });
   });
@@ -4793,7 +5088,7 @@ describe('AgentV2Runtime transport', () => {
       const url = getRequestUrl(input);
       if (url.includes('/messages?')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           thread: threadSummary(),
           messages: [{
             id: MESSAGE_ID,
@@ -4810,7 +5105,7 @@ describe('AgentV2Runtime transport', () => {
               title: 'Review prepared action',
               effect: 'open_staking',
               productId: 'liquid',
-              asset: { slug: 'toncoin', chain: 'ton', symbol: 'TON', decimals: 9 },
+              asset: { tokenId: 'ton:native', chain: 'ton', symbol: 'TON', decimals: 9 },
               amount: { kind: 'all' },
               localDraftRequired: false,
               requiresConfirmation: false,
@@ -4835,7 +5130,7 @@ describe('AgentV2Runtime transport', () => {
     expect(runtime.resolveAction(MESSAGE_ID, TOOL_CALL_ID)).toEqual({
       kind: 'openStaking',
       productId: 'liquid',
-      tokenSlug: 'toncoin',
+      tokenId: 'ton:native',
       amount: { kind: 'all' },
     });
 
@@ -4858,7 +5153,7 @@ describe('AgentV2Runtime transport', () => {
       if (url.endsWith('/device-token')) {
         const body = JSON.parse(init?.body as string);
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           deviceId: body.deviceId,
           deviceToken: `adt_v2.${'a'.repeat(43)}`,
           expiresAt: DEVICE_TOKEN_EXPIRES_AT,
@@ -4950,7 +5245,7 @@ describe('AgentV2Runtime transport', () => {
       const url = getRequestUrl(input);
       if (url.includes('/messages?')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           thread: threadSummary(),
           messages: [{
             id: MESSAGE_ID,
@@ -5003,7 +5298,7 @@ describe('AgentV2Runtime transport', () => {
       const url = getRequestUrl(input);
       if (url.endsWith('/device-token')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           deviceId: JSON.parse(init?.body as string).deviceId,
           deviceToken: `adt_v2.${'a'.repeat(43)}`,
           expiresAt: DEVICE_TOKEN_EXPIRES_AT,
@@ -5176,7 +5471,7 @@ describe('AgentV2Runtime transport', () => {
       const thread = threadSummary({ revision: 3, messageCount: 2 });
       const updates: AgentV2ClientUpdate[] = [];
       const fetchMock = jest.fn(() => Promise.resolve(jsonResponse({
-        protocolVersion: 3,
+        protocolVersion: 4,
         runId: RUN_ID,
         state: 'cancelled',
         lastSequence: 5,
@@ -5309,8 +5604,8 @@ describe('AgentV2Runtime transport', () => {
       ...receiveHost('ton', false),
       isTestnet: false,
       swapAssetCatalog: [
-        { slug: 'toncoin', chain: 'ton' as const, symbol: 'TON', decimals: 9 },
-        { slug: 'usdton', chain: 'ton' as const, symbol: 'USDT', decimals: 6 },
+        { tokenId: 'ton:native', chain: 'ton' as const, symbol: 'TON', decimals: 9 },
+        { tokenId: TON_USDT_TOKEN_ID, chain: 'ton' as const, symbol: 'USDT', decimals: 6 },
       ],
     };
     await runtime.updateHostContext(host);
@@ -5379,7 +5674,7 @@ describe('AgentV2Runtime transport', () => {
     await messagesRequested;
     await runtime.updateHostContext({ ...host, isTestnet: to });
     resolveMessages(jsonResponse({
-      protocolVersion: 3,
+      protocolVersion: 4,
       thread: threadSummary(),
       messages: [{
         id: MESSAGE_ID,
@@ -5430,7 +5725,7 @@ describe('AgentV2Runtime transport', () => {
     await messagesRequested;
     await runtime.updateHostContext(receiveHost('tron'));
     resolveMessages(jsonResponse({
-      protocolVersion: 3,
+      protocolVersion: 4,
       thread: threadSummary(),
       messages: [{
         id: MESSAGE_ID,
@@ -5483,7 +5778,7 @@ describe('AgentV2Runtime transport', () => {
       }
       if (url.endsWith(`/threads/${THREAD_ID}/clear`)) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           thread: threadSummary({ revision: 2 }),
           duplicate: false,
         }));
@@ -5502,7 +5797,7 @@ describe('AgentV2Runtime transport', () => {
     await messagesRequested;
     await runtime.clearThread(THREAD_ID, 1);
     resolveMessages(jsonResponse({
-      protocolVersion: 3,
+      protocolVersion: 4,
       thread: threadSummary(),
       messages: [{
         id: MESSAGE_ID,
@@ -5538,15 +5833,15 @@ describe('AgentV2Runtime transport', () => {
         }
         if (url.endsWith(`/threads/${THREAD_ID}/clear`)) {
           return Promise.resolve(jsonResponse({
-            protocolVersion: 3, thread: threadSummary({ revision: 2 }), duplicate: false,
+            protocolVersion: 4, thread: threadSummary({ revision: 2 }), duplicate: false,
           }));
         }
         if (url.endsWith(`/threads/${THREAD_ID}/delete`)) {
-          return Promise.resolve(jsonResponse({ protocolVersion: 3, threadId: THREAD_ID, duplicate: false }));
+          return Promise.resolve(jsonResponse({ protocolVersion: 4, threadId: THREAD_ID, duplicate: false }));
         }
         if (url.endsWith(`/threads/${THREAD_ID}/update`)) {
           return Promise.resolve(jsonResponse({
-            protocolVersion: 3, thread: threadSummary({ title: 'Renamed chat' }),
+            protocolVersion: 4, thread: threadSummary({ title: 'Renamed chat' }),
           }));
         }
         return Promise.reject(new Error(`Unexpected URL ${url}`));
@@ -5565,7 +5860,7 @@ describe('AgentV2Runtime transport', () => {
       else if (operation === 'delete') await runtime.deleteThread(THREAD_ID);
       else await runtime.updateThread(THREAD_ID, { title: 'Renamed chat' });
       const thread = threadSummary({ id: THREAD_ID_2 });
-      resolveMessages(jsonResponse({ protocolVersion: 3, thread, messages: [] }));
+      resolveMessages(jsonResponse({ protocolVersion: 4, thread, messages: [] }));
 
       await expect(hydration).resolves.toEqual({ thread, messages: [], nextCursor: undefined });
       await runtime.destroy();
@@ -5581,7 +5876,7 @@ describe('AgentV2Runtime transport', () => {
       const url = getRequestUrl(input);
       if (url.includes('/messages?')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           thread: threadSummary(),
           messages: [{
             id: MESSAGE_ID,
@@ -5615,8 +5910,8 @@ describe('AgentV2Runtime transport', () => {
     await runtime.updateHostContext({
       ...host,
       swapAssetCatalog: [
-        { slug: 'toncoin', chain: 'ton', symbol: 'TON', decimals: 9 },
-        { slug: 'usdton', chain: 'ton', symbol: 'USDT', decimals: 6 },
+        { tokenId: 'ton:native', chain: 'ton', symbol: 'TON', decimals: 9 },
+        { tokenId: TON_USDT_TOKEN_ID, chain: 'ton', symbol: 'USDT', decimals: 6 },
       ],
     });
     expect(runtime.resolveAction(MESSAGE_ID, persistedActions[0].id)).toEqual({
@@ -5648,7 +5943,7 @@ describe('AgentV2Runtime transport', () => {
       if (url.endsWith('/runs')) {
         runRequests.push(JSON.parse(init?.body as string));
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           error: {
             code: 'rate_limited',
             retryable: true,
@@ -5726,7 +6021,7 @@ describe('AgentV2Runtime transport', () => {
       const url = getRequestUrl(input);
       if (url.endsWith('/device-token')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           deviceId: DEVICE_ID,
           deviceToken: `adt_v2.${'a'.repeat(43)}`,
           expiresAt: DEVICE_TOKEN_EXPIRES_AT,
@@ -5798,7 +6093,7 @@ describe('AgentV2Runtime transport', () => {
       const url = getRequestUrl(input);
       if (url.endsWith('/device-token')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           deviceId: JSON.parse(init?.body as string).deviceId,
           deviceToken: `adt_v2.${'a'.repeat(43)}`,
           expiresAt: DEVICE_TOKEN_EXPIRES_AT,
@@ -5903,7 +6198,7 @@ describe('AgentV2Runtime transport', () => {
       const url = getRequestUrl(input);
       if (url.endsWith('/device-token')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           deviceId: JSON.parse(init?.body as string).deviceId,
           deviceToken: `adt_v2.${'a'.repeat(43)}`,
           expiresAt: DEVICE_TOKEN_EXPIRES_AT,
@@ -5947,7 +6242,7 @@ describe('AgentV2Runtime transport', () => {
       const url = getRequestUrl(input);
       if (url.endsWith('/device-token')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           deviceId: JSON.parse(init?.body as string).deviceId,
           deviceToken: `adt_v2.${'a'.repeat(43)}`,
           expiresAt: DEVICE_TOKEN_EXPIRES_AT,
@@ -5991,7 +6286,7 @@ describe('AgentV2Runtime transport', () => {
       const url = getRequestUrl(input);
       if (url.endsWith('/device-token')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           deviceId: JSON.parse(init?.body as string).deviceId,
           deviceToken: `adt_v2.${'a'.repeat(43)}`,
           expiresAt: DEVICE_TOKEN_EXPIRES_AT,
@@ -6026,7 +6321,7 @@ describe('AgentV2Runtime transport', () => {
 
   it.each([
     { status: 503, body: JSON.stringify({
-      protocolVersion: 3,
+      protocolVersion: 4,
       error: { code: 'provider_unavailable', retryable: true },
     }) },
     { status: 502, body: '<html>Bad Gateway</html>' },
@@ -6039,7 +6334,7 @@ describe('AgentV2Runtime transport', () => {
       const url = getRequestUrl(input);
       if (url.endsWith('/device-token')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           deviceId: JSON.parse(init?.body as string).deviceId,
           deviceToken: `adt_v2.${'a'.repeat(43)}`,
           expiresAt: DEVICE_TOKEN_EXPIRES_AT,
@@ -6085,7 +6380,7 @@ describe('AgentV2Runtime transport', () => {
       const url = getRequestUrl(input);
       if (url.endsWith('/device-token')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           deviceId: JSON.parse(init?.body as string).deviceId,
           deviceToken: `adt_v2.${'a'.repeat(43)}`,
           expiresAt: DEVICE_TOKEN_EXPIRES_AT,
@@ -6139,14 +6434,14 @@ describe('AgentV2Runtime transport', () => {
       const url = getRequestUrl(input);
       if (url.endsWith('/device-token')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           deviceId: JSON.parse(init?.body as string).deviceId,
           deviceToken: `adt_v2.${'a'.repeat(43)}`,
           expiresAt: DEVICE_TOKEN_EXPIRES_AT,
         }));
       }
       return Promise.resolve(jsonResponse({
-        protocolVersion: 3,
+        protocolVersion: 4,
         error: {
           code: 'thread_not_found',
           retryable: false,
@@ -6185,7 +6480,7 @@ describe('AgentV2Runtime transport', () => {
       const url = getRequestUrl(input);
       if (url.endsWith('/device-token')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           deviceId: JSON.parse(init?.body as string).deviceId,
           deviceToken: `adt_v2.${'a'.repeat(43)}`,
           expiresAt: DEVICE_TOKEN_EXPIRES_AT,
@@ -6194,7 +6489,7 @@ describe('AgentV2Runtime transport', () => {
       if (url.endsWith('/capabilities')) return Promise.resolve(featureCapabilitiesResponse('disabled'));
       runRequests += 1;
       return Promise.resolve(jsonResponse({
-        protocolVersion: 3,
+        protocolVersion: 4,
         error: {
           code: 'thread_revision_conflict',
           retryable: true,
@@ -6235,7 +6530,7 @@ describe('AgentV2Runtime transport', () => {
       const url = getRequestUrl(input);
       if (url.endsWith('/device-token')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           deviceId: JSON.parse(init?.body as string).deviceId,
           deviceToken: `adt_v2.${'a'.repeat(43)}`,
           expiresAt: DEVICE_TOKEN_EXPIRES_AT,
@@ -6282,7 +6577,7 @@ describe('AgentV2Runtime transport', () => {
       const url = getRequestUrl(input);
       if (url.endsWith('/device-token')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           deviceId: JSON.parse(init?.body as string).deviceId,
           deviceToken: `adt_v2.${'a'.repeat(43)}`,
           expiresAt: DEVICE_TOKEN_EXPIRES_AT,
@@ -6294,17 +6589,17 @@ describe('AgentV2Runtime transport', () => {
         ...(init?.body ? { body: JSON.parse(init.body as string) } : {}),
       });
       if (url.includes('/messages?')) {
-        return Promise.resolve(jsonResponse({ protocolVersion: 3, thread: threadSummary(), messages: [] }));
+        return Promise.resolve(jsonResponse({ protocolVersion: 4, thread: threadSummary(), messages: [] }));
       }
       if (url.endsWith('/clear')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           thread: threadSummary({ revision: 2 }),
           duplicate: false,
         }));
       }
       if (url.endsWith('/threads/default')) {
-        return Promise.resolve(jsonResponse({ protocolVersion: 3, thread: threadSummary(), created: false }));
+        return Promise.resolve(jsonResponse({ protocolVersion: 4, thread: threadSummary(), created: false }));
       }
       throw new Error(`Unexpected request: ${url}`);
     }) as unknown as typeof fetch;
@@ -6329,13 +6624,32 @@ describe('AgentV2Runtime transport', () => {
         url: `https://agent.test/api/v2/threads/${THREAD_ID}/clear`,
         method: 'POST',
         body: {
-          protocolVersion: 3,
+          protocolVersion: 4,
           expectedThreadRevision: 1,
           clientOperationId: expect.any(String),
         },
       },
       { url: `https://agent.test/api/v2/threads/${THREAD_ID}/messages?limit=100` },
     ]);
+  });
+
+  it.each([
+    ['a private key', '0123456789abcdef'.repeat(4)],
+    ['a part of a recovery phrase', 'abandon ability able about above absent'],
+  ])('finds no chats for a search with %s and keeps it on the device', async (_, query) => {
+    const storage = createMemoryStorage();
+    await storeIdentity(storage);
+    const fetchMock = jest.fn(() => Promise.resolve(jsonResponse({ protocolVersion: 4, threads: [] })));
+    const runtime = new AgentV2Runtime({
+      storage,
+      baseUrl: 'https://agent.test/api/v2',
+      fetch: fetchMock as unknown as typeof fetch,
+      onUpdate: jest.fn(),
+    });
+    await runtime.acceptConsent();
+
+    await expect(runtime.listThreads({ query })).resolves.toEqual({ protocolVersion: 4, threads: [] });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('lists chat threads with an escaped search and cursor, and preserves thread previews', async () => {
@@ -6348,7 +6662,7 @@ describe('AgentV2Runtime transport', () => {
       thread: threadSummary({ id: THREAD_ID_2 }),
     }];
     const fetchMock = jest.fn((_input: string | URL | Request, _init?: RequestInit) => Promise.resolve(jsonResponse({
-      protocolVersion: 3, threads, nextCursor: 'next_page-token',
+      protocolVersion: 4, threads, nextCursor: 'next_page-token',
     })));
     const runtime = new AgentV2Runtime({
       storage,
@@ -6359,7 +6673,7 @@ describe('AgentV2Runtime transport', () => {
     await runtime.acceptConsent();
 
     await expect(runtime.listThreads({ cursor: 'page/+?=&', limit: 20, query: '  TON & staking/💎  ' }))
-      .resolves.toEqual({ protocolVersion: 3, threads, nextCursor: 'next_page-token' });
+      .resolves.toEqual({ protocolVersion: 4, threads, nextCursor: 'next_page-token' });
     await runtime.listThreads();
     await runtime.listThreads({ cursor: '', query: '   ' });
     await runtime.listThreads({ query: '' });
@@ -6402,7 +6716,7 @@ describe('AgentV2Runtime transport', () => {
       discussion: { threadId: THREAD_ID, icon: '📰' },
     }];
     const fetchMock = jest.fn((_input: string | URL | Request, _init?: RequestInit) => Promise.resolve(jsonResponse({
-      protocolVersion: 3, locale: 'en', items, nextCursor: 'next-page',
+      protocolVersion: 4, locale: 'en', items, nextCursor: 'next-page',
     })));
     const runtime = new AgentV2Runtime({
       storage,
@@ -6440,7 +6754,7 @@ describe('AgentV2Runtime transport', () => {
       total: 3,
     }];
     const fetchMock = jest.fn((_input: string | URL | Request, _init?: RequestInit) => Promise.resolve(jsonResponse({
-      protocolVersion: 3, locale: 'ru', items: [], digests,
+      protocolVersion: 4, locale: 'ru', items: [], digests,
     })));
     const runtime = new AgentV2Runtime({
       storage,
@@ -6487,12 +6801,12 @@ describe('AgentV2Runtime transport', () => {
   it.each([
     {
       status: 503,
-      response: { protocolVersion: 3, error: { code: 'news_unavailable', retryable: true } },
+      response: { protocolVersion: 4, error: { code: 'news_unavailable', retryable: true } },
       error: { code: 'news_unavailable' },
     },
     {
       status: 200,
-      response: { protocolVersion: 3, locale: 'ru', items: [], digests: [{}] },
+      response: { protocolVersion: 4, locale: 'ru', items: [], digests: [{}] },
       error: { name: 'AgentV2ContractError' },
     },
   ])('rejects a news feed page after an HTTP $status response', async ({ status, response, error }) => {
@@ -6523,17 +6837,17 @@ describe('AgentV2Runtime transport', () => {
       const url = getRequestUrl(input);
       if (url.endsWith('/device-token')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3, deviceId: DEVICE_ID, deviceToken: `adt_v2.${'a'.repeat(43)}`,
+          protocolVersion: 4, deviceId: DEVICE_ID, deviceToken: `adt_v2.${'a'.repeat(43)}`,
           expiresAt: DEVICE_TOKEN_EXPIRES_AT,
         }));
       }
       if (url.endsWith('/threads')) {
-        return Promise.resolve(jsonResponse({ protocolVersion: 3, thread, created: true }));
+        return Promise.resolve(jsonResponse({ protocolVersion: 4, thread, created: true }));
       }
       if (url.includes('/messages?')) {
-        return Promise.resolve(jsonResponse({ protocolVersion: 3, thread, messages: [] }));
+        return Promise.resolve(jsonResponse({ protocolVersion: 4, thread, messages: [] }));
       }
-      return Promise.resolve(jsonResponse({ protocolVersion: 3, locale: 'ru', items: [] }));
+      return Promise.resolve(jsonResponse({ protocolVersion: 4, locale: 'ru', items: [] }));
     });
     const runtime = new AgentV2Runtime({
       storage,
@@ -6560,19 +6874,20 @@ describe('AgentV2Runtime transport', () => {
       ]);
       // The device registers with its random id alone, the discussion with its news reference alone, and the feed and
       // the messages are read without a body
-      expect(JSON.parse(requests[0].init!.body as string)).toEqual({ protocolVersion: 3, deviceId: DEVICE_ID });
+      expect(JSON.parse(requests[0].init!.body as string)).toEqual({ protocolVersion: 4, deviceId: DEVICE_ID });
       expect(requests[1].init?.body).toBeUndefined();
       expect(JSON.parse(requests[2].init!.body as string)).toEqual({
-        protocolVersion: 3, news: { eventId: 307, locale: 'ru' },
+        protocolVersion: 4, news: { eventId: 307, locale: 'ru' },
       });
       expect(requests[3].init?.body).toBeUndefined();
       const sent = JSON.stringify(requests.map(({ url, init }) => [
         url, init?.body, [...new Headers(init?.headers).entries()],
       ]));
       ['view-account', 'EQ-view', 'T-view'].forEach((walletValue) => expect(sent).not.toContain(walletValue));
-      // Everything else stays behind consent
-      await expect(runtime.listThreads()).rejects.toThrow('Agent V2 consent is required');
-      await expect(runtime.createThread()).rejects.toThrow('Agent V2 consent is required');
+      // The Agent's own state stays behind consent
+      await expect(runtime.getAvailability()).rejects.toMatchObject({ code: 'consent_required' });
+      await expect(runtime.getUserQuota()).rejects.toMatchObject({ code: 'consent_required' });
+      await expect(runtime.getProblemReportAvailability()).rejects.toMatchObject({ code: 'consent_required' });
       expect(fetchMock).toHaveBeenCalledTimes(4);
     } finally {
       await runtime.destroy();
@@ -6600,8 +6915,8 @@ describe('AgentV2Runtime transport', () => {
     };
     const fetchMock = jest.fn((input: string | URL | Request, _init?: RequestInit) => Promise.resolve(
       getRequestUrl(input).includes('/messages?')
-        ? jsonResponse({ protocolVersion: 3, thread, messages: [post] })
-        : jsonResponse({ protocolVersion: 3, thread, created: true }),
+        ? jsonResponse({ protocolVersion: 4, thread, messages: [post] })
+        : jsonResponse({ protocolVersion: 4, thread, created: true }),
     ));
     const runtime = new AgentV2Runtime({
       storage,
@@ -6614,17 +6929,17 @@ describe('AgentV2Runtime transport', () => {
       await expect(runtime.getMessages(THREAD_ID)).resolves.toMatchObject({ thread: { digest }, messages: [post] });
 
       expect(fetchMock.mock.calls.map(([input, init]) => [getRequestUrl(input), init?.body])).toEqual([
-        ['https://agent.test/api/v2/threads', JSON.stringify({ protocolVersion: 3, digest: { id: digest.id } })],
+        ['https://agent.test/api/v2/threads', JSON.stringify({ protocolVersion: 4, digest: { id: digest.id } })],
         [`https://agent.test/api/v2/threads/${THREAD_ID}/messages?limit=100`, undefined],
       ]);
-      await expect(runtime.createThread()).rejects.toThrow('Agent V2 consent is required');
+      await expect(runtime.getAvailability()).rejects.toMatchObject({ code: 'consent_required' });
       expect(fetchMock).toHaveBeenCalledTimes(2);
     } finally {
       await runtime.destroy();
     }
   });
 
-  it('reads only a news discussion\'s messages before consent, taking no actions of another thread', async () => {
+  it('reads the messages of any thread before consent, taking their actions', async () => {
     const storage = createMemoryStorage();
     await storeIdentity(storage);
     const news = { eventId: 307, headline: 'Headline', publishedAt: '2026-10-19T08:00:00.000Z' };
@@ -6634,7 +6949,7 @@ describe('AgentV2Runtime transport', () => {
       const isNews = url.includes(THREAD_ID_2);
       const threadId = isNews ? THREAD_ID_2 : THREAD_ID;
       return Promise.resolve(jsonResponse({
-        protocolVersion: 3,
+        protocolVersion: 4,
         thread: threadSummary({ id: threadId, ...(isNews && { news, messageCount: 1 }) }),
         messages: [{
           id: isNews ? MESSAGE_ID_2 : MESSAGE_ID,
@@ -6656,13 +6971,792 @@ describe('AgentV2Runtime transport', () => {
     });
     try {
       await runtime.updateHostContext(receiveHost('ton'));
-      await expect(runtime.getMessages(THREAD_ID)).rejects.toThrow('Agent V2 consent is required');
-      expect(runtime.resolveAction(MESSAGE_ID, action.id)).toEqual({ kind: 'inactive' });
+      await expect(runtime.getMessages(THREAD_ID)).resolves.toMatchObject({ thread: { id: THREAD_ID } });
+      expect(runtime.resolveAction(MESSAGE_ID, action.id)).toEqual({ kind: 'openDapp', url: action.url });
       await expect(runtime.getMessages(THREAD_ID_2)).resolves.toMatchObject({ thread: { news } });
       expect(runtime.resolveAction(MESSAGE_ID_2, action.id)).toEqual({ kind: 'openDapp', url: action.url });
     } finally {
       await runtime.destroy();
     }
+  });
+
+  describe('support without consent', () => {
+    const THREAD_ID_3 = '44444444-4444-4444-8444-444444444446';
+    const OPERATOR_MESSAGE_ID = '55555555-5555-4555-8555-555555555558';
+    const NO_CONSENT_REQUEST = {
+      context: { permissions: { agentConsentAccepted: false } },
+      capabilities: {
+        protocolVersion: 4, supportedActions: ['openDapp'],
+        features: ['followups', 'supportHandoff', 'supportTicketOpenElsewhere'],
+      },
+      walletContext: { mode: 'none', reason: 'noConsent' },
+    };
+
+    function supportHost() {
+      const host: AgentV2HostContextSnapshot = { ...receiveHost('ton'), timeZone: 'UTC' };
+      host.uiCapabilities.supportsSupportHandoff = true;
+      host.uiCapabilities.supportsSupportTicketOpenElsewhere = true;
+      return host;
+    }
+
+    // Answers a run the way the server does: a support request through the Agent, any other run as a message delivered
+    // to support
+    function supportRunResponse(request: AgentRunRequestWireV2, runId: string) {
+      const threadId = request.threadId ?? THREAD_ID;
+      const messageId = request.input.kind === 'regenerate' ? MESSAGE_ID_3 : request.input.message.id;
+      const start = boundEvent(runId, {
+        type: 'run_start', sequence: 1, clientRunId: request.clientRunId, threadId, threadRevision: 2,
+      });
+      if (request.entryPoint?.kind !== 'supportRequest') {
+        return ndjsonResponse([start, boundEvent(runId, {
+          type: 'message_end', sequence: 2, messageId, finishReason: 'delivered_to_support',
+        })]);
+      }
+      return ndjsonResponse([
+        start,
+        boundEvent(runId, {
+          type: 'tool_call',
+          sequence: 2,
+          toolCall: {
+            id: TOOL_CALL_ID,
+            name: 'wallet.data.query',
+            arguments: {
+              operation: 'account.inventory', accountSelector: { kind: 'current' }, chains: [],
+              includePublicAddressReason: 'support_handoff',
+            },
+            scopes: ['wallet.data.read'],
+            timeoutMs: 1_000,
+            walletContextSession: {
+              sessionId: WALLET_SESSION_ID, revision: 1, accountScope: 'current',
+              activeAccountRef: 'current', activeNetwork: 'ton',
+            },
+            intentSource: { kind: 'userMessage', messageId },
+          },
+        }),
+        boundEvent(runId, {
+          type: 'thread',
+          sequence: 3,
+          thread: threadSummary({ id: threadId, revision: 3, support: { state: 'waiting' } }),
+        }),
+        boundEvent(runId, {
+          type: 'message_start', sequence: 4, messageId: MESSAGE_ID_3, role: 'assistant', contentKind: 'markdown',
+        }),
+        boundEvent(runId, { type: 'message_end', sequence: 5, messageId: MESSAGE_ID_3, finishReason: 'complete' }),
+      ]);
+    }
+
+    async function setup(threads: Record<string, unknown>[], {
+      runResponse = supportRunResponse,
+      capabilitiesResponse = () => featureCapabilitiesResponse('available'),
+      now,
+      wait,
+    }: {
+      runResponse?: typeof supportRunResponse;
+      capabilitiesResponse?: () => Response;
+      now?: () => number;
+      wait?: (milliseconds: number, signal: AbortSignal) => Promise<void>;
+    } = {}) {
+      const storage = createMemoryStorage();
+      await storeIdentity(storage);
+      const requests: { url: string; body?: string }[] = [];
+      const runRequests: AgentRunRequestWireV2[] = [];
+      const toolResults: AgentToolResultRequestV2[] = [];
+      let messagesPage: unknown;
+      const fetchMock = jest.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = getRequestUrl(input);
+        const body = init?.body as string | undefined;
+        requests.push({ url, body });
+        if (url.endsWith('/capabilities')) return Promise.resolve(capabilitiesResponse());
+        if (url.includes('/hints')) return Promise.resolve(disabledHintsResponse());
+        if (url.endsWith('/wallet-snapshots')) return Promise.reject(new Error('The wallet is synchronized'));
+        if (url.endsWith('/threads') && init?.method === 'POST') {
+          return Promise.resolve(jsonResponse({ protocolVersion: 4, thread: threadSummary(), created: true }));
+        }
+        if (url.endsWith('/threads')) {
+          return Promise.resolve(jsonResponse({ protocolVersion: 4, threads: threads.map((thread) => ({ thread })) }));
+        }
+        if (url.includes('/messages?')) return Promise.resolve(jsonResponse(messagesPage));
+        if (url.endsWith('/feedback')) return Promise.resolve(jsonResponse({ protocolVersion: 4, feedback: 'like' }));
+        if (url.endsWith('/tool-results')) {
+          const result = JSON.parse(body!) as AgentToolResultRequestV2;
+          toolResults.push(result);
+          return Promise.resolve(jsonResponse({
+            protocolVersion: 4, runId: result.runId, toolCallId: result.toolCallId,
+            clientToolResultId: result.clientToolResultId, accepted: true, duplicate: false,
+          }));
+        }
+        if (url.endsWith('/runs')) {
+          const request = JSON.parse(body!) as AgentRunRequestWireV2;
+          runRequests.push(request);
+          return Promise.resolve(runResponse(request, runRequests.length === 1 ? RUN_ID : RUN_ID_2));
+        }
+        return Promise.reject(new Error(`Unexpected URL ${url}`));
+      });
+      const walletSession = new AgentV2WalletSession();
+      const onUpdate = jest.fn();
+      const runtime = new AgentV2Runtime({
+        storage, baseUrl: 'https://agent.test/api/v2', fetch: fetchMock as unknown as typeof fetch,
+        onUpdate, walletSession, wait: wait ?? (() => Promise.resolve()), now,
+      });
+      // Wired as the SDK wires it
+      runtime.setToolExecutor(new AgentV2WalletToolDispatcher({
+        session: walletSession, getConsent: () => runtime.getConsent(), randomUuid: () => TOOL_RESULT_ID,
+      }));
+      await runtime.updateHostContext(supportHost());
+      await runtime.getHints();
+      await runtime.setChatActive(true);
+      return {
+        runtime, fetchMock, requests, runRequests, toolResults, storage, walletSession, onUpdate,
+        setMessagesPage(page: unknown) {
+          messagesPage = page;
+        },
+      };
+    }
+
+    it('refuses opening support when disabled and delivers replies to existing support', async () => {
+      let isSupportHandoffEnabled = true;
+      const capabilitiesResponse = jest.fn(() => jsonResponse({
+        protocolVersion: 4,
+        walletQuery: { status: 'disabled' },
+        supportHandoff: { status: isSupportHandoffEnabled ? 'available' : 'disabled' },
+      }));
+      const { runtime, onUpdate, runRequests } = await setup([
+        threadSummary({ id: THREAD_ID_2, support: { state: 'waiting' } }),
+      ], { capabilitiesResponse, now: () => 0 });
+      try {
+        await runtime.listThreads();
+        await expect(runtime.getSupportHandoffStatus()).resolves.toBe('available');
+        expect(capabilitiesResponse).toHaveBeenCalledTimes(1);
+        isSupportHandoffEnabled = false;
+
+        await expect(runtime.startRun({
+          expectedThreadRevision: 1, entryPoint: { kind: 'supportRequest', source: 'menu' },
+          input: { kind: 'append', text: 'Contact support.' },
+        })).resolves.toMatchObject({ state: 'failed' });
+        expect(runRequests).toHaveLength(0);
+        expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({
+          kind: 'runFailed', code: 'invalid_request', retryable: false,
+        }));
+
+        await expect(runtime.startRun({
+          threadId: THREAD_ID_2, expectedThreadRevision: 1, input: { kind: 'append', text: 'Are you there?' },
+        })).resolves.toMatchObject({ state: 'completed' });
+        expect(runRequests.map(({ threadId }) => threadId)).toEqual([THREAD_ID_2]);
+        expect(capabilitiesResponse).toHaveBeenCalledTimes(2);
+      } finally {
+        await runtime.destroy();
+      }
+    });
+
+    it('routes a support ticket conflict through the source chat with its destination thread', async () => {
+      const { runtime, onUpdate } = await setup([], {
+        runResponse: () => jsonResponse({
+          protocolVersion: 4,
+          error: { code: 'support_ticket_open_elsewhere', retryable: false, threadId: THREAD_ID_2 },
+        }, 409),
+      });
+      try {
+        await expect(runtime.startRun({
+          threadId: THREAD_ID, expectedThreadRevision: 1,
+          entryPoint: { kind: 'supportRequest', source: 'menu' },
+          input: { kind: 'append', text: 'Contact support.' },
+        })).resolves.toMatchObject({ state: 'failed', runId: undefined });
+        expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({
+          kind: 'runFailed', threadId: THREAD_ID, supportThreadId: THREAD_ID_2,
+          code: 'support_ticket_open_elsewhere', retryable: false,
+        }));
+      } finally {
+        await runtime.destroy();
+      }
+    });
+
+    it('asks support, writes to it and rates its answer, telling it nothing about the wallet', async () => {
+      const { runtime, requests, runRequests, toolResults, walletSession, setMessagesPage } = await setup([
+        threadSummary({ id: THREAD_ID_2, revision: 4, messageCount: 3, support: { state: 'operator' } }),
+      ]);
+      try {
+        await expect(runtime.listThreads()).resolves.toMatchObject({ threads: [{ thread: { id: THREAD_ID_2 } }] });
+        await expect(runtime.createThread()).resolves.toMatchObject({ thread: { id: THREAD_ID } });
+        await expect(runtime.startRun({
+          threadId: THREAD_ID, expectedThreadRevision: 1, entryPoint: { kind: 'supportRequest', source: 'menu' },
+          input: { kind: 'append', text: 'I need help' },
+        })).resolves.toMatchObject({ state: 'completed' });
+        // The support request's run left the thread waiting for an operator
+        await expect(runtime.startRun({
+          threadId: THREAD_ID, expectedThreadRevision: 3, input: { kind: 'append', text: 'Are you there?' },
+        })).resolves.toMatchObject({ state: 'completed' });
+        // The chat list told that an operator answers this one
+        await expect(runtime.startRun({
+          threadId: THREAD_ID_2, expectedThreadRevision: 4, input: { kind: 'append', text: 'Thank you' },
+        })).resolves.toMatchObject({ state: 'completed' });
+        setMessagesPage({
+          protocolVersion: 4,
+          thread: threadSummary({ revision: 5, messageCount: 4, support: { state: 'operator' } }),
+          messages: [
+            {
+              id: MESSAGE_ID, threadId: THREAD_ID, role: 'event', status: 'complete', code: 'support_requested',
+              createdAt: '2026-08-18T11:00:00.000Z',
+            },
+            {
+              id: MESSAGE_ID_2, threadId: THREAD_ID, role: 'event', status: 'complete', code: 'operator_joined',
+              createdAt: '2026-08-18T11:59:00.000Z', author: { operatorId: 'operator-id', name: 'Alice' },
+            },
+            {
+              id: OPERATOR_MESSAGE_ID, threadId: THREAD_ID, role: 'operator', status: 'complete', text: 'Hello',
+              createdAt: '2026-08-18T12:00:00.000Z', author: { operatorId: 'operator-id', name: 'Alice' },
+            },
+          ],
+        });
+        await expect(runtime.getMessages(THREAD_ID)).resolves.toMatchObject({ messages: [
+          { role: 'event', code: 'support_requested' },
+          { role: 'event', code: 'operator_joined' },
+          { role: 'operator', text: 'Hello' },
+        ] });
+        await expect(runtime.setMessageFeedback(THREAD_ID, OPERATOR_MESSAGE_ID, 'like'))
+          .resolves.toEqual({ protocolVersion: 4, feedback: 'like' });
+        expect(requests).toContainEqual({
+          url: `https://agent.test/api/v2/threads/${THREAD_ID}/messages/${OPERATOR_MESSAGE_ID}/feedback`,
+          body: JSON.stringify({ protocolVersion: 4, feedback: 'like' }),
+        });
+        await settle();
+
+        expect(runRequests.map(({ threadId, entryPoint }) => [threadId, entryPoint?.kind])).toEqual([
+          [THREAD_ID, 'supportRequest'], [THREAD_ID, undefined], [THREAD_ID_2, undefined],
+        ]);
+        // Only the support request tells the operator about the app
+        expect(runRequests[0].context).toMatchObject({
+          supportContext: { network: 'mainnet', recentErrors: expect.any(Array) },
+        });
+        expect(runRequests[1].context).not.toHaveProperty('supportContext');
+        runRequests.forEach((request) => {
+          expect(request.context.permissions).toEqual(NO_CONSENT_REQUEST.context.permissions);
+          expect(request.walletContext).toEqual(NO_CONSENT_REQUEST.walletContext);
+          expect(request.capabilities).toEqual(NO_CONSENT_REQUEST.capabilities);
+          expect(request).not.toHaveProperty('walletSnapshotRef');
+          expect(request.context).not.toHaveProperty('activeWalletChains');
+          expect(request.context).not.toHaveProperty('timeZone');
+        });
+        // The wallet query that would give support the wallet's addresses is refused
+        expect(toolResults).toEqual([expect.objectContaining({
+          toolCallId: TOOL_CALL_ID, status: 'rejected', error: { code: 'consent_required', retryable: false },
+        })]);
+        expect(requests.map(({ url }) => url)).not.toContain('https://agent.test/api/v2/wallet-snapshots');
+        const sent = JSON.stringify(requests);
+        ['view-account', 'EQ-view', 'T-view'].forEach((walletValue) => expect(sent).not.toContain(walletValue));
+
+        // With the consent a support request goes with the wallet
+        await runtime.acceptConsent();
+        await expect(runtime.startRun({
+          threadId: THREAD_ID_2, expectedThreadRevision: 4, entryPoint: { kind: 'supportRequest', source: 'menu' },
+          input: { kind: 'append', text: 'I need help again' },
+        })).resolves.toMatchObject({ state: 'completed' });
+        expect(runRequests[3]).toMatchObject({
+          entryPoint: { kind: 'supportRequest' },
+          context: { permissions: { agentConsentAccepted: true }, timeZone: 'UTC' },
+        });
+        const wallet = walletSession.snapshot();
+        expect(runRequests[3].walletContext).toEqual({
+          mode: 'wallet',
+          sessionId: wallet.sessionId,
+          revision: wallet.revision,
+          activeAccount: {
+            accountRef: wallet.accountRefs.get('view-account'),
+            state: 'active',
+            isViewOnly: true,
+            chains: ['ton', 'tron'],
+            supportedActions: ['send', 'receive'],
+          },
+          activeNetwork: 'ton',
+        });
+      } finally {
+        await runtime.destroy();
+      }
+    });
+
+    it.each([
+      ['a new chat', { input: { kind: 'append', text: 'Hello' } }],
+      ['a starter hint', {
+        entryPoint: { kind: 'emptyState', surface: 'agentTab', hintId: 'wallet.assets' },
+        input: { kind: 'append', text: 'What do I hold?' },
+      }],
+      ['a chat without support', { threadId: THREAD_ID, input: { kind: 'append', text: 'Hello' } }],
+      ['a chat whose support closed', { threadId: THREAD_ID_2, input: { kind: 'append', text: 'Hello' } }],
+      ['a chat not read yet', {
+        threadId: '44444444-4444-4444-8444-444444444447', input: { kind: 'append', text: 'Hello' },
+      }],
+      ['an edit in a chat with support', {
+        threadId: THREAD_ID_3, input: { kind: 'edit', targetUserMessageId: MESSAGE_ID, text: 'Hello' },
+      }],
+      ['a regenerated answer in a chat with support', {
+        threadId: THREAD_ID_3, input: { kind: 'regenerate', targetAssistantMessageId: MESSAGE_ID },
+      }],
+    ] as const)('asks for consent before a run to the Agent from %s, sending nothing', async (_name, command) => {
+      const { runtime, fetchMock, runRequests } = await setup([
+        threadSummary(),
+        threadSummary({ id: THREAD_ID_2, support: { state: 'closed' } }),
+        threadSummary({ id: THREAD_ID_3, support: { state: 'waiting' } }),
+      ]);
+      try {
+        await runtime.listThreads();
+        fetchMock.mockClear();
+
+        await expect(runtime.startRun({ expectedThreadRevision: 1, ...command }))
+          .rejects.toMatchObject({ code: 'consent_required' });
+        await settle();
+        expect(fetchMock).not.toHaveBeenCalled();
+
+        // With the consent the same run goes with the wallet
+        await runtime.acceptConsent();
+        await expect(runtime.startRun({ expectedThreadRevision: 1, ...command }))
+          .resolves.toMatchObject({ state: 'completed' });
+        expect(runRequests).toEqual([expect.objectContaining({
+          context: expect.objectContaining({ permissions: { agentConsentAccepted: true }, timeZone: 'UTC' }),
+          walletContext: expect.objectContaining({ mode: 'wallet', activeNetwork: 'ton' }),
+        })]);
+      } finally {
+        await runtime.destroy();
+      }
+    });
+
+    it('refuses an automatic retry of a message to support that closed while the retry waited', async () => {
+      let closeSupport!: () => Promise<void>;
+      const { runtime, runRequests, setMessagesPage } = await setup(
+        [threadSummary({ support: { state: 'waiting' } })],
+        {
+          runResponse: () => {
+            throw new TypeError('Failed to fetch');
+          },
+          wait: () => closeSupport(),
+        },
+      );
+      try {
+        setMessagesPage({
+          protocolVersion: 4, thread: threadSummary({ revision: 2, support: { state: 'closed' } }), messages: [],
+        });
+        closeSupport = () => runtime.getMessages(THREAD_ID).then(() => undefined);
+        await runtime.listThreads();
+
+        await expect(runtime.startRun({
+          threadId: THREAD_ID, expectedThreadRevision: 1, input: { kind: 'append', text: 'Hello' },
+        })).rejects.toMatchObject({ code: 'consent_required' });
+        await settle();
+        expect(runRequests).toHaveLength(1);
+      } finally {
+        await runtime.destroy();
+      }
+    });
+
+    it('reads on a message to support whose stream broke before its first event, once support has closed', async () => {
+      let closeSupport!: () => Promise<void>;
+      const { runtime, runRequests, setMessagesPage } = await setup(
+        [threadSummary({ support: { state: 'waiting' } })],
+        {
+          // The server answers the request, and its stream ends before any event
+          runResponse: (request, runId) => (runRequests.length === 1
+            ? ndjsonResponse([])
+            : supportRunResponse(request, runId)),
+          wait: () => closeSupport(),
+        },
+      );
+      try {
+        setMessagesPage({
+          protocolVersion: 4, thread: threadSummary({ revision: 2, support: { state: 'closed' } }), messages: [],
+        });
+        closeSupport = () => runtime.getMessages(THREAD_ID).then(() => undefined);
+        await runtime.listThreads();
+
+        // The server may have taken the message, so its run is read on rather than refused
+        await expect(runtime.startRun({
+          threadId: THREAD_ID, expectedThreadRevision: 1, input: { kind: 'append', text: 'Hello' },
+        })).resolves.toMatchObject({ state: 'completed' });
+        expect(runRequests).toHaveLength(2);
+        expect(runRequests[1].clientRunId).toBe(runRequests[0].clientRunId);
+      } finally {
+        await runtime.destroy();
+      }
+    });
+
+    it('retries a message to support whose request the server answered, once support has closed', async () => {
+      let isOffline = false;
+      const { runtime, runRequests, setMessagesPage } = await setup(
+        [threadSummary({ support: { state: 'waiting' } })],
+        {
+          // The server answers the request and its stream ends before any event; the reconnections then fail
+          runResponse: (request, runId) => {
+            if (runRequests.length === 1) {
+              isOffline = true;
+              return ndjsonResponse([]);
+            }
+            if (isOffline) throw new TypeError('Failed to fetch');
+            return supportRunResponse(request, runId);
+          },
+        },
+      );
+      try {
+        await runtime.listThreads();
+        const failed = await runtime.startRun({
+          threadId: THREAD_ID, expectedThreadRevision: 1, input: { kind: 'append', text: 'Hello' },
+        });
+        expect(failed.state).toBe('failed');
+        setMessagesPage({
+          protocolVersion: 4, thread: threadSummary({ revision: 2, support: { state: 'closed' } }), messages: [],
+        });
+        await runtime.getMessages(THREAD_ID);
+        isOffline = false;
+        const requestCountBeforeRetry = runRequests.length;
+
+        // The server may have taken the message, so Retry reads its run on rather than refusing it
+        await expect(runtime.retryRun(failed.clientRunId)).resolves.toMatchObject({ state: 'completed' });
+        expect(runRequests.length).toBeGreaterThan(requestCountBeforeRetry);
+        expect(runRequests.at(-1)!.clientRunId).toBe(failed.clientRunId);
+      } finally {
+        await runtime.destroy();
+      }
+    });
+
+    it.each(['consentRead', 'capabilities', 'token'] as const)(
+      'refuses a message to support built without consent once the user allows the Agent during its %s',
+      async (moment) => {
+        // The stored token expires at `DEVICE_TOKEN_EXPIRES_AT` and is renewed in its last minute
+        let now = moment === 'token'
+          ? Date.parse(DEVICE_TOKEN_EXPIRES_AT) - 3 * 60_000
+          : Date.parse('2026-09-22T12:00:00.000Z');
+        const { runtime, fetchMock, runRequests, storage } = await setup(
+          [threadSummary({ support: { state: 'waiting' } })], { now: () => now },
+        );
+        const answer = fetchMock.getMockImplementation()!;
+        const uploads: { value: AgentWalletSnapshotV1; resolve: (response: Response) => void }[] = [];
+        let finishPreparation: (() => void) | undefined;
+        fetchMock.mockImplementation((input, init) => {
+          const url = getRequestUrl(input);
+          if (url.endsWith('/wallet-snapshots')) {
+            return new Promise((resolve) => {
+              uploads.push({ value: JSON.parse(init!.body as string) as AgentWalletSnapshotV1, resolve });
+            });
+          }
+          if (url.endsWith('/device-token')) {
+            return new Promise((resolve) => {
+              finishPreparation = () => resolve(jsonResponse({
+                protocolVersion: 4, deviceId: DEVICE_ID, deviceToken: `adt_v2.${'b'.repeat(43)}`,
+                expiresAt: '2099-01-02T00:00:00.000Z',
+              }));
+            });
+          }
+          return answer(input, init);
+        });
+        try {
+          await runtime.listThreads();
+          if (moment === 'consentRead') {
+            const readItem = storage.getItem.bind(storage);
+            jest.spyOn(storage, 'getItem').mockImplementationOnce(async (name) => {
+              const value = await readItem(name);
+              await new Promise<void>((resolve) => {
+                finishPreparation = resolve;
+              });
+              return value;
+            });
+          } else if (moment === 'capabilities') {
+            // The feature capabilities read with the hints are read again
+            now += 5 * 60_000 + 1_000;
+            fetchMock.mockImplementationOnce(() => new Promise((resolve) => {
+              finishPreparation = () => resolve(featureCapabilitiesResponse('available'));
+            }));
+          } else {
+            now += 150_000;
+          }
+          const command = {
+            threadId: THREAD_ID, expectedThreadRevision: 1, input: { kind: 'append', text: 'Hello' },
+          } as const;
+          const run = runtime.startRun(command);
+          await settle();
+          expect(finishPreparation).toBeDefined();
+          await runtime.acceptConsent();
+          finishPreparation!();
+
+          await expect(run).rejects.toMatchObject({ code: 'consent_required' });
+          await settle();
+          expect(runRequests).toHaveLength(0);
+
+          // The run asked again is built with the consent, and waits for the wallet snapshot it allows
+          const next = runtime.startRun(command);
+          await settle();
+          expect(uploads).toHaveLength(1);
+          expect(runRequests).toHaveLength(0);
+          const { instanceId, sessionId, revision, snapshotRevision } = uploads[0].value;
+          const snapshotRef = { instanceId, sessionId, revision, snapshotRevision };
+          uploads[0].resolve(jsonResponse({ snapshotRef }));
+          await expect(next).resolves.toMatchObject({ state: 'completed' });
+          expect(runRequests).toEqual([expect.objectContaining({
+            context: expect.objectContaining({ permissions: { agentConsentAccepted: true } }),
+            walletContext: expect.objectContaining({ mode: 'wallet', activeNetwork: 'ton' }),
+            walletSnapshotRef: snapshotRef,
+          })]);
+        } finally {
+          await runtime.destroy();
+        }
+      },
+    );
+
+    it('refuses a message to support that closed while its expiring token was renewed', async () => {
+      // The stored token expires at `DEVICE_TOKEN_EXPIRES_AT` and is renewed in its last minute
+      let now = Date.parse(DEVICE_TOKEN_EXPIRES_AT) - 3 * 60_000;
+      const { runtime, fetchMock, runRequests, setMessagesPage } = await setup(
+        [threadSummary({ support: { state: 'waiting' } })], { now: () => now },
+      );
+      const answer = fetchMock.getMockImplementation()!;
+      let resolveToken: ((response: Response) => void) | undefined;
+      let finishHistory: (() => void) | undefined;
+      fetchMock.mockImplementation((input, init) => {
+        const url = getRequestUrl(input);
+        if (url.endsWith('/device-token')) {
+          return new Promise((resolve) => {
+            resolveToken = resolve;
+          });
+        }
+        if (url.includes('/messages?')) {
+          return new Promise((resolve) => {
+            finishHistory = () => resolve(answer(input, init));
+          });
+        }
+        return answer(input, init);
+      });
+      try {
+        await runtime.listThreads();
+        // The history is asked for with the current token and tells of the closed support only later
+        const history = runtime.getMessages(THREAD_ID);
+        await settle();
+        now += 150_000;
+        const run = runtime.startRun({
+          threadId: THREAD_ID, expectedThreadRevision: 1, input: { kind: 'append', text: 'Hello' },
+        });
+        await settle();
+        expect(resolveToken).toBeDefined();
+        setMessagesPage({
+          protocolVersion: 4, thread: threadSummary({ revision: 2, support: { state: 'closed' } }), messages: [],
+        });
+        finishHistory!();
+        await history;
+        resolveToken!(jsonResponse({
+          protocolVersion: 4, deviceId: DEVICE_ID, deviceToken: `adt_v2.${'b'.repeat(43)}`,
+          expiresAt: '2099-01-02T00:00:00.000Z',
+        }));
+
+        await expect(run).rejects.toMatchObject({ code: 'consent_required' });
+        await settle();
+        expect(runRequests).toHaveLength(0);
+      } finally {
+        await runtime.destroy();
+      }
+    });
+
+    it('refuses a message to support that closed while its token was renewed after a 401', async () => {
+      const { runtime, fetchMock, runRequests, setMessagesPage } = await setup(
+        [threadSummary({ support: { state: 'waiting' } })],
+      );
+      const answer = fetchMock.getMockImplementation()!;
+      let resolveToken!: (response: Response) => void;
+      let isTokenRequested = false;
+      fetchMock.mockImplementation((input, init) => {
+        const url = getRequestUrl(input);
+        if (url.endsWith('/device-token')) {
+          isTokenRequested = true;
+          return new Promise((resolve) => {
+            resolveToken = resolve;
+          });
+        }
+        if (url.endsWith('/runs') && !runRequests.length) {
+          runRequests.push(JSON.parse(init!.body as string) as AgentRunRequestWireV2);
+          return Promise.resolve(jsonResponse({
+            protocolVersion: 4, error: { code: 'device_token_invalid', retryable: false },
+          }, 401));
+        }
+        return answer(input, init);
+      });
+      try {
+        await runtime.listThreads();
+        const run = runtime.startRun({
+          threadId: THREAD_ID, expectedThreadRevision: 1, input: { kind: 'append', text: 'Hello' },
+        });
+        await settle();
+        expect(isTokenRequested).toBe(true);
+        setMessagesPage({
+          protocolVersion: 4, thread: threadSummary({ revision: 2, support: { state: 'closed' } }), messages: [],
+        });
+        await runtime.getMessages(THREAD_ID);
+        resolveToken(jsonResponse({
+          protocolVersion: 4, deviceId: DEVICE_ID, deviceToken: `adt_v2.${'b'.repeat(43)}`,
+          expiresAt: DEVICE_TOKEN_EXPIRES_AT,
+        }));
+
+        await expect(run).rejects.toMatchObject({ code: 'consent_required' });
+        await settle();
+        expect(runRequests).toHaveLength(1);
+      } finally {
+        await runtime.destroy();
+      }
+    });
+
+    it('learns from a revision conflict that support closed and keeps it over an older summary', async () => {
+      const { runtime, runRequests, setMessagesPage } = await setup(
+        [threadSummary({ support: { state: 'waiting' } })],
+        {
+          runResponse: () => jsonResponse({
+            protocolVersion: 4,
+            error: {
+              code: 'thread_revision_conflict', retryable: true, threadId: THREAD_ID,
+              currentThread: threadSummary({ revision: 2, support: { state: 'closed' } }),
+            },
+          }, 409),
+        },
+      );
+      try {
+        await runtime.listThreads();
+        // The server refused the message, and its support has closed: the message needs the consent now
+        await expect(runtime.startRun({
+          threadId: THREAD_ID, expectedThreadRevision: 1, input: { kind: 'append', text: 'Hello' },
+        })).rejects.toMatchObject({ code: 'consent_required' });
+        // A history read before the conflict answers late with the support still waiting
+        setMessagesPage({
+          protocolVersion: 4, thread: threadSummary({ revision: 1, support: { state: 'waiting' } }), messages: [],
+        });
+        await runtime.getMessages(THREAD_ID);
+
+        await expect(runtime.startRun({
+          threadId: THREAD_ID, expectedThreadRevision: 2, input: { kind: 'append', text: 'Hello' },
+        })).rejects.toMatchObject({ code: 'consent_required' });
+        await settle();
+        expect(runRequests).toHaveLength(1);
+      } finally {
+        await runtime.destroy();
+      }
+    });
+
+    it('lists the chats, but sends no search query to the Agent until the user allows it', async () => {
+      const { runtime, fetchMock } = await setup([threadSummary()]);
+      try {
+        fetchMock.mockClear();
+        for (const query of ['staking', 'x']) {
+          await expect(runtime.listThreads({ query })).rejects.toMatchObject({ code: 'consent_required' });
+        }
+        expect(fetchMock).not.toHaveBeenCalled();
+
+        await expect(runtime.listThreads()).resolves.toMatchObject({ threads: [{ thread: { id: THREAD_ID } }] });
+        expect(fetchMock.mock.calls.map(([input]) => getRequestUrl(input))).toEqual([
+          'https://agent.test/api/v2/threads',
+        ]);
+      } finally {
+        await runtime.destroy();
+      }
+    });
+
+    it('retries a message to active support after the wallet context changes, still without the wallet', async () => {
+      let isOffline = true;
+      const { runtime, runRequests } = await setup([threadSummary({ support: { state: 'waiting' } })], {
+        runResponse: (request, runId) => {
+          if (isOffline) throw new TypeError('Failed to fetch');
+          return supportRunResponse(request, runId);
+        },
+      });
+      try {
+        await runtime.listThreads();
+        const failed = await runtime.startRun({
+          threadId: THREAD_ID, expectedThreadRevision: 1, input: { kind: 'append', text: 'Hello' },
+        });
+        expect(failed.state).toBe('failed');
+        const original = runRequests.at(-1)!;
+        // The same wallet renamed moves the wallet context on, as a new run would see it
+        const host = supportHost();
+        host.accounts[0].label = 'Renamed';
+        await runtime.updateHostContext(host);
+        isOffline = false;
+        const requestCountBeforeRetry = runRequests.length;
+
+        await expect(runtime.retryRun(failed.clientRunId)).resolves.toMatchObject({ state: 'completed' });
+        // The retry's own request, sent after the context changed
+        expect(runRequests).toHaveLength(requestCountBeforeRetry + 1);
+        const retried = runRequests[requestCountBeforeRetry];
+        expect(retried.clientRunId).toBe(failed.clientRunId);
+        // The same message to the same revision of the thread
+        expect(retried).toMatchObject({
+          threadId: original.threadId,
+          expectedThreadRevision: original.expectedThreadRevision,
+          input: original.input,
+        });
+        // Nothing of the wallet goes with it, as nothing went with the original
+        expect(retried.context).toEqual(original.context);
+        expect(retried.context).not.toHaveProperty('activeWalletChains');
+        expect(retried.walletContext).toEqual(original.walletContext);
+        expect(retried.capabilities).toEqual(original.capabilities);
+        expect(retried).toMatchObject(NO_CONSENT_REQUEST);
+        expect(retried).not.toHaveProperty('walletSnapshotRef');
+      } finally {
+        await runtime.destroy();
+      }
+    });
+
+    it.each(['before', 'while'] as const)(
+      'refuses a retry of a message to support that closed %s the retry prepares',
+      async (moment) => {
+        let now = Date.parse('2026-09-22T12:00:00.000Z');
+        let isOffline = true;
+        const { runtime, fetchMock, runRequests, setMessagesPage } = await setup(
+          [threadSummary({ support: { state: 'waiting' } })],
+          {
+            runResponse: (request, runId) => {
+              if (isOffline) throw new TypeError('Failed to fetch');
+              return supportRunResponse(request, runId);
+            },
+            now: () => now,
+          },
+        );
+        try {
+          await runtime.listThreads();
+          // The question outlives the feature capabilities read with the hints, which the retry reads again
+          now += 60_000;
+          const failed = await runtime.startRun({
+            threadId: THREAD_ID, expectedThreadRevision: 1, input: { kind: 'append', text: 'Hello' },
+          });
+          expect(failed.state).toBe('failed');
+          expect(runRequests.at(-1)).toMatchObject(NO_CONSENT_REQUEST);
+          now += 4 * 60_000 + 1_000;
+          setMessagesPage({
+            protocolVersion: 4, thread: threadSummary({ revision: 2, support: { state: 'closed' } }), messages: [],
+          });
+          isOffline = false;
+          let retry: Promise<unknown>;
+          if (moment === 'before') {
+            await runtime.getMessages(THREAD_ID);
+            fetchMock.mockClear();
+            retry = runtime.retryRun(failed.clientRunId);
+          } else {
+            let resolveCapabilities!: (response: Response) => void;
+            fetchMock.mockImplementationOnce(() => new Promise((resolve) => {
+              resolveCapabilities = resolve;
+            }));
+            retry = runtime.retryRun(failed.clientRunId);
+            await settle();
+            expect(getRequestUrl(fetchMock.mock.calls.at(-1)![0])).toBe('https://agent.test/api/v2/capabilities');
+            await runtime.getMessages(THREAD_ID);
+            fetchMock.mockClear();
+            resolveCapabilities(featureCapabilitiesResponse('available'));
+          }
+
+          await expect(retry).rejects.toMatchObject({ code: 'consent_required' });
+          // The refused request is gone, so a later Retry of it has nothing to send
+          await expect(runtime.retryRun(failed.clientRunId)).resolves.toBeUndefined();
+          await settle();
+          if (moment === 'before') {
+            // Refused at once, before even the feature capabilities it would read again
+            expect(fetchMock).not.toHaveBeenCalled();
+          } else {
+            expect(fetchMock.mock.calls.map(([input]) => getRequestUrl(input)))
+              .not.toContain('https://agent.test/api/v2/runs');
+          }
+        } finally {
+          await runtime.destroy();
+        }
+      },
+    );
   });
 
   describe('chat list without untouched news discussions', () => {
@@ -6697,30 +7791,30 @@ describe('AgentV2Runtime transport', () => {
 
     it('collects the following pages\' chats up to the limit, with the cursor of the next unread page', async () => {
       const pages: Record<string, unknown> = {
-        first: { protocolVersion: 3, threads: [makeUntouched(1), makeChat(2)], nextCursor: 'second' },
-        second: { protocolVersion: 3, threads: [makeDiscussed(3), makeUntouched(4)], nextCursor: 'third' },
-        third: { protocolVersion: 3, threads: [makeChat(5), makeUntouched(6), makeChat(7)], nextCursor: 'fourth' },
-        fourth: { protocolVersion: 3, threads: [makeChat(8)] },
+        first: { protocolVersion: 4, threads: [makeUntouched(1), makeChat(2)], nextCursor: 'second' },
+        second: { protocolVersion: 4, threads: [makeDiscussed(3), makeUntouched(4)], nextCursor: 'third' },
+        third: { protocolVersion: 4, threads: [makeChat(5), makeUntouched(6), makeChat(7)], nextCursor: 'fourth' },
+        fourth: { protocolVersion: 4, threads: [makeChat(8)] },
       };
       await listWith((cursor) => jsonResponse(pages[cursor]), async (runtime, fetchMock) => {
         // The third page joins whole, past the limit, so its last chat isn't lost
         await expect(runtime.listThreads({ limit: 3 })).resolves.toEqual({
-          protocolVersion: 3,
+          protocolVersion: 4,
           threads: [makeChat(2), makeDiscussed(3), makeChat(5), makeChat(7)],
           nextCursor: 'fourth',
         });
         expect(fetchMock).toHaveBeenCalledTimes(3);
         // The next request goes on from the page after them, to the end of the list
         await expect(runtime.listThreads({ cursor: 'fourth', limit: 3 }))
-          .resolves.toEqual({ protocolVersion: 3, threads: [makeChat(8)] });
+          .resolves.toEqual({ protocolVersion: 4, threads: [makeChat(8)] });
         expect(fetchMock).toHaveBeenCalledTimes(4);
 
         // Without a limit, a chat is enough
         await expect(runtime.listThreads())
-          .resolves.toEqual({ protocolVersion: 3, threads: [makeChat(2)], nextCursor: 'second' });
+          .resolves.toEqual({ protocolVersion: 4, threads: [makeChat(2)], nextCursor: 'second' });
         // A page of untouched discussions alone at the end of the list leaves the chats found before it
         await expect(runtime.listThreads({ cursor: 'second', limit: 10 })).resolves.toEqual({
-          protocolVersion: 3, threads: [makeDiscussed(3), makeChat(5), makeChat(7), makeChat(8)],
+          protocolVersion: 4, threads: [makeDiscussed(3), makeChat(5), makeChat(7), makeChat(8)],
         });
       });
     });
@@ -6735,7 +7829,7 @@ describe('AgentV2Runtime transport', () => {
       const makeDigest = (index: number, messageCount: number) => ({
         thread: threadSummary({ id: makeId(index), digest, messageCount }),
       });
-      const page = { protocolVersion: 3, threads: [makeDigest(1, 1), makeDigest(2, 2), makeChat(3)] };
+      const page = { protocolVersion: 4, threads: [makeDigest(1, 1), makeDigest(2, 2), makeChat(3)] };
       await listWith(() => jsonResponse(page), async (runtime) => {
         await expect(runtime.listThreads({ limit: 3 }))
           .resolves.toEqual({ ...page, threads: [makeDigest(2, 2), makeChat(3)] });
@@ -6743,7 +7837,7 @@ describe('AgentV2Runtime transport', () => {
     });
 
     it('returns a page without untouched news discussions as the server gave it, after one request', async () => {
-      const page = { protocolVersion: 3, threads: [makeChat(1)], nextCursor: 'second' };
+      const page = { protocolVersion: 4, threads: [makeChat(1)], nextCursor: 'second' };
       await listWith(() => jsonResponse(page), async (runtime, fetchMock) => {
         await expect(runtime.listThreads({ limit: 3 })).resolves.toEqual(page);
         expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -6754,21 +7848,21 @@ describe('AgentV2Runtime transport', () => {
       await listWith((cursor) => {
         const index = cursor === 'first' ? 0 : Number(cursor);
         const threads = index ? [makeUntouched(index)] : [makeChat(100), makeUntouched(101)];
-        return jsonResponse({ protocolVersion: 3, threads, nextCursor: String(index + 1) });
+        return jsonResponse({ protocolVersion: 4, threads, nextCursor: String(index + 1) });
       }, async (runtime, fetchMock) => {
         await expect(runtime.listThreads({ limit: 3 }))
-          .resolves.toEqual({ protocolVersion: 3, threads: [makeChat(100)], nextCursor: '11' });
+          .resolves.toEqual({ protocolVersion: 4, threads: [makeChat(100)], nextCursor: '11' });
         expect(fetchMock).toHaveBeenCalledTimes(11);
         await expect(runtime.listThreads({ cursor: '11', limit: 3 }))
-          .resolves.toEqual({ protocolVersion: 3, threads: [], nextCursor: '22' });
+          .resolves.toEqual({ protocolVersion: 4, threads: [], nextCursor: '22' });
         expect(new URL(getRequestUrl(fetchMock.mock.calls[11][0])).searchParams.get('cursor')).toBe('11');
       });
     });
 
     it('fails when a following page fails, rather than returning the chats found so far', async () => {
       await listWith((cursor) => (cursor === 'first'
-        ? jsonResponse({ protocolVersion: 3, threads: [makeChat(1), makeUntouched(2)], nextCursor: 'second' })
-        : jsonResponse({ protocolVersion: 3, error: { code: 'internal_error', retryable: false } }, 500)
+        ? jsonResponse({ protocolVersion: 4, threads: [makeChat(1), makeUntouched(2)], nextCursor: 'second' })
+        : jsonResponse({ protocolVersion: 4, error: { code: 'internal_error', retryable: false } }, 500)
       ), async (runtime, fetchMock) => {
         await expect(runtime.listThreads({ limit: 3 })).rejects.toThrow();
         expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -6786,7 +7880,7 @@ describe('AgentV2Runtime transport', () => {
       sources: [{ name: 'MyPulse', url: 'https://t.me/mypulse/307' }],
       publishedAt: '2026-10-19T08:00:00.000Z',
     };
-    const response = { protocolVersion: 3, thread: threadSummary({ news, messageCount: 1 }), created: true };
+    const response = { protocolVersion: 4, thread: threadSummary({ news, messageCount: 1 }), created: true };
     const post = {
       id: MESSAGE_ID,
       threadId: THREAD_ID,
@@ -6806,7 +7900,7 @@ describe('AgentV2Runtime transport', () => {
       });
       if (url.includes('/news-feed?')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           locale: 'en',
           items: [{
             eventId: news.eventId,
@@ -6819,7 +7913,7 @@ describe('AgentV2Runtime transport', () => {
       }
       if (url.endsWith('/threads')) return Promise.resolve(jsonResponse(response));
       if (url.endsWith(`/threads/${THREAD_ID}/messages?limit=100`)) {
-        return Promise.resolve(jsonResponse({ protocolVersion: 3, thread: response.thread, messages: [post] }));
+        return Promise.resolve(jsonResponse({ protocolVersion: 4, thread: response.thread, messages: [post] }));
       }
       return Promise.reject(new Error(`Unexpected URL ${url}`));
     });
@@ -6843,7 +7937,7 @@ describe('AgentV2Runtime transport', () => {
       expect(requests.find(({ url }) => url.endsWith('/threads'))).toEqual({
         url: 'https://agent.test/api/v2/threads',
         method: 'POST',
-        body: { protocolVersion: 3, news: { eventId: news.eventId, locale: 'en' } },
+        body: { protocolVersion: 4, news: { eventId: news.eventId, locale: 'en' } },
       });
       expect(requests.filter(({ url }) => url.endsWith('/runs'))).toHaveLength(0);
     } finally {
@@ -6860,9 +7954,9 @@ describe('AgentV2Runtime transport', () => {
       total: 24,
       top: [{ eventId: 42, headline: 'TON network update' }],
     };
-    const response = { protocolVersion: 3, thread: threadSummary({ digest, messageCount: 1 }), created: true };
+    const response = { protocolVersion: 4, thread: threadSummary({ digest, messageCount: 1 }), created: true };
     const fetchMock = jest.fn((_input: string | URL | Request, _init?: RequestInit) => Promise.resolve(
-      jsonResponse({ protocolVersion: 3, error: { code: 'digest_unavailable', retryable: false } }, 404),
+      jsonResponse({ protocolVersion: 4, error: { code: 'digest_unavailable', retryable: false } }, 404),
     )).mockResolvedValueOnce(jsonResponse(response));
     const runtime = new AgentV2Runtime({
       storage,
@@ -6882,9 +7976,9 @@ describe('AgentV2Runtime transport', () => {
         .toEqual([
           [
             'https://agent.test/api/v2/threads',
-            { protocolVersion: 3, digest: { id: digest.id, followup: 'What changed?' } },
+            { protocolVersion: 4, digest: { id: digest.id, followup: 'What changed?' } },
           ],
-          ['https://agent.test/api/v2/threads', { protocolVersion: 3, digest: { id: 'ru:2026-11-05T08:00:00.000Z' } }],
+          ['https://agent.test/api/v2/threads', { protocolVersion: 4, digest: { id: 'ru:2026-11-05T08:00:00.000Z' } }],
         ]);
     } finally {
       await runtime.destroy();
@@ -6894,7 +7988,7 @@ describe('AgentV2Runtime transport', () => {
   it.each([true, false])('creates or reuses an empty chat thread with created=%s', async (created) => {
     const storage = createMemoryStorage();
     await storeIdentity(storage);
-    const response = { protocolVersion: 3, thread: threadSummary(), created };
+    const response = { protocolVersion: 4, thread: threadSummary(), created };
     const fetchMock = jest.fn((_input: string | URL | Request, _init?: RequestInit) => Promise.resolve(
       jsonResponse(response),
     ));
@@ -6912,7 +8006,7 @@ describe('AgentV2Runtime transport', () => {
     expect(getRequestUrl(input)).toBe('https://agent.test/api/v2/threads');
     expect(init!.method).toBe('POST');
     expect(new Headers(init!.headers).get('Content-Type')).toBe('application/json');
-    expect(JSON.parse(init!.body as string)).toEqual({ protocolVersion: 3 });
+    expect(JSON.parse(init!.body as string)).toEqual({ protocolVersion: 4 });
     await runtime.destroy();
   });
 
@@ -6922,7 +8016,7 @@ describe('AgentV2Runtime transport', () => {
     const onUpdate = jest.fn();
     const updatedThread = threadSummary({ title: 'My chat', icon: '💎', hasCustomTitle: true, isPinned: true });
     const fetchMock = jest.fn((_input: string | URL | Request, _init?: RequestInit) => Promise.resolve(jsonResponse({
-      protocolVersion: 3, thread: updatedThread,
+      protocolVersion: 4, thread: updatedThread,
     })));
     const runtime = new AgentV2Runtime({
       storage,
@@ -6933,7 +8027,7 @@ describe('AgentV2Runtime transport', () => {
     await runtime.acceptConsent();
 
     await expect(runtime.updateThread(THREAD_ID, { title: 'My chat', isPinned: true }))
-      .resolves.toEqual({ protocolVersion: 3, thread: updatedThread });
+      .resolves.toEqual({ protocolVersion: 4, thread: updatedThread });
     expect(onUpdate).toHaveBeenCalledWith({ kind: 'threadChanged', threadId: THREAD_ID, thread: updatedThread });
     // eslint-disable-next-line no-null/no-null -- A null title resets the custom chat title
     await runtime.updateThread(THREAD_ID, { title: null, isPinned: false });
@@ -6944,9 +8038,9 @@ describe('AgentV2Runtime transport', () => {
     ]);
     expect(fetchMock.mock.calls.map(([, init]) => ({ method: init!.method, body: JSON.parse(init!.body as string) })))
       .toEqual([
-        { method: 'POST', body: { protocolVersion: 3, title: 'My chat', isPinned: true } },
+        { method: 'POST', body: { protocolVersion: 4, title: 'My chat', isPinned: true } },
         // eslint-disable-next-line no-null/no-null -- A null title resets the custom chat title
-        { method: 'POST', body: { protocolVersion: 3, title: null, isPinned: false } },
+        { method: 'POST', body: { protocolVersion: 4, title: null, isPinned: false } },
       ]);
     await runtime.destroy();
   });
@@ -6971,11 +8065,11 @@ describe('AgentV2Runtime transport', () => {
         }
         if (url.endsWith(`/threads/${THREAD_ID}/clear`)) {
           return Promise.resolve(jsonResponse({
-            protocolVersion: 3, thread: threadSummary({ revision: 2 }), duplicate: false,
+            protocolVersion: 4, thread: threadSummary({ revision: 2 }), duplicate: false,
           }));
         }
         if (url.endsWith(`/threads/${THREAD_ID}/delete`)) {
-          return Promise.resolve(jsonResponse({ protocolVersion: 3, threadId: THREAD_ID, duplicate: false }));
+          return Promise.resolve(jsonResponse({ protocolVersion: 4, threadId: THREAD_ID, duplicate: false }));
         }
         return Promise.reject(new Error(`Unexpected URL ${url}`));
       });
@@ -6990,7 +8084,7 @@ describe('AgentV2Runtime transport', () => {
       else await runtime.deleteThread(THREAD_ID);
       const publishedChanges = onUpdate.mock.calls.filter(([event]) => event.kind === 'threadChanged');
       const response = {
-        protocolVersion: 3,
+        protocolVersion: 4,
         thread: threadSummary({ title: 'Renamed chat', hasCustomTitle: true, isPinned: true }),
       };
       resolveUpdate(jsonResponse(response));
@@ -7004,7 +8098,7 @@ describe('AgentV2Runtime transport', () => {
   it.each([false, true])('deletes a chat thread with a client operation id and duplicate=%s', async (duplicate) => {
     const storage = createMemoryStorage();
     await storeIdentity(storage);
-    const response = { protocolVersion: 3, threadId: THREAD_ID, duplicate };
+    const response = { protocolVersion: 4, threadId: THREAD_ID, duplicate };
     const fetchMock = jest.fn((_input: string | URL | Request, _init?: RequestInit) => Promise.resolve(
       jsonResponse(response),
     ));
@@ -7022,7 +8116,7 @@ describe('AgentV2Runtime transport', () => {
     const [[input, init]] = fetchMock.mock.calls;
     expect(getRequestUrl(input)).toBe(`https://agent.test/api/v2/threads/${THREAD_ID}/delete`);
     expect(init!.method).toBe('POST');
-    expect(JSON.parse(init!.body as string)).toEqual({ protocolVersion: 3, clientOperationId: CLIENT_RUN_ID });
+    expect(JSON.parse(init!.body as string)).toEqual({ protocolVersion: 4, clientOperationId: CLIENT_RUN_ID });
     await runtime.destroy();
   });
 
@@ -7044,7 +8138,7 @@ describe('AgentV2Runtime transport', () => {
             init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason));
           });
         }
-        return Promise.resolve(jsonResponse({ protocolVersion: 3, threadId, duplicate: attempt === 2 }));
+        return Promise.resolve(jsonResponse({ protocolVersion: 4, threadId, duplicate: attempt === 2 }));
       });
       const ids = [CLIENT_RUN_ID, CLIENT_RUN_ID_2, MESSAGE_ID];
       const runtime = new AgentV2Runtime({
@@ -7062,7 +8156,7 @@ describe('AgentV2Runtime transport', () => {
         await expect(deletion).resolves.toEqual({ ok: false, error: { code: 'network_error', retryable: true } });
         await runtime.deleteThread(THREAD_ID_2);
         await expect(runtime.deleteThread(THREAD_ID)).resolves.toEqual({
-          protocolVersion: 3, threadId: THREAD_ID, duplicate: true,
+          protocolVersion: 4, threadId: THREAD_ID, duplicate: true,
         });
         await runtime.deleteThread(THREAD_ID);
 
@@ -7080,15 +8174,15 @@ describe('AgentV2Runtime transport', () => {
   it.each([
     {
       status: 503,
-      response: { protocolVersion: 3, error: { code: 'internal_error', retryable: true } },
+      response: { protocolVersion: 4, error: { code: 'internal_error', retryable: true } },
       error: { code: 'internal_error' },
     },
-    { status: 400, response: { protocolVersion: 3 }, error: { name: 'AgentV2ContractError' } },
+    { status: 400, response: { protocolVersion: 4 }, error: { name: 'AgentV2ContractError' } },
   ])('discards an unanswered delete operation after an HTTP $status response', async ({ status, response, error }) => {
     const storage = createMemoryStorage();
     await storeIdentity(storage);
     const fetchMock = jest.fn((_input: string | URL | Request, _init?: RequestInit) => Promise.resolve(jsonResponse({
-      protocolVersion: 3, threadId: THREAD_ID, duplicate: false,
+      protocolVersion: 4, threadId: THREAD_ID, duplicate: false,
     })))
       .mockRejectedValueOnce(new TypeError('Failed to fetch'))
       .mockResolvedValueOnce(jsonResponse(response, status));
@@ -7121,7 +8215,7 @@ describe('AgentV2Runtime transport', () => {
       const url = getRequestUrl(input);
       if (url.includes('/messages?')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           thread: threadSummary(),
           messages: [{
             id: MESSAGE_ID,
@@ -7169,14 +8263,14 @@ describe('AgentV2Runtime transport', () => {
       const url = getRequestUrl(input);
       if (url.endsWith('/device-token')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3,
+          protocolVersion: 4,
           deviceId: JSON.parse(init?.body as string).deviceId,
           deviceToken: `adt_v2.${'a'.repeat(43)}`,
           expiresAt: DEVICE_TOKEN_EXPIRES_AT,
         }));
       }
       return Promise.resolve(jsonResponse({
-        protocolVersion: 3,
+        protocolVersion: 4,
         thread: threadSummary({ id: THREAD_ID_2 }),
         messages: [],
       }));
@@ -7196,6 +8290,281 @@ describe('AgentV2Runtime transport', () => {
     });
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+});
+
+describe('AgentV2Runtime support events', () => {
+  let runtime: AgentV2Runtime;
+  let fetchMock: jest.MockedFunction<typeof fetch>;
+  let updates: AgentV2ClientUpdate[];
+  let storage: Storage;
+
+  beforeEach(async () => {
+    jest.useFakeTimers();
+    sessionStorage.clear();
+    storage = createMemoryStorage();
+    await storeIdentity(storage);
+    updates = [];
+    fetchMock = jest.fn();
+    runtime = new AgentV2Runtime({
+      storage, baseUrl: 'https://agent.test/api/v2', fetch: fetchMock,
+      onUpdate: (update) => updates.push(update), wait: pauseWithAbortSignal,
+    });
+    await runtime.acceptConsent();
+    await runtime.updateHostContext(receiveHost('ton') as AgentV2HostContextSnapshot);
+    updates.length = 0;
+  });
+
+  afterEach(async () => {
+    await runtime.destroy();
+    jest.useRealTimers();
+  });
+
+  it('opens after ready, ignores unknown events and shares one connection until the last consumer leaves', async () => {
+    const stream = openNdjsonResponse([]);
+    fetchMock.mockResolvedValue(stream.response);
+    runtime.setSupportEventsRequested('first-chat', true);
+    runtime.setSupportEventsRequested('second-chat', true);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe('https://agent.test/api/v2/threads/support-events');
+    expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get('Authorization'))
+      .toBe(`Bearer adt_v2.${'a'.repeat(43)}`);
+    expect(updates).not.toContainEqual({ kind: 'supportEventsState', isOpen: true });
+
+    stream.send([
+      { type: 'ready' },
+      { type: 'future_support_event', payload: { optional: true } },
+      { type: 'support_changed', threadId: THREAD_ID },
+      { type: 'heartbeat' },
+    ]);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(updates.filter((update) => update.kind === 'supportChanged'))
+      .toEqual([{ kind: 'supportChanged', threadId: THREAD_ID }]);
+    expect(updates).toContainEqual({ kind: 'supportEventsState', isOpen: true });
+
+    runtime.setSupportEventsRequested('first-chat', false);
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(stream.getIsCancelled()).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    runtime.setSupportEventsRequested('second-chat', false);
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(stream.getIsCancelled()).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(updates.at(-1)).toEqual({ kind: 'supportEventsState', isOpen: false });
+  });
+
+  it.each(['disconnect', 'network', 'status', 'contentType'] as const)(
+    'reconnects after %s only after its retry delay', async (failure) => {
+      if (failure === 'network') fetchMock.mockRejectedValue(new TypeError('Network unavailable'));
+      else if (failure === 'disconnect') fetchMock.mockResolvedValue(ndjsonResponse([]));
+      else fetchMock.mockResolvedValue(jsonResponse({}, failure === 'status' ? 503 : 200));
+      runtime.setSupportEventsRequested('chat', true);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(999);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each(['network failure', 'ready-only EOF'])(
+    'increases reconnect delays from one second and caps them at thirty seconds after %s', async (failure) => {
+      if (failure === 'network failure') fetchMock.mockRejectedValue(new TypeError('Network unavailable'));
+      else fetchMock.mockImplementation(() => Promise.resolve(ndjsonResponse([{ type: 'ready' }])));
+      runtime.setSupportEventsRequested('chat', true);
+      await jest.advanceTimersByTimeAsync(0);
+      let requestCount = 1;
+      for (const delay of [1000, 2000, 4000, 8000, 16_000, 30_000, 30_000]) {
+        await jest.advanceTimersByTimeAsync(delay - 1);
+        expect(fetchMock).toHaveBeenCalledTimes(requestCount);
+        await jest.advanceTimersByTimeAsync(1);
+        requestCount += 1;
+        expect(fetchMock).toHaveBeenCalledTimes(requestCount);
+      }
+    },
+  );
+
+  it('resets reconnect delay after a heartbeat on an opened stream', async () => {
+    const stream = openNdjsonResponse([{ type: 'ready' }]);
+    fetchMock.mockRejectedValueOnce(new TypeError('Network unavailable'))
+      .mockRejectedValueOnce(new TypeError('Network unavailable'))
+      .mockResolvedValueOnce(stream.response)
+      .mockImplementation(() => Promise.resolve(ndjsonResponse([{ type: 'ready' }])));
+    runtime.setSupportEventsRequested('chat', true);
+    await jest.advanceTimersByTimeAsync(0);
+    await jest.advanceTimersByTimeAsync(1000);
+    await jest.advanceTimersByTimeAsync(2000);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    await jest.advanceTimersByTimeAsync(20_000);
+    stream.finish([{ type: 'heartbeat' }]);
+    await jest.advanceTimersByTimeAsync(0);
+    await jest.advanceTimersByTimeAsync(999);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it.each([404, 429])('retries HTTP %s no sooner than thirty seconds', async (status) => {
+    fetchMock.mockResolvedValue(jsonResponse({}, status));
+    runtime.setSupportEventsRequested('chat', true);
+    await jest.advanceTimersByTimeAsync(0);
+    await jest.advanceTimersByTimeAsync(29_999);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('closes after forty-five seconds without a frame and reconnects after the delay', async () => {
+    const first = openNdjsonResponse([{ type: 'ready' }]);
+    const second = openNdjsonResponse([{ type: 'ready' }]);
+    fetchMock.mockResolvedValueOnce(first.response).mockResolvedValue(second.response);
+    runtime.setSupportEventsRequested('chat', true);
+    await jest.advanceTimersByTimeAsync(20_000);
+    first.send([{ type: 'heartbeat' }]);
+    await jest.advanceTimersByTimeAsync(0);
+    await jest.advanceTimersByTimeAsync(44_999);
+    expect(first.getIsCancelled()).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(updates.at(-1)).toEqual({ kind: 'supportEventsState', isOpen: true });
+    await jest.advanceTimersByTimeAsync(1);
+    expect(first.getIsCancelled()).toBe(true);
+    expect(updates.at(-1)).toEqual({ kind: 'supportEventsState', isOpen: false });
+    await jest.advanceTimersByTimeAsync(999);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(updates.at(-1)).toEqual({ kind: 'supportEventsState', isOpen: true });
+  });
+
+  it('refreshes an unauthorized bearer token through device-token issuance', async () => {
+    const stream = openNdjsonResponse([{ type: 'ready' }]);
+    const authorizations: (string | null)[] = [];
+    fetchMock.mockImplementation((input, init) => {
+      if (getRequestUrl(input).endsWith('/device-token')) {
+        return Promise.resolve(jsonResponse({
+          protocolVersion: 4, deviceId: DEVICE_ID, deviceToken: `adt_v2.${'b'.repeat(43)}`,
+          expiresAt: DEVICE_TOKEN_EXPIRES_AT,
+        }));
+      }
+      authorizations.push(new Headers(init?.headers).get('Authorization'));
+      return Promise.resolve(authorizations.length === 1 ? jsonResponse({}, 401) : stream.response);
+    });
+    runtime.setSupportEventsRequested('chat', true);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(authorizations).toEqual([`Bearer adt_v2.${'a'.repeat(43)}`, `Bearer adt_v2.${'b'.repeat(43)}`]);
+    expect(fetchMock.mock.calls.filter(([input]) => getRequestUrl(input).endsWith('/device-token'))).toHaveLength(1);
+    expect(updates.at(-1)).toEqual({ kind: 'supportEventsState', isOpen: true });
+  });
+
+  it('limits unauthorized recovery until ready and spaces repeated 401 responses by thirty seconds', async () => {
+    let tokenCount = 0;
+    const attemptTimes: number[] = [];
+    let shouldAcceptStream = false;
+    const stream = openNdjsonResponse([{ type: 'ready' }]);
+    fetchMock.mockImplementation((input) => {
+      if (getRequestUrl(input).endsWith('/device-token')) {
+        tokenCount += 1;
+        return Promise.resolve(jsonResponse({
+          protocolVersion: 4, deviceId: DEVICE_ID, deviceToken: `adt_v2.${'b'.repeat(43)}`,
+          expiresAt: DEVICE_TOKEN_EXPIRES_AT,
+        }));
+      }
+      attemptTimes.push(Date.now());
+      return Promise.resolve(shouldAcceptStream ? stream.response : jsonResponse({}, 401));
+    });
+    runtime.setSupportEventsRequested('chat', true);
+    await jest.advanceTimersByTimeAsync(180_000);
+    expect(tokenCount).toBe(1);
+    expect(attemptTimes).toHaveLength(8);
+    expect(attemptTimes.slice(2).map((time, index) => time - attemptTimes[index + 1]))
+      .toEqual([30_000, 30_000, 30_000, 30_000, 30_000, 30_000]);
+    shouldAcceptStream = true;
+    await jest.advanceTimersByTimeAsync(30_000);
+    expect(updates.at(-1)).toEqual({ kind: 'supportEventsState', isOpen: true });
+    shouldAcceptStream = false;
+    stream.finish([]);
+    await jest.advanceTimersByTimeAsync(30_000);
+    expect(tokenCount).toBe(2);
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(tokenCount).toBe(2);
+  });
+
+  it('does not repeat token recovery if an authorized stream fails before ready', async () => {
+    let tokenCount = 0;
+    let streamCount = 0;
+    fetchMock.mockImplementation((input) => {
+      if (getRequestUrl(input).endsWith('/device-token')) {
+        tokenCount += 1;
+        return Promise.resolve(jsonResponse({
+          protocolVersion: 4, deviceId: DEVICE_ID, deviceToken: `adt_v2.${'b'.repeat(43)}`,
+          expiresAt: DEVICE_TOKEN_EXPIRES_AT,
+        }));
+      }
+      streamCount += 1;
+      return Promise.resolve(streamCount === 2 ? ndjsonResponse([]) : jsonResponse({}, 401));
+    });
+    runtime.setSupportEventsRequested('chat', true);
+    await jest.advanceTimersByTimeAsync(180_000);
+    expect(tokenCount).toBe(1);
+  });
+
+  it('opens for a support chat before the Agent consent and closes the stream on resetAgentV2', async () => {
+    await runtime.destroy({ shouldClearPersistentIdentity: true });
+    await storeIdentity(storage);
+    runtime = new AgentV2Runtime({
+      storage, baseUrl: 'https://agent.test/api/v2', fetch: fetchMock,
+      onUpdate: (update) => updates.push(update), wait: pauseWithAbortSignal,
+    });
+    const stream = openNdjsonResponse([{ type: 'ready' }]);
+    fetchMock.mockResolvedValue(stream.response);
+    // Support works without the Agent's consent, so its replies come live before the user allows the Agent
+    runtime.setSupportEventsRequested('chat', true);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe('https://agent.test/api/v2/threads/support-events');
+    await runtime.acceptConsent();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const destroy = jest.spyOn(service, 'destroyAgentV2').mockImplementation((options) => runtime.destroy(options));
+    const getEnvironment = jest.spyOn(environment, 'getEnvironment')
+      .mockReturnValue({ ...environment.getEnvironment(), isAgentV2Enabled: false });
+    try {
+      await resetAgentV2();
+      await jest.advanceTimersByTimeAsync(60_000);
+      expect(stream.getIsCancelled()).toBe(true);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      destroy.mockRestore();
+      getEnvironment.mockRestore();
+    }
+  });
+
+  it.each(['authority', 'walletContext'] as const)(
+    'reopens for authority changes and keeps the connection for wallet context changes: %s', async (context) => {
+      const first = openNdjsonResponse([{ type: 'ready' }]);
+      const second = openNdjsonResponse([{ type: 'ready' }]);
+      fetchMock.mockResolvedValueOnce(first.response).mockResolvedValue(second.response);
+      runtime.setSupportEventsRequested('chat', true);
+      await jest.advanceTimersByTimeAsync(0);
+      const host = receiveHost(context === 'authority' ? 'tron' : 'ton') as AgentV2HostContextSnapshot;
+      if (context === 'walletContext') host.accounts[0].label = 'Updated wallet';
+      await runtime.updateHostContext(host);
+      await jest.advanceTimersByTimeAsync(1000);
+      const hasAuthorityChanged = context === 'authority';
+      expect(first.getIsCancelled()).toBe(hasAuthorityChanged);
+      expect(fetchMock).toHaveBeenCalledTimes(hasAuthorityChanged ? 2 : 1);
+      expect(updates.filter((update) => update.kind === 'supportEventsState')).toEqual(hasAuthorityChanged ? [
+        { kind: 'supportEventsState', isOpen: false },
+        { kind: 'supportEventsState', isOpen: true },
+        { kind: 'supportEventsState', isOpen: false },
+        { kind: 'supportEventsState', isOpen: true },
+      ] : [
+        { kind: 'supportEventsState', isOpen: false },
+        { kind: 'supportEventsState', isOpen: true },
+      ]);
+    },
+  );
 });
 
 describe('AgentV2Runtime thread cache', () => {
@@ -7224,7 +8593,7 @@ describe('AgentV2Runtime thread cache', () => {
   it('persists each news view for offline restart without caching failures or older pages', async () => {
     const request = { lang: 'en-US', digestHour: 9, digestMinute: 0 as const, timeZone: 'UTC' };
     for (const view of ['all', 'digests'] as const) {
-      fetchMock.mockResolvedValueOnce(jsonResponse({ protocolVersion: 3, locale: 'en', items: [], digests: [] }));
+      fetchMock.mockResolvedValueOnce(jsonResponse({ protocolVersion: 4, locale: 'en', items: [], digests: [] }));
       const page = await runtime.getNewsFeed({ ...request, view });
       await expect(runtime.getCachedNewsFeed({ ...request, view })).resolves.toEqual(page);
     }
@@ -7236,7 +8605,7 @@ describe('AgentV2Runtime thread cache', () => {
     await expect(runtime.getCachedNewsFeed({ ...request, digestHour: 10 })).resolves.toBeUndefined();
     await expect(runtime.getCachedNewsFeed({ ...request, timeZone: 'Europe/Moscow' })).resolves.toBeUndefined();
     await expect(runtime.getCachedNewsFeed({ ...request, cursor: 'older' })).resolves.toBeUndefined();
-    fetchMock.mockResolvedValueOnce(jsonResponse({ protocolVersion: 3, locale: 'en', items: [], nextCursor: 'more' }));
+    fetchMock.mockResolvedValueOnce(jsonResponse({ protocolVersion: 4, locale: 'en', items: [], nextCursor: 'more' }));
     await runtime.getNewsFeed({ ...request, cursor: 'older' });
     await expect(runtime.getCachedNewsFeed(request)).resolves.toEqual({ locale: 'en', items: [], digests: [] });
     const storage = createMemoryStorage();
@@ -7268,14 +8637,14 @@ describe('AgentV2Runtime thread cache', () => {
     const first = runtime.getNewsFeed(request);
     await firstStarted;
     await expect(runtime.getNewsFeed(request)).rejects.toThrow('Load failed');
-    resumeFirst(jsonResponse({ protocolVersion: 3, locale: 'en', items: [], digests: [] }));
+    resumeFirst(jsonResponse({ protocolVersion: 4, locale: 'en', items: [], digests: [] }));
     const page = await first;
     await expect(runtime.getCachedNewsFeed(request)).resolves.toEqual(page);
   });
 
   it('does not deliver a pending news cache read after the runtime is retired', async () => {
     const request = { lang: 'en' };
-    fetchMock.mockResolvedValueOnce(jsonResponse({ protocolVersion: 3, locale: 'en', items: [] }));
+    fetchMock.mockResolvedValueOnce(jsonResponse({ protocolVersion: 4, locale: 'en', items: [] }));
     await runtime.getNewsFeed(request);
     await expect(runtime.getCachedNewsFeed(request)).resolves.toBeDefined();
     let resumeRead!: NoneToVoidFunction;
@@ -7299,7 +8668,7 @@ describe('AgentV2Runtime thread cache', () => {
 
   it('caches only unfiltered first pages and reads snapshots without network requests', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({
-      protocolVersion: 3,
+      protocolVersion: 4,
       threads: [{ thread: threadSummary({ messageCount: 1 }), preview: 'Cached preview' }],
       nextCursor: 'next-threads',
     }));
@@ -7308,7 +8677,7 @@ describe('AgentV2Runtime thread cache', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     fetchMock.mockResolvedValueOnce(jsonResponse({
-      protocolVersion: 3, thread: threadSummary({ messageCount: 1 }), messages: [{
+      protocolVersion: 4, thread: threadSummary({ messageCount: 1 }), messages: [{
         id: MESSAGE_ID, threadId: THREAD_ID, role: 'user', status: 'complete',
         content: { kind: 'markdown', text: 'Cached message' }, createdAt: '2026-08-15T12:00:00.000Z',
       }], nextCursor: 'older-messages',
@@ -7320,11 +8689,11 @@ describe('AgentV2Runtime thread cache', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
     for (const params of [{ cursor: 'older' }, { query: 'search' }]) {
-      fetchMock.mockResolvedValueOnce(jsonResponse({ protocolVersion: 3, threads: [] }));
+      fetchMock.mockResolvedValueOnce(jsonResponse({ protocolVersion: 4, threads: [] }));
       await runtime.listThreads(params);
       await expect(runtime.getCachedThreads()).resolves.toEqual(firstPage.threads);
     }
-    fetchMock.mockResolvedValueOnce(jsonResponse({ protocolVersion: 3, thread: threadSummary(), messages: [] }));
+    fetchMock.mockResolvedValueOnce(jsonResponse({ protocolVersion: 4, thread: threadSummary(), messages: [] }));
     await runtime.getMessages(THREAD_ID, 'older');
     await expect(runtime.getCachedMessages(THREAD_ID)).resolves.toEqual({
       thread: messages.thread, messages: messages.messages, hasOlder: true,
@@ -7334,7 +8703,7 @@ describe('AgentV2Runtime thread cache', () => {
   it('caches operator photos by the full address the history gives', async () => {
     const author = { operatorId: 'operator-id', name: 'Alice' };
     fetchMock.mockResolvedValueOnce(jsonResponse({
-      protocolVersion: 3, thread: threadSummary({ messageCount: 1 }), messages: [{
+      protocolVersion: 4, thread: threadSummary({ messageCount: 1 }), messages: [{
         id: MESSAGE_ID, threadId: THREAD_ID, role: 'operator', status: 'complete', text: 'Hello',
         createdAt: '2026-08-15T12:00:00.000Z',
         author: { ...author, avatarUrl: '/api/v2/support/operators/operator-id/avatar?v=hash' },
@@ -7377,24 +8746,24 @@ describe('AgentV2Runtime thread cache', () => {
       thread: threadSummary({ id: THREAD_ID_2, ...reference, messageCount: 3 }), preview: 'Discussed',
     };
     fetchMock.mockResolvedValueOnce(jsonResponse({
-      protocolVersion: 3, threads: [untouched], nextCursor: 'second',
+      protocolVersion: 4, threads: [untouched], nextCursor: 'second',
     })).mockResolvedValueOnce(jsonResponse({
-      protocolVersion: 3, threads: [untouched, discussed], nextCursor: 'third',
+      protocolVersion: 4, threads: [untouched, discussed], nextCursor: 'third',
     }));
 
     const result = await runtime.listThreads({ limit: 1 });
 
-    expect(result).toEqual({ protocolVersion: 3, threads: [discussed], nextCursor: 'third' });
+    expect(result).toEqual({ protocolVersion: 4, threads: [discussed], nextCursor: 'third' });
     await expect(runtime.getCachedThreads()).resolves.toEqual(result.threads);
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
-    fetchMock.mockResolvedValueOnce(jsonResponse({ protocolVersion: 3, threads: [untouched, discussed] }));
+    fetchMock.mockResolvedValueOnce(jsonResponse({ protocolVersion: 4, threads: [untouched, discussed] }));
     const singlePage = await runtime.listThreads();
     await expect(runtime.getCachedThreads()).resolves.toEqual(singlePage.threads);
     expect(singlePage.threads).toEqual([discussed]);
   });
 
-  it.each(['chat', 'news', 'digest'] as const)('keeps %s history out of cache before consent', async (kind) => {
+  it.each(['chat', 'news', 'digest'] as const)('caches %s history before consent only for a chat', async (kind) => {
     await runtime.destroy();
     const storage = createMemoryStorage();
     await storeIdentity(storage);
@@ -7410,19 +8779,18 @@ describe('AgentV2Runtime thread cache', () => {
         } }
         : {};
     fetchMock.mockResolvedValueOnce(jsonResponse({
-      protocolVersion: 3, thread: threadSummary(reference), messages: [],
+      protocolVersion: 4, thread: threadSummary(reference), messages: [],
     }));
 
     if (kind === 'chat') {
-      await expect(runtime.getMessages(THREAD_ID)).rejects.toThrow('Agent V2 consent is required');
-      await expect(runtime.getCachedMessages(THREAD_ID)).resolves.toBeUndefined();
-      expect(mockThreadCacheStore.has(`messages:${THREAD_ID}`)).toBe(false);
+      await expect(runtime.getMessages(THREAD_ID)).resolves.toMatchObject({ thread: threadSummary() });
+      await expect(runtime.getCachedMessages(THREAD_ID)).resolves.toMatchObject({ thread: threadSummary() });
     } else {
       await expect(runtime.getMessages(THREAD_ID)).resolves.toMatchObject({ thread: threadSummary(reference) });
       await expect(runtime.getCachedMessages(THREAD_ID)).resolves.toBeUndefined();
       await runtime.acceptConsent();
       fetchMock.mockResolvedValueOnce(jsonResponse({
-        protocolVersion: 3, thread: threadSummary(reference), messages: [],
+        protocolVersion: 4, thread: threadSummary(reference), messages: [],
       }));
       await runtime.getMessages(THREAD_ID);
       await expect(runtime.getCachedMessages(THREAD_ID)).resolves.toBeUndefined();
@@ -7446,24 +8814,24 @@ describe('AgentV2Runtime thread cache', () => {
     const fullRequest = runtime.getMessages(THREAD_ID, undefined, 50);
     await requested;
     fetchMock.mockResolvedValueOnce(jsonResponse({
-      protocolVersion: 3, thread: threadSummary(), messages: [], nextCursor: 'older',
+      protocolVersion: 4, thread: threadSummary(), messages: [], nextCursor: 'older',
     }));
     await runtime.getMessages(THREAD_ID, undefined, 1);
     await expect(runtime.getCachedMessages(THREAD_ID)).resolves.toBeUndefined();
-    resolveFull(jsonResponse({ protocolVersion: 3, thread: threadSummary({ revision: 2 }), messages: [] }));
+    resolveFull(jsonResponse({ protocolVersion: 4, thread: threadSummary({ revision: 2 }), messages: [] }));
     const full = await fullRequest;
     const snapshot = { thread: full.thread, messages: full.messages, hasOlder: false };
     await expect(runtime.getCachedMessages(THREAD_ID)).resolves.toEqual(snapshot);
 
     fetchMock.mockResolvedValueOnce(jsonResponse({
-      protocolVersion: 3, thread: threadSummary({ revision: 3 }), messages: [], nextCursor: 'older',
+      protocolVersion: 4, thread: threadSummary({ revision: 3 }), messages: [], nextCursor: 'older',
     }));
     await runtime.getMessages(THREAD_ID, undefined, 1);
     await expect(runtime.getCachedMessages(THREAD_ID)).resolves.toEqual(snapshot);
   });
 
-  it('withholds an ordinary cached history while consent is missing', async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse({ protocolVersion: 3, thread: threadSummary(), messages: [] }));
+  it('reads an ordinary cached history without consent', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ protocolVersion: 4, thread: threadSummary(), messages: [] }));
     await runtime.getMessages(THREAD_ID);
     await expect(runtime.getCachedMessages(THREAD_ID)).resolves.toBeDefined();
     await runtime.destroy();
@@ -7473,15 +8841,12 @@ describe('AgentV2Runtime thread cache', () => {
       storage, baseUrl: 'https://agent.test/api/v2', fetch: fetchMock, onUpdate: jest.fn(),
     });
 
-    await expect(runtime.getCachedMessages(THREAD_ID)).resolves.toBeUndefined();
-    expect(mockThreadCacheStore.has(`messages:${THREAD_ID}`)).toBe(true);
-    await runtime.acceptConsent();
-    await expect(runtime.getCachedMessages(THREAD_ID)).resolves.toBeDefined();
+    await expect(runtime.getCachedMessages(THREAD_ID)).resolves.toMatchObject({ thread: threadSummary() });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('withholds the cached thread list while consent is missing', async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse({ protocolVersion: 3, threads: [{ thread: threadSummary() }] }));
+  it('reads the cached thread list without consent', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ protocolVersion: 4, threads: [{ thread: threadSummary() }] }));
     await runtime.listThreads();
     await expect(runtime.getCachedThreads()).resolves.toHaveLength(1);
     await runtime.destroy();
@@ -7491,10 +8856,63 @@ describe('AgentV2Runtime thread cache', () => {
       storage, baseUrl: 'https://agent.test/api/v2', fetch: fetchMock, onUpdate: jest.fn(),
     });
 
-    await expect(runtime.getCachedThreads()).resolves.toBeUndefined();
-    await runtime.acceptConsent();
     await expect(runtime.getCachedThreads()).resolves.toHaveLength(1);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('reaches the support of cached chats without consent before they load again', async () => {
+    const operatorMessage = {
+      id: MESSAGE_ID, threadId: THREAD_ID, role: 'operator', status: 'complete', text: 'Hello',
+      createdAt: '2026-08-15T12:00:00.000Z', author: { operatorId: 'operator-id', name: 'Alice' },
+    };
+    fetchMock.mockResolvedValueOnce(jsonResponse({
+      protocolVersion: 4,
+      threads: [{ thread: threadSummary({ id: THREAD_ID_2, messageCount: 2, support: { state: 'waiting' } }) }],
+    })).mockResolvedValueOnce(jsonResponse({
+      protocolVersion: 4,
+      thread: threadSummary({ messageCount: 2, support: { state: 'operator' } }),
+      messages: [operatorMessage],
+    }));
+    await runtime.listThreads();
+    await runtime.getMessages(THREAD_ID);
+    await runtime.destroy();
+    const storage = createMemoryStorage();
+    await storeIdentity(storage);
+    runtime = new AgentV2Runtime({
+      storage, baseUrl: 'https://agent.test/api/v2', fetch: fetchMock, onUpdate: jest.fn(),
+    });
+    const runRequests: AgentRunRequestWireV2[] = [];
+    fetchMock.mockReset().mockImplementation((input, init) => {
+      const url = getRequestUrl(input);
+      if (url.endsWith('/capabilities')) return Promise.resolve(featureCapabilitiesResponse('disabled'));
+      if (url.endsWith('/feedback')) return Promise.resolve(jsonResponse({ protocolVersion: 4, feedback: 'like' }));
+      if (url.endsWith('/runs')) {
+        const request = JSON.parse(init!.body as string) as AgentRunRequestWireV2;
+        runRequests.push(request);
+        const messageId = request.input.kind === 'append' ? request.input.message.id : MESSAGE_ID_3;
+        return Promise.resolve(ndjsonResponse([
+          event({
+            type: 'run_start', sequence: 1, clientRunId: request.clientRunId,
+            threadId: request.threadId, threadRevision: 2,
+          }),
+          event({ type: 'message_end', sequence: 2, messageId, finishReason: 'delivered_to_support' }),
+        ]));
+      }
+      return Promise.reject(new Error(`Unexpected URL ${url}`));
+    });
+
+    await expect(runtime.getCachedThreads()).resolves.toHaveLength(1);
+    await expect(runtime.getCachedMessages(THREAD_ID)).resolves.toMatchObject({ messages: [{ role: 'operator' }] });
+    await expect(runtime.setMessageFeedback(THREAD_ID, MESSAGE_ID, 'like'))
+      .resolves.toEqual({ protocolVersion: 4, feedback: 'like' });
+    for (const threadId of [THREAD_ID, THREAD_ID_2]) {
+      await expect(runtime.startRun({
+        threadId, expectedThreadRevision: 1, input: { kind: 'append', text: 'Are you there?' },
+      })).resolves.toMatchObject({ state: 'completed' });
+    }
+    expect(runRequests.map(({ threadId, context }) => [threadId, context.permissions])).toEqual([
+      [THREAD_ID, { agentConsentAccepted: false }], [THREAD_ID_2, { agentConsentAccepted: false }],
+    ]);
   });
 
   it('returns fresh responses before an IndexedDB write completes', async () => {
@@ -7503,7 +8921,7 @@ describe('AgentV2Runtime thread cache', () => {
       resolveWrite = resolve;
     });
     jest.mocked(idb.set).mockImplementationOnce(() => write);
-    fetchMock.mockResolvedValueOnce(jsonResponse({ protocolVersion: 3, threads: [] }));
+    fetchMock.mockResolvedValueOnce(jsonResponse({ protocolVersion: 4, threads: [] }));
 
     const request = runtime.listThreads();
     try {
@@ -7540,10 +8958,10 @@ describe('AgentV2Runtime thread cache', () => {
     const earlier = runtime.listThreads();
     await requested;
     fetchMock.mockResolvedValueOnce(jsonResponse({
-      protocolVersion: 3, threads: [{ thread: threadSummary({ revision: 2 }), preview: 'Fresh preview' }],
+      protocolVersion: 4, threads: [{ thread: threadSummary({ revision: 2 }), preview: 'Fresh preview' }],
     }));
     const fresh = await runtime.listThreads();
-    resolveFirst(jsonResponse({ protocolVersion: 3, threads: [{ thread: threadSummary() }] }));
+    resolveFirst(jsonResponse({ protocolVersion: 4, threads: [{ thread: threadSummary() }] }));
     await earlier;
 
     await expect(runtime.getCachedThreads()).resolves.toEqual(fresh.threads);
@@ -7551,7 +8969,7 @@ describe('AgentV2Runtime thread cache', () => {
 
   it('keeps a newer history when an earlier request reports thread_not_found', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({
-      protocolVersion: 3, threads: [{ thread: threadSummary({ revision: 2 }) }],
+      protocolVersion: 4, threads: [{ thread: threadSummary({ revision: 2 }) }],
     }));
     const list = await runtime.listThreads();
     await runtime.getCachedThreads();
@@ -7569,11 +8987,11 @@ describe('AgentV2Runtime thread cache', () => {
     const earlier = runSafeAgentV2Operation(() => runtime.getMessages(THREAD_ID));
     await requested;
     fetchMock.mockResolvedValueOnce(jsonResponse({
-      protocolVersion: 3, thread: threadSummary({ revision: 2 }), messages: [],
+      protocolVersion: 4, thread: threadSummary({ revision: 2 }), messages: [],
     }));
     const fresh = await runtime.getMessages(THREAD_ID);
     resolveEarlier(jsonResponse({
-      protocolVersion: 3, error: { code: 'thread_not_found', retryable: false, threadId: THREAD_ID },
+      protocolVersion: 4, error: { code: 'thread_not_found', retryable: false, threadId: THREAD_ID },
     }, 404));
     await earlier;
 
@@ -7585,13 +9003,13 @@ describe('AgentV2Runtime thread cache', () => {
 
   it('updates cached list and history summaries after renaming and pinning a thread', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({
-      protocolVersion: 3, threads: [{ thread: threadSummary({ messageCount: 1 }), preview: 'Preserved preview' }],
-    })).mockResolvedValueOnce(jsonResponse({ protocolVersion: 3, thread: threadSummary(), messages: [] }));
+      protocolVersion: 4, threads: [{ thread: threadSummary({ messageCount: 1 }), preview: 'Preserved preview' }],
+    })).mockResolvedValueOnce(jsonResponse({ protocolVersion: 4, thread: threadSummary(), messages: [] }));
     await runtime.listThreads();
     await runtime.getMessages(THREAD_ID);
     await runtime.getCachedMessages(THREAD_ID);
     fetchMock.mockResolvedValueOnce(jsonResponse({
-      protocolVersion: 3,
+      protocolVersion: 4,
       thread: threadSummary({ title: 'Renamed chat', isPinned: true, revision: 2, messageCount: 1 }),
     }));
 
@@ -7605,26 +9023,444 @@ describe('AgentV2Runtime thread cache', () => {
     });
   });
 
+  it('closes and rates the support of a thread without consent, announcing the thread each time', async () => {
+    const storage = createMemoryStorage();
+    await storeIdentity(storage);
+    const updates: AgentV2ClientUpdate[] = [];
+    const closed = threadSummary({ revision: 4, support: { state: 'closed' } });
+    const rated = threadSummary({ revision: 4, support: { state: 'closed', rating: 'like' } });
+    const fetchMock = jest.fn()
+      .mockResolvedValueOnce(jsonResponse({ protocolVersion: 4, thread: closed }))
+      .mockResolvedValueOnce(jsonResponse({ protocolVersion: 4, thread: rated }))
+      .mockResolvedValueOnce(jsonResponse({
+        protocolVersion: 4, error: { code: 'support_rating_unavailable', retryable: false },
+      }, 409));
+    const supportRuntime = new AgentV2Runtime({
+      storage, baseUrl: 'https://agent.test/api/v2', fetch: fetchMock, onUpdate: (update) => updates.push(update),
+    });
+
+    await expect(supportRuntime.closeSupport(THREAD_ID)).resolves.toEqual({ protocolVersion: 4, thread: closed });
+    await expect(supportRuntime.rateSupport(THREAD_ID, 'like')).resolves.toEqual({ protocolVersion: 4, thread: rated });
+    await expect(supportRuntime.rateSupport(THREAD_ID, 'dislike')).rejects.toMatchObject({
+      code: 'support_rating_unavailable',
+    });
+
+    const threadUrl = `https://agent.test/api/v2/threads/${THREAD_ID}/support`;
+    expect(fetchMock.mock.calls.map(([url, init]: [string, RequestInit]) => [url, init.method, init.body])).toEqual([
+      [`${threadUrl}/close`, 'POST', '{"protocolVersion":4}'],
+      [`${threadUrl}/rating`, 'POST', '{"protocolVersion":4,"value":"like"}'],
+      [`${threadUrl}/rating`, 'POST', '{"protocolVersion":4,"value":"dislike"}'],
+    ]);
+    expect(updates).toEqual([
+      { kind: 'threadChanged', threadId: THREAD_ID, thread: closed },
+      { kind: 'threadChanged', threadId: THREAD_ID, thread: rated },
+    ]);
+    await supportRuntime.destroy();
+  });
+
+  it('announces no closing the server answers after a newer change of the thread came', async () => {
+    const storage = createMemoryStorage();
+    await storeIdentity(storage);
+    const updates: AgentV2ClientUpdate[] = [];
+    const closed = threadSummary({ revision: 5, support: { state: 'closed' } });
+    const reopened = threadSummary({ revision: 6, support: { state: 'waiting' } });
+    let answerClose!: (response: Response) => void;
+    const fetchMock = jest.fn((url: string | URL | Request) => (getRequestUrl(url).endsWith('/support/close')
+      ? new Promise<Response>((resolve) => {
+        answerClose = resolve;
+      })
+      : Promise.resolve(jsonResponse({ protocolVersion: 4, threads: [{ thread: reopened }] }))));
+    const supportRuntime = new AgentV2Runtime({
+      storage, baseUrl: 'https://agent.test/api/v2', fetch: fetchMock, onUpdate: (update) => updates.push(update),
+    });
+
+    const close = supportRuntime.closeSupport(THREAD_ID);
+    await flushMicrotasks();
+    await supportRuntime.listThreads();
+    answerClose(jsonResponse({ protocolVersion: 4, thread: closed }));
+
+    await expect(close).resolves.toEqual({ protocolVersion: 4, thread: closed });
+    expect(updates.filter(({ kind }) => kind === 'threadChanged')).toEqual([]);
+    await supportRuntime.destroy();
+  });
+
+  it('sends a rating changed in a hurry once the server has the one before, so the last one stays', async () => {
+    const storage = createMemoryStorage();
+    await storeIdentity(storage);
+    const liked = threadSummary({ revision: 4, support: { state: 'closed', rating: 'like' } });
+    const disliked = threadSummary({ revision: 5, support: { state: 'closed', rating: 'dislike' } });
+    let resolveLike!: (response: Response) => void;
+    const fetchMock = jest.fn((_input: string | URL | Request, _init?: RequestInit) => Promise.resolve(
+      jsonResponse({ protocolVersion: 4, thread: disliked }),
+    )).mockReturnValueOnce(new Promise<Response>((resolve) => {
+      resolveLike = resolve;
+    }));
+    const supportRuntime = new AgentV2Runtime({
+      storage, baseUrl: 'https://agent.test/api/v2', fetch: fetchMock as unknown as typeof fetch, onUpdate: jest.fn(),
+    });
+
+    const like = supportRuntime.rateSupport(THREAD_ID, 'like');
+    const dislike = supportRuntime.rateSupport(THREAD_ID, 'dislike');
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    resolveLike(jsonResponse({ protocolVersion: 4, thread: liked }));
+
+    await expect(like).resolves.toEqual({ protocolVersion: 4, thread: liked });
+    await expect(dislike).resolves.toEqual({ protocolVersion: 4, thread: disliked });
+    expect(fetchMock.mock.calls.map(([, init]) => init!.body)).toEqual([
+      '{"protocolVersion":4,"value":"like"}',
+      '{"protocolVersion":4,"value":"dislike"}',
+    ]);
+    await supportRuntime.destroy();
+  });
+
+  it('registers the push token once a support request is open, and removes it once the device has none', async () => {
+    const storage = createMemoryStorage();
+    await storeIdentity(storage);
+    const pushRequests: [string, string][] = [];
+    const fetchMock = jest.fn((url: string | URL | Request, init?: RequestInit) => {
+      if (getRequestUrl(url).endsWith('/support/push-token')) {
+        pushRequests.push([init!.method!, init!.body as string]);
+        return Promise.resolve(jsonResponse(undefined, 204));
+      }
+      return Promise.resolve(jsonResponse({
+        protocolVersion: 4, threads: [{ thread: threadSummary({ messageCount: 1, support: { state: 'waiting' } }) }],
+      }));
+    });
+    const pushRuntime = new AgentV2Runtime({
+      storage, baseUrl: 'https://agent.test/api/v2', fetch: fetchMock, onUpdate: jest.fn(),
+    });
+    const settle = flushMicrotasks;
+
+    pushRuntime.setSupportPushToken({ platform: 'android', token: 'token-1' });
+    await settle();
+    expect(pushRequests).toEqual([]);
+
+    await pushRuntime.listThreads();
+    await pushRuntime.listThreads();
+    await settle();
+    pushRuntime.setSupportPushToken({ platform: 'android', token: 'token-2' });
+    await settle();
+    pushRuntime.setSupportPushToken(undefined);
+    await settle();
+
+    expect(pushRequests).toEqual([
+      ['PUT', '{"protocolVersion":4,"platform":"android","token":"token-1"}'],
+      ['PUT', '{"protocolVersion":4,"platform":"android","token":"token-2"}'],
+      ['DELETE', '{"protocolVersion":4}'],
+    ]);
+    await pushRuntime.destroy();
+  });
+
+  it('asks a server without support pushes no more, and removes a registered token before a reset', async () => {
+    const storage = createMemoryStorage();
+    await storeIdentity(storage);
+    let pushStatus = 404;
+    const pushMethods: string[] = [];
+    const fetchMock = jest.fn((url: string | URL | Request, init?: RequestInit) => {
+      if (getRequestUrl(url).endsWith('/support/push-token')) {
+        pushMethods.push(init!.method!);
+        return Promise.resolve(jsonResponse(undefined, pushStatus));
+      }
+      return Promise.resolve(jsonResponse({
+        protocolVersion: 4, threads: [{ thread: threadSummary({ messageCount: 1, support: { state: 'operator' } }) }],
+      }));
+    });
+    const createRuntime = () => new AgentV2Runtime({
+      storage, baseUrl: 'https://agent.test/api/v2', fetch: fetchMock, onUpdate: jest.fn(),
+    });
+    const settle = flushMicrotasks;
+    const olderServer = createRuntime();
+
+    olderServer.setSupportPushToken({ platform: 'ios', token: 'token-1' });
+    await olderServer.listThreads();
+    await settle();
+    olderServer.setSupportPushToken({ platform: 'ios', token: 'token-2' });
+    await settle();
+    expect(pushMethods).toEqual(['PUT']);
+    await olderServer.destroy();
+
+    pushStatus = 204;
+    const newerServer = createRuntime();
+    await newerServer.listThreads();
+    await settle();
+    await newerServer.destroy({ shouldClearPersistentIdentity: true });
+
+    expect(pushMethods).toEqual(['PUT', 'PUT', 'DELETE']);
+  });
+
+  function createPushServer(answerPush: (method: string) => Promise<Response>, hasOpenSupport = true) {
+    const pushRequests: string[] = [];
+    const fetchMock = jest.fn((url: string | URL | Request, init?: RequestInit) => {
+      if (getRequestUrl(url).endsWith('/support/push-token')) {
+        const { method } = init!;
+        const { token } = JSON.parse(init!.body as string) as { token?: string };
+        pushRequests.push(token ? `${method} ${token}` : method!);
+        return answerPush(method!);
+      }
+      return Promise.resolve(jsonResponse({
+        protocolVersion: 4,
+        threads: [{
+          thread: threadSummary({ messageCount: 1, ...(hasOpenSupport && { support: { state: 'operator' } }) }),
+        }],
+      }));
+    });
+    return { fetchMock, pushRequests };
+  }
+
+  it('replaces a token an earlier run registered once the device has a new one, before support opens', async () => {
+    const storage = createMemoryStorage();
+    await storeIdentity(storage);
+    const { fetchMock, pushRequests } = createPushServer(() => Promise.resolve(jsonResponse(undefined, 204)));
+    const createRuntime = () => new AgentV2Runtime({
+      storage, baseUrl: 'https://agent.test/api/v2', fetch: fetchMock, onUpdate: jest.fn(),
+    });
+    const earlierRun = createRuntime();
+    earlierRun.setSupportPushToken({ platform: 'ios', token: 'token-1' });
+    await earlierRun.listThreads();
+    await flushMicrotasks();
+    await earlierRun.destroy();
+
+    const laterRun = createRuntime();
+    laterRun.setSupportPushToken({ platform: 'ios', token: 'token-1' });
+    await flushMicrotasks();
+    laterRun.setSupportPushToken({ platform: 'ios', token: 'token-2' });
+    await flushMicrotasks();
+
+    expect(pushRequests).toEqual(['PUT token-1', 'PUT token-2']);
+    await laterRun.destroy();
+  });
+
+  it('registers again on its own once the wait after a failure is over, with nothing else to start it', async () => {
+    const storage = createMemoryStorage();
+    await storeIdentity(storage);
+    const statuses = [503, 204];
+    const { fetchMock, pushRequests } = createPushServer(
+      () => Promise.resolve(jsonResponse(undefined, statuses.shift() ?? 204)),
+    );
+    const waits: { milliseconds: number; resolve: () => void }[] = [];
+    const pushRuntime = new AgentV2Runtime({
+      storage,
+      baseUrl: 'https://agent.test/api/v2',
+      fetch: fetchMock,
+      onUpdate: jest.fn(),
+      wait: (milliseconds) => new Promise<void>((resolve) => {
+        waits.push({ milliseconds, resolve });
+      }),
+    });
+    pushRuntime.setSupportPushToken({ platform: 'android', token: 'token-1' });
+    await pushRuntime.listThreads();
+    await flushMicrotasks();
+    expect(pushRequests).toEqual(['PUT token-1']);
+
+    const retry = waits.find(({ milliseconds }) => milliseconds === 30_000)!;
+    retry.resolve();
+    await flushMicrotasks();
+
+    expect(pushRequests).toEqual(['PUT token-1', 'PUT token-1']);
+    expect(waits.filter(({ milliseconds }) => milliseconds !== 30_000)).toEqual([]);
+    await pushRuntime.destroy();
+  });
+
+  it('registers on the next start a token whose registration an earlier run did not finish', async () => {
+    const storage = createMemoryStorage();
+    await storeIdentity(storage);
+    const statuses = [503, 204];
+    const { fetchMock, pushRequests } = createPushServer(
+      () => Promise.resolve(jsonResponse(undefined, statuses.shift() ?? 204)),
+    );
+    const createRuntime = () => new AgentV2Runtime({
+      storage, baseUrl: 'https://agent.test/api/v2', fetch: fetchMock, onUpdate: jest.fn(),
+    });
+    const earlierRun = createRuntime();
+    earlierRun.setSupportPushToken({ platform: 'ios', token: 'token-1' });
+    await earlierRun.listThreads();
+    await flushMicrotasks();
+    await earlierRun.destroy();
+
+    const laterRun = createRuntime();
+    laterRun.setSupportPushToken({ platform: 'ios', token: 'token-1' });
+    await flushMicrotasks();
+    const thirdRun = createRuntime();
+    await laterRun.destroy();
+    thirdRun.setSupportPushToken({ platform: 'ios', token: 'token-1' });
+    await flushMicrotasks();
+
+    expect(pushRequests).toEqual(['PUT token-1', 'PUT token-1']);
+    await thirdRun.destroy();
+  });
+
+  it('registers again a while after a registration failed, and stops once it is in', async () => {
+    const storage = createMemoryStorage();
+    await storeIdentity(storage);
+    const statuses = [503, 204];
+    const { fetchMock, pushRequests } = createPushServer(
+      () => Promise.resolve(jsonResponse(undefined, statuses.shift() ?? 204)),
+    );
+    let now = Date.parse('2026-12-03T10:00:00.000Z');
+    const pushRuntime = new AgentV2Runtime({
+      storage, baseUrl: 'https://agent.test/api/v2', fetch: fetchMock, onUpdate: jest.fn(), now: () => now,
+    });
+    pushRuntime.setSupportPushToken({ platform: 'android', token: 'token-1' });
+
+    await pushRuntime.listThreads();
+    await flushMicrotasks();
+    await pushRuntime.listThreads();
+    await flushMicrotasks();
+    expect(pushRequests).toEqual(['PUT token-1']);
+
+    now += 60_000;
+    await pushRuntime.listThreads();
+    await flushMicrotasks();
+    now += 60 * 60_000;
+    await pushRuntime.listThreads();
+    await flushMicrotasks();
+
+    expect(pushRequests).toEqual(['PUT token-1', 'PUT token-1']);
+    await pushRuntime.destroy();
+  });
+
+  it('removes before a reset a token whose registration got no answer', async () => {
+    const storage = createMemoryStorage();
+    await storeIdentity(storage);
+    const { fetchMock, pushRequests } = createPushServer((method) => (
+      method === 'PUT'
+        ? Promise.reject(new TypeError('Network request failed'))
+        : Promise.resolve(jsonResponse(undefined, 204))
+    ));
+    const pushRuntime = new AgentV2Runtime({
+      storage, baseUrl: 'https://agent.test/api/v2', fetch: fetchMock, onUpdate: jest.fn(),
+    });
+    pushRuntime.setSupportPushToken({ platform: 'android', token: 'token-1' });
+    await pushRuntime.listThreads();
+    await flushMicrotasks();
+
+    await pushRuntime.destroy({ shouldClearPersistentIdentity: true });
+
+    expect(pushRequests).toEqual(['PUT token-1', 'DELETE']);
+  });
+
+  it('has the next identity take over a token the reset could not remove, but not one it removed', async () => {
+    for (const deleteStatus of [503, 204]) {
+      const storage = createMemoryStorage();
+      await storeIdentity(storage);
+      const earlierServer = createPushServer((method) => (
+        Promise.resolve(jsonResponse(undefined, method === 'DELETE' ? deleteStatus : 204))
+      ));
+      const earlierRun = new AgentV2Runtime({
+        storage, baseUrl: 'https://agent.test/api/v2', fetch: earlierServer.fetchMock, onUpdate: jest.fn(),
+      });
+      earlierRun.setSupportPushToken({ platform: 'android', token: 'token-1' });
+      await earlierRun.listThreads();
+      await flushMicrotasks();
+      await earlierRun.destroy({ shouldClearPersistentIdentity: true });
+
+      // The next identity has no support open, and the device does not tell its token again; the server takes the
+      // token only once it is reached
+      await storeIdentity(storage);
+      const statuses = [503, 204];
+      const laterServer = createPushServer(
+        () => Promise.resolve(jsonResponse(undefined, statuses.shift() ?? 204)), false,
+      );
+      const waits: { milliseconds: number; resolve: () => void }[] = [];
+      const laterRun = new AgentV2Runtime({
+        storage,
+        baseUrl: 'https://agent.test/api/v2',
+        fetch: laterServer.fetchMock,
+        onUpdate: jest.fn(),
+        wait: (milliseconds) => new Promise<void>((resolve) => {
+          waits.push({ milliseconds, resolve });
+        }),
+      });
+      await flushMicrotasks();
+      waits.find(({ milliseconds }) => milliseconds === 30_000)?.resolve();
+      await flushMicrotasks();
+
+      expect(earlierServer.pushRequests).toEqual(['PUT token-1', 'DELETE']);
+      expect(laterServer.pushRequests).toEqual(deleteStatus === 503 ? ['PUT token-1', 'PUT token-1'] : []);
+      await laterRun.destroy();
+    }
+  });
+
+  it('resets within its deadline while a registration hangs, which the reset then cancels', async () => {
+    const storage = createMemoryStorage();
+    await storeIdentity(storage);
+    let pushSignal: AbortSignal | undefined;
+    const { fetchMock, pushRequests } = createPushServer(() => new Promise<Response>(() => undefined));
+    const pushRuntime = new AgentV2Runtime({
+      storage,
+      baseUrl: 'https://agent.test/api/v2',
+      fetch: (url, init) => {
+        if (getRequestUrl(url).endsWith('/support/push-token')) pushSignal = init?.signal ?? undefined;
+        return fetchMock(url, init);
+      },
+      onUpdate: jest.fn(),
+      // The reset's deadline passes at once
+      wait: () => Promise.resolve(),
+    });
+    pushRuntime.setSupportPushToken({ platform: 'android', token: 'token-1' });
+    await pushRuntime.listThreads();
+    await flushMicrotasks();
+
+    await pushRuntime.destroy({ shouldClearPersistentIdentity: true });
+
+    expect(pushRequests).toEqual(['PUT token-1']);
+    expect(pushSignal?.aborted).toBe(true);
+  });
+
+  it.each([
+    ['within five minutes for a reply in seconds', replyTimeWire(true, 40), { isOnShift: true, replyMinutes: 5 }],
+    ['within whole five minutes, rounded up', replyTimeWire(true, 7 * 60 + 1), { isOnShift: true, replyMinutes: 10 }],
+    ['nothing on shift without a typical reply', replyTimeWire(true), undefined],
+    ['when the next shift starts', replyTimeWire(false, 300, '2026-11-21T09:00:00.000Z'),
+      { isOnShift: false, backAt: Date.parse('2026-11-21T09:00:00.000Z') }],
+    ['nothing off shift without a next shift', replyTimeWire(false, 300), undefined],
+    ['nothing for a shift that has begun', replyTimeWire(false, 300, '2026-11-20T11:00:00.000Z'), undefined],
+    ['nothing without a reply time', undefined, undefined],
+  ] as const)('tells when support replies: %s', async (_, replyTime, expected) => {
+    const storage = createMemoryStorage();
+    await storeIdentity(storage);
+    const fetchMock = jest.fn(() => Promise.resolve(jsonResponse({
+      protocolVersion: 4,
+      walletQuery: { status: 'disabled' },
+      problemReport: { status: 'available' },
+      supportHandoff: { status: 'available', ...(replyTime && { replyTime }) },
+    })));
+    const replyRuntime = new AgentV2Runtime({
+      storage,
+      baseUrl: 'https://agent.test/api/v2',
+      fetch: fetchMock,
+      onUpdate: jest.fn(),
+      now: () => Date.parse('2026-11-20T12:00:00.000Z'),
+    });
+
+    expect(await replyRuntime.getSupportReplyTime() ?? undefined).toEqual(expected);
+    await expect(replyRuntime.getSupportHandoffStatus()).resolves.toBe('available');
+    await replyRuntime.destroy();
+  });
+
   it.each(['delete', 'clear', 'thread_not_found'] as const)(
     'invalidates cached history after %s', async (operation) => {
       fetchMock.mockResolvedValueOnce(jsonResponse({
-        protocolVersion: 3, threads: [{ thread: threadSummary({ messageCount: 1 }) }],
-      })).mockResolvedValueOnce(jsonResponse({ protocolVersion: 3, thread: threadSummary(), messages: [] }));
+        protocolVersion: 4, threads: [{ thread: threadSummary({ messageCount: 1 }) }],
+      })).mockResolvedValueOnce(jsonResponse({ protocolVersion: 4, thread: threadSummary(), messages: [] }));
       await runtime.listThreads();
       await runtime.getMessages(THREAD_ID);
       await expect(runtime.getCachedMessages(THREAD_ID)).resolves.toBeDefined();
 
       if (operation === 'delete') {
-        fetchMock.mockResolvedValueOnce(jsonResponse({ protocolVersion: 3, threadId: THREAD_ID, duplicate: false }));
+        fetchMock.mockResolvedValueOnce(jsonResponse({ protocolVersion: 4, threadId: THREAD_ID, duplicate: false }));
         await runtime.deleteThread(THREAD_ID);
       } else if (operation === 'clear') {
         fetchMock.mockResolvedValueOnce(jsonResponse({
-          protocolVersion: 3, thread: threadSummary({ revision: 2, messageCount: 0 }), duplicate: false,
+          protocolVersion: 4, thread: threadSummary({ revision: 2, messageCount: 0 }), duplicate: false,
         }));
         await runtime.clearThread(THREAD_ID, 1);
       } else {
         fetchMock.mockResolvedValueOnce(jsonResponse({
-          protocolVersion: 3, error: { code: 'thread_not_found', retryable: false, threadId: THREAD_ID },
+          protocolVersion: 4, error: { code: 'thread_not_found', retryable: false, threadId: THREAD_ID },
         }, 404));
         await expect(runtime.getMessages(THREAD_ID)).rejects.toMatchObject({ code: 'thread_not_found' });
       }
@@ -7635,8 +9471,8 @@ describe('AgentV2Runtime thread cache', () => {
   );
 
   it('clears every cache record when destroying the persistent identity and consent', async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse({ protocolVersion: 3, threads: [{ thread: threadSummary() }] }))
-      .mockResolvedValueOnce(jsonResponse({ protocolVersion: 3, thread: threadSummary(), messages: [] }));
+    fetchMock.mockResolvedValueOnce(jsonResponse({ protocolVersion: 4, threads: [{ thread: threadSummary() }] }))
+      .mockResolvedValueOnce(jsonResponse({ protocolVersion: 4, thread: threadSummary(), messages: [] }));
     await runtime.listThreads();
     await runtime.getMessages(THREAD_ID);
     await expect(runtime.getCachedMessages(THREAD_ID)).resolves.toBeDefined();
@@ -7647,8 +9483,8 @@ describe('AgentV2Runtime thread cache', () => {
   });
 
   it('keeps API responses successful and cache getters empty when IndexedDB is unavailable', async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse({ protocolVersion: 3, threads: [{ thread: threadSummary() }] }))
-      .mockResolvedValueOnce(jsonResponse({ protocolVersion: 3, thread: threadSummary(), messages: [] }));
+    fetchMock.mockResolvedValueOnce(jsonResponse({ protocolVersion: 4, threads: [{ thread: threadSummary() }] }))
+      .mockResolvedValueOnce(jsonResponse({ protocolVersion: 4, thread: threadSummary(), messages: [] }));
     const error = new Error('IndexedDB unavailable');
     jest.mocked(idb.get).mockRejectedValue(error);
     mockUseThreadCacheStore.mockRejectedValue(error);
@@ -7767,7 +9603,7 @@ describe('AgentV2Runtime wallet snapshot run preparation', () => {
       else if (failure === 'abort') upload.reject(new DOMException('Aborted', 'AbortError'));
       else {
         upload.resolve(jsonResponse({
-          protocolVersion: 3, error: { code: 'invalid_request', retryable: false },
+          protocolVersion: 4, error: { code: 'invalid_request', retryable: false },
         }, failure === 'HTTP 429' ? 429 : 413));
       }
       await jest.advanceTimersByTimeAsync(0);
@@ -7831,7 +9667,7 @@ describe('AgentV2Runtime wallet snapshot run preparation', () => {
     const run = harness.startRun();
     await harness.runRequested;
     harness.resolveRun(jsonResponse({
-      protocolVersion: 3, error: { code: 'rate_limited', retryable: true, retryAfterMs: 5_000 },
+      protocolVersion: 4, error: { code: 'rate_limited', retryable: true, retryAfterMs: 5_000 },
     }, 429));
     await expect(run).resolves.toMatchObject({ state: 'failed' });
     await runtime.setChatActive(true);
@@ -7860,7 +9696,7 @@ describe('AgentV2Runtime wallet snapshot run preparation', () => {
     await runtime.updateHostContext({ ...harness.host, activeAccountId: 'other-account' });
     await harness.runRequested;
     harness.resolveRun(jsonResponse({
-      protocolVersion: 3, error: { code: 'rate_limited', retryable: true, retryAfterMs: 5_000 },
+      protocolVersion: 4, error: { code: 'rate_limited', retryable: true, retryAfterMs: 5_000 },
     }, 429));
     await expect(run).resolves.toMatchObject({ state: 'failed' });
 
@@ -7901,7 +9737,7 @@ describe('AgentV2Runtime wallet snapshot run preparation', () => {
       }
       if (url.endsWith('/clear')) {
         return Promise.resolve(jsonResponse({
-          protocolVersion: 3, thread: threadSummary({ revision: 2 }), duplicate: false,
+          protocolVersion: 4, thread: threadSummary({ revision: 2 }), duplicate: false,
         }));
       }
       return Promise.reject(new Error(`Unexpected URL ${url}`));
@@ -8116,6 +9952,117 @@ describe('AgentV2Runtime stopRun', () => {
     await runtime.destroy();
   });
 
+  it.each([
+    ['resends an append to the same active support chat', 'waiting', 1, 'operator', 4, 1, 1, 'completed'],
+    ['reports a second support revision conflict', 'operator', 1, 'operator', 4, 2, 1, 'failed'],
+    ['reports a support conflict when the revision is unchanged', 'waiting', 1, 'waiting', 1, 1, 1, 'failed'],
+    ['reports a support revision conflict after support closes', 'operator', 1, 'closed', 4, 1, 1, 'failed'],
+    ['reports the original conflict if the support read fails', 'waiting', 1, undefined, 4, 1, 1, 'failed'],
+    ['does not reroute a message to newly opened support', undefined, 1, 'operator', 4, 1, 0, 'failed'],
+    ['does not infer the recipient from a newer support state', 'operator', 4, 'operator', 4, 1, 0, 'failed'],
+  ] as const)('%s', async (
+    _name, originalSupport, originalRevision, freshSupport, freshRevision, conflictCount, expectedReads, expectedState,
+  ) => {
+    const runBodies: AgentRunRequestWireV2[] = [];
+    const { runtime, updates, urls } = await createStopHarness((url, init) => {
+      if (url.endsWith('/runs')) {
+        runBodies.push(JSON.parse(init.body as string) as AgentRunRequestWireV2);
+        return Promise.resolve(runBodies.length <= conflictCount ? buildRevisionConflictResponse() : ndjsonResponse([
+          runStart(),
+          boundEvent(RUN_ID, {
+            type: 'message_end', sequence: 2, messageId: MESSAGE_ID, finishReason: 'delivered_to_support',
+          }),
+        ]));
+      }
+      if (url.endsWith('/messages?limit=2')) {
+        return Promise.resolve(jsonResponse({
+          protocolVersion: 4,
+          thread: threadSummary({
+            revision: originalRevision, ...(originalSupport && { support: { state: originalSupport } }),
+          }),
+          messages: [],
+        }));
+      }
+      if (url.endsWith('/messages?limit=1')) {
+        return Promise.resolve(freshSupport ? jsonResponse({
+          protocolVersion: 4,
+          thread: threadSummary({ revision: freshRevision, support: { state: freshSupport } }),
+          messages: [],
+        }) : jsonResponse({ protocolVersion: 4, error: { code: 'provider_unavailable', retryable: true } }, 503));
+      }
+      return undefined;
+    });
+    await runtime.getMessages(THREAD_ID, undefined, 2);
+
+    const result = await runtime.startRun({
+      threadId: THREAD_ID, expectedThreadRevision: 1, input: { kind: 'append', text: 'Question' },
+    });
+    expect(result.state).toBe(expectedState);
+    const shouldResend = expectedState === 'completed' || conflictCount === 2;
+    expect(runBodies).toHaveLength(shouldResend ? 2 : 1);
+    expect(runBodies[0]).toMatchObject({ clientRunId: CLIENT_RUN_ID, expectedThreadRevision: 1 });
+    if (shouldResend) expect(runBodies[1]).toEqual({ ...runBodies[0], expectedThreadRevision: 4 });
+    expect(urls().filter((url) => url.endsWith('/messages?limit=1'))).toHaveLength(expectedReads);
+    expect(updates.filter(({ kind }) => kind === 'runFailed')).toEqual(expectedState === 'failed' ? [
+      expect.objectContaining({ code: 'thread_revision_conflict', clientRunId: CLIENT_RUN_ID }),
+    ] : []);
+    await runtime.destroy();
+  });
+
+  it('aborts the support revision read on stop and immediately admits the next run', async () => {
+    let resolveRead!: (response: Response) => void;
+    let readSignal: AbortSignal | null | undefined;
+    const runBodies: AgentRunRequestWireV2[] = [];
+    const initialPage = { protocolVersion: 4, thread: threadSummary({ support: { state: 'waiting' } }), messages: [] };
+    const { runtime, updates } = await createStopHarness((url, init) => {
+      if (url.endsWith('/messages?limit=2')) return Promise.resolve(jsonResponse(initialPage));
+      if (url.endsWith('/messages?limit=1')) {
+        readSignal = init.signal;
+        return new Promise<Response>((resolve) => {
+          resolveRead = resolve;
+        });
+      }
+      if (url.endsWith('/runs')) {
+        runBodies.push(JSON.parse(init.body as string) as AgentRunRequestWireV2);
+        return Promise.resolve(runBodies.length === 1 ? buildRevisionConflictResponse() : ndjsonResponse([
+          event({
+            type: 'run_start', sequence: 1, clientRunId: CLIENT_RUN_ID_2, threadId: THREAD_ID, threadRevision: 5,
+          }),
+          boundEvent(RUN_ID, {
+            type: 'message_end', sequence: 2, messageId: MESSAGE_ID_3, finishReason: 'delivered_to_support',
+          }),
+        ]));
+      }
+      return undefined;
+    });
+    await runtime.getMessages(THREAD_ID, undefined, 2);
+    const firstRun = runtime.startRun({
+      threadId: THREAD_ID, expectedThreadRevision: 1, input: { kind: 'append', text: 'First' },
+    });
+    await settle();
+    expect(resolveRead).toBeDefined();
+
+    await runtime.stopRun(THREAD_ID);
+    await expect(firstRun).resolves.toMatchObject({ state: 'cancelled' });
+    const nextRun = runtime.startRun({
+      threadId: THREAD_ID,
+      expectedThreadRevision: 4,
+      clientRunId: CLIENT_RUN_ID_2,
+      input: { kind: 'append', text: 'Next' },
+    });
+    await settle();
+    const sentBeforeReadResolved = runBodies.map(({ clientRunId }) => clientRunId);
+    resolveRead(jsonResponse({ ...initialPage, thread: { ...initialPage.thread, revision: 4 } }));
+    await expect(nextRun).resolves.toMatchObject({ state: 'completed' });
+    await settle();
+
+    expect(readSignal?.aborted).toBe(true);
+    expect(sentBeforeReadResolved).toEqual([CLIENT_RUN_ID, CLIENT_RUN_ID_2]);
+    expect(runBodies).toHaveLength(2);
+    expect(updates.some(({ kind }) => kind === 'runFailed')).toBe(false);
+    await runtime.destroy();
+  });
+
   it('starts a run under the id its caller chose and refuses an id that is not new', async () => {
     const stream = openNdjsonResponse([
       event({ type: 'run_start', sequence: 1, clientRunId: CLIENT_RUN_ID_2, threadId: THREAD_ID, threadRevision: 1 }),
@@ -8277,7 +10224,7 @@ describe('AgentV2Runtime stopRun', () => {
         clearRevisions.push(JSON.parse(init.body as string).expectedThreadRevision);
         return Promise.resolve(clearRevisions.length === 1
           ? buildRevisionConflictResponse(9)
-          : jsonResponse({ protocolVersion: 3, thread: threadSummary({ revision: 4 }), duplicate: false }));
+          : jsonResponse({ protocolVersion: 4, thread: threadSummary({ revision: 4 }), duplicate: false }));
       }
       return undefined;
     });
@@ -8330,18 +10277,18 @@ describe('AgentV2Runtime stopRun', () => {
 
 function buildRunCancelResponse(state: 'cancelled' | 'completed', revision: number) {
   return jsonResponse({
-    protocolVersion: 3, runId: RUN_ID, state, lastSequence: 3, thread: threadSummary({ revision }),
+    protocolVersion: 4, runId: RUN_ID, state, lastSequence: 3, thread: threadSummary({ revision }),
   });
 }
 
-function buildRevisionConflictResponse(revision: number) {
+function buildRevisionConflictResponse(revision?: number) {
   return jsonResponse({
-    protocolVersion: 3,
+    protocolVersion: 4,
     error: {
       code: 'thread_revision_conflict',
       retryable: true,
       threadId: THREAD_ID,
-      currentThread: threadSummary({ revision }),
+      ...(revision !== undefined && { currentThread: threadSummary({ revision }) }),
     },
   }, 409);
 }
@@ -8486,11 +10433,11 @@ function messageEnd(sequence: number) {
 }
 
 function event(extra: Record<string, unknown>) {
-  return { protocolVersion: 3, runId: RUN_ID, ...extra };
+  return { protocolVersion: 4, runId: RUN_ID, ...extra };
 }
 
 function boundEvent(runId: string, extra: Record<string, unknown>) {
-  return { protocolVersion: 3, runId, ...extra };
+  return { protocolVersion: 4, runId, ...extra };
 }
 
 function ndjsonResponse(events: unknown[]): Response {
@@ -8536,6 +10483,10 @@ function openNdjsonResponse(initialEvents: unknown[]) {
     response,
     /** The runtime stopped reading the stream */
     getIsCancelled: () => isCancelled,
+    send(events: unknown[]) {
+      if (isCancelled) return;
+      streamController.enqueue(encode(events));
+    },
     // A stream the runtime has stopped reading takes nothing more
     finish(events: unknown[]) {
       if (isCancelled) return;
@@ -8543,6 +10494,10 @@ function openNdjsonResponse(initialEvents: unknown[]) {
       streamController.close();
     },
   };
+}
+
+function noContentResponse(): Response {
+  return { ok: true, status: 204, headers: new Headers(), json: () => Promise.reject(new SyntaxError()) } as Response;
 }
 
 function jsonResponse(value: unknown, status = 200): Response {
@@ -8560,7 +10515,7 @@ function disabledHintsResponse(): Response {
 
 function starterHintsResponse(items: unknown[]): Response {
   return jsonResponse({
-    protocolVersion: 3,
+    protocolVersion: 4,
     catalogVersion: 'agent-starter-hints-v1',
     items,
   });
@@ -8571,7 +10526,7 @@ function featureCapabilitiesResponse(
   digest = contractManifest.walletFilterCatalogSha256,
 ): Response {
   return jsonResponse({
-    protocolVersion: 3,
+    protocolVersion: 4,
     portfolioPositions: 'disabled',
     walletQuery: walletQuery === 'available'
       ? { status: 'available', filterCatalog: { version: 1, digest, requiresClientTimeZone: true } }
@@ -8639,6 +10594,20 @@ function threadSummary(extra: Record<string, unknown> = {}) {
     lastActivityAt: '2026-07-16T00:00:00.000Z',
     messageCount: 0,
     ...extra,
+  };
+}
+
+async function flushMicrotasks() {
+  for (let i = 0; i < 100; i++) await Promise.resolve();
+}
+
+function replyTimeWire(isOnShift: boolean, typicalFirstReplySeconds?: number, nextShiftStartsAt?: string) {
+  return {
+    isOnShift,
+    // eslint-disable-next-line no-null/no-null -- The wire's value for a reply time too few tickets tell
+    typicalFirstReplySeconds: typicalFirstReplySeconds ?? null,
+    // eslint-disable-next-line no-null/no-null -- The wire's value for no shift scheduled
+    nextShiftStartsAt: nextShiftStartsAt ?? null,
   };
 }
 
@@ -8717,7 +10686,7 @@ function stakeHost() {
     ...receiveHost('ton', false),
     isTestnet: false,
     assetCatalog: [{
-      slug: 'toncoin', chain: 'ton' as const, symbol: 'TON', decimals: 9,
+      tokenId: 'ton:native', chain: 'ton' as const, symbol: 'TON', decimals: 9,
     }],
   };
 }
@@ -8730,14 +10699,14 @@ function liveSwapAction() {
     labelCode: 'open_swap' as const,
     title: 'Review prepared action',
     effect: 'open_swap' as const,
-    url: 'https://my.tt/swap?in=toncoin&out=usdton&amount=10',
+    url: `https://my.tt/swap?in=ton%3Anative&out=${TON_USDT_PARAM}&amount=10`,
     contextBinding: {
       sessionId: WALLET_SESSION_ID,
       revision: 4,
       activeAccountRef: 'account_current',
     },
-    sourceAsset: { slug: 'toncoin', chain: 'ton' as const, symbol: 'TON', decimals: 9 },
-    destinationAsset: { slug: 'usdton', chain: 'ton' as const, symbol: 'USDT', decimals: 6 },
+    sourceAsset: { tokenId: 'ton:native', chain: 'ton' as const, symbol: 'TON', decimals: 9 },
+    destinationAsset: { tokenId: TON_USDT_TOKEN_ID, chain: 'ton' as const, symbol: 'USDT', decimals: 6 },
     amount: { value: '10', valueType: 'decimal' as const, side: 'source' as const },
     localDraftRequired: false as const,
     requiresConfirmation: false as const,
@@ -8752,9 +10721,9 @@ function persistedSwapAction() {
     labelCode: 'open_swap' as const,
     title: 'Review prepared action',
     effect: 'open_swap' as const,
-    url: 'https://my.tt/swap?in=usdton&out=toncoin&amountOut=10',
-    sourceAsset: { slug: 'usdton', chain: 'ton' as const, symbol: 'USDT', decimals: 6 },
-    destinationAsset: { slug: 'toncoin', chain: 'ton' as const, symbol: 'TON', decimals: 9 },
+    url: `https://my.tt/swap?in=${TON_USDT_PARAM}&out=ton%3Anative&amountOut=10`,
+    sourceAsset: { tokenId: TON_USDT_TOKEN_ID, chain: 'ton' as const, symbol: 'USDT', decimals: 6 },
+    destinationAsset: { tokenId: 'ton:native', chain: 'ton' as const, symbol: 'TON', decimals: 9 },
     amount: { value: '10', valueType: 'decimal' as const, side: 'destination' as const },
     localDraftRequired: false as const,
     requiresConfirmation: false as const,

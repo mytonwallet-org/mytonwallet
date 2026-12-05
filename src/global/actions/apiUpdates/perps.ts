@@ -1,12 +1,17 @@
 import { persistCache } from '../../cache';
+import { isPerpsTradeFilled } from '../../helpers/perps';
+import { finishPerpsFeedback, startPerpsFeedback } from '../../helpers/perpsFeedback';
 import { addActionHandler, setGlobal } from '../../index';
 import {
+  clearPerpsTrade,
   prunePerpsReceipts,
   updatePerpsAssets,
   updatePerpsBalanceDeposit,
+  updatePerpsNavigation,
   updatePerpsOperation,
   updatePerpsTrade,
 } from '../../reducers';
+import { selectOpenSection } from '../../selectors';
 
 addActionHandler('apiUpdate', (global, actions, update) => {
   switch (update.type) {
@@ -17,14 +22,27 @@ addActionHandler('apiUpdate', (global, actions, update) => {
       global = prunePerpsReceipts(global, operation.accountId);
       const { trade } = global.perps;
 
-      // Once the operation is submitted, its receipt replaces the progress and follows the settlement, as on iOS. An
-      // operation that failed before the submission goes back to the review, which the execution result decides.
-      const isSubmitted = operation.state !== 'failed'
-        && (operation.state !== 'running' || operation.stage !== 'preparing');
-      if (trade?.step === 'progress' && trade.operationId === operation.id && isSubmitted) {
-        global = updatePerpsTrade(global, { step: trade.kind ? 'receipt' : 'status' });
+      // Once the operation is submitted, an order or a withdrawal leaves the modal for its toast or home card, and the
+      // receipt of a leverage change replaces the progress, as on iOS. An operation that failed before the submission
+      // goes back to the review, which the execution result decides.
+      const isSubmitted = operation.stage !== 'preparing';
+      const isProgressDone = trade?.step === 'progress' && trade.operationId === operation.id && isSubmitted;
+      const quote = isProgressDone ? trade.quote : undefined;
+      const isHandedOver = isProgressDone && quote?.kind !== 'leverage';
+      const isDeposit = quote !== undefined && (quote.kind === 'open' || quote.kind === 'increase')
+        && quote.funding !== 'balance';
+      const isFollowedOnHome = isHandedOver && (isDeposit || trade.balanceWithdrawal !== undefined);
+      if (isHandedOver) {
+        global = clearPerpsTrade(global);
+        if (isFollowedOnHome && selectOpenSection(global) === 'futures') {
+          global = updatePerpsNavigation(global, { screen: 'home' });
+        }
+      } else if (isProgressDone) {
+        global = updatePerpsTrade(global, { step: 'receipt' });
       }
       setGlobal(global);
+      if (isHandedOver) startPerpsFeedback(operation, !isFollowedOnHome);
+      if (isPerpsTradeFilled(operation)) finishPerpsFeedback(operation);
       persistCache();
       break;
     }
@@ -73,6 +91,11 @@ addActionHandler('apiUpdate', (global, actions, update) => {
         error: update.error,
         at: Date.now(),
       }));
+      break;
+
+    case 'walletWithdraw':
+      if (!update.error) break;
+      actions.showDialog({ message: 'PerpsWithdrawalLeftOnBalance' });
       break;
 
     default:

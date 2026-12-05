@@ -9,7 +9,7 @@ public struct TradeContinueButton: UIViewRepresentable {
     let accessibilityIdentifier: String
     let animationsEnabled: Bool
     let action: () -> Void
-    public init(configuration: DraftButtonConfiguration, tintColor: UIColor, accessibilityIdentifier: String = "tokenTrade.continue", animationsEnabled: Bool = true,
+    public init(configuration: DraftButtonConfiguration, tintColor: UIColor, accessibilityIdentifier: String = "token_trade_continue", animationsEnabled: Bool = true,
                 onRender: ((DraftButtonConfiguration, WButton, String?) -> Void)? = nil, action: @escaping () -> Void) {
         self.configuration = configuration; self.tintColor = tintColor; self.accessibilityIdentifier = accessibilityIdentifier
         self.onRender = onRender; self.action = action; self.animationsEnabled = animationsEnabled

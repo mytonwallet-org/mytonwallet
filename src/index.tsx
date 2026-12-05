@@ -8,13 +8,14 @@ import TeactDOM from './lib/teact/teact-dom';
 import { getActions, getGlobal } from './global';
 
 import {
-  DEBUG, IS_TELEGRAM_APP, STRICTERDOM_ENABLED,
+  DEBUG, IS_TELEGRAM_APP, SHOULD_RENDER_TEST_IDS, STRICTERDOM_ENABLED,
 } from './config';
 import { requestMutation } from './lib/fasterdom/fasterdom';
 import { enableStrict } from './lib/fasterdom/stricterdom';
-import { initAgentV2HostContext } from './global/initAgentV2HostContext';
+import { prepareTokenIdMigration } from './global/cache';
 import { betterView } from './util/betterView';
 import { addChunkLoadErrorListener } from './util/chunkLoading';
+import { initE2eHooks } from './util/e2eHooks';
 import { initElectron } from './util/electron';
 import { initExtensionWindow } from './util/extensionWindow';
 import { initFocusScrollController } from './util/focusScroll';
@@ -49,6 +50,10 @@ if (IS_TELEGRAM_APP) {
   void initTelegramApp();
 }
 
+if (SHOULD_RENDER_TEST_IDS) {
+  initE2eHooks();
+}
+
 initFocusScrollController();
 
 addChunkLoadErrorListener(() => {
@@ -58,8 +63,8 @@ addChunkLoadErrorListener(() => {
 void (async () => {
   await probeIndexedDb(window.electron?.restoreStorage);
 
+  await prepareTokenIdMigration();
   getActions().init();
-  void initAgentV2HostContext();
 
   // Connecting to the API from remote tabs creates excessive polling in the API.
   // The remote tab doesn't need the API anyway.

@@ -74,30 +74,30 @@ public class AssetsAndActivityVC: WViewController {
         let balances = $account.balances
 
         let tokenIDs = mutate(value: Set<TokenID>()) { ids in
-            let balanceIDs = balances.keys.lazy.map { TokenID(slug: $0, isStaking: false) }
+            let balanceIDs = balances.keys.lazy.map { TokenID(tokenId: $0, isStaking: false) }
             ids.formUnion(balanceIDs)
 
-            if let walletTokenIDs = $account.walletTokens?.map({ TokenID(slug: $0.tokenSlug, isStaking: false) }) {
+            if let walletTokenIDs = $account.walletTokens?.map({ TokenID(tokenId: $0.tokenId, isStaking: false) }) {
                 ids.formUnion(walletTokenIDs)
             }
 
             let stakings = StakingStore.stakingData(accountId: account.id)?.stateById.values.lazy
                 .filter { stakingState in getFullStakingBalance(state: stakingState) > 0 }
-                .map { stakingState in stakingState.tokenSlug }
+                .map { stakingState in stakingState.tokenId }
 
             if let stakings {
-                let walletTokenBalanceIDs = stakings.map { TokenID(slug: $0, isStaking: true) }
+                let walletTokenBalanceIDs = stakings.map { TokenID(tokenId: $0, isStaking: true) }
                 ids.formUnion(walletTokenBalanceIDs)
             }
 
-            assetsAndActivityData.importedSlugs.forEach {
-                ids.insert(TokenID(slug: $0, isStaking: false))
+            assetsAndActivityData.importedTokenIds.forEach {
+                ids.insert(TokenID(tokenId: $0, isStaking: false))
             }
         }
 
         let tokenStoreTokens = TokenStore.tokens
         let apiTokensByID = tokenIDs.reduce(into: [TokenID: ApiToken]()) { result, tokenID in
-            if let apiToken = tokenStoreTokens[tokenID.slug] {
+            if let apiToken = tokenStoreTokens[tokenID.tokenId] {
                 if account.supports(chain: apiToken.chain) {
                     result[tokenID] = apiToken
                 }
@@ -117,8 +117,8 @@ public class AssetsAndActivityVC: WViewController {
         MTokenBalance.sortForUI(
             apiTokens: &remainingTokens,
             balances: balances,
-            defaultTokenSlugs: ApiToken.defaultSlugs(forNetwork: account.network, account: account),
-            importedTokenSlugs: assetsAndActivityData.importedSlugs
+            defaultTokenIds: ApiToken.defaultTokenIds(forNetwork: account.network, account: account),
+            importedTokenIds: assetsAndActivityData.importedTokenIds
         )
         apiTokens.append(contentsOf: remainingTokens)
         let dict = OrderedDictionary<TokenID, ApiToken>(uniqueKeysWithValues: apiTokens)
@@ -162,14 +162,14 @@ public class AssetsAndActivityVC: WViewController {
     private func swipeActionsConfiguration(for indexPath: IndexPath) -> UISwipeActionsConfiguration? {
         guard case let .token(_, wrappedToken) = dataSource.itemIdentifier(for: indexPath) else { return nil }
         let token = wrappedToken.wrappedValue
-        guard assetsAndActivityData.importedSlugs.contains(token.slug),
-              ($account.balances[token.slug] ?? .zero) == 0 else { return nil }
+        guard assetsAndActivityData.importedTokenIds.contains(token.tokenId),
+              ($account.balances[token.tokenId] ?? .zero) == 0 else { return nil }
         let deleteAction = UIContextualAction(style: .destructive, title: lang("Remove")) { [weak self] _, _, callback in
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { callback(true) }
             if let cell = self?.collectionView.cellForItem(at: indexPath) as? AssetsAndActivityTokenCell {
-                cell.ignoreFutureUpdatesForSlug(token.slug)
+                cell.ignoreFutureUpdatesForTokenId(token.tokenId)
             }
-            self?.removeImportedToken(tokenSlug: token.slug)
+            self?.removeImportedToken(tokenId: token.tokenId)
         }
         let config = UISwipeActionsConfiguration(actions: [deleteAction])
         config.performsFirstActionWithFullSwipe = true
@@ -260,16 +260,16 @@ public class AssetsAndActivityVC: WViewController {
             guard let self, case let .token(tokenID, wrappedToken) = item else { return }
             let token = wrappedToken.wrappedValue
             let accountId = self.account.id
-            let tokenSlug = tokenID.slug
+            let tokenId = tokenID.tokenId
             let isStaking = tokenID.isStaking
-            let isHidden = assetsAndActivityData.isTokenHidden(slug: tokenSlug, isStaking: isStaking)
+            let isHidden = assetsAndActivityData.isTokenHidden(tokenId: tokenId, isStaking: isStaking)
             cell.configure(with: token,
                            isStaking: isStaking,
-                           balance: $account.balances[token.slug] ?? 0,
-                           importedSlug: assetsAndActivityData.importedSlugs.contains(token.slug),
-                           isHidden: isHidden) { tokenSlug, isVisible in
+                           balance: $account.balances[token.tokenId] ?? 0,
+                           importedTokenId: assetsAndActivityData.importedTokenIds.contains(token.tokenId),
+                           isHidden: isHidden) { tokenId, isVisible in
                 AssetsAndActivityDataStore.update(accountId: accountId, update: { settings in
-                    settings.saveTokenHidden(slug: tokenSlug, isStaking: isStaking, isHidden: !isVisible)
+                    settings.saveTokenHidden(tokenId: tokenId, isStaking: isStaking, isHidden: !isVisible)
                 })
             }
         }
@@ -436,9 +436,9 @@ public class AssetsAndActivityVC: WViewController {
         navigationController?.pushViewController(tokenSelectionVC, animated: true)
     }
 
-    private func removeImportedToken(tokenSlug: String) {
+    private func removeImportedToken(tokenId: String) {
         AssetsAndActivityDataStore.update(accountId: account.id, update: { settings in
-            settings.removeImportedToken(slug: tokenSlug)
+            settings.removeImportedToken(tokenId: tokenId)
         })
     }
 }

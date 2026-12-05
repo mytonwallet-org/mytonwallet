@@ -96,17 +96,17 @@ struct PerpsOnboardingTests {
     @Test func bannerMatchesDesignGeometryAndReleasesItsActionOnReuse() throws {
         let cell = PerpsOnboardingBannerCell(frame: CGRect(x: 0, y: 0, width: 370, height: 270))
         cell.layoutIfNeeded()
-        let title = try #require(descendants(cell).first { $0.accessibilityIdentifier == "perps.onboarding.title" })
-        let description = try #require(descendants(cell).first { $0.accessibilityIdentifier == "perps.onboarding.description" })
-        let image = try #require(descendants(cell).first { $0.accessibilityIdentifier == "perps.onboarding.illustration" } as? UIImageView)
-        let button = try #require(descendants(cell).first { $0.accessibilityIdentifier == "perps.onboarding.open" } as? UIControl)
+        let title = try #require(descendants(cell).first { $0.accessibilityIdentifier == "futures_home_onboarding_title" })
+        let description = try #require(descendants(cell).first { $0.accessibilityIdentifier == "futures_home_onboarding_description" })
+        let image = try #require(descendants(cell).first { $0.accessibilityIdentifier == "futures_home_onboarding_illustration" } as? UIImageView)
+        let button = try #require(descendants(cell).first { $0.accessibilityIdentifier == "futures_home_onboarding_open" } as? UIControl)
         #expect(cell.contentView.layer.cornerRadius == 26)
         #expect(title.frame.minX == 24 && title.frame.width == 180)
         #expect(description.frame.minY - title.frame.maxY == 8)
         #expect(button.frame == CGRect(x: 24, y: 194, width: 322, height: 52))
         #expect(image.frame == CGRect(x: 162, y: 46, width: 196, height: 114))
         #expect(image.image?.scale == 3)
-        let dismiss = try #require(descendants(cell).first { $0.accessibilityIdentifier == "perps.onboarding.dismiss" } as? UIControl)
+        let dismiss = try #require(descendants(cell).first { $0.accessibilityIdentifier == "futures_home_onboarding_dismiss" } as? UIControl)
         #expect(!cell.acceptsBannerTouch(on: dismiss))
         cell.frame.size = CGSize(width: 603, height: 140)
         cell.setNeedsLayout()
@@ -141,9 +141,9 @@ struct PerpsOnboardingTests {
                 cell.frame = CGRect(origin: .zero, size: cell.preferredLayoutAttributesFitting(attributes).size)
                 cell.setNeedsLayout()
                 cell.layoutIfNeeded()
-                let title = try #require(descendants(cell).first { $0.accessibilityIdentifier == "perps.onboarding.title" } as? UILabel)
-                let description = try #require(descendants(cell).first { $0.accessibilityIdentifier == "perps.onboarding.description" })
-                let button = try #require(descendants(cell).first { $0.accessibilityIdentifier == "perps.onboarding.open" })
+                let title = try #require(descendants(cell).first { $0.accessibilityIdentifier == "futures_home_onboarding_title" } as? UILabel)
+                let description = try #require(descendants(cell).first { $0.accessibilityIdentifier == "futures_home_onboarding_description" })
+                let button = try #require(descendants(cell).first { $0.accessibilityIdentifier == "futures_home_onboarding_open" })
                 let text = try #require(title.attributedText)
                 let path = CGPath(rect: title.bounds, transform: nil)
                 let frame = CTFramesetterCreateFrame(CTFramesetterCreateWithAttributedString(text), CFRange(), path, nil)
@@ -186,7 +186,7 @@ struct PerpsOnboardingTests {
     @Test func bannerAndGlassButtonActivateOnceWithoutCompetingForTheSameTouch() throws {
         let cell = PerpsOnboardingBannerCell(frame: CGRect(x: 0, y: 0, width: 370, height: 270))
         cell.layoutIfNeeded()
-        let button = try #require(descendants(cell).first { $0.accessibilityIdentifier == "perps.onboarding.open" } as? WInteractiveGlassButton)
+        let button = try #require(descendants(cell).first { $0.accessibilityIdentifier == "futures_home_onboarding_open" } as? WInteractiveGlassButton)
         let title = try #require(button.titleLabel)
         let tap = try #require(cell.gestureRecognizers?.compactMap { $0 as? PerpsOnboardingPressGestureRecognizer }.first)
         var count = 0
@@ -253,7 +253,7 @@ struct PerpsOnboardingTests {
             let container = controller.view!
             let collection = try #require(descendants(container).compactMap { $0 as? UICollectionView }.first)
             let cell = try #require(collection.cellForItem(at: IndexPath(item: 0, section: 0)) as? PerpsOnboardingBannerCell)
-            let illustration = try #require(descendants(cell).first { $0.accessibilityIdentifier == "perps.onboarding.illustration" })
+            let illustration = try #require(descendants(cell).first { $0.accessibilityIdentifier == "futures_home_onboarding_illustration" })
             let originalBounds = cell.contentView.bounds
             let illustrationFrame = illustration.frame
             let illustrationInContainer = illustration.convert(illustration.bounds, to: container)
@@ -338,6 +338,7 @@ struct PerpsOnboardingTests {
 
     private func client() -> PerpsClient {
         var client = PerpsClient()
+        client.supported = { true }
         client.marketSnapshot = { .init(assets: [], assetsFetchedAt: 0) }
         client.positions = { _ in try emptySnapshot() }
         client.history = { _ in .init(fills: []) }

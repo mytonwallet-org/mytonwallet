@@ -1,9 +1,8 @@
 import {
-  createContext, useContextSignal, useEffect, useState,
+  createContext, useContextSignal, useEffect, useRef, useState, useUnmountCleanup,
 } from '../lib/teact/teact';
 
 import * as langProvider from '../util/langProvider';
-import useEffectOnce from './useEffectOnce';
 import useForceUpdate from './useForceUpdate';
 
 export type LangFn = langProvider.LangFn;
@@ -19,10 +18,10 @@ export const LangProvider = LangContext.Provider;
 const useLang = (): LangFn => {
   const forceUpdate = useForceUpdate();
   const getContextLang = useContextSignal(LangContext);
+  const unsubscribeRef = useRef<NoneToVoidFunction>();
 
-  useEffectOnce(() => {
-    return langProvider.addCallback(forceUpdate);
-  });
+  unsubscribeRef.current ??= langProvider.addCallback(forceUpdate);
+  useUnmountCleanup(unsubscribeRef.current);
 
   return getContextLang()?.lang ?? langProvider.getTranslation;
 };

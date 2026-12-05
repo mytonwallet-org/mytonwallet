@@ -35,7 +35,6 @@ import Spinner from '../ui/Spinner';
 import Transition from '../ui/Transition';
 import Category from './Category';
 import DappFeed from './DappFeed';
-import ExploreSearch from './ExploreSearch';
 import SiteFeatured from './SiteFeatured';
 import SiteList from './SiteList';
 
@@ -153,7 +152,7 @@ function Explore({
     if (!isActive) return;
 
     getDapps();
-    loadExploreSites({ isLandscape, langCode: lang.code });
+    loadExploreSites({ isLandscape });
   }, [isActive, isLandscape, lang.code]);
 
   function renderFeatured() {
@@ -181,9 +180,6 @@ function Explore({
               data-testid={isContentActive ? getTestId('explore_list') : undefined}
             >
               {IS_TELEGRAM_APP && isPortrait && <h1 className={styles.title}>{lang('Explore')}</h1>}
-              {!isPortrait && (
-                <ExploreSearch sites={originalSites} />
-              )}
               <DappFeed />
 
               {Boolean(featuredSites.length) && renderFeatured()}
@@ -199,7 +195,6 @@ function Explore({
                 </>
               )}
             </div>
-            {isPortrait && <ExploreSearch sites={originalSites} />}
           </div>
         );
 

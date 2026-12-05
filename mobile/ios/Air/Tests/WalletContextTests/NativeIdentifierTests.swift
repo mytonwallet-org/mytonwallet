@@ -4,18 +4,18 @@ import XCTest
 
 final class NativeIdentifierTests: XCTestCase {
     private enum Item: Hashable, Sendable {
-        case token(account: String, slug: String)
+        case token(account: String, tokenId: String)
     }
 
     func testSnapshotResolvesRecreatedIdentifiersWithoutMergingAccounts() {
         typealias ID = NativeIdentifier<Item>
-        let main = ID(.token(account: "main", slug: "ton"))
-        let other = ID(.token(account: "other", slug: "ton"))
+        let main = ID(.token(account: "main", tokenId: "ton"))
+        let other = ID(.token(account: "other", tokenId: "ton"))
         var snapshot = NSDiffableDataSourceSnapshot<NativeIdentifier<String>, ID>()
         snapshot.appendSections([NativeIdentifier("tokens")])
         snapshot.appendItems([main, other], toSection: NativeIdentifier("tokens"))
 
-        let recreated = ID(.token(account: "main", slug: "ton"))
+        let recreated = ID(.token(account: "main", tokenId: "ton"))
         snapshot.reconfigureItems([recreated])
         XCTAssertEqual(snapshot.reconfiguredItemIdentifiers, [main])
         snapshot.deleteItems([recreated])

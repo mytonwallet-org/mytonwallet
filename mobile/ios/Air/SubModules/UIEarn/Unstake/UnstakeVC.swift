@@ -122,6 +122,9 @@ public class UnstakeVC: WViewController {
         if model.insufficientFunds {
             return .init(title: .text(lang("Insufficient Balance")), isEnabled: false, showLoading: false)
         }
+        if !model.balancesLoaded {
+            return .init(title: .text(title), isEnabled: false, showLoading: true)
+        }
         if model.insufficientFee {
             return .insufficientStakingFee()
         }

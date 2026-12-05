@@ -1,8 +1,11 @@
+import type { AnyAction } from './types';
+
 import {
   activitiesFromSocketMessage,
   fixtures,
   socketMessage,
 } from '../../../../../tests/helpers/swapReconcilerFixtures';
+import { parseActionsToActivities } from './actions';
 
 describe('parseActionsToActivities', () => {
   it('marks the jetton fee transfer of a swap as our swap fee by the content of its forward payload', () => {
@@ -30,5 +33,39 @@ describe('parseActionsToActivities', () => {
     for (const activity of activities) {
       expect(activity.traceId).toBeUndefined();
     }
+  });
+
+  it('skips a contract deploy that has no destination', () => {
+    // Telegram Wallet sends such a deploy (opcode 0xeba19948) along with a wallet key change
+    const rawWalletAddress = `0:${'11'.repeat(32)}`;
+    const walletAddress = 'UQAREREREREREREREREREREREREREREREREREREREREREbvW';
+    const deployAction = {
+      trace_id: 'trace',
+      action_id: 'action',
+      start_lt: '1',
+      end_lt: '1',
+      start_utime: 1796252643,
+      end_utime: 1796252643,
+      trace_end_lt: '1',
+      trace_end_utime: 1796252643,
+      trace_mc_seqno_end: 1,
+      transactions: ['trace'],
+      success: true,
+      type: 'contract_deploy',
+      details: { opcode: '0xeba19948', source: rawWalletAddress },
+      trace_external_hash: 'hash',
+      trace_external_hash_norm: 'hash',
+    } as unknown as AnyAction;
+
+    const activities = parseActionsToActivities([deployAction], {
+      network: 'mainnet',
+      walletAddress,
+      // eslint-disable-next-line no-null/no-null
+      addressBook: { [rawWalletAddress]: { user_friendly: walletAddress, domain: null } },
+      metadata: {},
+      nftSuperCollectionsByCollectionAddress: {},
+    });
+
+    expect(activities).toEqual([]);
   });
 });

@@ -15,13 +15,47 @@ import type {
   AgentV2RateLimitState,
   AgentV2StarterHints,
 } from '../../../api/agentV2/types';
-import type { AgentMessage } from '../../../global/types';
+import type { AgentMessage, AgentMessageAttachment } from '../../../global/types';
 import type { AgentRunActivityType } from '../AgentRunActivity';
 
-import { getIsAgentV2SupportActive, getIsAgentV2SupportEntryVisible } from '../../../global/agentV2/uiCapabilities';
+import { getIsAgentV2SupportEntryVisible } from '../../../global/agentV2/uiCapabilities';
 import { areDeepEqual } from '../../../util/areDeepEqual';
 import memoize from '../../../util/memoize';
+import { getIsAgentV2SupportActive } from '../../../api/agentV2/supportActive';
 import { selectAgentV2ComposerStatus } from '../../agentV2/agentComposerStatus';
+
+export interface AgentV2SupportDeliveryState {
+  threadId?: string;
+  isRequested: boolean;
+  isOpen: boolean;
+  hasOpened: boolean;
+  lastHistoryLoadedAt?: number;
+  nextPollAt?: number;
+  signalRefreshAt?: number;
+  refreshKind?: 'poll' | 'signal' | 'stream';
+}
+
+export type AgentV2SupportDeliveryEvent =
+  | {
+    kind: 'context';
+    threadId?: string;
+    isVisible: boolean;
+    hasSupport: boolean;
+    lastHistoryLoadedAt?: number;
+  }
+  | { kind: 'streamState'; isOpen: boolean }
+  | { kind: 'supportChanged'; threadId: string }
+  | { kind: 'tick' };
+
+const SUPPORT_POLLING_INTERVAL_MS = 15_000;
+const SUPPORT_STREAM_POLLING_INTERVAL_MS = 60_000;
+const SUPPORT_CHANGE_DEBOUNCE_MS = 150;
+
+export const INITIAL_AGENT_V2_SUPPORT_DELIVERY_STATE: AgentV2SupportDeliveryState = {
+  isRequested: false,
+  isOpen: false,
+  hasOpened: false,
+};
 
 export type AgentV2HeldLimitState = Pick<AgentV2MessagesState, 'quotaRetry' | 'userRateLimit' | 'admissionFailure'>;
 
@@ -71,7 +105,8 @@ export interface AgentV2NormalizedMessageEntry {
 }
 
 export interface AgentV2MessagesState {
-  isConsentAccepted?: boolean;
+  /** The chat has read whether the user allowed the Agent, which it loads with or without */
+  isConsentKnown?: boolean;
   thread?: AgentThreadSummaryV2;
   messages: AgentMessage[];
   /** The starter hints picked as the empty chat came on screen, for its showing `starterHintsShowingId` */
@@ -146,8 +181,24 @@ interface AgentV2StoppedAnswer {
 
 export type AgentV2MessagesStateAction =
   | { kind: 'consentLoadingStarted' }
-  | { kind: 'consentReset' }
-  | { kind: 'consentResolved'; isAccepted: boolean }
+  | { kind: 'consentResolved' }
+  /** The run's message did not go, as the user did not allow the Agent, and leaves the chat */
+  | { kind: 'runWithdrawn'; operationId: number; messageId: number }
+  /**
+   * A message whose files wait, upload or failed to leaves the chat, queued or failed with a queue; the run of
+   * `operationId`, which uploads them, ends with it
+   */
+  | { kind: 'messageDiscarded'; messageId: number; operationId?: number }
+  /** The message's files with new links, as the history gives them once their links have expired */
+  | { kind: 'messageAttachmentsRefreshed'; messageId: number; attachments: AgentMessageAttachment[] }
+  | {
+    kind: 'runHeldWithoutConsent';
+    operationId: number;
+    messageId: number;
+    /** The message as sent, kept when the chat no longer shows it */
+    message?: AgentMessage;
+    failure: AgentMessage;
+  }
   | { kind: 'hydrationStarted'; shouldClearError: boolean; shouldPreserveOpeningMessages?: boolean }
   | {
     kind: 'hydrationSucceeded';
@@ -270,7 +321,13 @@ export type AgentV2MessagesStateAction =
     /** The queued and failed questions go to another chat of the same thread, which sends them or shows them failed */
     | { kind: 'queuedMessagesTaken' }
     /** The chat takes over the queued and failed questions its thread's chat left */
-    | { kind: 'leftQueueRestored'; queuedMessages: AgentMessage[]; failedQueue?: AgentV2FailedQueue }
+    | {
+      kind: 'leftQueueRestored';
+      queuedMessages: AgentMessage[];
+      failedQueue?: AgentV2FailedQueue;
+      /** Sent messages whose files failed to upload, which go after the shown ones */
+      messages: AgentMessage[];
+    }
     | { kind: 'heldLimitRestored'; limit: AgentV2HeldLimitState; message?: AgentMessage }
     /** Another account is active, for which a run a limit held does not go again */
     | { kind: 'activeAccountChanged' }
@@ -362,10 +419,57 @@ export function restoreAgentV2MessagesState(cachedChat: AgentV2CachedChat): Agen
   return {
     ...INITIAL_AGENT_V2_MESSAGES_STATE,
     ...cachedChat,
-    isConsentAccepted: true,
+    isConsentKnown: true,
     hasHydratedHistory: true,
     isShowingCachedHistory: true,
   };
+}
+
+export function reduceAgentV2SupportDeliveryState(
+  state: AgentV2SupportDeliveryState,
+  event: AgentV2SupportDeliveryEvent,
+  now: number,
+): AgentV2SupportDeliveryState {
+  const current = { ...state, refreshKind: undefined };
+  if (event.kind === 'context') {
+    const previous = event.threadId === state.threadId ? current : INITIAL_AGENT_V2_SUPPORT_DELIVERY_STATE;
+    const isRequested = Boolean(event.threadId && event.isVisible && event.hasSupport);
+    return {
+      ...(isRequested ? previous : INITIAL_AGENT_V2_SUPPORT_DELIVERY_STATE),
+      threadId: event.threadId,
+      lastHistoryLoadedAt: event.lastHistoryLoadedAt,
+      isRequested,
+      nextPollAt: isRequested ? previous.nextPollAt ?? now + SUPPORT_POLLING_INTERVAL_MS : undefined,
+    };
+  }
+  if (!current.isRequested) return current;
+  if (event.kind === 'supportChanged') {
+    return event.threadId === current.threadId
+      ? { ...current, signalRefreshAt: now + SUPPORT_CHANGE_DEBOUNCE_MS }
+      : current;
+  }
+  if (event.kind === 'streamState') {
+    if (event.isOpen === current.isOpen) return current;
+    const hasFreshHistory = current.lastHistoryLoadedAt !== undefined
+      && now - current.lastHistoryLoadedAt < SUPPORT_POLLING_INTERVAL_MS;
+    const isFirstOpen = event.isOpen && !current.hasOpened;
+    return {
+      ...current,
+      isOpen: event.isOpen,
+      hasOpened: current.hasOpened || event.isOpen,
+      nextPollAt: isFirstOpen ? (hasFreshHistory ? current.lastHistoryLoadedAt! : now) + SUPPORT_POLLING_INTERVAL_MS
+        : now + (event.isOpen ? SUPPORT_STREAM_POLLING_INTERVAL_MS : SUPPORT_POLLING_INTERVAL_MS),
+      refreshKind: event.isOpen && current.hasOpened ? 'stream' : undefined,
+    };
+  }
+  const hasPendingSignal = current.signalRefreshAt !== undefined && now >= current.signalRefreshAt;
+  const shouldRefresh = hasPendingSignal || (current.nextPollAt !== undefined && now >= current.nextPollAt);
+  return shouldRefresh ? {
+    ...current,
+    signalRefreshAt: hasPendingSignal ? undefined : current.signalRefreshAt,
+    nextPollAt: now + (current.isOpen ? SUPPORT_STREAM_POLLING_INTERVAL_MS : SUPPORT_POLLING_INTERVAL_MS),
+    refreshKind: hasPendingSignal ? 'signal' : 'poll',
+  } : current;
 }
 
 export function reduceAgentV2MessagesState(
@@ -375,14 +479,8 @@ export function reduceAgentV2MessagesState(
   switch (action.kind) {
     case 'consentLoadingStarted':
       return { ...state, isLoading: true };
-    case 'consentReset':
-      return { ...state, isConsentAccepted: undefined };
     case 'consentResolved':
-      return {
-        ...state,
-        isConsentAccepted: action.isAccepted,
-        isLoading: action.isAccepted,
-      };
+      return { ...state, isConsentKnown: true, isLoading: true };
     case 'hydrationStarted':
       return {
         ...state,
@@ -507,6 +605,7 @@ export function reduceAgentV2MessagesState(
     case 'leftQueueRestored':
       return {
         ...state,
+        messages: action.messages.length ? [...state.messages, ...action.messages] : state.messages,
         queuedMessages: [...state.queuedMessages, ...action.queuedMessages],
         failedQueue: action.failedQueue ? {
           messages: [...(state.failedQueue?.messages ?? []), ...action.failedQueue.messages],
@@ -777,6 +876,42 @@ export function reduceAgentV2MessagesState(
       return cancelRun(state, action.clientRunId);
     case 'runStopped':
       return stopRun(state, action.messageId);
+    case 'runWithdrawn':
+      // The questions queued behind the message go with it
+      return selectIsAgentV2RunOperationCurrent(state, action.operationId)
+        ? withdrawMessage({ ...state, run: { phase: 'idle' }, queuedMessages: [] }, action.messageId)
+        : state;
+    case 'messageDiscarded': {
+      const isRunEnded = action.operationId !== undefined
+        && selectIsAgentV2RunOperationCurrent(state, action.operationId);
+      const isKept = ({ id }: AgentMessage) => id !== action.messageId;
+      const failedQueueMessages = state.failedQueue?.messages.filter(isKept);
+      return {
+        ...state,
+        messages: state.messages.filter(isKept),
+        queuedMessages: state.queuedMessages.filter(isKept),
+        failedQueue: state.failedQueue && (failedQueueMessages!.length
+          ? { ...state.failedQueue, messages: failedQueueMessages! }
+          : undefined),
+        ...(isRunEnded && { run: { phase: 'idle' } }),
+      };
+    }
+    case 'messageAttachmentsRefreshed':
+      return updateMessage(state, action.messageId, (message) => ({ ...message, attachments: action.attachments }));
+    case 'runHeldWithoutConsent': {
+      if (!selectIsAgentV2RunOperationCurrent(state, action.operationId)) return state;
+      // The message and the questions queued behind it fail together, with Retry, as a wallet switch fails a queue
+      const message = state.messages.find(({ id }) => id === action.messageId) ?? action.message;
+      const withdrawn = withdrawMessage({ ...state, run: { phase: 'idle' } }, action.messageId);
+      return message ? {
+        ...withdrawn,
+        queuedMessages: [],
+        failedQueue: {
+          messages: [...(withdrawn.failedQueue?.messages ?? []), message, ...withdrawn.queuedMessages],
+          failure: action.failure,
+        },
+      } : withdrawn;
+    }
     case 'runSettled':
       return getRunOperationId(state.run) === action.operationId
         ? { ...state, run: { phase: 'idle' } }
@@ -836,10 +971,23 @@ export function selectIsAgentV2RunActive(state: AgentV2MessagesState) {
   return state.run.phase !== 'idle';
 }
 
+export function selectIsAgentV2SupportRequestRun(state: AgentV2MessagesState) {
+  return state.run.phase !== 'idle' && state.run.operationKind === 'supportRequest';
+}
+
+/**
+ * The active run requests support or sends a message to an active support chat.
+ * The server delivers it without an Agent answer.
+ */
+export function selectIsAgentV2RunForSupport(state: AgentV2MessagesState) {
+  return selectIsAgentV2SupportRequestRun(state)
+    || (selectIsAgentV2RunActive(state) && getIsAgentV2SupportActive(state.thread));
+}
+
 export function selectCanRequestAgentV2Support(
   state: AgentV2MessagesState, now = Date.now(), canCreateThread = false,
 ) {
-  return state.isConsentAccepted === true && Boolean(state.thread || canCreateThread)
+  return state.isConsentKnown === true && Boolean(state.thread || canCreateThread)
     && getIsAgentV2SupportEntryVisible(state.thread)
     && !selectIsAgentV2SendDisabled(state, false)
     && !(state.userRateLimit && state.userRateLimit.resetAt > now)
@@ -882,6 +1030,22 @@ function selectRetryOptimisticMessageId(state: AgentV2MessagesState) {
   return state.admissionFailure?.optimisticMessageId
     ?? state.quotaRetry?.optimisticMessageId
     ?? state.userRateLimit?.optimisticMessageId;
+}
+
+// A message that leaves the chat takes with it the failure and the held limit that would send it again
+function withdrawMessage(state: AgentV2MessagesState, messageId: number): AgentV2MessagesState {
+  return {
+    ...state,
+    messages: state.messages.filter(({ id }) => id !== messageId),
+    error: getIsWithdrawn(state.error) ? undefined : state.error,
+    admissionFailure: getIsWithdrawn(state.admissionFailure) ? undefined : state.admissionFailure,
+    quotaRetry: getIsWithdrawn(state.quotaRetry) ? undefined : state.quotaRetry,
+    userRateLimit: getIsWithdrawn(state.userRateLimit) ? undefined : state.userRateLimit,
+  };
+
+  function getIsWithdrawn(held?: { optimisticMessageId?: number }) {
+    return held?.optimisticMessageId === messageId;
+  }
 }
 
 function selectIsAgentV2RunOperationCurrent(state: AgentV2MessagesState, operationId: number) {
@@ -1048,22 +1212,38 @@ function mergeLatestMessages(
     || state.threadMutation.phase !== 'idle') return state;
 
   const knownSourceIds = new Set(state.messages.map(({ id }) => state.sourceIdByMessageId[id]));
-  const entries = normalizeHydrationEntries(action).filter(({ sourceId }) => !knownSourceIds.has(sourceId));
+  const allEntries = normalizeHydrationEntries(action);
+  const entries = allEntries.filter(({ sourceId }) => !knownSourceIds.has(sourceId));
+  // A sent message's files show from the device until the server's copies come
+  const messagesWithServerFiles = replaceLocalAttachments(state, allEntries);
   const thread = areDeepEqual(state.thread, action.thread) ? state.thread : action.thread;
   const loadedOperatorMessageAt = action.thread.support?.lastOperatorMessageAt;
   if (!entries.length) {
     return thread === state.thread && loadedOperatorMessageAt === state.loadedOperatorMessageAt
-      ? state : { ...state, thread, loadedOperatorMessageAt };
+      && messagesWithServerFiles === state.messages
+      ? state : { ...state, thread, loadedOperatorMessageAt, messages: messagesWithServerFiles };
   }
 
   return {
     ...state,
     thread,
     loadedOperatorMessageAt,
-    messages: insertLatestEntries(state, entries, action.sourceIds),
+    messages: insertLatestEntries({ ...state, messages: messagesWithServerFiles }, entries, action.sourceIds),
     sourceIdByMessageId: { ...state.sourceIdByMessageId,
       ...Object.fromEntries(entries.map(({ message, sourceId }) => [message.id, sourceId])) },
   };
+}
+
+function replaceLocalAttachments(state: AgentV2MessagesState, entries: AgentV2NormalizedMessageEntry[]) {
+  let messages = state.messages;
+  const entryBySourceId = new Map(entries.map((entry) => [entry.sourceId, entry]));
+  state.messages.forEach((message, index) => {
+    const serverAttachments = entryBySourceId.get(state.sourceIdByMessageId[message.id])?.message.attachments;
+    if (!serverAttachments || !message.attachments?.some(({ urlExpiresAt }) => urlExpiresAt === undefined)) return;
+    if (messages === state.messages) messages = [...messages];
+    messages[index] = { ...message, attachments: serverAttachments };
+  });
+  return messages;
 }
 
 // Each new message goes before the shown message the server lists next; the rest go after the last saved message,

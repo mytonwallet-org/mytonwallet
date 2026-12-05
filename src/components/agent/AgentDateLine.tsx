@@ -3,7 +3,6 @@ import React, { memo, useRef } from '../../lib/teact/teact';
 import type { Layout } from '../../hooks/useMenuPosition';
 import type { DropdownItem } from '../ui/Dropdown';
 
-import buildClassName from '../../util/buildClassName';
 import { copyAgentText } from './helpers/copyAgentText';
 import formatAgentChatDate from './helpers/formatAgentChatDate';
 
@@ -19,11 +18,6 @@ import styles from './Agent.module.scss';
 
 interface OwnProps {
   timestamp: number;
-  /**
-   * The line heads a day of the news feed: it names the day alone, and stays at the top over the day's posts as they
-   * scroll under it, as Telegram's dates do
-   */
-  isDayHeader?: boolean;
 }
 
 const MENU_ITEMS: DropdownItem<'copy'>[] = [{ value: 'copy', name: 'Copy', fontIcon: 'menu-copy' }];
@@ -34,7 +28,7 @@ const MENU_LAYOUT: Layout = { withPortal: true, doNotCoverTrigger: true, isCente
  * The day in bold and the time before a message; its menu copies them, as on mobile. On a phone the menu tints the chat
  * behind it, as a message's does, and the line stands over the tint.
  */
-function AgentDateLine({ timestamp, isDayHeader = false }: OwnProps) {
+function AgentDateLine({ timestamp }: OwnProps) {
   const lang = useLang();
   const ref = useRef<HTMLDivElement>();
   const menuRef = useRef<HTMLDivElement>();
@@ -58,21 +52,21 @@ function AgentDateLine({ timestamp, isDayHeader = false }: OwnProps) {
   const getTriggerElement = useLastCallback(() => ref.current);
 
   const handleCopy = useLastCallback(() => {
-    void copyAgentText(isDayHeader ? day : `${day} ${time}`, '$agent_copied');
+    void copyAgentText(`${day} ${time}`, '$agent_copied');
   });
 
   // A turn of the message list is a `teactFastList`, which keeps one element for each item, so the tint comes inside it
   return (
-    <div className={buildClassName(styles.dateLine, isDayHeader && styles.dateLineDayHeader)}>
+    <div className={styles.dateLine}>
       {isPortrait && <MenuBackdrop isMenuOpen={isContextMenuOpen} contentRef={ref} />}
       <div
         ref={ref}
-        className={buildClassName(styles.dateSeparator, isDayHeader && styles.dateSeparatorDayHeader)}
+        className={styles.dateSeparator}
         onMouseDown={handleBeforeContextMenu}
         onContextMenu={handleContextMenu}
       >
         <span className={styles.dateSeparatorDay}>{day}</span>
-        {!isDayHeader && ` ${time}`}
+        {` ${time}`}
         {contextMenuAnchor && (
           <DropdownMenu
             ref={menuRef}

@@ -211,16 +211,16 @@ export function getExplorerNftUrl(
 
 export function getExplorerTokenUrl(
   chain: ApiChain = DEFAULT_CHAIN,
-  slug?: string,
+  tokenId?: string,
   address?: string,
   isTestnet?: boolean,
   explorerId?: string,
 ) {
-  if (!slug && !address) return undefined;
+  if (!tokenId && !address) return undefined;
 
   return address
     ? getTokenExplorerBaseUrl(chain, isTestnet, explorerId).replace('{address}', address)
-    : `https://coinmarketcap.com/currencies/${slug}/`;
+    : `https://coinmarketcap.com/currencies/${tokenId}/`;
 }
 
 export function getMarketplaceNftCollectionUrl(
@@ -346,15 +346,15 @@ export function getViewNftUrl(nftAddress: string, isTestnet?: boolean): string {
   return isTestnet ? `${url}?testnet=true` : url;
 }
 
-// The contract address keeps the link valid when the token's slug changes. Native coins have no address,
-// so their links use the slug.
+// The contract address keeps the link valid when the token's tokenId changes. Native coins have no address,
+// so their links use the tokenId.
 export function getViewTokenUrl(
-  { chain, slug, tokenAddress }: Pick<ApiToken, 'chain' | 'slug' | 'tokenAddress'>,
+  { chain, tokenId, tokenAddress }: Pick<ApiToken, 'chain' | 'tokenId' | 'tokenAddress'>,
   isTestnet?: boolean,
 ): string {
   const url = tokenAddress
     ? `${SELF_UNIVERSAL_HOST_URL}/token/${chain}/${tokenAddress}`
-    : `${SELF_UNIVERSAL_HOST_URL}/token/${slug}`;
+    : `${SELF_UNIVERSAL_HOST_URL}/token/${tokenId}`;
 
   return isTestnet ? `${url}?testnet=true` : url;
 }

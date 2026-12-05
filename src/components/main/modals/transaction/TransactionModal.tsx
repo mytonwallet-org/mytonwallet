@@ -26,6 +26,7 @@ import {
   selectAccountStakingStates,
   selectCurrentAccountId,
   selectCurrentAccountState,
+  selectIsCurrentAccountReadOnly,
   selectIsCurrentAccountViewMode,
   selectIsGramDiamondEnabled,
   selectIsHardwareAccount,
@@ -41,9 +42,11 @@ import buildClassName from '../../../../util/buildClassName';
 import resolveSlideTransitionName from '../../../../util/resolveSlideTransitionName';
 import { shareUrl } from '../../../../util/share';
 import { getStakingStateStatus } from '../../../../util/staking';
-import { getChainBySlug } from '../../../../util/tokens';
+import { getChainByTokenId } from '../../../../util/tokens';
 import { getExplorerTransactionUrl, getViewTransactionUrl } from '../../../../util/url';
+import { getUiAddon } from '../../../../addons';
 
+import useAddonTransferLabel from '../../../../hooks/useAddonTransferLabel';
 import useAppTheme from '../../../../hooks/useAppTheme';
 import { useDeviceScreen } from '../../../../hooks/useDeviceScreen';
 import useEncryptedComment from '../../../../hooks/useEncryptedComment';
@@ -63,16 +66,19 @@ import styles from './TransactionModal.module.scss';
 
 type StateProps = {
   transaction?: ApiTransactionActivity;
-  tokensBySlug?: Record<string, ApiTokenWithPrice>;
+  tokensByTokenId?: Record<string, ApiTokenWithPrice>;
   savedAddresses?: SavedAddress[];
   isHardwareAccount: boolean;
   isTestnet?: boolean;
   isViewMode: boolean;
+  isReadOnly: boolean;
   stakingStates?: ApiStakingState[];
   isLongUnstakeRequested?: boolean;
   isMediaViewerOpen?: boolean;
   theme: Theme;
   isSensitiveDataHidden?: true;
+  isFuturesEnabled?: boolean;
+  addonTransferData?: unknown;
   isGramDiamondEnabled: boolean;
   nftsByAddress?: Record<string, ApiNft>;
   accounts?: Record<string, Account>;
@@ -89,16 +95,19 @@ const enum SLIDES {
 
 function TransactionModal({
   transaction,
-  tokensBySlug,
+  tokensByTokenId,
   savedAddresses,
   isTestnet,
   isHardwareAccount,
   isViewMode,
+  isReadOnly,
   stakingStates,
   isLongUnstakeRequested,
   isMediaViewerOpen,
   theme,
   isSensitiveDataHidden,
+  isFuturesEnabled,
+  addonTransferData,
   isGramDiamondEnabled,
   nftsByAddress,
   accounts,
@@ -126,6 +135,9 @@ function TransactionModal({
     ? 0
     : (isPortrait ? CLOSE_DURATION_PORTRAIT : CLOSE_DURATION) + ANIMATION_END_DELAY;
   const renderedTransaction = usePrevDuringAnimation(transaction, animationDuration);
+  const transferLabel = useAddonTransferLabel(
+    renderedTransaction, addonTransferData, tokensByTokenId, accounts,
+  );
   const [unstakeDate, setUnstakeDate] = useState<number>(Date.now() + VALIDATION_PERIOD_MS);
   const appTheme = useAppTheme(theme);
 
@@ -133,14 +145,14 @@ function TransactionModal({
     id,
     traceId,
     isIncoming,
-    slug,
+    tokenId,
     shouldLoadDetails,
     encryptedComment,
     amount,
     comment,
   } = renderedTransaction || {};
 
-  const token = slug ? tokensBySlug?.[slug] : undefined;
+  const token = tokenId ? tokensByTokenId?.[tokenId] : undefined;
   const address = isIncoming ? renderedTransaction?.fromAddress : renderedTransaction?.toAddress;
   const isModalOpen = Boolean(transaction) && !isMediaViewerOpen;
   const canDecryptComment = !isViewMode && !isHardwareAccount;
@@ -161,13 +173,13 @@ function TransactionModal({
   });
 
   const stakingState = stakingStates?.find((staking): staking is ApiToncoinStakingState => {
-    return staking.tokenSlug === TONCOIN.slug && staking.balance > 0n;
+    return staking.tokenId === TONCOIN.tokenId && staking.balance > 0n;
   });
   const stakingStatus = stakingState && getStakingStateStatus(stakingState);
   const startOfStakingCycle = stakingState?.start;
   const endOfStakingCycle = stakingState?.end;
 
-  const chain = token?.chain ?? (slug ? getChainBySlug(slug) : undefined);
+  const chain = token?.chain ?? (tokenId ? getChainByTokenId(tokenId) : undefined);
   const transactionHash = chain && id ? parseTxId(id).hash : undefined;
   const transactionUrl = chain
     ? getExplorerTransactionUrl(
@@ -234,7 +246,7 @@ function TransactionModal({
   const handleSendClick = useLastCallback(() => {
     closeActivityInfo({ id: id! });
     startTransfer({
-      tokenSlug: slug || TONCOIN.slug,
+      tokenId: tokenId || TONCOIN.tokenId,
       toAddress: address,
       amount: bigintAbs(amount!),
       comment: !isIncoming ? comment : undefined,
@@ -258,9 +270,9 @@ function TransactionModal({
     }
   });
 
-  const handleTokenClick = useLastCallback((tokenSlug: string) => {
+  const handleTokenClick = useLastCallback((selectedTokenId: string) => {
     closeActivityInfo({ id: id! });
-    showTokenActivity({ slug: tokenSlug });
+    showTokenActivity({ tokenId: selectedTokenId });
   });
 
   const handleShareClick = useLastCallback(() => {
@@ -276,6 +288,8 @@ function TransactionModal({
             {renderedTransaction && (
               <TransactionHeader
                 transaction={renderedTransaction}
+                isFuturesEnabled={isFuturesEnabled}
+                transferLabel={transferLabel}
                 appTheme={appTheme}
                 isModalOpen={isModalOpen}
                 onShareClick={chain && transactionHash ? handleShareClick : undefined}
@@ -284,7 +298,7 @@ function TransactionModal({
             )}
             <TransactionInfo
               transaction={renderedTransaction}
-              tokensBySlug={tokensBySlug}
+              tokensByTokenId={tokensByTokenId}
               savedAddresses={savedAddresses}
               nftsByAddress={nftsByAddress}
               accounts={accounts}
@@ -295,7 +309,7 @@ function TransactionModal({
               isTestnet={isTestnet}
               isOpen={isModalOpen}
               isSensitiveDataHidden={isSensitiveDataHidden}
-              isViewMode={isViewMode}
+              isViewMode={isReadOnly}
               isGramDiamondEnabled={isGramDiamondEnabled}
               stakingStates={stakingStates}
               isLongUnstakeRequested={isLongUnstakeRequested}
@@ -374,16 +388,19 @@ export default memo(
 
     return {
       transaction: activity?.kind === 'transaction' ? activity : undefined,
-      tokensBySlug: global.tokenInfo?.bySlug,
+      tokensByTokenId: global.tokenInfo?.byTokenId,
       savedAddresses,
       isHardwareAccount,
       isTestnet,
       isViewMode: selectIsCurrentAccountViewMode(global),
+      isReadOnly: selectIsCurrentAccountReadOnly(global),
       isLongUnstakeRequested: accountState?.isLongUnstakeRequested,
       isMediaViewerOpen: Boolean(global.mediaViewer.mediaId),
       theme,
       stakingStates,
       isSensitiveDataHidden,
+      isFuturesEnabled: global.isFuturesEnabled,
+      addonTransferData: getUiAddon()?.activity?.selectTransferData(global),
       isGramDiamondEnabled: selectIsGramDiamondEnabled(global),
       nftsByAddress: byAddress,
       accounts,

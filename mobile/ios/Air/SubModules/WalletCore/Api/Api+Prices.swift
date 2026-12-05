@@ -6,7 +6,7 @@ import WalletCoreTypes
 extension Api {
     
     public static func fetchPriceHistory(token: ApiToken, period: ApiPriceHistoryPeriod, baseCurrency: MBaseCurrency) async throws -> ApiPriceHistory {
-        try await bridge.callApi("fetchPriceHistory", token.slug, period, baseCurrency, token, decoding: ApiPriceHistory.self)
+        try await bridge.callApi("fetchPriceHistory", token.tokenId, period, baseCurrency, token, decoding: ApiPriceHistory.self)
     }
 
     @concurrent public static func fetchPortfolioNetWorthHistory(

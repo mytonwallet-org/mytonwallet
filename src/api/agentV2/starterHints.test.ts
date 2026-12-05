@@ -1,7 +1,7 @@
 import type { AgentActionKind, AgentHintPoolResponseV2 } from './protocol/types';
 
 import compatibilityFixture from '../../../tests/fixtures/agentV2/client-wire-compatibility.v1.json';
-import { selectAgentV2StarterHints } from './starterHints';
+import { listAgentV2StarterHints, selectAgentV2StarterHints } from './starterHints';
 
 const POOL = compatibilityFixture.fixtures
   .find(({ schema }) => schema === 'AgentHintPoolResponseV2')!.values[0] as AgentHintPoolResponseV2;
@@ -17,8 +17,10 @@ describe('selectAgentV2StarterHints', () => {
       { id: 'action.swap', group: 'action' },
     ]);
     expect(selectAgentV2StarterHints(POOL.items, ALL_ACTIONS, 'funded', () => 0.99).map(({ id }) => id)).toEqual([
-      'wallet.last_transfer', 'market.price', 'learn.multisend', 'receive.tokens',
+      'wallet.last_transfer', 'market.price', 'learn.fun_fact', 'receive.tokens',
     ]);
+    expect(selectAgentV2StarterHints(POOL.items, ALL_ACTIONS, 'funded', () => 0.8)
+      .find(({ group }) => group === 'learn')).toEqual({ id: 'learn.tips', group: 'learn' });
     expect([0.24, 0.25, 0.74, 0.75].map((value) => (
       selectAgentV2StarterHints(POOL.items, ALL_ACTIONS, 'funded', () => value)[0].id
     ))).toEqual(['wallet.assets', 'wallet.total', 'wallet.spending', 'wallet.last_transfer']);
@@ -61,5 +63,22 @@ describe('selectAgentV2StarterHints', () => {
     expect(selectAgentV2StarterHints(POOL.items, ALL_ACTIONS, undefined, () => 0).map(({ id }) => id)).toEqual([
       'market.today', 'staking.yield', 'action.swap',
     ]);
+  });
+});
+
+describe('listAgentV2StarterHints', () => {
+  it('starts with one hint per group and then lists every other eligible hint once', () => {
+    RANDOM_VALUES.forEach((value) => {
+      const hints = listAgentV2StarterHints(POOL.items, ALL_ACTIONS, 'funded', () => value);
+      const ids = hints.map(({ id }) => id);
+
+      expect(hints.slice(0, 4)).toEqual(selectAgentV2StarterHints(POOL.items, ALL_ACTIONS, 'funded', () => value));
+      expect(new Set(ids).size).toBe(ids.length);
+      expect(new Set(ids)).toEqual(new Set(POOL.items
+        .filter(({ walletState }) => walletState !== 'empty')
+        .map(({ id }) => id)));
+    });
+    expect(listAgentV2StarterHints(POOL.items, [], 'empty', () => 0.5).map(({ id }) => id))
+      .not.toContain('action.send');
   });
 });

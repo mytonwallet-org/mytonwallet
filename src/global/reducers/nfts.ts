@@ -2,6 +2,7 @@ import type { ApiNft } from '../../api/types';
 import type { GlobalState } from '../types';
 
 import { MW_CARDS_COLLECTION } from '../../config';
+import { areDeepEqual } from '../../util/areDeepEqual';
 import isEmptyObject from '../../util/isEmptyObject';
 import { pinMwCardsFirst } from '../helpers/nfts';
 import { selectAccountState } from '../selectors';
@@ -187,7 +188,7 @@ export function applyOutgoingNftFromActivity(
 // Updates the account settings to ensure the specified NFT is up-to-date.
 export function updateAccountSettingsBackgroundNft(global: GlobalState, nft: ApiNft) {
   Object.entries(global.settings.byAccountId).forEach(([accountId, settings]) => {
-    if (settings.cardBackgroundNft?.address === nft.address) {
+    if (settings.cardBackgroundNft?.address === nft.address && !areDeepEqual(settings.cardBackgroundNft, nft)) {
       global = updateAccountSettings(global, accountId, {
         ...settings,
         cardBackgroundNft: nft,
@@ -207,17 +208,31 @@ export function addUnorderedNfts(
     return global;
   }
 
-  const { byAddress } = selectAccountState(global, accountId)?.nfts || { byAddress: {} };
-
+  const nfts = selectAccountState(global, accountId)?.nfts;
+  const refreshedNfts: Record<string, ApiNft> = {};
+  const newNfts: ApiNft[] = [];
   Object.values(updatedNfts).forEach((nft) => {
-    const existingNft = byAddress?.[nft.address];
-    if (existingNft) {
-      // The refreshed NFT is complete, so it replaces the stored one - a field-by-field merge would keep
-      // flags the new data has dropped, such as `isUnverified` of a collection that has become trusted
-      global = replaceNft(global, accountId, nft);
+    if (nfts?.byAddress?.[nft.address]) {
+      refreshedNfts[nft.address] = nft;
     } else {
-      global = addNft(global, accountId, nft, true);
+      newNfts.push(nft);
     }
+  });
+
+  if (!isEmptyObject(refreshedNfts)) {
+    // A refreshed NFT is complete, so it replaces the stored one - a field-by-field merge would keep
+    // flags the new data has dropped, such as `isUnverified` of a collection that has become trusted.
+    // All of them go in with one copy of the map, as an account may hold thousands of NFTs.
+    global = updateAccountState(global, accountId, {
+      nfts: {
+        ...nfts!,
+        byAddress: { ...nfts!.byAddress, ...refreshedNfts },
+      },
+    });
+  }
+
+  newNfts.forEach((nft) => {
+    global = addNft(global, accountId, nft, true);
   });
 
   return global;

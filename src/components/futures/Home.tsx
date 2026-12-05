@@ -3,26 +3,28 @@ import React, { memo, useMemo, useRef } from '../../lib/teact/teact';
 import { getActions, withGlobal } from '../../global';
 
 import type { ApiPerpsMarketAsset, ApiPerpsMarketSection } from '../../api/types';
-import type { PerpsAccountSnapshot } from '../../global/types';
+import type { PerpsAccountSnapshot, PerpsCurrency } from '../../global/types';
+import type { StatusRowData } from '../common/StatusRow';
 
 import { APP_NAME } from '../../config';
 import { PERPS_ONBOARDING_BANNER_ID } from '../../global/helpers/perps';
 import {
+  getIsPerpsWalletSwitchReason,
   isPerpsSnapshotStale,
   selectCurrentAccountId,
   selectCurrentAccountPerps,
+  selectIsCurrentAccountViewMode,
   selectIsPerpsMarketStale,
   selectIsPerpsOnboardingExpected,
+  selectPerpsCurrency,
   selectPerpsMarketAssetsById,
+  selectPerpsRegionBlockReason,
   selectPerpsUnavailableReason,
   selectShouldShowPerpsOnboarding,
 } from '../../global/selectors';
 import buildClassName from '../../util/buildClassName';
 import { animateContentShift } from '../../util/layoutChangeAnimation';
-import { MEMO_EMPTY_ARRAY } from '../../util/memo';
-import {
-  buildPerpsMarketToken, buildPerpsSections, isListedAsset, POSITIONS_PREVIEW_LIMIT, POSITIONS_SECTION_ID,
-} from './helpers/buildPerpsSections';
+import { buildPerpsSections, POSITIONS_PREVIEW_LIMIT, POSITIONS_SECTION_ID } from './helpers/buildPerpsSections';
 
 import { useDeviceScreen } from '../../hooks/useDeviceScreen';
 import useFlag from '../../hooks/useFlag';
@@ -33,7 +35,7 @@ import useShowTransition from '../../hooks/useShowTransition';
 import useCataloguePositions from './hooks/useCataloguePositions';
 import usePerpsStaleness from './hooks/usePerpsStaleness';
 
-import Search from '../market/Search';
+import StatusRow from '../common/StatusRow';
 import Section from '../market/Section';
 import ShowcaseSkeleton from '../market/ShowcaseSkeleton';
 import TradeNotice from '../swap/TradeNotice';
@@ -41,10 +43,10 @@ import Skeleton from '../ui/Skeleton';
 import AccountActivity from './activity/AccountActivity';
 import LoadError from './LoadError';
 import OperationBanner from './OperationBanner';
-import BalanceRow from './positions/BalanceRow';
+import PerpsBalanceRow from './positions/PerpsBalanceRow';
 import PositionList from './positions/PositionList';
 import PositionListSummary from './positions/PositionListSummary';
-import Screen from './Screen';
+import { DataStatusCard, WalletStatusCard } from './StatusCard';
 import Stories from './stories/Stories';
 
 import marketStyles from '../market/Market.module.scss';
@@ -55,40 +57,39 @@ import onboardingIllustrationUrl from '../../assets/futures/onboardingIllustrati
 
 const SCROLL_CONTAINER_SELECTOR = '.custom-scroll';
 
-interface OwnProps {
-  onBackClick: NoneToVoidFunction;
-}
-
 interface StateProps {
   accountId?: string;
   unavailableReason?: string;
-  assets?: ApiPerpsMarketAsset[];
+  isViewOnly: boolean;
   assetsById?: Record<string, ApiPerpsMarketAsset>;
   marketSections?: ApiPerpsMarketSection[];
   isMarketLoadFailed?: true;
   isMarketStale: boolean;
+  currency: PerpsCurrency;
   snapshot?: PerpsAccountSnapshot;
   isSnapshotLoadFailed?: true;
   shouldShowOnboarding: boolean;
   isOnboardingExpected: boolean;
+  regionBlockReason?: ReturnType<typeof selectPerpsRegionBlockReason>;
 }
 
 function Home({
   accountId,
   unavailableReason,
-  assets,
+  isViewOnly,
   assetsById,
   marketSections,
   isMarketLoadFailed,
   isMarketStale,
+  currency,
   snapshot,
   isSnapshotLoadFailed,
   shouldShowOnboarding,
   isOnboardingExpected,
-  onBackClick,
-}: OwnProps & StateProps) {
+  regionBlockReason,
+}: StateProps) {
   const {
-    loadPerpsMarket, loadPerpsSnapshot, openFuturesMarket, openFuturesSection, dismissHomeBanner,
+    loadPerpsMarket, openFuturesMarket, openFuturesSection, dismissHomeBanner,
   } = getActions();
 
   const lang = useLang();
@@ -96,6 +97,12 @@ function Home({
   const [areStoriesOpen, openStories, closeStories] = useFlag();
 
   const canRead = !unavailableReason;
+  const walletStatusCard = getIsPerpsWalletSwitchReason(unavailableReason) ? (
+    <WalletStatusCard
+      isViewOnly={unavailableReason === 'PerpsRequiresOwnWallet'}
+      className={isPortrait ? styles.unavailable : undefined}
+    />
+  ) : undefined;
   // An account without Futures waits for no snapshot, so its notice stays undimmed
   const isPositionsStale = usePerpsStaleness(canRead && isPerpsSnapshotStale(snapshot), Boolean(snapshot));
   const isCatalogueStale = usePerpsStaleness(isMarketStale, Boolean(marketSections));
@@ -110,28 +117,24 @@ function Home({
     className: 'slow',
   });
 
-  // The divider titles the markets under the onboarding and its placeholder, and fades out together with the banner
-  const { ref: marketDividerRef, shouldRender: shouldRenderMarketDivider } = useShowTransition<HTMLHeadingElement>({
-    isOpen: shouldShowOnboarding || (isOnboardingExpected && !snapshot && !isSnapshotLoadFailed),
-    noMountTransition: true,
-    withShouldRender: true,
-    className: 'slow',
-  });
+  // A viewed wallet has no summary, so its banners stay on top
+  const hasBannerBelowSummary = canRead && snapshot && !isViewOnly && !shouldRenderOnboarding && !isPositionsStale
+    && (snapshot.positions.length > 0 || snapshot.unavailableDexs.length > 0);
+
+  const regionStatus = useMemo((): StatusRowData | undefined => regionBlockReason && {
+    icon: 'globe',
+    title: lang(regionBlockReason === 'PerpsRegionCloseOnly' ? '$perps_status_close_only' : '$perps_status_restricted'),
+    tip: lang(regionBlockReason),
+    isWarning: true,
+  }, [lang, regionBlockReason]);
 
   // The showcase trims every section to its limit, while the "See All" screen lists all its markets
   const sections = useMemo(
-    () => marketSections && buildPerpsSections(lang, marketSections, isPortrait).map((section) => ({
+    () => marketSections && buildPerpsSections(lang, marketSections, currency, isPortrait).map((section) => ({
       ...section,
       tokens: section.tokens.slice(0, section.visibleLimit),
     })),
-    [isPortrait, lang, marketSections],
-  );
-
-  // The search stays in place while the catalogue loads, so the showcase below it does not jump
-  const searchTokens = useMemo(
-    () => assets?.filter(isListedAsset).map((asset) => buildPerpsMarketToken(asset))
-      ?? MEMO_EMPTY_ARRAY,
-    [assets],
+    [currency, isPortrait, lang, marketSections],
   );
 
   const handleMarketClick = useLastCallback((assetId: string) => {
@@ -179,43 +182,60 @@ function Home({
   }
 
   function renderMarketDivider() {
-    return shouldRenderMarketDivider && (
-      <h2 ref={marketDividerRef} className={styles.marketDivider}>{lang('Futures Market')}</h2>
-    );
+    if (sections ? !sections.length : isMarketLoadFailed) return undefined;
+
+    return <h2 className={styles.marketDivider}>{lang('Futures Market')}</h2>;
   }
 
   function renderBalance() {
-    return snapshot?.balanceWithdrawal && (
+    const balance = snapshot?.balanceWithdrawal?.balance ?? snapshot?.belowMinimumWithdrawalBalance;
+    return balance && (
       <div className={futuresStyles.card}>
-        <BalanceRow withdrawal={snapshot.balanceWithdrawal} />
+        <PerpsBalanceRow balance={balance} hasWithdrawal={Boolean(snapshot?.balanceWithdrawal)} />
       </div>
     );
   }
 
   // Futures need a mainnet account with an Arbitrum address, while the markets stay open to everyone
   function renderUnavailableNotice() {
-    return unavailableReason && (
+    return unavailableReason && !walletStatusCard && (
       <TradeNotice message={lang(unavailableReason)} isInformational className={styles.unavailable} />
     );
   }
 
   function renderPositions() {
-    // In landscape the notice stands under the market search
-    if (unavailableReason) return isPortrait ? renderUnavailableNotice() : undefined;
+    if (unavailableReason) return walletStatusCard ?? (isPortrait ? renderUnavailableNotice() : undefined);
+
+    // As on Android, a viewed wallet shows its card in place of the summary, and its positions under it
+    if (isViewOnly) {
+      return (
+        <>
+          <WalletStatusCard isViewOnly />
+          {renderPositionList()}
+          {renderBalance()}
+        </>
+      );
+    }
 
     if (!snapshot) {
-      if (isSnapshotLoadFailed) return <LoadError className={futuresStyles.card} onRetry={loadPerpsSnapshot} />;
+      if (isSnapshotLoadFailed) return renderRegionStatus();
 
       // The placeholder takes the shape of what the snapshot is likely to show, so the block keeps its height
-      return isOnboardingExpected
-        ? <Skeleton className={styles.onboardingSkeleton} />
-        : <PositionListSummary isLoading />;
+      return (
+        <>
+          {isOnboardingExpected
+            ? <Skeleton className={styles.onboardingSkeleton} />
+            : <PositionListSummary isLoading />}
+          {renderRegionStatus()}
+        </>
+      );
     }
 
     if (shouldRenderOnboarding) {
       return (
         <>
           {renderOnboarding()}
+          {renderRegionStatus()}
           {renderBalance()}
         </>
       );
@@ -224,7 +244,14 @@ function Home({
     // Without positions the summary shows only zeros, so the balance or the markets come first. A book that failed
     // to load may hold positions, and the summary tells that the totals are incomplete.
     const isIncomplete = snapshot.unavailableDexs.length > 0;
-    if (!snapshot.positions.length && !isIncomplete) return renderBalance();
+    if (!snapshot.positions.length && !isIncomplete) {
+      return (
+        <>
+          {renderRegionStatus()}
+          {renderBalance()}
+        </>
+      );
+    }
 
     return (
       <>
@@ -232,15 +259,27 @@ function Home({
           totalEquity={snapshot.totalEquity}
           totalPnl={snapshot.totalPnl}
           totalReturnOnEquity={snapshot.totalReturnOnEquity}
+          currency={currency}
+          areTotalsRounded
           isIncomplete={isIncomplete}
         />
-        {Boolean(cataloguePositions?.length) && (
-          <div className={futuresStyles.card}>
-            <PositionList limit={POSITIONS_PREVIEW_LIMIT} onShowAllClick={handleShowAllPositionsClick} />
-          </div>
-        )}
+        {hasBannerBelowSummary && renderOperationBanner(true)}
+        {renderRegionStatus()}
+        {renderPositionList()}
         {renderBalance()}
       </>
+    );
+  }
+
+  function renderRegionStatus() {
+    return regionStatus && <StatusRow status={regionStatus} />;
+  }
+
+  function renderPositionList() {
+    return Boolean(cataloguePositions?.length) && (
+      <div className={futuresStyles.card}>
+        <PositionList limit={POSITIONS_PREVIEW_LIMIT} onShowAllClick={handleShowAllPositionsClick} />
+      </div>
     );
   }
 
@@ -266,15 +305,17 @@ function Home({
     );
   }
 
-  function renderOperationBanner() {
+  function renderOperationBanner(isInPositions?: boolean) {
     return (
-      <ResizingBlock className={styles.operationBannerBlock}>
+      <ResizingBlock
+        className={buildClassName(styles.operationBannerBlock, isInPositions && styles.operationBannerBlockInPositions)}
+      >
+        {isSnapshotLoadFailed && <DataStatusCard className={styles.operationBanner} />}
         <OperationBanner className={styles.operationBanner} />
       </ResizingBlock>
     );
   }
 
-  const search = <Search tokens={searchTokens} onTokenClick={handleMarketClick} />;
   const positionsClassName = buildClassName(
     styles.positions, futuresStyles.dimmable, isPositionsStale && futuresStyles.stale,
   );
@@ -284,13 +325,12 @@ function Home({
     return (
       <div className={buildClassName(marketStyles.slideWrapper, futuresStyles.screen)}>
         <div className={buildClassName(marketStyles.slide, 'custom-scroll')}>
-          {canRead && renderOperationBanner()}
+          {canRead && !hasBannerBelowSummary && renderOperationBanner()}
           <ResizingBlock className={positionsClassName}>
             {renderPositions()}
-            {renderMarketDivider()}
           </ResizingBlock>
+          {renderMarketDivider()}
           <div className={styles.panel}>
-            {search}
             {renderUnavailableNotice()}
             <div className={catalogueClassName}>{renderCatalogue()}</div>
           </div>
@@ -302,39 +342,40 @@ function Home({
   }
 
   return (
-    <Screen
-      title={lang('Futures')}
-      bodyClassName={styles.body}
-      overlay={search}
-      onBackClick={onBackClick}
-    >
-      {canRead && renderOperationBanner()}
-      <ResizingBlock className={positionsClassName}>
-        {renderPositions()}
+    <div className={futuresStyles.screen}>
+      <div className={buildClassName(futuresStyles.body, styles.body, 'custom-scroll')}>
+        {canRead && !hasBannerBelowSummary && renderOperationBanner()}
+        <ResizingBlock className={positionsClassName}>
+          {renderPositions()}
+        </ResizingBlock>
         {renderMarketDivider()}
-      </ResizingBlock>
-      <div className={buildClassName(styles.catalogue, catalogueClassName)}>{renderCatalogue()}</div>
-      {canRead && <AccountActivity />}
-      <Stories isOpen={areStoriesOpen} onClose={closeStories} />
-    </Screen>
+        <div className={buildClassName(styles.catalogue, catalogueClassName)}>{renderCatalogue()}</div>
+        {canRead && <AccountActivity />}
+        <Stories isOpen={areStoriesOpen} onClose={closeStories} />
+      </div>
+    </div>
   );
 }
 
-export default memo(withGlobal<OwnProps>((global): StateProps => {
+export default memo(withGlobal((global): StateProps => {
   const accountPerps = selectCurrentAccountPerps(global);
+  const isViewOnly = selectIsCurrentAccountViewMode(global);
 
   return {
     accountId: selectCurrentAccountId(global),
     unavailableReason: selectPerpsUnavailableReason(global),
-    assets: global.perps.market?.assets,
+    isViewOnly,
     assetsById: selectPerpsMarketAssetsById(global),
     marketSections: global.perps.market?.marketSections,
     isMarketLoadFailed: global.perps.isMarketLoadFailed,
     isMarketStale: selectIsPerpsMarketStale(global),
+    currency: selectPerpsCurrency(global),
     snapshot: accountPerps?.snapshot,
     isSnapshotLoadFailed: accountPerps?.isSnapshotLoadFailed,
-    shouldShowOnboarding: selectShouldShowPerpsOnboarding(global),
-    isOnboardingExpected: selectIsPerpsOnboardingExpected(global),
+    // As on Android, a viewed wallet gets its card instead of the onboarding
+    shouldShowOnboarding: !isViewOnly && selectShouldShowPerpsOnboarding(global),
+    isOnboardingExpected: !isViewOnly && selectIsPerpsOnboardingExpected(global),
+    regionBlockReason: selectPerpsRegionBlockReason(global, 'open'),
   };
 })(Home));
 

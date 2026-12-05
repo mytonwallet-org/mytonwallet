@@ -1,0 +1,15 @@
+// Narrows Android lint to the NewApi issue, so a call to an API newer than minSdkVersion
+// without a version check fails the build. Module lint settings stay untouched for
+// regular builds, because this script applies only when passed with -I.
+allprojects {
+  afterEvaluate { project ->
+    def android = project.extensions.findByName('android')
+    if (android == null) {
+      return
+    }
+    android.lint {
+      checkOnly.add('NewApi')
+      abortOnError = true
+    }
+  }
+}

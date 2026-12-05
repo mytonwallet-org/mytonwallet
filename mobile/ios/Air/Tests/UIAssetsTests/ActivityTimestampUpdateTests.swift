@@ -20,7 +20,7 @@ final class ActivityTimestampUpdateTests: XCTestCase, ActivityCell.Delegate {
         let activity = ApiActivity.transaction(ApiTransactionActivity(
             id: "date-update", kind: "transaction", externalMsgHashNorm: nil,
             timestamp: Int64(timestamp.timeIntervalSince1970 * 1000), amount: 0, fromAddress: address, toAddress: address,
-            comment: nil, encryptedComment: nil, fee: 0, slug: "toncoin", isIncoming: true,
+            comment: nil, encryptedComment: nil, fee: 0, tokenId: TONCOIN_TOKEN_ID, isIncoming: true,
             normalizedAddress: address, type: nil, metadata: nil, nft: nil, status: .confirmed
         ))
         let cell = ActivityCell(frame: CGRect(x: 0, y: 0, width: 320, height: 60))

@@ -105,7 +105,7 @@ function findDeeplink(args: string[]) {
   return args.find((arg) => getIsDeeplink(arg));
 }
 
-function getIsDeeplink(url: string) {
+export function getIsDeeplink(url: string) {
   return url.startsWith(`${TON_PROTOCOL}://`)
     || url.startsWith(`${TONCONNECT_PROTOCOL}://`)
     || url.startsWith(`${TONCONNECT_PROTOCOL_SELF}://`)

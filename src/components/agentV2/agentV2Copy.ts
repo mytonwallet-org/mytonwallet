@@ -28,6 +28,8 @@ const HINT_KEYS: Record<AgentStarterHintIdV2, [string, string?, string?]> = {
   'staking.yield': ['$agent_hint_staking_yield_title', undefined, '$agent_hint_staking_yield_prompt'],
   'staking.options': ['$agent_hint_staking_options_title', undefined, '$agent_hint_staking_options_prompt'],
   'learn.multisend': ['$agent_hint_multisend_title', undefined, '$agent_hint_multisend_prompt'],
+  'learn.tips': ['$agent_hint_tips_title', undefined, '$agent_hint_tips_prompt'],
+  'learn.fun_fact': ['$agent_hint_fun_fact_title', undefined, '$agent_hint_fun_fact_prompt'],
   'action.swap': ['$agent_hint_action_swap_title'],
   'action.send': ['$agent_hint_action_send_title'],
   'action.stake': ['$agent_hint_action_stake_title'],
@@ -52,6 +54,11 @@ export function mapAgentV2StarterHints(items: readonly AgentV2StarterHint[], lan
 
 export function getAgentV2NoticeTexts(content: AgentSemanticContentV1, lang: LangFn): string[] {
   return [lang(NOTICE_KEYS[content.code])];
+}
+
+/** The message that asks for an operator, which a new chat's Contact Support sends */
+export function getAgentV2SupportRequestText(lang: LangFn) {
+  return lang('$agent_support_contact_message');
 }
 
 export function getAgentV2ErrorText(code: AgentV2ErrorCode, lang: LangFn, resetAt?: string | number): string {
@@ -115,6 +122,17 @@ export function getAgentV2ErrorText(code: AgentV2ErrorCode, lang: LangFn, resetA
     case 'provider_error':
     case 'empty_response':
     case 'internal_error':
+    case 'consent_required':
+    case 'support_ticket_open_elsewhere':
+    case 'support_ticket_not_open':
+    case 'attachment_too_large':
+    case 'attachment_type_unsupported':
+    case 'attachments_not_allowed':
+    case 'attachment_invalid':
+    case 'support_upload_not_found':
+    case 'support_upload_incomplete':
+    case 'support_rating_unavailable':
+    case 'message_not_found':
       return lang('$agent_error_generic');
     default:
       return assertUnreachable(code);

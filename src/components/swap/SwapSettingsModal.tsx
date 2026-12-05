@@ -6,20 +6,23 @@ import type { ApiSwapAsset, ApiSwapRouteType } from '../../api/types';
 import type { DieselStatus } from '../../global/types';
 import type { SwapType } from '../../global/types';
 
-import { MAX_PRICE_IMPACT_VALUE } from '../../config';
+import { APP_THIRD_PARTY_PROVIDERS_URL, MAX_PRICE_IMPACT_VALUE } from '../../config';
 import {
   selectCurrentAccountTokenBalance,
+  selectCurrentCexProviderName,
   selectCurrentSwapTokenIn,
   selectCurrentSwapTokenOut,
   selectSwapRoute,
   selectSwapType,
 } from '../../global/selectors';
+import { getAssetAmountFractionDigits } from '../../util/assetPrecision';
 import buildClassName from '../../util/buildClassName';
 import { explainSwapFee } from '../../util/fee/swapFee';
 import { formatCurrency } from '../../util/formatNumber';
+import { handleUrlClick } from '../../util/openUrl';
 import getSwapRate from '../../util/swap/getSwapRate';
 import { MAX_SLIPPAGE_VALUE } from '../../util/swap/slippage';
-import { findNativeToken, getChainBySlug } from '../../util/tokens';
+import { findNativeToken, getChainByTokenId } from '../../util/tokens';
 
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
@@ -56,6 +59,7 @@ interface StateProps {
   dieselStatus?: DieselStatus;
   dieselFee?: string;
   nativeTokenInBalance?: bigint;
+  cexProviderName?: string;
 }
 
 const SLIPPAGE_VALUES = [0.5, 1, 2, 5, 10];
@@ -76,6 +80,7 @@ function SwapSettingsContent({
   dieselStatus,
   dieselFee,
   nativeTokenInBalance,
+  cexProviderName,
   isFeeInsufficient,
   onNetworkFeeClick,
 }: Omit<OwnProps, 'isOpen'> & StateProps) {
@@ -108,7 +113,7 @@ function SwapSettingsContent({
     () => explainSwapFee({
       swapType,
       route: swapRoute,
-      tokenInSlug: tokenIn?.slug,
+      tokenInId: tokenIn?.tokenId,
       networkFee,
       realNetworkFee,
       dieselStatus,
@@ -266,11 +271,26 @@ function SwapSettingsContent({
               </span>
               <span className={styles.advancedValue}>
                 {amountOutMin !== undefined && tokenOut
-                  ? formatCurrency(amountOutMin, tokenOut.symbol)
+                  ? formatCurrency(amountOutMin, tokenOut.symbol, getAssetAmountFractionDigits(tokenOut, amountOutMin))
                   : <ValuePlaceholder />}
               </span>
             </div>
           </>
+        )}
+        {cexProviderName && (
+          <div className={styles.advancedRow}>
+            <span className={styles.advancedDescription}>{lang('Provider')}</span>
+            <a
+              href={APP_THIRD_PARTY_PROVIDERS_URL}
+              target="_blank"
+              rel="noreferrer"
+              className={buildClassName(styles.advancedValue, styles.advancedLink)}
+              onClick={handleUrlClick}
+            >
+              {cexProviderName}
+              <i className={buildClassName('icon-chevron-right', styles.advancedLinkIcon)} aria-hidden />
+            </a>
+          </div>
         )}
       </div>
       <div className={modalStyles.buttons}>
@@ -298,7 +318,7 @@ function SwapSettingsContent({
 const SwapSettings = memo(
   withGlobal<Omit<OwnProps, 'isOpen'>>((global): StateProps => {
     const {
-      tokenInSlug,
+      tokenInId,
       amountIn,
       amountOut,
       networkFee,
@@ -310,8 +330,11 @@ const SwapSettings = memo(
       dieselFee,
     } = global.currentSwap;
 
-    const nativeToken = tokenInSlug ? findNativeToken(getChainBySlug(tokenInSlug)) : undefined;
-    const nativeTokenInBalance = nativeToken ? selectCurrentAccountTokenBalance(global, nativeToken.slug) : undefined;
+    const nativeToken = tokenInId ? findNativeToken(getChainByTokenId(tokenInId)) : undefined;
+    const nativeTokenInBalance = nativeToken ? selectCurrentAccountTokenBalance(
+      global,
+      nativeToken.tokenId,
+    ) : undefined;
 
     return {
       amountIn,
@@ -328,6 +351,7 @@ const SwapSettings = memo(
       dieselStatus,
       dieselFee,
       nativeTokenInBalance,
+      cexProviderName: selectCurrentCexProviderName(global),
     };
   })(SwapSettingsContent),
 );

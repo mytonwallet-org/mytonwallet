@@ -323,7 +323,7 @@ export async function checkNftTransferDraft(options: {
       explainedFee: explainApiTransferFee({
         fee,
         realFee: fee,
-        tokenSlug: getNativeToken('solana').slug,
+        tokenId: getNativeToken('solana').tokenId,
       }),
     };
   }
@@ -339,7 +339,7 @@ export async function checkNftTransferDraft(options: {
       explainedFee: explainApiTransferFee({
         fee: fallbackFee,
         realFee: fallbackFee,
-        tokenSlug: getNativeToken('solana').slug,
+        tokenId: getNativeToken('solana').tokenId,
       }),
     };
   }
@@ -349,7 +349,7 @@ export async function checkNftTransferDraft(options: {
     explainedFee: explainApiTransferFee({
       fee,
       realFee: fee,
-      tokenSlug: getNativeToken('solana').slug,
+      tokenId: getNativeToken('solana').tokenId,
     }),
   };
 }

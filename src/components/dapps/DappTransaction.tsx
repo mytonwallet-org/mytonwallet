@@ -29,13 +29,13 @@ import styles from './Dapp.module.scss';
 
 interface OwnProps {
   transaction?: ApiDappTransfer;
-  tokensBySlug: Record<string, ApiToken>;
+  tokensByTokenId: Record<string, ApiToken>;
   isActive: boolean;
   onClose: NoneToVoidFunction;
   onBack: NoneToVoidFunction;
 }
 
-function DappTransaction({ transaction, tokensBySlug, isActive, onClose, onBack }: OwnProps) {
+function DappTransaction({ transaction, tokensByTokenId, isActive, onClose, onBack }: OwnProps) {
   const lang = useLang();
 
   useHistoryBack({ isActive, onBack });
@@ -51,7 +51,7 @@ function DappTransaction({ transaction, tokensBySlug, isActive, onClose, onBack 
         {transaction && (
           <DappTransactionContent
             transaction={transaction}
-            tokensBySlug={tokensBySlug}
+            tokensByTokenId={tokensByTokenId}
           />
         )}
       </div>
@@ -63,27 +63,27 @@ export default memo(DappTransaction);
 
 function DappTransactionContent({
   transaction,
-  tokensBySlug,
-}: Required<Pick<OwnProps, 'transaction' | 'tokensBySlug'>>) {
+  tokensByTokenId,
+}: Required<Pick<OwnProps, 'transaction' | 'tokensByTokenId'>>) {
   const lang = useLang();
 
-  const amountBySlug = useMemo(() => {
+  const amountByTokenId = useMemo(() => {
     const { amount: tonAmount, payload } = transaction;
-    const amountBySlug: Record<string, bigint> = {};
+    const amountByTokenId: Record<string, bigint> = {};
 
     if (isTokenTransferPayload(payload)) {
-      amountBySlug[payload.slug] = payload.amount;
+      amountByTokenId[payload.tokenId] = payload.amount;
     }
 
-    if (tonAmount !== 0n || (!isNftTransferPayload(payload) && isEmptyObject(amountBySlug))) {
-      amountBySlug[TONCOIN.slug] = tonAmount;
+    if (tonAmount !== 0n || (!isNftTransferPayload(payload) && isEmptyObject(amountByTokenId))) {
+      amountByTokenId[TONCOIN.tokenId] = tonAmount;
     }
 
-    return amountBySlug;
+    return amountByTokenId;
   }, [transaction]);
 
-  const feeBySlug = useMemo(
-    () => ({ [TONCOIN.slug]: transaction.networkFee }),
+  const feeByTokenId = useMemo(
+    () => ({ [TONCOIN.tokenId]: transaction.networkFee }),
     [transaction.networkFee],
   );
   const payloadRecipientAddress = getPayloadRecipientAddress(transaction);
@@ -119,14 +119,14 @@ function DappTransactionContent({
           />
         </>
       )}
-      {!isEmptyObject(amountBySlug) && (
+      {!isEmptyObject(amountByTokenId) && (
         <DappAmountField
           label={isNftTransferPayload(transaction.payload) ? lang('Additional Amount Sent') : lang('Amount')}
-          amountsBySlug={amountBySlug}
+          amountsByTokenId={amountByTokenId}
         />
       )}
-      <DappAmountField label={lang('Fee')} amountsBySlug={feeBySlug} />
-      <DappTransactionPayload transaction={transaction} tokensBySlug={tokensBySlug} />
+      <DappAmountField label={lang('Fee')} amountsByTokenId={feeByTokenId} />
+      <DappTransactionPayload transaction={transaction} tokensByTokenId={tokensByTokenId} />
       {transaction.stateInit && (
         <DappTransactionStateInit stateInit={transaction.stateInit} parsedStateInit={transaction.parsedStateInit} />
       )}

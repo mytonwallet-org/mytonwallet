@@ -43,6 +43,11 @@ export type AgentActionProposal =
   | AgentOpenDappActionV1;
 /**
  * This interface was referenced by `MyTonWalletAgentProtocolV2StandalonePublicWireContract`'s JSON-Schema
+ * via the `definition` "AgentTokenId".
+ */
+export type AgentTokenId = string;
+/**
+ * This interface was referenced by `MyTonWalletAgentProtocolV2StandalonePublicWireContract`'s JSON-Schema
  * via the `definition` "AgentStakeAmountV2".
  */
 export type AgentStakeAmountV2 =
@@ -113,11 +118,11 @@ export type AgentAppName = 'My Wallet' | 'Gram Wallet';
  */
 export type AgentAvailabilityResponseV2 =
   | {
-      protocolVersion: 3;
+      protocolVersion: 4;
       state: 'available';
     }
   | {
-      protocolVersion: 3;
+      protocolVersion: 4;
       state: 'capacity_exhausted';
       resetAt?: UtcTimestampMs;
     };
@@ -126,7 +131,16 @@ export type AgentAvailabilityResponseV2 =
  * via the `definition` "AgentClientFeature".
  */
 export type AgentClientFeature =
-  'followups' | 'walletDirectory' | 'sendRecipientWithoutAsset' | 'walletChainLookup' | 'supportHandoff';
+  | 'followups'
+  | 'walletDirectory'
+  | 'sendRecipientWithoutAsset'
+  | 'futuresOpenLink'
+  | 'futuresPositionLink'
+  | 'walletChainLookup'
+  | 'supportHandoff'
+  | 'supportTicketOpenElsewhere'
+  | 'supportAttachments'
+  | 'supportUserClose';
 export type AgentApiChainList1 = AgentApiChain[];
 /**
  * This interface was referenced by `MyTonWalletAgentProtocolV2StandalonePublicWireContract`'s JSON-Schema
@@ -167,7 +181,7 @@ export type AgentEntryPoint =
       accountScope?: 'current';
       datasetFocus?: {
         datasetId?: string;
-        assetSlug?: string;
+        assetTokenId?: AgentTokenId;
         chain?: string;
       };
     }
@@ -221,6 +235,8 @@ export type AgentPoolStarterHintIdV2 =
   | 'staking.yield'
   | 'staking.options'
   | 'learn.multisend'
+  | 'learn.tips'
+  | 'learn.fun_fact'
   | 'action.swap'
   | 'action.send'
   | 'action.stake';
@@ -233,6 +249,15 @@ export type AgentErrorCodeV2 =
   | 'invalid_event'
   | 'client_update_required'
   | 'support_escalation_rate_limited'
+  | 'support_ticket_open_elsewhere'
+  | 'support_ticket_not_open'
+  | 'attachment_too_large'
+  | 'attachment_type_unsupported'
+  | 'attachments_not_allowed'
+  | 'attachment_invalid'
+  | 'support_upload_not_found'
+  | 'support_upload_incomplete'
+  | 'support_rating_unavailable'
   | 'network_error'
   | 'device_token_missing'
   | 'device_token_invalid'
@@ -259,6 +284,7 @@ export type AgentErrorCodeV2 =
   | 'market_data_unavailable'
   | 'news_unavailable'
   | 'digest_unavailable'
+  | 'message_not_found'
   | 'message_not_editable'
   | 'regenerate_target_invalid'
   | 'followup_reference_invalid'
@@ -275,7 +301,7 @@ export type AgentErrorEvent = AgentErrorRetryabilityBinding & {
   [k: string]: unknown;
 } & {
   type: 'error';
-  protocolVersion: 3;
+  protocolVersion: 4;
   runId: Uuid;
   sequence: number;
   code: AgentErrorCodeV2;
@@ -375,7 +401,7 @@ export type AgentMarketAssetIdentityV1 = {
   resolverVersion: 'market-asset-resolver-v1';
   identityKey: string;
   assetClass: 'native' | 'token';
-  slug: string;
+  tokenId: AgentTokenId;
   chain: AgentMarketCanonicalChainV1;
   symbol: string;
   name?: string;
@@ -835,13 +861,18 @@ export type AgentPersistedMessageV2 = {
   followups?: AgentPublicFollowUpV2[];
   feedback?: AgentAnswerFeedbackV2;
   text?: string;
+  /**
+   * @minItems 1
+   * @maxItems 4
+   */
+  attachments?: AgentSupportAttachmentV2[];
   author?: {
     operatorId: string;
     name: string;
     avatarUrl?: string;
   };
-  code?: 'support_requested' | 'operator_joined' | 'support_closed';
-  reason?: 'operator' | 'inactivity';
+  code?: 'support_requested' | 'operator_joined' | 'support_closed' | 'logs_requested';
+  reason?: 'operator' | 'inactivity' | 'user';
 };
 /**
  * This interface was referenced by `MyTonWalletAgentProtocolV2StandalonePublicWireContract`'s JSON-Schema
@@ -1080,6 +1111,21 @@ export type AgentWalletValueSeriesArgs = {
 export type AgentApiChainList11 = AgentApiChain[];
 /**
  * This interface was referenced by `MyTonWalletAgentProtocolV2StandalonePublicWireContract`'s JSON-Schema
+ * via the `definition` "AgentSupportStreamEventV2".
+ */
+export type AgentSupportStreamEventV2 =
+  | {
+      type: 'ready';
+    }
+  | {
+      type: 'support_changed';
+      threadId: Uuid;
+    }
+  | {
+      type: 'heartbeat';
+    };
+/**
+ * This interface was referenced by `MyTonWalletAgentProtocolV2StandalonePublicWireContract`'s JSON-Schema
  * via the `definition` "AgentThreadListCursorV2".
  */
 export type AgentThreadListCursorV2 = string;
@@ -1124,7 +1170,7 @@ export type AgentToolResultRequestV2 =
   | AgentWalletDirectoryFailureToolResultRequestV1
   | AgentUnsupportedToolResultRequestV1
   | {
-      protocolVersion: 3;
+      protocolVersion: 4;
       runId: UuidInput;
       threadId: UuidInput;
       toolCallId: UuidInput;
@@ -1136,7 +1182,7 @@ export type AgentToolResultRequestV2 =
       result: AgentWalletDataQuerySuccess;
     }
   | {
-      protocolVersion: 3;
+      protocolVersion: 4;
       runId: UuidInput;
       threadId: UuidInput;
       toolCallId: UuidInput;
@@ -1148,7 +1194,7 @@ export type AgentToolResultRequestV2 =
       error: AgentToolError;
     }
   | {
-      protocolVersion: 3;
+      protocolVersion: 4;
       runId: UuidInput;
       threadId: UuidInput;
       toolCallId: UuidInput;
@@ -1160,7 +1206,7 @@ export type AgentToolResultRequestV2 =
       error: AgentToolError;
     }
   | {
-      protocolVersion: 3;
+      protocolVersion: 4;
       runId: UuidInput;
       threadId: UuidInput;
       toolCallId: UuidInput;
@@ -1437,12 +1483,12 @@ export type AgentToolScope = 'wallet.data.read' | 'wallet.directory.read';
  */
 export type AgentTranscriptionResponseV2 =
   | {
-      protocolVersion: 3;
+      protocolVersion: 4;
       outcome: 'transcribed';
       text: string;
     }
   | {
-      protocolVersion: 3;
+      protocolVersion: 4;
       outcome: 'no_speech';
     };
 /**
@@ -1469,7 +1515,7 @@ export interface MyTonWalletAgentProtocolV2StandalonePublicWireContract {
  */
 export interface AgentActionEvent {
   type: 'action';
-  protocolVersion: 3;
+  protocolVersion: 4;
   runId: Uuid;
   sequence: number;
   messageId: Uuid;
@@ -1550,7 +1596,7 @@ export interface AgentStakeContextBindingV1 {
  * via the `definition` "AgentAssetIdentityV2".
  */
 export interface AgentAssetIdentityV2 {
-  slug: string;
+  tokenId: AgentTokenId;
   chain: AgentApiChain;
   symbol: string;
   name?: string;
@@ -1618,7 +1664,7 @@ export interface AgentSendFormActionV1 {
  * via the `definition` "AgentAssetRefV2".
  */
 export interface AgentAssetRefV2 {
-  slug: string;
+  tokenId: AgentTokenId;
   chain: AgentApiChain;
   tokenAddress?: string;
 }
@@ -1642,7 +1688,7 @@ export interface AgentOpenDappActionV1 {
  * via the `definition` "AgentAnswerFeedbackRequestV2".
  */
 export interface AgentAnswerFeedbackRequestV2 {
-  protocolVersion: 3;
+  protocolVersion: 4;
   feedback: AgentAnswerFeedbackV2 | null;
 }
 /**
@@ -1652,7 +1698,7 @@ export interface AgentAnswerFeedbackRequestV2 {
  * via the `definition` "AgentAnswerFeedbackResponseV2".
  */
 export interface AgentAnswerFeedbackResponseV2 {
-  protocolVersion: 3;
+  protocolVersion: 4;
   feedback?: AgentAnswerFeedbackV2;
 }
 /**
@@ -1691,7 +1737,7 @@ export interface AgentAnswerTableV1 {
  * via the `definition` "AgentThreadApiErrorV2".
  */
 export interface AgentApiErrorV2 {
-  protocolVersion: 3;
+  protocolVersion: 4;
   error: AgentErrorRetryabilityBinding;
 }
 /**
@@ -1699,7 +1745,7 @@ export interface AgentApiErrorV2 {
  * via the `definition` "AgentAssetSelector".
  */
 export interface AgentAssetSelector {
-  slug?: string;
+  tokenId?: AgentTokenId;
   chain?: AgentApiChain;
   tokenAddress?: string;
   symbol?: string;
@@ -1709,7 +1755,7 @@ export interface AgentAssetSelector {
  * via the `definition` "AgentCapabilities".
  */
 export interface AgentCapabilities {
-  protocolVersion: 3;
+  protocolVersion: 4;
   /**
    * @maxItems 11
    */
@@ -1739,6 +1785,7 @@ export interface AgentContext {
   theme?: string;
   activeWalletChains?: AgentApiChainList1;
   permissions: AgentContextPermissions;
+  supportContext?: AgentSupportContextV1;
 }
 /**
  * This interface was referenced by `MyTonWalletAgentProtocolV2StandalonePublicWireContract`'s JSON-Schema
@@ -1748,11 +1795,27 @@ export interface AgentContextPermissions {
   agentConsentAccepted: boolean;
 }
 /**
+ * Diagnostics a host sends with a supportRequest run; the ticket it opens shows them to the operator. Other runs ignore them.
+ *
+ * This interface was referenced by `MyTonWalletAgentProtocolV2StandalonePublicWireContract`'s JSON-Schema
+ * via the `definition` "AgentSupportContextV1".
+ */
+export interface AgentSupportContextV1 {
+  network: 'mainnet' | 'testnet';
+  /**
+   * @maxItems 10
+   */
+  recentErrors: {
+    at: string;
+    message: string;
+  }[];
+}
+/**
  * This interface was referenced by `MyTonWalletAgentProtocolV2StandalonePublicWireContract`'s JSON-Schema
  * via the `definition` "AgentDefaultThreadResponseV2".
  */
 export interface AgentDefaultThreadResponseV2 {
-  protocolVersion: 3;
+  protocolVersion: 4;
   thread: AgentThreadSummaryV2;
   created: boolean;
 }
@@ -1777,6 +1840,7 @@ export interface AgentThreadSummaryV2 {
   support?: {
     state: 'waiting' | 'operator' | 'closed';
     lastOperatorMessageAt?: UtcTimestampMs;
+    rating?: AgentAnswerFeedbackV2;
   };
 }
 /**
@@ -1820,7 +1884,7 @@ export interface AgentNewsDigestHeadlineV2 {
  * via the `definition` "AgentDeviceTokenIssueRequestV2".
  */
 export interface AgentDeviceTokenIssueRequestV2 {
-  protocolVersion: 3;
+  protocolVersion: 4;
   deviceId: UuidInput;
   context?: {
     platform?: 'classic' | 'ios' | 'android';
@@ -1834,7 +1898,7 @@ export interface AgentDeviceTokenIssueRequestV2 {
  * via the `definition` "AgentDeviceTokenIssueResponseV2".
  */
 export interface AgentDeviceTokenIssueResponseV2 {
-  protocolVersion: 3;
+  protocolVersion: 4;
   deviceId: Uuid;
   deviceToken: string;
   expiresAt: UtcTimestampMs;
@@ -1844,9 +1908,22 @@ export interface AgentDeviceTokenIssueResponseV2 {
  * via the `definition` "AgentFeatureCapabilitiesResponseV2".
  */
 export interface AgentFeatureCapabilitiesResponseV2 {
-  protocolVersion: 3;
+  protocolVersion: 4;
   walletQuery: AgentWalletQueryCapabilityV1;
   problemReport: AgentProblemReportCapabilityV1;
+  /**
+   * Whether the deployment accepts new support requests from the app
+   */
+  supportHandoff?: {
+    status: 'available' | 'disabled';
+    replyTime?: AgentSupportReplyTimeV1;
+  };
+  /**
+   * Whether the deployment takes images, videos and log files in open support conversations
+   */
+  supportAttachments?: {
+    status: 'available' | 'disabled';
+  };
 }
 /**
  * This interface was referenced by `MyTonWalletAgentProtocolV2StandalonePublicWireContract`'s JSON-Schema
@@ -1856,12 +1933,23 @@ export interface AgentProblemReportCapabilityV1 {
   status: 'available' | 'disabled';
 }
 /**
+ * When support replies, from the support team's shift schedule; present only while support requests are available and the schedule could be read within the last minute
+ *
+ * This interface was referenced by `MyTonWalletAgentProtocolV2StandalonePublicWireContract`'s JSON-Schema
+ * via the `definition` "AgentSupportReplyTimeV1".
+ */
+export interface AgentSupportReplyTimeV1 {
+  isOnShift: boolean;
+  typicalFirstReplySeconds: number | null;
+  nextShiftStartsAt: UtcTimestampMs | null;
+}
+/**
  * This interface was referenced by `MyTonWalletAgentProtocolV2StandalonePublicWireContract`'s JSON-Schema
  * via the `definition` "AgentFollowupsEvent".
  */
 export interface AgentFollowupsEvent {
   type: 'followups';
-  protocolVersion: 3;
+  protocolVersion: 4;
   runId: Uuid;
   sequence: number;
   messageId: Uuid;
@@ -1905,7 +1993,7 @@ export interface AgentHintPoolItemV2 {
  * via the `definition` "AgentHintPoolResponseV2".
  */
 export interface AgentHintPoolResponseV2 {
-  protocolVersion: 3;
+  protocolVersion: 4;
   catalogVersion: 'agent-starter-hints-v2';
   /**
    * @maxItems 64
@@ -1917,7 +2005,7 @@ export interface AgentHintPoolResponseV2 {
  * via the `definition` "AgentHintsResponseV2".
  */
 export interface AgentHintsResponseV2 {
-  protocolVersion: 3;
+  protocolVersion: 4;
   catalogVersion: 'agent-starter-hints-v1';
   /**
    * @maxItems 5
@@ -1976,11 +2064,38 @@ export interface AgentMarketSeriesEvidenceRefV1 {
 }
 /**
  * This interface was referenced by `MyTonWalletAgentProtocolV2StandalonePublicWireContract`'s JSON-Schema
+ * via the `definition` "AgentMessageAttachmentsResponseV2".
+ */
+export interface AgentMessageAttachmentsResponseV2 {
+  /**
+   * @maxItems 4
+   */
+  attachments: AgentSupportAttachmentV2[];
+}
+/**
+ * This interface was referenced by `MyTonWalletAgentProtocolV2StandalonePublicWireContract`'s JSON-Schema
+ * via the `definition` "AgentSupportAttachmentV2".
+ */
+export interface AgentSupportAttachmentV2 {
+  id: Uuid;
+  kind: 'image' | 'logs' | 'video';
+  mime: 'image/jpeg' | 'image/png' | 'image/webp' | 'application/zip' | 'video/mp4' | 'video/quicktime';
+  fileName?: string;
+  byteSize: number;
+  width?: number;
+  height?: number;
+  durationMs?: number;
+  url: string;
+  urlExpiresAt: UtcTimestampMs;
+  isRemoved?: true;
+}
+/**
+ * This interface was referenced by `MyTonWalletAgentProtocolV2StandalonePublicWireContract`'s JSON-Schema
  * via the `definition` "AgentMessageContentEndEvent".
  */
 export interface AgentMessageContentEndEvent {
   type: 'message_content_end';
-  protocolVersion: 3;
+  protocolVersion: 4;
   runId: Uuid;
   sequence: number;
   messageId: Uuid;
@@ -2009,7 +2124,7 @@ export interface AgentSemanticContentV1 {
  */
 export interface AgentMessageEndEvent {
   type: 'message_end';
-  protocolVersion: 3;
+  protocolVersion: 4;
   runId: Uuid;
   sequence: number;
   messageId: Uuid;
@@ -2025,7 +2140,7 @@ export interface AgentMessageEndEvent {
  */
 export interface AgentMessageStartEvent {
   type: 'message_start';
-  protocolVersion: 3;
+  protocolVersion: 4;
   runId: Uuid;
   sequence: number;
   messageId: Uuid;
@@ -2090,7 +2205,7 @@ export interface AgentNewsFeedItemV2 {
  * via the `definition` "AgentNewsFeedPageV2".
  */
 export interface AgentNewsFeedPageV2 {
-  protocolVersion: 3;
+  protocolVersion: 4;
   locale: AgentNewsFeedLocaleV2;
   /**
    * @maxItems 30
@@ -2195,7 +2310,7 @@ export interface AgentNoticeArgumentsV1 {
  * via the `definition` "AgentSemanticAssetV1".
  */
 export interface AgentSemanticAssetV1 {
-  slug: string;
+  tokenId: AgentTokenId;
   chain: AgentApiChain;
   symbol: string;
   name?: string;
@@ -2266,7 +2381,7 @@ export interface AgentPersistedNavigationActionV3 {
  * via the `definition` "AgentProblemReportRequestV2".
  */
 export interface AgentProblemReportRequestV2 {
-  protocolVersion: 3;
+  protocolVersion: 4;
   clientOperationId: UuidInput;
   messageId?: UuidInput;
   comment?: string;
@@ -2276,7 +2391,7 @@ export interface AgentProblemReportRequestV2 {
  * via the `definition` "AgentProblemReportResponseV2".
  */
 export interface AgentProblemReportResponseV2 {
-  protocolVersion: 3;
+  protocolVersion: 4;
   reportId: Uuid;
   duplicate: boolean;
 }
@@ -2286,7 +2401,7 @@ export interface AgentProblemReportResponseV2 {
  */
 export interface AgentRunActivityEvent {
   type: 'run_activity';
-  protocolVersion: 3;
+  protocolVersion: 4;
   runId: Uuid;
   sequence: number;
   ephemeral?: true;
@@ -2309,13 +2424,18 @@ export interface AgentRunAppendInputV2 {
 export interface AgentRunUserMessage {
   id: UuidInput;
   text: string;
+  /**
+   * @minItems 1
+   * @maxItems 4
+   */
+  attachmentIds?: UuidInput[];
 }
 /**
  * This interface was referenced by `MyTonWalletAgentProtocolV2StandalonePublicWireContract`'s JSON-Schema
  * via the `definition` "AgentRunCancelRequestV2".
  */
 export interface AgentRunCancelRequestV2 {
-  protocolVersion: 3;
+  protocolVersion: 4;
   clientOperationId: UuidInput;
 }
 /**
@@ -2323,7 +2443,7 @@ export interface AgentRunCancelRequestV2 {
  * via the `definition` "AgentRunCancelResponseV2".
  */
 export interface AgentRunCancelResponseV2 {
-  protocolVersion: 3;
+  protocolVersion: 4;
   runId: Uuid;
   state: 'completed' | 'completed_with_tool_error' | 'failed' | 'cancelled' | 'run_interrupted';
   lastSequence: number;
@@ -2360,7 +2480,7 @@ export interface AgentRunRegenerateInputV2 {
  * via the `definition` "AgentRunRequestWireV2".
  */
 export interface AgentRunRequestWireV2 {
-  protocolVersion: 3;
+  protocolVersion: 4;
   clientRunId: UuidInput;
   threadId?: UuidInput;
   expectedThreadRevision: number;
@@ -2414,7 +2534,7 @@ export interface AgentWalletSnapshotRefV1 {
  */
 export interface AgentRunStartEvent {
   type: 'run_start';
-  protocolVersion: 3;
+  protocolVersion: 4;
   sequence: 1;
   runId: Uuid;
   clientRunId: Uuid;
@@ -2428,7 +2548,7 @@ export interface AgentRunStartEvent {
  */
 export interface AgentSemanticContentEvent {
   type: 'semantic_content';
-  protocolVersion: 3;
+  protocolVersion: 4;
   runId: Uuid;
   sequence: number;
   messageId: Uuid;
@@ -2441,7 +2561,7 @@ export interface AgentSemanticContentEvent {
  */
 export interface AgentThreadEvent {
   type: 'thread';
-  protocolVersion: 3;
+  protocolVersion: 4;
   runId: Uuid;
   sequence: number;
   thread: AgentThreadSummaryV2;
@@ -2453,7 +2573,7 @@ export interface AgentThreadEvent {
  */
 export interface AgentTextDeltaEvent {
   type: 'text_delta';
-  protocolVersion: 3;
+  protocolVersion: 4;
   runId: Uuid;
   sequence: number;
   messageId: Uuid;
@@ -2467,7 +2587,7 @@ export interface AgentTextDeltaEvent {
  */
 export interface AgentTextDraftEvent {
   type: 'text_draft';
-  protocolVersion: 3;
+  protocolVersion: 4;
   runId: Uuid;
   sequence: number;
   messageId: Uuid;
@@ -2481,7 +2601,7 @@ export interface AgentTextDraftEvent {
  */
 export interface AgentTableReferenceEvent {
   type: 'table_reference';
-  protocolVersion: 3;
+  protocolVersion: 4;
   runId: Uuid;
   sequence: number;
   messageId: Uuid;
@@ -2494,7 +2614,7 @@ export interface AgentTableReferenceEvent {
  */
 export interface AgentTableDataEvent {
   type: 'table_data';
-  protocolVersion: 3;
+  protocolVersion: 4;
   runId: Uuid;
   sequence: number;
   messageId: Uuid;
@@ -2507,7 +2627,7 @@ export interface AgentTableDataEvent {
  */
 export interface AgentTextLinkEvent {
   type: 'text_link';
-  protocolVersion: 3;
+  protocolVersion: 4;
   runId: Uuid;
   sequence: number;
   messageId: Uuid;
@@ -2520,7 +2640,7 @@ export interface AgentTextLinkEvent {
  */
 export interface AgentToolCallEvent {
   type: 'tool_call';
-  protocolVersion: 3;
+  protocolVersion: 4;
   runId: Uuid;
   sequence: number;
   toolCall: AgentToolCall;
@@ -2731,7 +2851,7 @@ export interface AgentWalletDirectoryGrantV1 {
  */
 export interface AgentToolStatusEvent {
   type: 'tool_status';
-  protocolVersion: 3;
+  protocolVersion: 4;
   runId: Uuid;
   sequence: number;
   toolCallId: Uuid;
@@ -2740,10 +2860,59 @@ export interface AgentToolStatusEvent {
 }
 /**
  * This interface was referenced by `MyTonWalletAgentProtocolV2StandalonePublicWireContract`'s JSON-Schema
+ * via the `definition` "AgentSupportAttachmentUploadResponseV2".
+ */
+export interface AgentSupportAttachmentUploadResponseV2 {
+  attachmentId: Uuid;
+}
+/**
+ * Forgets the app's push token; DELETE /support/push-token answers 204
+ *
+ * This interface was referenced by `MyTonWalletAgentProtocolV2StandalonePublicWireContract`'s JSON-Schema
+ * via the `definition` "AgentSupportPushTokenDeleteRequestV2".
+ */
+export interface AgentSupportPushTokenDeleteRequestV2 {
+  protocolVersion: 4;
+}
+/**
+ * Registers the push token the app also gives the wallet backend; an operator's reply or log request is pushed to it while none of the app's support event streams is open. PUT /support/push-token answers 204.
+ *
+ * This interface was referenced by `MyTonWalletAgentProtocolV2StandalonePublicWireContract`'s JSON-Schema
+ * via the `definition` "AgentSupportPushTokenRequestV2".
+ */
+export interface AgentSupportPushTokenRequestV2 {
+  protocolVersion: 4;
+  platform: 'ios' | 'android';
+  token: string;
+}
+/**
+ * This interface was referenced by `MyTonWalletAgentProtocolV2StandalonePublicWireContract`'s JSON-Schema
+ * via the `definition` "AgentSupportUploadRequestV2".
+ */
+export interface AgentSupportUploadRequestV2 {
+  kind: 'image' | 'logs' | 'video';
+  mime: 'image/jpeg' | 'image/png' | 'image/webp' | 'application/zip' | 'video/mp4' | 'video/quicktime';
+  fileName?: string;
+  byteSize: number;
+  width?: number;
+  height?: number;
+  durationMs?: number;
+}
+/**
+ * This interface was referenced by `MyTonWalletAgentProtocolV2StandalonePublicWireContract`'s JSON-Schema
+ * via the `definition` "AgentSupportUploadResponseV2".
+ */
+export interface AgentSupportUploadResponseV2 {
+  uploadId: Uuid;
+  chunkSize: 8388608;
+  chunkCount: number;
+}
+/**
+ * This interface was referenced by `MyTonWalletAgentProtocolV2StandalonePublicWireContract`'s JSON-Schema
  * via the `definition` "AgentThreadClearRequestV2".
  */
 export interface AgentThreadClearRequestV2 {
-  protocolVersion: 3;
+  protocolVersion: 4;
   expectedThreadRevision: number;
   clientOperationId: UuidInput;
 }
@@ -2752,7 +2921,7 @@ export interface AgentThreadClearRequestV2 {
  * via the `definition` "AgentThreadClearResponseV2".
  */
 export interface AgentThreadClearResponseV2 {
-  protocolVersion: 3;
+  protocolVersion: 4;
   thread: AgentThreadSummaryV2;
   duplicate: boolean;
 }
@@ -2761,7 +2930,7 @@ export interface AgentThreadClearResponseV2 {
  * via the `definition` "AgentThreadCreateRequestV2".
  */
 export interface AgentThreadCreateRequestV2 {
-  protocolVersion: 3;
+  protocolVersion: 4;
   news?: {
     eventId: number;
     locale: 'ru' | 'en';
@@ -2776,7 +2945,7 @@ export interface AgentThreadCreateRequestV2 {
  * via the `definition` "AgentThreadCreateResponseV2".
  */
 export interface AgentThreadCreateResponseV2 {
-  protocolVersion: 3;
+  protocolVersion: 4;
   thread: AgentThreadSummaryV2;
   created: boolean;
 }
@@ -2785,7 +2954,7 @@ export interface AgentThreadCreateResponseV2 {
  * via the `definition` "AgentThreadDeleteRequestV2".
  */
 export interface AgentThreadDeleteRequestV2 {
-  protocolVersion: 3;
+  protocolVersion: 4;
   clientOperationId: UuidInput;
 }
 /**
@@ -2793,7 +2962,7 @@ export interface AgentThreadDeleteRequestV2 {
  * via the `definition` "AgentThreadDeleteResponseV2".
  */
 export interface AgentThreadDeleteResponseV2 {
-  protocolVersion: 3;
+  protocolVersion: 4;
   threadId: Uuid;
   duplicate: boolean;
 }
@@ -2819,7 +2988,7 @@ export interface AgentThreadListRequestV2 {
  * via the `definition` "AgentThreadListResponseV2".
  */
 export interface AgentThreadListResponseV2 {
-  protocolVersion: 3;
+  protocolVersion: 4;
   /**
    * @maxItems 50
    */
@@ -2831,7 +3000,7 @@ export interface AgentThreadListResponseV2 {
  * via the `definition` "AgentThreadMessagesPageV2".
  */
 export interface AgentThreadMessagesPageV2 {
-  protocolVersion: 3;
+  protocolVersion: 4;
   thread: AgentThreadSummaryV2;
   /**
    * @maxItems 100
@@ -2848,13 +3017,52 @@ export interface AgentThreadMessagesRequestV2 {
   limit?: number;
 }
 /**
+ * Closes the open support ticket of the thread at its user's request; a thread without one answers the same
+ *
+ * This interface was referenced by `MyTonWalletAgentProtocolV2StandalonePublicWireContract`'s JSON-Schema
+ * via the `definition` "AgentThreadSupportCloseRequestV2".
+ */
+export interface AgentThreadSupportCloseRequestV2 {
+  protocolVersion: 4;
+}
+/**
+ * The thread once no support ticket of it is open
+ *
+ * This interface was referenced by `MyTonWalletAgentProtocolV2StandalonePublicWireContract`'s JSON-Schema
+ * via the `definition` "AgentThreadSupportCloseResponseV2".
+ */
+export interface AgentThreadSupportCloseResponseV2 {
+  protocolVersion: 4;
+  thread: AgentThreadSummaryV2;
+}
+/**
+ * Rates the conversation of the thread's latest support ticket once it closed; a later rating replaces it
+ *
+ * This interface was referenced by `MyTonWalletAgentProtocolV2StandalonePublicWireContract`'s JSON-Schema
+ * via the `definition` "AgentThreadSupportRatingRequestV2".
+ */
+export interface AgentThreadSupportRatingRequestV2 {
+  protocolVersion: 4;
+  value: AgentAnswerFeedbackV2;
+}
+/**
+ * The thread with its support rating
+ *
+ * This interface was referenced by `MyTonWalletAgentProtocolV2StandalonePublicWireContract`'s JSON-Schema
+ * via the `definition` "AgentThreadSupportRatingResponseV2".
+ */
+export interface AgentThreadSupportRatingResponseV2 {
+  protocolVersion: 4;
+  thread: AgentThreadSummaryV2;
+}
+/**
  * Changes the title, the pin or both: `protocolVersion` and at least one of them
  *
  * This interface was referenced by `MyTonWalletAgentProtocolV2StandalonePublicWireContract`'s JSON-Schema
  * via the `definition` "AgentThreadUpdateRequestV2".
  */
 export interface AgentThreadUpdateRequestV2 {
-  protocolVersion: 3;
+  protocolVersion: 4;
   title?: AgentThreadTitleV2 | null;
   isPinned?: boolean;
 }
@@ -2863,7 +3071,7 @@ export interface AgentThreadUpdateRequestV2 {
  * via the `definition` "AgentThreadUpdateResponseV2".
  */
 export interface AgentThreadUpdateResponseV2 {
-  protocolVersion: 3;
+  protocolVersion: 4;
   thread: AgentThreadSummaryV2;
 }
 /**
@@ -2883,7 +3091,7 @@ export interface AgentToolRedaction {
  * via the `definition` "AgentToolResultAckV2".
  */
 export interface AgentToolResultAckV2 {
-  protocolVersion: 3;
+  protocolVersion: 4;
   runId: Uuid;
   toolCallId: Uuid;
   clientToolResultId: Uuid;
@@ -2895,7 +3103,7 @@ export interface AgentToolResultAckV2 {
  * via the `definition` "AgentWalletDirectorySuccessToolResultRequestV1".
  */
 export interface AgentWalletDirectorySuccessToolResultRequestV1 {
-  protocolVersion: 3;
+  protocolVersion: 4;
   runId: UuidInput;
   threadId: UuidInput;
   toolCallId: UuidInput;
@@ -2972,7 +3180,7 @@ export interface AgentWalletDirectoryAccountRowV1 {
  * via the `definition` "AgentWalletDirectoryFailureToolResultRequestV1".
  */
 export interface AgentWalletDirectoryFailureToolResultRequestV1 {
-  protocolVersion: 3;
+  protocolVersion: 4;
   runId: UuidInput;
   threadId: UuidInput;
   toolCallId: UuidInput;
@@ -2988,7 +3196,7 @@ export interface AgentWalletDirectoryFailureToolResultRequestV1 {
  * via the `definition` "AgentUnsupportedToolResultRequestV1".
  */
 export interface AgentUnsupportedToolResultRequestV1 {
-  protocolVersion: 3;
+  protocolVersion: 4;
   runId: UuidInput;
   threadId: UuidInput;
   toolCallId: UuidInput;
@@ -3068,7 +3276,7 @@ export interface AgentWalletPortfolioTotalV1 {
 export interface AgentWalletAssetSearchRowV1 {
   asset: AgentAssetIdentityV2;
   matchQuality: 'exact' | 'prefix' | 'partial' | 'fuzzy';
-  matchedOn: 'symbol' | 'name' | 'slug' | 'address';
+  matchedOn: 'symbol' | 'name' | 'tokenId' | 'address';
 }
 /**
  * This interface was referenced by `MyTonWalletAgentProtocolV2StandalonePublicWireContract`'s JSON-Schema
@@ -3345,7 +3553,7 @@ export interface AgentWalletScopeResolutionRequiredResult {
  * via the `definition` "AgentTranscriptionRequestV2".
  */
 export interface AgentTranscriptionRequestV2 {
-  protocolVersion: 3;
+  protocolVersion: 4;
   audio: string;
   format: 'webm' | 'm4a' | 'ogg_opus';
   lang?: string;
@@ -3355,7 +3563,7 @@ export interface AgentTranscriptionRequestV2 {
  * via the `definition` "AgentUserQuotaResponseV2".
  */
 export interface AgentUserQuotaResponseV2 {
-  protocolVersion: 3;
+  protocolVersion: 4;
   quota: AgentUserQuotaV2;
 }
 /**
@@ -3545,6 +3753,7 @@ export interface AgentV2PublicContractTypes {
   AgentMarketQuoteSourceRefV1: AgentMarketSourceRefV1;
   AgentMarketSeriesEvidenceRefV1: AgentMarketSeriesEvidenceRefV1;
   AgentMarketSourceRefV1: AgentMarketSourceRefV1;
+  AgentMessageAttachmentsResponseV2: AgentMessageAttachmentsResponseV2;
   AgentMessageContentEndEvent: AgentMessageContentEndEvent;
   AgentMessageContentV1: AgentMessageContentV1;
   AgentMessageCursorV2: AgentMessageCursorV2;
@@ -3612,6 +3821,15 @@ export interface AgentV2PublicContractTypes {
   AgentStarterHintIdV2: AgentStarterHintIdV2;
   AgentStarterHintV2: AgentStarterHintV2;
   AgentStreamEventV2: AgentStreamEventV2;
+  AgentSupportAttachmentUploadResponseV2: AgentSupportAttachmentUploadResponseV2;
+  AgentSupportAttachmentV2: AgentSupportAttachmentV2;
+  AgentSupportContextV1: AgentSupportContextV1;
+  AgentSupportPushTokenDeleteRequestV2: AgentSupportPushTokenDeleteRequestV2;
+  AgentSupportPushTokenRequestV2: AgentSupportPushTokenRequestV2;
+  AgentSupportReplyTimeV1: AgentSupportReplyTimeV1;
+  AgentSupportStreamEventV2: AgentSupportStreamEventV2;
+  AgentSupportUploadRequestV2: AgentSupportUploadRequestV2;
+  AgentSupportUploadResponseV2: AgentSupportUploadResponseV2;
   AgentSwapActionV2: AgentSwapActionV2;
   AgentSwapAmountV1: AgentSwapAmountV1;
   AgentSwapContextBindingV1: AgentSwapContextBindingV1;
@@ -3640,9 +3858,14 @@ export interface AgentV2PublicContractTypes {
   AgentThreadMessagesRequestV2: AgentThreadMessagesRequestV2;
   AgentThreadNewsCardV2: AgentThreadNewsCardV2;
   AgentThreadSummaryV2: AgentThreadSummaryV2;
+  AgentThreadSupportCloseRequestV2: AgentThreadSupportCloseRequestV2;
+  AgentThreadSupportCloseResponseV2: AgentThreadSupportCloseResponseV2;
+  AgentThreadSupportRatingRequestV2: AgentThreadSupportRatingRequestV2;
+  AgentThreadSupportRatingResponseV2: AgentThreadSupportRatingResponseV2;
   AgentThreadTitleV2: AgentThreadTitleV2;
   AgentThreadUpdateRequestV2: AgentThreadUpdateRequestV2;
   AgentThreadUpdateResponseV2: AgentThreadUpdateResponseV2;
+  AgentTokenId: AgentTokenId;
   AgentToolCall: AgentToolCall;
   AgentToolCallEvent: AgentToolCallEvent;
   AgentToolError: AgentToolError;

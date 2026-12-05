@@ -3,6 +3,9 @@ apply plugin: 'org.jetbrains.kotlin.android'
 apply plugin: 'com.google.gms.google-services'
 apply plugin: 'com.google.firebase.crashlytics'
 
+// `-Pe2eHooks=true`: a minified build with the test hooks for release-like E2E runs, installed as the debug app
+def isE2eHooksBuild = providers.gradleProperty("e2eHooks").map { it == 'true' }.getOrElse(false)
+
 android {
   packaging {
     jniLibs {
@@ -48,6 +51,20 @@ android {
       res.srcDirs = ['src/main/res-shared']
       assets.srcDirs = ['src/main/assets/public/i18n']
     }
+    // Cleartext to the local E2E proxies and Crashlytics off, as in the debug app
+    if (isE2eHooksBuild) {
+      release {
+        manifest.srcFile 'src/debug/AndroidManifest.xml'
+        res.srcDir 'src/debug/res'
+      }
+    }
+  }
+
+  if (isE2eHooksBuild) {
+    lint {
+      // The release lint rejects the debug network config, and an E2E build ships nowhere
+      checkReleaseBuilds false
+    }
   }
 
   flavorDimensions "brand", "env"
@@ -92,7 +109,16 @@ android {
       minifyEnabled true
       shrinkResources true
       proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-      // signingConfig signingConfigs.debug
+
+      if (isE2eHooksBuild) {
+        applicationIdSuffix = ".debug"
+        versionNameSuffix = ".debug"
+        signingConfig signingConfigs.debug
+
+        firebaseCrashlytics {
+          mappingFileUploadEnabled false
+        }
+      }
     }
   }
 }

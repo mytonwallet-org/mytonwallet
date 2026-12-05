@@ -1,20 +1,19 @@
 import {
-  useEffect, useMemo, useRef, useState,
+  requestAfterRender, useEffect, useMemo, useRef, useState,
 } from '../../lib/teact/teact';
 
 import type {
-  AgentNewsFeedDigestV2,
   AgentNewsFeedItemV2,
   AgentNewsFeedLocaleV2,
+  AgentNewsFeedRequestV2,
   AgentV2ErrorCode,
 } from '../../api/agentV2/protocol/types';
-import type { AgentDigestMinute } from './agentDigestTime';
 import type { AgentNewsFeedEntry } from './agentNewsFeedItems';
 import type { AgentNewsFeedView } from './agentNewsFeedView';
 
 import { subscribeToAgentV2Updates } from '../../util/agentV2Updates';
+import { createCallbackManager } from '../../util/callbacks';
 import { callApi } from '../../api';
-import { getAgentDigestTime, subscribeToAgentDigestTime } from './agentDigestTime';
 import { getAgentNewsUnreadItems, mergeAgentNewsFeedEntries, mergeAgentNewsItems } from './agentNewsFeedItems';
 import {
   getAgentNewsDigestsReadThrough,
@@ -24,15 +23,20 @@ import {
 } from './agentNewsReadState';
 
 import useLastCallback from '../../hooks/useLastCallback';
+import { useStateRef } from '../../hooks/useStateRef';
 
 type AgentNewsDiscussion = NonNullable<AgentNewsFeedItemV2['discussion']>;
 type DigestEntry = Extract<AgentNewsFeedEntry, { kind: 'digest' }>;
 type DigestSettings = Pick<LoadedAgentNewsFeed, 'digestHour' | 'digestMinute' | 'timeZone'>;
 
+// The web takes its digests at 21:00 in the browser's time zone, the phones' default, with no setting of its own
+const DIGEST_HOUR = 21;
+const DIGEST_MINUTE = 0;
+
 interface LoadedAgentNewsFeed {
   langCode: string;
   digestHour: number;
-  digestMinute: AgentDigestMinute;
+  digestMinute: NonNullable<AgentNewsFeedRequestV2['digestMinute']>;
   timeZone: string;
   pageItems: AgentNewsFeedEntry[];
   locale?: AgentNewsFeedLocaleV2;
@@ -41,42 +45,47 @@ interface LoadedAgentNewsFeed {
   continuousItems?: AgentNewsFeedEntry[];
   hasReachedHistoryEnd: boolean;
   discussions: Record<string, AgentNewsDiscussion>;
-  unreadCutoff?: string;
 }
 
 interface UseAgentNewsFeedProps {
   view?: AgentNewsFeedView;
   /** The feed loads once the SDK can answer; it needs no consent */
   isEnabled: boolean;
-  /** The first page is read again each time the section opens, since nothing announces new news */
+  /** News is on screen. Nothing announces new news, so the first page is read again as the feed comes on screen. */
   isActive: boolean;
   langCode: string;
-  /** The news on screen count as read */
+  /**
+   * The feed is on screen, rather than under a discussion: the news it shows count as read, and a feed already loaded
+   * in the language reads its first page again only then
+   */
   isFeedVisible: boolean;
+  /**
+   * News's visit. A new one keeps the news that are new as it starts marked as new while it goes on, also in the other
+   * layout, from its first render.
+   */
+  visit?: object;
 }
 
 interface UseAgentNewsFeedResult {
   /** Oldest first; absent until the first page loads */
   items?: AgentNewsFeedEntry[];
   locale?: AgentNewsFeedLocaleV2;
-  latestItem?: AgentNewsFeedItemV2;
-  unreadCount: number;
-  /** The first news that was new when the feed was opened from the chat list */
+  /** The first news that was new as the visit to News started */
   unreadEventId?: number;
   /** In the Digests view, the first digest that was new when the view was first shown after the feed opened */
   unreadDigestId?: string;
-  /** In the Digests view, the latest digest, which the News row shows */
-  latestDigest?: AgentNewsFeedDigestV2;
   hasMore: boolean;
   isLoading: boolean;
   isLoadingMore: boolean;
+  /** An older page failed and neither it nor a first page has come since, so the stream waits for a scroll to ask again */
+  hasOlderPageFailed: boolean;
+  /** All news has no digest yet and goes on loading older pages in the background to find one */
+  isLookingForDigests: boolean;
   /** Why the latest reading of the first page failed */
   errorCode?: AgentV2ErrorCode;
   refresh: NoneToVoidFunction;
   loadMore: NoneToVoidFunction;
   markDigestReached: (id: string) => void;
-  /** Keeps the news that are new now marked as new while the user stays in the feed and its chats */
-  startReading: NoneToVoidFunction;
   /** Shows a news item's discussion before the server lists it, as right after the user starts one */
   markDiscussion: (eventId: number, discussion: AgentNewsDiscussion) => void;
   markDigestDiscussion: (id: string, discussion: AgentNewsDiscussion) => void;
@@ -84,42 +93,56 @@ interface UseAgentNewsFeedResult {
 }
 
 // The feed as it was last loaded. A later mount, as when the app switches layouts, shows it at once and reads the
-// first page again behind it.
+// first page again behind it as the feed shows.
 let loadedFeed: LoadedAgentNewsFeed | undefined;
 let loadedDigestsFeed: LoadedAgentNewsFeed | undefined;
-// The digests' mark as the Digests view was first shown after the feed opened from the chat list, after which the
-// digests are new while the feed stays open
+// The news's mark as the visit to News started, after which the news are new while the visit goes on, also in the
+// other layout and before the feed has loaded
+let loadedUnreadCutoff: string | undefined;
+// The digests' mark as the Digests view was first shown in a visit to News, after which the digests are new while the
+// visit goes on
 let loadedDigestUnreadCutoff: string | undefined;
 let isDigestUnreadCutoffPending = false;
+// The visit to News the marks above are of
+let readingVisit: object | undefined;
 
 const PREFETCH_WINDOW_MS = 48 * 60 * 60 * 1000;
 
-export default function useAgentNewsFeed({ view = 'all', ...props }: UseAgentNewsFeedProps): UseAgentNewsFeedResult & {
+// The mounted feeds, the Agent's included, which a chat deleted from either drops the discussion of
+const discussionRemovals = createCallbackManager<(threadId: string) => void>();
+
+export default function useAgentNewsFeed({
+  view = 'all', visit, ...props
+}: UseAgentNewsFeedProps): UseAgentNewsFeedResult & {
   allItems?: AgentNewsFeedEntry[];
 } {
-  const allFeed = useNewsFeed({ ...props, view: 'all', isFeedVisible: props.isFeedVisible && view === 'all' }, view);
+  const isVisitStarting = visit !== undefined && visit !== readingVisit;
+  if (isVisitStarting) {
+    readingVisit = visit;
+    isDigestUnreadCutoffPending = true;
+    loadedDigestUnreadCutoff = undefined;
+  }
+  const allFeed = useNewsFeed({
+    ...props, view: 'all', isFeedVisible: props.isFeedVisible && view === 'all', isOnScreen: props.isFeedVisible,
+    isVisitStarting,
+  }, view);
   const digestsFeed = useNewsFeed({
     ...props, view: 'digests', isActive: props.isActive && view === 'digests',
-    isFeedVisible: props.isFeedVisible && view === 'digests',
+    isFeedVisible: props.isFeedVisible && view === 'digests', isOnScreen: props.isFeedVisible,
   }, view);
   const { refresh: refreshAll } = allFeed;
-  const previousViewRef = useRef(view);
+  const previousRef = useRef({ view, isActive: props.isActive });
   const [digestsReadThrough, setDigestsReadThrough] = useState(getAgentNewsDigestsReadThrough);
-  const [digestUnreadCutoff, setDigestUnreadCutoff] = useState(loadedDigestUnreadCutoff);
   const shownItems = view === 'digests' ? digestsFeed.items : allFeed.items;
   const shownDigests = useMemo(
     () => shownItems?.filter((item): item is DigestEntry => item.kind === 'digest'),
     [shownItems],
   );
   const latestShownDigest = shownDigests?.[shownDigests.length - 1];
-  const unreadDigestCount = useMemo(
-    () => (shownDigests && digestsReadThrough ? getAgentNewsUnreadDigests(shownDigests, digestsReadThrough).length : 0),
-    [digestsReadThrough, shownDigests],
-  );
   const isTakingDigestUnreadCutoff = isDigestUnreadCutoffPending && view === 'digests' && props.isFeedVisible;
   // The Digests view takes the mark in its first render, which positions the list, and before the digests on screen
   // are marked read, so the digests that All News showed are not new here
-  const shownDigestUnreadCutoff = isTakingDigestUnreadCutoff ? digestsReadThrough : digestUnreadCutoff;
+  const shownDigestUnreadCutoff = isTakingDigestUnreadCutoff ? digestsReadThrough : loadedDigestUnreadCutoff;
   const unreadDigestId = useMemo(
     () => (view === 'digests' && shownDigests && shownDigestUnreadCutoff
       ? getAgentNewsUnreadDigests(shownDigests, shownDigestUnreadCutoff)[0]?.id
@@ -131,7 +154,6 @@ export default function useAgentNewsFeed({ view = 'all', ...props }: UseAgentNew
     if (!isTakingDigestUnreadCutoff) return;
     isDigestUnreadCutoffPending = false;
     loadedDigestUnreadCutoff = digestsReadThrough;
-    setDigestUnreadCutoff(digestsReadThrough);
   }, [digestsReadThrough, isTakingDigestUnreadCutoff]);
 
   // On the first launch the digests already published are not new, and the digests on screen, in either view, are read
@@ -140,17 +162,13 @@ export default function useAgentNewsFeed({ view = 'all', ...props }: UseAgentNew
     setDigestsReadThrough(markAgentNewsDigestsReadThrough(latestShownDigest.deliveredAt));
   }, [digestsReadThrough, latestShownDigest, props.isFeedVisible]);
 
-  const startReading = useLastCallback(() => {
-    allFeed.startReading();
-    isDigestUnreadCutoffPending = true;
-    loadedDigestUnreadCutoff = undefined;
-    setDigestUnreadCutoff(undefined);
-  });
-
+  // A switch to all news on screen reads them again; News opening on them reads them anyway
   useEffect(() => {
-    const hasViewChanged = previousViewRef.current !== view;
-    previousViewRef.current = view;
-    if (hasViewChanged && view === 'all' && props.isEnabled && props.isActive) refreshAll();
+    const previous = previousRef.current;
+    previousRef.current = { view, isActive: props.isActive };
+    if (view === 'all' && previous.view !== view && previous.isActive && props.isEnabled && props.isActive) {
+      refreshAll();
+    }
   }, [props.isActive, props.isEnabled, refreshAll, view]);
 
   const markDiscussion = useLastCallback((eventId: number, discussion: AgentNewsDiscussion) => {
@@ -161,20 +179,18 @@ export default function useAgentNewsFeed({ view = 'all', ...props }: UseAgentNew
     allFeed.markDigestDiscussion(id, discussion);
     digestsFeed.markDigestDiscussion(id, discussion);
   });
+  // A chat deleted in the Agent's list leaves News's feed too, mounted or as a later mount opens it
   const removeDiscussion = useLastCallback((threadId: string) => {
-    allFeed.removeDiscussion(threadId);
-    digestsFeed.removeDiscussion(threadId);
+    discussionRemovals.runCallbacks(threadId);
+    loadedFeed = loadedFeed && removeLoadedDiscussion(loadedFeed, threadId);
+    loadedDigestsFeed = loadedDigestsFeed && removeLoadedDiscussion(loadedDigestsFeed, threadId);
   });
 
   return {
     ...(view === 'digests' ? digestsFeed : allFeed),
     allItems: allFeed.items,
-    latestItem: allFeed.latestItem,
-    latestDigest: view === 'digests' ? latestShownDigest : undefined,
-    unreadCount: view === 'digests' ? unreadDigestCount : allFeed.unreadCount,
     unreadEventId: view === 'all' ? allFeed.unreadEventId : undefined,
     unreadDigestId,
-    startReading,
     markDiscussion,
     markDigestDiscussion,
     removeDiscussion,
@@ -187,8 +203,14 @@ function useNewsFeed({
   isActive,
   langCode,
   isFeedVisible,
-}: UseAgentNewsFeedProps & { view: AgentNewsFeedView }, shownView: AgentNewsFeedView): UseAgentNewsFeedResult {
-  const [digestTime, setDigestTime] = useState(getAgentDigestTime);
+  isOnScreen,
+  isVisitStarting,
+}: Omit<UseAgentNewsFeedProps, 'visit'> & {
+  view: AgentNewsFeedView;
+  /** News's feed is on screen in either view, which shows a digest's headlines from all news too */
+  isOnScreen: boolean;
+  isVisitStarting?: boolean;
+}, shownView: AgentNewsFeedView): UseAgentNewsFeedResult {
   const [initialFeed] = useState(() => {
     const cachedFeed = view === 'digests' ? loadedDigestsFeed : loadedFeed;
     if (cachedFeed?.langCode !== langCode) return undefined;
@@ -218,10 +240,15 @@ function useNewsFeed({
   const [canPrefetch, setCanPrefetch] = useState(Boolean(initialFeed));
   const [hasReachedHistoryEnd, setHasReachedHistoryEnd] = useState(initialFeed?.hasReachedHistoryEnd ?? false);
   const [hasPrefetchFailed, setHasPrefetchFailed] = useState(false);
+  // A page failed and no older page has come since, so the header doesn't open for a digest the feed may not get, also
+  // while a scroll or a refresh asks for the page again
+  const [hasPageFailed, setHasPageFailed] = useState(false);
+  const [hasOlderPageFailed, setHasOlderPageFailed] = useState(false);
   const [reachedDigestAt, setReachedDigestAt] = useState<number>();
   const [errorCode, setErrorCode] = useState<AgentV2ErrorCode | undefined>();
   const [readThrough, setReadThrough] = useState(getAgentNewsReadThrough);
-  const [unreadCutoff, setUnreadCutoff] = useState<string | undefined>(initialFeed?.unreadCutoff);
+  if (isVisitStarting) loadedUnreadCutoff = readThrough;
+  const unreadCutoff = view === 'all' ? loadedUnreadCutoff : undefined;
   const [discussions, setDiscussions] = useState<Record<string, AgentNewsDiscussion>>(
     initialFeed?.discussions ?? {},
   );
@@ -230,6 +257,8 @@ function useNewsFeed({
   const isRefreshingRef = useRef(false);
   const isPageLoadingRef = useRef(false);
   const feedLangCodeRef = useRef(langCode);
+  // The language the page shown was read in, which a page of another language doesn't give a later mount
+  const pageLangCodeRef = useRef(initialFeed?.langCode);
   const shownViewRef = useRef(shownView);
   shownViewRef.current = shownView;
   const digestSettingsRef = useRef(loadedDigestSettings);
@@ -243,10 +272,6 @@ function useNewsFeed({
   }), [discussions, pageItems]);
   const newsItems = useMemo(() => items?.filter((item) => item.kind === 'news'), [items]);
   const latestItem = newsItems?.[newsItems.length - 1];
-  const unreadCount = useMemo(
-    () => (newsItems ? getAgentNewsUnreadItems(newsItems, readThrough).length : 0),
-    [newsItems, readThrough],
-  );
   const unreadEventId = useMemo(
     () => (newsItems && unreadCutoff ? getAgentNewsUnreadItems(newsItems, unreadCutoff)[0]?.eventId : undefined),
     [newsItems, unreadCutoff],
@@ -281,6 +306,7 @@ function useNewsFeed({
     if (!result?.ok) {
       if (shouldDropDigests && view === 'all') dropDigests();
       setErrorCode(result?.error.code ?? 'network_error');
+      setHasPageFailed(true);
       return;
     }
 
@@ -295,6 +321,10 @@ function useNewsFeed({
           : page.digests?.some((digest) => digest.id === entry.id)
       )));
     setErrorCode(undefined);
+    setHasPageFailed(false);
+    // The pages go on from the new first page's cursor
+    setHasOlderPageFailed(false);
+    pageLangCodeRef.current = langCode;
     setLocale(page.locale);
     setPageItems((current) => mergeAgentNewsFeedEntries(
       page.items,
@@ -352,6 +382,8 @@ function useNewsFeed({
     if (!result?.ok || result.value.locale !== locale) {
       requestedCursorsRef.current.delete(cursor);
       setHasPrefetchFailed(true);
+      setHasPageFailed(true);
+      setHasOlderPageFailed(true);
       return;
     }
 
@@ -361,6 +393,8 @@ function useNewsFeed({
     const pageCursor = page.nextCursor;
     if (!pageCursor) setHasReachedHistoryEnd(true);
     setNextCursor(pageCursor && !requestedCursorsRef.current.has(pageCursor) ? pageCursor : undefined);
+    setHasPageFailed(false);
+    setHasOlderPageFailed(false);
   });
 
   /**
@@ -394,10 +428,6 @@ function useNewsFeed({
     setHasPrefetchFailed(false);
   });
 
-  const startReading = useLastCallback(() => {
-    setUnreadCutoff(readThrough);
-  });
-
   const markDiscussion = useLastCallback((eventId: number, discussion: AgentNewsDiscussion) => {
     setDiscussions((current) => ({ ...current, [`news-${eventId}`]: discussion }));
   });
@@ -407,74 +437,89 @@ function useNewsFeed({
   });
 
   const removeDiscussion = useLastCallback((threadId: string) => {
-    setDiscussions((current) => Object.fromEntries(
-      Object.entries(current).filter(([, discussion]) => discussion.threadId !== threadId),
-    ));
-    setPageItems((current) => current?.map((item) => (
-      item.discussion?.threadId === threadId ? { ...item, discussion: undefined } : item
-    )));
+    setDiscussions((current) => removeDiscussionOf(current, threadId));
+    setPageItems((current) => current && removeEntryDiscussions(current, threadId));
   });
 
-  useEffect(() => {
-    if (isEnabled && isActive) void refresh();
-  }, [digestTime, isActive, isEnabled, langCode, refresh]);
+  useEffect(() => discussionRemovals.addCallback(removeDiscussion), [removeDiscussion]);
 
+  // Under a discussion, a feed already loaded in the language reads its first page as the user comes back to the feed,
+  // as on iOS and Android
+  const isOnScreenRef = useStateRef(isOnScreen);
+  const pageItemsRef = useStateRef(pageItems);
+  useEffect(() => {
+    const isLoaded = Boolean(pageItemsRef.current) && pageLangCodeRef.current === langCode;
+    if (isEnabled && isActive && (isOnScreenRef.current || !isLoaded)) void refresh();
+  }, [isActive, isEnabled, isOnScreenRef, langCode, pageItemsRef, refresh]);
+
+  const isActiveRef = useStateRef(isActive);
   useEffect(() => {
     if (view !== 'digests' || !isEnabled || !isActive) return undefined;
     function handleFocus() {
-      if (Intl.DateTimeFormat().resolvedOptions().timeZone !== digestSettingsRef.current.timeZone) void refresh();
+      // The app coming back may start a new visit, which the render to come shows on all news without the digests
+      requestAfterRender(() => {
+        if (!isActiveRef.current || !isOnScreenRef.current) return;
+        if (Intl.DateTimeFormat().resolvedOptions().timeZone !== digestSettingsRef.current.timeZone) void refresh();
+      });
     }
     window.addEventListener('focus', handleFocus);
     return () => window.removeEventListener('focus', handleFocus);
-  }, [isActive, isEnabled, refresh, view]);
+  }, [isActive, isActiveRef, isEnabled, isOnScreenRef, refresh, view]);
 
-  useEffect(() => {
-    if (view === 'digests' || !isEnabled || !isActive || !isFeedVisible || !canPrefetch || hasPrefetchFailed
-      || hasReachedHistoryEnd || isLoading || isLoadingMore || !nextCursor || !continuousItems) return;
+  // All news loads older pages in the background until two digests older than the one reached are in, or two days of
+  // news
+  const shouldPrefetch = useMemo(() => {
+    if (view === 'digests' || !canPrefetch || hasPrefetchFailed || hasReachedHistoryEnd || !nextCursor
+      || !continuousItems) {
+      return false;
+    }
 
     const olderDigests = continuousItems.filter((entry) => entry.kind === 'digest'
       && (reachedDigestAt === undefined || Date.parse(entry.deliveredAt) < reachedDigestAt));
-    if (olderDigests.length >= 2) return;
+    if (olderDigests.length >= 2) return false;
 
     const continuousNews = continuousItems.filter((entry) => entry.kind === 'news');
     const oldestNews = continuousNews[0];
     const newestNews = continuousNews[continuousNews.length - 1];
     const referenceTime = reachedDigestAt ?? (newestNews ? Date.parse(newestNews.deliveredAt) : undefined);
-    if (oldestNews && referenceTime !== undefined
-      && referenceTime - Date.parse(oldestNews.deliveredAt) >= PREFETCH_WINDOW_MS) return;
+    return !oldestNews || referenceTime === undefined
+      || referenceTime - Date.parse(oldestNews.deliveredAt) < PREFETCH_WINDOW_MS;
+  }, [canPrefetch, continuousItems, hasPrefetchFailed, hasReachedHistoryEnd, nextCursor, reachedDigestAt, view]);
+  // The feed has no digest yet and goes on looking for one, so the header keeps the bar's skeleton rather than
+  // collapse and open again
+  const isLookingForDigests = shouldPrefetch && !hasPageFailed
+    && !continuousItems?.some((entry) => entry.kind === 'digest');
+
+  // Each page brings the cursor of the next, which starts it, also when the page came before its loading showed
+  useEffect(() => {
+    if (!shouldPrefetch || !nextCursor || !isEnabled || !isActive || !isFeedVisible || isLoading || isLoadingMore) {
+      return;
+    }
 
     void loadOlderPage();
-  }, [
-    canPrefetch, continuousItems, hasPrefetchFailed, hasReachedHistoryEnd, isActive, isEnabled, isFeedVisible,
-    isLoading, isLoadingMore, loadOlderPage, nextCursor, reachedDigestAt, view,
-  ]);
+  }, [isActive, isEnabled, isFeedVisible, isLoading, isLoadingMore, loadOlderPage, nextCursor, shouldPrefetch]);
 
+  // Only the feed that loads keeps it for a later mount: the Agent's chats, which show none, hold the copy they mounted
+  // with
   useEffect(() => {
-    const unsubscribe = subscribeToAgentDigestTime(setDigestTime);
-    setDigestTime(getAgentDigestTime());
-    return unsubscribe;
-  }, []);
-
-  useEffect(() => {
-    if (!pageItems) return;
+    if (!isEnabled || !pageItems) return;
     // The digests still shown are another schedule's than the one cached, so a later mount opens without them
     const isDigestResetPending = view === 'all' && isDigestResetPendingRef.current;
     const cachedFeed: LoadedAgentNewsFeed = {
-      langCode,
+      langCode: pageLangCodeRef.current ?? langCode,
       pageItems: isDigestResetPending ? keepNews(pageItems)! : pageItems,
       continuousItems,
       locale,
       nextCursor,
       hasReachedHistoryEnd,
       discussions: isDigestResetPending ? keepNewsDiscussions(discussions) : discussions,
-      unreadCutoff,
       ...loadedDigestSettings,
     };
     if (view === 'digests') loadedDigestsFeed = cachedFeed;
     else loadedFeed = cachedFeed;
   }, [
-    continuousItems, discussions, hasReachedHistoryEnd, langCode, loadedDigestSettings, locale, nextCursor, pageItems,
-    unreadCutoff, view,
+    continuousItems, discussions, hasReachedHistoryEnd, isEnabled, langCode, loadedDigestSettings, locale, nextCursor,
+    pageItems, view,
   ]);
 
   useEffect(() => {
@@ -498,21 +543,41 @@ function useNewsFeed({
   return {
     items,
     locale,
-    latestItem,
-    unreadCount,
     unreadEventId,
     hasMore: Boolean(nextCursor),
     isLoading,
     isLoadingMore,
+    hasOlderPageFailed,
+    isLookingForDigests,
     errorCode,
     refresh,
     loadMore,
     markDigestReached,
-    startReading,
     markDiscussion,
     markDigestDiscussion,
     removeDiscussion,
   };
+}
+
+function removeLoadedDiscussion(feed: LoadedAgentNewsFeed, threadId: string): LoadedAgentNewsFeed {
+  return {
+    ...feed,
+    pageItems: removeEntryDiscussions(feed.pageItems, threadId),
+    discussions: removeDiscussionOf(feed.discussions, threadId),
+  };
+}
+
+// A chat that was no discussion of these leaves them as they are, so the feed doesn't render again for it
+function removeDiscussionOf(discussions: Record<string, AgentNewsDiscussion>, threadId: string) {
+  if (!Object.values(discussions).some((discussion) => discussion.threadId === threadId)) return discussions;
+  return Object.fromEntries(Object.entries(discussions).filter(([, discussion]) => discussion.threadId !== threadId));
+}
+
+function removeEntryDiscussions(entries: AgentNewsFeedEntry[], threadId: string) {
+  if (!entries.some((entry) => entry.discussion?.threadId === threadId)) return entries;
+  return entries.map((entry) => (
+    entry.discussion?.threadId === threadId ? { ...entry, discussion: undefined } : entry
+  ));
 }
 
 /** The digests delivered after `readThrough`, oldest first, or none before the first launch's mark */
@@ -522,8 +587,9 @@ function getAgentNewsUnreadDigests(digests: DigestEntry[], readThrough: string) 
 }
 
 function readDigestSettings(): DigestSettings {
-  const { hour, minute } = getAgentDigestTime();
-  return { digestHour: hour, digestMinute: minute, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+  return {
+    digestHour: DIGEST_HOUR, digestMinute: DIGEST_MINUTE, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  };
 }
 
 function isSameDigestSchedule(first: DigestSettings, second: DigestSettings) {

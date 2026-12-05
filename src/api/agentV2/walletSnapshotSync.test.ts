@@ -22,7 +22,7 @@ function host(): AgentV2HostContextSnapshot {
     accounts: [{
       accountId: 'main', label: 'Main', state: 'active', accountType: 'regular', isViewOnly: false,
       chains: ['ton'], addresses: { ton: 'EQ-own-public-address' },
-      holdings: [{ asset: { slug: 'toncoin', chain: 'ton', symbol: 'TON', decimals: 9 },
+      holdings: [{ asset: { tokenId: 'ton:native', chain: 'ton', symbol: 'TON', decimals: 9 },
         balance: '10', availableBalance: '9', valuationStatus: 'valued', fiatValue: '30', visibility: 'hidden' }],
       savedAddresses: [{ id: 'mum', name: 'Mum', chain: 'ton', address: 'EQ-contact-public-address' }],
       domainStates: {
@@ -433,7 +433,7 @@ describe('wallet snapshot synchronization', () => {
     updated.accounts = Array.from({ length: 20 }, (_, i) => ({
       ...updated.accounts[0], accountId: `wallet-${i}`, label: `Кошелёк ${i}`, savedAddresses: [],
       holdings: Array.from({ length: 120 }, (_, j) => ({
-        ...updated.accounts[0].holdings[0], asset: { ...updated.accounts[0].holdings[0].asset, slug: `asset-${j}` },
+        ...updated.accounts[0].holdings[0], asset: { ...updated.accounts[0].holdings[0].asset, tokenId: `asset-${j}` },
       })),
     }));
     updated.activeAccountId = 'wallet-19';

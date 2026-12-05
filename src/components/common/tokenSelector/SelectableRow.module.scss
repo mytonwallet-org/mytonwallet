@@ -1,0 +1,153 @@
+.tokenContainerTrade:not(:last-of-type)::after {
+  inset-inline-start: 3.875rem;
+}
+
+.tokenPriceContainerTrade {
+  gap: 0.0625rem;
+}
+
+.tokenContainer {
+  cursor: var(--custom-cursor, pointer);
+
+  position: relative;
+
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+
+  height: 4rem;
+  padding: 0 1rem;
+
+  &:not(:last-of-type) {
+    &::after {
+      content: "";
+
+      position: absolute;
+      bottom: 0;
+      inset-inline-start: 3.625rem;
+      inset-inline-end: 0;
+
+      height: 0.0625rem;
+
+      box-shadow: inset 0 -0.025rem 0 0 var(--color-separator);
+    }
+  }
+
+  @media (hover: hover) {
+    &:hover {
+      background-color: var(--color-interactive-item-hover);
+    }
+  }
+
+  @media (pointer: coarse) {
+    &:active {
+      background-color: var(--color-interactive-item-hover);
+    }
+  }
+
+  &:focus-visible {
+    background-color: var(--color-interactive-item-hover);
+    outline: none;
+  }
+}
+
+.tokenContainerDisabled {
+  cursor: auto;
+}
+
+.tokenLogoContainer {
+  overflow: hidden;
+  display: flex;
+  gap: 0.625rem;
+  align-items: center;
+
+  /* Reserve space for the chain icon that overflows below the logo */
+  margin-bottom: -0.25rem;
+  padding-bottom: 0.25rem;
+}
+
+.logoContainer {
+  position: relative;
+  width: 2.25rem;
+  height: 2.25rem;
+}
+
+.tokenLogoSkeleton {
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 100%;
+
+  font-size: 0;
+
+  background-color: var(--color-separator-input-stroke);
+}
+
+.tokenLogoDisabled {
+  opacity: 0.5;
+}
+
+.tokenNetworkLogoSkeleton {
+  position: absolute;
+  z-index: 1;
+  top: 1.5rem;
+  inset-inline-end: -0.25rem;
+
+  width: 1.125rem;
+  height: 1.125rem;
+  border-radius: 100%;
+
+  background-color: var(--color-separator-input-stroke);
+  box-shadow: 0 0 0 0.0938rem var(--color-background-drop-down);
+}
+
+.nameContainer {
+  overflow: hidden;
+}
+
+.nameContainer,
+.tokenPriceContainer {
+  unicode-bidi: plaintext;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3125rem;
+}
+
+.tokenPriceContainer {
+  align-items: end;
+  text-align: end;
+}
+
+.tokenAmount {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--color-black);
+}
+
+.tokenNetwork,
+.tokenValue {
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--color-gray-2);
+}
+
+.tokenValue {
+  unicode-bidi: plaintext;
+}
+
+.tokenNameSkeleton {
+  width: 5rem;
+  height: 0.875rem;
+  border-radius: var(--border-radius-tiny);
+  background-color: var(--color-separator-input-stroke);
+}
+
+.tokenValueSkeleton {
+  width: 3rem;
+  height: 0.6875rem;
+  border-radius: var(--border-radius-tiny);
+  background-color: var(--color-separator-input-stroke);
+}
+
+.tokenTextDisabled {
+  color: var(--color-gray-2);
+}

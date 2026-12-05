@@ -1,6 +1,6 @@
 //
 //  TokenStore.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by Sina on 10/30/24.
 //

@@ -1,24 +1,24 @@
 import type { createTaskQueue } from '../../../util/schedulers';
 import type { FallbackPollingOptions } from '../../common/polling/fallbackPollingScheduler';
-import type { ApiBalanceBySlug, ApiChain, ApiNetwork, StampedBalances } from '../../types';
+import type { ApiBalanceByTokenId, ApiChain, ApiNetwork, StampedBalances } from '../../types';
 import type { AbstractWebsocketClient, BalanceUpdate, NewActivitiesCallback, WalletWatcher } from './abstractWsClient';
 
 import { areDeepEqual } from '../../../util/areDeepEqual';
 import { createCallbackManager } from '../../../util/callbacks';
-import { getChainConfig, getChainsByStandard, getSupportedChains } from '../../../util/chain';
+import { getChainConfig, getSupportedChains } from '../../../util/chain';
 import Deferred from '../../../util/Deferred';
 import { pick } from '../../../util/iteratees';
 import { logDebug } from '../../../util/logs';
-import { onTickEnd, throttle } from '../../../util/schedulers';
-import { getChainBySlug } from '../../../util/tokens';
+import { throttle } from '../../../util/schedulers';
+import { buildTokenId } from '../../../util/tokenId';
+import { getChainByTokenId } from '../../../util/tokens';
 import { FallbackPollingScheduler } from '../../common/polling/fallbackPollingScheduler';
-import { buildTokenSlug, getTokenByAddress, tokensPreload } from '../../common/tokens';
-import { onTokenSlugsMove } from '../../common/tokenSlugMoves';
+import { getTokenByAddress, tokensPreload } from '../../common/tokens';
 
 /** `poll` — HTTP / fallback sync (including first load after connect); `socket` — live wallet subscription. */
 export type BalanceStreamUpdateSource = 'poll' | 'socket';
 
-export type OnBalancesUpdate = (balances: ApiBalanceBySlug, updateSource: BalanceStreamUpdateSource) => void;
+export type OnBalancesUpdate = (balances: ApiBalanceByTokenId, updateSource: BalanceStreamUpdateSource) => void;
 export type OnLoadingChange = (isLoading: boolean) => void;
 
 type OnSocketBalancesUpdate = (balances: BalanceByTokenAddress, blockByTokenAddress: Record<string, number>) => void;
@@ -26,7 +26,7 @@ type BalanceByTokenAddress = Record<string, bigint>;
 
 export type BalanceUpdateCallback = (update: BalanceUpdate) => void;
 
-// An arbitrary string for representing native balance for slugs inside this file only
+// An arbitrary string for representing native balance for tokenIds inside this file only
 const VIRTUAL_ADDRESS = '@VIRTUAL';
 
 const SOCKET_THROTTLE_DELAY = 100;
@@ -36,7 +36,7 @@ const OLDER_POSITION_BLOCK_TIMEOUT = 30 * 60_000;
 type CrosschainEntry = {
   /** The standard-chain stream whose poll published the entry. The entry leaves with it. */
   publisher: BalanceStream;
-  balances: ApiBalanceBySlug;
+  balances: ApiBalanceByTokenId;
   blocks: Record<string, { block: number; observedAt: number }>;
 };
 
@@ -82,7 +82,7 @@ export class BalanceStream {
   #loadingConcurrencyLimiter?: ReturnType<typeof createTaskQueue>;
 
   /** Contains all the address balances. `undefined` until the all the balances are loaded. */
-  #balances?: ApiBalanceBySlug;
+  #balances?: ApiBalanceByTokenId;
   #balancesDeferred = new Deferred();
 
   /**
@@ -93,24 +93,24 @@ export class BalanceStream {
    */
   #clock = 0;
 
-  /** Per-slug `#clock` version of the value currently stored in `#balances` for that slug. */
-  #balanceVersionBySlug = new Map<string, number>();
+  /** Per-tokenId `#clock` version of the value currently stored in `#balances` for that tokenId. */
+  #balanceVersionByTokenId = new Map<string, number>();
 
   /**
-   * Per-slug instant at which the source observed the value currently stored for that slug, in
+   * Per-tokenId instant at which the source observed the value currently stored for that tokenId, in
    * unix ms. `#clock` orders writes by when this client saw them, which mis-ranks a snapshot
    * served from a cache filled before a delta that has already landed: it starts later, so it
    * looks newer. This map ranks by where the data comes from instead, and outranks `#clock`
    * whenever both the stored value and the incoming snapshot carry an instant. A source that
-   * states no instant (an older gateway) leaves the slug unstamped and keeps the clock ordering.
+   * states no instant (an older gateway) leaves the tokenId unstamped and keeps the clock ordering.
    */
-  #balanceAsOfBySlug = new Map<string, number>();
+  #balanceAsOfByTokenId = new Map<string, number>();
 
   /**
    * Blocks at which the stored balances were observed, with their source and observation instant. Socket stamps
    * keep their observation instant when a snapshot replaces the value (see `#carryBlockStamp`).
    */
-  #balanceBlockBySlug = new Map<string, { block: number; observedAt: number; source: 'socket' | 'snapshot' }>();
+  #balanceBlockByTokenId = new Map<string, { block: number; observedAt: number; source: 'socket' | 'snapshot' }>();
 
   #walletWatcher: WalletWatcher;
   #fallbackPollingOptions: FallbackPollingOptions;
@@ -138,16 +138,6 @@ export class BalanceStream {
   ) => Promise<void>);
 
   #isDestroyed = false;
-  /** The chains whose slugs the running poll assigns, `undefined` between the polls */
-  #pollChains?: readonly ApiChain[];
-  /**
-   * A moved slug of another chain asks the next poll to fetch every chain of the standard together, as the first poll
-   * does. Only the stream that fetches them together holds such slugs. Kept until that poll starts, as the throttled
-   * poll runs with the arguments of its last request.
-   */
-  #isCrosschainRefetchPending = false;
-  #removeSlugMoveListener: NoneToVoidFunction;
-
   #ensureIsPollingNeeded?: () => Promise<boolean>;
   #walletStatus: 'active' | 'inactive' | undefined = undefined;
 
@@ -185,7 +175,6 @@ export class BalanceStream {
         onNewActivities,
       },
     );
-    this.#removeSlugMoveListener = onTokenSlugsMove(this.#handleTokenSlugsMove);
 
     if (!ensureIsPollingNeeded) {
       this.#walletStatus = 'active';
@@ -243,7 +232,6 @@ export class BalanceStream {
         crosschainEntries.delete(crosschainKey);
       }
     }
-    this.#removeSlugMoveListener();
     this.#walletWatcher.destroy();
     this.#fallbackPollingScheduler?.destroy();
   }
@@ -273,37 +261,6 @@ export class BalanceStream {
    */
   #handleTraceInvalidated = () => {
     logDebug('toncenter: trace invalidated, forcing balance re-poll', { address: this.#address });
-    this.#fallbackPollingScheduler?.forceImmediatePoll();
-  };
-
-  /**
-   * The balances already sent under a slug that passed to another token are amounts of the previous holder, which the
-   * UI would show with the new holder's decimals and price. They are dropped at once, before the UI gets the new
-   * holder, and fetched again. A poll yet to start assigns the new slugs itself, while a running one may have assigned
-   * the old ones, so it is followed by another and cannot bring the dropped balances back. A stream holding the slugs of
-   * other chains fetches them all again. The cross-chain entries of the address lose the slugs too, so a stream that
-   * inherits its snapshot from them later does not get the previous holder's amounts.
-   */
-  #handleTokenSlugsMove = (slugs: string[]) => {
-    const crosschainBalances = crosschainEntries.get(
-      buildCrosschainKey(this.#network, this.#chain, this.#address),
-    )?.balances;
-    const affectedSlugs = slugs.filter((slug) => {
-      const chain = getChainBySlug(slug);
-      if (this.#pollChains?.includes(chain)) return true;
-
-      return this.#balances
-        ? slug in this.#balances
-        : chain === this.#chain && crosschainBalances !== undefined && slug in crosschainBalances;
-    });
-    // Every stream of the address checks the entries before they lose the slugs
-    onTickEnd(() => removeCrosschainSlugs(this.#network, this.#address, slugs));
-    if (!affectedSlugs.length) return;
-
-    this.#dropBalances(affectedSlugs);
-    if (affectedSlugs.some((slug) => getChainBySlug(slug) !== this.#chain)) {
-      this.#isCrosschainRefetchPending = true;
-    }
     this.#fallbackPollingScheduler?.forceImmediatePoll();
   };
 
@@ -339,9 +296,9 @@ export class BalanceStream {
       chainBalances = entry?.balances;
       if (entry) {
         this.#balances = { ...entry.balances };
-        for (const [slug, stamp] of Object.entries(entry.blocks)) {
-          if (!this.#balanceBlockBySlug.has(slug)) {
-            this.#balanceBlockBySlug.set(slug, { ...stamp, source: 'snapshot' });
+        for (const [tokenId, stamp] of Object.entries(entry.blocks)) {
+          if (!this.#balanceBlockByTokenId.has(tokenId)) {
+            this.#balanceBlockByTokenId.set(tokenId, { ...stamp, source: 'snapshot' });
           }
         }
       }
@@ -365,7 +322,6 @@ export class BalanceStream {
   /** Fetches all balances when the socket is not connected or has just connected */
   #poll = async (isInitial?: boolean) => {
     try {
-      this.#pollChains = [this.#chain];
       this.#loadingListeners.runCallbacks(true);
 
       // True when a socket/activity wake flipped the stream to active while this precheck was
@@ -390,15 +346,13 @@ export class BalanceStream {
         return;
       }
 
-      if ((isInitial || this.#isCrosschainRefetchPending) && this.#fetchCrosschainBalancesCb) {
+      if (isInitial && this.#fetchCrosschainBalancesCb) {
         const config = getChainConfig(this.#chain);
         if (!config.chainStandard || config.chainStandard !== this.#chain) {
           if (!wasWokenDuringPrecheck) {
             return;
           }
         } else {
-          this.#isCrosschainRefetchPending = false;
-          this.#pollChains = getChainsByStandard(this.#chain);
           // Capture the freshness version before awaiting, so a socket delta that arrives during the
           // fetch is recognised as newer than this snapshot.
           const pollVersion = ++this.#clock;
@@ -407,24 +361,26 @@ export class BalanceStream {
           if (this.#isDestroyed) return;
 
           if (crosschainResult) {
-            const { balances: crosschainBalances, asOf: crosschainAsOf, blockBySlug } = crosschainResult;
+            const { balances: crosschainBalances, asOf: crosschainAsOf, blockByTokenId } = crosschainResult;
             const knownChains = getSupportedChains();
             const observedAt = Date.now();
             const publishedEntries = new Map<string, CrosschainEntry>();
 
-            for (const [slug, balance] of Object.entries(crosschainBalances)) {
-              const assetChain = getChainBySlug(slug);
+            for (const [tokenId, balance] of Object.entries(crosschainBalances)) {
+              const assetChain = getChainByTokenId(tokenId);
 
-              // A slug moved after this request started is left to the poll the move forced. Socket deltas stamp only
-              // the slugs of this chain, whose entry no stream reads.
-              if (!knownChains.includes(assetChain) || pollVersion < (this.#balanceVersionBySlug.get(slug) ?? -1)) {
+              // A tokenId moved after this request started is left to the poll the move forced. Socket deltas stamp only
+              // the tokenIds of this chain, whose entry no stream reads.
+              if (!knownChains.includes(
+                assetChain,
+              ) || pollVersion < (this.#balanceVersionByTokenId.get(tokenId) ?? -1)) {
                 continue;
               }
 
               const crosschainKey = buildCrosschainKey(this.#network, assetChain, this.#address);
               let entry = publishedEntries.get(crosschainKey);
               if (!entry) {
-                // The publication of another stream is replaced as a whole, so none of its slugs outlives it
+                // The publication of another stream is replaced as a whole, so none of its tokenIds outlives it
                 const currentEntry = crosschainEntries.get(crosschainKey);
                 entry = currentEntry?.publisher === this
                   ? { publisher: this, balances: { ...currentEntry.balances }, blocks: { ...currentEntry.blocks } }
@@ -432,12 +388,12 @@ export class BalanceStream {
                 publishedEntries.set(crosschainKey, entry);
               }
 
-              entry.balances[slug] = balance;
-              const block = blockBySlug?.[slug];
+              entry.balances[tokenId] = balance;
+              const block = blockByTokenId?.[tokenId];
               if (block === undefined) {
-                delete entry.blocks[slug];
+                delete entry.blocks[tokenId];
               } else {
-                entry.blocks[slug] = { block, observedAt };
+                entry.blocks[tokenId] = { block, observedAt };
               }
             }
 
@@ -445,7 +401,7 @@ export class BalanceStream {
               crosschainEntries.set(crosschainKey, entry);
             }
 
-            this.#setAllBalances(crosschainBalances, pollVersion, crosschainAsOf, blockBySlug);
+            this.#setAllBalances(crosschainBalances, pollVersion, crosschainAsOf, blockByTokenId);
             this.#balancesDeferred.resolve();
           }
 
@@ -461,11 +417,10 @@ export class BalanceStream {
       const result = await throttledFetchBalances(this.#network, this.#address, this.#sendUpdateTokens);
       if (this.#isDestroyed) return;
 
-      const { balances: newBalances, asOf, blockBySlug } = result;
-      this.#setAllBalances(newBalances, pollVersion, asOf, blockBySlug);
+      const { balances: newBalances, asOf, blockByTokenId } = result;
+      this.#setAllBalances(newBalances, pollVersion, asOf, blockByTokenId);
       this.#balancesDeferred.resolve();
     } finally {
-      this.#pollChains = undefined;
       if (!this.#isDestroyed) {
         this.#loadingListeners.runCallbacks(false);
       }
@@ -473,40 +428,40 @@ export class BalanceStream {
   };
 
   /**
-   * True when the value stored for `slug` was observed after this snapshot was, so the snapshot
+   * True when the value stored for `tokenId` was observed after this snapshot was, so the snapshot
    * must not touch it however late it arrives. Only a snapshot that states its own instant can be
    * outranked: without one there is nothing to compare, and `#clock` decides as before.
    */
-  #isOutrankedBySlugStamp(slug: string, snapshotAsOf?: number) {
+  #isOutrankedByTokenIdStamp(tokenId: string, snapshotAsOf?: number) {
     if (snapshotAsOf === undefined) return false;
-    const storedAsOf = this.#balanceAsOfBySlug.get(slug);
+    const storedAsOf = this.#balanceAsOfByTokenId.get(tokenId);
     return storedAsOf !== undefined && storedAsOf > snapshotAsOf;
   }
 
-  #isOutrankedByBlockStamp(slug: string, snapshotBlocks?: Record<string, number>) {
+  #isOutrankedByBlockStamp(tokenId: string, snapshotBlocks?: Record<string, number>) {
     if (snapshotBlocks === undefined) return false;
-    const stamp = this.#balanceBlockBySlug.get(slug);
+    const stamp = this.#balanceBlockByTokenId.get(tokenId);
     if (!stamp) return false;
 
-    const snapshotBlock = snapshotBlocks[slug];
+    const snapshotBlock = snapshotBlocks[tokenId];
     return snapshotBlock === undefined
       ? stamp.source === 'socket' && Date.now() - stamp.observedAt < MISSING_POSITION_BLOCK_TIMEOUT
       : snapshotBlock < stamp.block && Date.now() - stamp.observedAt < OLDER_POSITION_BLOCK_TIMEOUT;
   }
 
   #isOutrankedBySnapshot(
-    slug: string,
+    tokenId: string,
     pollVersion: number,
     snapshotAsOf?: number,
     snapshotBlocks?: Record<string, number>,
   ) {
-    if (this.#balanceBlockBySlug.has(slug) && snapshotBlocks?.[slug] !== undefined) {
-      return this.#isOutrankedByBlockStamp(slug, snapshotBlocks);
+    if (this.#balanceBlockByTokenId.has(tokenId) && snapshotBlocks?.[tokenId] !== undefined) {
+      return this.#isOutrankedByBlockStamp(tokenId, snapshotBlocks);
     }
 
-    return this.#isOutrankedBySlugStamp(slug, snapshotAsOf)
-      || this.#isOutrankedByBlockStamp(slug, snapshotBlocks)
-      || pollVersion < (this.#balanceVersionBySlug.get(slug) ?? -1);
+    return this.#isOutrankedByTokenIdStamp(tokenId, snapshotAsOf)
+      || this.#isOutrankedByBlockStamp(tokenId, snapshotBlocks)
+      || pollVersion < (this.#balanceVersionByTokenId.get(tokenId) ?? -1);
   }
 
   /**
@@ -514,28 +469,28 @@ export class BalanceStream {
    * observation instant, so it expires on the socket's schedule. Snapshot stamps use the accepted block and current
    * instant. A snapshot without a block removes either stamp.
    */
-  #carryBlockStamp(slug: string, snapshotBlock: number | undefined) {
-    const stamp = this.#balanceBlockBySlug.get(slug);
+  #carryBlockStamp(tokenId: string, snapshotBlock: number | undefined) {
+    const stamp = this.#balanceBlockByTokenId.get(tokenId);
 
     if (snapshotBlock === undefined) {
-      this.#balanceBlockBySlug.delete(slug);
+      this.#balanceBlockByTokenId.delete(tokenId);
     } else if (stamp?.source === 'socket') {
-      this.#balanceBlockBySlug.set(slug, { ...stamp, block: Math.max(stamp.block, snapshotBlock) });
+      this.#balanceBlockByTokenId.set(tokenId, { ...stamp, block: Math.max(stamp.block, snapshotBlock) });
     } else {
-      this.#balanceBlockBySlug.set(slug, { block: snapshotBlock, observedAt: Date.now(), source: 'snapshot' });
+      this.#balanceBlockByTokenId.set(tokenId, { block: snapshotBlock, observedAt: Date.now(), source: 'snapshot' });
     }
   }
 
   #setAllBalances(
-    newBalances: ApiBalanceBySlug,
+    newBalances: ApiBalanceByTokenId,
     pollVersion: number,
     snapshotAsOf?: number,
     snapshotBlocks?: Record<string, number>,
   ) {
-    let hasOutrankedSlug = false;
-    for (const slug of Object.keys(this.#balances ?? {})) {
-      if (this.#isOutrankedBySnapshot(slug, pollVersion, snapshotAsOf, snapshotBlocks)) {
-        hasOutrankedSlug = true;
+    let hasOutrankedTokenId = false;
+    for (const tokenId of Object.keys(this.#balances ?? {})) {
+      if (this.#isOutrankedBySnapshot(tokenId, pollVersion, snapshotAsOf, snapshotBlocks)) {
+        hasOutrankedTokenId = true;
         break;
       }
     }
@@ -543,19 +498,19 @@ export class BalanceStream {
     // Fast path: nothing advanced the clock since this poll captured its version and no stored
     // value outranks the snapshot, so the snapshot is a straight full replace. Clearing
     // the maps keeps them bounded; empty reads as "oldest", the safe default for the next write.
-    // Block stamps go to the replacing values, or leave with the slugs the snapshot drops.
-    if (this.#clock === pollVersion && !hasOutrankedSlug) {
-      this.#balanceVersionBySlug.clear();
-      this.#balanceAsOfBySlug.clear();
-      for (const slug of this.#balanceBlockBySlug.keys()) {
-        if (!(slug in newBalances)) {
-          this.#balanceBlockBySlug.delete(slug);
+    // Block stamps go to the replacing values, or leave with the tokenIds the snapshot drops.
+    if (this.#clock === pollVersion && !hasOutrankedTokenId) {
+      this.#balanceVersionByTokenId.clear();
+      this.#balanceAsOfByTokenId.clear();
+      for (const tokenId of this.#balanceBlockByTokenId.keys()) {
+        if (!(tokenId in newBalances)) {
+          this.#balanceBlockByTokenId.delete(tokenId);
         }
       }
-      for (const slug of Object.keys(newBalances)) {
-        this.#carryBlockStamp(slug, snapshotBlocks?.[slug]);
+      for (const tokenId of Object.keys(newBalances)) {
+        this.#carryBlockStamp(tokenId, snapshotBlocks?.[tokenId]);
         if (snapshotAsOf !== undefined) {
-          this.#balanceAsOfBySlug.set(slug, snapshotAsOf);
+          this.#balanceAsOfByTokenId.set(tokenId, snapshotAsOf);
         }
       }
       if (!areDeepEqual(this.#balances, newBalances)) {
@@ -565,52 +520,52 @@ export class BalanceStream {
       return;
     }
 
-    // Slow path: a newer write interleaved; merge per-slug, provenance first and clock second.
-    const merged: ApiBalanceBySlug = {};
+    // Slow path: a newer write interleaved; merge per-tokenId, provenance first and clock second.
+    const merged: ApiBalanceByTokenId = {};
 
-    // Keep slugs that a newer source updated and that this snapshot does not refresh.
-    for (const slug of Object.keys(this.#balances ?? {})) {
-      if (!(slug in newBalances)
-        && this.#isOutrankedBySnapshot(slug, pollVersion, snapshotAsOf, snapshotBlocks)) {
-        merged[slug] = this.#balances![slug];
+    // Keep tokenIds that a newer source updated and that this snapshot does not refresh.
+    for (const tokenId of Object.keys(this.#balances ?? {})) {
+      if (!(tokenId in newBalances)
+        && this.#isOutrankedBySnapshot(tokenId, pollVersion, snapshotAsOf, snapshotBlocks)) {
+        merged[tokenId] = this.#balances![tokenId];
       }
     }
 
-    // Apply this snapshot's slugs unless a newer source already wrote a fresher value.
-    for (const [slug, balance] of Object.entries(newBalances)) {
-      if (!this.#isOutrankedBySnapshot(slug, pollVersion, snapshotAsOf, snapshotBlocks)) {
-        merged[slug] = balance;
-        this.#balanceVersionBySlug.set(slug, pollVersion);
-        this.#carryBlockStamp(slug, snapshotBlocks?.[slug]);
+    // Apply this snapshot's tokenIds unless a newer source already wrote a fresher value.
+    for (const [tokenId, balance] of Object.entries(newBalances)) {
+      if (!this.#isOutrankedBySnapshot(tokenId, pollVersion, snapshotAsOf, snapshotBlocks)) {
+        merged[tokenId] = balance;
+        this.#balanceVersionByTokenId.set(tokenId, pollVersion);
+        this.#carryBlockStamp(tokenId, snapshotBlocks?.[tokenId]);
         if (snapshotAsOf === undefined) {
           // A stamp describes the value it was stored with. This source states no instant, so the
-          // slug's provenance is unknown again and `#clock` alone ranks it, as it does everywhere
+          // tokenId's provenance is unknown again and `#clock` alone ranks it, as it does everywhere
           // no instant is available. Keeping the previous entry would rank this value by an
           // instant it was never observed at.
-          this.#balanceAsOfBySlug.delete(slug);
+          this.#balanceAsOfByTokenId.delete(tokenId);
         } else {
-          this.#balanceAsOfBySlug.set(slug, snapshotAsOf);
+          this.#balanceAsOfByTokenId.set(tokenId, snapshotAsOf);
         }
-      } else if (this.#balances && slug in this.#balances) {
-        // A slug the stream dropped after this snapshot started stays dropped
-        merged[slug] = this.#balances[slug];
+      } else if (this.#balances && tokenId in this.#balances) {
+        // A tokenId the stream dropped after this snapshot started stays dropped
+        merged[tokenId] = this.#balances[tokenId];
       }
     }
 
-    // Forget entries for slugs that are no longer present to keep the maps bounded.
-    for (const slug of this.#balanceVersionBySlug.keys()) {
-      if (!(slug in merged)) {
-        this.#balanceVersionBySlug.delete(slug);
+    // Forget entries for tokenIds that are no longer present to keep the maps bounded.
+    for (const tokenId of this.#balanceVersionByTokenId.keys()) {
+      if (!(tokenId in merged)) {
+        this.#balanceVersionByTokenId.delete(tokenId);
       }
     }
-    for (const slug of this.#balanceAsOfBySlug.keys()) {
-      if (!(slug in merged)) {
-        this.#balanceAsOfBySlug.delete(slug);
+    for (const tokenId of this.#balanceAsOfByTokenId.keys()) {
+      if (!(tokenId in merged)) {
+        this.#balanceAsOfByTokenId.delete(tokenId);
       }
     }
-    for (const slug of this.#balanceBlockBySlug.keys()) {
-      if (!(slug in merged)) {
-        this.#balanceBlockBySlug.delete(slug);
+    for (const tokenId of this.#balanceBlockByTokenId.keys()) {
+      if (!(tokenId in merged)) {
+        this.#balanceBlockByTokenId.delete(tokenId);
       }
     }
 
@@ -621,71 +576,52 @@ export class BalanceStream {
   }
 
   #setBalancesPartially(newBalances: BalanceByTokenAddress, blockByTokenAddress: Record<string, number>) {
-    const newBySlug = balanceByTokenAddressToBySlug(this.#chain, newBalances);
-    const blockBySlug = balanceByTokenAddressToBySlug(this.#chain, blockByTokenAddress);
+    const newByTokenId = balanceByTokenAddressToByTokenId(this.#chain, newBalances);
+    const blockByTokenId = balanceByTokenAddressToByTokenId(this.#chain, blockByTokenAddress);
 
-    // Keep only the slugs whose value actually changes. A no-op re-emit (the same value pushed
-    // again at a later finality) must not advance `#clock` or any slug version, otherwise it would
+    // Keep only the tokenIds whose value actually changes. A no-op re-emit (the same value pushed
+    // again at a later finality) must not advance `#clock` or any tokenId version, otherwise it would
     // out-version and block a genuinely fresher in-flight poll in `#setAllBalances`.
-    const changedBySlug: ApiBalanceBySlug = {};
+    const changedByTokenId: ApiBalanceByTokenId = {};
     const observedAt = Date.now();
-    for (const [slug, balance] of Object.entries(newBySlug)) {
-      const block = blockBySlug[slug];
-      const stamp = this.#balanceBlockBySlug.get(slug);
+    for (const [tokenId, balance] of Object.entries(newByTokenId)) {
+      const block = blockByTokenId[tokenId];
+      const stamp = this.#balanceBlockByTokenId.get(tokenId);
       if (block !== undefined && stamp && block < stamp.block
         && observedAt - stamp.observedAt < OLDER_POSITION_BLOCK_TIMEOUT) {
         continue;
       }
       if (block !== undefined) {
-        this.#balanceBlockBySlug.set(slug, {
+        this.#balanceBlockByTokenId.set(tokenId, {
           block: Math.max(stamp?.block ?? block, block), observedAt, source: 'socket',
         });
       }
-      if (!this.#balances || this.#balances[slug] !== balance) {
-        changedBySlug[slug] = balance;
+      if (!this.#balances || this.#balances[tokenId] !== balance) {
+        changedByTokenId[tokenId] = balance;
         if (block === undefined) {
-          this.#balanceBlockBySlug.delete(slug);
+          this.#balanceBlockByTokenId.delete(tokenId);
         }
       }
     }
 
-    const changedSlugs = Object.keys(changedBySlug);
-    if (!changedSlugs.length) {
+    const changedTokenIds = Object.keys(changedByTokenId);
+    if (!changedTokenIds.length) {
       return;
     }
 
-    // A genuine socket delta is the newest data at apply time, so its changed slugs are stamped now,
+    // A genuine socket delta is the newest data at apply time, so its changed tokenIds are stamped now,
     // both on the client clock and with the observation instant a later snapshot is ranked against.
     const version = ++this.#clock;
-    for (const slug of changedSlugs) {
-      this.#balanceVersionBySlug.set(slug, version);
-      this.#balanceAsOfBySlug.set(slug, observedAt);
+    for (const tokenId of changedTokenIds) {
+      this.#balanceVersionByTokenId.set(tokenId, version);
+      this.#balanceAsOfByTokenId.set(tokenId, observedAt);
     }
 
     this.#balances = {
       ...this.#balances,
-      ...changedBySlug,
+      ...changedByTokenId,
     };
     this.#updateListeners.runCallbacks(this.#balances, 'socket');
-  }
-
-  /** Removes the balances of the slugs, stamped as newer than any snapshot already fetched, so none brings them back */
-  #dropBalances(slugs: string[]) {
-    const version = ++this.#clock;
-    for (const slug of slugs) {
-      this.#balanceVersionBySlug.set(slug, version);
-      this.#balanceAsOfBySlug.delete(slug);
-      this.#balanceBlockBySlug.delete(slug);
-    }
-
-    if (!this.#balances || !slugs.some((slug) => slug in this.#balances!)) return;
-
-    const balances = { ...this.#balances };
-    for (const slug of slugs) {
-      delete balances[slug];
-    }
-    this.#balances = balances;
-    this.#updateListeners.runCallbacks(this.#balances, 'poll');
   }
 }
 
@@ -741,29 +677,15 @@ function buildCrosschainKey(network: ApiNetwork, chain: ApiChain, address: strin
   return `${network}:${chain}:${address.toLowerCase()}`;
 }
 
-function removeCrosschainSlugs(network: ApiNetwork, address: string, slugs: string[]) {
-  for (const slug of slugs) {
-    const crosschainKey = buildCrosschainKey(network, getChainBySlug(slug), address);
-    const entry = crosschainEntries.get(crosschainKey);
-    if (!entry || (!(slug in entry.balances) && !(slug in entry.blocks))) continue;
-
-    const balances = { ...entry.balances };
-    const blocks = { ...entry.blocks };
-    delete balances[slug];
-    delete blocks[slug];
-    crosschainEntries.set(crosschainKey, { ...entry, balances, blocks });
-  }
-}
-
-function balanceByTokenAddressToBySlug<T>(chain: ApiChain, byAddress: Record<string, T>) {
-  const bySlug: Record<string, T> = {};
+function balanceByTokenAddressToByTokenId<T>(chain: ApiChain, byAddress: Record<string, T>) {
+  const byTokenId: Record<string, T> = {};
 
   for (const [tokenAddress, balance] of Object.entries(byAddress)) {
-    const slug = tokenAddress === VIRTUAL_ADDRESS
-      ? getChainConfig(chain).nativeToken.slug
-      : buildTokenSlug(chain, tokenAddress);
-    bySlug[slug] = balance;
+    const tokenId = tokenAddress === VIRTUAL_ADDRESS
+      ? getChainConfig(chain).nativeToken.tokenId
+      : buildTokenId(chain, tokenAddress);
+    byTokenId[tokenId] = balance;
   }
 
-  return bySlug;
+  return byTokenId;
 }

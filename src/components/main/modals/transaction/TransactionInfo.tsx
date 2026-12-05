@@ -2,11 +2,13 @@ import type { ElementRef, TeactNode } from '../../../../lib/teact/teact';
 import React, { memo, useMemo } from '../../../../lib/teact/teact';
 
 import type {
+  ApiActivityPerpsDeposit,
   ApiBaseCurrency,
   ApiChain,
   ApiCurrencyRates,
   ApiNft,
   ApiStakingState,
+  ApiSwapCexLabel,
   ApiTokenWithPrice,
   ApiToncoinStakingState,
   ApiTransactionActivity,
@@ -19,16 +21,17 @@ import {
   TONCOIN,
 } from '../../../../config';
 import {
-  getIsActivityPendingForUser,
+  getIsActivityPending,
   isOurStakingTransaction,
   isScamTransaction,
+  PERPS_TRANSACTION_TYPES,
   shouldShowTransactionAddress,
 } from '../../../../util/activities';
-import { getAssetAmountPrecision } from '../../../../util/assetPrecision';
+import { getAssetAmountFractionDigits } from '../../../../util/assetPrecision';
 import { bigintAbs } from '../../../../util/bigint';
 import buildClassName from '../../../../util/buildClassName';
 import { getChainTitle } from '../../../../util/chain';
-import { formatRelativeHumanDateTime } from '../../../../util/dateFormat';
+import { formatDuration, formatRelativeHumanDateTime, SECOND } from '../../../../util/dateFormat';
 import { toDecimal } from '../../../../util/decimals';
 import { formatBaseCurrencyAmount } from '../../../../util/formatNumber';
 import { getLocalAddressName } from '../../../../util/getLocalAddressName';
@@ -36,6 +39,7 @@ import getTestId from '../../../../util/getTestId';
 import { toNativeDigits } from '../../../../util/nativeDigits';
 import { getIsTransactionWithPoisoning } from '../../../../util/poisoningHash';
 import { getIsNewStakeAllowed, getStakingStateStatus } from '../../../../util/staking';
+import { getCexProviderName, getCexTrackingUrl } from '../../../../util/swap/cex';
 import { ANIMATED_STICKERS_PATHS } from '../../../ui/helpers/animatedAssets';
 
 import useAppTheme from '../../../../hooks/useAppTheme';
@@ -57,7 +61,7 @@ import styles from './TransactionModal.module.scss';
 
 interface OwnProps {
   transaction?: ApiTransactionActivity;
-  tokensBySlug?: Record<string, ApiTokenWithPrice>;
+  tokensByTokenId?: Record<string, ApiTokenWithPrice>;
   savedAddresses?: SavedAddress[];
   nftsByAddress?: Record<string, ApiNft>;
   accounts?: Record<string, Account>;
@@ -87,13 +91,15 @@ interface OwnProps {
   onSendClick?: NoneToVoidFunction;
   onStartStakingClick?: NoneToVoidFunction;
   onUnstakeMoreClick?: NoneToVoidFunction;
-  onTokenClick?: (slug: string) => void;
+  onTokenClick?: (tokenId: string) => void;
   selectedExplorerIds?: Partial<Record<ApiChain, string>>;
 }
 
+const PERPS_DEPOSIT_CEX_LABEL: ApiSwapCexLabel = 'near-intents';
+
 function TransactionInfo({
   transaction,
-  tokensBySlug,
+  tokensByTokenId,
   savedAddresses,
   nftsByAddress,
   accounts,
@@ -135,7 +141,7 @@ function TransactionInfo({
     isIncoming,
     nft,
     status,
-    slug,
+    tokenId,
     token,
     chain,
     nativeToken,
@@ -151,7 +157,7 @@ function TransactionInfo({
     amount,
   } = useTransactionDetails({
     transaction,
-    tokensBySlug,
+    tokensByTokenId,
     nftsByAddress,
     accounts,
     savedAddresses,
@@ -206,13 +212,16 @@ function TransactionInfo({
   const isOurUnstaking = isOurStaking && transaction?.type === 'unstake';
   const isApproval = transaction?.type === 'approval';
   const isNftTransfer = Boolean(transaction?.nft);
-  const isAnyPending = transaction ? getIsActivityPendingForUser(transaction) : undefined;
+  const isPerpsTransfer = PERPS_TRANSACTION_TYPES.has(transaction?.type);
+  const perpsDeposit = transaction?.extra?.perpsDeposit;
+  // The fee is final once the chain confirms the transfer, whatever the transfer still waits for
+  const isFeeFinal = transaction ? !getIsActivityPending(transaction) : undefined;
   const isTransactionWithPoisoning = transaction && getIsTransactionWithPoisoning(transaction);
   const isScam = Boolean(transaction) && isScamTransaction(transaction);
   const shouldLoadDetails = transaction?.shouldLoadDetails;
 
   const stakingState = stakingStates?.find((staking): staking is ApiToncoinStakingState => {
-    return staking.tokenSlug === TONCOIN.slug && staking.balance > 0n;
+    return staking.tokenId === TONCOIN.tokenId && staking.balance > 0n;
   });
   const stakingStatus = stakingState && getStakingStateStatus(stakingState);
   const shouldRenderTransactionId = shouldRenderTransactionIdProp ?? (isActivityWithHash && Boolean(transactionUrl));
@@ -245,7 +254,7 @@ function TransactionInfo({
       <TransactionFee
         terms={isGaslessFee ? { token: fee } : { native: fee }}
         token={feeToken}
-        precision={isAnyPending ? 'approximate' : 'exact'}
+        precision={isFeeFinal ? 'exact' : 'approximate'}
         isLoading={shouldLoadDetails}
         className={styles.feeField}
       />
@@ -293,6 +302,30 @@ function TransactionInfo({
           textClassName={styles.comment}
         />
       </>
+    );
+  }
+
+  function renderPerpsDepositSwapId({ swapId, depositAddress, depositMemo }: ApiActivityPerpsDeposit) {
+    const trackingUrl = getCexTrackingUrl(PERPS_DEPOSIT_CEX_LABEL, {
+      transactionId: swapId,
+      payinAddress: depositAddress,
+      payinExtraId: depositMemo,
+    });
+
+    return (
+      <div className={buildClassName(styles.textFieldWrapper, styles.swapIdField)}>
+        <span className={styles.textFieldLabel}>
+          {lang('Swap ID for %provider%', { provider: getCexProviderName(PERPS_DEPOSIT_CEX_LABEL) })}
+        </span>
+        <InteractiveTextField
+          text={swapId}
+          textClassName={styles.cexTransactionId}
+          addressUrl={trackingUrl}
+          shareLink={trackingUrl}
+          copyNotification={lang('Swap ID Copied')}
+          noSavedAddress
+        />
+      </div>
     );
   }
 
@@ -350,14 +383,14 @@ function TransactionInfo({
       && stakingStatus === 'active';
     const buttons: TeactNode[] = [];
 
-    if (!isOurStaking && !isApproval && !isIncoming && !isNftTransfer && onSendClick) {
+    if (!isOurStaking && !isApproval && !isIncoming && !isNftTransfer && !isPerpsTransfer && onSendClick) {
       buttons.push(
         <Button onClick={onSendClick} className={styles.button}>
           {lang('Repeat')}
         </Button>,
       );
     }
-    if (isOurStaking && onStartStakingClick && getIsNewStakeAllowed(transaction?.slug)) {
+    if (isOurStaking && onStartStakingClick && getIsNewStakeAllowed(transaction?.tokenId)) {
       buttons.push(
         <Button
           onClick={onStartStakingClick}
@@ -381,7 +414,7 @@ function TransactionInfo({
   // A plain GRAM transfer gets the diamond and the hero layout; staking, contract calls and other typed
   // transactions keep the regular amount with its sign rules and status. Scam and failed transfers keep
   // the regular amount too, so their red marking stays.
-  const isGramHero = isGramDiamondEnabled && slug === TONCOIN.slug && !transaction?.type && !nft && !isScam
+  const isGramHero = isGramDiamondEnabled && tokenId === TONCOIN.tokenId && !transaction?.type && !nft && !isScam
     && status !== 'failed';
 
   return (
@@ -392,7 +425,10 @@ function TransactionInfo({
         <HeroAmount
           value={toDecimal(bigintAbs(amount!), TONCOIN.decimals)}
           decimals={TONCOIN.decimals}
-          fractionDigits={getAssetAmountPrecision(token ?? TONCOIN)}
+          fractionDigits={getAssetAmountFractionDigits(
+            token ?? TONCOIN,
+            toDecimal(bigintAbs(amount!), TONCOIN.decimals),
+          )}
           suffix={TONCOIN.symbol}
           baseCurrencyValue={token && formatBaseCurrencyAmount(amount!, baseCurrency, token, currencyRates)}
           isPositive={isIncoming}
@@ -486,6 +522,7 @@ function TransactionInfo({
       {renderEstimatedTime()}
       {renderFee()}
       {renderComment()}
+      {perpsDeposit && renderPerpsDepositSwapId(perpsDeposit)}
       {shouldRenderTransactionId && renderTransactionId()}
       {shouldRenderUnstakeTimer && renderUnstakeTimer()}
       {renderFooter()}
@@ -494,22 +531,8 @@ function TransactionInfo({
 }
 
 export function formatUtxoEtaForModal(lang: LangFn, etaSeconds: number) {
-  const duration = formatUtxoEtaDuration(lang, etaSeconds);
+  const duration = formatDuration(lang, Math.max(0, etaSeconds) * SECOND, Math.ceil);
   return lang('$utxo_estimated_time', duration);
-}
-
-function formatUtxoEtaDuration(lang: LangFn, etaSeconds: number) {
-  const seconds = Math.max(0, Math.ceil(etaSeconds));
-  if (seconds < 60) return lang('second', seconds, undefined, seconds);
-
-  const minutes = Math.ceil(seconds / 60);
-  if (minutes < 60) return lang('minute', minutes, undefined, minutes);
-
-  const hours = Math.ceil(minutes / 60);
-  if (hours < 24) return lang('hour', hours, undefined, hours);
-
-  const days = Math.ceil(hours / 24);
-  return lang('day', days, undefined, days);
 }
 
 function getCurrentAccountDomain(

@@ -14,26 +14,37 @@ public enum TokenPickerCategory: String, CaseIterable {
         }
     }
 
-    public static func getAvailableCategories(tokenSlugs: [String], hasFiat: Bool = false) -> [Self] {
-        let stablecoinSlugs = getStablecoinSlugs()
-        guard tokenSlugs.contains(where: { stablecoinSlugs.contains($0) }),
-              tokenSlugs.contains(where: { !stablecoinSlugs.contains($0) }) else { return [.all] }
+    public static func getAvailableCategories(tokenIds: [String], hasFiat: Bool = false) -> [Self] {
+        let stablecoinTokenIds = getStablecoinTokenIds()
+        guard tokenIds.contains(where: { stablecoinTokenIds.contains($0) }),
+              tokenIds.contains(where: { !stablecoinTokenIds.contains($0) }) else { return [.all] }
         return hasFiat ? allCases : [.all, .stablecoins, .tokens]
     }
 
-    public func shouldInclude(tokenSlug: String) -> Bool {
+    public func shouldInclude(tokenId: String) -> Bool {
         switch self {
         case .all: true
         case .fiat: false
-        case .stablecoins: getStablecoinSlugs().contains(tokenSlug)
-        case .tokens: !getStablecoinSlugs().contains(tokenSlug)
+        case .stablecoins: getStablecoinTokenIds().contains(tokenId)
+        case .tokens: !getStablecoinTokenIds().contains(tokenId)
         }
     }
 }
 
 public final class TokenPickerContentView: UIView, WSegmentedController.Delegate {
-    public let searchBar = TokenPickerSearchBar()
+    /// The home's search field, over the lists at the bottom, with its dictation, and the close button that cancels the
+    /// search
+    public let searchField = UniversalSearchFieldView(
+        configuration: .init(placeholder: lang("Search"), showsMicrophoneAtRest: true, keyboard: .search)
+    )
+    /// The search's text: typed, dictated, cleared or cancelled
+    public var onSearchTextChange: ((String) -> Void)?
     public private(set) var categories: [TokenPickerCategory] = []
+    /// The lists under the search field, which scroll their ends clear of it
+    private var searchedScrollViews: [UIScrollView] = []
+    private var searchLeadingConstraint: NSLayoutConstraint?
+    private var searchTrailingConstraint: NSLayoutConstraint?
+    private var searchBottomConstraint: NSLayoutConstraint?
     private weak var parent: UIViewController?
     private let makeCollectionView: (TokenPickerCategory) -> UICollectionView
     private var pages: [TokenPickerCategory: TokenPickerListController] = [:]
@@ -52,7 +63,7 @@ public final class TokenPickerContentView: UIView, WSegmentedController.Delegate
             leadingAnchor.constraint(equalTo: parent.view.leadingAnchor),
             trailingAnchor.constraint(equalTo: parent.view.trailingAnchor),
         ])
-        searchBar.install(in: self)
+        installSearchField()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -97,7 +108,7 @@ public final class TokenPickerContentView: UIView, WSegmentedController.Delegate
                 delegate: self
             )
             segmentedController = controller
-            insertSubview(controller, belowSubview: searchBar)
+            insertSubview(controller, belowSubview: searchField)
             NSLayoutConstraint.activate([
                 controller.leadingAnchor.constraint(equalTo: leadingAnchor),
                 controller.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -117,7 +128,12 @@ public final class TokenPickerContentView: UIView, WSegmentedController.Delegate
     public override func layoutSubviews() {
         super.layoutSubviews()
         paletteWidth?.constant = safeAreaLayoutGuide.layoutFrame.width
-        searchBar.updateContentInsets()
+        updateSearchedContentInsets()
+    }
+
+    public override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        applySearchPlacement()
     }
 
     public func updateEmptyState(_ isEmpty: Bool, for category: TokenPickerCategory) {
@@ -147,11 +163,82 @@ public final class TokenPickerContentView: UIView, WSegmentedController.Delegate
         PrivateAPI.setBottomPalette(of: parent.navigationItem, contentView: container)
     }
 
-    private func updateSearchScrollViews() {
-        let selectedId = segmentedController?.model.selectedItem?.id
-        let selected = selectedId.flatMap(TokenPickerCategory.init(rawValue:)) ?? .all
-        searchBar.setScrollViews(categories.compactMap { pages[$0]?.collectionView }, activeScrollView: pages[selected]?.collectionView)
+    private func installSearchField() {
+        searchField.compactAccessibilityIdentifier = "token_picker_search"
+        searchField.onTextChange = { [weak self] text in
+            self?.onSearchTextChange?(text)
+        }
+        searchField.onReturn = { [weak self] _ in
+            self?.searchField.endEditing()
+        }
+        // As the system's search bars show Cancel, the close button shows only while the search is edited
+        searchField.isCloseButtonShownOnlyWhileEditing = true
+        searchField.onCloseTap = { [weak self] in
+            self?.cancelSearch()
+        }
+        searchField.onEditingChange = { [weak self] _ in
+            self?.applySearchPlacement(animated: true)
+        }
+        addSubview(searchField)
+        let leading = searchField.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor)
+        let trailing = safeAreaLayoutGuide.trailingAnchor.constraint(equalTo: searchField.trailingAnchor)
+        let bottom = keyboardLayoutGuide.topAnchor.constraint(equalTo: searchField.bottomAnchor)
+        NSLayoutConstraint.activate([leading, trailing, bottom])
+        searchLeadingConstraint = leading
+        searchTrailingConstraint = trailing
+        searchBottomConstraint = bottom
+        applySearchPlacement()
     }
+
+    /// As on the home screen, the field rests on the toolbar's insets and widens over the keyboard while it is edited
+    private func applySearchPlacement(animated: Bool = false) {
+        let isEditing = searchField.isEditing
+        let sideInset = isEditing ? Self.searchEditingSideInset : Self.searchSideInset
+        let restingBottomInset = safeAreaInsets.bottom > 0 ? Self.searchHomeIndicatorInset : Self.searchEdgeInset
+        let bottomInset = isEditing ? Self.searchKeyboardSpacing : restingBottomInset
+        guard searchLeadingConstraint?.constant != sideInset || searchBottomConstraint?.constant != bottomInset else { return }
+        searchLeadingConstraint?.constant = sideInset
+        searchTrailingConstraint?.constant = sideInset
+        searchBottomConstraint?.constant = bottomInset
+        guard animated, window != nil else { return }
+        UIView.animate(withDuration: Self.searchPlacementDuration, delay: 0, options: [.curveEaseInOut, .beginFromCurrentState]) {
+            self.layoutIfNeeded()
+        }
+    }
+
+    /// The close button clears the search and puts the keyboard away
+    private func cancelSearch() {
+        if !searchField.text.isEmpty {
+            searchField.configuration.text = ""
+            onSearchTextChange?("")
+        }
+        searchField.endEditing()
+    }
+
+    private func updateSearchScrollViews() {
+        searchedScrollViews = categories.compactMap { pages[$0]?.collectionView }
+        updateSearchedContentInsets()
+    }
+
+    private func updateSearchedContentInsets() {
+        for scrollView in searchedScrollViews {
+            let searchFrame = searchField.convert(searchField.bounds, to: scrollView)
+            let bottomInset = max(0, scrollView.bounds.maxY - searchFrame.minY - scrollView.safeAreaInsets.bottom)
+            guard scrollView.contentInset.bottom != bottomInset else { continue }
+            scrollView.contentInset.bottom = bottomInset
+            scrollView.verticalScrollIndicatorInsets.bottom = bottomInset
+        }
+    }
+
+    /// The home toolbar's side insets, narrower over the keyboard
+    private static let searchSideInset: CGFloat = 28
+    private static let searchEditingSideInset: CGFloat = 8
+    /// The field's bottom: a little into the home indicator's area, or this far above the screen's edge without one,
+    /// and this far above the keyboard
+    private static let searchHomeIndicatorInset: CGFloat = -2
+    private static let searchEdgeInset: CGFloat = 16
+    private static let searchKeyboardSpacing: CGFloat = 10
+    private static let searchPlacementDuration: TimeInterval = 0.25
 
     public func segmentedController(scrollOffsetChangedTo progress: CGFloat) {
         updateSearchScrollViews()

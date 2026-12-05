@@ -19,6 +19,8 @@ final class AgentChatActions {
     /// The support sheet on screen, whose Call follows `canConfirmSupportRequest`
     private weak var supportConfirmation: UIAlertController?
     private var canConfirmSupportRequest: () -> Bool = { false }
+    /// The entry point the sheet on screen opened from, which a config can take away while the sheet asks
+    private var supportConfirmationEntryPoint: AgentSupportEntryPoint?
 
     init(
         model: AgentModel,
@@ -62,8 +64,26 @@ final class AgentChatActions {
 
     func makeOverflowMenu() -> UIMenu {
         var children: [UIMenuElement] = []
+        // Contact Support comes first while the chat offers it, dimmed while the chat can't ask
+        if model.isMenuSupportRequestVisible {
+            children.append(UIAction(
+                title: lang("$agent_support_contact"),
+                image: UIImage(systemName: "headphones"),
+                attributes: model.canRequestSupport ? [] : .disabled
+            ) { [weak self] _ in
+                self?.confirmMenuSupportRequest()
+            })
+        }
+        if model.canCloseSupport {
+            children.append(UIAction(
+                title: lang("$agent_support_close"),
+                image: UIImage(systemName: "xmark.circle")
+            ) { [weak self] _ in
+                self?.confirmSupportClosing()
+            })
+        }
         if model.canReportProblem {
-            children.append(UIAction(title: lang("Report a Problem"), image: UIImage(systemName: "flag")) { [weak self] _ in
+            children.append(UIAction(title: lang("Report a Problem"), image: UIImage(systemName: "ladybug")) { [weak self] _ in
                 self?.reportProblem(messageID: nil)
             })
         }
@@ -79,11 +99,14 @@ final class AgentChatActions {
         return UIMenu(children: children)
     }
 
-    /// Contact Support from the header's headset: the sheet asks, and Call sends the request
-    func confirmHeaderSupportRequest() {
+    /// Contact Support from the chat's menu: the sheet asks, and Call sends the request
+    func confirmMenuSupportRequest() {
         guard model.canRequestSupport else { return }
-        presentSupportConfirmation(canConfirm: { [weak model] in model?.canRequestSupport == true }) { [weak model] in
-            model?.requestSupport(source: .header)
+        presentSupportConfirmation(
+            entryPoint: .agentChatMenu,
+            canConfirm: { [weak model] in model?.canRequestSupport == true }
+        ) { [weak model] in
+            model?.requestSupport(source: .menu)
         }
     }
 
@@ -94,7 +117,10 @@ final class AgentChatActions {
         openThread: @escaping (ApiAgentV2ThreadSummary) -> Void
     ) {
         guard let model = model as? AgentV2Model, model.canRequestSupportFromHint else { return }
-        presentSupportConfirmation(canConfirm: { [weak model] in model?.canRequestSupportFromHint == true }) { [weak model] in
+        presentSupportConfirmation(
+            entryPoint: .agentStarterHint,
+            canConfirm: { [weak model] in model?.canRequestSupportFromHint == true }
+        ) { [weak model] in
             guard let model else { return }
             Task {
                 let outcome = await model.requestSupportFromStarterHint(hasStayedOnScreen: hasStayedOnScreen)
@@ -104,28 +130,70 @@ final class AgentChatActions {
         }
     }
 
-    /// Keeps the support sheet's Call enabled only while the chat can ask, as the chat changes under it
+    /// Keeps the support sheet's Call enabled only while the chat can ask, as the chat changes under it, and closes the
+    /// sheet once support, or the entry point it opened from, is off
     func updateSupportConfirmation() {
-        if let model = model as? AgentV2Model, !model.isAgentSupportEnabled {
+        if let model = model as? AgentV2Model, !model.isAgentSupportEnabled
+            || supportConfirmationEntryPoint.map({ !model.isSupportEntryPointEnabled($0) }) == true {
             supportConfirmation?.dismiss(animated: false)
         }
         AgentSupportRequest.findCallAction(in: supportConfirmation)?.isEnabled = canConfirmSupportRequest()
     }
 
-    private func presentSupportConfirmation(canConfirm: @escaping () -> Bool, onConfirm: @escaping () -> Void) {
+    /// Call checks again that `entryPoint` still opens in-app support, as the config can change while the sheet asks
+    private func presentSupportConfirmation(
+        entryPoint: AgentSupportEntryPoint,
+        canConfirm: @escaping () -> Bool,
+        onConfirm: @escaping () -> Void
+    ) {
         guard let viewController, viewController.presentedViewController == nil else { return }
         cancelDictation()
+        let canConfirmWithEntryPoint = { [weak model] in
+            // Only the server's chats follow the config's entry points
+            canConfirm() && (model as? AgentV2Model)?.isSupportEntryPointEnabled(entryPoint) != false
+        }
         let alert = AgentSupportRequest.makeConfirmation(
             hasWalletAddresses: (model as? AgentV2Model)?.hasSupportWalletAddresses == true,
-            canConfirm: canConfirm,
+            replyTime: (model as? AgentV2Model)?.supportReplyTime,
+            canConfirm: canConfirmWithEntryPoint,
             onConfirm: onConfirm
         )
-        canConfirmSupportRequest = canConfirm
+        canConfirmSupportRequest = canConfirmWithEntryPoint
+        supportConfirmationEntryPoint = entryPoint
         supportConfirmation = alert
         presentConfirmation(alert, viewController)
     }
 
     /// Asks to delete the chat with the thread list's confirmation, then deletes its thread as the list does
+    /// Close Request from the chat's menu: the alert asks, and Close closes support's request
+    func confirmSupportClosing() {
+        guard model.canCloseSupport, let viewController, viewController.presentedViewController == nil else { return }
+        cancelDictation()
+        let alert = UIAlertController(
+            title: lang("$agent_support_close_confirm_title"),
+            message: lang("$agent_support_close_confirm_text"),
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: lang("Cancel"), style: .cancel))
+        alert.addAction(UIAlertAction(title: lang("Close"), style: .destructive) { [weak self, model, showError] _ in
+            Task {
+                guard !(await model.closeSupport()) else { return }
+                self?.cancelDictation()
+                showError(DisplayError(text: lang("$agent_support_close_failed")))
+            }
+        })
+        presentConfirmation(alert, viewController)
+    }
+
+    /// Rates the latest closed support request from the line of its closing
+    func rateSupport(_ value: ApiAgentV2AnswerFeedback) {
+        Task { [weak self, model, showError] in
+            guard !(await model.rateSupport(value)) else { return }
+            self?.cancelDictation()
+            showError(DisplayError(text: lang("$agent_feedback_failed")))
+        }
+    }
+
     func confirmChatDeletion() {
         guard canDeleteChat, let viewController, viewController.presentedViewController == nil else { return }
         cancelDictation()
@@ -174,7 +242,7 @@ final class AgentChatActions {
             title: lang("Report a Problem"),
             message: lang(failedComment == nil ? "$agent_report_problem_description" : "$agent_report_problem_failed"),
             text: failedComment,
-            placeholder: lang("Optional"),
+            placeholder: lang("What went wrong?"),
             characterLimit: Self.problemReportCommentMaxLength,
             submitTitle: lang("Send")
         ) { [weak self] comment in

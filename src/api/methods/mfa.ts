@@ -1,5 +1,5 @@
 import type { SignedMfaRequest } from '../chains/ton/util/signer';
-import type { ApiAccountAny, ApiChain, ApiMfa, ApiTonWallet, OnApiUpdate } from '../types';
+import type { ApiAccountAny, ApiChain, ApiMfa, ApiMfaRecoveryState, ApiTonWallet, OnApiUpdate } from '../types';
 
 import { parseAccountId } from '../../util/account';
 import { logDebugError } from '../../util/logs';
@@ -27,6 +27,7 @@ const mfaConfirmationHandlers = new Map<string, MfaConfirmationHandler[]>();
 
 export function initMfa(_onUpdate: OnApiUpdate) {
   onUpdate = _onUpdate;
+  lastRecoveryByAccountId.clear();
 }
 
 /**
@@ -198,6 +199,8 @@ export async function refreshMfaState(accountId: string, enclaveToken?: string):
   return { changed, mfa: nextMfa };
 }
 
+const lastRecoveryByAccountId = new Map<string, string>();
+
 /**
  * Reports the MFA state when it changes the storage or differs from `reportedMfa`, the state this caller reported
  * before. The UI may lack MFA that the storage already has, so a comparison with the storage alone would never report
@@ -205,12 +208,21 @@ export async function refreshMfaState(accountId: string, enclaveToken?: string):
  */
 export async function refreshMfaStateAndNotify(accountId: string, reportedMfa?: ApiMfa | false) {
   const { changed, mfa } = await refreshMfaState(accountId);
-  if (changed || reportedMfa === undefined || !isSameMfa(reportedMfa || undefined, mfa)) {
+  const account = await fetchStoredChainAccount(accountId, 'ton');
+  const mfaRecovery = account.type === 'ton' || account.type === 'bip39'
+    ? (mfa ? await resolveMfa().fetchMfaRecoveryState(accountId, mfa.address).catch(() => undefined) : false as const)
+    : false as const;
+  const serialized = mfaRecovery === undefined ? undefined : JSON.stringify(mfaRecovery);
+  const isRecoveryChanged = serialized !== undefined && serialized !== lastRecoveryByAccountId.get(accountId);
+  if (serialized !== undefined) lastRecoveryByAccountId.set(accountId, serialized);
+  const isMfaChanged = changed || reportedMfa === undefined || !isSameMfa(reportedMfa || undefined, mfa);
+  if (isRecoveryChanged || isMfaChanged) {
     onUpdate({
       type: 'updateAccount',
       accountId,
       chain: 'ton',
-      mfa: mfa ?? false,
+      ...(isMfaChanged && { mfa: mfa ?? false }),
+      mfaRecovery,
     });
   }
 
@@ -243,4 +255,33 @@ async function setAccountExtensionAddress(
       },
     },
   );
+}
+
+export async function fetchMfaRecoveryState(accountId: string) {
+  const account = await fetchStoredChainAccount(accountId, 'ton');
+  if (account.type !== 'ton' && account.type !== 'bip39') return undefined;
+  return resolveMfa().fetchMfaRecoveryState(accountId);
+}
+
+export async function startOrFinishMfaRecovery(accountId: string, enclaveToken?: string, isFinishing = false) {
+  const result = await resolveMfa().startOrFinishMfaRecovery(accountId, enclaveToken, isFinishing);
+  if ('error' in result) return result;
+  const isStarting = !isFinishing && result.phase === 'inProgress';
+  await updateStoredWallet(accountId, 'ton', {
+    mfaRecoveryStartedHereUntil: isStarting ? result.blockedUntil : undefined,
+  });
+  if (result.phase === 'removed') await confirmMfaRemovalRequest(accountId);
+  return notifyRecovery(accountId, { ...result, isStartedHere: isStarting });
+}
+
+export async function cancelMfaRecovery(accountId: string, enclaveToken?: string) {
+  const result = await resolveMfa().cancelMfaRecovery(accountId, enclaveToken);
+  if ('error' in result) return result;
+  await updateStoredWallet(accountId, 'ton', { mfaRecoveryStartedHereUntil: undefined });
+  return notifyRecovery(accountId, { ...result, isStartedHere: false });
+}
+
+function notifyRecovery(accountId: string, state: ApiMfaRecoveryState) {
+  onUpdate({ type: 'updateAccount', accountId, chain: 'ton', mfaRecovery: state });
+  return state;
 }

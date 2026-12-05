@@ -48,7 +48,7 @@ export interface AgentV2WalletToolDispatcherDependencies {
     activity: ApiActivity,
     signal?: AbortSignal,
   ) => Promise<ApiActivity>;
-  getTokenBySlug?: (slug: string) => AgentV2HostAsset | undefined;
+  getTokenById?: (tokenId: string) => AgentV2HostAsset | undefined;
   refreshWalletHoldings?: RefreshWalletHoldings;
 }
 
@@ -64,7 +64,7 @@ export class AgentV2WalletToolDispatcher implements AgentV2ToolExecutor {
   async execute(toolCall: AgentToolCall, context: AgentV2ToolExecutionContext): Promise<AgentToolResultRequestV2> {
     const completedAt = new Date(this.now()).toISOString();
     const commonBase = {
-      protocolVersion: 3 as const,
+      protocolVersion: 4 as const,
       runId: context.runId,
       threadId: context.threadId,
       toolCallId: toolCall.id,
@@ -178,7 +178,7 @@ export class AgentV2WalletToolDispatcher implements AgentV2ToolExecutor {
       signal: context.signal,
       fetchPastActivities: this.dependencies.fetchPastActivities,
       fetchActivityDetails: this.dependencies.fetchActivityDetails,
-      getTokenBySlug: this.dependencies.getTokenBySlug,
+      getTokenById: this.dependencies.getTokenById,
       refreshWalletHoldings: this.dependencies.refreshWalletHoldings,
       authorityBinding: {
         accountDigest: authority.accountDigest,
@@ -209,7 +209,8 @@ export class AgentV2WalletToolDispatcher implements AgentV2ToolExecutor {
     }
     const isToolSupported = toolCall.name === 'wallet.data.query'
       ? this.dependencies.session.isWalletQueryAvailable()
-      : this.dependencies.session.buildContext().capabilities.features.includes('walletDirectory');
+      : this.dependencies.session.buildContext({ isAgentConsentAccepted: true })
+        .capabilities.features.includes('walletDirectory');
     if (!isToolSupported) {
       throw new WalletToolError('capability_unsupported', 'This wallet tool is not available.', false);
     }

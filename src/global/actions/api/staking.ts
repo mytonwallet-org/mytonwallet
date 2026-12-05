@@ -46,7 +46,7 @@ addActionHandler('switchStakingAccount', async (global, actions, { accountId, mo
     return;
   }
 
-  const prevTokenSlug = selectAccountStakingState(global, currentAccountId).tokenSlug;
+  const prevTokenId = selectAccountStakingState(global, currentAccountId).tokenId;
 
   const switchId = await switchAccount(global, accountId);
   if (!getIsAccountSwitchCurrent(switchId)) return;
@@ -57,11 +57,11 @@ addActionHandler('switchStakingAccount', async (global, actions, { accountId, mo
   setGlobal(global);
 
   // Prefer the new account's position for the same token, otherwise any position suitable for the mode
-  const sameTokenState = selectAccountStakingStateForToken(global, accountId, prevTokenSlug);
+  const sameTokenState = selectAccountStakingStateForToken(global, accountId, prevTokenId);
 
   function startStakingForAccount() {
     if (sameTokenState) {
-      actions.startStaking({ tokenSlug: prevTokenSlug });
+      actions.startStaking({ tokenId: prevTokenId });
     } else {
       actions.startStaking();
     }
@@ -106,23 +106,23 @@ addActionHandler('switchStakingAccount', async (global, actions, { accountId, mo
 });
 
 addActionHandler('startStaking', (global, actions, payload) => {
-  const { stakingId, tokenSlug, initialAmount } = payload || {};
+  const { stakingId, tokenId, initialAmount } = payload || {};
   const currentAccountId = selectCurrentAccountId(global)!;
   const states = selectAccountStakingStates(global, currentAccountId);
   const requestedState = stakingId
     ? states.find(({ id }) => id === stakingId)
-    : tokenSlug
-      ? selectAccountStakingStateForToken(global, currentAccountId, tokenSlug)
+    : tokenId
+      ? selectAccountStakingStateForToken(global, currentAccountId, tokenId)
       : selectAccountStakingState(global, currentAccountId);
   if (
-    (stakingId || tokenSlug)
-    && (!requestedState || (tokenSlug !== undefined && requestedState.tokenSlug !== tokenSlug))
+    (stakingId || tokenId)
+    && (!requestedState || (tokenId !== undefined && requestedState.tokenId !== tokenId))
   ) {
     return;
   }
 
-  const effectiveTokenSlug = requestedState?.tokenSlug;
-  if (!getIsNewStakeAllowed(effectiveTokenSlug)) {
+  const effectiveTokenId = requestedState?.tokenId;
+  if (!getIsNewStakeAllowed(effectiveTokenId)) {
     return;
   }
 
@@ -197,7 +197,7 @@ addActionHandler('submitStakingInitial', async (global, actions, payload) => {
   const state = selectAccountStakingState(global, currentAccountId);
 
   // The stake form can still be reached with a blocked current position, e.g. via a stale `stakingId`
-  if (!isUnstaking && !getIsNewStakeAllowed(state.tokenSlug)) {
+  if (!isUnstaking && !getIsNewStakeAllowed(state.tokenId)) {
     return;
   }
 
@@ -299,7 +299,7 @@ addActionHandler('submitStaking', withEnclaveSessionRelease(async (global, actio
         mfaRequestHash: result.mfaRequestHash,
       });
     } else {
-      const isLongUnstakeRequested = getIsLongUnstake(state, unstakeAmount);
+      const isLongUnstakeRequested = getIsLongUnstake(state, amount);
 
       global = updateAccountState(global, currentAccountId, { isLongUnstakeRequested });
       global = updateCurrentStaking(global, { state: StakingState.UnstakeComplete, mfaRequestHash: undefined });
@@ -495,10 +495,7 @@ addActionHandler('updateStakingMfaRequestStatus', async (global) => {
       break;
     }
     case StakingState.UnstakeConfirmMfa: {
-      const unstakeAmount = stakingState.type === 'nominators'
-        ? stakingState.balance
-        : global.currentStaking.tokenAmount!;
-      const isLongUnstakeRequested = getIsLongUnstake(stakingState, unstakeAmount);
+      const isLongUnstakeRequested = getIsLongUnstake(stakingState, global.currentStaking.amount);
 
       global = updateAccountState(global, currentAccountId, { isLongUnstakeRequested });
       global = updateCurrentStaking(global, {
@@ -536,9 +533,9 @@ addActionHandler('openStakingInfoOrStart', (global, actions) => {
   let stakingState = selectAccountStakingState(global, currentAccountId);
 
   // Prefer the currently viewed token over the last one selected in the modal, when it supports staking
-  const currentTokenSlug = selectAccountState(global, currentAccountId)?.currentTokenSlug;
-  if (currentTokenSlug && stakingState.tokenSlug !== currentTokenSlug) {
-    const activeTokenStakingState = selectAccountStakingStateForToken(global, currentAccountId, currentTokenSlug);
+  const currentTokenId = selectAccountState(global, currentAccountId)?.currentTokenId;
+  if (currentTokenId && stakingState.tokenId !== currentTokenId) {
+    const activeTokenStakingState = selectAccountStakingStateForToken(global, currentAccountId, currentTokenId);
     if (activeTokenStakingState) {
       global = updateAccountStaking(global, currentAccountId, { stakingId: activeTokenStakingState.id });
       setGlobal(global);

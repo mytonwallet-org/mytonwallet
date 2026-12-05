@@ -30,7 +30,8 @@ export function updateCurrentDomainLinking(
 
 /** replaceMap: keys - old (removed) activity ids, value - new (added) activity ids */
 export function replaceCurrentDomainRenewalId(global: GlobalState, replaceMap: Record<string, string>) {
-  return updateCurrentDomainRenewal(global, {
-    txId: replaceActivityId(global.currentDomainRenewal.txId, replaceMap),
-  });
+  const { txId } = global.currentDomainRenewal;
+  const newTxId = replaceActivityId(txId, replaceMap);
+
+  return newTxId === txId ? global : updateCurrentDomainRenewal(global, { txId: newTxId });
 }

@@ -23,10 +23,10 @@ public struct WcPayAmountDisplay: Equatable, Hashable, Codable, Sendable {
 public struct WcPayFiatAmount: Equatable, Hashable, Codable, Sendable {
     public var value: BigInt
     public var decimals: Int
-    public var slug: String
+    public var tokenId: String
 
     public var currency: MBaseCurrency? {
-        MBaseCurrency(rawValue: slug)
+        MBaseCurrency(rawValue: tokenId)
     }
 }
 
@@ -54,7 +54,7 @@ public struct WcPayPaymentOption: Equatable, Hashable, Codable, Sendable {
     public var id: String
     public var account: String
     public var amountValue: BigInt
-    public var slug: String?
+    public var tokenId: String?
     public var display: Display
     public var fiatAmount: WcPayFiatAmount?
     public var etaS: Int?

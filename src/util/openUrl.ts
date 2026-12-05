@@ -15,6 +15,12 @@ export type OpenUrlOptions = {
   title?: string;
   subtitle?: string;
   shouldSkipOverlayClose?: boolean;
+  reservedTab?: ReservedTab;
+};
+
+export type ReservedTab = {
+  navigate: (url: string) => void;
+  release: NoneToVoidFunction;
 };
 
 export async function openUrl(url: string, options?: OpenUrlOptions) {
@@ -22,12 +28,7 @@ export async function openUrl(url: string, options?: OpenUrlOptions) {
     url = `${url}#${buildSubprojectContext()}`;
   }
 
-  if (
-    !options?.isExternal
-    && url.startsWith('http')
-    && (isSubproject(url) || isInIframeWhitelist(url))
-    && !isTelegramUrl(url)
-  ) {
+  if (getIsInAppBrowserUrl(url, options?.isExternal)) {
     if (!options?.shouldSkipOverlayClose) {
       await closeAllOverlays();
     }
@@ -42,8 +43,47 @@ export async function openUrl(url: string, options?: OpenUrlOptions) {
       return;
     }
 
+    if (options?.reservedTab) {
+      options.reservedTab.navigate(url);
+      return;
+    }
+
     window.open(url, '_blank', 'noopener');
   }
+}
+
+/** Opens an empty tab while the click still allows it, for a page that opens after a request */
+export function reserveTab(): ReservedTab | undefined {
+  // `noopener` leaves no handle to the tab, so the opener is cleared before the page loads instead
+  const tab = window.open('', '_blank');
+  if (!tab) return undefined;
+
+  let isSettled = false;
+  return {
+    navigate(url) {
+      isSettled = true;
+      if (tab.closed) {
+        window.open(url, '_blank', 'noopener');
+        return;
+      }
+      // eslint-disable-next-line no-null/no-null
+      tab.opener = null;
+      tab.location.href = url;
+    },
+    release() {
+      if (isSettled) return;
+      isSettled = true;
+      tab.close();
+    },
+  };
+}
+
+/** The page opens in the in-app browser, not in a new tab or another app */
+export function getIsInAppBrowserUrl(url: string, isExternal?: boolean) {
+  return !isExternal
+    && url.startsWith('http')
+    && (isSubproject(url) || isInIframeWhitelist(url))
+    && !isTelegramUrl(url);
 }
 
 function buildSubprojectContext() {

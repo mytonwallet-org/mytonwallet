@@ -1,0 +1,107 @@
+name: Update store listing
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Store
+        type: choice
+        options: [ios, android, firefox]
+        required: true
+      variant:
+        description: App
+        type: choice
+        options: [mytonwallet, gram]
+        required: true
+      target:
+        description: iOS version or Android version code (required). Firefox version for version-specific fields (optional).
+        type: string
+        required: false
+      mode:
+        description: Listing fields (promotional_text is iOS only)
+        type: choice
+        options: [text, all, promotional_text]
+        required: true
+      firefox_dry_run:
+        description: Preview Firefox listing changes
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  update:
+    if: github.repository == 'mytonwallet-org/mytonwallet' && github.ref == 'refs/heads/master' && vars.PUBLISH_REPO != ''
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 40
+    concurrency:
+      group: ${{ inputs.platform }}-release-store-${{ inputs.variant }}
+      queue: max
+    env:
+      PUBLISH_REPO: ${{ vars.PUBLISH_REPO }}
+      APP_VARIANT: ${{ inputs.variant }}
+      LISTING_MODE: ${{ inputs.mode }}
+      LISTING_TARGET: ${{ inputs.target }}
+    steps:
+      - name: Validate the requested store update
+        env:
+          PLATFORM: ${{ inputs.platform }}
+          FIREFOX_DRY_RUN: ${{ inputs.firefox_dry_run }}
+        run: |
+          if [[ "$PLATFORM" == firefox && "$APP_VARIANT" != mytonwallet ]]; then
+            echo "::error::My Wallet is the only published Firefox add-on."; exit 1
+          fi
+          if [[ "$PLATFORM" != ios && "$LISTING_MODE" == promotional_text ]]; then
+            echo "::error::Promotional text is available only on iOS."; exit 1
+          fi
+          if [[ "$PLATFORM" != firefox && ( -z "$LISTING_TARGET" || "$FIREFOX_DRY_RUN" == true ) ]]; then
+            echo "::error::Mobile updates require an exact target and do not support Firefox preview mode."; exit 1
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/store-listings
+        with:
+          platform: ${{ inputs.platform }}
+          variant: ${{ inputs.variant }}
+          ssh-key: ${{ secrets.STORE_LISTINGS_READ_KEY }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: inputs.platform == 'firefox'
+        with:
+          node-version: ${{ vars.NODE_VERSION }}
+      - name: Update the Firefox listing
+        if: inputs.platform == 'firefox'
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.FIREFOX_API_KEY }}
+          WEB_EXT_API_SECRET: ${{ secrets.FIREFOX_API_SECRET }}
+          FIREFOX_EXTENSION_ID: ${{ vars.FIREFOX_EXTENSION_ID }}
+          LISTING_DRY_RUN: ${{ inputs.firefox_dry_run }}
+        run: node deploy/firefoxListing.mjs
+      - uses: ruby/setup-ruby@dded702b094698505298fa97dd589e6cd7f0db38 # v1.347.0
+        if: inputs.platform != 'firefox'
+        with:
+          ruby-version: '3.2'
+          bundler-cache: true
+          working-directory: mobile
+      - name: Update the App Store listing
+        if: inputs.platform == 'ios'
+        uses: ./.github/actions/ios-fastlane-asc
+        with:
+          lane: update_listing
+          auth-key-base64: ${{ secrets.IOS_AUTH_KEY_BASE64 }}
+          gram-auth-key-base64: ${{ secrets.IOS_GRAM_AUTH_KEY_BASE64 }}
+          key-id: ${{ vars.IOS_AUTH_KEY_ID }}
+          issuer-id: ${{ vars.IOS_AUTH_KEY_ISSUER_ID }}
+          gram-key-id: ${{ vars.IOS_GRAM_AUTH_KEY_ID }}
+          gram-issuer-id: ${{ vars.IOS_GRAM_AUTH_KEY_ISSUER_ID }}
+      - name: Stage the Google Play listing
+        if: inputs.platform == 'android'
+        working-directory: mobile/android
+        env:
+          PLAY_KEY: ${{ secrets.ANDROID_API_KEY_BASE64 }}
+        run: |
+          umask 077
+          export ANDROID_PLAY_JSON_KEY_FILE="$RUNNER_TEMP/listing-play.json"
+          trap 'rm -f "$ANDROID_PLAY_JSON_KEY_FILE"' EXIT
+          printf '%s' "$PLAY_KEY" | base64 --decode > "$ANDROID_PLAY_JSON_KEY_FILE"
+          unset PLAY_KEY
+          bash "$GITHUB_WORKSPACE/deploy/run_store_listing.sh" update_listing

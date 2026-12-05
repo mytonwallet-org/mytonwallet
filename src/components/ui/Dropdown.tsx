@@ -53,10 +53,12 @@ interface OwnProps<T extends string> {
   menuPositionY?: 'top' | 'bottom';
   disabled?: boolean;
   shouldTranslateOptions?: boolean;
-  onChange?: (value: T) => void;
   isLoading?: boolean;
   buttonPrefix?: TeactNode;
   testId?: string;
+  onChange?: (value: T) => void;
+  /** Opens a picker of the caller's own in place of the menu */
+  onOpen?: NoneToVoidFunction;
 }
 
 const ARROW_ICONS = {
@@ -84,14 +86,17 @@ function Dropdown<T extends string>({
   menuPositionY,
   disabled,
   shouldTranslateOptions,
-  onChange,
   isLoading = false,
   buttonPrefix,
   testId,
+  onChange,
+  onOpen,
 }: OwnProps<T>): TeactJsx {
   const [isMenuOpen, openMenu, closeMenu] = useFlag();
-  const withMenu = items.length > 1;
+  const withMenu = !onOpen && items.length > 1;
+  const isInteractive = withMenu || Boolean(onOpen);
   const isFullyInteractive = Boolean(label);
+  const open = onOpen ?? openMenu;
 
   const selectedItem = useMemo<DropdownItem<T>>(() => {
     let item = selectedValue !== undefined && items.find((i) => i.value === selectedValue);
@@ -116,33 +121,33 @@ function Dropdown<T extends string>({
 
   const fullClassName = buildClassName(
     className,
-    withMenu && styles.interactive,
+    isInteractive && styles.interactive,
     isFullyInteractive && styles.wide,
     isFullyInteractive && disabled && styles.disabled,
   );
   const buttonFullClassName = buildClassName(
     styles.button,
-    withMenu && styles.interactive,
-    withMenu && menuClassName,
+    isInteractive && styles.interactive,
+    isInteractive && menuClassName,
     theme && styles[theme],
     itemClassName,
     buttonClassName,
   );
 
   const buttonSuffix = useMemo(() => {
-    return withMenu && (
+    return isInteractive && (
       <i
         className={buildClassName(styles.buttonIcon, ARROW_ICONS[arrow])}
         aria-hidden
       />
     );
-  }, [withMenu, arrow]);
+  }, [isInteractive, arrow]);
 
   return (
     <div
       className={fullClassName}
       data-testid={testId}
-      onClick={isFullyInteractive && !disabled && withMenu ? openMenu : undefined}
+      onClick={isFullyInteractive && !disabled && isInteractive ? open : undefined}
     >
       {label && <span className={buildClassName(styles.label, labelClassName)}>{label}</span>}
 
@@ -158,7 +163,7 @@ function Dropdown<T extends string>({
           className={buttonFullClassName}
           iconClassName={buttonIconClassName}
           itemClassName={buildClassName('itemName', itemClassName)}
-          onClick={!isFullyInteractive && withMenu ? openMenu : undefined}
+          onClick={!isFullyInteractive && isInteractive ? open : undefined}
         />
       )}
 

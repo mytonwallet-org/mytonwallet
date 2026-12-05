@@ -8,8 +8,7 @@ jest.mock('./metadata', () => ({
 }));
 
 jest.mock('../../../common/tokens', () => ({
-  buildTokenSlug: jest.fn((chain: string, address: string) => `${chain}:${address}`),
-  getTokenBySlug: jest.fn().mockReturnValue({ slug: 'solana:mock', decimals: 9 }),
+  getTokenById: jest.fn().mockReturnValue({ tokenId: 'solana:mock', decimals: 9 }),
   updateTokens: jest.fn().mockResolvedValue(undefined),
 }));
 
@@ -18,7 +17,7 @@ const ATA_RENT = 2039280n;
 describe('parseTokenOperation', () => {
   const userAddress = 'UserAddress1111111111111111111111111111111' as Address;
   const otherAddress = 'OtherAddress222222222222222222222222222222' as Address;
-  const mintAddress = 'TokenMint333333333333333333333333333333333' as Address;
+  const mintAddress = 'k7FaK87WHGVXzkaoHb7CdVPgkKDQhZ29VLDeBVbDfYn' as Address;
 
   const staticAccountKeys = [userAddress, otherAddress, mintAddress];
 
@@ -93,7 +92,7 @@ describe('parseTokenOperation', () => {
     const result = await parseTokenOperation('mainnet', txMeta as any, userAddress, [otherAddress, userAddress]);
 
     expect((result as any)?.transfers).toEqual([
-      expect.objectContaining({ slug: `solana:${WSOL_MINT}`, amount: 2000n, isIncoming: true }),
+      expect.objectContaining({ tokenId: `solana:${WSOL_MINT}`, amount: 2000n, isIncoming: true }),
     ]);
   });
 
@@ -111,7 +110,7 @@ describe('parseTokenOperation', () => {
     const result = await parseTokenOperation('mainnet', txMeta as any, userAddress, staticAccountKeys);
 
     expect((result as any)?.transfers).toEqual([
-      expect.objectContaining({ slug: 'sol', amount: 1000000000n, isIncoming: true }),
+      expect.objectContaining({ tokenId: 'solana:native', amount: 1000000000n, isIncoming: true }),
     ]);
   });
 
@@ -134,8 +133,8 @@ describe('parseTokenOperation', () => {
     const result = await parseTokenOperation('mainnet', txMeta as any, userAddress, feePayerFirstKeys);
 
     expect((result as any)?.transfers).toEqual([
-      expect.objectContaining({ slug: `solana:${mintAddress}`, amount: 100n }),
-      expect.objectContaining({ slug: 'sol', amount: 1000000000n }),
+      expect.objectContaining({ tokenId: `solana:${mintAddress}`, amount: 100n }),
+      expect.objectContaining({ tokenId: 'solana:native', amount: 1000000000n }),
     ]);
   });
 
@@ -154,8 +153,8 @@ describe('parseTokenOperation', () => {
     const result = await parseTokenOperation('mainnet', txMeta as any, userAddress, staticAccountKeys);
 
     expect((result as any)?.transfers).toEqual([
-      expect.objectContaining({ slug: `solana:${mintAddress}`, amount: 100n, isIncoming: false }),
-      expect.objectContaining({ slug: 'sol', amount: 1000000n, isIncoming: false }),
+      expect.objectContaining({ tokenId: `solana:${mintAddress}`, amount: 100n, isIncoming: false }),
+      expect.objectContaining({ tokenId: 'solana:native', amount: 1000000n, isIncoming: false }),
     ]);
   });
 
@@ -194,8 +193,8 @@ describe('parseTokenOperation', () => {
       }, new Map([[3, rent], [4, rent]]));
 
       expect((result as any)?.transfers).toEqual([
-        expect.objectContaining({ slug: `solana:${mintAddress}`, amount: 200n }),
-        expect.objectContaining({ slug: 'sol', amount: rent }),
+        expect.objectContaining({ tokenId: `solana:${mintAddress}`, amount: 200n }),
+        expect.objectContaining({ tokenId: 'solana:native', amount: rent }),
       ]);
       expect((result as any)?.networkFee).toBe(5000n + rent);
     });
@@ -204,7 +203,7 @@ describe('parseTokenOperation', () => {
       const result = await parse(metaWithUserBalance(10000000n - 5000n - rent + 1000n), userPaidRent);
 
       expect((result as any)?.transfers).toEqual([
-        expect.objectContaining({ slug: `solana:${mintAddress}`, amount: 100n }),
+        expect.objectContaining({ tokenId: `solana:${mintAddress}`, amount: 100n }),
       ]);
       expect((result as any)?.networkFee).toBe(5000n + rent - 1000n);
     });
@@ -217,7 +216,7 @@ describe('parseTokenOperation', () => {
       }, userPaidRent);
 
       expect((result as any)?.transfers).toEqual([
-        expect.objectContaining({ slug: `solana:${WSOL_MINT}`, amount: 100n }),
+        expect.objectContaining({ tokenId: `solana:${WSOL_MINT}`, amount: 100n }),
       ]);
       expect((result as any)?.networkFee).toBe(5000n + rent);
     });
@@ -225,7 +224,7 @@ describe('parseTokenOperation', () => {
     it('should show SOL as a transfer when the account the user opens does not receive a sent token', async () => {
       const existingRecipient = { ...newRecipientAccount, accountIndex: 1 };
       const notReceiving = [
-        { ...newRecipientAccount, mint: 'OtherMint4444444444444444444444444444444444', uiTokenAmount: { amount: '5' } },
+        { ...newRecipientAccount, mint: 'p2Yicb86aZig616Eav2VWG9vuXR5mEqhtzshZYBxzsV', uiTokenAmount: { amount: '5' } },
         { ...newRecipientAccount, uiTokenAmount: { amount: '0' } },
       ];
 
@@ -237,8 +236,8 @@ describe('parseTokenOperation', () => {
         }, userPaidRent);
 
         expect((result as any)?.transfers).toEqual([
-          expect.objectContaining({ slug: `solana:${mintAddress}`, amount: 100n }),
-          expect.objectContaining({ slug: 'sol', amount: rent }),
+          expect.objectContaining({ tokenId: `solana:${mintAddress}`, amount: 100n }),
+          expect.objectContaining({ tokenId: 'solana:native', amount: rent }),
         ]);
         expect((result as any)?.networkFee).toBe(5000n);
       }
@@ -246,8 +245,8 @@ describe('parseTokenOperation', () => {
   });
 
   it('should parse a swap between two tokens', async () => {
-    const mintA = 'MintAAAAA111111111111111111111111111111111';
-    const mintB = 'MintBBBBB222222222222222222222222222222222';
+    const mintA = 'swqrv48gsrwpBFbftEwnP2vB4jckpvfGJfXkwaniLCC';
+    const mintB = 'ws91DX9HBAAxGW77BZs5FogRDwpRtcUpiLBpKdPTfWu';
 
     const txMeta = {
       ...baseMeta,
@@ -306,11 +305,11 @@ describe('parseTokenOperation', () => {
 
     const result = await parseTokenOperation('mainnet', txMeta as any, userAddress, staticAccountKeys);
 
-    expect((result as any)?.swap).toMatchObject({ from: 'sol', fromAmount: '9.99796072', toAmount: '3' });
+    expect((result as any)?.swap).toMatchObject({ from: 'solana:native', fromAmount: '9.99796072', toAmount: '3' });
   });
 
   it('should show SOL a token swap spends besides the fee, such as a tip, in the fee', async () => {
-    const mintB = 'MintBBBBB222222222222222222222222222222222';
+    const mintB = 'ws91DX9HBAAxGW77BZs5FogRDwpRtcUpiLBpKdPTfWu';
     const tip = 1230n;
     const txMeta = {
       ...baseMeta,
@@ -332,8 +331,8 @@ describe('parseTokenOperation', () => {
   });
 
   it('should leave rent a token swap refunds to the user out of its assets', async () => {
-    const mintB = 'MintBBBBB222222222222222222222222222222222';
-    const mintC = 'MintCCCCC333333333333333333333333333333333';
+    const mintB = 'ws91DX9HBAAxGW77BZs5FogRDwpRtcUpiLBpKdPTfWu';
+    const mintC = '21nS9Wz9sUTQ6MkcYUtnN8aSfPA26xJJP7zqshfzCzqc';
     const txMeta = {
       ...baseMeta,
       postBalances: [10000000n - 5000n + ATA_RENT, 10000000n, 0n],
@@ -355,7 +354,7 @@ describe('parseTokenOperation', () => {
   });
 
   it('should leave a swap that sends more than one asset to the unparsed preview', async () => {
-    const junkMint = 'JunkMint4444444444444444444444444444444444';
+    const junkMint = '25hjHpTATmkdET17ynDhf1MCuYNDn1z7wXfVw5iaxLAK';
     const wrapped = 2000000000n;
     const txMeta = {
       ...baseMeta,
@@ -375,7 +374,7 @@ describe('parseTokenOperation', () => {
   });
 
   it('should leave a swap that receives more than one asset to the unparsed preview', async () => {
-    const lpMint = 'LpMint55555555555555555555555555555555555555';
+    const lpMint = '29d2S7vB453rNYFdR5Ycwt7y9haRT5fwVwL9zTmBhfV2';
     const txMeta = {
       ...baseMeta,
       postBalances: [10000000n - 5000n + 3000000000n, 10000000n, 0n],

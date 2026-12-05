@@ -22,14 +22,20 @@ import {
   selectCurrentAccountId,
   selectCurrentAccountState,
   selectCurrentAccountTokens,
-  selectIsCurrentAccountViewMode,
+  selectIsCurrentAccountReadOnly,
 } from '../../global/selectors';
+import { getAssetAmountFractionDigits } from '../../util/assetPrecision';
 import buildClassName from '../../util/buildClassName';
 import { formatRelativeHumanDateTime } from '../../util/dateFormat';
 import { toBig, toDecimal } from '../../util/decimals';
 import { formatCurrency } from '../../util/formatNumber';
 import { openUrl } from '../../util/openUrl';
-import { getIsNewStakeAllowed, getStakingStateStatus, getUnstakeTime } from '../../util/staking';
+import {
+  getIsNewStakeAllowed,
+  getIsStakingUnstakeable,
+  getStakingStateStatus,
+  getUnstakeTime,
+} from '../../util/staking';
 import { ANIMATED_STICKERS_PATHS } from '../ui/helpers/animatedAssets';
 
 import useAppTheme from '../../hooks/useAppTheme';
@@ -64,7 +70,7 @@ interface StateProps {
   totalProfit: bigint;
   stakingHistory?: ApiStakingHistory;
   tokens?: UserToken[];
-  tokenBySlug?: Record<string, ApiTokenWithPrice>;
+  tokenByTokenId?: Record<string, ApiTokenWithPrice>;
   baseCurrency: ApiBaseCurrency;
   currencyRates: ApiCurrencyRates;
   theme: Theme;
@@ -74,8 +80,6 @@ interface StateProps {
 
 const UPDATE_UNSTAKE_DATE_INTERVAL_MS = 30000; // 30 sec
 const HISTORY_SCROLL_APPEARANCE_HEIGHT_PX = 640;
-const FRACTION_DIGITS = 2;
-
 function StakingInfoContent({
   states,
   stakingState,
@@ -83,7 +87,7 @@ function StakingInfoContent({
   totalProfit,
   stakingHistory,
   tokens,
-  tokenBySlug,
+  tokenByTokenId,
   baseCurrency,
   currencyRates,
   theme,
@@ -102,7 +106,7 @@ function StakingInfoContent({
 
   const {
     id: stakingId,
-    tokenSlug,
+    tokenId,
     balance: amount,
     annualYield = 0,
     unstakeRequestAmount,
@@ -112,10 +116,11 @@ function StakingInfoContent({
 
   const unstakeTime = getUnstakeTime(stakingState);
   const canBeClaimed = stakingState ? getStakingStateStatus(stakingState) === 'readyToClaim' : undefined;
+  const canBeUnstaked = stakingState ? getIsStakingUnstakeable(stakingState) : undefined;
 
   const token = useMemo(() => {
-    return tokenSlug ? tokens?.find(({ slug }) => tokenSlug === slug) : undefined;
-  }, [tokenSlug, tokens]);
+    return tokenId ? tokens?.find((candidate) => candidate.tokenId === tokenId) : undefined;
+  }, [tokenId, tokens]);
 
   const { decimals, symbol } = token ?? {};
 
@@ -129,7 +134,7 @@ function StakingInfoContent({
     isOpen: isLoading && isActive,
     withShouldRender: true,
   });
-  const tonToken = useMemo(() => tokens?.find(({ slug }) => slug === TONCOIN.slug), [tokens])!;
+  const tonToken = useMemo(() => tokens?.find(({ tokenId }) => tokenId === TONCOIN.tokenId), [tokens])!;
   const forceUpdate = useForceUpdate();
   const { height } = useWindowSize();
   const appTheme = useAppTheme(theme);
@@ -189,7 +194,7 @@ function StakingInfoContent({
   });
 
   const [selectedToken, selectableTokens] = useTokenDropdown({
-    tokenBySlug,
+    tokenByTokenId,
     states,
     shouldUseNominators,
     selectedStakingId: stakingId,
@@ -219,7 +224,11 @@ function StakingInfoContent({
         ),
         amount: (
           <strong>
-            {formatCurrency(toDecimal(unstakeRequestAmount ?? 0n, decimals), symbol!).replace(' ', '\u00A0')}
+            {formatCurrency(
+              toDecimal(unstakeRequestAmount ?? 0n, decimals),
+              symbol!,
+              getAssetAmountFractionDigits(token ?? {}, toDecimal(unstakeRequestAmount ?? 0n, decimals)),
+            ).replace(' ', '\u00A0')}
           </strong>
         ),
       });
@@ -251,7 +260,11 @@ function StakingInfoContent({
             {lang('$total', {
               value: (
                 <span className={styles.historyTotalValue}>
-                  {formatCurrency(toDecimal(totalProfit), TONCOIN.symbol)}
+                  {formatCurrency(
+                    toDecimal(totalProfit),
+                    TONCOIN.symbol,
+                    getAssetAmountFractionDigits(tonToken, toDecimal(totalProfit)),
+                  )}
                 </span>
               ),
             })}
@@ -357,69 +370,71 @@ function StakingInfoContent({
           {unstakeRequestAmount && unstakeRequestAmount > 0n && stakingType !== 'ethena'
             ? renderUnstakeDescription()
             : (
-              <>
-                <RichNumberField
-                  isSensitiveData
-                  isSensitiveDataHidden={isSensitiveDataHidden}
-                  sensitiveDataMaskSkin="purple"
-                  labelText={lang('Est. balance in a year')}
-                  zeroValue="..."
-                  value={balanceResult}
-                  decimals={decimals}
-                  suffix={symbol}
-                  className={styles.stakingBalance}
-                />
-                {stakingType === 'ethena' && !canBeClaimed && !!unstakeRequestAmount && renderUnstakeDescription()}
-                {!isViewMode && (
-                  <div
-                    className={buildClassName(
-                      styles.stakingInfoButtons,
-                      stakingType === 'ethena' && styles.stakingInfoButtonsAdaptiveWidth,
-                      !!unclaimedRewards && styles.stakingInfoButtonsWithMargin,
-                    )}
-                  >
-                    {getIsNewStakeAllowed(tokenSlug) && (
-                      <Button
-                        className={styles.stakingInfoButton}
-                        isPrimary
-                        isDisabled={isLoading}
-                        onClick={handleStakeClick}
-                      >
-                        {lang('Stake More')}
-                      </Button>
-                    )}
-                    {(stakingType !== 'ethena' || !canBeClaimed) && (
-                      <Button
-                        className={styles.stakingInfoButton}
-                        isDisabled={isLoading}
-                        onClick={handleUnstakeClick}
-                      >
-                        {lang(stakingType === 'ethena' ? 'Request Unstaking' : 'Unstake')}
-                      </Button>
-                    )}
-                    {canBeClaimed && (
-                      <Button
-                        className={styles.stakingInfoButton}
-                        isDisabled={isLoading}
-                        onClick={handleClaimClick}
-                      >
-                        {lang('Unstake %amount%', {
-                          amount: isSensitiveDataHidden
-                            ? `*** ${symbol}`
-                            : formatCurrency(toDecimal(unstakeRequestAmount!, decimals), symbol!, FRACTION_DIGITS),
-                        })}
-                      </Button>
-                    )}
-                  </div>
-                )}
-                {!isViewMode && isEthenaBoostAvailable && (
-                  <Button isText className={styles.checkEligibilityButton} onClick={handleCheckEligibility}>
-                    {lang('Check eligibility for max APY')}
-                  </Button>
-                )}
-                {!!unclaimedRewards && renderRewards()}
-              </>
+              <RichNumberField
+                isSensitiveData
+                isSensitiveDataHidden={isSensitiveDataHidden}
+                sensitiveDataMaskSkin="purple"
+                labelText={lang('Est. balance in a year')}
+                zeroValue="..."
+                value={balanceResult}
+                decimals={decimals}
+                suffix={symbol}
+                className={styles.stakingBalance}
+              />
             )}
+          {stakingType === 'ethena' && !canBeClaimed && !!unstakeRequestAmount && renderUnstakeDescription()}
+          {!isViewMode && (
+            <div
+              className={buildClassName(
+                styles.stakingInfoButtons,
+                stakingType === 'ethena' && styles.stakingInfoButtonsAdaptiveWidth,
+                !!unclaimedRewards && styles.stakingInfoButtonsWithMargin,
+              )}
+            >
+              {getIsNewStakeAllowed(tokenId) && (
+                <Button
+                  className={styles.stakingInfoButton}
+                  isPrimary
+                  isDisabled={isLoading}
+                  onClick={handleStakeClick}
+                >
+                  {lang('Stake More')}
+                </Button>
+              )}
+              {(stakingType !== 'ethena' || !canBeClaimed) && (
+                <Button
+                  className={styles.stakingInfoButton}
+                  isDisabled={isLoading || !canBeUnstaked}
+                  onClick={handleUnstakeClick}
+                >
+                  {lang(stakingType === 'ethena' ? 'Request Unstaking' : 'Unstake')}
+                </Button>
+              )}
+              {canBeClaimed && (
+                <Button
+                  className={styles.stakingInfoButton}
+                  isDisabled={isLoading}
+                  onClick={handleClaimClick}
+                >
+                  {lang('Unstake %amount%', {
+                    amount: isSensitiveDataHidden
+                      ? `*** ${symbol}`
+                      : formatCurrency(
+                        toDecimal(unstakeRequestAmount!, decimals),
+                        symbol!,
+                        getAssetAmountFractionDigits(token ?? {}, toDecimal(unstakeRequestAmount!, decimals)),
+                      ),
+                  })}
+                </Button>
+              )}
+            </div>
+          )}
+          {!isViewMode && isEthenaBoostAvailable && (
+            <Button isText className={styles.checkEligibilityButton} onClick={handleCheckEligibility}>
+              {lang('Check eligibility for max APY')}
+            </Button>
+          )}
+          {!!unclaimedRewards && renderRewards()}
         </div>
 
         {hasHistory && renderHistory()}
@@ -438,7 +453,7 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
   const accountId = selectCurrentAccountId(global);
   const {
     settings: { theme, isSensitiveDataHidden },
-    tokenInfo: { bySlug: tokenBySlug },
+    tokenInfo: { byTokenId: tokenByTokenId },
   } = global;
   const accountState = selectCurrentAccountState(global);
 
@@ -454,12 +469,12 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
     totalProfit,
     stakingHistory,
     tokens: selectCurrentAccountTokens(global),
-    tokenBySlug,
+    tokenByTokenId,
     baseCurrency: global.settings.baseCurrency,
     currencyRates: global.currencyRates,
     theme,
     shouldUseNominators: accountState?.staking?.shouldUseNominators,
     isSensitiveDataHidden,
-    isViewMode: selectIsCurrentAccountViewMode(global),
+    isViewMode: selectIsCurrentAccountReadOnly(global),
   };
 })(StakingInfoContent));

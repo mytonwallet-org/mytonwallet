@@ -116,6 +116,8 @@ public class IconView: UIView {
     }
     
     private(set) public var imageView: UIImageView!
+    /// Shows through the transparent parts of a loaded rounded-square image
+    public var roundedSquareBackgroundColor: UIColor = .black
         
     private var gradientLayer: CAGradientLayer!
     
@@ -147,7 +149,7 @@ public class IconView: UIView {
     private var currentAccountPlaceholder: MAccount?
     private var accountAvatarState: AccountAvatarState = .none
     private var accountAvatarRetryWorkItem: DispatchWorkItem?
-    private var cachedTokenSlug: String?
+    private var cachedTokenId: String?
     private var cachedTokenImageURL: String?
     private var tokenImageState: TokenImageState = .none
 
@@ -396,10 +398,12 @@ public class IconView: UIView {
         )
     }
 
-    public func config(with activity: ApiActivity, isTransactionConfirmation: Bool = false, hideMainIcon: Bool = false) {
+    /// `operationStatus`, the status of the long operation the activity started, takes the place of the activity's own
+    public func config(with activity: ApiActivity, isTransactionConfirmation: Bool = false, hideMainIcon: Bool = false,
+                       operationStatus: ActivityAccessoryStatus? = nil) {
         applyIconShape(.circle)
         resetAccountAvatarState()
-        cachedTokenSlug = nil
+        cachedTokenId = nil
         cachedTokenImageURL = nil
         tokenImageState = .none
         cachedActivityId = activity.id
@@ -418,28 +422,33 @@ public class IconView: UIView {
             imageView.contentMode = .scaleAspectFit
             imageView.image = hideMainIcon ? nil : .airBundle(image)
         }
-        
-        if let accessoryStatus = activityAccessoryStatus(for: activity), !isTransactionConfirmation {
-            setChainSize(18, borderWidth: 1.667, horizontalOffset: 2 + 1.667, verticalOffset: 2 + 1.667)
-            switch accessoryStatus {
-            case .pending:
-                chainAccessoryView.configurePending()
-            case .pendingTrusted:
-                chainAccessoryView.configurePendingTrusted()
-            case .failed:
-                chainAccessoryView.configureError()
-            case .hold:
-                chainAccessoryView.configureHold()
-            case .expired:
-                chainAccessoryView.configureExpired()
-            }
-            chainAccessoryView.isHidden = false
-            chainAccessoryView.alpha = 1
-            chainAccessoryView.transform = .identity
-            updateChainAccessoryMask()
-        } else {
-            self.hideChainAccessoryViewAnimated()
+
+        configureActivityAccessory(isTransactionConfirmation ? nil : operationStatus ?? activityAccessoryStatus(for: activity))
+    }
+
+    /// The mark of an activity's status in the corner of its icon, such as the clock of one in progress; nil takes it away
+    public func configureActivityAccessory(_ status: ActivityAccessoryStatus?) {
+        guard let status else {
+            hideChainAccessoryViewAnimated()
+            return
         }
+        setChainSize(18, borderWidth: 1.667, horizontalOffset: 2 + 1.667, verticalOffset: 2 + 1.667)
+        switch status {
+        case .pending:
+            chainAccessoryView.configurePending()
+        case .pendingTrusted:
+            chainAccessoryView.configurePendingTrusted()
+        case .failed:
+            chainAccessoryView.configureError()
+        case .hold:
+            chainAccessoryView.configureHold()
+        case .expired:
+            chainAccessoryView.configureExpired()
+        }
+        chainAccessoryView.isHidden = false
+        chainAccessoryView.alpha = 1
+        chainAccessoryView.transform = .identity
+        updateChainAccessoryMask()
     }
     
     private func hideChainAccessoryViewAnimated() {
@@ -476,13 +485,13 @@ public class IconView: UIView {
             updateChainAccessoryMask()
         }
         
-        let tokenSlug = token?.slug
+        let tokenId = token?.tokenId
         let tokenImageURL = token?.image?.nilIfEmpty
-        let tokenChanged = cachedTokenSlug != tokenSlug
+        let tokenChanged = cachedTokenId != tokenId
         let imageChanged = cachedTokenImageURL != tokenImageURL
         let shouldCancelAccountImageLoad = cachedAccountAvatarURL != nil || accountAvatarState == .loading
         resetAccountAvatarState(cancelDownload: shouldCancelAccountImageLoad)
-        cachedTokenSlug = tokenSlug
+        cachedTokenId = tokenId
         cachedTokenImageURL = tokenImageURL
         if tokenChanged || imageChanged {
             imageView.kf.cancelDownloadTask()
@@ -507,7 +516,7 @@ public class IconView: UIView {
             return
         }
         imageView.contentMode = .scaleAspectFill
-        guard token.slug != STAKED_TON_SLUG else {
+        guard token.tokenId != STAKED_TON_TOKEN_ID else {
             configAsStakedToken(
                 inWalletTokensList: isWalletView,
                 token: token,
@@ -520,7 +529,7 @@ public class IconView: UIView {
         applyAccessory(
             stakingAccessory: stakingAccessory,
             legacyPercentFallback: isStaking && !isWalletView,
-            chain: shouldShowChain && !token.isNative ? token.chain : nil
+            chain: shouldShowChain && !token.isNative && !token.isVenueToken ? token.chain : nil
         )
     }
     
@@ -530,7 +539,7 @@ public class IconView: UIView {
         }
 
         applyIconShape(.circle)
-        cachedTokenSlug = nil
+        cachedTokenId = nil
         cachedTokenImageURL = nil
         currentAccountPlaceholder = account
         let avatarURL = account?.telegramAvatarUrl
@@ -576,7 +585,7 @@ public class IconView: UIView {
     public func config(with earnHistoryItem: MStakingHistoryItem) {
         applyIconShape(.circle)
         resetAccountAvatarState()
-        cachedTokenSlug = nil
+        cachedTokenId = nil
         cachedTokenImageURL = nil
         tokenImageState = .none
         hideTokenLoadingPlaceholder()
@@ -593,7 +602,7 @@ public class IconView: UIView {
     public func config(with image: UIImage?, tintColor: UIColor? = nil) {
         applyIconShape(.rectangle)
         resetAccountAvatarState()
-        cachedTokenSlug = nil
+        cachedTokenId = nil
         cachedTokenImageURL = nil
         tokenImageState = .none
         hideTokenLoadingPlaceholder()
@@ -636,7 +645,7 @@ public class IconView: UIView {
         }
 
         resetAccountAvatarState()
-        cachedTokenSlug = nil
+        cachedTokenId = nil
         cachedTokenImageURL = nil
         tokenImageState = .none
         hideTokenLoadingPlaceholder()
@@ -937,7 +946,7 @@ public class IconView: UIView {
         switch tokenImageState {
         case .loaded:
             guard imageView.image != nil else {
-                log.error("token icon loaded state missing image slug=\(token.slug, .public) symbol=\(token.symbol, .public) url=\(url.absoluteString, .public)")
+                log.error("token icon loaded state missing image tokenId=\(token.tokenId, .public) symbol=\(token.symbol, .public) url=\(url.absoluteString, .public)")
                 tokenImageState = .none
                 configureTokenImage(token: token, tokenChanged: tokenChanged, imageChanged: imageChanged)
                 return
@@ -960,10 +969,10 @@ public class IconView: UIView {
                 tokenChanged: tokenChanged,
                 imageChanged: imageChanged
             )
-            let tokenSlug = token.slug
+            let tokenId = token.tokenId
             let tokenImageURL = token.image?.nilIfEmpty
             imageView.kf.setImage(with: url, placeholder: nil, options: options) { [weak self] result in
-                guard let self, self.cachedTokenSlug == tokenSlug, self.cachedTokenImageURL == tokenImageURL else { return }
+                guard let self, self.cachedTokenId == tokenId, self.cachedTokenImageURL == tokenImageURL else { return }
                 switch result {
                 case .success:
                     self.tokenImageState = .loaded
@@ -971,7 +980,7 @@ public class IconView: UIView {
                     self.hideTokenPlaceholder()
                 case .failure(let error):
                     guard !error.isTaskCancelled else { return }
-                    log.error("token icon image load failed slug=\(token.slug, .public) symbol=\(token.symbol, .public) url=\(url.absoluteString, .public) error=\(error, .public)")
+                    log.error("token icon image load failed tokenId=\(token.tokenId, .public) symbol=\(token.symbol, .public) url=\(url.absoluteString, .public) error=\(error, .public)")
                     self.tokenImageState = .failed
                     self.hideTokenLoadingPlaceholder()
                     self.showTokenPlaceholder(for: token)
@@ -1011,7 +1020,7 @@ public class IconView: UIView {
         if iconShape == .roundedSquare, imageView.image.map(Self.isRoundArtwork) == true {
             applyIconShape(.circle)
         }
-        imageView.backgroundColor = iconShape == .roundedSquare ? .black
+        imageView.backgroundColor = iconShape == .roundedSquare ? roundedSquareBackgroundColor
             : imageView.image.map(Self.isDarkGlyph) == true ? Self.darkGlyphBackingColor : .clear
     }
 
@@ -1079,6 +1088,19 @@ public class IconView: UIView {
         tokenPlaceholderBorderLayer.borderColor = Self.tokenPlaceholderBorderColor.cgColor
         tokenPlaceholderBorderLayer.cornerRadius = iconCornerRadius
         tokenPlaceholderBorderLayer.cornerCurve = iconShape == .roundedSquare ? .continuous : .circular
+    }
+
+    /// The token's picture as this view loads it, for places that take an image rather than a view, such as native menus
+    static func loadTokenImage(_ token: ApiToken) async -> UIImage? {
+        let imageURLString = token.image?.nilIfEmpty
+        guard let url = validTokenImageURL(from: imageURLString) else { return nil }
+        let options = tokenImageOptions(
+            url: url,
+            tokenImageURL: imageURLString,
+            tokenChanged: true,
+            imageChanged: true
+        )
+        return try? await KingfisherManager.shared.retrieveImage(with: url, options: options).image
     }
 
     private static func validTokenImageURL(from string: String?) -> URL? {

@@ -6,8 +6,8 @@ import { SwapErrorType, SwapType } from '../../../global/types';
 
 import { ANIMATION_END_DELAY } from '../../../config';
 import buildClassName from '../../../util/buildClassName';
-import { formatCurrencySimple } from '../../../util/formatNumber';
 import getTestId from '../../../util/getTestId';
+import { formatSwapLimit } from '../helpers/formatSwapLimit';
 import { resolveSwapError } from '../helpers/resolveSwapError';
 
 import { useThrottledSignal } from '../../../hooks/useAsyncResolvers';
@@ -121,11 +121,11 @@ function SwapSubmitButton({
         return lang('Too Small Amount');
       case SwapErrorType.ChangellyMinSwap:
         return lang('Minimum amount', {
-          value: formatCurrencySimple(limits?.fromMin ?? '0', tokenIn?.symbol ?? '', tokenIn?.decimals),
+          value: formatSwapLimit(tokenIn, limits?.fromMin ?? '0', true),
         });
       case SwapErrorType.ChangellyMaxSwap:
         return lang('Maximum amount', {
-          value: formatCurrencySimple(limits?.fromMax ?? '0', tokenIn?.symbol ?? '', tokenIn?.decimals),
+          value: formatSwapLimit(tokenIn, limits?.fromMax ?? '0'),
         });
     }
   }

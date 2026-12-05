@@ -132,17 +132,17 @@ function Portfolio({
   const stakedAmount = useMemo(() => {
     if (!stakingStates?.length || !tokens?.length) return 0;
 
-    const priceBySlug = new Map<string, number>();
-    const decimalsBySlug = new Map<string, number>();
+    const priceByTokenId = new Map<string, number>();
+    const decimalsByTokenId = new Map<string, number>();
     for (const token of tokens) {
-      priceBySlug.set(token.slug, token.price);
-      decimalsBySlug.set(token.slug, token.decimals);
+      priceByTokenId.set(token.tokenId, token.price);
+      decimalsByTokenId.set(token.tokenId, token.decimals);
     }
 
     let total = 0;
     for (const state of stakingStates) {
-      const price = priceBySlug.get(state.tokenSlug);
-      const decimals = decimalsBySlug.get(state.tokenSlug);
+      const price = priceByTokenId.get(state.tokenId);
+      const decimals = decimalsByTokenId.get(state.tokenId);
       if (price === undefined || decimals === undefined) continue;
 
       total += toBig(getFullStakingBalance(state), decimals).mul(price).toNumber();

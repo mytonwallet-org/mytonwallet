@@ -10,9 +10,9 @@ struct ChainTokenVisibilityTests {
     func `dust and unpriced tokens follow the wallet token setting`(hidesTokensWithNoCost: Bool) {
         let visible = visibleChains(
             walletTokens: [
-                token(TON_USDT_SLUG, balance: 1_000_000),
-                token(ETH_USDT_MAINNET_SLUG, balance: 1),
-                token(SOLANA_SLUG, balance: 1_000_000),
+                token(TON_USDT_TOKEN_ID, balance: 1_000_000),
+                token(ETH_USDT_MAINNET_TOKEN_ID, balance: 1),
+                token(SOLANA_TOKEN_ID, balance: 1_000_000),
             ],
             hidesTokensWithNoCost: hidesTokensWithNoCost
         )
@@ -23,8 +23,8 @@ struct ChainTokenVisibilityTests {
     @Test(arguments: [9_999, 10_000, 10_001])
     func `chain eligibility matches the wallet token cent boundary`(balance: Int) {
         let visible = visibleChains(walletTokens: [
-            token(TON_USDT_SLUG, balance: 1_000_000),
-            token(ETH_USDT_MAINNET_SLUG, balance: BigInt(balance)),
+            token(TON_USDT_TOKEN_ID, balance: 1_000_000),
+            token(ETH_USDT_MAINNET_TOKEN_ID, balance: BigInt(balance)),
         ])
 
         #expect(visible == (balance > 10_000 ? [.ton, .ethereum] : [.ton]))
@@ -34,7 +34,7 @@ struct ChainTokenVisibilityTests {
     func `all filtered balances use the empty wallet fallback`(isGramWallet: Bool) {
         let visible = visibleChains(
             walletTokens: [
-                token(ETH_USDT_MAINNET_SLUG, balance: 1),
+                token(ETH_USDT_MAINNET_TOKEN_ID, balance: 1),
                 token("solana-spam", balance: 1_000_000),
             ],
             isGramWallet: isGramWallet
@@ -51,12 +51,12 @@ struct ChainTokenVisibilityTests {
     @Test(arguments: [false, true])
     func `manually hidden wallet tokens do not enable their chain`(hidesTokensWithNoCost: Bool) {
         var preferences = MAssetsAndActivityData.empty
-        preferences.saveTokenHidden(slug: ETH_USDT_MAINNET_SLUG, isStaking: false, isHidden: true)
+        preferences.saveTokenHidden(tokenId: ETH_USDT_MAINNET_TOKEN_ID, isStaking: false, isHidden: true)
 
         let visible = visibleChains(
             walletTokens: [
-                token(TON_USDT_SLUG, balance: 1_000_000),
-                token(ETH_USDT_MAINNET_SLUG, balance: 1_000_000),
+                token(TON_USDT_TOKEN_ID, balance: 1_000_000),
+                token(ETH_USDT_MAINNET_TOKEN_ID, balance: 1_000_000),
             ],
             preferences: preferences,
             hidesTokensWithNoCost: hidesTokensWithNoCost
@@ -68,12 +68,12 @@ struct ChainTokenVisibilityTests {
     @Test
     func `imported dust keeps the same exemption as the wallet token list`() {
         var preferences = MAssetsAndActivityData.empty
-        preferences.saveImportedToken(slug: ETH_USDT_MAINNET_SLUG)
+        preferences.saveImportedToken(tokenId: ETH_USDT_MAINNET_TOKEN_ID)
 
         let visible = visibleChains(
             walletTokens: [
-                token(TON_USDT_SLUG, balance: 1_000_000),
-                token(ETH_USDT_MAINNET_SLUG, balance: 1),
+                token(TON_USDT_TOKEN_ID, balance: 1_000_000),
+                token(ETH_USDT_MAINNET_TOKEN_ID, balance: 1),
             ],
             preferences: preferences
         )
@@ -84,11 +84,11 @@ struct ChainTokenVisibilityTests {
     @Test(arguments: [false, true])
     func `staking follows wallet visibility including the low value exemption`(isHidden: Bool) {
         var preferences = MAssetsAndActivityData.empty
-        preferences.saveTokenHidden(slug: TONCOIN_SLUG, isStaking: true, isHidden: isHidden)
+        preferences.saveTokenHidden(tokenId: TONCOIN_TOKEN_ID, isStaking: true, isHidden: isHidden)
 
         let visible = visibleChains(
-            walletTokens: [token(ETH_USDT_MAINNET_SLUG, balance: 1_000_000)],
-            walletStaked: [MTokenBalance(tokenSlug: TONCOIN_SLUG, balance: 1, isStaking: true)],
+            walletTokens: [token(ETH_USDT_MAINNET_TOKEN_ID, balance: 1_000_000)],
+            walletStaked: [MTokenBalance(tokenId: TONCOIN_TOKEN_ID, balance: 1, isStaking: true)],
             preferences: preferences
         )
 
@@ -99,8 +99,8 @@ struct ChainTokenVisibilityTests {
     func `zero balance visible tokens do not enable additional chains`() {
         let visible = visibleChains(
             walletTokens: [
-                token(TON_USDT_SLUG, balance: 1_000_000),
-                token(ETH_USDT_MAINNET_SLUG, balance: 0),
+                token(TON_USDT_TOKEN_ID, balance: 1_000_000),
+                token(ETH_USDT_MAINNET_TOKEN_ID, balance: 0),
             ],
             hidesTokensWithNoCost: false
         )
@@ -108,8 +108,8 @@ struct ChainTokenVisibilityTests {
         #expect(visible == [.ton])
     }
 
-    private func token(_ slug: String, balance: BigInt) -> MTokenBalance {
-        MTokenBalance(tokenSlug: slug, balance: balance, isStaking: false)
+    private func token(_ tokenId: String, balance: BigInt) -> MTokenBalance {
+        MTokenBalance(tokenId: tokenId, balance: balance, isStaking: false)
     }
 
     private func visibleChains(

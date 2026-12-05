@@ -1,6 +1,6 @@
 //
 //  IntroView.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by nikstar on 04.09.2025.
 //
@@ -107,6 +107,7 @@ struct IntroView: View {
         .padding(.horizontal, 16)
         .contentShape(.capsule)
         .buttonStyle(.borderless)
+        .accessibilityIdentifier("intro_more_about")
     }
     
     var legalNotice: some View {

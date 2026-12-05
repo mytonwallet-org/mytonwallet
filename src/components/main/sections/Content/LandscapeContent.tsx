@@ -57,14 +57,14 @@ interface StateProps {
   currentCollection?: ApiNftCollection;
   selectedNfts?: ApiNft[];
   activeContentTab?: ContentTab;
-  currentTokenSlug?: string;
+  currentTokenId?: string;
   currentToken?: UserToken;
   blacklistedNftAddresses?: string[];
   whitelistedNftAddresses?: string[];
   areUnverifiedNftsHidden?: boolean;
   states?: ApiStakingState[];
   hasVesting: boolean;
-  alwaysHiddenSlugs?: string[];
+  alwaysHiddenItemIds?: string[];
   activityReturnContentTab?: ContentTab;
   selectedNftsToHide?: {
     addresses: string[];
@@ -86,12 +86,12 @@ function LandscapeContent({
   selectedNftsToHide,
   states,
   hasVesting,
-  alwaysHiddenSlugs,
+  alwaysHiddenItemIds,
   activeContentTab,
   activityReturnContentTab,
   currentSiteCategoryId,
   collectionTabs,
-  currentTokenSlug,
+  currentTokenId,
   currentToken,
   onStakedTokenClick,
 }: OwnProps & StateProps) {
@@ -122,10 +122,10 @@ function LandscapeContent({
     activeContentTab,
     activityReturnContentTab,
     currentCollection,
-    currentTokenSlug,
+    currentTokenId,
     states,
     hasVesting,
-    alwaysHiddenSlugs,
+    alwaysHiddenItemIds,
     tokensCount,
   });
 
@@ -301,7 +301,7 @@ function TokenSlideContent({ token, isActive, children }: {
   return (
     <>
       <TokenSummary
-        key={token.slug}
+        key={token.tokenId}
         token={token}
         isActive={isActive}
         onHeightChange={handleSummaryHeightChange}
@@ -318,7 +318,7 @@ export default memo(
       const {
         activeContentTab,
         activityReturnContentTab,
-        currentTokenSlug,
+        currentTokenId,
         blacklistedNftAddresses,
         whitelistedNftAddresses,
         selectedNftsToHide,
@@ -339,7 +339,7 @@ export default memo(
         vestingInfo?.length && calcVestingAmountByStatus(vestingInfo, ['frozen', 'ready']) !== '0',
       );
       const states = accountId ? selectAccountStakingStates(global, accountId) : undefined;
-      const alwaysHiddenSlugs = selectCurrentAccountSettings(global)?.alwaysHiddenSlugs;
+      const alwaysHiddenItemIds = selectCurrentAccountSettings(global)?.alwaysHiddenItemIds;
 
       return {
         byChain: selectCurrentAccount(global)?.byChain,
@@ -349,17 +349,17 @@ export default memo(
         tokensCount,
         activeContentTab,
         activityReturnContentTab,
-        currentTokenSlug,
+        currentTokenId,
         blacklistedNftAddresses,
         whitelistedNftAddresses,
         areUnverifiedNftsHidden: global.settings.areUnverifiedNftsHidden,
         selectedNftsToHide,
         states,
         hasVesting,
-        alwaysHiddenSlugs,
+        alwaysHiddenItemIds,
         currentSiteCategoryId,
         collectionTabs,
-        currentToken: currentTokenSlug ? selectUserTokenMemoized(global, currentTokenSlug) : undefined,
+        currentToken: currentTokenId ? selectUserTokenMemoized(global, currentTokenId) : undefined,
       };
     },
     (global, _, stickToFirst) => stickToFirst(selectCurrentAccountId(global)),

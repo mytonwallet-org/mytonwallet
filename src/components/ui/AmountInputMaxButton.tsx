@@ -2,6 +2,7 @@ import React, { memo } from '../../lib/teact/teact';
 
 import type { ApiToken } from '../../api/types';
 
+import { getAssetAmountFractionDigits } from '../../util/assetPrecision';
 import buildClassName from '../../util/buildClassName';
 import { toDecimal } from '../../util/decimals';
 import { formatCurrency, formatCurrencySimple } from '../../util/formatNumber';
@@ -15,7 +16,7 @@ import styles from './AmountInputMaxButton.module.scss';
 
 interface OwnProps {
   maxAmount?: bigint;
-  token?: Pick<ApiToken, 'symbol' | 'decimals'>;
+  token?: Pick<ApiToken, 'symbol' | 'decimals' | 'precision'> & { priceUsd?: number };
   isLoading?: boolean;
   isSensitiveDataHidden?: boolean;
   /** If true, the label will say "All" instead of "Max" and all the amount digits will be shown (made for unstaking) */
@@ -49,7 +50,7 @@ function AmountInputMaxButton({
         ? `*** ${token.symbol}`
         : isAllMode
           ? formatCurrencySimple(maxAmount, token.symbol, token.decimals)
-          : formatCurrency(toDecimal(maxAmount, token.decimals), token.symbol);
+          : formatMaxAmount(token, maxAmount);
 
   const transitionKey = useTransitionActiveKey([!content, token?.symbol, isLoading, isSensitiveDataHidden]);
 
@@ -82,3 +83,8 @@ function AmountInputMaxButton({
 }
 
 export default memo(AmountInputMaxButton);
+
+function formatMaxAmount(token: NonNullable<OwnProps['token']>, maxAmount: bigint) {
+  const amount = toDecimal(maxAmount, token.decimals);
+  return formatCurrency(amount, token.symbol, getAssetAmountFractionDigits(token, amount));
+}

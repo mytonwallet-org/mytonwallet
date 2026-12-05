@@ -1,0 +1,924 @@
+@use "../../styles/mixins";
+
+@use "../agent/agentBubble";
+
+@use "../agent/agentHeader";
+
+@use "../agent/agentMark";
+
+@use "../agent/agentSkeleton";
+
+@use "../agent/agentSurface";
+
+// The stream keeps to the width of a message on a wide screen
+$streamMaxWidth: agentBubble.$maxWidth;
+// The pinned bar is 50 px tall, 4 px from the header's top and bottom
+$headerRowHeight: 3.625rem;
+$dayLineHeight: 2.25rem;
+$sideInset: 1rem;
+$avatarSize: 2.5rem;
+$avatarTextSpacing: 0.625rem;
+$textLineHeight: 1.25rem;
+$paragraphGap: 0.375rem;
+// How far down a digest's box the Agent's gradient melts into its fill, as on mobile
+$digestGlowHeight: 9.375rem;
+
+.root {
+  @include agentHeader.variables;
+
+  position: relative;
+
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+
+  background-color: var(--agent-background);
+
+  @include agentSurface.card-corners;
+}
+
+.scroll {
+  --agent-news-header-row-height: #{$headerRowHeight};
+
+  overflow-anchor: none;
+
+  position: relative;
+
+  overflow-x: hidden;
+  overflow-y: auto;
+  flex: 1;
+
+  min-height: 0;
+  padding-bottom: 1.5rem;
+
+  :global(html.with-bottombar) & {
+    padding-bottom: calc(1.5rem + var(--bottombar-height));
+  }
+}
+
+// Without digests to pin the header collapses, and the days stick right under the top
+.scrollHeaderCollapsed {
+  --agent-news-header-row-height: 0rem;
+}
+
+// The header stays at the top over the posts, on the band the mobile apps draw there: the page's see-through color
+// under the safe area, fading out by the header's bottom, over the posts that scroll under it
+.headerBand {
+  position: sticky;
+  z-index: 3;
+  top: 0;
+
+  padding-top: var(--header-padding-top);
+
+  background-image: linear-gradient(to bottom, var(--agent-background-blur) var(--header-padding-top), transparent);
+}
+
+.header {
+  max-width: $streamMaxWidth;
+  margin: 0 auto;
+}
+
+.headerRow {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+
+  height: $headerRowHeight;
+  padding: 0.25rem $sideInset;
+}
+
+// The pinned digests on glass, with the switch to the digests at the bar's end
+.bar {
+  position: relative;
+
+  overflow: hidden;
+  display: flex;
+  flex: 1;
+  align-items: center;
+
+  min-width: 0;
+  height: 3.125rem;
+  padding-inline-end: 0.4375rem;
+  border-radius: 1.5625rem;
+
+  @include agentSurface.glass-capsule;
+}
+
+.barContent {
+  display: flex;
+  flex: 1;
+  align-items: center;
+
+  min-width: 0;
+  height: 100%;
+}
+
+// The pinned digest's text fades in as its skeleton gives way, as a chat's messages come out of theirs
+.barContentRevealed {
+  animation: bar-content-appear 220ms ease-out;
+
+  :global(html.animation-level-0) & {
+    animation: none;
+  }
+}
+
+@keyframes bar-content-appear {
+  from {
+    opacity: 0;
+  }
+}
+
+// The pinned digest's stripe and lines as skeletons, where they stand once the digests load
+.barSkeleton {
+  display: flex;
+  gap: 0.625rem;
+  align-items: center;
+
+  width: 100%;
+  height: 100%;
+  padding-inline: 1.125rem 0.875rem;
+}
+
+.barSkeletonStripe {
+  flex-shrink: 0;
+
+  width: 0.125rem;
+  height: 2.25rem;
+  border-radius: 0.0625rem;
+
+  opacity: 0.25;
+  background-color: var(--color-accent);
+}
+
+.barSkeletonLines {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.375rem;
+
+  min-width: 0;
+}
+
+.barSkeletonTitle {
+  width: 35%;
+}
+
+.barSkeletonText {
+  width: 85%;
+}
+
+.barToggle {
+  cursor: var(--custom-cursor, pointer);
+
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+
+  width: 2.25rem;
+  height: 2.25rem;
+  // The pinned digest's text, which keeps 14 px off its own end, comes up to 4 px from the switch, as on mobile
+  margin-inline-start: -0.625rem;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+
+  color: var(--color-accent);
+
+  background: none;
+
+  @include mixins.transition("background-color 150ms, color 150ms");
+
+  @include mixins.is-not-mobile() {
+    // It takes the accent's hover colour, as Back in the header does, under the pointer on a desktop and under a press
+    // on a phone
+    &:hover {
+      color: var(--color-accent-button-background-hover);
+    }
+  }
+
+  @include mixins.is-mobile() {
+    &:active {
+      color: var(--color-accent-button-background-hover);
+      transition: none;
+    }
+  }
+
+  &:focus-visible {
+    box-shadow: 0 0 0 0.125rem var(--color-accent-10o);
+  }
+}
+
+// The switch over the digests' skeletons, which have none to switch to yet, keeps its room in the bar
+.barToggleHidden {
+  visibility: hidden;
+}
+
+// Where the switch stands at the bar's end, without the bar
+.barToggleAlone {
+  display: flex;
+  flex: 1;
+  justify-content: flex-end;
+  padding-inline-end: 0.4375rem;
+}
+
+// Selected, its fill takes the accent's hover colour in place of its icon
+.barToggleSelected {
+  color: var(--color-accent-button-text);
+  background-color: var(--color-accent);
+
+  @include mixins.is-not-mobile() {
+    &:hover {
+      color: var(--color-accent-button-text);
+      background-color: var(--color-accent-button-background-hover);
+    }
+  }
+
+  @include mixins.is-mobile() {
+    &:active {
+      color: var(--color-accent-button-text);
+      background-color: var(--color-accent-button-background-hover);
+    }
+  }
+}
+
+// The digests' target in the bar's switch, as large as on mobile
+.headerIcon {
+  width: 1.5rem;
+  height: 1.5rem;
+
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+}
+
+.stream {
+  position: relative;
+  max-width: $streamMaxWidth;
+  margin: 0 auto;
+}
+
+// A day of posts, under a line that splits the hairline between the posts, which stays under the header as its posts
+// scroll, as Telegram's dates do
+.dayGroup {
+  position: relative;
+
+  &::before {
+    content: "";
+
+    position: absolute;
+    top: calc(#{$dayLineHeight} / 2);
+    inset-inline: $sideInset;
+
+    height: 0.0625rem;
+
+    background-color: var(--color-separator);
+  }
+}
+
+// The newest day goes without a line over the first post, and a post leaves its hairline to the day's line or the line
+// under the new posts that follows it
+.dayGroup:first-of-type::before,
+.postNoSeparator::after {
+  display: none;
+}
+
+.dayLine {
+  pointer-events: none;
+
+  position: sticky;
+  z-index: 2;
+  top: calc(var(--header-padding-top) + var(--agent-news-header-row-height));
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  height: $dayLineHeight;
+}
+
+// The size, the insets and the bold day of a chat's date capsule, on the glass of the Agent's capsules
+.dayCapsule {
+  @include agentBubble.service-line;
+
+  border-radius: 6.25rem;
+  font-weight: 700;
+
+  @include agentSurface.glass-capsule;
+
+  @include mixins.is-not-mobile() {
+    padding-inline: 0.5625rem;
+    font-size: 0.75rem;
+  }
+}
+
+.post {
+  cursor: var(--custom-cursor, pointer);
+
+  isolation: isolate;
+  position: relative;
+
+  display: flex;
+  gap: $avatarTextSpacing;
+
+  padding-top: 0.75rem;
+  padding-inline: 0.75rem $sideInset;
+
+  // The post takes the pointer and its light across the whole feed, past the column's margins, which the feed's scroll
+  // clips
+  &::before {
+    content: "";
+
+    position: absolute;
+    z-index: -1;
+    inset-block: 0;
+    inset-inline: -100vmax;
+
+    @include mixins.transition("background-color 150ms");
+  }
+
+  @include mixins.is-not-mobile() {
+    &:hover::before {
+      background-color: var(--color-interactive-item-hover);
+    }
+  }
+
+  @include mixins.is-mobile() {
+    // A phone lights the post as it is pressed, where a desktop keeps the pointer's light. A press on the post's own
+    // buttons and links lights those alone; browsers without `:has()` light the post too.
+    &:active::before {
+      background-color: var(--color-interactive-drop-down-menu-active);
+    }
+
+    &:active:has(button:active, a:active, [role="button"]:active)::before {
+      background-color: transparent;
+    }
+  }
+
+  &::after {
+    content: "";
+
+    position: absolute;
+    bottom: 0;
+    inset-inline: $sideInset;
+
+    height: 0.0625rem;
+
+    background-color: var(--color-separator);
+  }
+}
+
+// The post lifts on a card of its own while its menu shows, without its hairline
+.postWithMenu {
+  z-index: 1;
+  border-radius: var(--border-radius-default);
+  background-color: var(--agent-background);
+
+  &::before,
+  &::after {
+    display: none;
+  }
+}
+
+.side {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 0.5rem;
+  align-items: center;
+
+  width: $avatarSize;
+}
+
+.avatar {
+  width: $avatarSize;
+  height: $avatarSize;
+}
+
+// An emoji takes four sevenths of the avatar, as in the chat list
+.avatarEmoji {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  border-radius: 50%;
+
+  font-size: calc(#{$avatarSize} * 4 / 7);
+  line-height: 1;
+  color: #FFFFFF;
+
+  background: linear-gradient(to bottom, var(--start-color) 0%, var(--end-color) 100%);
+}
+
+.time {
+  font-size: 0.6875rem;
+  line-height: 1rem;
+  color: var(--color-gray-2);
+  text-align: center;
+  white-space: nowrap;
+}
+
+.content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+
+  min-width: 0;
+
+  font-size: 0.9375rem;
+  line-height: $textLineHeight;
+  color: var(--color-black);
+  overflow-wrap: anywhere;
+}
+
+// The app's regular text already takes Nunito Sans's lightest loaded weight, 600, so the headline stands out from the
+// text as its bold words do
+.headline {
+  margin: 0;
+
+  font-size: inherit;
+  font-weight: 700;
+  line-height: inherit;
+  color: var(--color-black);
+}
+
+// A chat's unread dot in the Agent's gradient after the headline of a post that came since the user last read the feed
+.unreadDot {
+  display: inline-block;
+
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-inline-start: 0.375rem;
+  border-radius: 50%;
+
+  vertical-align: 0.125rem;
+
+  background: agentMark.$radialGradient;
+}
+
+.bodyFrame {
+  position: relative;
+  margin-top: $paragraphGap;
+}
+
+.body {
+  overflow: hidden;
+}
+
+.paragraph {
+  margin: 0;
+  white-space: pre-line;
+}
+
+.paragraph:not(:last-child) {
+  margin-bottom: $paragraphGap;
+}
+
+// A collapsed post ends at its last line shown with Expand in the accent color, over the text it covers
+.expand {
+  position: absolute;
+  bottom: 0;
+  inset-inline-end: 0;
+
+  padding-inline-start: 1.5rem;
+
+  background: linear-gradient(to right, transparent, var(--agent-background) 1.5rem);
+
+  :global(html[dir="rtl"]) & {
+    background: linear-gradient(to left, transparent, var(--agent-background) 1.5rem);
+  }
+}
+
+// Expand alone shows the post whole, taking clicks a little around it, as on mobile, where they would otherwise open
+// the discussion
+.expandButton {
+  cursor: var(--custom-cursor, pointer);
+
+  position: relative;
+
+  padding: 0;
+  border: none;
+
+  font: inherit;
+  color: var(--color-accent);
+
+  background: none;
+  outline: none;
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset: -0.625rem;
+  }
+
+  &:focus-visible {
+    border-radius: 0.25rem;
+    box-shadow: 0 0 0 0.125rem var(--color-accent-10o);
+  }
+}
+
+// The picture fills a 16:9 frame, which keeps the post's height as it loads, edged with the separator's hairline
+.pictureFrame {
+  overflow: hidden;
+
+  aspect-ratio: 16 / 9;
+  width: 100%;
+  margin-top: 0.625rem;
+  border-radius: 0.75rem;
+
+  background-color: var(--color-separator);
+  box-shadow: inset 0 0 0 0.0625rem var(--color-separator);
+}
+
+.picture {
+  cursor: var(--custom-cursor, pointer);
+
+  display: block;
+
+  width: 100%;
+  height: 100%;
+
+  object-fit: cover;
+}
+
+// A digest's title and its count of news in the suggestions' gradient, as on its post in the discussion
+.digestHeader {
+  --agent-digest-gradient-angle: 90deg;
+
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  width: fit-content;
+
+  :global(html[dir="rtl"]) & {
+    --agent-digest-gradient-angle: 270deg;
+  }
+}
+
+.digestTitle {
+  width: fit-content;
+
+  color: transparent;
+
+  background-image: linear-gradient(var(--agent-digest-gradient-angle, 90deg), #005DAF 0%, #007BA5 40%, #7D2EBA 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+
+  :global(html.theme-dark) & {
+    background-image: linear-gradient(var(--agent-digest-gradient-angle, 90deg), #6DADE6 0%, #5EB6D4 40%, #C48CEE 100%);
+  }
+}
+
+// How many news the digest covers, in the title's gradient, muted to the grey's contrast. The gradient runs across the
+// title's width, so the count takes the title's colours where the two lines overlap.
+.digestMeta {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.125rem;
+  color: transparent;
+
+  background-image: linear-gradient(
+    var(--agent-digest-gradient-angle, 90deg),
+    rgba(0, 93, 175, 0.65) 0%,
+    rgba(0, 123, 165, 0.65) 40%,
+    rgba(125, 46, 186, 0.65) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+
+  :global(html.theme-dark) & {
+    background-image: linear-gradient(
+      var(--agent-digest-gradient-angle, 90deg),
+      rgba(109, 173, 230, 0.9) 0%,
+      rgba(94, 182, 212, 0.9) 40%,
+      rgba(196, 140, 238, 0.9) 100%
+    );
+  }
+}
+
+// A digest's headlines in a box edged with the separator's hairline, as the post's picture is, with no fill of its own,
+// and the Agent's gradient over its top melting away into the page, as on iOS and Android
+.digestBox {
+  --digest-sheen: rgba(255, 255, 255, 0.7);
+  --digest-glow: linear-gradient(
+    111deg,
+    rgba(0, 136, 255, 0.12) 0%,
+    rgba(0, 190, 255, 0.18) 48%,
+    rgba(182, 86, 255, 0.14) 100%
+  );
+
+  isolation: isolate;
+  position: relative;
+
+  overflow: hidden;
+
+  margin-top: 0.625rem;
+  padding: 0.125rem 0 0.25rem;
+  border-radius: 1rem;
+
+  &::before {
+    pointer-events: none;
+    content: "";
+
+    position: absolute;
+    z-index: -1;
+    top: 0;
+    inset-inline: 0;
+
+    height: $digestGlowHeight;
+
+    background-image: var(--digest-glow), linear-gradient(var(--digest-sheen), var(--digest-sheen));
+
+    mask-image: linear-gradient(to bottom, black 0%, rgba(0, 0, 0, 0.55) 45%, transparent 100%);
+  }
+
+  // Over the headlines and the gradient, so the gradient doesn't dim it
+  &::after {
+    pointer-events: none;
+    content: "";
+
+    position: absolute;
+    inset: 0;
+
+    border-radius: inherit;
+
+    box-shadow: inset 0 0 0 0.0625rem var(--color-separator);
+  }
+
+  :global(html.theme-dark) & {
+    --digest-sheen: transparent;
+    --digest-glow: linear-gradient(
+      111deg,
+      rgba(0, 136, 255, 0.18) 0%,
+      rgba(0, 190, 255, 0.24) 48%,
+      rgba(182, 86, 255, 0.2) 100%
+    );
+  }
+}
+
+// Discuss, then the sources and Share at the row's end
+
+.actions {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  justify-content: space-between;
+
+  padding: 0.5rem 0 0.75rem;
+}
+
+// Discuss on a quiet pill, its title and mark a little softer than the text, so it stays out of the news's way
+.discuss {
+  cursor: var(--custom-cursor, pointer);
+  user-select: none;
+
+  display: flex;
+  gap: 0.375rem;
+  align-items: center;
+
+  min-width: 0;
+  height: 2rem;
+  padding: 0 0.875rem 0 0.625rem;
+  border: none;
+  border-radius: 1rem;
+
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--color-black);
+
+  background-color: rgba(0, 0, 0, 0.05);
+
+  @include mixins.transition("transform 200ms, opacity 200ms");
+
+  :global(html.theme-dark) & {
+    background-color: rgba(255, 255, 255, 0.08);
+  }
+
+  @include mixins.is-not-mobile() {
+    &:hover {
+      opacity: 0.75;
+    }
+  }
+
+  @include mixins.is-mobile() {
+    &:active {
+      transform: scale(0.94);
+      opacity: 0.75;
+      transition: none;
+    }
+  }
+
+  &:focus-visible {
+    box-shadow: 0 0 0 0.125rem var(--color-accent-10o);
+  }
+}
+
+// Continuing a discussion the user has written in stands out in the accent color, on a tint of it
+.discussContinued {
+  color: var(--color-accent);
+
+  &,
+  :global(html.theme-dark) & {
+    background-color: var(--color-accent-10o);
+  }
+}
+
+.discussMark {
+  flex-shrink: 0;
+  width: 1.125rem;
+  height: 1.125rem;
+  opacity: 0.75;
+}
+
+.discussAvatar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: 50%;
+
+  font-size: 0.6875rem;
+  line-height: 1;
+  color: #FFFFFF;
+
+  background: linear-gradient(to bottom, var(--start-color) 0%, var(--end-color) 100%);
+}
+
+.discussAvatarMark {
+  width: 0.75rem;
+  height: 0.75rem;
+}
+
+.discussLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.actionButtons {
+  display: flex;
+  flex-shrink: 0;
+  gap: 0.25rem;
+  align-items: center;
+
+  margin-inline-end: -0.5rem;
+}
+
+// An icon in the secondary color, with room around it for a finger
+.actionButton {
+  cursor: var(--custom-cursor, pointer);
+
+  display: flex;
+  gap: 0.25rem;
+  align-items: center;
+
+  height: 2.25rem;
+  padding: 0 0.5rem;
+  border: none;
+  border-radius: 1.125rem;
+
+  font-size: 0.9375rem;
+  font-weight: 500;
+  color: var(--color-gray-2);
+
+  background: none;
+
+  @include mixins.transition("opacity 200ms");
+
+  @include mixins.is-not-mobile() {
+    &:hover {
+      opacity: 0.6;
+    }
+  }
+
+  @include mixins.is-mobile() {
+    &:active {
+      opacity: 0.4;
+      transition: none;
+    }
+  }
+
+  &:focus-visible {
+    box-shadow: 0 0 0 0.125rem var(--color-accent-10o);
+  }
+}
+
+// Large enough to make out at a glance on a desktop screen as well as on a phone
+.actionIcon {
+  font-size: 1.5rem;
+}
+
+// Under the posts that came since the user last read the feed
+.caughtUp {
+  display: flex;
+  gap: 0.625rem;
+  align-items: center;
+
+  padding: 0.5rem $sideInset;
+
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.125rem;
+  color: var(--color-gray-2);
+  white-space: nowrap;
+
+  &::before,
+  &::after {
+    content: "";
+    flex: 1;
+    height: 0.0625rem;
+    background-color: var(--color-separator);
+  }
+}
+
+.failure {
+  padding: 0.75rem $sideInset 0;
+}
+
+.empty {
+  padding: 3rem $sideInset;
+  font-size: 0.9375rem;
+  color: var(--color-gray-2);
+  text-align: center;
+}
+
+.scrollButton {
+  bottom: 1.25rem;
+
+  :global(html.with-bottombar) & {
+    bottom: calc(1.25rem + var(--bottombar-height));
+  }
+}
+
+// The posts' outlines with a shimmer until the first page of news loads
+
+.skeleton {
+  pointer-events: none;
+}
+
+.skeletonPost {
+  display: flex;
+  gap: $avatarTextSpacing;
+  padding-block: 0.75rem 1.25rem;
+  padding-inline: 0.75rem $sideInset;
+}
+
+.skeletonShape {
+  @include agentSkeleton.band-shimmer;
+}
+
+.skeletonAvatar {
+  flex-shrink: 0;
+  width: $avatarSize;
+  height: $avatarSize;
+  border-radius: 50%;
+}
+
+.skeletonLines {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.5rem;
+
+  min-width: 0;
+  padding-top: 0.25rem;
+}
+
+// The body under the headline, as far from it as the post's headline is from its text
+.skeletonBody {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.skeletonLine,
+.barSkeletonTitle,
+.barSkeletonText {
+  flex-shrink: 0;
+  height: 0.75rem;
+  border-radius: 0.375rem;
+}
+
+.skeletonPicture {
+  aspect-ratio: 16 / 9;
+  width: 100%;
+  margin-top: 0.125rem;
+  border-radius: 0.75rem;
+}
+
+.skeletonPill {
+  width: 6rem;
+  height: 2rem;
+  margin-top: 0.125rem;
+  border-radius: 1rem;
+}

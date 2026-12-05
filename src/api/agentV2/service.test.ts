@@ -15,6 +15,7 @@ import {
   getAgentV2NewsFeed,
   getAgentV2Runtime,
   initAgentV2,
+  setAgentV2SupportPushToken,
   updateAgentV2HostContext,
 } from './service';
 
@@ -22,6 +23,7 @@ type MockRuntime = jest.Mocked<Pick<
   import('./runtime').AgentV2Runtime,
     'createThread' | 'getDefaultThread' | 'getNewsFeed' | 'destroy' | 'getConsent' | 'getRunLifecycleGeneration'
     | 'setToolExecutor' | 'updateHostContext' | 'getCachedThreads' | 'getCachedMessages' | 'getCachedNewsFeed'
+    | 'setSupportPushToken'
 >> & {
   dependencies: AgentV2RuntimeDependencies;
 };
@@ -45,6 +47,7 @@ jest.mock('./runtime', () => ({
       getRunLifecycleGeneration: jest.fn(() => 0),
       setToolExecutor: jest.fn(),
       updateHostContext: jest.fn(() => Promise.resolve(false)),
+      setSupportPushToken: jest.fn(),
     };
     mockRuntimeInstances.push(instance);
     return instance;
@@ -128,7 +131,7 @@ describe('Agent V2 service lifecycle', () => {
   it('passes news binding and default parameters to thread creation', async () => {
     await initAgentV2(jest.fn());
     const result = {
-      protocolVersion: 3 as const,
+      protocolVersion: 4 as const,
       thread: {
         id: '11111111-1111-4111-8111-111111111111',
         revision: 1,
@@ -192,6 +195,26 @@ describe('Agent V2 service lifecycle', () => {
 
     expect(mockRuntimeInstances).toHaveLength(2);
     expect(getAgentV2Runtime()).toBe(mockRuntimeInstances[1]);
+  });
+
+  it('gives push tokens that come while a runtime is replaced to the replacement, in order', async () => {
+    await initAgentV2(jest.fn());
+    const teardown = createDeferred<void>();
+    mockRuntimeInstances[0].destroy.mockReturnValueOnce(teardown.promise);
+    const replacement = initAgentV2(jest.fn());
+
+    const tokens = [
+      setAgentV2SupportPushToken({ platform: 'android', token: 'token-1' }),
+      setAgentV2SupportPushToken({ platform: 'android', token: 'token-2' }),
+    ];
+    teardown.resolve();
+    await Promise.all([replacement, ...tokens]);
+
+    expect(mockRuntimeInstances[0].setSupportPushToken).not.toHaveBeenCalled();
+    expect(mockRuntimeInstances[1].setSupportPushToken.mock.calls).toEqual([
+      [{ platform: 'android', token: 'token-1' }],
+      [{ platform: 'android', token: 'token-2' }],
+    ]);
   });
 
   it('serializes concurrent init calls in invocation order', async () => {

@@ -4,14 +4,9 @@ import UIComponents
 import WalletContext
 import WalletCore
 
-/// The news post a discussion starts with: the feed's post headed by "News", with the discussion's follow-ups under it
+/// The news post a discussion starts with: the feed's post as its stream shows it, with the discussion's follow-ups
+/// under it
 final class AgentNewsPostCell: UICollectionViewCell, AgentContextMenuPresentingCell {
-    private enum Metrics {
-        /// As News' cards
-        static let leadingInset: CGFloat = AgentMessageCellMetrics.horizontalInset
-        static let trailingInset: CGFloat = AgentMessageCellMetrics.incomingTrailingInset
-    }
-
     /// How long the suggestions may take before placeholders stand in for them. Suggestions that come sooner come in
     /// on their own, without placeholders flashing up just before them.
     static let followupPlaceholderDelay: TimeInterval = 1
@@ -103,20 +98,12 @@ final class AgentNewsPostCell: UICollectionViewCell, AgentContextMenuPresentingC
         return super.preferredLayoutAttributesFitting(layoutAttributes)
     }
 
-    /// The width the post's bubble has in a row `width` wide
-    static func getBubbleWidth(forRowWidth width: CGFloat) -> CGFloat {
-        min(width, AgentContentLayout.maxContentWidth) - Metrics.leadingInset - Metrics.trailingInset
-    }
-
     private func updateTextMaxWidths(forRowWidth width: CGFloat) {
-        newsView.updateTextMaxWidth(forBubbleWidth: Self.getBubbleWidth(forRowWidth: width))
+        newsView.updateTextWidths(forWidth: min(width, AgentContentLayout.maxContentWidth))
     }
 
     /// The post as it appears in the chat, for a transition that flies the post in from the news feed
-    var postView: UIView { newsView.bubbleView }
-
-    /// How far the post's tail hangs below the bubble's body
-    var postTailOverflow: CGFloat { newsView.tailOverflow }
+    var postView: UIView { newsView.postView }
 
     /// Ends at once a change of the post's layout that ran while it was hidden under a card flying onto it, as when the
     /// chat's placeholders came in under it, so the post shows laid out as the card that lands on it
@@ -134,18 +121,13 @@ final class AgentNewsPostCell: UICollectionViewCell, AgentContextMenuPresentingC
         followupView.animateAppearance()
     }
 
-    /// A copy of `post` that flies in its place has a tail when the post has one
-    func matchTail(of post: AgentNewsPostCell) {
-        newsView.setHasTail(post.newsView.hasTail, shouldAnimate: false)
-    }
-
     func configure(with news: ApiAgentV2ThreadNewsCard) {
         configure(with: AgentNewsPostView.Content(news: news))
     }
 
     /// A news post or a digest's
     func configure(with content: AgentNewsPostView.Content) {
-        newsView.configure(with: content, isHeaderVisible: true)
+        newsView.configure(with: content)
     }
 
     /// Topical suggestions under the post. They scroll with it, without the Agent's mark above them, and hang from it as
@@ -183,7 +165,6 @@ final class AgentNewsPostCell: UICollectionViewCell, AgentContextMenuPresentingC
                 self?.onFollowupTap?(id)
             }
         }
-        newsView.setHasTail(!hasFollowups, shouldAnimate: isShownHeightChanging)
         newsBottomConstraint.isActive = !hasFollowups
         if hasFollowups {
             NSLayoutConstraint.activate(followupConstraints)
@@ -248,8 +229,8 @@ final class AgentNewsPostCell: UICollectionViewCell, AgentContextMenuPresentingC
             contentLayoutGuide.widthAnchor.constraint(equalTo: contentView.widthAnchor).withPriority(UILayoutPriority(999)),
             newsView.topAnchor.constraint(equalTo: contentView.topAnchor),
             newsBottomConstraint,
-            newsView.leadingAnchor.constraint(equalTo: contentLayoutGuide.leadingAnchor, constant: Metrics.leadingInset),
-            newsView.trailingAnchor.constraint(equalTo: contentLayoutGuide.trailingAnchor, constant: -Metrics.trailingInset),
+            newsView.leadingAnchor.constraint(equalTo: contentLayoutGuide.leadingAnchor),
+            newsView.trailingAnchor.constraint(equalTo: contentLayoutGuide.trailingAnchor),
         ])
         followupConstraints = followupView.install(
             in: contentView,

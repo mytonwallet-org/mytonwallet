@@ -1,8 +1,9 @@
-import type { ApiSwapHistoryItem } from '../../api/types';
+import type { ApiSwapCexLabel, ApiSwapHistoryItem } from '../../api/types';
 
 import { CHANGELLY_TRACKING_URL, NEAR_INTENTS_EXPLORER_URL } from '../../config';
 import {
   getCexExternalExchangeId,
+  getCexProviderName,
   getCexTrackingUrl,
   isChangellyCexLabel,
 } from './cex';
@@ -20,6 +21,21 @@ describe('CEX helpers', () => {
   it('keeps legacy/no-label CEX swaps as Changelly', () => {
     expect(isChangellyCexLabel(undefined)).toBe(true);
     expect(isChangellyCexLabel('changelly')).toBe(true);
+  });
+
+  it('names the provider of an estimate that omits its name', () => {
+    expect(getCexProviderName('near-intents')).toBe('NEAR Intents');
+    expect(getCexProviderName(undefined)).toBe('Changelly');
+    // eslint-disable-next-line no-null/no-null -- the backend may send null for a missing label
+    expect(getCexProviderName(null)).toBe('Changelly');
+    expect(getCexProviderName('' as ApiSwapCexLabel)).toBe('Changelly');
+    expect(getCexProviderName('changelly', 'Changelly Pro')).toBe('Changelly Pro');
+    expect(getCexProviderName('near-intents', ' ')).toBe('NEAR Intents');
+  });
+
+  it('names a provider this build does not know by its label, so the swap still asks for consent', () => {
+    expect(getCexProviderName('future-cex' as ApiSwapCexLabel)).toBe('future-cex');
+    expect(getCexProviderName('constructor' as ApiSwapCexLabel)).toBe('constructor');
   });
 
   it('uses transactionId as the external exchange ID', () => {

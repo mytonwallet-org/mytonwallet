@@ -20,13 +20,13 @@ final class TokenSelectionTests: XCTestCase {
     }
 
     func testCategoriesRequireStablecoinsAndOtherTokens() {
-        let stablecoin = ETH_USDC_MAINNET_SLUG
-        let token = ApiChain.ethereum.nativeToken.slug
-        XCTAssertEqual(TokenPickerCategory.getAvailableCategories(tokenSlugs: []), [.all])
-        XCTAssertEqual(TokenPickerCategory.getAvailableCategories(tokenSlugs: [stablecoin], hasFiat: true), [.all])
-        XCTAssertEqual(TokenPickerCategory.getAvailableCategories(tokenSlugs: [token], hasFiat: true), [.all])
-        XCTAssertEqual(TokenPickerCategory.getAvailableCategories(tokenSlugs: [stablecoin, token]), [.all, .stablecoins, .tokens])
-        XCTAssertEqual(TokenPickerCategory.getAvailableCategories(tokenSlugs: [stablecoin, token], hasFiat: true), [.all, .fiat, .stablecoins, .tokens])
+        let stablecoin = ETH_USDC_MAINNET_TOKEN_ID
+        let token = ApiChain.ethereum.nativeToken.tokenId
+        XCTAssertEqual(TokenPickerCategory.getAvailableCategories(tokenIds: []), [.all])
+        XCTAssertEqual(TokenPickerCategory.getAvailableCategories(tokenIds: [stablecoin], hasFiat: true), [.all])
+        XCTAssertEqual(TokenPickerCategory.getAvailableCategories(tokenIds: [token], hasFiat: true), [.all])
+        XCTAssertEqual(TokenPickerCategory.getAvailableCategories(tokenIds: [stablecoin, token]), [.all, .stablecoins, .tokens])
+        XCTAssertEqual(TokenPickerCategory.getAvailableCategories(tokenIds: [stablecoin, token], hasFiat: true), [.all, .fiat, .stablecoins, .tokens])
     }
 
     func testPagesFilterIndependentlyAndKeepSearchWhenSwipingToFiat() throws {
@@ -34,7 +34,7 @@ final class TokenSelectionTests: XCTestCase {
             _ = WalletResourcesBundle.bundle.load()
             var didSelectFiat = false
             let picker = TokenSelectionVC(
-                extraWalletTokenSlugs: [ETH_USDC_MAINNET_SLUG, ApiChain.ethereum.nativeToken.slug],
+                extraWalletTokenIds: [ETH_USDC_MAINNET_TOKEN_ID, ApiChain.ethereum.nativeToken.tokenId],
                 showOnlyMyAssets: true,
                 title: "Tokens",
                 delegate: nil,
@@ -54,23 +54,22 @@ final class TokenSelectionTests: XCTestCase {
             XCTAssertEqual(collections.map(countItems), [3, 1, 1, 1])
             XCTAssertTrue(pager.scrollView.isScrollEnabled)
 
-            let searchFrame = content.searchBar.frame
+            let searchFrame = content.searchField.frame
             pager.beginAdditionalPaging()
             pager.updateAdditionalPaging(translation: -pager.scrollView.bounds.width)
             pager.endAdditionalPaging(translation: -pager.scrollView.bounds.width, velocity: 0, cancelled: false)
             XCTAssertEqual(pager.model.selectedItem?.id, "fiat")
-            XCTAssertEqual(content.searchBar.frame, searchFrame)
+            XCTAssertEqual(content.searchField.frame, searchFrame)
             collections[1].layoutIfNeeded()
             let fiatCell = try XCTUnwrap(collections[1].visibleCells.first as? TokenCell)
             fiatCell.tokenSelected()
             XCTAssertTrue(didSelectFiat)
 
-            content.searchBar.text = "USDC"
-            content.searchBar.delegate?.searchBar?(content.searchBar, textDidChange: "USDC")
+            enterSearchText("USDC", in: content)
             XCTAssertEqual(content.categories, [.all, .fiat, .stablecoins, .tokens])
             XCTAssertEqual(collections.map(countItems), [1, 0, 1, 0])
             pager.setSelectedIndex(to: 2, animated: false)
-            XCTAssertEqual(content.searchBar.text, "USDC")
+            XCTAssertEqual(content.searchField.text, "USDC")
             XCTAssertEqual(pager.model.selectedItem?.id, "stablecoins")
 
             content.updateCategories([.all])
@@ -84,7 +83,7 @@ final class TokenSelectionTests: XCTestCase {
             _ = WalletResourcesBundle.bundle.load()
             for shouldPreloadView in [false, true] {
                 let picker = TokenSelectionVC(
-                    extraWalletTokenSlugs: [ETH_USDC_MAINNET_SLUG, ApiChain.ethereum.nativeToken.slug],
+                    extraWalletTokenIds: [ETH_USDC_MAINNET_TOKEN_ID, ApiChain.ethereum.nativeToken.tokenId],
                     showOnlyMyAssets: true,
                     title: "Add Token",
                     delegate: nil,
@@ -122,9 +121,9 @@ final class TokenSelectionTests: XCTestCase {
             _ = WalletResourcesBundle.bundle.load()
             let delegate = SelectionDelegate()
             let picker = TokenSelectionVC(
-                forceAvailable: SOLANA_USDC_MAINNET_SLUG,
-                disabledTokenSlug: isDisabled ? SOLANA_USDC_MAINNET_SLUG : nil,
-                extraWalletTokenSlugs: [SOLANA_USDC_MAINNET_SLUG, ETH_USDC_MAINNET_SLUG],
+                forceAvailable: SOLANA_USDC_MAINNET_TOKEN_ID,
+                disabledTokenId: isDisabled ? SOLANA_USDC_MAINNET_TOKEN_ID : nil,
+                extraWalletTokenIds: [SOLANA_USDC_MAINNET_TOKEN_ID, ETH_USDC_MAINNET_TOKEN_ID],
                 showOnlyMyAssets: true,
                 title: "Tokens",
                 delegate: delegate,
@@ -137,9 +136,7 @@ final class TokenSelectionTests: XCTestCase {
             defer { window.isHidden = true }
             window.layoutIfNeeded()
             let content = try XCTUnwrap(picker.view.subviews.compactMap { $0 as? TokenPickerContentView }.first)
-            let searchBar = content.searchBar
-            searchBar.text = query
-            searchBar.delegate?.searchBar?(searchBar, textDidChange: query)
+            enterSearchText(query, in: content)
             picker.view.layoutIfNeeded()
             let pager = try XCTUnwrap(content.subviews.compactMap { $0 as? WSegmentedController }.first)
             let collection = try XCTUnwrap(pager.viewControllers.first?.scrollingView as? UICollectionView)
@@ -148,10 +145,16 @@ final class TokenSelectionTests: XCTestCase {
             XCTAssertEqual(cells.count, 2)
             XCTAssertEqual(cells.filter { visibleLabels(in: $0).contains { $0.text == lang("Unavailable") } }.count, isDisabled ? 1 : 0)
             for cell in cells { cell.tokenSelected() }
-            XCTAssertTrue(delegate.selectedSlugs.contains(ETH_USDC_MAINNET_SLUG))
-            XCTAssertEqual(delegate.selectedSlugs.contains(SOLANA_USDC_MAINNET_SLUG), !isDisabled)
-            XCTAssertEqual(delegate.selectedSlugs.count, isDisabled ? 1 : 2)
+            XCTAssertTrue(delegate.selectedTokenIds.contains(ETH_USDC_MAINNET_TOKEN_ID))
+            XCTAssertEqual(delegate.selectedTokenIds.contains(SOLANA_USDC_MAINNET_TOKEN_ID), !isDisabled)
+            XCTAssertEqual(delegate.selectedTokenIds.count, isDisabled ? 1 : 2)
         }
+    }
+
+    /// The text as typed into the search field, which reports it as the field does
+    private func enterSearchText(_ text: String, in content: TokenPickerContentView) {
+        content.searchField.configuration.text = text
+        content.searchField.onTextChange?(text)
     }
 
     private func countItems(in collectionView: UICollectionView) -> Int {
@@ -165,8 +168,8 @@ final class TokenSelectionTests: XCTestCase {
 }
 
 @MainActor private final class SelectionDelegate: TokenSelectionVCDelegate {
-    var selectedSlugs: [String] = []
+    var selectedTokenIds: [String] = []
 
-    func didSelect(token: MTokenBalance) { selectedSlugs.append(token.tokenSlug) }
-    func didSelect(token: ApiToken) { selectedSlugs.append(token.slug) }
+    func didSelect(token: MTokenBalance) { selectedTokenIds.append(token.tokenId) }
+    func didSelect(token: ApiToken) { selectedTokenIds.append(token.tokenId) }
 }

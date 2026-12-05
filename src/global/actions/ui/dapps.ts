@@ -1,9 +1,8 @@
 import { SignDataState, TransferState } from '../../types';
 
-import { BROWSER_HISTORY_LIMIT } from '../../../config';
-import { unique } from '../../../util/iteratees';
 import { addActionHandler, setGlobal } from '../../index';
 import {
+  addSiteToBrowserHistory,
   clearDappConnectRequestError,
   resetHardware,
   updateCurrentAccountState,
@@ -79,28 +78,7 @@ addActionHandler('closeBrowser', (global) => {
 });
 
 addActionHandler('addSiteToBrowserHistory', (global, actions, { url }) => {
-  const accountState = selectCurrentAccountState(global);
-
-  const newHistory = unique([
-    url,
-    ...accountState?.browserHistory || [],
-  ]).slice(0, BROWSER_HISTORY_LIMIT);
-
-  global = updateCurrentAccountState(global, {
-    browserHistory: newHistory,
-  });
-  setGlobal(global);
-});
-
-addActionHandler('removeSiteFromBrowserHistory', (global, actions, { url }) => {
-  const accountState = selectCurrentAccountState(global);
-
-  const newHistory = accountState?.browserHistory?.filter((currentUrl) => currentUrl !== url);
-
-  global = updateCurrentAccountState(global, {
-    browserHistory: newHistory?.length ? newHistory : undefined,
-  });
-  setGlobal(global);
+  return addSiteToBrowserHistory(global, url, Date.now());
 });
 
 addActionHandler('updateDappLastOpenedAt', (global, actions, { url }) => {

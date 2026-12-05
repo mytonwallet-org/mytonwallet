@@ -13,7 +13,7 @@ public final class NativeTradeInputControls: UIView {
                 onFraction: @escaping (Int) -> Void, onContinue: @escaping () -> Void) {
         continueButton = NativeTradeContinueButton(action: onContinue)
         super.init(frame: .zero)
-        continueButton.button.accessibilityIdentifier = accessibilityPrefix + ".review"
+        continueButton.button.accessibilityIdentifier = accessibilityPrefix + "_review"
         addSubview(continuePresence)
         addSubview(fractionsPresence)
         for percentage in percentages {
@@ -30,7 +30,7 @@ public final class NativeTradeInputControls: UIView {
             button.content.layer.cornerRadius = 26
             button.content.layer.cornerCurve = .continuous
             button.accessibilityLabel = label.text
-            button.accessibilityIdentifier = accessibilityPrefix + ".fraction.\(percentage)"
+            button.accessibilityIdentifier = accessibilityPrefix + "_fraction_\(percentage)"
             button.addAction(UIAction { _ in onFraction(percentage) }, for: .touchUpInside)
             fractions.addSubview(button)
             fractionButtons.append(button)

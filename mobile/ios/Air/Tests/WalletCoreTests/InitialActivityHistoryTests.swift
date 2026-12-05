@@ -17,12 +17,12 @@ struct InitialActivityHistoryTests {
             try JSONDecoder().decode(ApiActivity.self, from: Data("""
             {"kind":"transaction","id":"bch-\(index)","timestamp":\(1000 + index),
              "amount":"1","fromAddress":"from","toAddress":"to","fee":"0",
-             "slug":"bch","isIncoming":false,"status":"confirmed"}
+             "tokenId":"bitcoincash:native","isIncoming":false,"status":"confirmed"}
             """.utf8))
         }.reversed().map { $0 }
         let swap = try JSONDecoder().decode(ApiActivity.self, from: Data("""
         {"kind":"swap","id":"sol-bch:backend-swap","timestamp":900,
-         "from":"sol","fromAmount":"0.32","to":"bch","toAmount":"0.13",
+         "from":"solana:native","fromAmount":"0.32","to":"bitcoincash:native","toAmount":"0.13",
          "transactionIds":{},"status":"completed"}
         """.utf8))
         let history = transfers + [swap]
@@ -30,8 +30,8 @@ struct InitialActivityHistoryTests {
             accountId: account.id,
             byId: Dictionary(uniqueKeysWithValues: history.map { ($0.id, $0) }),
             idsMain: history.map(\.id),
-            idsBySlug: ["bch": history.map(\.id)],
-            isHistoryEndReachedBySlug: ["bch": true]
+            idsByTokenId: ["bch": history.map(\.id)],
+            isHistoryEndReachedByTokenId: ["bch": true]
         ).persistenceSnapshot()
         try await db.write { db in
             try account.insert(db)
@@ -43,24 +43,24 @@ struct InitialActivityHistoryTests {
         let updates = swapArrivesFirst ? [[swap], history] : [history, [swap]]
         for activities in updates {
             await store.addInitialActivities(
-                accountId: account.id, mainActivities: activities, bySlug: ["bch": activities]
+                accountId: account.id, mainActivities: activities, byTokenId: ["bch": activities]
             )
         }
         let refreshed = await store.getAccountState(account.id)
-        #expect(refreshed.idsBySlug?["bch"] == history.map(\.id))
-        #expect(refreshed.newestActivitiesBySlug?["bch"] == transfers.first)
+        #expect(refreshed.idsByTokenId?["bch"] == history.map(\.id))
+        #expect(refreshed.newestActivitiesByTokenId?["bch"] == transfers.first)
         // An empty initial slice must not erase already downloaded history either.
-        await store.addInitialActivities(accountId: account.id, mainActivities: [], bySlug: ["bch": []])
+        await store.addInitialActivities(accountId: account.id, mainActivities: [], byTokenId: ["bch": []])
 
         let state = await store.getAccountState(account.id)
-        #expect(state.idsBySlug?["bch"] == history.map(\.id))
-        #expect(state.newestActivitiesBySlug?["bch"] == transfers.first)
-        #expect(state.isHistoryEndReachedBySlug?["bch"] == true)
+        #expect(state.idsByTokenId?["bch"] == history.map(\.id))
+        #expect(state.newestActivitiesByTokenId?["bch"] == transfers.first)
+        #expect(state.isHistoryEndReachedByTokenId?["bch"] == true)
         let persisted = try await db.read { db in
             try _ActivityStore.AccountState.fetchOne(db, key: account.id)
         }
-        #expect(persisted?.idsBySlug?["bch"] == history.map(\.id))
-        #expect(persisted?.newestActivitiesBySlug?["bch"] == transfers.first)
+        #expect(persisted?.idsByTokenId?["bch"] == history.map(\.id))
+        #expect(persisted?.newestActivitiesByTokenId?["bch"] == transfers.first)
     }
 
     @Test
@@ -127,6 +127,50 @@ struct InitialActivityHistoryTests {
             current: true,
             supportedChains: [.ton, .solana]
         ) == true)
+    }
+
+    @Test
+    func `loaded TON settlement survives history snapshots and persistence`() async throws {
+        let db = try DatabaseQueue()
+        try makeMigrator().migrate(db)
+        let account = MAccount(
+            id: "0-mainnet", title: "Swap history", type: .view,
+            byChain: ["ton": AccountChain(address: "UQA5N9G17i0-OisuddXGlY-M1VKBN4P59yzx-d_IMo6Aplgu")]
+        )
+        try await db.write { db in try account.insert(db) }
+        let loadedJSON = """
+        {"kind":"swap","id":"2668::backend-swap","timestamp":1796156857598,
+         "from":"ton:EQBZ_cafPyDr5KUTs0aNxh0ZTDhkpEZONmLJA2SNGlLm4Cko","fromAmount":"1690.266618149",
+         "to":"ton:native","toAmount":"63.429286565","status":"completed","transactionIds":{},
+         "networkFee":"0.038439232","ourFee":"14.789832908",
+         "extra":{"mtwAggregator":{"traceId":"trace","swapIds":["chain-leg"],"from":"ton:native","to":"ton:native"},
+                  "reconciliation":{"operationId":"swap:2668","sourceActionIds":["2668::backend-swap","chain-leg"],
+                                    "hiddenSourceActionIds":["chain-leg"],"reason":"ton-aggregated-swap"}}}
+        """
+        let completed = try JSONDecoder().decode(ApiActivity.self, from: Data(loadedJSON.utf8))
+        var stale = try #require(JSONSerialization.jsonObject(with: Data(loadedJSON.utf8)) as? [String: Any])
+        stale["status"] = "pendingTrusted"
+        stale["toAmount"] = "63.876377843"
+        stale["networkFee"] = "0.03"
+        stale.removeValue(forKey: "ourFee")
+        stale["shouldLoadDetails"] = true
+        let pending = try JSONDecoder().decode(ApiActivity.self, from: JSONSerialization.data(withJSONObject: stale))
+        stale["status"] = "completed"
+        stale["toAmount"] = "63.429286565"
+        let repeated = try JSONDecoder().decode(ApiActivity.self, from: JSONSerialization.data(withJSONObject: stale))
+        let store = _ActivityStore()
+        await store.use(db: db)
+        await store.addInitialActivities(accountId: account.id, mainActivities: [pending], byTokenId: [:])
+        #expect(await store.getActivity(accountId: account.id, activityId: pending.id) == pending)
+        for activity in [completed, pending, repeated, pending] {
+            await store.addInitialActivities(accountId: account.id, mainActivities: [activity], byTokenId: [:])
+            #expect(await store.getActivity(accountId: account.id, activityId: completed.id) == completed)
+            #expect(await store.getAccountState(account.id).idsMain == [completed.id])
+        }
+        let restored = _ActivityStore()
+        await restored.use(db: db)
+        #expect(await restored.getActivity(accountId: account.id, activityId: completed.id) == completed)
+        #expect(await restored.getAccountState(account.id).idsMain == [completed.id])
     }
 }
 

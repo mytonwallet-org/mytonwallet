@@ -64,6 +64,11 @@ export async function getAddressInfo(chain: ApiChain, network: ApiNetwork, addre
   return await chains[chain].getAddressInfo(network, address);
 }
 
+/** The canonical form of a valid address, which two spellings of the same address share */
+export function normalizeAddress(chain: ApiChain, network: ApiNetwork, address: string) {
+  return chains[chain].normalizeAddress(address, network);
+}
+
 /**
  * Shows the wallet address on the Ledger screen.
  * Returns the address if the user accepts the verification.

@@ -25,8 +25,8 @@ public enum AirSystemAction: Sendable {
     case scanQR
     case search(query: String)
     case openReceive(accountId: String?, chain: String?)
-    case openToken(accountId: String?, tokenSlug: String)
-    case sendToken(accountId: String?, recipient: AirSendTokenRecipient?, tokenSlug: String?, amount: Double?, comment: String?)
+    case openToken(accountId: String?, tokenId: String)
+    case sendToken(accountId: String?, recipient: AirSendTokenRecipient?, tokenId: String?, amount: Double?, comment: String?)
 
     public init?(searchContinuation userActivity: NSUserActivity) {
         guard userActivity.activityType == CSQueryContinuationActionType,

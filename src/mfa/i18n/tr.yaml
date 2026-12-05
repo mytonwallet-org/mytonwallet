@@ -8,7 +8,9 @@ Is it all ok?: Herşey tamam mı?
 Connect Wallet: Cüzdanı bağla
 Confirm Connection: Bağlantıyı onayla
 Confirm Unlinking: Bağlantıyı kaldırmayı onayla
-Please switch to the Telegram account connected to your wallet.: Lütfen cüzdanınıza bağlı Telegram hesabına geçin.
+Wrong Telegram Account: Yanlış Telegram Hesabı
+Switch to the Telegram account connected to your wallet and try again.:
+  Cüzdanınıza bağlı Telegram hesabına geçin ve tekrar deneyin
 My Telegram Account: Telegram Hesabım
 Without username: Kullanıcı adı yok
 My Wallet: Cüzdanım

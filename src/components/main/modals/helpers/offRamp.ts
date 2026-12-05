@@ -8,10 +8,10 @@ import { callApi } from '../../../../api';
  * The largest native amount the account can send to the off-ramp once the network fee is set aside.
  * Returns `undefined` when the fee cannot be estimated.
  */
-export async function resolveOffRampMaxAmount({ accountId, chain, tokenSlug, balance }: {
+export async function resolveOffRampMaxAmount({ accountId, chain, tokenId, balance }: {
   accountId: string;
   chain: ApiChain;
-  tokenSlug: string;
+  tokenId: string;
   balance: bigint;
 }) {
   const chainConfig = getChainConfig(chain);
@@ -35,7 +35,7 @@ export async function resolveOffRampMaxAmount({ accountId, chain, tokenSlug, bal
 
   return getMaxTransferAmount({
     tokenBalance: balance,
-    tokenSlug,
+    tokenId,
     fullFee: fullFee?.terms,
     canTransferFullBalance,
   });

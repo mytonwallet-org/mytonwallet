@@ -217,10 +217,10 @@ final class HomeWalletTokenReuseTests: XCTestCase {
                 let path = try XCTUnwrap(collection.indexPath(for: cell), file: file, line: line)
                 let identifier = try XCTUnwrap(source.itemIdentifier(for: path), file: file, line: line)
                 let token = try XCTUnwrap(cell.walletToken, identifier, file: file, line: line)
-                XCTAssertTrue(identifier.hasSuffix(":" + token.tokenSlug), file: file, line: line)
+                XCTAssertTrue(identifier.hasSuffix(":" + token.tokenId), file: file, line: line)
                 XCTAssertEqual(cell.tokenContent?.preparedItemIdentifier, identifier, file: file, line: line)
                 let accountId = String(identifier.split(separator: ":")[1])
-                let expectedBalance = BalancesStore.getAccountBalances(accountId: accountId)[token.tokenSlug] ?? 0
+                let expectedBalance = BalancesStore.getAccountBalances(accountId: accountId)[token.tokenId] ?? 0
                 XCTAssertEqual(token.balance, expectedBalance, "Wrong account balance: \(identifier)", file: file, line: line)
                 XCTAssertEqual(cell.contentView.subviews.filter { $0 is WalletTokenContentView }.count, 1, file: file, line: line)
             }

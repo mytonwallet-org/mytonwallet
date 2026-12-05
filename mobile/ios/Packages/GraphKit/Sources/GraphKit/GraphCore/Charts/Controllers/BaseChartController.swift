@@ -279,8 +279,11 @@ public class BaseChartController: ChartThemeContainer {
         fatalError("Abstract")
     }
     
+    /// Removes the line toggles when there is only one line to toggle
+    public var hidesSingleChartVisibility = false
+
     public var drawChartVisibity: Bool {
-        return true
+        return !hidesSingleChartVisibility || actualChartsCollection.chartValues.count > 1
     }
 
     public var drawChartNavigation: Bool {
@@ -291,6 +294,19 @@ public class BaseChartController: ChartThemeContainer {
     public var setDetailsChartVisibleClosure: ((Bool, Bool) -> Void)?
     public var setDetailsViewModel: ((ChartDetailsViewModel, Bool, Bool) -> Void)?
     public var detailsValueTextProvider: ChartDetailsValueTextProvider?
+    /// Formats the labels of a line chart's value axis; numbers use the chart's own format without it
+    public var verticalAxisValueTextProvider: ((Double) -> String)?
+    /// The value a line chart's lines never pass, such as a prediction's $1.00; a line without a label marks it once the value axis reaches it
+    public var verticalAxisCeiling: CGFloat?
+    /// Names a line chart's line at its end, by the line's name and last value; without it, or for `nil`, a line has no label
+    public var lineEndLabelTextProvider: ((_ name: String, _ value: Double) -> String?)? {
+        didSet { applyLineEndLabels() }
+    }
+
+    /// Lays out the labels `lineEndLabelTextProvider` names, which only a line chart draws
+    func applyLineEndLabels() {}
+    /// The least room a line chart's time label takes in place of its scale's default; a wider label still takes its own width
+    public var minimumHorizontalLabelDistance: CGFloat?
     public var detailsRowSortOrder: ChartDetailsRowSortOrder = .original
     public var hidesZeroDetailsRows = false
     public var hidesVerticalAxisLabels = false {

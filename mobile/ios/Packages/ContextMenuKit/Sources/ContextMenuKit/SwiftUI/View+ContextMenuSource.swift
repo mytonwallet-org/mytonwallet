@@ -3,11 +3,14 @@ import UIKit
 
 @available(iOS 16.0, *)
 public extension View {
+    /// `primaryAction` takes a tap in place of opening the menu, as with SwiftUI's `Menu(primaryAction:)`, and doesn't
+    /// run when the touch was a hold that opened the menu
     func contextMenuSource(
         isEnabled: Bool = true,
         triggers: ContextMenuInteractionTriggers = [.tap, .longPress],
         presentationMode: ContextMenuPresentationMode = .overlay,
         sourcePortal: ContextMenuSourcePortal? = nil,
+        primaryAction: (() -> Void)? = nil,
         configuration: @escaping () -> ContextMenuConfiguration?
     ) -> some View {
         self.modifier(
@@ -16,6 +19,7 @@ public extension View {
                 triggers: triggers,
                 presentationMode: presentationMode,
                 sourcePortal: sourcePortal,
+                primaryAction: primaryAction,
                 configuration: configuration
             )
         )
@@ -28,11 +32,24 @@ private struct ContextMenuSourceModifier: ViewModifier {
     let triggers: ContextMenuInteractionTriggers
     let presentationMode: ContextMenuPresentationMode
     let sourcePortal: ContextMenuSourcePortal?
+    let primaryAction: (() -> Void)?
     let configuration: () -> ContextMenuConfiguration?
 
     @StateObject private var bridge = ContextMenuSwiftUISourceBridge()
 
     func body(content: Content) -> some View {
+        let source = self.makeSource(content)
+        if self.primaryAction != nil {
+            // Beside the hold rather than in front of it, as a tap gesture in front holds the touch from the hold until
+            // it lifts
+            source.simultaneousGesture(self.primaryActionGesture)
+        } else {
+            source
+        }
+    }
+
+    @ViewBuilder
+    private func makeSource(_ content: Content) -> some View {
         let base = content
             .contentShape(Rectangle())
             .background(
@@ -44,7 +61,7 @@ private struct ContextMenuSourceModifier: ViewModifier {
                     configuration: self.configuration
                 )
             )
-            .gesture(self.tapGesture, isEnabled: self.triggers.contains(.tap))
+            .gesture(self.tapGesture, isEnabled: self.triggers.contains(.tap) && self.primaryAction == nil)
 
         if #available(iOS 18.0, *) {
             let bridge = self.bridge
@@ -74,6 +91,16 @@ private struct ContextMenuSourceModifier: ViewModifier {
         let bridge = self.bridge
         return TapGesture().onEnded {
             bridge.handleTap()
+        }
+    }
+
+    private var primaryActionGesture: some Gesture {
+        let bridge = self.bridge
+        let primaryAction = self.primaryAction
+        return TapGesture().onEnded {
+            if let primaryAction {
+                bridge.handlePrimaryAction(primaryAction)
+            }
         }
     }
 

@@ -9,6 +9,7 @@ import type {
 } from '../../api/agentV2/protocol/types';
 import type { AgentMessage, IAnchorPosition } from '../../global/types';
 import type { Layout } from '../../hooks/useMenuPosition';
+import type { AgentV2SupportUploads } from '../agentV2/agentSupportUpload';
 import type { DropdownItem } from '../ui/Dropdown';
 import type { AgentRunActivityHandoff, AgentRunActivityType } from './AgentRunActivity';
 import type { TextRevealPresentation } from './hooks/textRevealPresentation';
@@ -21,6 +22,7 @@ import { getAnswerMessageCopyText } from './helpers/answerMessage';
 import { getAgentBubbleMenuLayout, getAgentPointerMenuLayout } from './helpers/bubbleMenuLayout';
 import { copyAgentText } from './helpers/copyAgentText';
 import formatAgentChatDate from './helpers/formatAgentChatDate';
+import { RUN_CONTINUED_ATTRIBUTE } from './helpers/operatorRun';
 
 import useContextMenuHandlers from '../../hooks/useContextMenuHandlers';
 import { useDeviceScreen } from '../../hooks/useDeviceScreen';
@@ -28,11 +30,12 @@ import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
 
 import AgentFeedbackPill from '../agentV2/AgentFeedbackPill';
-import AgentMessageAuthor from '../agentV2/AgentMessageAuthor';
+import AgentMessageAttachments, { AgentAttachmentUploadFailure } from '../agentV2/AgentMessageAttachments';
+import AgentOperatorRunAvatar from '../agentV2/AgentOperatorRunAvatar';
 import AgentV2IncomingMessage from '../agentV2/AgentV2IncomingMessage';
 import DropdownMenu from '../ui/DropdownMenu';
 import MenuBackdrop from '../ui/MenuBackdrop';
-import AgentReportIcon from './AgentReportIcon';
+import AgentBugIcon from './AgentBugIcon';
 
 import styles from './MessageBubble.module.scss';
 
@@ -51,6 +54,10 @@ interface OwnProps {
   isActivityHost?: boolean;
   /** Names the answer's author, the operator or the agent, once an operator has joined the chat */
   hasAuthor?: boolean;
+  /** The next message of its run follows it, as Telegram merges a sender's messages: only a run's last has a tail */
+  isContinuedInRun?: boolean;
+  /** It follows a message of its run, close under it */
+  isContinuingRun?: boolean;
   /** The suggestions wait for the run to end, so they come once, ready to be pressed */
   areFollowupsHeld?: boolean;
   /** The suggestions keep the look they have when they can be pressed, and a press does nothing */
@@ -79,6 +86,12 @@ interface OwnProps {
   onTextRevealSessionSettled?: (messageId: number, key: string) => void;
   onTextRevealProgress?: NoneToVoidFunction;
   onTextRevealComplete?: NoneToVoidFunction;
+  /** The files of the messages to support on their way, whose upload a message's files show */
+  supportUploads?: AgentV2SupportUploads;
+  /** Opens a picture or a video of the message in the media viewer, or saves a log archive of it */
+  onOpenAttachment?: (messageId: number, attachmentId: string) => void;
+  onCancelUpload?: (messageId: number) => void;
+  onRetryUpload?: (messageId: number) => void;
 }
 
 type ContextMenuHandler = 'copy' | 'edit' | 'regenerate' | 'report';
@@ -109,6 +122,8 @@ function MessageBubble({
   isLatest = false,
   isActivityHost = false,
   hasAuthor = false,
+  isContinuedInRun = false,
+  isContinuingRun = false,
   areFollowupsHeld = false,
   areFollowupsInactive = false,
   isRegenerating = false,
@@ -126,10 +141,14 @@ function MessageBubble({
   onTextRevealSessionSettled,
   onTextRevealProgress,
   onTextRevealComplete,
+  supportUploads,
+  onOpenAttachment,
+  onCancelUpload,
+  onRetryUpload,
 }: OwnProps) {
   const {
     id, text, isOutgoing, isTyping, isStreaming, semanticContent, actions,
-    followups, error, failureText, isComplete, feedback, timestamp,
+    followups, error, failureText, isComplete, feedback, timestamp, attachments,
   } = message;
   const lang = useLang();
   const hasRichIncomingContent = !isOutgoing && Boolean(
@@ -137,10 +156,11 @@ function MessageBubble({
   );
   const { isPortrait } = useDeviceScreen();
   const ref = useRef<HTMLDivElement>();
+  const messageRef = useRef<HTMLDivElement>();
   const menuRef = useRef<HTMLDivElement>();
   // An answer is added empty and gets its bubble with the first text, which can come after the list has changed again
   const shouldAnimateAppearance = useRef(isJustAdded).current;
-  const shouldRenderIncomingBubble = Boolean(isTyping || text);
+  const shouldRenderIncomingBubble = Boolean(isTyping || text || attachments?.length);
   const isVisuallyEmpty = !isOutgoing && !shouldRenderIncomingBubble && !hasRichIncomingContent
     && (noFailureCaption || (!error && !failureText)) && !(isActivityHost && activity);
   // A failure with no answer over it is only its caption, which hangs closer under the message before
@@ -242,7 +262,7 @@ function MessageBubble({
     if (!canReport) return items;
     // The report item's icon is an element of the open menu's own
     const reportItem: DropdownItem<ContextMenuHandler> = {
-      value: 'report', name: 'Report a Problem', icon: <AgentReportIcon />,
+      value: 'report', name: 'Report a Problem', icon: <AgentBugIcon />,
     };
     return [...items, reportItem];
   }
@@ -272,16 +292,51 @@ function MessageBubble({
     );
   }
 
+  const hasAttachments = Boolean(attachments?.length);
+  const outgoingBubble = isOutgoing && (
+    <div
+      ref={ref as ElementRef<HTMLDivElement>}
+      onMouseDown={handleBeforeContextMenu}
+      onContextMenu={handleMessageContextMenu}
+      className={buildClassName(
+        styles.bubble,
+        styles.outgoing,
+        isContinuedInRun && styles.continuedInRun,
+        isContinuingRun && styles.continuingRun,
+        shouldAnimateAppearance && styles.appearing,
+      )}
+    >
+      {hasAttachments && (
+        <AgentMessageAttachments
+          messageId={id}
+          attachments={attachments}
+          hasText={Boolean(text)}
+          uploads={supportUploads}
+          onOpen={onOpenAttachment}
+          onCancelUpload={onCancelUpload}
+          onRetryUpload={onRetryUpload}
+        />
+      )}
+      {Boolean(text || !hasAttachments) && (
+        <span className={styles.questionText} data-agent-question-text>{text}</span>
+      )}
+    </div>
+  );
+
   return (
     <div
+      ref={messageRef}
       className={buildClassName(
         styles.message,
         isOutgoing ? styles.messageOutgoing : styles.messageIncoming,
-        !isOutgoing && hasAuthor && styles.messageWithAuthor,
         isVisuallyEmpty && styles.messageEmpty,
         isFailureOnly && styles.messageFailureOnly,
+        isContinuingRun && styles.messageContinuingRun,
+        message.operator && styles.messageWithAvatar,
       )}
       data-agent-v2-message-id={String(id)}
+      // The avatar beside an operator's run finds the run's messages after its first by this
+      {...{ [RUN_CONTINUED_ATTRIBUTE]: (message.operator && isContinuedInRun) || undefined }}
       data-agent-v2-message-role={isOutgoing ? 'user' : message.operator ? 'operator' : 'assistant'}
       data-agent-v2-message-status={getMessageStatus(message)}
       inert={isRegenerating || undefined}
@@ -289,20 +344,21 @@ function MessageBubble({
       {isPortrait && (
         <MenuBackdrop isMenuOpen={isContextMenuOpen} contentRef={ref} />
       )}
-      {isOutgoing && (
-        <div
-          ref={ref as ElementRef<HTMLDivElement>}
-          onMouseDown={handleBeforeContextMenu}
-          onContextMenu={handleMessageContextMenu}
-          className={buildClassName(styles.bubble, styles.outgoing, shouldAnimateAppearance && styles.appearing)}
-        >
-          <span className={styles.questionText} data-agent-question-text>{text}</span>
+      {isOutgoing && !hasAttachments && outgoingBubble}
+      {isOutgoing && hasAttachments && (
+        <div className={styles.outgoingWithAttachments}>
+          {outgoingBubble}
+          {supportUploads && onRetryUpload && (
+            <AgentAttachmentUploadFailure messageId={id} uploads={supportUploads} onRetry={onRetryUpload} />
+          )}
         </div>
       )}
-      {!isOutgoing && hasAuthor && <AgentMessageAuthor operator={message.operator} />}
       {!isOutgoing && (
         <AgentV2IncomingMessage
           message={message}
+          hasAuthor={hasAuthor}
+          isContinuedInRun={isContinuedInRun}
+          isContinuingRun={isContinuingRun}
           contentRef={ref}
           isDisabled={isDisabled && !isRegenerating}
           shouldAnimateTextStreaming={shouldAnimateTextStreaming}
@@ -326,6 +382,14 @@ function MessageBubble({
           onTextRevealSessionSettled={onTextRevealSessionSettled}
           onTextRevealProgress={onTextRevealProgress}
           onTextRevealComplete={onTextRevealComplete}
+          onOpenAttachment={onOpenAttachment}
+        />
+      )}
+      {message.operator && !isContinuingRun && (
+        <AgentOperatorRunAvatar
+          operator={message.operator}
+          messageRef={messageRef}
+          isAppearing={shouldAnimateAppearance}
         />
       )}
       {renderContextMenu(contextMenuAnchor)}

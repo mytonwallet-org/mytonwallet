@@ -20,7 +20,7 @@ import AgentOpenSourceIcon from '../AgentOpenSourceIcon';
 export type AgentNewsMenuHandler = 'sources' | 'back' | 'copy' | 'share' | `source-${number}`;
 
 /** A news item has its `eventId`, which its link names; a digest has none, and no Share */
-type AgentNewsMenuNews = Pick<AgentThreadNewsCardV2, 'headline' | 'body' | 'sources'> & { eventId?: number };
+export type AgentNewsMenuNews = Pick<AgentThreadNewsCardV2, 'headline' | 'body' | 'sources'> & { eventId?: number };
 
 const COPY_ITEM: DropdownItem<AgentNewsMenuHandler> = { value: 'copy', name: 'Copy', fontIcon: 'menu-copy' };
 const SHARE_ITEM: DropdownItem<AgentNewsMenuHandler> = {

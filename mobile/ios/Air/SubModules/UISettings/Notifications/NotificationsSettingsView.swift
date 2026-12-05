@@ -2,6 +2,7 @@
 import Foundation
 import SwiftUI
 import UIKit
+import UIAgent
 import UIComponents
 import WalletContext
 import WalletCore
@@ -22,6 +23,7 @@ struct NotificationsSettingsView: View {
                 } else {
                     enableNotificationsSection
                 }
+                AgentNewsNotificationsSettingsSection()
                 soundsSection
                     .padding(.top, 8)
                     .padding(.bottom, 48)

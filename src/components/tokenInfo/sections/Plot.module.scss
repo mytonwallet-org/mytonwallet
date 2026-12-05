@@ -1,4 +1,5 @@
 .root {
+  position: relative;
   height: 5.875rem;
 }
 
@@ -14,4 +15,108 @@
   fill: var(--color-accent);
   stroke: var(--color-background-first);
   stroke-width: 0.125rem;
+}
+
+.levelLine {
+  stroke: var(--color-gray-3);
+  stroke-dasharray: 0.25rem;
+  stroke-width: 0.0625rem;
+}
+
+.levelLineNegative {
+  stroke: var(--color-red);
+}
+
+.levelLabel {
+  pointer-events: none;
+
+  position: absolute;
+  left: 0;
+  transform: translateY(-50%);
+
+  display: flex;
+  gap: 0.125rem;
+  align-items: center;
+
+  height: 1rem;
+  padding: 0 0.375rem;
+  border-radius: 0.5rem;
+
+  font-size: 0.625rem;
+  font-weight: 600;
+  line-height: 1rem;
+  color: var(--color-gray-1);
+  white-space: nowrap;
+
+  background-color: var(--color-background-second);
+}
+
+.levelLabelNegative {
+  color: var(--color-red);
+  background-color: var(--color-background-red-second);
+}
+
+.levelChevronUp {
+  transform: rotate(180deg);
+}
+
+.marker {
+  pointer-events: none;
+
+  position: absolute;
+  transform: translate(-50%, -50%);
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  width: 1rem;
+  height: 1rem;
+  border-radius: 50%;
+
+  color: var(--color-white);
+
+  box-shadow: 0 0 0 0.125rem var(--color-background-first);
+}
+
+.markerPositive {
+  background-color: var(--color-activity-green-text);
+}
+
+.markerNegative {
+  background-color: var(--color-activity-red-text);
+}
+
+.markerDimmed {
+  opacity: 0.25;
+}
+
+.markerIcon {
+  font-size: 0.75rem;
+}
+
+.details {
+  pointer-events: none;
+
+  position: absolute;
+  z-index: 1;
+  top: 0;
+
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+
+  width: max-content;
+  max-width: 100%;
+  padding: 0.5rem 0.625rem;
+  border-radius: var(--border-radius-normal);
+
+  background-color: var(--color-background-drop-down);
+  box-shadow: 0 0 1.25rem rgba(0, 0, 0, 0.12);
+}
+
+.detailsMore {
+  font-size: 0.8125rem;
+  line-height: 1rem;
+  color: var(--color-black);
 }

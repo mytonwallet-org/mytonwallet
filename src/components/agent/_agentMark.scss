@@ -6,3 +6,8 @@ $purple: #B656FF;
 
 // Cyan at the upper left fading into purple, as on the round marks of mobile
 $radialGradient: radial-gradient(80% 80% at 30% 30%, $cyan 0%, $purple 100%);
+
+// The Agent's text on the light theme, as in its suggestions and in the Ask Agent row of the search
+$lightLabelGradient: linear-gradient(90deg, #005DAF 0%, #007BA5 40%, #7D2EBA 100%);
+// The Agent's text of the search on the dark theme, in its suggestions and in the Ask Agent row
+$darkSearchLabelGradient: linear-gradient(90deg, #4DB2FF 0%, #33D1FF 40%, #C78CFF 100%);

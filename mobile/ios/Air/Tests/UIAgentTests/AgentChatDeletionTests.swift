@@ -38,6 +38,38 @@ final class AgentChatDeletionTests: XCTestCase {
         XCTAssertEqual(navigation.viewControllers.count, 1)
     }
 
+    func testChatWithoutConsentOffersNoDeletion() async throws {
+        let history = try makeHydration(threadId: "thread-a", texts: ["Hello", "Hi there"])
+        let client = FakeAgentV2Client(hydrationResult: history)
+        client.hasConsent = false
+        let model = AgentV2Model(client: client, thread: history.thread)
+        defer { model.stop() }
+        await model.waitForInitialLoad()
+
+        // The SDK deletes a chat only once the user has allowed the Agent
+        XCTAssertFalse(model.canDeleteChat)
+        let actions = AgentChatActions(
+            model: model, viewController: UIViewController(), cancelDictation: {}, refreshNavigationItemMenu: {}
+        )
+        XCTAssertFalse(actions.canDeleteChat)
+        XCTAssertFalse(actions.makeOverflowMenu().children.contains { ($0 as? UIAction)?.title == lang("Delete Chat") })
+
+        // Nor does a request to support whose thread is being created, which would only exist on the server
+        let supportClient = FakeAgentV2Client()
+        supportClient.hasConsent = false
+        supportClient.isAgentSupportEnabled = true
+        supportClient.blocksThreadCreation = true
+        let support = AgentV2Model(
+            client: supportClient, question: AgentSupportRequest.messageText, entryPoint: .supportRequest(source: .menu)
+        )
+        defer {
+            supportClient.resumeThreadCreation()
+            support.stop()
+        }
+        try await waitUntil { supportClient.requestOrder.contains("createThread") }
+        XCTAssertFalse(support.canDeleteChat)
+    }
+
     func testEmptyServerThreadCanBeDeleted() async throws {
         let history = try makeHydration(threadId: "thread-empty", texts: [])
         let client = FakeAgentV2Client(hydrationResult: history)
@@ -328,7 +360,7 @@ final class AgentChatDeletionTests: XCTestCase {
         let initialForm = try XCTUnwrap(controller.alerts.first)
         let initialField = try await showTextInputField(of: initialForm)
         XCTAssertEqual(initialField.text, "")
-        XCTAssertEqual(initialField.attributedPlaceholder?.string, lang("Optional"))
+        XCTAssertEqual(initialField.attributedPlaceholder?.string, lang("What went wrong?"))
         try checkCommentLimit(of: initialField)
 
         await actions.sendProblemReport(messageID: messageID, comment: "Wrong balance").value

@@ -1,9 +1,16 @@
+import Dependencies
 import UIKit
 import XCTest
 @testable import AirAsFramework
 
 @MainActor
 final class SplitSearchSidebarLayoutTests: XCTestCase {
+    // Screens left over from earlier suites, such as SplitRootToolbarTabsTests' split root, still read the current
+    // account's stores while this test runs, and those stores have no test values
+    override func invokeTest() {
+        withDependencies { $0.context = .live } operation: { super.invokeTest() }
+    }
+
     @available(iOS 17.0, *)
     func testCoverFollowsTiledAndFloatingSidebarsWithoutRevealingHiddenSidebar() async throws {
         for behavior: UISplitViewController.SplitBehavior in [.tile, .overlay] {

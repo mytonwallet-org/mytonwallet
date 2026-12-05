@@ -44,7 +44,9 @@ interface StateProps {
   noGhostAnimation?: boolean;
   mediaIds: string[];
   mediaUrl?: string;
-  /** The news of a News picture, which gets Telegram's header and caption */
+  /** When a picture given to the viewer was sent; such a picture gets Telegram's header */
+  pictureTimestamp?: number;
+  /** The news of a News picture, which gets its caption and actions */
   news?: MediaViewerPictureNews;
   mediaType: MediaType;
   mediaByIds?: Record<string, ApiNft>;
@@ -54,9 +56,14 @@ interface StateProps {
   withAnimation: boolean;
 }
 
+interface ViewerPicture {
+  timestamp: number;
+  news?: MediaViewerPictureNews;
+}
+
 function MediaViewer({
-  mediaId, mediaIds, mediaType, mediaUrl, news, withAnimation, mediaByIds, blacklistedIds, whitelistedIds,
-  areUnverifiedNftsHidden, txId, hiddenNfts, noGhostAnimation,
+  mediaId, mediaIds, mediaType, mediaUrl, pictureTimestamp, news, withAnimation, mediaByIds, blacklistedIds,
+  whitelistedIds, areUnverifiedNftsHidden, txId, hiddenNfts, noGhostAnimation,
 }: StateProps) {
   const { closeMediaViewer, openMediaViewer } = getActions();
 
@@ -67,9 +74,13 @@ function MediaViewer({
   const { getAreControlsVisible, setAreControlsVisible } = useControlsSignal();
   const areControlsVisible = useDerivedState(getAreControlsVisible);
   // A closing viewer keeps the header of the picture it showed while it fades
-  const lastNewsRef = useRef(news);
-  if (isOpen) lastNewsRef.current = news;
-  const headerNews = lastNewsRef.current;
+  const lastPictureRef = useRef<ViewerPicture>();
+  if (isOpen) {
+    const last = lastPictureRef.current;
+    lastPictureRef.current = pictureTimestamp === undefined ? undefined
+      : last?.timestamp === pictureTimestamp && last.news === news ? last : { timestamp: pictureTimestamp, news };
+  }
+  const headerPicture = lastPictureRef.current;
   const prevMediaId = usePrevious(mediaId);
   const prevTxId = usePrevious(txId);
   const prevHiddenNfts = usePrevious(hiddenNfts);
@@ -138,8 +149,9 @@ function MediaViewer({
   ]);
 
   // Telegram's header over a photo: the close button first on a phone, then who the photo comes from and when, then its
-  // actions, all of which a tap on a touch screen hides with the caption
-  function renderPictureHeader(pictureNews: MediaViewerPictureNews) {
+  // actions, all of which a tap on a touch screen hides with the caption. A picture without news has only the close
+  // button for its actions.
+  function renderPictureHeader({ timestamp, news: pictureNews }: ViewerPicture) {
     return (
       <div
         className={buildClassName(styles.header, styles.header_picture, !areControlsVisible && styles.header_hidden)}
@@ -157,13 +169,21 @@ function MediaViewer({
         )}
         <Transition activeKey={selectedMediaIndex} name={headerAnimation} className={styles.pictureInfoTransition}>
           <PictureInfo
-            news={pictureNews}
+            timestamp={timestamp}
             position={selectedMediaIndex + 1}
             count={renderedMediaIds.length}
             onClick={handleClose}
           />
         </Transition>
-        <PictureActions news={pictureNews} isMobile={isPortrait} onClose={handleClose} />
+        {pictureNews ? (
+          <PictureActions news={pictureNews} isMobile={isPortrait} onClose={handleClose} />
+        ) : !isPortrait && (
+          <div className={buildClassName(styles.actions, styles.pictureActions)}>
+            <button type="button" aria-label={lang('Close')} className={styles.pictureButton} onClick={handleClose}>
+              <i className={buildClassName('icon icon-close', styles.pictureButtonIcon)} aria-hidden />
+            </button>
+          </div>
+        )}
       </div>
     );
   }
@@ -171,12 +191,12 @@ function MediaViewer({
   return (
     <ShowTransition
       ref={rootRef}
-      className={buildClassName(styles.root, headerNews && styles.root_picture, 'opacity-transition', 'slow')}
+      className={buildClassName(styles.root, headerPicture && styles.root_picture, 'opacity-transition', 'slow')}
       isOpen={isOpen}
       shouldAnimateFirstRender
       isCustom
     >
-      {headerNews ? renderPictureHeader(headerNews) : (
+      {headerPicture ? renderPictureHeader(headerPicture) : (
         <div className={styles.header} dir={lang.isRtl ? 'rtl' : undefined}>
           <Transition activeKey={selectedMediaIndex} name={headerAnimation} className={styles.headerTransition}>
             <MediaInfo mediaId={mediaId} />
@@ -187,7 +207,7 @@ function MediaViewer({
       <Slides
         isOpen={isOpen}
         mediaId={mediaId}
-        isPicture={Boolean(headerNews)}
+        isPicture={Boolean(headerPicture)}
         rootRef={rootRef}
         getMediaId={getMediaId}
         selectMedia={selectMedia}
@@ -207,6 +227,7 @@ export default memo(withGlobal((global): StateProps => {
 
   let mediaIds: string[] = MEMO_EMPTY_ARRAY;
   let mediaUrl: string | undefined;
+  let pictureTimestamp: number | undefined;
   let news: MediaViewerPictureNews | undefined;
   let mediaByIds: Record<string, ApiNft> | undefined;
   let blacklistedIds: string[] = MEMO_EMPTY_ARRAY;
@@ -229,6 +250,7 @@ export default memo(withGlobal((global): StateProps => {
     mediaIds = pictures.ids;
     const picture = mediaId ? pictures.byId[mediaId] : undefined;
     mediaUrl = picture?.url;
+    pictureTimestamp = picture?.timestamp;
     news = picture?.news;
   }
 
@@ -240,6 +262,7 @@ export default memo(withGlobal((global): StateProps => {
     mediaIds,
     mediaType,
     mediaUrl,
+    pictureTimestamp,
     news,
     mediaByIds,
     blacklistedIds,

@@ -1,4 +1,4 @@
-import { getSecretPhraseWordList, removeSecretPhrases } from './secretPhrase';
+import { getSecretPhraseWordList, hasPrivateKey, removeSecretPhrases } from './secretPhrase';
 
 const WORD_LIST = getSecretPhraseWordList();
 const PLACEHOLDER = '[removed]';
@@ -66,6 +66,33 @@ describe('removeSecretPhrases', () => {
       '',
     ]) {
       expect(remove(text)).toBe(text);
+    }
+  });
+});
+
+describe('hasPrivateKey', () => {
+  // A key generated for tests, which guards no funds
+  const PRIVATE_KEY = '5a7c1f0e9b3d2a6c8e4f1b7d9a3c5e2f0b8d6a4c2e1f3b5d7a9c0e2f4b6d8a1c';
+
+  it('finds a key of 64 hex digits alone, after 0x, in any case or glued to a label', () => {
+    for (const text of [
+      PRIVATE_KEY,
+      `my key is 0x${PRIVATE_KEY}, please help`,
+      PRIVATE_KEY.toUpperCase(),
+      `key:${PRIVATE_KEY}`,
+    ]) {
+      expect(hasPrivateKey(text)).toBe(true);
+    }
+  });
+
+  it('finds nothing in shorter or longer hex runs, such as an EVM address or a longer key', () => {
+    for (const text of [
+      '0x52908400098527886E0F7030069857D2E4169EE7',
+      PRIVATE_KEY.slice(1),
+      `${PRIVATE_KEY}${PRIVATE_KEY}`,
+      'Sent 1000 TON to UQBvW8Z5huBkMJYdnfAEM5JqTNkuWX3diqYENkWsIL0XggGG',
+    ]) {
+      expect(hasPrivateKey(text)).toBe(false);
     }
   });
 });

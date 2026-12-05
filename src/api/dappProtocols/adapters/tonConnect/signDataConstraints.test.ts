@@ -42,7 +42,7 @@ jest.mock('../../../chains/ton/util/signer', () => ({
   getSigner: () => ({ signData: (...args: unknown[]) => mockSignData(...args) }),
 }));
 jest.mock('../../../common/mfa', () => ({ createMfaRequest: jest.fn() }));
-jest.mock('../../../common/tokens', () => ({ getTokenBySlug: jest.fn() }));
+jest.mock('../../../common/tokens', () => ({ getTokenById: jest.fn() }));
 jest.mock('../../../common/addresses', () => ({ getKnownAddressInfo: jest.fn() }));
 jest.mock('../../../storages', () => ({}));
 jest.mock('../../../common/helpers', () => ({ isUpdaterAlive: () => true }));

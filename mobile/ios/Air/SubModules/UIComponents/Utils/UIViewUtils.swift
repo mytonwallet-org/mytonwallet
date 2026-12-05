@@ -1,6 +1,6 @@
 //
 //  UIViewUtils.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by Sina on 9/16/25.
 //

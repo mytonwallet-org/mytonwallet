@@ -243,6 +243,7 @@
 
   line-height: 1.25em; // Setting an absolute line-height prevents the icon from shifting 1px vertically depending on the surrounding content
   color: var(--color-accent);
+  text-decoration: none !important;
 
   transition: color 150ms;
 
@@ -320,22 +321,21 @@
   }
 }
 
-.providerInfo,
 .priceImpact {
+  cursor: var(--custom-cursor, pointer);
+
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+
   padding: 1rem;
   border-radius: var(--border-radius-default);
+
   background-color: var(--color-background-first);
 
   .feeLine + & {
     margin-top: -0.25rem;
   }
-}
-
-.priceImpact {
-  cursor: var(--custom-cursor, pointer);
-  display: flex;
-  gap: 1rem;
-  align-items: center;
 }
 
 .priceImpactSticker {
@@ -495,33 +495,6 @@
 
 .inputButtonShifted {
   inset-inline-end: 2.5rem;
-}
-
-.providerInfo {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-
-.providerInfoTitle {
-  display: flex;
-  gap: 0.375rem;
-  align-items: center;
-
-  font-size: 0.8125rem;
-  font-weight: 700;
-  line-height: 1.125rem;
-  color: var(--color-black);
-}
-
-.providerLogo {
-  flex-shrink: 0;
-}
-
-.providerInfoDescription {
-  font-size: 0.8125rem;
-  font-weight: 500;
-  line-height: 1rem;
 }
 
 .estimateDebugSummary {

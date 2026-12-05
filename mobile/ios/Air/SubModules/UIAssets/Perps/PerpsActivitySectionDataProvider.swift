@@ -11,7 +11,7 @@ final class PerpsActivitySectionDataProvider: ActivityListViewController.CustomS
     var onSelect: ((String) -> Void)?
     var itemIdentifiers: [String] { activities.map(\.id) }
     private lazy var registration = UICollectionView.CellRegistration<PerpsTradeActivityCell, PerpsTradeActivity> { [weak self] cell, _, activity in
-        cell.configure(activity, isStale: self?.isStale == true, accessibilityPrefix: "perps.home.activity.")
+        cell.configure(activity, isStale: self?.isStale == true, accessibilityPrefix: "futures_home_activity_")
         cell.configurationUpdateHandler = { cell, state in cell.isHighlighted = state.isHighlighted }
     }
     private lazy var headerRegistration = UICollectionView.SupplementaryRegistration<InsetSectionHeaderCell>(elementKind: UICollectionView.elementKindSectionHeader) { view, _, _ in

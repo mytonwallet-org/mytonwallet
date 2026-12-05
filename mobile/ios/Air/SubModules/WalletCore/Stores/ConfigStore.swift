@@ -1,6 +1,6 @@
 //
 //  ConfigStore.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by Sina on 11/6/24.
 //
@@ -14,16 +14,19 @@ private let configCacheKey = "cache.updateConfig"
 public class ConfigStore: @unchecked Sendable { // todo: use UnfairLock intead of queue for thread safety
 
     public static let shared = ConfigStore()
+    public static let futuresAvailabilityDidChange = Notification.Name("ConfigStore.futuresAvailabilityDidChange")
+    public static let addonFlagsDidChange = Notification.Name("ConfigStore.addonFlagsDidChange")
 
     private init() {
         _config = Self.loadCachedConfig()
     }
 
-    private let queue = DispatchQueue(label: "org.mytonwallet.app.config_store", attributes: .concurrent)
+    private let queue = DispatchQueue(label: "io.mywallet.app.config_store", attributes: .concurrent)
 
     private var _config: ApiUpdate.UpdateConfig? = nil
     private var _isLimitedOverride: Bool?
     private var _seasonalThemeOverride: ApiUpdate.UpdateConfig.SeasonalTheme?
+    private var _perpsRegionAccessOverride: PerpsRegionAccess?
 
     private func applyOverrides(on config: ApiUpdate.UpdateConfig?) -> ApiUpdate.UpdateConfig? {
         guard var config else { return nil }
@@ -35,6 +38,9 @@ public class ConfigStore: @unchecked Sendable { // todo: use UnfairLock intead o
         if let seasonalThemeOverride = _seasonalThemeOverride {
             config.seasonalTheme = seasonalThemeOverride
         }
+        if let perpsRegionAccessOverride = _perpsRegionAccessOverride {
+            config.perpsRegionAccess = perpsRegionAccessOverride
+        }
         return config
     }
 
@@ -44,7 +50,7 @@ public class ConfigStore: @unchecked Sendable { // todo: use UnfairLock intead o
         }
         set {
             queue.async(flags: .barrier) {
-                self._config = newValue
+                self.setConfig(newValue)
                 if let newValue {
                     Self.saveCachedConfig(newValue)
                     self.handleConfig(newValue)
@@ -66,6 +72,23 @@ public class ConfigStore: @unchecked Sendable { // todo: use UnfairLock intead o
                 WalletCoreData.notify(event: .configChanged)
             }
         }
+    }
+
+    /// Shows a region's Futures limits anywhere. The backend still answers by the real region.
+    public var perpsRegionAccessOverride: PerpsRegionAccess? {
+        get {
+            queue.sync { _perpsRegionAccessOverride }
+        }
+        set {
+            queue.async(flags: .barrier) {
+                self._perpsRegionAccessOverride = newValue
+                WalletCoreData.notify(event: .configChanged)
+            }
+        }
+    }
+
+    public var perpsRegionAccess: PerpsRegionAccess {
+        config?.perpsRegionAccess ?? .available
     }
 
     public var isLimitedOverride: Bool? {
@@ -111,15 +134,35 @@ public class ConfigStore: @unchecked Sendable { // todo: use UnfairLock intead o
         }
     }
 
+    private func setConfig(_ value: ApiUpdate.UpdateConfig?) {
+        let wasEnabled = _config?.isFuturesEnabled == true
+        let oldAddonFlags = _config?.addonFlags ?? [:]
+        _config = value
+        if wasEnabled != (value?.isFuturesEnabled == true) {
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: Self.futuresAvailabilityDidChange, object: nil)
+            }
+        }
+        // Unknown and off differ too: an add-on shows cached data until a config turns it off
+        if oldAddonFlags != value?.addonFlags ?? [:] {
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: Self.addonFlagsDidChange, object: nil)
+            }
+            // An add-on names activity rows only while it's on
+            WalletCoreData.notify(event: .activityTitlesChanged)
+        }
+    }
+
     private func handleConfig(_ config: ApiUpdate.UpdateConfig) {
         WalletCoreData.notify(event: .configChanged)
     }
 
     public func clean() {
         queue.async(flags: .barrier) {
-            self._config = nil
+            self.setConfig(nil)
             self._isLimitedOverride = nil
             self._seasonalThemeOverride = nil
+            self._perpsRegionAccessOverride = nil
             Self.removeCachedConfig()
         }
     }
@@ -137,11 +180,14 @@ public class ConfigStore: @unchecked Sendable { // todo: use UnfairLock intead o
         }
     }
 
-    /// Server-controlled allowlists and protocol routing stay live-only so cached config cannot restore
+    /// Server-controlled allowlists, region limits and protocol routing stay live-only so cached config cannot restore
     /// withdrawn behavior
     static func cacheableConfig(_ config: ApiUpdate.UpdateConfig) -> ApiUpdate.UpdateConfig {
         var cacheable = config
+        cacheable.isFuturesEnabled = nil
+        cacheable.addonFlags = [:]
         cacheable.allowedOnOffRampCurrencies = nil
+        cacheable.perpsRegionAccess = nil
         return cacheable
     }
 

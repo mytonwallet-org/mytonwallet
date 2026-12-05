@@ -11,7 +11,6 @@ final class HomeActivitySectionDataProvider: ActivityListViewController.CustomSe
     private enum ItemIdentifier {
         static let activityPrefix = "activity:"
         static let placeholderPrefix = "placeholder:"
-        static let empty = "empty"
         static let showAll = "show-all"
 
         static func activity(_ id: String) -> String {
@@ -36,6 +35,9 @@ final class HomeActivitySectionDataProvider: ActivityListViewController.CustomSe
     private weak var activityViewModel: ActivityPreviewViewModel?
 
     var sectionAccountId: String? { activityViewModel?.accountId }
+    var hasEmptyHistory: Bool {
+        activityViewModel?.loadState == .exhausted && activityViewModel?.activityIDs?.isEmpty == true
+    }
 
     private lazy var activityRegistration = UICollectionView.CellRegistration<ActivityCell, String> { [weak self] cell, _, itemIdentifier in
         guard let self,
@@ -61,11 +63,6 @@ final class HomeActivitySectionDataProvider: ActivityListViewController.CustomSe
         cell.setContextMenuInteraction(nil)
     }
 
-    private lazy var emptyRegistration = UICollectionView.CellRegistration<EmptyWalletCell, String> { cell, _, _ in
-        cell.backgroundColor = .clear
-        cell.set(animated: true, layout: .compact)
-    }
-
     private lazy var showAllRegistration = UICollectionView.CellRegistration<WalletSeeAllCell, String> { [weak self] cell, _, _ in
         cell.baseBackgroundColor = .air.groupedItem
         cell.configureActivities(menu: self?.makeVisibleItemsLimitMenu())
@@ -85,6 +82,7 @@ final class HomeActivitySectionDataProvider: ActivityListViewController.CustomSe
     }
 
     var itemIdentifiers: [String] {
+        guard !hasEmptyHistory else { return [] }
         let limit = activityViewModel?.requestedCount
             ?? AppStorageHelper.homeActivityVisibleItemsLimit.rawValue
         guard let activityViewModel, let activityIDs = activityViewModel.activityIDs else {
@@ -97,9 +95,6 @@ final class HomeActivitySectionDataProvider: ActivityListViewController.CustomSe
             max(0, limit - visibleActivityIDs.count)
         case .satisfied, .exhausted:
             0
-        }
-        if visibleActivityIDs.isEmpty, missingCount == 0 {
-            return [ItemIdentifier.empty]
         }
 
         var items = visibleActivityIDs.map(ItemIdentifier.activity)
@@ -115,7 +110,6 @@ final class HomeActivitySectionDataProvider: ActivityListViewController.CustomSe
     func prepareForUse() {
         _ = activityRegistration
         _ = placeholderRegistration
-        _ = emptyRegistration
         _ = showAllRegistration
         _ = headerRegistration
     }
@@ -125,7 +119,7 @@ final class HomeActivitySectionDataProvider: ActivityListViewController.CustomSe
     ) -> NSCollectionLayoutSection? {
         var configuration = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
         configuration.backgroundColor = .clear
-        configuration.headerMode = itemIdentifiers == [ItemIdentifier.empty] ? .none : .supplementary
+        configuration.headerMode = .supplementary
         configuration.headerTopPadding = 0
         configuration.separatorConfiguration.bottomSeparatorInsets.leading = 62
         configuration.separatorConfiguration.bottomSeparatorInsets.trailing = 12
@@ -150,7 +144,7 @@ final class HomeActivitySectionDataProvider: ActivityListViewController.CustomSe
             using: configuration,
             layoutEnvironment: layoutEnvironment
         )
-        section.contentInsets.top = configuration.headerMode == .none ? 16 : 0
+        section.contentInsets.top = 0
         section.contentInsets.bottom = 0
         return section
     }
@@ -174,27 +168,12 @@ final class HomeActivitySectionDataProvider: ActivityListViewController.CustomSe
                 item: itemIdentifier
             )
         }
-        switch itemIdentifier {
-        case ItemIdentifier.empty:
-            return collectionView.dequeueConfiguredReusableCell(
-                using: emptyRegistration,
-                for: indexPath,
-                item: itemIdentifier
-            )
-        case ItemIdentifier.showAll:
-            return collectionView.dequeueConfiguredReusableCell(
-                using: showAllRegistration,
-                for: indexPath,
-                item: itemIdentifier
-            )
-        default:
-            assertionFailure("Unknown Home activity item identifier: \(itemIdentifier)")
-            return collectionView.dequeueConfiguredReusableCell(
-                using: emptyRegistration,
-                for: indexPath,
-                item: ItemIdentifier.empty
-            )
-        }
+        assert(itemIdentifier == ItemIdentifier.showAll)
+        return collectionView.dequeueConfiguredReusableCell(
+            using: showAllRegistration,
+            for: indexPath,
+            item: itemIdentifier
+        )
     }
 
     func dequeueSupplementaryView(

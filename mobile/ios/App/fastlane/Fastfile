@@ -1,6 +1,8 @@
 default_platform(:ios)
 
+require 'open3'
 require 'shellwords'
+require 'tmpdir'
 
 $package_json_path = '../../../../package.json'
 $workspace_path = 'App.xcworkspace'
@@ -164,17 +166,85 @@ end
 # after_all and error need no such test: restore_files restores what it read, and those lanes read
 # nothing.
 def builds_an_archive?(lane)
-  !%i[distribute upload_ipa].include?(lane.to_sym)
+  !%i[distribute upload_ipa update_listing].include?(lane.to_sym)
 end
 
 def archive_xcargs
-  args = ['-skipMacroValidation']
+  args = ['-skipMacroValidation', 'CRASHLYTICS_COLLECTION_ENABLED=YES']
   if env_value('IOS_BUILD_CHANNEL') == 'preview'
     api_url = env_value('BRILLIANT_API_BASE_URL')
     UI.user_error!('BRILLIANT_API_BASE_URL is required for Preview widgets') unless api_url
     args << Shellwords.escape("WIDGET_API_BASE_URL=#{api_url}")
   end
   args.join(' ')
+end
+
+# Wallet secrets live in each app's dedicated App Group keychain group. A binary signed without it could
+# not reach any wallet, an app signed with another app's group could take over that app's wallets, and an
+# extension signed with any of them could query them, so none of these gets uploaded.
+KEYCHAIN_GROUPS = {
+  'org.mytonwallet.app' => 'group.org.mytonwallet.app.keychain',
+  'org.mytonwallet.app.preview' => 'group.org.mytonwallet.app.preview.keychain',
+  'io.gramwallet.app' => 'group.io.gramwallet.app.keychain',
+}.freeze
+
+# App Groups and Keychain Access Groups both make the app a member of a keychain group.
+def signed_wallet_groups(bundle_path)
+  entitlements, status = Open3.capture2('codesign', '-d', '--entitlements', '-', '--xml', bundle_path)
+  UI.user_error!("Could not read the entitlements of #{bundle_path}") unless status.success?
+  # `plutil -extract` would read the dots in these keys as a key path.
+  parsed, status = Open3.capture2('plutil', '-convert', 'json', '-o', '-', '-', stdin_data: entitlements)
+  UI.user_error!("Could not parse the entitlements of #{bundle_path}") unless status.success?
+  entitlements = JSON.parse(parsed)
+  groups = entitlements.fetch('com.apple.security.application-groups', []) +
+    entitlements.fetch('keychain-access-groups', [])
+  groups & KEYCHAIN_GROUPS.values
+end
+
+def verify_keychain_entitlements!(ipa_path, app_identifier = $app_identifier)
+  expected = KEYCHAIN_GROUPS.fetch(app_identifier) do
+    UI.user_error!("No wallet keychain group is known for #{app_identifier}")
+  end
+  Dir.mktmpdir do |directory|
+    _, status = Open3.capture2e('unzip', '-q', ipa_path, '-d', directory)
+    UI.user_error!("Could not unpack #{ipa_path}") unless status.success?
+    app = Dir[File.join(directory, 'Payload', '*.app')].first
+    UI.user_error!("#{ipa_path} contains no app") if app.nil?
+    app_groups = signed_wallet_groups(app)
+    UI.user_error!("#{File.basename(app)} is not signed with #{expected}") unless app_groups.include?(expected)
+    foreign = app_groups - [expected]
+    UI.user_error!("#{File.basename(app)} must not join #{foreign.join(', ')}") unless foreign.empty?
+    Dir[File.join(app, 'PlugIns', '*.appex')].each do |extension|
+      joined = signed_wallet_groups(extension)
+      UI.user_error!("#{File.basename(extension)} must not join #{joined.join(', ')}") unless joined.empty?
+    end
+  end
+  UI.success("#{app_identifier} is signed with #{expected} and its extensions are not")
+end
+
+def build_distribution_archive
+  derived_data = ENV.fetch('GYM_DERIVED_DATA_PATH')
+  build_app(
+    workspace: $workspace_path,
+    scheme: $scheme,
+    export_method: "app-store",
+    export_options: { provisioningProfiles: app_provisioning_profiles },
+    xcargs: archive_xcargs,
+  )
+
+  archive = lane_context.fetch(SharedValues::XCODEBUILD_ARCHIVE)
+  uploader = File.join(derived_data, 'SourcePackages/checkouts/firebase-ios-sdk/Crashlytics/upload-symbols')
+  output = env_value('IOS_DSYM_ZIP', "#{archive}.dSYMs.zip")
+  sh('bash', '../../../../deploy/upload_ios_symbols.sh', archive, uploader, output)
+end
+
+def app_provisioning_profiles
+  profiles = {
+    $app_identifier => $profile_name,
+    $app_identifier_widget => $profile_name_widget,
+    $app_identifier_notification => $profile_name_notification,
+  }
+  profiles
 end
 
 def update_version_and_build_number
@@ -424,7 +494,7 @@ platform :ios do
   desc "Push a new beta build to TestFlight"
 
   before_all do |lane|
-    if lane.to_sym == :release && $app_identifier == 'org.mytonwallet.app.preview'
+    if %i[release update_listing].include?(lane.to_sym) && $app_identifier == 'org.mytonwallet.app.preview'
       UI.user_error!('Preview is distributed through TestFlight, not the App Store release lane')
     end
     app_store_connect_api_key(
@@ -473,19 +543,8 @@ platform :ios do
   lane :beta do
     version, build_number = update_version_and_build_number
 
-    build_app(
-      workspace: $workspace_path,
-      scheme: $scheme,
-      export_method: "app-store",
-      export_options: {
-        provisioningProfiles: {
-          $app_identifier => $profile_name,
-          $app_identifier_widget => $profile_name_widget,
-          $app_identifier_notification => $profile_name_notification,
-        }
-      },
-      xcargs: archive_xcargs,
-    )
+    build_distribution_archive
+    verify_keychain_entitlements!(lane_context[SharedValues::IPA_OUTPUT_PATH])
 
     # The provenance line is stamped here rather than in the distributing lane so it keeps naming
     # the moment the archive was built, not the later moment the notes were written.
@@ -570,6 +629,14 @@ platform :ios do
     end
   end
 
+  lane :update_listing do
+    require_relative 'store_listing'
+    mode = ENV.fetch('LISTING_MODE')
+    UI.user_error!('Invalid iOS listing mode') unless %w[text all promotional_text].include?(mode)
+    app = Spaceship::ConnectAPI::App.find($app_identifier)
+    StoreListing.update(app, ENV.fetch('LISTING_TARGET'), ENV.fetch('STORE_LISTING_PATH'), mode)
+  end
+
   lane :release do
     ensure_no_app_store_review_in_progress!
     version, build_number = update_version_and_build_number
@@ -581,19 +648,8 @@ platform :ios do
 
     changelog = File.read(changelog_path)
 
-    build_app(
-      workspace: $workspace_path,
-      scheme: $scheme,
-      export_method: "app-store",
-      export_options: {
-        provisioningProfiles: {
-          $app_identifier => $profile_name,
-          $app_identifier_widget => $profile_name_widget,
-          $app_identifier_notification => $profile_name_notification,
-        }
-      },
-      xcargs: archive_xcargs,
-    )
+    build_distribution_archive
+    verify_keychain_entitlements!(lane_context[SharedValues::IPA_OUTPUT_PATH])
 
     upload_options = {
       app_identifier: $app_identifier,
@@ -610,7 +666,8 @@ platform :ios do
         "en-US" => changelog,
       }
     }
-    upload_options[:metadata_path] = $metadata_path if $metadata_path
+    listing = env_value('STORE_LISTING_PATH')
+    upload_options[:metadata_path] = $metadata_path if $metadata_path && !listing
     attachment_path = review_attachment_path
     upload_options[:app_review_attachment_file] = attachment_path if attachment_path
 
@@ -626,6 +683,11 @@ platform :ios do
       changelog: changelog,
       platform: "ios"
     )
+    if listing
+      require_relative 'store_listing'
+      app = Spaceship::ConnectAPI::App.find($app_identifier)
+      StoreListing.update(app, version, listing, 'all', changelog: changelog)
+    end
     append_review_notes!(version)
 
     upload_to_app_store(upload_options)

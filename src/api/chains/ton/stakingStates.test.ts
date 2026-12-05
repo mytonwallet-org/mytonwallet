@@ -1,4 +1,4 @@
-import type { ApiBackendStakingState, ApiBalanceBySlug, ApiStakingCommonData } from '../../types';
+import type { ApiBackendStakingState, ApiBalanceByTokenId, ApiStakingCommonData } from '../../types';
 
 import { TON_TSUSDE, TON_USDE, TONCOIN } from '../../../config';
 import { setStakingCommonCache, updateAccountCache } from '../../common/cache';
@@ -55,10 +55,10 @@ describe('Ethena staking entry state', () => {
     jest.useRealTimers();
   });
 
-  it.each<ApiBalanceBySlug>([
-    { [TONCOIN.slug]: 1_000_000_000n },
-    { [TONCOIN.slug]: 0n, [TON_USDE.slug]: 0n },
-    { [TON_TSUSDE.slug]: 0n },
+  it.each<ApiBalanceByTokenId>([
+    { [TONCOIN.tokenId]: 1_000_000_000n },
+    { [TONCOIN.tokenId]: 0n, [TON_USDE.tokenId]: 0n },
+    { [TON_TSUSDE.tokenId]: 0n },
   ])('provides a supported empty product without requiring token ownership', async (balances) => {
     const previousStates = await getStakingStates(ACCOUNT_ID, commonData(), backendState(), balances);
     expect(mockGetTimeLockData).toHaveBeenCalledTimes(1);
@@ -67,7 +67,7 @@ describe('Ethena staking entry state', () => {
     const states = await getStakingStates(ACCOUNT_ID, commonData(), backendState(), balances, previousStates);
     expect(states.map(({ id }) => id)).toEqual(['liquid', 'ethena']);
     expect(states[1]).toMatchObject({
-      id: 'ethena', tokenSlug: TON_USDE.slug, balance: 0n, tokenBalance: 0n,
+      id: 'ethena', tokenId: TON_USDE.tokenId, balance: 0n, tokenBalance: 0n,
       unstakeRequestAmount: 0n, annualYield: 6,
     });
     expect(mockGetTimeLockData).not.toHaveBeenCalled();
@@ -76,7 +76,7 @@ describe('Ethena staking entry state', () => {
   it('preserves actual staked balances and pending withdrawals', async () => {
     mockGetTimeLockData.mockResolvedValue({ lockedUsdeBalance: 250_000n, unlockTime: 100 });
     const states = await getStakingStates(ACCOUNT_ID, commonData(), backendState(), {
-      [TON_TSUSDE.slug]: 2_000_000n,
+      [TON_TSUSDE.tokenId]: 2_000_000n,
     });
     expect(states[1]).toMatchObject({
       tokenBalance: 2_000_000n, balance: 2_200_000n,
@@ -111,7 +111,7 @@ describe('Ethena staking entry state', () => {
 
   it('discovers and follows a locked-only withdrawal after all tsUSDe is unstaked', async () => {
     const stakedStates = await getStakingStates(ACCOUNT_ID, commonData(), backendState(), {
-      [TON_TSUSDE.slug]: 2_000_000n,
+      [TON_TSUSDE.tokenId]: 2_000_000n,
     });
     expect(stakedStates[1]).toMatchObject({ tokenBalance: 2_000_000n, unstakeRequestAmount: 0n });
     mockGetTimeLockData.mockResolvedValue({ lockedUsdeBalance: 250_000n, unlockTime: 100 });
@@ -134,7 +134,7 @@ describe('Ethena staking entry state', () => {
 
   it('accepts empty snapshots and discovers a delayed lock within the depletion window', async () => {
     jest.setSystemTime(0);
-    let states = await getStakingStates(ACCOUNT_ID, commonData(), backendState(), { [TON_TSUSDE.slug]: 1n });
+    let states = await getStakingStates(ACCOUNT_ID, commonData(), backendState(), { [TON_TSUSDE.tokenId]: 1n });
 
     for (let attempt = 0; attempt < 5; attempt++) {
       jest.setSystemTime(attempt * 60_000);
@@ -151,7 +151,7 @@ describe('Ethena staking entry state', () => {
 
   it('updates other products after a full transfer and stops lock reads after ten minutes', async () => {
     jest.setSystemTime(0);
-    let states = await getStakingStates(ACCOUNT_ID, commonData(), backendState(), { [TON_TSUSDE.slug]: 1n });
+    let states = await getStakingStates(ACCOUNT_ID, commonData(), backendState(), { [TON_TSUSDE.tokenId]: 1n });
     const backend = backendState();
     backend.liquid = { unstakeRequestAmount: '1' };
 
@@ -175,7 +175,7 @@ describe('Ethena staking entry state', () => {
 
   it('does not extend the depletion window when reads fail and retain a positive snapshot', async () => {
     jest.setSystemTime(0);
-    let states = await getStakingStates(ACCOUNT_ID, commonData(), backendState(), { [TON_TSUSDE.slug]: 1n });
+    let states = await getStakingStates(ACCOUNT_ID, commonData(), backendState(), { [TON_TSUSDE.tokenId]: 1n });
     mockGetTimeLockData.mockRejectedValue(new Error('chain unavailable'));
 
     states = await getStakingStates(ACCOUNT_ID, commonData(), backendState(), {}, states);
@@ -270,7 +270,7 @@ describe('Ethena staking entry state', () => {
   it('tracks depletion when the first positive balance was observed during a read error', async () => {
     jest.setSystemTime(0);
     mockGetTimeLockData.mockRejectedValueOnce(new Error('chain unavailable'));
-    await expect(getStakingStates(ACCOUNT_ID, commonData(), backendState(), { [TON_TSUSDE.slug]: 1n }))
+    await expect(getStakingStates(ACCOUNT_ID, commonData(), backendState(), { [TON_TSUSDE.tokenId]: 1n }))
       .rejects.toThrow('chain unavailable');
 
     let states = await getStakingStates(ACCOUNT_ID, commonData(), backendState(), {});
@@ -283,7 +283,12 @@ describe('Ethena staking entry state', () => {
   });
 
   it('retries a failed depletion read using the unchanged staked state', async () => {
-    const previousStates = await getStakingStates(ACCOUNT_ID, commonData(), backendState(), { [TON_TSUSDE.slug]: 1n });
+    const previousStates = await getStakingStates(
+      ACCOUNT_ID,
+      commonData(),
+      backendState(),
+      { [TON_TSUSDE.tokenId]: 1n },
+    );
     mockGetTimeLockData.mockRejectedValueOnce(new Error('chain unavailable'));
     const failedStates = await getStakingStates(ACCOUNT_ID, commonData(), backendState(), {}, previousStates);
     expect(failedStates[1]).toEqual(previousStates[1]);

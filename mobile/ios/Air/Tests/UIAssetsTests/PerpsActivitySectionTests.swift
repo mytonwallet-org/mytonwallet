@@ -70,11 +70,29 @@ struct PerpsActivitySectionTests {
             #expect(row.title == title)
             #expect(row.badge == "Long")
             #expect(row.amount.text == (event.realizesProfitLoss ? PerpsFormatting.profitLoss("-2").text : PerpsFormatting.money("10")))
-            #expect(row.detail == lang(event.realizesProfitLoss ? "Profit and Loss" : "Trade Size"))
+            #expect(row.detail == lang(event.realizesProfitLoss ? "Loss" : "Trade Size"))
             #expect(row.date.contains(" · "))
         }
         fill.positionSide = .short
         #expect(PerpsTradeActivity(fill: fill, asset: asset).badge == "Short")
+    }
+
+    @Test func onlyAnOpenShowsItsWholeCollateralAsInvestedWithoutTheOneBefore() throws {
+        let asset = try JSONDecoder().decode(ApiPerpsAsset.self, from: Data("""
+        {"id":"xyz:BTC","name":"xyz:BTC","symbol":"BTC","dex":"xyz","szDecimals":4,"maxLeverage":40,
+         "context":{"markPx":"100"}}
+        """.utf8))
+        var fill = try JSONDecoder().decode(ApiPerpsFill.self, from: Data("""
+        {"coin":"xyz:BTC","oid":1,"time":1786454400000,"px":"100","sz":"0.1","fee":"0","feeToken":"USDC",
+         "eventKind":"opened","positionSide":"long","notional":"400","collateralAfter":"120"}
+        """.utf8))
+        #expect(PerpsTradeActivity(fill: fill, asset: asset).amount.text == PerpsFormatting.roundedMoney("120"))
+        fill.eventKind = .increased
+        #expect(PerpsTradeActivity(fill: fill, asset: asset).amount.text == PerpsFormatting.roundedMoney("400"))
+        #expect(PerpsTradeActivity(fill: fill, asset: asset).detail == lang("Trade Size"))
+        fill.collateralBefore = "100"
+        #expect(PerpsTradeActivity(fill: fill, asset: asset).amount.text == PerpsFormatting.roundedMoney("20"))
+        #expect(PerpsTradeActivity(fill: fill, asset: asset).detail == lang("Invested"))
     }
 
     @Test(arguments: [ApiPerpsPositionSide.long, .short])

@@ -1,6 +1,22 @@
 import type { ApiChain, ApiNft } from '../../api/types';
+import type { AccountState } from '../types';
 
 import { MW_CARDS_COLLECTION, TELEGRAM_GIFTS_SUPER_COLLECTION } from '../../config';
+
+// The receipt belongs to these exact in-memory data structures. Rehydrated or edited data needs a fresh restore.
+const appliedSnapshots = new WeakMap<Record<string, ApiNft>, { chain: ApiChain; order: string[]; version: string }>();
+
+export function rememberAppliedNftSnapshot(
+  chain: ApiChain, byAddress: Record<string, ApiNft>, order: string[], version: string,
+) {
+  appliedSnapshots.set(byAddress, { chain, order, version });
+}
+
+export function getAppliedNftSnapshotVersion(chain: ApiChain, nfts: AccountState['nfts']) {
+  if (!nfts?.isFullLoadCompleteByChain?.[chain] || !nfts.byAddress) return undefined;
+  const applied = appliedSnapshots.get(nfts.byAddress);
+  return applied?.chain === chain && applied.order === nfts.orderedAddresses ? applied.version : undefined;
+}
 
 export interface VisibleNftCollection {
   chain: ApiChain;
@@ -24,14 +40,17 @@ export function pinMwCardsFirst(
 ): string[] {
   const cards: string[] = [];
   const rest: string[] = [];
+  let isCardAfterOtherNft = false;
   for (const address of orderedAddresses) {
     if (byAddress[address]?.collectionAddress === MW_CARDS_COLLECTION) {
+      isCardAfterOtherNft ||= rest.length > 0;
       cards.push(address);
     } else {
       rest.push(address);
     }
   }
-  return cards.length ? cards.concat(rest) : orderedAddresses;
+  // An order that already has the cards first is returned as it is, so that the lists built from it are kept
+  return isCardAfterOtherNft ? cards.concat(rest) : orderedAddresses;
 }
 
 /** The caller builds the sets, so this function creates nothing when it runs over a list */
@@ -59,6 +78,13 @@ export function getIsNftVisibleByFlags(
   if (isWhitelisted) return true;
 
   return !nft.isHidden && !(areUnverifiedNftsHidden && nft.isUnverified);
+}
+
+/** The NFT is listed in Hidden NFTs: blacklisted, hidden, or unverified while unverified NFTs are hidden */
+export function getIsNftHideable(nft: ApiNft, blacklistedSet: ReadonlySet<string>, areUnverifiedNftsHidden?: boolean) {
+  return blacklistedSet.has(nft.address)
+    || Boolean(nft.isHidden)
+    || Boolean(areUnverifiedNftsHidden && nft.isUnverified);
 }
 
 export function buildNftCollectionIndex(

@@ -274,6 +274,33 @@ struct AgentV2NewsTests {
     }
 
     @Test
+    func decodeSupportDeliveryUpdates() throws {
+        let changed = try JSONDecoder().decode(
+            ApiAgentV2ClientUpdateEnvelope.self,
+            from: Data(#"{"type":"agentV2","update":{"kind":"supportChanged","threadId":"support-thread"}}"#.utf8)
+        )
+        guard case .supportChanged(let threadId) = changed.update else {
+            Issue.record("Expected a support change update")
+            return
+        }
+        #expect(threadId == "support-thread")
+
+        for isOpen in [false, true] {
+            let state = try JSONDecoder().decode(
+                ApiAgentV2ClientUpdateEnvelope.self,
+                from: JSONSerialization.data(withJSONObject: [
+                    "type": "agentV2", "update": ["kind": "supportEventsState", "isOpen": isOpen]
+                ])
+            )
+            guard case .supportEventsState(let decodedIsOpen) = state.update else {
+                Issue.record("Expected a support events state update")
+                continue
+            }
+            #expect(decodedIsOpen == isOpen)
+        }
+    }
+
+    @Test
     func pulseNewsEntryPointUsesThePublicWireShape() throws {
         let entryPoint = ApiAgentV2EntryPoint.pulseNews(eventId: 309)
         let data = try JSONEncoder().encode(entryPoint)

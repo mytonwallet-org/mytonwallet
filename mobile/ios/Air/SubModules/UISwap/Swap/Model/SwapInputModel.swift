@@ -45,7 +45,7 @@ enum SwapCommand {
         set {
             if let newValue {
                 if sellingTokenProvider == nil {
-                    sellingTokenProvider = TokenProvider(tokenSlug: newValue.slug)
+                    sellingTokenProvider = TokenProvider(tokenId: newValue.tokenId)
                 }
                 sellingTokenProvider?.token = newValue
             } else {
@@ -63,7 +63,7 @@ enum SwapCommand {
         set {
             if let newValue {
                 if buyingTokenProvider == nil {
-                    buyingTokenProvider = TokenProvider(tokenSlug: newValue.slug)
+                    buyingTokenProvider = TokenProvider(tokenId: newValue.tokenId)
                 }
                 buyingTokenProvider?.token = newValue
             } else {
@@ -110,11 +110,13 @@ enum SwapCommand {
     @PerceptionIgnored
     @AccountContext var account: MAccount
 
-    init(sellingTokenSlug: String?, buyingTokenSlug: String?, tokenBalance: BigInt?, accountContext: AccountContext) {
-        self.sellingTokenProvider = sellingTokenSlug.map { TokenProvider(tokenSlug: $0) }
-        self.buyingTokenProvider = buyingTokenSlug.map { TokenProvider(tokenSlug: $0) }
+    /// Takes the tokens whole: a swap asset the wallet has never held is not in the token store, and a provider made
+    /// from its id alone would fall back to the chain's native token
+    init(sellingToken: ApiToken?, buyingToken: ApiToken?, tokenBalance: BigInt?, accountContext: AccountContext) {
         self.tokenBalance = tokenBalance
         self._account = accountContext
+        self.sellingToken = sellingToken
+        self.buyingToken = buyingToken
     }
 
     func userTappedUseAll() {
@@ -182,7 +184,7 @@ enum SwapCommand {
 
     func refreshTokenBalanceFromAccount() {
         if let sellingToken, account.supports(chain: sellingToken.chain) {
-            updateTokenBalance($account.balances[sellingToken.slug] ?? 0)
+            updateTokenBalance($account.balances[sellingToken.tokenId] ?? 0)
         } else {
             updateTokenBalance(nil)
         }
@@ -292,14 +294,14 @@ enum SwapCommand {
             sellingAmount = newAmount
             sellingToken = newToken
             clearBackendMaxAmount()
-            updateTokenBalance($account.balances[newToken.slug])
+            updateTokenBalance($account.balances[newToken.tokenId])
             if wasEmpty, inputSource == .buying {
                 updateLocal(amount: buyingAmount, side: .buying)
             } else {
                 updateLocal(amount: newAmount, side: .selling)
             }
         case .buying:
-            if newToken.slug == sellingToken?.slug {
+            if newToken.tokenId == sellingToken?.tokenId {
                 userTappedReverse()
                 return
             }

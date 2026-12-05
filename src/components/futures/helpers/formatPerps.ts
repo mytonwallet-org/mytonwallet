@@ -5,26 +5,30 @@ import type {
   ApiPerpsPositionSide,
   ApiPerpsQuote,
 } from '../../../api/types';
-import type { PerpsErrorDetails } from '../../../global/types';
+import type { PerpsCurrency, PerpsErrorDetails } from '../../../global/types';
+import type { RoundingMode } from '../../../lib/big.js';
 import type { LangFn } from '../../../util/langProvider';
 
-import { ARBITRUM, ARBITRUM_USDC_MAINNET, DEFAULT_PRICE_CURRENCY } from '../../../config';
+import { ARBITRUM, ARBITRUM_USDC_MAINNET, CURRENCIES } from '../../../config';
 import { Big } from '../../../lib/big.js';
 import {
   getPerpsErrorKey, isPerpsNumber, isPerpsWithdrawalRejected, PERPS_AMOUNT_DECIMALS,
 } from '../../../global/helpers/perps';
 import { formatTimeUnit } from '../../../util/dateFormat';
-import { formatCurrency, formatCurrencyExtended, getShortCurrencySymbol } from '../../../util/formatNumber';
+import {
+  formatCurrency, formatCurrencyExtended, formatCurrencySimple, formatNumber, getShortCurrencySymbol, MISSING_VALUE,
+} from '../../../util/formatNumber';
 import { toNativeDigits } from '../../../util/nativeDigits';
 
-// Hyperliquid quotes every market and settles every position in USDC, so the screens show amounts in dollars
-export const PERPS_CURRENCY_SYMBOL = getShortCurrencySymbol(DEFAULT_PRICE_CURRENCY);
+type AmountRounding = { decimals: number; roundingMode: RoundingMode };
 
-export const MISSING_VALUE = '—';
-const MIN_SHOWN_FEE = '0.01';
 const ONE_CENT = '0.01';
 const QUANTITY_DECIMALS = 12;
 const FUNDING_DECIMALS = 6;
+const WHOLE_UNITS: AmountRounding = { decimals: 0, roundingMode: Big.roundHalfUp };
+const ROUNDING_BY_CURRENCY: Partial<Record<PerpsCurrency['code'], AmountRounding>> = {
+  BTC: { decimals: 4, roundingMode: Big.roundUp },
+};
 
 const SIDE_LABEL_KEYS: Record<ApiPerpsPositionSide, string> = {
   long: 'Long',
@@ -49,10 +53,7 @@ export function formatLeverage(leverage: number) {
 
 /** The leverage and the side, as in "5x Long" */
 export function formatLeverageDirection(lang: LangFn, leverage: number, side: ApiPerpsPositionSide) {
-  return lang('$perps_leverage_direction', {
-    leverage: toNativeDigits(String(leverage)),
-    direction: getSideLabel(lang, side),
-  }) as string;
+  return lang('$perps_leverage_direction', [toNativeDigits(String(leverage)), getSideLabel(lang, side)]) as string;
 }
 
 /** The ticker, the leverage and the side, as in "BTC 5x Long" */
@@ -80,22 +81,17 @@ export function formatPerpsUsdc(value?: string) {
   return formatCurrency(value, ARBITRUM_USDC_MAINNET.symbol);
 }
 
-/** A USDC amount the SDK estimates, as in "≈ 12.5 USDC" */
-export function formatPerpsUsdcEstimate(value?: string) {
-  if (!isPerpsNumber(value)) return MISSING_VALUE;
-
-  return `≈ ${formatPerpsUsdc(value)}`;
-}
-
 /**
  * The Arbitrum gas of the deposit an order makes, or `undefined` for an order that deposits nothing and pays no gas.
  * A wallet without enough ETH pays the gas in USDC. A deposit the SDK could not estimate shows a dash.
  */
-export function formatPerpsNetworkFee(quote: ApiPerpsQuote) {
+export function formatPerpsNetworkFee(quote: ApiPerpsQuote, currency: PerpsCurrency) {
   const { estimatedNetworkFeeUsdc, estimatedNetworkFeeUsd, estimatedNetworkFeeEth } = quote;
-  if (isPerpsNumber(estimatedNetworkFeeUsdc)) return formatPerpsUsdcEstimate(estimatedNetworkFeeUsdc);
-  if (isPerpsNumber(estimatedNetworkFeeUsd)) return formatPerpsFeeEstimate(estimatedNetworkFeeUsd);
-  if (isPerpsNumber(estimatedNetworkFeeEth)) return `≈ ${formatCurrency(estimatedNetworkFeeEth, ARBITRUM.symbol)}`;
+  // The origin chain's fee is known only when the deposit is signed, so the form does not show an Arbitrum dash
+  if (quote.funding === 'nearIntents') return undefined;
+  if (isPerpsNumber(estimatedNetworkFeeUsdc)) return formatPerpsUsdcRounded(estimatedNetworkFeeUsdc);
+  if (isPerpsNumber(estimatedNetworkFeeUsd)) return formatPerpsFeeRounded(estimatedNetworkFeeUsd, currency);
+  if (isPerpsNumber(estimatedNetworkFeeEth)) return formatCurrency(estimatedNetworkFeeEth, ARBITRUM.symbol);
 
   // A reduce or a close returns the margin, and the Hyperliquid balance pays without a deposit
   const isDeposit = quote.funding !== 'balance' && quote.receiveStatus !== 'pending' && Number(quote.paymentAmount) > 0;
@@ -103,40 +99,80 @@ export function formatPerpsNetworkFee(quote: ApiPerpsQuote) {
   return isDeposit ? MISSING_VALUE : undefined;
 }
 
-/** A dollar amount from the SDK. A missing or broken value shows a dash, never zero. */
-export function formatPerpsMoney(value?: string) {
-  if (!isPerpsNumber(value)) return MISSING_VALUE;
-
-  return formatCurrency(value, PERPS_CURRENCY_SYMBOL);
+/** A dollar amount from the SDK in the base currency of the user */
+export function convertPerpsMoney(value: string, { rate }: PerpsCurrency) {
+  return Big(value).mul(rate).toString();
 }
 
-/** An estimated price or amount, as in "≈ $64,000" */
-export function formatPerpsMoneyEstimate(value?: string) {
-  if (!isPerpsNumber(value)) return MISSING_VALUE;
-
-  return `≈ ${formatPerpsMoney(value)}`;
+export function getPerpsCurrencySymbol({ code }: PerpsCurrency) {
+  return getShortCurrencySymbol(code);
 }
 
-/** An estimated fee, as in "≈ $0.56". A fee that rounds to zero shows as "<$0.01". */
-export function formatPerpsFeeEstimate(value?: string) {
+/**
+ * A dollar amount from the SDK, as Hyperliquid quotes every market and settles every position in USDC, shown in the
+ * base currency of the user. A missing or broken value shows a dash, never zero.
+ */
+export function formatPerpsMoney(value: string | undefined, currency: PerpsCurrency) {
   if (!isPerpsNumber(value)) return MISSING_VALUE;
 
-  const amount = Big(value);
-  if (amount.gt(0) && amount.lt(MIN_SHOWN_FEE)) {
-    return `<${formatCurrency(MIN_SHOWN_FEE, PERPS_CURRENCY_SYMBOL)}`;
-  }
+  return formatCurrency(convertPerpsMoney(value, currency), getPerpsCurrencySymbol(currency));
+}
 
-  return formatPerpsMoneyEstimate(value);
+export function formatPerpsRoundedNumber(amount: string, currency?: PerpsCurrency) {
+  const { value, fractionDigits } = roundPerpsAmount(amount, currency && ROUNDING_BY_CURRENCY[currency.code]);
+
+  return formatNumber(value, fractionDigits);
+}
+
+export function formatPerpsMoneyRounded(value: string | undefined, currency: PerpsCurrency) {
+  if (!isPerpsNumber(value)) return MISSING_VALUE;
+
+  return formatCurrencySimple(
+    formatPerpsRoundedNumber(convertPerpsMoney(value, currency), currency), getPerpsCurrencySymbol(currency),
+  );
+}
+
+export function formatPerpsSignedMoneyRounded(value: string | undefined, currency: PerpsCurrency) {
+  if (!isPerpsNumber(value)) return MISSING_VALUE;
+
+  const { value: amount, fractionDigits } = roundPerpsAmount(
+    convertPerpsMoney(value, currency), ROUNDING_BY_CURRENCY[currency.code],
+  );
+  if (Big(amount).eq(0)) return formatPerpsMoneyRounded(value, currency);
+
+  return formatCurrencyExtended(amount, getPerpsCurrencySymbol(currency), false, fractionDigits);
+}
+
+export function formatPerpsFeedbackMoney(value: string, currency: PerpsCurrency, shouldShowSign?: boolean) {
+  const formatted = shouldShowSign
+    ? formatPerpsSignedMoneyRounded(value, currency)
+    : formatPerpsMoneyRounded(value, currency);
+
+  return CURRENCIES[currency.code].decimals === 2 ? formatted.replace(/\b0\.\d(?=\s|$)/, '$&0') : formatted;
+}
+
+export function formatPerpsUsdcRounded(value?: string) {
+  if (!isPerpsNumber(value)) return MISSING_VALUE;
+
+  return formatCurrencySimple(formatPerpsRoundedNumber(value), ARBITRUM_USDC_MAINNET.symbol);
+}
+
+export function formatPerpsFeeRounded(value: string | undefined, currency: PerpsCurrency) {
+  if (!isPerpsNumber(value)) return MISSING_VALUE;
+
+  return formatTinyPerpsFee(value, currency) ?? formatPerpsMoneyRounded(value, currency);
 }
 
 /** A signed dollar amount, as in "+ $30". Zero has no sign. */
-export function formatPerpsSignedMoney(value?: string) {
+export function formatPerpsSignedMoney(value: string | undefined, currency: PerpsCurrency) {
   if (!isPerpsNumber(value)) return MISSING_VALUE;
 
   const amount = Big(value);
-  if (amount.eq(0)) return formatPerpsMoney(value);
+  if (amount.eq(0)) return formatPerpsMoney(value, currency);
 
-  return formatCurrencyExtended(value, PERPS_CURRENCY_SYMBOL, false, undefined, amount.lt(0));
+  return formatCurrencyExtended(
+    convertPerpsMoney(value, currency), getPerpsCurrencySymbol(currency), false, undefined, amount.lt(0),
+  );
 }
 
 /** The colour role of a signed amount. Zero is neutral. */
@@ -147,6 +183,13 @@ export function getPerpsValueTone(value?: string): 'positive' | 'negative' | und
   if (amount.eq(0)) return undefined;
 
   return amount.gt(0) ? 'positive' : 'negative';
+}
+
+/** The caption of a realized result. A zero result is a profit, as on iOS. */
+export function getPerpsPnlCaptionKey(value?: string) {
+  if (!isPerpsNumber(value)) return 'Profit and Loss';
+
+  return getPerpsValueTone(value) === 'negative' ? 'Loss' : 'Profit';
 }
 
 /** A coin amount, as in "1,250.005 BTC" */
@@ -221,16 +264,41 @@ function formatTitleWithSymbol(title: string, symbol?: string) {
   return symbol ? `${title} · ${symbol}` : title;
 }
 
+function roundPerpsAmount(value: string, { decimals, roundingMode } = WHOLE_UNITS) {
+  const amount = Big(value);
+  if (amount.abs().lt(Big(1).div(10 ** decimals))) return { value };
+
+  return { value: amount.round(decimals, roundingMode).toFixed(), fractionDigits: decimals };
+}
+
+function formatTinyPerpsFee(value: string, currency: PerpsCurrency) {
+  const amount = Big(convertPerpsMoney(value, currency));
+  const minShown = Big(1).div(10 ** CURRENCIES[currency.code].decimals);
+  if (amount.lte(0) || amount.gte(minShown)) return undefined;
+
+  return `<${formatCurrency(minShown, getPerpsCurrencySymbol(currency))}`;
+}
+
 function getPerpsErrorDetailsText(lang: LangFn, code: string, details: PerpsErrorDetails) {
   const { minimumAmount, isMinimumExclusive, minimumReduction, requiredBalance, availableBalance } = details;
 
   if (code === 'PerpsAmountTooSmall' && minimumAmount !== undefined) {
     const amount = formatPerpsRequiredAmount(getPerpsShownMinimum(minimumAmount, isMinimumExclusive));
 
-    return lang('$perps_minimum_amount', { amount }) as string;
+    // The minimum names its token since it can be in the token paid with on iOS and Android; Classic reads it in USDC
+    return lang('$perps_minimum_amount', { amount, symbol: ARBITRUM_USDC_MAINNET.symbol }) as string;
   }
   if (code === 'PerpsAmountTooSmall' && minimumReduction !== undefined) {
     return lang('$perps_minimum_reduction', { amount: formatPerpsRequiredAmount(minimumReduction) }) as string;
+  }
+  if (code === 'PerpsInsufficientDeposit' && details.symbol && availableBalance !== undefined) {
+    const available = formatPerpsRequiredAmount(availableBalance);
+    const symbol = details.symbol;
+    if (requiredBalance === undefined) return lang('$perps_available_deposit', { available, symbol }) as string;
+
+    return lang('$perps_required_deposit', {
+      required: formatPerpsRequiredAmount(requiredBalance), available, symbol,
+    }) as string;
   }
   if (code !== 'PerpsInsufficientBalance' || availableBalance === undefined) return undefined;
 

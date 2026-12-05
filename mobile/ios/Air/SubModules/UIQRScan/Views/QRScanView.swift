@@ -284,7 +284,7 @@ private final class QRCodeScanner: NSObject, AVCaptureMetadataOutputObjectsDeleg
     var onTorchAvailabilityChanged: ((Bool) -> Void)?
 
     private let session = AVCaptureSession()
-    private let sessionQueue = DispatchQueue(label: "org.mytonwallet.qrscan.session", qos: .userInitiated)
+    private let sessionQueue = DispatchQueue(label: "io.mywallet.qrscan.session", qos: .userInitiated)
     private let metadataOutput = AVCaptureMetadataOutput()
     private var videoInput: AVCaptureDeviceInput?
     private weak var previewLayer: AVCaptureVideoPreviewLayer?

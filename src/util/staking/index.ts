@@ -3,13 +3,13 @@ import type { ApiStakingState, ApiStakingType } from '../../api/types';
 import {
   ETHENA_STAKING_MIN_AMOUNT,
   MIN_ACTIVE_STAKING_REWARDS,
-  NEW_STAKE_DISABLED_TOKEN_SLUGS,
+  NEW_STAKE_DISABLED_TOKEN_IDS,
   NOMINATORS_STAKING_MIN_AMOUNT,
   STAKING_MIN_AMOUNT,
 } from '../../config';
 
-export function getIsNewStakeAllowed(tokenSlug?: string) {
-  return !tokenSlug || !NEW_STAKE_DISABLED_TOKEN_SLUGS.has(tokenSlug);
+export function getIsNewStakeAllowed(tokenId?: string) {
+  return !tokenId || !NEW_STAKE_DISABLED_TOKEN_IDS.has(tokenId);
 }
 
 export function filterStakingStatesByTonStrategy(
@@ -33,13 +33,13 @@ export function filterStakingStatesByTonStrategy(
 }
 
 /**
- * Answers which position a token slug refers to. TON is the only slug two positions can share:
+ * Answers which position a token tokenId refers to. TON is the only tokenId two positions can share:
  * an account gets a nominators position only when the API builds one for it, so the position's own
  * presence answers whether this account stakes through nominators - a flag read separately could
  * contradict it. An active liquid stake still wins the tie, since nominators is the legacy pool.
  */
-export function pickStakingStateForToken(states: ApiStakingState[], tokenSlug: string) {
-  const matching = states.filter((state) => state.tokenSlug === tokenSlug);
+export function pickStakingStateForToken(states: ApiStakingState[], tokenId: string) {
+  const matching = states.filter((state) => state.tokenId === tokenId);
 
   if (matching.length < 2) {
     return matching[0];
@@ -113,7 +113,18 @@ export function getIsStakingClaimable(state: ApiStakingState) {
 }
 
 export function getIsStakingUnstakeable(state: ApiStakingState) {
-  return state.balance > 0n;
+  return getUnstakeableBalance(state) > 0n;
+}
+
+/** Ethena and jetton balances never include a pending request */
+export function getUnstakeableBalance(state: ApiStakingState): bigint {
+  switch (state.type) {
+    case 'nominators':
+    case 'liquid':
+      return state.balance - (state.unstakeRequestAmount ?? 0n);
+  }
+
+  return state.balance;
 }
 
 export function getIsLongUnstake(state: ApiStakingState, amount?: bigint): boolean | undefined {
@@ -141,10 +152,10 @@ export function getFullStakingBalance(state: ApiStakingState): bigint {
       return state.balance + state.unclaimedRewards;
     }
     case 'liquid': {
-      // The loyalty bonus is not held in the STAKED jetton, so `balance` (jettons at the current
-      // rate) can't contain it - that number is also the unstake limit, and inflating it would
-      // build a burn for more jettons than the wallet holds. It is the holder's money all the same,
-      // and arrives as a separate transfer on unstake, so it belongs in the full balance.
+      // The loyalty bonus is not held in the STAKED jetton, so `balance` can't contain it - the unstake
+      // limit (`getUnstakeableBalance`) derives from that number, and inflating it would build a burn
+      // for more jettons than the wallet holds. It is the holder's money all the same, and arrives as
+      // a separate transfer on unstake, so it belongs in the full balance.
       return state.balance + (state.loyaltyBalance ?? 0n);
     }
     case 'ethena': {

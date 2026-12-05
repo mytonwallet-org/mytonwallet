@@ -53,6 +53,16 @@ function getAddressFormat(chain: ApiChain) {
   return addressFormat ?? chainStandard ?? chain;
 }
 
+export function getImportChainByAddress(address: string, availableChains: Partial<Record<ApiChain, unknown>>) {
+  const availableChainsSupportingImport = Object.fromEntries(
+    (Object.keys(availableChains) as ApiChain[])
+      .filter((chain) => getChainConfig(chain).canImportTokens)
+      .map((chain) => [chain, undefined]),
+  ) as Record<ApiChain, unknown>;
+
+  return getChainFromAddress(address, availableChainsSupportingImport);
+}
+
 export function isTonsiteAddress(address: string) {
   address = address.trim().toLowerCase();
 

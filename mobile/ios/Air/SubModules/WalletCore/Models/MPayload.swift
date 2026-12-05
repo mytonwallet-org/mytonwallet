@@ -219,7 +219,7 @@ public struct ApiTokensTransferPayload: Codable, Equatable, Hashable, Sendable {
     public var forwardPayload: String?
     public var forwardPayloadOpCode: Int?
     // Specific to UI
-    public var slug: String
+    public var tokenId: String
     public var tokenAddress: String
 }
 
@@ -229,7 +229,7 @@ public struct ApiTokensTransferNonStandardPayload: Codable, Equatable, Hashable,
     public var amount: BigInt
     public var destination: String
     // Specific to UI
-    public var slug: String
+    public var tokenId: String
 }
 
 public struct ApiUnknownPayload: Codable, Equatable, Hashable, Sendable {
@@ -242,7 +242,7 @@ public struct ApiDedustNativeSwapPayload: Codable, Equatable, Hashable, Sendable
     public var queryId: BigInt
     public var amount: BigInt
     public var poolAddress: String
-    public var toSlug: String
+    public var toTokenId: String
     public var toToken: ApiToken
     public var minimumAmountOut: BigInt
     public var recipientAddress: String
@@ -260,7 +260,7 @@ public struct ApiTokensBurnPayload: Codable, Equatable, Hashable, Sendable {
     public var address: String
     public var customPayload: String?
     // Specific to UI
-    public var slug: String
+    public var tokenId: String
     public var isLiquidUnstakeRequest: Bool
 }
 

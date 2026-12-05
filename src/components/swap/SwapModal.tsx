@@ -17,12 +17,15 @@ import {
   selectSwapType,
   selectTradeCardCurrencies,
 } from '../../global/selectors';
+import { getAssetAmountFractionDigits } from '../../util/assetPrecision';
 import { getDoesUsePinPad } from '../../util/biometrics';
 import buildClassName from '../../util/buildClassName';
 import { formatCurrencyExtended } from '../../util/formatNumber';
+import getTestId from '../../util/getTestId';
 import { getIsViewAccountDisabled } from '../../util/isViewAccount';
 import resolveSlideTransitionName from '../../util/resolveSlideTransitionName';
 
+import useCurrentOrPrev from '../../hooks/useCurrentOrPrev';
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
 import useModalTransitionKeys from '../../hooks/useModalTransitionKeys';
@@ -61,8 +64,8 @@ interface StateProps {
 function SwapModal({
   currentSwap: {
     state,
-    tokenInSlug,
-    tokenOutSlug,
+    tokenInId,
+    tokenOutId,
     amountIn = '0',
     amountOut = '0',
     isLoading,
@@ -107,15 +110,17 @@ function SwapModal({
 
   const isOpen = state !== SwapState.None;
   const { renderingKey, nextKey, updateNextKey } = useModalTransitionKeys(state, isOpen);
+  // A closing modal keeps showing the tokens it was open with
+  const renderedSwapTokens = useCurrentOrPrev(swapTokens, true, isOpen);
 
   const tokenIn = useMemo(
-    () => swapTokens?.find((token) => token.slug === tokenInSlug),
-    [tokenInSlug, swapTokens],
+    () => renderedSwapTokens?.find((token) => token.tokenId === tokenInId),
+    [tokenInId, renderedSwapTokens],
   );
 
   const tokenOut = useMemo(
-    () => swapTokens?.find((token) => token.slug === tokenOutSlug),
-    [swapTokens, tokenOutSlug],
+    () => renderedSwapTokens?.find((token) => token.tokenId === tokenOutId),
+    [renderedSwapTokens, tokenOutId],
   );
 
   const [renderedSwapType, setRenderedSwapType] = useState(swapType);
@@ -201,7 +206,7 @@ function SwapModal({
     addSwapToken({ token: token as UserSwapToken });
     // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-comparison
     const setToken = renderingKey === SwapState.SelectTokenTo ? setSwapTokenOut : setSwapTokenIn;
-    setToken({ tokenSlug: token.slug });
+    setToken({ tokenId: token.tokenId });
 
     if (tradeDirection) {
       setTradeCardCurrency({});
@@ -218,8 +223,8 @@ function SwapModal({
   const handleStartSwap = useLastCallback(() => {
     startSwap({
       amountIn: renderedTransactionAmountIn,
-      tokenInSlug: renderedTransactionTokenIn?.slug,
-      tokenOutSlug: renderedTransactionTokenOut?.slug,
+      tokenInId: renderedTransactionTokenIn?.tokenId,
+      tokenOutId: renderedTransactionTokenOut?.tokenId,
     });
   });
 
@@ -248,8 +253,18 @@ function SwapModal({
         tokenIn={bannerTokenIn}
         withChainIcon
         tokenOut={bannerTokenOut}
-        text={formatCurrencyExtended(bannerAmountIn, bannerTokenIn.symbol ?? '', true)}
-        secondText={formatCurrencyExtended(bannerAmountOut, bannerTokenOut.symbol ?? '', true)}
+        text={formatCurrencyExtended(
+          bannerAmountIn,
+          bannerTokenIn.symbol ?? '',
+          true,
+          getAssetAmountFractionDigits(bannerTokenIn, Math.abs(Number(bannerAmountIn))),
+        )}
+        secondText={formatCurrencyExtended(
+          bannerAmountOut,
+          bannerTokenOut.symbol ?? '',
+          true,
+          getAssetAmountFractionDigits(bannerTokenOut, Math.abs(Number(bannerAmountOut))),
+        )}
         className={!getDoesUsePinPad() ? styles.transactionBanner : undefined}
       />
     );
@@ -269,6 +284,7 @@ function SwapModal({
             >
               <ModalHeader
                 title={lang('Trade')}
+                closeButtonTestId={isActive ? getTestId('nav_close') : undefined}
                 onClose={cancelSwap}
               />
               {hasMultipleAccounts && accountId && (
@@ -424,7 +440,8 @@ export default memo(withGlobal((global): StateProps => {
     currentSwap: global.currentSwap,
     swapType: selectSwapType(global),
     swapRoute: selectSwapRoute(global),
-    swapTokens: selectSwapTokens(global),
+    // The list covers the whole swap catalog, so it is built only while the swap is open
+    swapTokens: global.currentSwap.state !== SwapState.None ? selectSwapTokens(global) : undefined,
     activityById,
     accountChains: account?.byChain,
     accountId: selectCurrentAccountId(global),

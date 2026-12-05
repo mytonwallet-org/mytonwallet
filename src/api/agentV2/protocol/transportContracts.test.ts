@@ -22,6 +22,7 @@ import {
   decodeAgentV2PersistedAction,
   decodeAgentV2StreamEvent,
   decodeAgentV2StreamFrame,
+  decodeAgentV2SupportStreamFrame,
   decodeAgentV2ThreadCreate,
   decodeAgentV2ThreadDelete,
   decodeAgentV2ThreadList,
@@ -29,6 +30,9 @@ import {
   decodeAgentV2ToolArguments,
 } from './transportContracts';
 import { object as readWireObject } from './wireReader';
+
+const TON_USDT_TOKEN_ID = 'ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs';
+const TON_USDT_PARAM = encodeURIComponent(TON_USDT_TOKEN_ID);
 
 const RUN_ID = '11111111-1111-4111-8111-111111111111';
 const MESSAGE_ID = '22222222-2222-4222-8222-222222222222';
@@ -84,6 +88,7 @@ interface PublicWireFixtureGroup {
 }
 
 const PUBLIC_WIRE_FIXTURES = publicWireFixture.fixtures as PublicWireFixtureGroup[];
+const SUPPORT_STREAM_FIXTURE = PUBLIC_WIRE_FIXTURES.find(({ schema }) => schema === 'AgentSupportStreamEventV2')!;
 const NEWS_FEED_FIXTURE = PUBLIC_WIRE_FIXTURES.find(({ schema }) => schema === 'AgentNewsFeedPageV2')!;
 const THREAD_NEWS_FIXTURE = PUBLIC_WIRE_FIXTURES.find(({ schema }) => schema === 'AgentThreadNewsCardV2')!;
 const THREAD_DIGEST_FIXTURE = PUBLIC_WIRE_FIXTURES.find(({ schema }) => schema === 'AgentThreadDigestCardV2')!;
@@ -92,15 +97,32 @@ const THREAD_CREATE_FIXTURE = PUBLIC_WIRE_FIXTURES.find(({ schema }) => schema =
 const THREAD_MESSAGES_FIXTURE = PUBLIC_WIRE_FIXTURES.find(({ schema }) => schema === 'AgentThreadMessagesPageV2')!;
 const PERSISTED_MESSAGE_FIXTURE = PUBLIC_WIRE_FIXTURES.find(({ schema }) => schema === 'AgentPersistedMessageV2')!;
 
+describe('Agent V2 support stream contracts', () => {
+  it('validates the support event fixtures the server publishes', () => {
+    SUPPORT_STREAM_FIXTURE.valid.forEach((value) => expect(decodeAgentV2SupportStreamFrame(value)).toEqual(value));
+    SUPPORT_STREAM_FIXTURE.invalid.forEach((value) => {
+      expect(() => decodeAgentV2SupportStreamFrame(value)).toThrow(AgentV2ContractError);
+    });
+  });
+
+  it.each(['ready', 'heartbeat'])('rejects unexpected fields on %s frames', (type) => {
+    expect(() => decodeAgentV2SupportStreamFrame({ type, text: 'Private reply' })).toThrow(AgentV2ContractError);
+  });
+
+  it('ignores unknown event types including their fields', () => {
+    expect(decodeAgentV2SupportStreamFrame({ type: 'future_support_event', futureField: true })).toBeUndefined();
+  });
+});
+
 describe('Agent V2 thread contracts', () => {
   it('preserves published summaries with and without a news card', () => {
     THREAD_SUMMARY_FIXTURE.valid.forEach((thread) => {
-      expect(decodeAgentV2ThreadCreate({ protocolVersion: 3, thread, created: true }).thread).toEqual(thread);
+      expect(decodeAgentV2ThreadCreate({ protocolVersion: 4, thread, created: true }).thread).toEqual(thread);
       expect(decodeAgentV2StreamEvent(event({ type: 'thread', sequence: 2, thread })))
         .toEqual(event({ type: 'thread', sequence: 2, thread }));
     });
     THREAD_SUMMARY_FIXTURE.invalid.forEach((thread) => {
-      expect(() => decodeAgentV2ThreadCreate({ protocolVersion: 3, thread, created: true }))
+      expect(() => decodeAgentV2ThreadCreate({ protocolVersion: 4, thread, created: true }))
         .toThrow(AgentV2ContractError);
     });
   });
@@ -108,17 +130,17 @@ describe('Agent V2 thread contracts', () => {
   it('validates the news cards the server publishes', () => {
     THREAD_NEWS_FIXTURE.valid.forEach((news) => {
       const thread = { ...threadSummary(), news };
-      expect(decodeAgentV2ThreadCreate({ protocolVersion: 3, thread, created: true }).thread).toEqual(thread);
+      expect(decodeAgentV2ThreadCreate({ protocolVersion: 4, thread, created: true }).thread).toEqual(thread);
     });
     THREAD_NEWS_FIXTURE.invalid.forEach((news) => {
       const thread = { ...threadSummary(), news };
       const card = readWireObject(news, '$.news');
       if (Array.isArray(card.sources) && typeof card.body === 'string') {
-        expect(decodeAgentV2ThreadCreate({ protocolVersion: 3, thread, created: true }).thread.news)
+        expect(decodeAgentV2ThreadCreate({ protocolVersion: 4, thread, created: true }).thread.news)
           .toMatchObject({ eventId: card.eventId, headline: card.headline, body: card.body });
         return;
       }
-      expect(() => decodeAgentV2ThreadCreate({ protocolVersion: 3, thread, created: true }))
+      expect(() => decodeAgentV2ThreadCreate({ protocolVersion: 4, thread, created: true }))
         .toThrow(AgentV2ContractError);
     });
   });
@@ -126,20 +148,20 @@ describe('Agent V2 thread contracts', () => {
   it('validates the digest cards the server publishes and ignores their extensions', () => {
     THREAD_DIGEST_FIXTURE.valid.forEach((digest) => {
       const thread = { ...threadSummary(), digest };
-      expect(decodeAgentV2ThreadCreate({ protocolVersion: 3, thread, created: true }).thread).toEqual(thread);
+      expect(decodeAgentV2ThreadCreate({ protocolVersion: 4, thread, created: true }).thread).toEqual(thread);
       const post = {
         ...persistedMessage(MESSAGE_ID, 'assistant', { kind: 'markdown', text: '- TON update' }), newsPost: true,
       };
-      expect(decodeAgentV2Messages({ protocolVersion: 3, thread, messages: [post] }))
-        .toEqual({ protocolVersion: 3, thread, messages: [post] });
+      expect(decodeAgentV2Messages({ protocolVersion: 4, thread, messages: [post] }))
+        .toEqual({ protocolVersion: 4, thread, messages: [post] });
       const extended = { ...thread, digest: { ...readWireObject(digest, '$.digest'), futureField: true } };
-      expect(decodeAgentV2ThreadCreate({ protocolVersion: 3, thread: extended, created: true }).thread)
+      expect(decodeAgentV2ThreadCreate({ protocolVersion: 4, thread: extended, created: true }).thread)
         .toEqual(thread);
     });
     THREAD_DIGEST_FIXTURE.invalid.concat({ id: 'x'.repeat(65), windowEnd: '2026-11-04T08:00:00.000Z', total: 1,
       top: [{ eventId: 42, headline: 'TON update' }] }).forEach((digest) => {
       const thread = { ...threadSummary(), digest };
-      expect(() => decodeAgentV2ThreadCreate({ protocolVersion: 3, thread, created: true }))
+      expect(() => decodeAgentV2ThreadCreate({ protocolVersion: 4, thread, created: true }))
         .toThrow(AgentV2ContractError);
     });
   });
@@ -148,11 +170,11 @@ describe('Agent V2 thread contracts', () => {
     THREAD_CREATE_FIXTURE.valid.forEach((response) => expect(decodeAgentV2ThreadCreate(response)).toEqual(response));
     THREAD_MESSAGES_FIXTURE.valid.forEach((response) => expect(decodeAgentV2Messages(response)).toEqual(response));
     PERSISTED_MESSAGE_FIXTURE.valid.forEach((message) => {
-      expect(decodeAgentV2Messages({ protocolVersion: 3, thread: threadSummary(), messages: [message] }).messages)
+      expect(decodeAgentV2Messages({ protocolVersion: 4, thread: threadSummary(), messages: [message] }).messages)
         .toEqual([message]);
     });
     PERSISTED_MESSAGE_FIXTURE.invalid.forEach((message) => {
-      const decoded = decodeAgentV2Messages({ protocolVersion: 3, thread: threadSummary(), messages: [message] });
+      const decoded = decodeAgentV2Messages({ protocolVersion: 4, thread: threadSummary(), messages: [message] });
       expect(decoded.messages).toEqual([]);
       expect(decoded.incompatibleMessages).toEqual([
         expect.objectContaining({ boundary: expect.stringMatching(/^\$\.messages\[0\]\./) }),
@@ -172,7 +194,7 @@ describe('Agent V2 thread contracts', () => {
         { url: 'https://mytonwallet.io' },
       ],
     };
-    expect(decodeAgentV2ThreadCreate({ protocolVersion: 3, thread: { ...threadSummary(), news }, created: true })
+    expect(decodeAgentV2ThreadCreate({ protocolVersion: 4, thread: { ...threadSummary(), news }, created: true })
       .thread.news).toEqual({
       ...news,
       sources: [{ url: 'https://ton.org', name: 'TON' }, { url: 'https://mytonwallet.io' }],
@@ -182,7 +204,7 @@ describe('Agent V2 thread contracts', () => {
   it('ignores news card extensions and preserves an empty excerpt', () => {
     const news = { eventId: 42, headline: 'TON update', publishedAt: '2026-10-19T09:00:00.000Z', excerpt: '' };
     const thread = { ...threadSummary(), news: { ...news, futureField: { any: 'value' } } };
-    expect(decodeAgentV2ThreadCreate({ protocolVersion: 3, thread, created: true }).thread.news).toEqual(news);
+    expect(decodeAgentV2ThreadCreate({ protocolVersion: 4, thread, created: true }).thread.news).toEqual(news);
   });
 
   it.each([
@@ -196,18 +218,18 @@ describe('Agent V2 thread contracts', () => {
     { imageUrl: '' }, { publishedAt: 'invalid' }, { source: '' },
   ])('rejects malformed news card fields, case %#', (change) => {
     const news = { eventId: 42, headline: 'TON update', publishedAt: '2026-10-19T09:00:00.000Z', ...change };
-    expect(() => decodeAgentV2ThreadCreate({ protocolVersion: 3, thread: { ...threadSummary(), news }, created: true }))
+    expect(() => decodeAgentV2ThreadCreate({ protocolVersion: 4, thread: { ...threadSummary(), news }, created: true }))
       .toThrow(AgentV2ContractError);
   });
 
   it('preserves summary presentation fields in HTTP responses and thread events', () => {
     const thread = { ...threadSummary(), title: 'My TON chats', icon: '💎', hasCustomTitle: true, isPinned: true,
       support: { state: 'operator', lastOperatorMessageAt: '2026-10-28T09:00:00.000Z' } };
-    const response = { protocolVersion: 3, thread, created: false };
+    const response = { protocolVersion: 4, thread, created: false };
 
     expect(decodeAgentV2DefaultThread(response).thread).toEqual(thread);
-    expect(decodeAgentV2Messages({ protocolVersion: 3, thread, messages: [] }).thread).toEqual(thread);
-    expect(decodeAgentV2ThreadUpdate({ protocolVersion: 3, thread }).thread).toEqual(thread);
+    expect(decodeAgentV2Messages({ protocolVersion: 4, thread, messages: [] }).thread).toEqual(thread);
+    expect(decodeAgentV2ThreadUpdate({ protocolVersion: 4, thread }).thread).toEqual(thread);
     expect(decodeAgentV2StreamEvent(event({ type: 'thread', sequence: 2, thread }))).toEqual(
       event({ type: 'thread', sequence: 2, thread }),
     );
@@ -220,7 +242,7 @@ describe('Agent V2 thread contracts', () => {
     { support: { state: 'unknown' } }, { support: { state: 'operator', lastOperatorMessageAt: 123 } },
   ])('rejects invalid summary presentation fields in responses and streams: %j', (change) => {
     const thread = { ...threadSummary(), ...change };
-    expect(() => decodeAgentV2DefaultThread({ protocolVersion: 3, thread, created: false }))
+    expect(() => decodeAgentV2DefaultThread({ protocolVersion: 4, thread, created: false }))
       .toThrow(AgentV2ContractError);
     expect(() => decodeAgentV2StreamEvent(event({ type: 'thread', sequence: 2, thread })))
       .toThrow(AgentV2ContractError);
@@ -228,9 +250,9 @@ describe('Agent V2 thread contracts', () => {
 
   it('accepts title and icon bounds in Unicode code points', () => {
     const thread = { ...threadSummary(), title: '💎'.repeat(80), icon: '💎'.repeat(16) };
-    expect(decodeAgentV2ThreadUpdate({ protocolVersion: 3, thread }).thread).toEqual(thread);
+    expect(decodeAgentV2ThreadUpdate({ protocolVersion: 4, thread }).thread).toEqual(thread);
     const spacedTitle = { ...threadSummary(), title: ' My chats ' };
-    expect(decodeAgentV2ThreadUpdate({ protocolVersion: 3, thread: spacedTitle }).thread).toEqual(spacedTitle);
+    expect(decodeAgentV2ThreadUpdate({ protocolVersion: 4, thread: spacedTitle }).thread).toEqual(spacedTitle);
   });
 
   it.each([
@@ -244,7 +266,7 @@ describe('Agent V2 thread contracts', () => {
     { role: 'event', code: 'support_requested', feedback: 'like' },
   ])('rejects support messages missing their role-specific shape: %j', (fields) => {
     const decoded = decodeAgentV2Messages({
-      protocolVersion: 3, thread: threadSummary(),
+      protocolVersion: 4, thread: threadSummary(),
       messages: [{ id: MESSAGE_ID, threadId: THREAD_ID, status: 'complete',
         createdAt: '2026-10-28T09:00:00.000Z', ...fields }],
     });
@@ -259,7 +281,7 @@ describe('Agent V2 thread contracts', () => {
     const common = { id: MESSAGE_ID, threadId: THREAD_ID, status: 'complete',
       createdAt: '2026-10-28T09:00:00.000Z' };
     const decoded = decodeAgentV2Messages({
-      protocolVersion: 3, thread: threadSummary(),
+      protocolVersion: 4, thread: threadSummary(),
       messages: [
         { ...common, role: 'operator', text: 'Hello', author: { operatorId: 'support-42', name: 'Alex' }, ...fields },
         { ...common, role: 'event', code: 'support_requested', ...fields },
@@ -274,7 +296,7 @@ describe('Agent V2 thread contracts', () => {
   ])(
     'rejects support fields on model and user messages: %j', (fields) => {
       const decoded = decodeAgentV2Messages({
-        protocolVersion: 3, thread: threadSummary(),
+        protocolVersion: 4, thread: threadSummary(),
         messages: [
           { ...persistedMessage(MESSAGE_ID, 'user'), ...fields },
           { ...persistedMessage(MESSAGE_ID, 'assistant'), ...fields },
@@ -287,7 +309,7 @@ describe('Agent V2 thread contracts', () => {
 
   it('reads list entries with a preview, without one and with an empty preview', () => {
     const response = {
-      protocolVersion: 3,
+      protocolVersion: 4,
       threads: [
         { thread: { ...threadSummary(), title: 'TON', icon: '💎', hasCustomTitle: true, isPinned: true },
           preview: 'Latest answer' },
@@ -297,10 +319,10 @@ describe('Agent V2 thread contracts', () => {
       nextCursor: 'next_thread-page',
     };
     expect(decodeAgentV2ThreadList(response)).toEqual(response);
-    expect(decodeAgentV2ThreadList({ protocolVersion: 3, threads: [] }))
-      .toEqual({ protocolVersion: 3, threads: [] });
+    expect(decodeAgentV2ThreadList({ protocolVersion: 4, threads: [] }))
+      .toEqual({ protocolVersion: 4, threads: [] });
     const preview = '💎'.repeat(200);
-    expect(decodeAgentV2ThreadList({ protocolVersion: 3, threads: [{ thread: threadSummary(), preview }] }).threads[0])
+    expect(decodeAgentV2ThreadList({ protocolVersion: 4, threads: [{ thread: threadSummary(), preview }] }).threads[0])
       .toEqual({ thread: threadSummary(), preview });
   });
 
@@ -316,29 +338,29 @@ describe('Agent V2 thread contracts', () => {
     { nextCursor: 'invalid cursor' },
     { nextCursor: 'a'.repeat(513) },
   ])('rejects invalid thread list responses: %j', (change) => {
-    expect(() => decodeAgentV2ThreadList({ protocolVersion: 3, threads: [], ...change }))
+    expect(() => decodeAgentV2ThreadList({ protocolVersion: 4, threads: [], ...change }))
       .toThrow(AgentV2ContractError);
   });
 
   it.each([true, false])('reads creation results with created=%j', (created) => {
-    const response = { protocolVersion: 3, thread: threadSummary(), created };
+    const response = { protocolVersion: 4, thread: threadSummary(), created };
     expect(decodeAgentV2ThreadCreate(response)).toEqual(response);
   });
 
   it.each([true, false])('reads deletion results with duplicate=%j', (duplicate) => {
-    const response = { protocolVersion: 3, threadId: THREAD_ID, duplicate };
+    const response = { protocolVersion: 4, threadId: THREAD_ID, duplicate };
     expect(decodeAgentV2ThreadDelete(response)).toEqual(response);
   });
 
   it('rejects malformed creation, update and deletion responses', () => {
-    expect(() => decodeAgentV2ThreadCreate({ protocolVersion: 3, thread: threadSummary() }))
+    expect(() => decodeAgentV2ThreadCreate({ protocolVersion: 4, thread: threadSummary() }))
       .toThrow(AgentV2ContractError);
-    expect(() => decodeAgentV2ThreadCreate({ protocolVersion: 3, thread: threadSummary(), created: 'true' }))
+    expect(() => decodeAgentV2ThreadCreate({ protocolVersion: 4, thread: threadSummary(), created: 'true' }))
       .toThrow(AgentV2ContractError);
-    expect(() => decodeAgentV2ThreadUpdate({ protocolVersion: 3 })).toThrow(AgentV2ContractError);
-    expect(() => decodeAgentV2ThreadDelete({ protocolVersion: 3, threadId: 'not-a-uuid', duplicate: false }))
+    expect(() => decodeAgentV2ThreadUpdate({ protocolVersion: 4 })).toThrow(AgentV2ContractError);
+    expect(() => decodeAgentV2ThreadDelete({ protocolVersion: 4, threadId: 'not-a-uuid', duplicate: false }))
       .toThrow(AgentV2ContractError);
-    expect(() => decodeAgentV2ThreadDelete({ protocolVersion: 3, threadId: THREAD_ID, duplicate: 'false' }))
+    expect(() => decodeAgentV2ThreadDelete({ protocolVersion: 4, threadId: THREAD_ID, duplicate: 'false' }))
       .toThrow(AgentV2ContractError);
   });
 
@@ -364,7 +386,7 @@ describe('Agent V2 news feed contracts', () => {
     const item = newsFeedItem();
     const discussion = { threadId: THREAD_ID, icon: '📰' };
     const response = {
-      protocolVersion: 3,
+      protocolVersion: 4,
       locale: 'ru',
       items: [{ ...item, discussion }],
       nextCursor: '2026-10-19T09:00:00.000Z:42==',
@@ -387,7 +409,7 @@ describe('Agent V2 news feed contracts', () => {
     undefined,
   ])('decodes optional news discussion naming: %j', (discussionNaming) => {
     const item = { ...newsFeedItem(), ...(discussionNaming !== undefined && { discussionNaming }) };
-    const response = { protocolVersion: 3, locale: 'en', items: [item], digests: [newsFeedDigest()] };
+    const response = { protocolVersion: 4, locale: 'en', items: [item], digests: [newsFeedDigest()] };
     expect(decodeAgentV2NewsFeed(response)).toEqual(response);
   });
 
@@ -398,7 +420,7 @@ describe('Agent V2 news feed contracts', () => {
     undefined,
   ])('decodes optional digest discussion follow-ups and drops a digest\'s naming: %j', (discussionFollowups) => {
     const digest = { ...newsFeedDigest(), ...(discussionFollowups !== undefined && { discussionFollowups }) };
-    const response = { protocolVersion: 3, locale: 'en', items: [], digests: [digest] };
+    const response = { protocolVersion: 4, locale: 'en', items: [], digests: [digest] };
     expect(decodeAgentV2NewsFeed({
       ...response,
       digests: [{ ...digest, discussionNaming: { title: 'Network update', followups: [] }, futureField: true }],
@@ -422,10 +444,10 @@ describe('Agent V2 news feed contracts', () => {
   ])('discards malformed discussion naming and preserves the feed item and page: %j', (discussionNaming) => {
     const item = newsFeedItem();
     expect(decodeAgentV2NewsFeed({
-      protocolVersion: 3,
+      protocolVersion: 4,
       locale: 'en',
       items: [{ ...item, discussionNaming }],
-    })).toEqual({ protocolVersion: 3, locale: 'en', items: [item] });
+    })).toEqual({ protocolVersion: 4, locale: 'en', items: [item] });
   });
 
   it('decodes digests with and without a discussion, headlines with and without a picture, ignoring extensions', () => {
@@ -433,7 +455,7 @@ describe('Agent V2 news feed contracts', () => {
       { ...newsFeedDigest(), discussion: { threadId: THREAD_ID, icon: '📰' } },
       { ...newsFeedDigest(), id: 'en:2026-11-05T08:00:00.000Z', top: newsFeedDigest().top.slice(0, 1) },
     ];
-    const response = { protocolVersion: 3, locale: 'en', items: [newsFeedItem()], digests };
+    const response = { protocolVersion: 4, locale: 'en', items: [newsFeedItem()], digests };
     const decoded = decodeAgentV2NewsFeed(response);
     expect(decoded).toEqual(response);
     expect(decoded.digests![0].top[0].imageUrl).toBe(newsFeedDigest().top[0].imageUrl);
@@ -447,7 +469,7 @@ describe('Agent V2 news feed contracts', () => {
   });
 
   it('decodes a page without digests and accepts a cursor of up to 2070 characters', () => {
-    const response = { protocolVersion: 3, locale: 'en', items: [newsFeedItem()], nextCursor: 'x'.repeat(2070) };
+    const response = { protocolVersion: 4, locale: 'en', items: [newsFeedItem()], nextCursor: 'x'.repeat(2070) };
     const decoded = decodeAgentV2NewsFeed(response);
     expect(decoded).toEqual(response);
     expect(decoded).not.toHaveProperty('digests');
@@ -467,12 +489,12 @@ describe('Agent V2 news feed contracts', () => {
     { discussionFollowups: [' '] }, { discussionFollowups: ['a\nb'] }, { discussionFollowups: ['x'.repeat(81)] },
   ])('rejects malformed digests: %j', (change) => {
     const digests = 'digests' in change ? change.digests : [{ ...newsFeedDigest(), ...change }];
-    expect(() => decodeAgentV2NewsFeed({ protocolVersion: 3, locale: 'en', items: [], digests }))
+    expect(() => decodeAgentV2NewsFeed({ protocolVersion: 4, locale: 'en', items: [], digests }))
       .toThrow(AgentV2ContractError);
   });
 
   it('accepts an empty body, no sources and a discussion without an icon', () => {
-    const response = { protocolVersion: 3, locale: 'en', items: [{
+    const response = { protocolVersion: 4, locale: 'en', items: [{
       ...newsFeedItem(), body: '', sources: [], discussion: { threadId: THREAD_ID },
     }] };
     expect(decodeAgentV2NewsFeed(response)).toEqual(response);
@@ -484,7 +506,7 @@ describe('Agent V2 news feed contracts', () => {
     { items: Array.from({ length: 31 }, newsFeedItem) },
     { nextCursor: '' }, { nextCursor: 'x'.repeat(2071) },
   ])('rejects malformed feed pages, case %#', (change) => {
-    expect(() => decodeAgentV2NewsFeed({ protocolVersion: 3, locale: 'en', items: [], ...change }))
+    expect(() => decodeAgentV2NewsFeed({ protocolVersion: 4, locale: 'en', items: [], ...change }))
       .toThrow(AgentV2ContractError);
   });
 
@@ -498,7 +520,7 @@ describe('Agent V2 news feed contracts', () => {
     { discussion: { threadId: 'not-a-thread' } },
     { discussion: { threadId: THREAD_ID, icon: '' } }, { discussion: { threadId: THREAD_ID, icon: '💎'.repeat(17) } },
   ])('rejects malformed feed items: %j', (change) => {
-    expect(() => decodeAgentV2NewsFeed({ protocolVersion: 3, locale: 'en', items: [{ ...newsFeedItem(), ...change }] }))
+    expect(() => decodeAgentV2NewsFeed({ protocolVersion: 4, locale: 'en', items: [{ ...newsFeedItem(), ...change }] }))
       .toThrow(AgentV2ContractError);
   });
 
@@ -511,11 +533,11 @@ describe('Agent V2 news feed contracts', () => {
 describe('Agent V2 news availability errors', () => {
   it('preserves news_unavailable as a retryable API, stream and persisted error', () => {
     const error = { code: 'news_unavailable', retryable: true };
-    expect(decodeAgentV2ApiError({ protocolVersion: 3, error }).error).toEqual(error);
+    expect(decodeAgentV2ApiError({ protocolVersion: 4, error }).error).toEqual(error);
     expect(decodeAgentV2StreamEvent(event({ type: 'error', sequence: 3, ...error })))
       .toEqual(event({ type: 'error', sequence: 3, ...error }));
     expect(decodeAgentV2Messages({
-      protocolVersion: 3,
+      protocolVersion: 4,
       thread: threadSummary(),
       messages: [{ ...persistedMessage(MESSAGE_ID, 'assistant'), error }],
     }).messages[0].error).toEqual(error);
@@ -523,13 +545,13 @@ describe('Agent V2 news availability errors', () => {
 
   it('preserves digest_unavailable as a non-retryable API error and rejects a retryable one', () => {
     const error = { code: 'digest_unavailable', retryable: false };
-    expect(decodeAgentV2ApiError({ protocolVersion: 3, error }).error).toEqual(error);
-    expect(() => decodeAgentV2ApiError({ protocolVersion: 3, error: { ...error, retryable: true } }))
+    expect(decodeAgentV2ApiError({ protocolVersion: 4, error }).error).toEqual(error);
+    expect(() => decodeAgentV2ApiError({ protocolVersion: 4, error: { ...error, retryable: true } }))
       .toThrow(AgentV2ContractError);
   });
 
   it('rejects a non-retryable news_unavailable API error', () => {
-    expect(() => decodeAgentV2ApiError({ protocolVersion: 3, error: { code: 'news_unavailable', retryable: false } }))
+    expect(() => decodeAgentV2ApiError({ protocolVersion: 4, error: { code: 'news_unavailable', retryable: false } }))
       .toThrow(AgentV2ContractError);
   });
 });
@@ -541,7 +563,7 @@ describe('Agent V2 client wire compatibility contract', () => {
       maxResultBytes: 16_384, scopes: ['market.data.read'], timeoutMs: 15_000,
       arguments: {
         schemaVersion: 1, quoteCurrency: 'USD',
-        selector: { kind: 'asset', asset: { slug: 'toncoin', chain: 'ton', symbol: 'TON' } },
+        selector: { kind: 'asset', asset: { tokenId: 'ton:native', chain: 'ton', symbol: 'TON' } },
       },
       walletContextSession: {
         sessionId: WALLET_SESSION_ID, revision: 1, activeAccountRef: 'wallet-1',
@@ -555,7 +577,7 @@ describe('Agent V2 client wire compatibility contract', () => {
   it('keeps history text and cursor when optional metadata is malformed', () => {
     const message = { ...persistedMessage(MESSAGE_ID, 'assistant', { kind: 'markdown', text: 'Saved answer' }),
       chains: [123] };
-    const page = decodeAgentV2Messages({ protocolVersion: 3, thread: threadSummary(),
+    const page = decodeAgentV2Messages({ protocolVersion: 4, thread: threadSummary(),
       messages: [message], nextCursor: 'next-page' });
     expect(page.messages).toHaveLength(1);
     expect(page.messages[0]).toMatchObject({ id: MESSAGE_ID, content: { kind: 'markdown', text: 'Saved answer' } });
@@ -577,7 +599,7 @@ describe('Agent V2 client wire compatibility contract', () => {
 
   it('keeps a stored answer whole while dropping links it cannot place', () => {
     const link = { textOffset: 4, textLength: 4, url: 'https://help.mywallet.io/' };
-    const page = decodeAgentV2Messages({ protocolVersion: 3, thread: threadSummary(), messages: [
+    const page = decodeAgentV2Messages({ protocolVersion: 4, thread: threadSummary(), messages: [
       persistedMessage(MESSAGE_ID, 'assistant', { kind: 'markdown', text: 'See Help', links: [
         link, { ...link, textOffset: 6 }, { ...link, textOffset: 0, url: 'http://help.mywallet.io/' },
       ] }),
@@ -698,7 +720,7 @@ describe('Agent V2 wallet query bounds of a host that lists every network', () =
 describe('writer-authored presentation', () => {
   const action = { id: TOOL_CALL_ID, schemaVersion: 1, kind: 'openDapp', labelCode: 'open_external_link',
     title: 'Открыть приложение', url: 'https://app.ston.fi/', requiresConfirmation: true };
-  const event = { type: 'action', protocolVersion: 3, runId: RUN_ID, messageId: MESSAGE_ID,
+  const event = { type: 'action', protocolVersion: 4, runId: RUN_ID, messageId: MESSAGE_ID,
     sequence: 2, action };
 
   it('preserves titles on live and persisted actions without changing their destination', () => {
@@ -724,7 +746,7 @@ describe('writer-authored presentation', () => {
 
   const table = { id: 't1', content: { kind: 'display', headers: ['Актив', 'Количество'],
     rows: [['[Token](https://example.com)', '12.500000001 TON']], notes: ['Данные неполные'] } };
-  const tableEvent = { type: 'table_data', protocolVersion: 3, runId: RUN_ID, messageId: MESSAGE_ID,
+  const tableEvent = { type: 'table_data', protocolVersion: 4, runId: RUN_ID, messageId: MESSAGE_ID,
     sequence: 2, table };
 
   it.each(['contacts', 'valueSeries', 'walletQuery'])('rejects retired table kind %s', (kind) => {
@@ -756,16 +778,19 @@ describe('Agent V2 feature capabilities', () => {
   const problemReport = { status: 'available' };
 
   it('decodes the nested capabilities and ignores additive fields', () => {
-    const value = { protocolVersion: 3, walletQuery, problemReport };
+    const value = { protocolVersion: 4, walletQuery, problemReport, supportHandoff: { status: 'available' } };
     expect(decodeAgentV2FeatureCapabilities({ ...value, portfolioPositions: 'available' })).toEqual(value);
     const disabled = {
-      protocolVersion: 3, walletQuery: { status: 'disabled' }, problemReport: { status: 'disabled' },
+      protocolVersion: 4, walletQuery: { status: 'disabled' }, problemReport: { status: 'disabled' },
+      supportHandoff: { status: 'disabled' },
     };
     expect(decodeAgentV2FeatureCapabilities(disabled)).toEqual(disabled);
-    expect(decodeAgentV2FeatureCapabilities({ protocolVersion: 3, walletQuery }))
-      .toEqual({ protocolVersion: 3, walletQuery, problemReport: { status: 'disabled' } });
-    expect(decodeAgentV2FeatureCapabilities({ protocolVersion: 3, walletQuery, problemReport: { status: 'on' } }))
-      .toEqual({ protocolVersion: 3, walletQuery, problemReport: { status: 'disabled' } });
+    expect(decodeAgentV2FeatureCapabilities({ protocolVersion: 4, walletQuery }))
+      .toEqual({ protocolVersion: 4, walletQuery, problemReport: { status: 'disabled' } });
+    expect(decodeAgentV2FeatureCapabilities({ protocolVersion: 4, walletQuery, problemReport: { status: 'on' } }))
+      .toEqual({ protocolVersion: 4, walletQuery, problemReport: { status: 'disabled' } });
+    expect(decodeAgentV2FeatureCapabilities({ ...value, supportHandoff: { status: 'unknown' } }))
+      .toEqual({ protocolVersion: 4, walletQuery, problemReport });
   });
 
   it.each([
@@ -774,7 +799,7 @@ describe('Agent V2 feature capabilities', () => {
     { ...walletQuery, filterCatalog: { ...walletQuery.filterCatalog, digest: 'A'.repeat(64) } },
   ])('rejects an inconsistent wallet-query capability %j', (value) => {
     expect(() => decodeAgentV2FeatureCapabilities({
-      protocolVersion: 3, walletQuery: value, problemReport,
+      protocolVersion: 4, walletQuery: value, problemReport,
     })).toThrow(AgentV2ContractError);
   });
 });
@@ -787,7 +812,7 @@ describe('Agent V2 staking offer tool contract', () => {
     arguments: {
       schemaVersion: 1,
       productId: 'liquid',
-      asset: { slug: 'toncoin', chain: 'ton', symbol: 'TON', decimals: 9 },
+      asset: { tokenId: 'ton:native', chain: 'ton', symbol: 'TON', decimals: 9 },
     },
     scopes: ['staking.data.read'],
     timeoutMs: 15_000,
@@ -823,7 +848,7 @@ describe('Agent V2 semantic public contract', () => {
         type: 'semantic_content', sequence: 3, messageId: MESSAGE_ID, content: extended,
       }))).toMatchObject({ content });
       const page = decodeAgentV2Messages({
-        protocolVersion: 3, thread: threadSummary(),
+        protocolVersion: 4, thread: threadSummary(),
         messages: [persistedMessage(MESSAGE_ID, 'assistant', { kind: 'semantic', content: extended })],
       });
       expect(page.messages[0].content).toEqual({ kind: 'semantic', content });
@@ -928,7 +953,7 @@ describe('Agent V2 semantic public contract', () => {
       },
       productId: 'ethena',
       asset: {
-        slug: 'ton-eqaib6kmdf', chain: 'ton', symbol: 'USDe', decimals: 6,
+        tokenId: 'ton:EQAIb6KmdfdDR7CN1GBqVJuP25iCnLKCvBlJ07Evuu2dzP5f', chain: 'ton', symbol: 'USDe', decimals: 6,
       },
       amount: { kind: 'exact', value: '125.5' },
       localDraftRequired: false,
@@ -988,7 +1013,7 @@ describe('Agent V2 semantic public contract', () => {
         activeAccountRef: 'account-current',
         activeNetwork: 'ton',
       },
-      asset: { slug: 'gram', chain: 'ton' },
+      asset: { tokenId: 'ton:native', chain: 'ton' },
       recipient,
       localDraftRequired: false,
       requiresConfirmation: false,
@@ -1016,7 +1041,7 @@ describe('Agent V2 semantic public contract', () => {
           activeAccountRef: 'account-current',
           activeNetwork: 'ton',
         },
-        asset: { slug: 'gram', chain: 'ton' },
+        asset: { tokenId: 'ton:native', chain: 'ton' },
         localDraftRequired: false,
         requiresConfirmation: false,
       },
@@ -1024,7 +1049,7 @@ describe('Agent V2 semantic public contract', () => {
 
     expect(decoded).toMatchObject({
       type: 'action',
-      action: { kind: 'send', effect: 'open_send', asset: { slug: 'gram', chain: 'ton' } },
+      action: { kind: 'send', effect: 'open_send', asset: { tokenId: 'ton:native', chain: 'ton' } },
     });
     expect(decoded).not.toHaveProperty('action.recipient');
   });
@@ -1044,12 +1069,12 @@ describe('Agent V2 semantic public contract', () => {
       .toThrow(AgentV2ContractError);
   });
 
-  it.each([...getSupportedChains(), 'future-chain'])('decodes live and persisted Swap assets on %s', (chain) => {
+  it.each([...getSupportedChains(), 'future_chain'])('decodes live and persisted Swap assets on %s', (chain) => {
     const fixture = swapActionFixture();
     const action = {
       ...fixture,
-      sourceAsset: { ...fixture.sourceAsset, chain },
-      destinationAsset: { ...fixture.destinationAsset, chain },
+      sourceAsset: { ...fixture.sourceAsset, tokenId: `${chain}:native`, chain },
+      destinationAsset: { ...fixture.destinationAsset, tokenId: `${chain}:native`, chain },
     };
     expect(decodeAgentV2StreamFrame(event({
       type: 'action', sequence: 4, messageId: MESSAGE_ID, action,
@@ -1072,8 +1097,8 @@ describe('Agent V2 semantic public contract', () => {
     const { sourceAsset: _sourceAsset, amount: _amount, ...fixture } = swapActionFixture();
     const action = {
       ...fixture,
-      destinationAsset: { slug: 'trx', chain: 'tron', symbol: 'TRX', decimals: 6 },
-      url: 'https://my.tt/swap?out=trx',
+      destinationAsset: { tokenId: 'tron:native', chain: 'tron', symbol: 'TRX', decimals: 6 },
+      url: 'https://my.tt/swap?out=tron%3Anative',
     };
     expect(decodeAgentV2StreamEvent(event({
       type: 'action', sequence: 4, messageId: MESSAGE_ID, action,
@@ -1099,7 +1124,7 @@ describe('Agent V2 semantic public contract', () => {
   });
 
   it.each([
-    ['an unknown asset field', { asset: { slug: 'gram', chain: 'ton', network: 'mainnet' } }],
+    ['an unknown asset field', { asset: { tokenId: 'ton:native', chain: 'ton', network: 'mainnet' } }],
     ['an unknown recipient kind', { recipient: { kind: 'contact', contactId: 'contact-mother' } }],
     ['an unknown effect', { effect: 'sign_transfer' }],
   ])('drops a Send action with %s without failing its message', (_, change) => {
@@ -1107,7 +1132,7 @@ describe('Agent V2 semantic public contract', () => {
       type: 'action', sequence: 3, messageId: MESSAGE_ID, action: { ...sendActionFixture(), ...change },
     }))).toEqual({
       disposition: 'ignore',
-      envelope: { protocolVersion: 3, runId: RUN_ID, sequence: 3 },
+      envelope: { protocolVersion: 4, runId: RUN_ID, sequence: 3 },
       wireType: 'action',
       boundary: expect.any(String),
     });
@@ -1122,7 +1147,7 @@ describe('Agent V2 semantic public contract', () => {
       type: 'action',
       sequence: 3,
       messageId: MESSAGE_ID,
-      action: { ...sendActionFixture(), asset: { slug: 'robinhood', chain: 'robinhood' } },
+      action: { ...sendActionFixture(), asset: { tokenId: 'robinhood:native', chain: 'robinhood' } },
     }))).toMatchObject({ disposition: 'handle' });
     expect(decodeAgentV2StreamFrame(event({
       type: 'action', sequence: 3, messageId: MESSAGE_ID, action: { ...sendActionFixture(), amount: '1e5' },
@@ -1132,7 +1157,7 @@ describe('Agent V2 semantic public contract', () => {
   it('drops a persisted action with an unknown executable field without failing its message', () => {
     const { contextBinding: _contextBinding, ...persisted } = swapActionFixture();
     const decoded = decodeAgentV2Messages({
-      protocolVersion: 3,
+      protocolVersion: 4,
       thread: threadSummary(),
       messages: [{
         ...persistedMessage(MESSAGE_ID, 'assistant'),
@@ -1159,7 +1184,7 @@ describe('Agent V2 semantic public contract', () => {
       widget: { kind: 'legacyWidget', version: 1, payload: {} },
     }))).toEqual({
       disposition: 'ignore',
-      envelope: { protocolVersion: 3, runId: RUN_ID, sequence: 3 },
+      envelope: { protocolVersion: 4, runId: RUN_ID, sequence: 3 },
       wireType: 'widget',
     });
   });
@@ -1174,10 +1199,10 @@ describe('Agent V2 semantic public contract', () => {
     expect(() => decodeAgentV2StreamFrame(event(wireEvent))).toThrow(AgentV2ContractError);
   });
 
-  it('does not soften unknown protocol versions', () => {
+  it.each([3, 5])('does not soften protocol version %d', (protocolVersion) => {
     expect(() => decodeAgentV2StreamFrame({
       ...event({ type: 'future_optional', sequence: 3 }),
-      protocolVersion: 4,
+      protocolVersion,
     })).toThrow(AgentV2CompatibilityError);
   });
 
@@ -1198,7 +1223,7 @@ describe('Agent V2 semantic public contract', () => {
     };
     expect(decodeAgentV2StreamFrame(event({ type: 'tool_call', sequence: 3, toolCall }))).toEqual({
       disposition: 'unsupportedTool',
-      envelope: { protocolVersion: 3, runId: RUN_ID, sequence: 3 },
+      envelope: { protocolVersion: 4, runId: RUN_ID, sequence: 3 },
       toolCall: { id: TOOL_CALL_ID, name: 'future.tool' },
     });
     expect(() => decodeAgentV2StreamFrame(event({
@@ -1230,7 +1255,7 @@ describe('Agent V2 semantic public contract', () => {
       { kind: 'markdown', text: 'Hello' },
     );
     const decoded = decodeAgentV2Messages({
-      protocolVersion: 3,
+      protocolVersion: 4,
       thread: threadSummary(),
       messages: [
         userWithoutChains,
@@ -1242,7 +1267,7 @@ describe('Agent V2 semantic public contract', () => {
     expect(decoded.messages[0].content).toEqual({ kind: 'markdown', text: 'Hello' });
     expect(decoded.messages[1].content?.kind).toBe('semantic');
     expect(decodeAgentV2Messages({
-      protocolVersion: 3,
+      protocolVersion: 4,
       thread: threadSummary(),
       messages: [{ ...persistedMessage(MESSAGE_ID, 'assistant'), text: 'legacy' }],
     }).messages).toHaveLength(1);
@@ -1250,7 +1275,7 @@ describe('Agent V2 semantic public contract', () => {
 
   it('keeps persisted semantic messages with unsupported renderer content', () => {
     const decoded = decodeAgentV2Messages({
-      protocolVersion: 3,
+      protocolVersion: 4,
       thread: threadSummary(),
       messages: [persistedMessage(MESSAGE_ID, 'assistant', {
         kind: 'semantic',
@@ -1267,7 +1292,7 @@ describe('Agent V2 semantic public contract', () => {
 
   it('keeps the response language on persisted assistant messages', () => {
     const decoded = decodeAgentV2Messages({
-      protocolVersion: 3,
+      protocolVersion: 4,
       thread: threadSummary(),
       messages: [{
         ...persistedMessage(MESSAGE_ID, 'assistant', { kind: 'markdown', text: 'Ответ' }),
@@ -1280,7 +1305,7 @@ describe('Agent V2 semantic public contract', () => {
 
   it('keeps unfamiliar well-formed persisted languages without rejecting the message', () => {
     const decoded = decodeAgentV2Messages({
-      protocolVersion: 3,
+      protocolVersion: 4,
       thread: threadSummary(),
       messages: [{
         ...persistedMessage(MESSAGE_ID, 'assistant', { kind: 'markdown', text: 'Ciao' }),
@@ -1293,7 +1318,7 @@ describe('Agent V2 semantic public contract', () => {
 
   it('keeps an answer rating and drops an unknown one without failing its message', () => {
     const decoded = decodeAgentV2Messages({
-      protocolVersion: 3,
+      protocolVersion: 4,
       thread: threadSummary(),
       messages: [
         { ...persistedMessage(MESSAGE_ID, 'assistant', { kind: 'markdown', text: 'Rated' }), feedback: 'dislike' },
@@ -1305,11 +1330,11 @@ describe('Agent V2 semantic public contract', () => {
       { id: MESSAGE_ID, feedback: 'dislike' },
       { id: RUN_ID, feedback: undefined },
     ]);
-    expect(decodeAgentV2AnswerFeedback({ protocolVersion: 3, feedback: 'like' })).toEqual({
-      protocolVersion: 3, feedback: 'like',
+    expect(decodeAgentV2AnswerFeedback({ protocolVersion: 4, feedback: 'like' })).toEqual({
+      protocolVersion: 4, feedback: 'like',
     });
-    expect(decodeAgentV2AnswerFeedback({ protocolVersion: 3 })).toEqual({ protocolVersion: 3 });
-    expect(() => decodeAgentV2AnswerFeedback({ protocolVersion: 3, feedback: 'helpful' }))
+    expect(decodeAgentV2AnswerFeedback({ protocolVersion: 4 })).toEqual({ protocolVersion: 4 });
+    expect(() => decodeAgentV2AnswerFeedback({ protocolVersion: 4, feedback: 'helpful' }))
       .toThrow(AgentV2ContractError);
   });
 
@@ -1317,7 +1342,7 @@ describe('Agent V2 semantic public contract', () => {
     const contractMessageId = '77777777-7777-4777-8777-777777777777';
     const compatibilityMessageId = '88888888-8888-4888-8888-888888888888';
     const decoded = decodeAgentV2Messages({
-      protocolVersion: 3,
+      protocolVersion: 4,
       thread: threadSummary(),
       messages: [
         persistedMessage(contractMessageId, 'assistant', { kind: 'markdown', text: 42 }),
@@ -1541,7 +1566,7 @@ describe('Agent V2 semantic public contract', () => {
     }))).toMatchObject({ disposition: 'ignore', wireType: 'followups' });
 
     const decoded = decodeAgentV2Messages({
-      protocolVersion: 3,
+      protocolVersion: 4,
       thread: threadSummary(),
       messages: [{
         ...persistedMessage(MESSAGE_ID, 'assistant'),
@@ -1559,7 +1584,7 @@ describe('Agent V2 semantic public contract', () => {
 
   it('normalizes unknown persisted errors without preserving timing extensions', () => {
     const decoded = decodeAgentV2Messages({
-      protocolVersion: 3,
+      protocolVersion: 4,
       thread: threadSummary(),
       messages: [{
         ...persistedMessage(MESSAGE_ID, 'assistant'),
@@ -1594,7 +1619,7 @@ describe('Agent V2 semantic public contract', () => {
         type: 'action', sequence: 3, messageId: MESSAGE_ID, action: { ...live, title: 'Review prepared action' },
       }))).toMatchObject({ action: live });
       expect(decodeAgentV2Messages({
-        protocolVersion: 3,
+        protocolVersion: 4,
         thread: threadSummary(),
         messages: [{
           ...persistedMessage(MESSAGE_ID, 'assistant'),
@@ -1606,7 +1631,7 @@ describe('Agent V2 semantic public contract', () => {
 
   it('drops a persisted action with an unknown schema version without deleting its message', () => {
     const decoded = decodeAgentV2Messages({
-      protocolVersion: 3,
+      protocolVersion: 4,
       thread: threadSummary(),
       messages: [{
         ...persistedMessage(MESSAGE_ID, 'assistant'),
@@ -1622,7 +1647,7 @@ describe('Agent V2 semantic public contract', () => {
     'preserves a message while rejecting malformed persisted V3 navigation action %s',
     (_index, action) => {
       const decoded = decodeAgentV2Messages({
-        protocolVersion: 3,
+        protocolVersion: 4,
         thread: threadSummary(),
         messages: [{ ...persistedMessage(MESSAGE_ID, 'assistant'), actions: [action] }],
       });
@@ -1641,12 +1666,12 @@ describe('Agent V2 semantic public contract', () => {
 
   it('accepts code-only hints and ignores optional server-authored fields', () => {
     expect(decodeAgentV2Hints({
-      protocolVersion: 3,
+      protocolVersion: 4,
       catalogVersion: 'agent-starter-hints-v1',
       items: [{ id: 'receive.tokens', requiredCapabilities: ['receive_action'] }, { id: 'future.hint' }],
     }).items).toHaveLength(1);
     expect(decodeAgentV2Hints({
-      protocolVersion: 3,
+      protocolVersion: 4,
       catalogVersion: 'agent-starter-hints-v1',
       items: [{
         id: 'receive.tokens', requiredCapabilities: ['receive_action'],
@@ -1659,7 +1684,7 @@ describe('Agent V2 semantic public contract', () => {
     const pool = compatibilityFixture.fixtures
       .find(({ schema }) => schema === 'AgentHintPoolResponseV2')!.values[0] as AgentHintPoolResponseV2;
     expect(decodeAgentV2HintPool(pool)).toEqual(pool);
-    expect(pool.items).toHaveLength(17);
+    expect(pool.items).toHaveLength(19);
 
     const items = [
       { id: 'future.hint', group: 'market' },
@@ -1668,10 +1693,14 @@ describe('Agent V2 semantic public contract', () => {
       { id: 'wallet.fund', group: 'wallet', walletState: 'future' },
       { id: 'wallet.assets', group: 'wallet', walletState: 'funded', title: 'Show my assets' },
       { id: 'action.send', group: 'action', requiredActions: ['send'] },
+      { id: 'learn.tips', group: 'learn' },
+      { id: 'learn.fun_fact', group: 'learn' },
     ];
     expect(decodeAgentV2HintPool({ ...pool, items }).items).toEqual([
       { id: 'wallet.assets', group: 'wallet', walletState: 'funded' },
       { id: 'action.send', group: 'action', requiredActions: ['send'] },
+      { id: 'learn.tips', group: 'learn' },
+      { id: 'learn.fun_fact', group: 'learn' },
     ]);
     expect(() => decodeAgentV2HintPool({ ...pool, items: {} })).toThrow(AgentV2ContractError);
     const fullItems = Array.from({ length: 64 }, (_, index) => pool.items[index % pool.items.length]);
@@ -2024,7 +2053,7 @@ function sendActionFixture() {
       activeAccountRef: 'account-current',
       activeNetwork: 'ton',
     },
-    asset: { slug: 'gram', chain: 'ton' as const },
+    asset: { tokenId: 'ton:native', chain: 'ton' as const },
     recipient: { kind: 'savedAddress' as const, addressRef: 'address-mother' },
     amount: '1.5',
     localDraftRequired: false as const,
@@ -2040,14 +2069,14 @@ function swapActionFixture() {
     labelCode: 'open_swap' as const,
     title: 'Review prepared action',
     effect: 'open_swap' as const,
-    url: 'https://my.tt/swap?in=toncoin&out=usdton&amount=10',
+    url: `https://my.tt/swap?in=ton%3Anative&out=${TON_USDT_PARAM}&amount=10`,
     contextBinding: {
       sessionId: WALLET_SESSION_ID,
       revision: 1,
       activeAccountRef: 'account-current',
     },
-    sourceAsset: { slug: 'toncoin', chain: 'ton' as const, symbol: 'TON', decimals: 9 },
-    destinationAsset: { slug: 'usdton', chain: 'ton' as const, symbol: 'USDT', decimals: 6 },
+    sourceAsset: { tokenId: 'ton:native', chain: 'ton' as const, symbol: 'TON', decimals: 9 },
+    destinationAsset: { tokenId: TON_USDT_TOKEN_ID, chain: 'ton' as const, symbol: 'USDT', decimals: 6 },
     amount: { value: '10', valueType: 'decimal' as const, side: 'source' as const },
     localDraftRequired: false as const,
     requiresConfirmation: false as const,
@@ -2055,13 +2084,18 @@ function swapActionFixture() {
 }
 
 function event(value: Record<string, unknown>) {
-  return { protocolVersion: 3, runId: RUN_ID, ...value };
+  return { protocolVersion: 4, runId: RUN_ID, ...value };
 }
 
 function decodeCompatibilityFixtureGroup(fixture: CompatibilityFixtureGroup) {
   switch (fixture.schema) {
+    case 'AgentApiErrorV2':
+      fixture.values.forEach((value) => expect(decodeAgentV2ApiError(value)).toBeDefined());
+      break;
     case 'AgentStreamEventV2':
       fixture.values.forEach((value) => {
+        const frame = decodeAgentV2StreamFrame(value);
+        expect(frame.disposition).not.toBe('ignore');
         const decoded = decodeAgentV2StreamEvent(value);
         expect(decoded).toBeDefined();
         if (decoded.type === 'tool_call') {

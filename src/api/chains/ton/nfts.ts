@@ -18,19 +18,24 @@ import { ApiCommonError, ApiTransactionDraftError } from '../../types';
 import {
   BURN_ADDRESS,
   IS_AIR_APP,
+  IS_EXTENSION,
+  IS_HEADLESS,
   NFT_BATCH_SIZE,
   NOTCOIN_EXCHANGERS,
   NOTCOIN_FORWARD_TON_AMOUNT,
   NOTCOIN_VOUCHERS_ADDRESS,
   TELEGRAM_GIFTS_SUPER_COLLECTION,
 } from '../../../config';
+import { mergeAbortSignalsWithTimeout, raceWithAbortSignal } from '../../../util/abortSignal';
 import { parseAccountId } from '../../../util/account';
 import { getChainConfig } from '../../../util/chain';
 import { explainApiTransferFee } from '../../../util/fee/transferFee';
+import generateUniqueId from '../../../util/generateUniqueId';
 import { compact, split } from '../../../util/iteratees';
 import { logDebug, logDebugError } from '../../../util/logs';
 import { getNativeToken } from '../../../util/tokens';
 import { getMaxMessagesInTransaction } from '../../../util/ton/transfer';
+import { callWindow } from '../../../util/windowProvider/connector';
 import { generateQueryId } from './util';
 import { getSigner } from './util/signer';
 import { commentToBytes, packBytesAsSnakeCell, storeInlineOrRefCell, toBase64Address } from './util/tonCore';
@@ -50,10 +55,45 @@ import {
 import {
   checkMultiTransactionDraft, checkToAddress, resolveTransactionError, submitMultiTransferWithMfa,
 } from './transfer';
+import { getKnownTransferAmount } from './transferFees';
 import { isActiveNonWalletContract } from './wallet';
 
 const NFT_TRANSFER_BATCH_SIZE = 100;
+const MAX_MEASURED_COMMENT_BYTES = 32;
 const NFT_SYNC_MAX_INDIVIDUAL_UPDATES = 100;
+const WINDOW_SNAPSHOT_VERSION_TIMEOUT = 1000;
+
+// An extension service worker can serve another popup while an account switch is in progress.
+function getCanReuseClassicSnapshot() {
+  return !IS_AIR_APP && !IS_HEADLESS && !IS_EXTENSION;
+}
+
+// The rules object is replaced whenever trusted collections, scam markers or super collections are refreshed.
+const rulesVersions = new WeakMap<Record<string, ApiNftSuperCollection>, string>();
+
+function getSnapshotVersion(
+  snapshot: NftSyncSnapshot, rules: Record<string, ApiNftSuperCollection>, accountId: string, owner: string,
+) {
+  if (!getCanReuseClassicSnapshot()) return undefined;
+  let version = rulesVersions.get(rules);
+  if (!version) {
+    version = generateUniqueId();
+    rulesVersions.set(rules, version);
+  }
+  return JSON.stringify([accountId, owner, version, snapshot.contentVersion ?? snapshot.syncToken]);
+}
+
+async function readWindowSnapshotVersion(accountId: string, signal?: AbortSignal) {
+  // A window that cannot answer must still receive the full collection.
+  const deadline = mergeAbortSignalsWithTimeout(WINDOW_SNAPSHOT_VERSION_TIMEOUT, signal);
+  try {
+    return await raceWithAbortSignal(() => callWindow('getNftSnapshotVersion', accountId, 'ton'), deadline.signal);
+  } catch {
+    return undefined;
+  } finally {
+    deadline.cleanup();
+  }
+}
 
 export function createTonNftSync(accountId: string, address: string, onUpdate: OnApiUpdate) {
   const { network } = parseAccountId(accountId);
@@ -61,8 +101,9 @@ export function createTonNftSync(accountId: string, address: string, onUpdate: O
     validateTonNftSnapshot(snapshot, address, changedAddresses);
   });
 
-  async function parseSnapshot(snapshot: NftSyncSnapshot, addresses?: readonly string[]) {
-    const superCollections = await getNftSuperCollectionsByCollectionAddress();
+  function parseSnapshot(
+    snapshot: NftSyncSnapshot, superCollections: Record<string, ApiNftSuperCollection>, addresses?: readonly string[],
+  ) {
     const metadata = snapshot.metadata as MetadataMap;
     const items = addresses ? compact(addresses.map((rawAddress) => snapshot.items[rawAddress]))
       : Object.values(snapshot.items);
@@ -71,7 +112,7 @@ export function createTonNftSync(accountId: string, address: string, onUpdate: O
     )));
   }
 
-  function emitFull(nfts: ApiNft[]) {
+  function emitFull(nfts: ApiNft[], snapshotVersion?: string) {
     const batches = nfts.length ? split(nfts, getChainConfig('ton').nftBatchLimit ?? 500) : [nfts];
     for (const batch of batches) {
       onUpdate({ type: 'updateNfts', accountId, chain: 'ton', nfts: batch, isFullLoading: true });
@@ -79,6 +120,7 @@ export function createTonNftSync(accountId: string, address: string, onUpdate: O
     onUpdate({
       type: 'updateNfts', accountId, chain: 'ton', nfts: IS_AIR_APP ? [] : nfts, isFullLoading: false,
       streamedAddresses: nfts.map((nft) => nft.address),
+      ...(snapshotVersion && { snapshotVersion }),
     });
   }
 
@@ -87,9 +129,12 @@ export function createTonNftSync(accountId: string, address: string, onUpdate: O
     async restore(signal?: AbortSignal) {
       const snapshot = await sync.load();
       if (!snapshot || signal?.aborted) return;
-      const nfts = await parseSnapshot(snapshot);
+      const rules = await getNftSuperCollectionsByCollectionAddress();
       if (signal?.aborted) return;
-      emitFull(nfts);
+      const version = getSnapshotVersion(snapshot, rules, accountId, address);
+      const appliedVersion = version && await readWindowSnapshotVersion(accountId, signal);
+      if (signal?.aborted || (version && version === appliedVersion)) return;
+      emitFull(parseSnapshot(snapshot, rules), version);
     },
     async poll(signal?: AbortSignal, shouldEmitFull = false, onBeforeEmitFull?: NoneToVoidFunction) {
       const result = await sync.sync(signal);
@@ -98,16 +143,16 @@ export function createTonNftSync(accountId: string, address: string, onUpdate: O
         || result.changedAddresses.length > NFT_SYNC_MAX_INDIVIDUAL_UPDATES;
       if (!isFull && !result.changedAddresses.length) return true;
       const addresses = isFull ? undefined : result.changedAddresses;
-      const nfts = await parseSnapshot(result.snapshot, addresses);
+      const rules = await getNftSuperCollectionsByCollectionAddress();
       if (signal?.aborted) return false;
+      const nfts = parseSnapshot(result.snapshot, rules, addresses);
       if (isFull) {
         onBeforeEmitFull?.();
-        emitFull(nfts);
+        emitFull(nfts, getSnapshotVersion(result.snapshot, rules, accountId, address));
         return true;
       }
 
-      const previousNfts = result.previous ? await parseSnapshot(result.previous, addresses) : [];
-      if (signal?.aborted) return false;
+      const previousNfts = result.previous ? parseSnapshot(result.previous, rules, addresses) : [];
       const previousByAddress = Object.fromEntries(previousNfts.map((nft) => [nft.address, nft]));
       const byAddress = Object.fromEntries(nfts.map((nft) => [nft.address, nft]));
       for (const nft of previousNfts) {
@@ -334,12 +379,16 @@ export async function checkNftTransferDraft(options: {
     return { ...result, error: ApiCommonError.Unexpected };
   }
 
+  const shouldUseMeasuredBudget = nfts.length <= NFT_BATCH_SIZE;
   let networkFee = 0n;
   let previousCost = 0n;
+  let attachedAmount = 0n;
   for (const batch of split(nfts, getMaxMessagesInTransaction(account))) {
-    const messages = batch.map(
-      (nft) => buildNftTransferMessage(nft, fromAddress, toAddress, comment, account.type === 'ledger'),
-    );
+    const messages = await Promise.all(batch.map(
+      (nft) => buildNftTransferMessage(
+        network, nft, fromAddress, toAddress, shouldUseMeasuredBudget, comment, account.type === 'ledger',
+      ),
+    ));
     const checkResult = await checkMultiTransactionDraft(accountId, messages, undefined, undefined, previousCost);
 
     if ('error' in checkResult) {
@@ -348,13 +397,15 @@ export async function checkNftTransferDraft(options: {
     }
     if (!checkResult.emulation) return result;
     networkFee += checkResult.emulation.networkFee;
-    previousCost += BigInt(batch.length) * NFT_TRANSFER_AMOUNT + checkResult.emulation.networkFee;
+    const batchAmount = messages.reduce((sum, message) => sum + message.amount, 0n);
+    attachedAmount += batchAmount;
+    previousCost += batchAmount + checkResult.emulation.networkFee;
   }
 
   result.explainedFee = explainApiTransferFee({
-    fee: networkFee + BigInt(nfts.length) * NFT_TRANSFER_AMOUNT,
+    fee: networkFee + attachedAmount,
     realFee: networkFee + BigInt(nfts.length) * NFT_TRANSFER_REAL_AMOUNT,
-    tokenSlug: getNativeToken('ton').slug,
+    tokenId: getNativeToken('ton').tokenId,
   });
 
   return result;
@@ -371,6 +422,7 @@ export async function submitNftTransfers(options: {
   const {
     accountId, enclaveToken, nfts, comment, isNftBurn,
   } = options;
+  const { network } = parseAccountId(accountId);
 
   let { toAddress } = options;
 
@@ -403,9 +455,13 @@ export async function submitNftTransfers(options: {
     return { error: ApiCommonError.Unexpected };
   }
 
-  const messageBatches = split(nfts.map(
-    (nft) => buildNftTransferMessage(nft, fromAddress, toAddress, comment, account.type === 'ledger'),
-  ), getMaxMessagesInTransaction(account));
+  const shouldUseMeasuredBudget = nfts.length <= NFT_BATCH_SIZE;
+  const messages = await Promise.all(nfts.map(
+    (nft) => buildNftTransferMessage(
+      network, nft, fromAddress, toAddress, shouldUseMeasuredBudget, comment, account.type === 'ledger',
+    ),
+  ));
+  const messageBatches = split(messages, getMaxMessagesInTransaction(account));
 
   // One signer keeps the whole operation within one Enclave authorization usage
   const signer = getSigner(accountId, account, enclaveToken);
@@ -441,10 +497,12 @@ export async function submitNftTransfers(options: {
   return { transfers };
 }
 
-function buildNftTransferMessage(
+async function buildNftTransferMessage(
+  network: ApiNetwork,
   nft: ApiNft,
   fromAddress: string,
   toAddress: string,
+  shouldUseMeasuredBudget: boolean,
   comment?: string,
   isLedger?: boolean,
 ) {
@@ -454,9 +512,16 @@ function buildNftTransferMessage(
     ? buildNotcoinVoucherExchange(fromAddress, nft.address, nft.index, isLedger)
     : buildNftTransferPayload({ fromAddress, toAddress, payload: comment, isLedger });
 
+  const canUseMeasuredBudget = shouldUseMeasuredBudget && !isNotcoinBurn
+    && (!comment || Buffer.byteLength(comment) <= MAX_MEASURED_COMMENT_BYTES)
+    && Address.parse(toAddress).workChain === 0;
+  const amount = canUseMeasuredBudget
+    ? await getKnownTransferAmount(network, nft.address, 'nft', NFT_TRANSFER_AMOUNT)
+    : NFT_TRANSFER_AMOUNT;
+
   return {
     payload,
-    amount: NFT_TRANSFER_AMOUNT,
+    amount,
     toAddress: nft.address,
   };
 }

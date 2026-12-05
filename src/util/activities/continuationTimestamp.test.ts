@@ -15,7 +15,7 @@ function makeActivity(
     fromAddress: 'from',
     toAddress: 'to',
     normalizedAddress: 'to',
-    slug: 'eth',
+    tokenId: 'ethereum:native',
     isIncoming: true,
     status,
     timestamp,

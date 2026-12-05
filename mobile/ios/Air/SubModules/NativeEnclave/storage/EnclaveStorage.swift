@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import WalletKeychain
 
 struct PasscodeCredential: Codable, Equatable {
     let salt: Data
@@ -9,7 +10,7 @@ struct PasscodeCredential: Codable, Equatable {
 final class EnclaveStorage {
     static let currentVersion = 0
 
-    private static let keychainService = "org.mytonwallet.native-enclave.storage"
+    private static let keychainService = WalletKeychain.enclaveStorageService
 
     private let enclaveVersionKey = "state:enclave_version"
     private let passcodeCredentialKey = "auth:passcode_credential"
@@ -208,8 +209,8 @@ private enum KeychainStore {
             kSecMatchLimit as String: kSecMatchLimitAll,
         ]
 
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        // Every group, so that secrets not moved yet are found beside the moved ones
+        let (status, result) = WalletKeychain.copyMatching(query, accessGroup: nil)
         if status == errSecItemNotFound {
             return []
         }
@@ -233,7 +234,7 @@ private enum KeychainStore {
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
         ]
-        let status = SecItemDelete(query as CFDictionary)
+        let status = WalletKeychain.delete(query)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw EnclaveError.keychainError(status)
         }
@@ -245,34 +246,19 @@ private enum KeychainStore {
         service: String,
         accessibility: CFString
     ) throws {
-        let addQuery: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecValueData as String: data,
-            kSecAttrAccessible as String: accessibility,
-        ]
-
-        let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
-        if addStatus == errSecDuplicateItem {
-            let updateQuery: [String: Any] = [
+        let status = WalletKeychain.upsert(
+            [
                 kSecClass as String: kSecClassGenericPassword,
                 kSecAttrService as String: service,
                 kSecAttrAccount as String: account,
-            ]
-            let updateAttrs: [String: Any] = [
+            ],
+            attributes: [
                 kSecValueData as String: data,
                 kSecAttrAccessible as String: accessibility,
             ]
-            let updateStatus = SecItemUpdate(updateQuery as CFDictionary, updateAttrs as CFDictionary)
-            guard updateStatus == errSecSuccess else {
-                throw EnclaveError.keychainError(updateStatus)
-            }
-            return
-        }
-
-        guard addStatus == errSecSuccess else {
-            throw EnclaveError.keychainError(addStatus)
+        )
+        guard status == errSecSuccess else {
+            throw EnclaveError.keychainError(status)
         }
     }
 
@@ -285,8 +271,7 @@ private enum KeychainStore {
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
 
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        let (status, item) = WalletKeychain.copyMatching(query)
         if status == errSecItemNotFound {
             return nil
         }

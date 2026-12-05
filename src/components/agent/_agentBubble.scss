@@ -2,16 +2,25 @@
 
 @use "sass:math";
 
-// The widest a bubble grows on a wide screen: a message is as wide as a News post
-$maxWidth: 40rem;
+@use "../../styles/mixins";
+
+// The Agent's content width on a wide screen: the widest a message grows, as wide as News's feed
+$maxWidth: 45rem;
 
 // The space over and under a bubble's text, and the text's line, a size larger on a phone
 $paddingBlock: 0.5rem;
+// The space on each side of a bubble's text
+$paddingInline: 0.75rem;
 $lineHeight: 1.25rem;
 $mobileLineHeight: 1.375rem;
 
 // An answer's bubble is one phone line high at least, as the activity line it replaces
 $incomingMinHeight: 2.375rem;
+
+// An operator's avatar beside their run, as Telegram's beside a member's messages in a group
+$runAvatarSize: 2.125rem;
+// The corners of a bubble in a run that face its neighbours
+$runCornerRadius: 0.5rem;
 
 // The tails of the chat's bubbles, 8 × 13.333 px, as in the design
 
@@ -59,4 +68,56 @@ $tailAwayTransform: translateY(-0.25rem) scale(0.4);
   :global(html.theme-dark) & {
     --agent-bubble-background: var(--color-background-first);
   }
+}
+
+// The tail goes into the bubble's corner, which rounds as `$cornerProperty` sets, as suggestions or the next message of
+// the run come under the bubble
+
+@mixin tail-away($cornerProperty) {
+  @include mixins.transition($cornerProperty $tailAwayTransition);
+
+  &::after {
+    transform: $tailAwayTransform;
+    opacity: 0;
+
+    @include mixins.transition("transform #{$tailAwayTransition}, opacity #{$tailAwayTransition}");
+  }
+}
+
+// A message, a line or an avatar that has just come fades in, rising by `--message-appear-offset` if it has one
+
+@mixin appearing {
+  animation: message-appear 200ms ease-out;
+
+  :global(html.animation-level-0) & {
+    animation: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+
+  @at-root {
+    @keyframes message-appear {
+      from {
+        transform: translateY(var(--message-appear-offset, 0));
+        opacity: 0;
+      }
+    }
+  }
+}
+
+// A line in the middle of the chat, as a date: in the first gray, which the chat's service lines read in, on the
+// bubbles' fill
+
+@mixin service-line {
+  unicode-bidi: plaintext;
+
+  padding: 0.25rem 0.5rem;
+
+  font-size: 0.875rem;
+  line-height: 1.125rem;
+  color: var(--color-gray-1);
+
+  background: var(--agent-bubble-background);
 }

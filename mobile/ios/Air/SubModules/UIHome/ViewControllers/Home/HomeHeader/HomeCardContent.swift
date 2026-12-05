@@ -2,7 +2,7 @@
 // Pre-migration SwiftUI reference for the Home Card Content Lab.
 //
 //  HomeCard.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by nikstar on 19.11.2025.
 //
@@ -27,11 +27,11 @@ private struct _BalanceViewContent: View, Equatable {
     var isSensitiveDataHidden: Bool
     
     var body: some View {
-        let style = MtwCardBalanceView.Style.homeCard(
+        let style = MwCardBalanceView.Style.homeCard(
             cardWidth: cardWidth,
             minimumScale: minimumHomeCardFontScale
         )
-        MtwCardBalanceView(
+        MwCardBalanceView(
             balance: balance,
             isNumericTranstionEnabled: isCurrent,
             style: style,
@@ -42,7 +42,7 @@ private struct _BalanceViewContent: View, Equatable {
         )
             .padding(40)
             .sourceAtop {
-                MtwCardBalanceGradient(nft: nft)
+                MwCardBalanceGradient(nft: nft)
             }
             .padding(-40)
             .overlay {
@@ -60,7 +60,7 @@ private struct _BalanceViewContent: View, Equatable {
 }
 
 struct HomeCardBalanceRevealHint: View {
-    let style: MtwCardBalanceView.Style
+    let style: MwCardBalanceView.Style
     let isVisible: Bool
 
     var body: some View {
@@ -238,7 +238,7 @@ private struct _BalanceChangeContent: View, Equatable {
 private struct _WalletTitleLine: View {
 
     let accountContext: AccountContext
-    var snapshot: MtwCardContentData? = nil
+    var snapshot: MwCardContentData? = nil
 
     @Namespace private var ns
 
@@ -259,11 +259,11 @@ private struct _WalletTitleLine: View {
                     .padding(.vertical, -6)
                 }
 
-                HStack(spacing: MtwCardAddressLine.Style.homeCard.accountTypeIconSpacing) {
+                HStack(spacing: MwCardAddressLine.Style.homeCard.accountTypeIconSpacing) {
                     if addressLine.isTestnet {
                         addressLine.testnetImage
                             .sourceAtop {
-                                MtwCardCenteredGradient(nft: nft)
+                                MwCardCenteredGradient(nft: nft)
                                     .matchedGeometryEffect(id: "walletTitle", in: ns, isSource: false)
                             }
                     }
@@ -279,7 +279,7 @@ private struct _WalletTitleLine: View {
                         }
                     }
                     .sourceAtop {
-                        MtwCardCenteredGradient(nft: nft)
+                        MwCardCenteredGradient(nft: nft)
                             .matchedGeometryEffect(id: "walletTitle", in: ns, isSource: false)
                     }
                     .background {
@@ -301,9 +301,9 @@ private struct _WalletTitleLine: View {
                             .frame(width: 18, height: 18)
                             .accessibilityHidden(true)
                     }
-                    .opacity(MtwCardAddressLine.Style.homeCard.textOpacity)
+                    .opacity(MwCardAddressLine.Style.homeCard.textOpacity)
                     .sourceAtop {
-                        MtwCardCenteredGradient(nft: nft)
+                        MwCardCenteredGradient(nft: nft)
                             .matchedGeometryEffect(id: "walletTitle", in: ns, isSource: false)
                     }
                 }
@@ -343,7 +343,7 @@ private struct _AddressLineContent: View {
                 AddViewButton(accountId: accountId, foregroundStyle: getSecondaryForegroundColor(nft: nft))
                     .padding(.vertical, -6)
             }
-            MtwCardAddressLine(addressLine: addressLine, style: .homeCard, gradient: MtwCardCenteredGradient(nft: nft))
+            MwCardAddressLine(addressLine: addressLine, style: .homeCard, gradient: MwCardCenteredGradient(nft: nft))
                 .padding(.vertical, 8)
                 .padding(.trailing, 8)
                 .contextMenuSource(
@@ -361,7 +361,7 @@ private struct _AddressLineContent: View {
 
 @Perceptible @MainActor
 public final class HomeCardContentReferenceModel {
-    public var data: MtwCardContentData
+    public var data: MwCardContentData
     public var collapsed = false
     public var progress: CGFloat = 0
     public var topTabs = false
@@ -372,7 +372,7 @@ public final class HomeCardContentReferenceModel {
     public var freezesAnimations = false
     let context: AccountContext
 
-    public init(data: MtwCardContentData) {
+    public init(data: MwCardContentData) {
         self.data = data
         context = AccountContext(source: .constant(data.account))
     }
@@ -398,9 +398,9 @@ private struct HomeCardContentReference: View {
         WithPerceptionTracking {
             let data = model.data
             if model.collapsed {
-                let style: MtwCardBalanceView.Style = model.topTabs ? .homeNavigationBarCollapsed : .homeCollaped
+                let style: MwCardBalanceView.Style = model.topTabs ? .homeNavigationBarCollapsed : .homeCollaped
                 VStack(spacing: model.topTabs ? 6 : interpolate(from: 5, to: -2, progress: model.progress)) {
-                    MtwCardBalanceView(balance: data.balance, style: style)
+                    MwCardBalanceView(balance: data.balance, style: style)
                         .modifier(HomeCardReferencePrivacy(hidden: model.sensitiveDataHidden && data.balance != nil, cellSize: style.sensitiveDataCellSize, theme: style.sensitiveDataTheme))
                         .overlay { HomeCardBalanceRevealHint(style: style, isVisible: model.sensitiveDataHidden) }
                         .scaleEffect(model.topTabs ? 1 : interpolate(from: 1, to: 17.0 / 40, progress: model.progress), anchor: .bottom)
@@ -451,12 +451,12 @@ private struct HomeCardContentReference: View {
     }
 
     @ViewBuilder
-    private func expandedBalance(_ data: MtwCardContentData) -> some View {
+    private func expandedBalance(_ data: MwCardContentData) -> some View {
         if model.sensitiveDataHidden, data.balance != nil {
-            let style = MtwCardBalanceView.Style.homeCard(cardWidth: model.cardWidth, minimumScale: model.minimumFontScale)
-            MtwCardBalanceView(balance: data.balance, style: style)
+            let style = MwCardBalanceView.Style.homeCard(cardWidth: model.cardWidth, minimumScale: model.minimumFontScale)
+            MwCardBalanceView(balance: data.balance, style: style)
                 .modifier(HomeCardReferencePrivacy(hidden: true, cellSize: style.sensitiveDataCellSize, theme: style.sensitiveDataTheme))
-                .sourceAtop { MtwCardBalanceGradient(nft: data.nft).padding(-40) }
+                .sourceAtop { MwCardBalanceGradient(nft: data.nft).padding(-40) }
                 .overlay { HomeCardBalanceRevealHint(style: style, isVisible: true) }
         } else {
             _BalanceViewContent(accountId: data.account.id, balance: data.balance, nft: data.nft, isCurrent: false,
@@ -468,7 +468,7 @@ private struct HomeCardContentReference: View {
     private func change(style: _BalanceChangeContent.Style) -> some View {
         _BalanceChangeContent(balance: model.data.balance, balance24h: model.data.previousBalance,
                               balanceChange: model.data.balanceChange, nft: model.data.nft, style: style, onTap: {})
-            .modifier(HomeCardReferencePrivacy(hidden: model.sensitiveDataHidden && MtwCardChangeView.text(balance: model.data.balance, previous: model.data.previousBalance, percent: model.data.balanceChange)?.isEmpty == false,
+            .modifier(HomeCardReferencePrivacy(hidden: model.sensitiveDataHidden && MwCardChangeView.text(balance: model.data.balance, previous: model.data.previousBalance, percent: model.data.balanceChange)?.isEmpty == false,
                                                cols: 10, rows: 2, cellSize: 13,
                                                theme: style == .card ? .color(UIColor(getSecondaryForegroundColor(nft: model.data.nft))) : .adaptive,
                                                radius: 13))

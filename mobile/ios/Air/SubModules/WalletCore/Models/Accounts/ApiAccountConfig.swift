@@ -21,20 +21,20 @@ public struct ApiCardInfo: Equatable, Hashable, Codable, Sendable {
 }
 
 public struct ApiCardsInfo: Equatable, Hashable, Codable, Sendable {
-    public var byType: [ApiMtwCardType: ApiCardInfo]
+    public var byType: [ApiMwCardType: ApiCardInfo]
 
-    public init(byType: [ApiMtwCardType: ApiCardInfo] = [:]) {
+    public init(byType: [ApiMwCardType: ApiCardInfo] = [:]) {
         self.byType = byType
     }
 
-    public subscript(_ type: ApiMtwCardType) -> ApiCardInfo? {
+    public subscript(_ type: ApiMwCardType) -> ApiCardInfo? {
         byType[type]
     }
 
     public init(from decoder: Decoder) throws {
         let rawValues = try [String: ApiCardInfo](from: decoder)
         self.byType = rawValues.reduce(into: [:]) { result, item in
-            guard let type = ApiMtwCardType(rawValue: item.key) else { return }
+            guard let type = ApiMwCardType(rawValue: item.key) else { return }
             result[type] = item.value
         }
     }
@@ -120,6 +120,7 @@ public struct ApiPromotion: Equatable, Hashable, Codable, Sendable {
             public enum OnClickAction: String, Equatable, Hashable, Codable, Sendable {
                 case openEarn
                 case unstakeForeign
+                case openSystemUpdate
             }
 
             public var title: String

@@ -1,3 +1,4 @@
+import type { ApiTokenWithPrice } from '../../api/types';
 import type { GlobalState } from '../types';
 
 import {
@@ -8,7 +9,8 @@ import {
 } from '../../config';
 import { mapValues } from '../../util/iteratees';
 import { INITIAL_STATE } from '../initialState';
-import { selectAccountTokens, selectTokenInfoUserTokens } from './tokens';
+import { selectAvailableUserForSwapTokens } from './swap';
+import { selectAccountTokens, selectTokenInfoUserTokens, selectUserTokenMemoized } from './tokens';
 
 const ACCOUNT_ID = 'mainnet-0';
 
@@ -32,24 +34,24 @@ function buildGlobal(): GlobalState {
     byAccountId: {
       [ACCOUNT_ID]: {
         balances: {
-          bySlug: {
-            [TONCOIN.slug]: 1_000_000_000n,
-            [ETH.slug]: 2_000_000_000_000_000_000n,
+          byTokenId: {
+            [TONCOIN.tokenId]: 1_000_000_000n,
+            [ETH.tokenId]: 2_000_000_000_000_000_000n,
           },
         },
       },
     },
     tokenInfo: {
-      bySlug: {
-        [TONCOIN.slug]: { ...TONCOIN, priceUsd: 5, percentChange24h: 0 },
-        [ETH.slug]: { ...ETH, priceUsd: 3000, percentChange24h: 100 },
-        [BASE.slug]: { ...BASE, priceUsd: 3000, percentChange24h: 100 },
-        [ETH_USDT_MAINNET.slug]: { ...ETH_USDT_MAINNET, priceUsd: 1, percentChange24h: 0 },
+      byTokenId: {
+        [TONCOIN.tokenId]: { ...TONCOIN, priceUsd: 5, percentChange24h: 0 },
+        [ETH.tokenId]: { ...ETH, priceUsd: 3000, percentChange24h: 100 },
+        [BASE.tokenId]: { ...BASE, priceUsd: 3000, percentChange24h: 100 },
+        [ETH_USDT_MAINNET.tokenId]: { ...ETH_USDT_MAINNET, priceUsd: 1, percentChange24h: 0 },
       },
     },
     swapTokenInfo: {
-      bySlug: {
-        [TONCOIN.slug]: { ...TONCOIN, isPopular: true },
+      byTokenId: {
+        [TONCOIN.tokenId]: { ...TONCOIN, isPopular: true },
       },
     },
   } as GlobalState;
@@ -59,19 +61,19 @@ describe('selectTokenInfoUserTokens', () => {
   it('uses tokenInfo, not swapTokenInfo, so Settings asset search can find EVM assets', () => {
     const global = buildGlobal();
     const tokens = selectTokenInfoUserTokens(global)!;
-    const tokensBySlug = Object.fromEntries(tokens.map((token) => [token.slug, token]));
+    const tokensByTokenId = Object.fromEntries(tokens.map((token) => [token.tokenId, token]));
 
-    expect(Object.keys(tokensBySlug)).toEqual(expect.arrayContaining([
-      TONCOIN.slug,
-      ETH.slug,
-      BASE.slug,
-      ETH_USDT_MAINNET.slug,
+    expect(Object.keys(tokensByTokenId)).toEqual(expect.arrayContaining([
+      TONCOIN.tokenId,
+      ETH.tokenId,
+      BASE.tokenId,
+      ETH_USDT_MAINNET.tokenId,
     ]));
-    expect(tokensBySlug[BASE.slug].chain).toBe('base');
-    expect(tokensBySlug[BASE.slug].amount).toBe(0n);
-    expect(tokensBySlug[ETH.slug].amount).toBe(2_000_000_000_000_000_000n);
-    expect(tokensBySlug[ETH.slug].price).toBe(3000);
-    expect(tokensBySlug[ETH.slug].change24h).toBe(1);
+    expect(tokensByTokenId[BASE.tokenId].chain).toBe('base');
+    expect(tokensByTokenId[BASE.tokenId].amount).toBe(0n);
+    expect(tokensByTokenId[ETH.tokenId].amount).toBe(2_000_000_000_000_000_000n);
+    expect(tokensByTokenId[ETH.tokenId].price).toBe(3000);
+    expect(tokensByTokenId[ETH.tokenId].change24h).toBe(1);
   });
 
   it('memoizes the list across unrelated global changes', () => {
@@ -89,33 +91,35 @@ describe('selectTokenInfoUserTokens', () => {
     const tickedGlobal = {
       ...global,
       tokenInfo: {
-        bySlug: mapValues(global.tokenInfo.bySlug, (token) => ({ ...token, priceUsd: token.priceUsd + 1 })),
+        byTokenId: mapValues(global.tokenInfo.byTokenId, (token) => ({ ...token, priceUsd: token.priceUsd + 1 })),
       },
     } as GlobalState;
     const after = selectTokenInfoUserTokens(tickedGlobal)!;
 
-    expect(after.map((token) => token.slug)).toEqual(before.map((token) => token.slug));
-    expect(after.find((token) => token.slug === ETH.slug)!.price).toBe(3001);
+    expect(after.map((token) => token.tokenId)).toEqual(before.map((token) => token.tokenId));
+    expect(after.find((token) => token.tokenId === ETH.tokenId)!.price).toBe(3001);
   });
 
   it('re-sorts once a token is added', () => {
     const global = buildGlobal();
     selectTokenInfoUserTokens(global);
-    const newToken = { ...TONCOIN, slug: 'ton-aaa', name: 'AAA', symbol: 'AAA', priceUsd: 1, percentChange24h: 0 };
+    const newToken = { ...TONCOIN, tokenId: 'ton-aaa', name: 'AAA', symbol: 'AAA', priceUsd: 1, percentChange24h: 0 };
     const extendedGlobal = {
       ...global,
-      tokenInfo: { bySlug: { ...global.tokenInfo.bySlug, [newToken.slug]: newToken } },
+      tokenInfo: { byTokenId: { ...global.tokenInfo.byTokenId, [newToken.tokenId]: newToken } },
     } as GlobalState;
 
-    expect(selectTokenInfoUserTokens(extendedGlobal)![0].slug).toBe(newToken.slug);
+    expect(selectTokenInfoUserTokens(extendedGlobal)![0].tokenId).toBe(newToken.tokenId);
   });
 });
 
 describe('selectAccountTokens', () => {
-  function tick(global: GlobalState, slug: string, priceUsd: number) {
+  function tick(global: GlobalState, tokenId: string, patch: Partial<ApiTokenWithPrice>) {
     return {
       ...global,
-      tokenInfo: { bySlug: { ...global.tokenInfo.bySlug, [slug]: { ...global.tokenInfo.bySlug[slug], priceUsd } } },
+      tokenInfo: {
+        byTokenId: { ...global.tokenInfo.byTokenId, [tokenId]: { ...global.tokenInfo.byTokenId[tokenId], ...patch } },
+      },
     } as GlobalState;
   }
 
@@ -124,10 +128,37 @@ describe('selectAccountTokens', () => {
     const first = selectAccountTokens(global, ACCOUNT_ID)!;
 
     // BASE is not held by the account, so its new price must not rebuild the list
-    expect(selectAccountTokens(tick(global, BASE.slug, 1), ACCOUNT_ID)).toBe(first);
+    expect(selectAccountTokens(tick(global, BASE.tokenId, { priceUsd: 1 }), ACCOUNT_ID)).toBe(first);
 
-    const second = selectAccountTokens(tick(global, ETH.slug, 1), ACCOUNT_ID)!;
+    const second = selectAccountTokens(tick(global, ETH.tokenId, { priceUsd: 1 }), ACCOUNT_ID)!;
     expect(second).not.toBe(first);
-    expect(second.find((token) => token.slug === ETH.slug)!.priceUsd).toBe(1);
+    expect(second.find((token) => token.tokenId === ETH.tokenId)!.priceUsd).toBe(1);
+  });
+
+  it('keeps the unrounded 24-hour change next to the rounded one', () => {
+    const global = tick(buildGlobal(), ETH.tokenId, { percentChange24h: 1.996 });
+
+    const eth = selectAccountTokens(global, ACCOUNT_ID)!.find((token) => token.tokenId === ETH.tokenId)!;
+
+    expect(eth.change24h).toBe(0.02);
+    expect(eth.percentChange24h).toBe(1.996);
+  });
+});
+
+describe('selectAvailableUserForSwapTokens', () => {
+  it('keeps the list of an account without settings across unrelated global changes', () => {
+    const global = buildGlobal();
+
+    expect(selectAvailableUserForSwapTokens({ ...global, isBackupWalletModalOpen: true }))
+      .toBe(selectAvailableUserForSwapTokens(global));
+  });
+});
+
+describe('selectUserTokenMemoized', () => {
+  it('keeps the token across unrelated global changes', () => {
+    const global = buildGlobal();
+
+    expect(selectUserTokenMemoized({ ...global, isBackupWalletModalOpen: true }, ETH.tokenId))
+      .toBe(selectUserTokenMemoized(global, ETH.tokenId));
   });
 });

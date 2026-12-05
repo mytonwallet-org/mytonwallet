@@ -117,6 +117,19 @@
   }
 }
 
+// The button of `TradeNotice` goes after the message text: on its last line, or below it when the line is full.
+// The message is a flex item, so the floating button stays inside it.
+.trailingAction {
+  float: right;
+  margin-top: 0.5rem;
+  margin-inline-start: 0.625rem;
+
+  // Chromium supports the logical `float: inline-end` only since version 118, below our targets
+  :global([dir="rtl"]) & {
+    float: left;
+  }
+}
+
 .root.warning {
   color: var(--color-red);
   background-color: #F35B5B1F;

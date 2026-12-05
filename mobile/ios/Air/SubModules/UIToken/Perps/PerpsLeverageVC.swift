@@ -33,18 +33,19 @@ final class PerpsLeverageVC: TradeValueSheetVC {
         slider.tintColor = AirTintColor
         slider.isEnabled = range.count > 1
         slider.accessibilityLabel = lang("Leverage")
-        slider.accessibilityIdentifier = "perps.leverage.slider"
+        slider.accessibilityIdentifier = "futures_leverage_slider"
         estimates = data.leverageEstimate.map { [$0.leverage: $0] } ?? [:]
         let metrics = PerpsLeverageMetrics()
         self.metrics = metrics
         let accessory = HostingView {
             PerpsLeverageMetricsView(tokenName: data.token.name, price: data.price, metrics: metrics)
         }
-        accessory.accessibilityIdentifier = "perps.leverage.metrics"
+        accessory.accessibilityIdentifier = "futures_leverage_metrics"
         super.init(configuration: .init(
             title: lang("Leverage"), unit: "x", unitFont: .compactRounded(ofSize: 40, weight: .bold), fractionDigits: 0,
             range: BigInt(range.lowerBound)...BigInt(range.upperBound), description: lang("$perps_leverage_disclaimer"),
-            inputAccessibilityLabel: lang("Leverage"), accessibilityPrefix: "perps.leverage"
+            inputAccessibilityLabel: lang("Leverage"), accessibilityPrefix: "futures_leverage",
+            rejectsValuesAboveRange: true
         ), value: BigInt(data.input.leverage), slider: slider, accessory: accessory, onCommit: { onCommit(Int($0)) })
     }
 
@@ -134,7 +135,7 @@ private struct PerpsLeverageMetricsView: View {
                         }
                     }
                     .accessibilityValue(metrics.isLoading ? lang("Loading...") : metrics.liquidationPrice ?? lang("Unavailable"))
-                    .accessibilityIdentifier("perps.leverage.liquidationPrice")
+                    .accessibilityIdentifier("futures_leverage_liquidation_price")
             }
         }
     }

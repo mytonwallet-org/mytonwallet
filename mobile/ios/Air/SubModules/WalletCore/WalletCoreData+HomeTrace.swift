@@ -18,6 +18,7 @@ extension WalletCoreData.Event {
         case .accountNameChanged: "accountNameChanged"
         case .assetsAndActivityDataUpdated: "assetsAndActivityDataUpdated"
         case .hideTinyTransfersChanged: "hideTinyTransfersChanged"
+        case .activityTitlesChanged: "activityTitlesChanged"
         case .hideUnverifiedNftsChanged: "hideUnverifiedNftsChanged"
         case .hideNoCostTokensChanged: "hideNoCostTokensChanged"
         case .homeActivityVisibleItemsLimitChanged: "homeActivityVisibleItemsLimitChanged"

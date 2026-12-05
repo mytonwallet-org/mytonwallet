@@ -4,7 +4,7 @@ import type { WalletContractV5R1 } from '@ton/ton/dist/wallets/WalletContractV5R
 
 import type { FetchDemand } from '../../../util/fetchDemand';
 import type {
-  ApiBalanceBySlug } from '../../types';
+  ApiBalanceByTokenId } from '../../types';
 import type { ApiTonPlugin } from '../../types/misc';
 import type { ApiTonWalletVersion, ContractInfo } from './types';
 import type { TonWallet } from './util/tonCore';
@@ -146,7 +146,7 @@ export async function fetchBalances(
   address: string,
   sendUpdateTokens: NoneToVoidFunction,
   options?: { signal?: AbortSignal },
-): Promise<ApiBalanceBySlug> {
+): Promise<ApiBalanceByTokenId> {
   const { signal } = options ?? {};
   const [{ balance: tonBalance }, tokenBalances] = await Promise.all([
     getWalletInfo(network, address, signal),
@@ -154,7 +154,7 @@ export async function fetchBalances(
   ]);
 
   return {
-    [TONCOIN.slug]: tonBalance,
+    [TONCOIN.tokenId]: tonBalance,
     ...tokenBalances,
   };
 }

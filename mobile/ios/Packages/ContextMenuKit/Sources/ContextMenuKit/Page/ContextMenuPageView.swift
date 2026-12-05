@@ -230,7 +230,8 @@ final class ContextMenuPageView: UIView {
                         isEnabled: action.isEnabled,
                         accessory: .none,
                         accessibilityIdentifier: action.accessibilityIdentifier,
-                        animatedIcon: action.animatedIcon
+                        animatedIcon: action.animatedIcon,
+                        trailingToggle: action.trailingToggle
                     ),
                     style: self.style,
                     sourceUserInterfaceLayoutDirection: self.sourceUserInterfaceLayoutDirection
@@ -248,7 +249,7 @@ final class ContextMenuPageView: UIView {
                         rowView.updateColors()
                         rowView.updateBadge()
                     },
-                    setDirectInteractionEnabled: { rowView.isUserInteractionEnabled = $0 },
+                    setDirectInteractionEnabled: { rowView.setDirectInteractionEnabled($0) },
                     onHighlight: { rowView.playIconAnimation() }
                 )
                 self.installHandlers(on: row)
@@ -520,7 +521,8 @@ final class ContextMenuPageView: UIView {
         self.allowsImmediateSelection = !requiresScrolling && hasSelectableRows
         self.selectionTouchView.isHidden = !self.allowsImmediateSelection
         self.selectionTouchView.shouldCaptureTouch = self.allowsImmediateSelection ? { [weak self] point in
-            self?.selectableRowIndex(atSelectionTouchPoint: point) != nil
+            guard let self, !self.checkPointOnRowToggle(point) else { return false }
+            return self.selectableRowIndex(atSelectionTouchPoint: point) != nil
         } : nil
         self.scrollView.isScrollEnabled = requiresScrolling
         self.scrollView.alwaysBounceVertical = requiresScrolling
@@ -907,6 +909,14 @@ final class ContextMenuPageView: UIView {
         return nil
     }
 
+    /// A row's switch takes its own taps, past the page's selection
+    private func checkPointOnRowToggle(_ selectionTouchPoint: CGPoint) -> Bool {
+        self.elements.contains { element in
+            guard case let .row(row) = element, let rowView = row.view as? ContextMenuRowView else { return false }
+            return rowView.checkPointOnToggle(rowView.convert(selectionTouchPoint, from: self.selectionTouchView))
+        }
+    }
+
     private func selectableRowIndex(atSelectionTouchPoint point: CGPoint) -> Int? {
         let contentPoint = self.contentView.convert(point, from: self.selectionTouchView)
         guard let rowIndex = self.rowIndex(at: contentPoint),
@@ -1100,12 +1110,21 @@ final class ContextMenuPageView: UIView {
         )
     }
 
+    /// Whether `point` is past one of the page's `edges`
+    private func checkRowExit(at point: CGPoint, edges: UIRectEdge) -> Bool {
+        edges.contains(.top) && point.y < self.bounds.minY
+            || edges.contains(.bottom) && point.y > self.bounds.maxY
+            || edges.contains(.left) && point.x < self.bounds.minX
+            || edges.contains(.right) && point.x > self.bounds.maxX
+    }
+
     /// A tile follows the finger anywhere and takes the place of the tile it is over
     private func moveLiftedGridRow(to contentPoint: CGPoint, index: Int, liftedRow: (view: UIView, touchOffset: CGPoint)) {
         let center = CGPoint(x: contentPoint.x - liftedRow.touchOffset.x, y: contentPoint.y - liftedRow.touchOffset.y)
         liftedRow.view.center = center
 
-        if let onExit = self.page.rowDrag?.onExit, self.convert(contentPoint, from: self.contentView).y < self.bounds.minY,
+        if let rowDrag = self.page.rowDrag, let onExit = rowDrag.onExit,
+           self.checkRowExit(at: self.convert(contentPoint, from: self.contentView), edges: rowDrag.exitEdges),
            onExit(self.makeRowLift(index: index, rowView: liftedRow.view, contentPoint: contentPoint)) {
             self.liftedRow = nil
             self.reorderTouchContentPoint = nil

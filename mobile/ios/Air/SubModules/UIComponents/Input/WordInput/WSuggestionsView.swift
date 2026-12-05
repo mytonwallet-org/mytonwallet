@@ -1,6 +1,6 @@
 //
 //  WSuggestionsView.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by Sina on 11/25/24.
 //

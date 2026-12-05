@@ -14,7 +14,7 @@ struct PerpsDetailsViewportTests {
             volume24h: "$1B", openInterest: "$2B", canTrade: true)
         var data = PerpsPositionDisplayData(id: "position", market: market, direction: .long, leverage: 2,
             equity: .fromDouble(25, .USD), profitLoss: .init("$0"), invested: "$25", entryPrice: "$80 000",
-            liquidationPrice: "$40 000", positionSize: "$50", fundingPayments: .init("$0"))
+            currentPrice: "$80 000", liquidationPrice: "$40 000", positionSize: "$50", fundingPayments: .init("$0"))
         var actions: [PerpsPositionAction] = []
         let controller = PerpsPositionVC(data: data, onSelectPeriod: { _ in }, onAction: { actions.append($0) })
         controller.loadViewIfNeeded()
@@ -22,8 +22,8 @@ struct PerpsDetailsViewportTests {
             if let button = view as? WButton, button.accessibilityIdentifier == id { return button }
             return view.subviews.lazy.compactMap { button(id, in: $0) }.first
         }
-        let close = try #require(button("perps.position.close", in: controller.view))
-        let edit = try #require(button("perps.position.edit", in: controller.view))
+        let close = try #require(button("futures_position_close", in: controller.view))
+        let edit = try #require(button("futures_position_edit", in: controller.view))
         close.sendActions(for: .touchUpInside)
         #expect(actions.count == 1)
 
@@ -85,7 +85,8 @@ struct PerpsDetailsViewportTests {
             #expect(scroll.contentSize.width + scroll.adjustedContentInset.left + scroll.adjustedContentInset.right <= scroll.bounds.width + 0.5)
         }
         checkInsets()
-        let first = try #require(layout.content.arrangedSubviews.first)
+        // The first card shown; a screen's operation banners are hidden while it has none
+        let first = try #require(layout.content.arrangedSubviews.first { !$0.isHidden })
         scroll.contentOffset.y = -scroll.adjustedContentInset.top
         #expect(abs(first.convert(first.bounds, to: layout).minY - layout.safeAreaInsets.top - 8) < 0.5)
 
@@ -119,7 +120,7 @@ struct PerpsDetailsViewportTests {
         if isPosition {
             let data = PerpsPositionDisplayData(id: "position", market: market, direction: .long, leverage: 5,
                 equity: .fromDouble(130, .USD), profitLoss: .init("+$30"), invested: "$100", entryPrice: "$2 000",
-                liquidationPrice: "$1 600", positionSize: "$500", fundingPayments: .init("$0.1"))
+                currentPrice: "$2 000", liquidationPrice: "$1 600", positionSize: "$500", fundingPayments: .init("$0.1"))
             return PerpsPositionVC(data: data, onSelectPeriod: { _ in }, onAction: { _ in })
         }
         return PerpsMarketVC(data: market, onSelectPeriod: { _ in }, onSelectDirection: { _ in })

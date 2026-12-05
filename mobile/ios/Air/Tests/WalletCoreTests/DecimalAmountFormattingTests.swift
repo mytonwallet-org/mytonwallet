@@ -9,32 +9,6 @@ struct DecimalAmountFormattingTests {
         let expected: BigInt
     }
 
-    static let roundedForDisplayCases: [AmountRoundingCase] = [
-        .init(
-            amount: BigInt(99_123_456_789),
-            expected: BigInt(99_123_456_789)
-        ),
-        .init(
-            amount: BigInt(100_123_456_789),
-            expected: BigInt(100_123_456_000)
-        ),
-        .init(
-            amount: BigInt(10_000_123_456_789),
-            expected: BigInt(10_000_123_400_000)
-        ),
-        .init(
-            amount: BigInt(100_000_123_456_789),
-            expected: BigInt(100_000_120_000_000)
-        ),
-    ]
-
-    @Test(arguments: Self.roundedForDisplayCases)
-    func `roundedForDisplay uses expected thresholds`(testCase: AmountRoundingCase) {
-        let amount = makeAmount(testCase.amount)
-
-        #expect(amount.roundedForDisplay.amount == testCase.expected)
-    }
-
     static let roundedForSwapCases: [AmountRoundingCase] = [
         .init(
             amount: BigInt(9_999_999_999),

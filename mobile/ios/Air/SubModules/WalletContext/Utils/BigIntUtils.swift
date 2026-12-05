@@ -1,6 +1,6 @@
 //
 //  BigIntUtils.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by Sina on 1/5/25.
 //

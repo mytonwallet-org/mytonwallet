@@ -1,4 +1,6 @@
 import ProtectedAction
+import UIKit
+import WalletContext
 
 extension ProtectedAction
 where HeaderView == NftSendingHeaderView,
@@ -19,7 +21,10 @@ where HeaderView == NftSendingHeaderView,
                 header: NftSendingHeaderView(
                     confirmed: confirmed
                 ),
-                prefersNavigationTitleWithCustomHeader: true
+                prefersNavigationTitleWithCustomHeader: true,
+                // As an NFT sent or burned in Activity
+                successToast: SuccessToast(colors: confirmed.mode == .burn ? UIColor.air.redGradient : UIColor.air.blueGradient,
+                                           title: confirmed.mode == .burn ? lang("Burned") : lang("Sent"))
             ),
             completion: .replace { _ in
                 makeSuccessReplacement(confirmed: confirmed)

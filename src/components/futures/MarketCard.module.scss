@@ -1,0 +1,95 @@
+@use "../../styles/mixins";
+
+.onboarding {
+  cursor: var(--custom-cursor, pointer);
+
+  position: relative;
+
+  overflow: hidden;
+  display: flex;
+  flex-shrink: 0;
+  gap: 0.75rem;
+  align-items: center;
+
+  min-height: 4.75rem;
+  padding: 0.75rem 0.5rem 0.75rem 0.75rem;
+  border: none;
+  border-radius: var(--border-radius-default);
+
+  color: var(--color-black);
+  text-align: start;
+
+  background-color: var(--color-background-first);
+  box-shadow: inset 0 0 0 0.0625rem var(--color-accent-10o);
+
+  @include mixins.transition(background-color 150ms);
+
+  @include mixins.respond-below(xs) {
+    margin-inline: 0.25rem;
+  }
+
+  &:hover,
+  &:active {
+    background-color: var(--color-interactive-item-hover);
+  }
+
+  &:focus-visible {
+    outline: 0.125rem solid var(--color-accent);
+    outline-offset: -0.125rem;
+  }
+
+  &::before {
+    pointer-events: none;
+    content: '';
+
+    position: absolute;
+    inset: 0;
+
+    background:
+      url('../../assets/futures/onboardingNoticeSparkle.svg') 4rem 0.375rem no-repeat,
+      url('../../assets/futures/onboardingNoticeSparkleSmall.svg') 0.5625rem 3.25rem no-repeat,
+      url('../../assets/futures/onboardingNoticeSparkleTiny.svg') right 0.75rem top 0.375rem no-repeat,
+      url('../../assets/futures/onboardingNoticeGlow.svg') -3.875rem -2.625rem no-repeat,
+      url('../../assets/futures/onboardingNoticeRays.svg') -7.625rem -7.9375rem no-repeat;
+
+    :global(html[dir="rtl"]) & {
+      transform: scaleX(-1);
+    }
+  }
+}
+
+.onboardingIllustration {
+  position: relative;
+
+  flex-shrink: 0;
+
+  width: 3.875rem;
+  height: 2.25rem;
+  margin-block: 0.5rem;
+}
+
+.onboardingContent {
+  position: relative;
+
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.125rem;
+
+  min-width: 0;
+
+  overflow-wrap: anywhere;
+}
+
+.onboardingTitle {
+  font-size: 1.0625rem;
+  font-weight: 700;
+  line-height: 1.25rem;
+}
+
+.onboardingDescription {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+  color: rgba(var(--color-black-rgb), 0.8);
+}

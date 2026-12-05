@@ -161,6 +161,12 @@
   opacity: 0.4;
 }
 
+// Off with a reason, which a click tells, so it keeps taking clicks
+.button.unavailable {
+  cursor: default;
+  opacity: 0.4;
+}
+
 .button.destructive:not(.isSimple) {
   color: var(--color-red-button-text);
   background-color: var(--color-red-button-background);

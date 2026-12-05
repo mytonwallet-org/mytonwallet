@@ -15,7 +15,7 @@ public final class CrosschainToWalletVC: WViewController {
     private var crossChainToTonVC: UIHostingController<CrosschainToWalletView>?
 
     public convenience init(swap: ApiSwapActivity, accountId: String?) {
-        let fallbackToken = TokenStore.tokens[TONCOIN_SLUG]!
+        let fallbackToken = TokenStore.tokens[TONCOIN_TOKEN_ID]!
         let fromToken = swap.fromToken ?? fallbackToken
         let toToken = swap.toToken ?? fallbackToken
         let account = AccountStore.get(accountIdOrCurrent: accountId)
@@ -39,7 +39,8 @@ public final class CrosschainToWalletVC: WViewController {
                     toToken: toToken,
                     payoutAddress: cex?.payoutAddress ?? "",
                     account: account
-                )
+                ),
+                exactSellingAmount: swap.fromToken.map { swap.fromAmount.exactBigintAmount(decimals: $0.decimals) }
             )
         )
     }
@@ -65,7 +66,8 @@ public final class CrosschainToWalletVC: WViewController {
                 supportEmail: nil,
                 createdAt: dt,
                 cexStatus: nil,
-                isInternalSwap: false
+                isInternalSwap: false,
+                exactSellingAmount: sellingAmount.amount
             )
         )
     }

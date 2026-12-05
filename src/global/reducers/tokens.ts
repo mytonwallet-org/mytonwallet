@@ -5,28 +5,28 @@ import { updateAccountState } from './misc';
 
 export function updateTokenPriceHistory(
   global: GlobalState,
-  slug: string,
+  tokenId: string,
   partial: PriceHistoryPeriods,
   backfillPartial?: PriceHistoryBackfillPeriods,
 ): GlobalState {
-  const { bySlug, backfillBySlug } = global.tokenPriceHistory;
+  const { byTokenId, backfillByTokenId } = global.tokenPriceHistory;
 
   return {
     ...global,
     tokenPriceHistory: {
       ...global.tokenPriceHistory,
-      bySlug: {
-        ...bySlug,
-        [slug]: {
-          ...bySlug[slug],
+      byTokenId: {
+        ...byTokenId,
+        [tokenId]: {
+          ...byTokenId[tokenId],
           ...partial,
         },
       },
       ...(backfillPartial && {
-        backfillBySlug: {
-          ...backfillBySlug,
-          [slug]: {
-            ...backfillBySlug?.[slug],
+        backfillByTokenId: {
+          ...backfillByTokenId,
+          [tokenId]: {
+            ...backfillByTokenId?.[tokenId],
             ...backfillPartial,
           },
         },
@@ -39,31 +39,31 @@ export function clearTokenPriceHistory(global: GlobalState): GlobalState {
   return {
     ...global,
     tokenPriceHistory: {
-      bySlug: {},
-      restoredBySlug: {},
+      byTokenId: {},
+      restoredByTokenId: {},
     },
   };
 }
 
 export function updateTokenDetails(
   global: GlobalState,
-  partialBySlug: Record<string, TokenDetailsState>,
+  partialByTokenId: Record<string, TokenDetailsState>,
 ): GlobalState {
-  const bySlug = { ...global.tokenDetails.bySlug };
-  for (const [slug, partial] of Object.entries(partialBySlug)) {
-    bySlug[slug] = { ...bySlug[slug], ...partial };
+  const byTokenId = { ...global.tokenDetails.byTokenId };
+  for (const [tokenId, partial] of Object.entries(partialByTokenId)) {
+    byTokenId[tokenId] = { ...byTokenId[tokenId], ...partial };
   }
 
   return {
     ...global,
-    tokenDetails: { bySlug },
+    tokenDetails: { byTokenId },
   };
 }
 
 export function updateTokenNetWorthHistory(
   global: GlobalState,
   accountId: string,
-  slug: string,
+  tokenId: string,
   partial: PriceHistoryPeriods,
 ): GlobalState {
   const { byAccountId } = global;
@@ -72,13 +72,13 @@ export function updateTokenNetWorthHistory(
     return global;
   }
 
-  const bySlug = accountState.tokenNetWorthHistory || {};
+  const byTokenId = accountState.tokenNetWorthHistory || {};
 
   return updateAccountState(global, accountId, {
     tokenNetWorthHistory: {
-      ...bySlug,
-      [slug]: {
-        ...bySlug[slug],
+      ...byTokenId,
+      [tokenId]: {
+        ...byTokenId[tokenId],
         ...partial,
       },
     },
@@ -90,8 +90,8 @@ export function updateTokenInfo(global: GlobalState, partial: Record<string, Api
     ...global,
     tokenInfo: {
       ...global.tokenInfo,
-      bySlug: {
-        ...global.tokenInfo.bySlug,
+      byTokenId: {
+        ...global.tokenInfo.byTokenId,
         ...partial,
       },
     },

@@ -26,17 +26,16 @@ final class AgentThreadListTests: XCTestCase {
         let now = date("2026-10-19T12:00:00Z")
         let sections = model.sections(relativeTo: now, calendar: calendar, locale: locale)
 
-        XCTAssertEqual(sections.map { $0.items.map(\.thread.id) }, [[], ["pinned"], ["today"], ["yesterday"], ["weekday"], ["older"]])
+        XCTAssertEqual(sections.map { $0.items.map(\.thread.id) }, [["pinned"], ["today"], ["yesterday"], ["weekday"], ["older"]])
         XCTAssertEqual(sections.map(\.id), [
-            .news,
             .pinned,
             .day(date("2026-10-19T00:00:00Z")),
             .day(date("2026-10-18T00:00:00Z")),
             .day(date("2026-10-13T00:00:00Z")),
             .day(date("2026-10-12T00:00:00Z"))
         ])
-        XCTAssertEqual(sections[4].title, "Tuesday")
-        XCTAssertEqual(sections[5].title, "12 October")
+        XCTAssertEqual(sections[3].title, "Tuesday")
+        XCTAssertEqual(sections[4].title, "12 October")
     }
 
     func testDayGroupingUsesCalendarDays() {
@@ -333,7 +332,7 @@ final class AgentThreadListTests: XCTestCase {
         XCTAssertFalse(model.isLoading)
         XCTAssertTrue(model.hasLoaded)
         XCTAssertTrue(model.hasLoadFailed)
-        XCTAssertEqual(model.sections().map(\.id), [.news])
+        XCTAssertTrue(model.sections().isEmpty)
         XCTAssertEqual(errorCount, 0)
 
         client.listError = nil
@@ -423,7 +422,7 @@ final class AgentThreadListTests: XCTestCase {
         await model.setPinned(reset.thread, isPinned: true)
         XCTAssertEqual(client.updateRequests[2].update, .init(isPinned: true))
         XCTAssertEqual(model.items.map(\.thread.id), ["older", "newer"])
-        XCTAssertEqual(model.sections().map(\.id).prefix(2), [.news, .pinned])
+        XCTAssertEqual(model.sections().first?.id, .pinned)
 
         await model.setPinned(pinned.thread, isPinned: false)
         XCTAssertEqual(client.updateRequests[3].update, .init(isPinned: false))
@@ -606,6 +605,8 @@ final class AgentThreadListTests: XCTestCase {
         XCTAssertEqual(model.items.map(\.thread.id), [cached.thread.id])
         XCTAssertTrue(model.isShowingCachedThreads)
         XCTAssertFalse(model.hasLoadFailed)
+        XCTAssertEqual(model.serverListState, .failed)
+        XCTAssertNil(model.nextCursor)
 
         let emptyClient = ThreadListClient()
         emptyClient.cachedThreadItems = []
@@ -943,85 +944,16 @@ final class AgentThreadListTests: XCTestCase {
     }
 
     @MainActor
-    func testNewsIsFirstWithNoChats() async throws {
-        let client = ThreadListClient()
-        client.pages = [try makePage([])]
-        let model = AgentThreadListModel(client: client)
-
-        await model.refresh()
-
-        XCTAssertEqual(model.sections().map(\.id), [.news])
-        XCTAssertEqual(model.sections().first?.itemIdentifiers, [AgentThreadListSection.newsItemId])
-    }
-
-    @MainActor
-    func testFirstNewsLoadInitializesReadThroughAndUsesApplicationLanguage() async throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "AgentThreadListTests.\(UUID().uuidString)"))
-        let readState = AgentNewsReadState(userDefaults: defaults)
-        let newsClient = ThreadListNewsClient(items: [
-            newsItem(1, deliveredAt: "2026-10-19T10:00:00Z"),
-            newsItem(2, deliveredAt: "2026-10-19T11:00:00Z")
-        ])
-        let model = AgentThreadListModel(newsClient: newsClient, readState: readState, language: { "ru-RU" })
-        let settings = AgentNewsNotificationSettings.shared
-        let savedTime = (hour: settings.digestHour, minute: settings.digestMinute)
-        addTeardownBlock { @MainActor in
-            _ = await AgentNewsNotificationSettings.shared.setDigestTime(hour: savedTime.hour, minute: savedTime.minute)
-        }
-        _ = await settings.setDigestTime(hour: 7, minute: 30)
-
-        XCTAssertNil(model.latestNews)
-        await model.refreshNews()
-
-        XCTAssertEqual(newsClient.requests.map(\.lang), ["ru-RU"])
-        XCTAssertEqual(newsClient.requests.map(\.schedule.hour), [7])
-        XCTAssertEqual(newsClient.requests.map(\.schedule.minute), [30])
-        XCTAssertEqual(newsClient.requests.map(\.cursor), [nil])
-        XCTAssertEqual(model.latestNews?.eventId, 2)
-        XCTAssertEqual(readState.readThrough, "2026-10-19T11:00:00Z")
-        XCTAssertEqual(model.newsUnreadCount, 0)
-    }
-
-    @MainActor
-    func testNewsUnreadCountUsesReadThrough() async throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "AgentThreadListTests.\(UUID().uuidString)"))
-        let readState = AgentNewsReadState(userDefaults: defaults)
-        let baseline = newsItem(0, deliveredAt: "2026-10-18T10:00:00Z")
-        readState.markRead(items: [baseline])
-        let newsClient = ThreadListNewsClient(items: [
-            newsItem(1, deliveredAt: "2026-10-19T10:00:00Z"),
-            baseline,
-            newsItem(2, deliveredAt: "2026-10-19T11:00:00Z")
-        ])
-        let model = AgentThreadListModel(newsClient: newsClient, readState: readState)
-
-        await model.refreshNews()
-        XCTAssertEqual(model.newsUnreadCount, 2)
-
-        newsClient.items = (1...30).map { newsItem($0, deliveredAt: "2026-10-19T10:00:00Z") }
-        await model.refreshNews()
-        XCTAssertEqual(model.newsUnreadCount, 30)
-
-        await model.makeNewsFeedModel().refresh()
-        XCTAssertEqual(model.newsUnreadCount, 0)
-    }
-
-    @MainActor
     func testNewsFeedFindsThreadsFromEveryLoadedPageWithoutRetainingTheList() async throws {
         let client = ThreadListClient()
         let first = try makeItem("first", date: "2026-10-19T11:00:00Z")
         let older = try makeItem("older", date: "2026-10-19T10:00:00Z")
         client.pages = [try makePage([first], cursor: "older"), try makePage([older])]
-        let news = newsItem(1, deliveredAt: "2026-10-19T11:00:00Z")
-        let newsClient = ThreadListNewsClient(items: [news])
-        var model: AgentThreadListModel? = AgentThreadListModel(client: client, newsClient: newsClient)
+        var model: AgentThreadListModel? = AgentThreadListModel(client: client, newsClient: ThreadListNewsClient(items: []))
         await model?.refresh()
-        await model?.refreshNews()
         let digestId = "en:2026-10-19T18:00:00.000Z"
         let feed = try XCTUnwrap(model?.makeNewsFeedModel(requestedDigestId: digestId))
         XCTAssertEqual(feed.requestedDigestId, digestId)
-        XCTAssertEqual(feed.items, [news])
-        XCTAssertTrue(feed.hasLoaded)
         XCTAssertEqual(feed.findThread("first"), first.thread)
         XCTAssertNil(feed.findThread("older"))
 
@@ -1033,20 +965,6 @@ final class AgentThreadListTests: XCTestCase {
         model = nil
         XCTAssertNil(weakModel)
         XCTAssertNil(feed.findThread("first"))
-    }
-
-    @MainActor
-    func testNewsRefreshFailureKeepsLastSuccessfulPreview() async throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "AgentThreadListTests.\(UUID().uuidString)"))
-        let newsClient = ThreadListNewsClient(items: [newsItem(1, deliveredAt: "2026-10-19T10:00:00Z")])
-        let model = AgentThreadListModel(newsClient: newsClient, readState: AgentNewsReadState(userDefaults: defaults))
-        await model.refreshNews()
-
-        newsClient.shouldFail = true
-        await model.refreshNews()
-
-        XCTAssertEqual(model.latestNews?.eventId, 1)
-        XCTAssertEqual(model.sections().map(\.id), [.news])
     }
 
     // MARK: - Answering status
@@ -1186,10 +1104,6 @@ final class AgentThreadListTests: XCTestCase {
         ])
     }
 
-    private func newsItem(_ id: Int, deliveredAt: String) -> ApiAgentV2NewsFeedItem {
-        ApiAgentV2NewsFeedItem(eventId: id, deliveredAt: deliveredAt, headline: "Headline \(id)", body: "News body")
-    }
-
     private var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
@@ -1237,7 +1151,7 @@ final class AgentThreadListTests: XCTestCase {
 
     private func makePage(_ items: [ApiAgentV2ThreadListItem], cursor: String? = nil) throws -> ApiAgentV2ThreadListResponse {
         var json: [String: Any] = [
-            "protocolVersion": 3,
+            "protocolVersion": 4,
             "threads": try JSONSerialization.jsonObject(with: JSONEncoder().encode(items))
         ]
         json["nextCursor"] = cursor
@@ -1354,7 +1268,7 @@ private final class ThreadListClient: AgentThreadListClient {
         if let mutationError { throw mutationError }
         guard !updatedThreads.isEmpty else { throw ThreadListError.unavailable }
         let json: [String: Any] = [
-            "protocolVersion": 3,
+            "protocolVersion": 4,
             "thread": try JSONSerialization.jsonObject(with: JSONEncoder().encode(updatedThreads.removeFirst()))
         ]
         return try JSONDecoder().decode(ApiAgentV2ThreadUpdateResponse.self, from: JSONSerialization.data(withJSONObject: json))
@@ -1364,7 +1278,7 @@ private final class ThreadListClient: AgentThreadListClient {
         deletedThreadIds.append(id)
         if let mutationError { throw mutationError }
         return try JSONDecoder().decode(ApiAgentV2ThreadDeleteResponse.self, from: JSONSerialization.data(withJSONObject: [
-            "protocolVersion": 3, "threadId": id, "duplicate": false
+            "protocolVersion": 4, "threadId": id, "duplicate": false
         ]))
     }
 }

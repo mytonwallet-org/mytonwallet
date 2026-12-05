@@ -69,12 +69,12 @@ extension ApiStakingState: MBaseStakingState { // less cringey way to do this?
         }
     }
     
-    public var tokenSlug: String {
+    public var tokenId: String {
         switch self {
-        case .liquid(let v): v.tokenSlug
-        case .nominators(let v): v.tokenSlug
-        case .jetton(let v): v.tokenSlug
-        case .ethena(let v): v.tokenSlug
+        case .liquid(let v): v.tokenId
+        case .nominators(let v): v.tokenId
+        case .jetton(let v): v.tokenId
+        case .ethena(let v): v.tokenId
         case .unknown(let type): type
         }
     }
@@ -197,7 +197,7 @@ public enum ApiYieldType: String, Equatable, Hashable, Codable, Sendable {
 
 public protocol MBaseStakingState: Identifiable {
     var id: String { get }
-    var tokenSlug: String { get }
+    var tokenId: String { get }
     var annualYield: MDouble { get }
     var yieldType: ApiYieldType { get }
     var balance: BigInt { get }

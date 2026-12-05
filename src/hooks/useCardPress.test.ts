@@ -19,7 +19,7 @@ let rotator: HTMLElement;
 const receive = jest.fn<void, [CardMotionFrame]>();
 
 beforeEach(() => {
-  jest.useFakeTimers({ doNotFake: ['performance'] });
+  jest.useFakeTimers({ doNotFake: ['performance', 'queueMicrotask'] });
   now = 0;
   jest.spyOn(window, 'matchMedia').mockImplementation((media) => ({ matches: true, media } as MediaQueryList));
   measures = [];

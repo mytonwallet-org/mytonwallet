@@ -1,5 +1,6 @@
 import { pause } from '../../../util/schedulers';
-import { getDictationRecorderFormat, startDictationRecorder } from './dictationRecorder';
+import { startDictationRecorder } from './dictationRecorder';
+import { getDictationRecorderFormat } from './dictationSupport';
 
 let supportedTypes: string[] = [];
 let inputSample = 0;
@@ -95,7 +96,7 @@ describe('dictationRecorder', () => {
     await pause(100);
 
     await expect(recorder.stop()).resolves.toEqual({ audio: 'YWJj', format: 'm4a', hasSpeech: true });
-    expect(onLevel).toHaveBeenCalledWith(expect.closeTo(0.4, 5));
+    expect(onLevel).toHaveBeenCalledWith(expect.closeTo(0.4, 5), expect.closeTo(0.1, 5), true);
     expect(track.stop).toHaveBeenCalled();
     expect(audioContextClose).toHaveBeenCalled();
   });

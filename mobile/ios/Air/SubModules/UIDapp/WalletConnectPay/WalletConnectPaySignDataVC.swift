@@ -126,7 +126,8 @@ private struct WalletConnectPaySignDataView: View {
         InsetList(topPadding: 24) {
             WalletConnectPayPaymentHeaderView(
                 merchant: update.merchant,
-                paymentInfo: update.paymentInfo
+                paymentInfo: update.paymentInfo,
+                paymentOptions: update.paymentOption.map { [$0] } ?? []
             )
             .padding(.horizontal, 16)
 

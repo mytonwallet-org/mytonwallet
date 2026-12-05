@@ -6,9 +6,9 @@ public extension AccountContext {
             return walletTokensData.presentation
         }
         return MTokenBalance.presentationForUI(
-            walletTokens: balances.map { slug, balance in
+            walletTokens: balances.map { tokenId, balance in
                 MTokenBalance(
-                    tokenSlug: slug,
+                    tokenId: tokenId,
                     balance: balance,
                     isStaking: false
                 )

@@ -78,8 +78,8 @@ public extension ApiDappTransfer {
     }
 
     var transferPayloadToken: ApiToken? {
-        guard let slug = transferPayloadTokenSlug else { return nil }
-        return TokenStore.getToken(slug: slug)
+        guard let tokenId = transferPayloadTokenId else { return nil }
+        return TokenStore.getToken(tokenId: tokenId)
     }
 
     func displayedAmounts(chain: ApiChain, includeNativeFee: Bool) -> [TokenAmount] {
@@ -87,9 +87,9 @@ public extension ApiDappTransfer {
 
         switch payload {
         case .tokensTransfer(let p):
-            amounts.append(TokenAmount(p.amount, tokenForPayload(slug: p.slug, chain: chain)))
+            amounts.append(TokenAmount(p.amount, tokenForPayload(tokenId: p.tokenId, chain: chain)))
         case .tokensTransferNonStandard(let p):
-            amounts.append(TokenAmount(p.amount, tokenForPayload(slug: p.slug, chain: chain)))
+            amounts.append(TokenAmount(p.amount, tokenForPayload(tokenId: p.tokenId, chain: chain)))
         default:
             break
         }
@@ -103,17 +103,17 @@ public extension ApiDappTransfer {
     }
 
     func getToken(chain: ApiChain) -> ApiToken {
-        let slug = payloadTokenSlug
+        let tokenId = payloadTokenId
         
-        // For missed slug (for example, TON transfers go as .comment() with no slug records at all,
+        // For missed tokenId (for example, TON transfers go as .comment() with no tokenId records at all,
         // let's use native network tokens
-        if slug == nil {
+        if tokenId == nil {
             return TokenStore.getNativeToken(chain: chain)
         }
         
-        // Get token for slug or fallback to one-time fake one
-        guard let slug else { return TokenStore.getNativeToken(chain: chain) }
-        return tokenForPayload(slug: slug, chain: chain)
+        // Get token for tokenId or fallback to one-time fake one
+        guard let tokenId else { return TokenStore.getNativeToken(chain: chain) }
+        return tokenForPayload(tokenId: tokenId, chain: chain)
     }
     
     var effectiveAmount: BigInt {
@@ -128,28 +128,28 @@ public extension ApiDappTransfer {
         return result
     }
 
-    private var transferPayloadTokenSlug: String? {
+    private var transferPayloadTokenId: String? {
         switch payload {
-        case .tokensTransfer(let p): p.slug
-        case .tokensTransferNonStandard(let p): p.slug
+        case .tokensTransfer(let p): p.tokenId
+        case .tokensTransferNonStandard(let p): p.tokenId
         default: nil
         }
     }
 
-    private var payloadTokenSlug: String? {
+    private var payloadTokenId: String? {
         switch payload {
-        case .tokensTransfer(let p): p.slug
-        case .tokensTransferNonStandard(let p): p.slug
-        case .tokensBurn(let p): p.slug
+        case .tokensTransfer(let p): p.tokenId
+        case .tokensTransferNonStandard(let p): p.tokenId
+        case .tokensBurn(let p): p.tokenId
         default: nil
         }
     }
 
-    private func tokenForPayload(slug: String, chain: ApiChain) -> ApiToken {
-        if let token = TokenStore.getToken(slug: slug) {
+    private func tokenForPayload(tokenId: String, chain: ApiChain) -> ApiToken {
+        if let token = TokenStore.getToken(tokenId: tokenId) {
             return token
         }
 
-        return .unknown(slug: slug, chain: chain)
+        return .unknown(tokenId: tokenId, chain: chain)
     }
 }

@@ -1,4 +1,4 @@
-import type { ApiMtwCardBorderShineType, ApiNft } from '../api/types';
+import type { ApiMwCardBorderShineType, ApiNft } from '../api/types';
 
 import buildClassName from '../util/buildClassName';
 import { getCardNftImageUrl } from '../util/url';
@@ -7,7 +7,7 @@ interface CardCustomizationResult {
   backgroundImageUrl?: string;
   withTextGradient: boolean;
   classNames: string;
-  borderShineType?: ApiMtwCardBorderShineType;
+  borderShineType?: ApiMwCardBorderShineType;
 }
 
 export default function useCardCustomization(
@@ -15,7 +15,7 @@ export default function useCardCustomization(
 ): CardCustomizationResult {
   const { mtwCardType, mtwCardTextType, mtwCardBorderShineType } = cardNft?.metadata || {};
   const withTextGradient = !!mtwCardType && mtwCardType !== 'standard';
-  const mtwCardTextTypeClass = mtwCardType !== 'standard'
+  const mwCardTextTypeClass = mtwCardType !== 'standard'
     ? undefined
     : (mtwCardTextType === 'dark' ? 'MwCard__darkText' : 'MwCard__lightText');
 
@@ -24,7 +24,7 @@ export default function useCardCustomization(
   return {
     backgroundImageUrl,
     withTextGradient,
-    classNames: buildClassName(mtwCardType && `MwCard__${mtwCardType}`, mtwCardTextTypeClass),
+    classNames: buildClassName(mtwCardType && `MwCard__${mtwCardType}`, mwCardTextTypeClass),
     borderShineType: mtwCardBorderShineType,
   };
 }

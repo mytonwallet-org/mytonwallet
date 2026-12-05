@@ -50,7 +50,7 @@ private let log = Log("SwapQuote")
         let mode = request.side == .selling ? "exactIn" : "exactOut"
         let isMax: Bool
         if case .max = request.amount { isMax = true } else { isMax = false }
-        attempt.record("start mode=\(mode) max=\(isMax) from=\(request.sellingSlug) to=\(request.buyingSlug)")
+        attempt.record("start mode=\(mode) max=\(isMax) from=\(request.sellingTokenId) to=\(request.buyingTokenId)")
         let watchdog = Task {
             do { try await Task.sleep(for: .seconds(10)) } catch { return }
             attempt.record("slow stage=\(attempt.stage)")

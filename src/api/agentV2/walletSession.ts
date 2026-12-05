@@ -158,6 +158,14 @@ export class AgentV2WalletSession {
     await this.persistenceQueue;
   }
 
+  resolveFuturesAccount(session: string, account: string) {
+    const host = this.host;
+    if (!host || !canOpenFuturesLink(host, findActiveAccount(host))) return undefined;
+    const accountId = host.activeAccountId;
+    return accountId && session === this.sessionId && this.refs.accountRefs.get(accountId) === account
+      ? accountId : undefined;
+  }
+
   snapshot(): AgentV2WalletSessionSnapshot {
     return {
       sessionId: this.sessionId,
@@ -170,22 +178,26 @@ export class AgentV2WalletSession {
     };
   }
 
-  buildContext(): {
+  /** Without the user's consent the request tells the server nothing about the wallet, as when there is none */
+  buildContext({ isAgentConsentAccepted }: { isAgentConsentAccepted: boolean }): {
     context: AgentContext;
     capabilities: AgentCapabilities;
     walletContext: AgentWalletContextV2;
   } {
-    const host = this.host;
+    const host = isAgentConsentAccepted || !this.host ? this.host : { ...this.host, activeAccountId: undefined };
     const activeAccount = host ? findActiveAccount(host) : undefined;
     const ui = host?.uiCapabilities;
     const {
       isNavigationSupported, walletSupportedActions, supportedActions,
     } = getAgentV2ActionAvailability(host);
     const isActiveAccountAvailable = activeAccount?.state === 'active';
-    const isWalletQueryAvailable = this.isWalletQueryAvailable();
+    const isWalletQueryAvailable = isAgentConsentAccepted && this.isWalletQueryAvailable();
     const features: AgentClientFeature[] = [
+      ...(host && canOpenFuturesLink(host, activeAccount) ? ['futuresOpenLink', 'futuresPositionLink'] as const : []),
       ...(ui?.supportsFollowups ? ['followups' as const] : []),
       ...(ui?.supportsSupportHandoff ? ['supportHandoff' as const] : []),
+      ...(ui?.supportsSupportTicketOpenElsewhere ? ['supportTicketOpenElsewhere' as const] : []),
+      ...(ui?.supportsSupportAttachments ? ['supportAttachments' as const] : []),
       ...(isActiveAccountAvailable && ui?.supportsWalletDirectory && canBuildWalletDirectory(host!)
         ? ['walletDirectory' as const] : []),
       ...(ui?.supportsSendRecipientWithoutAsset && supportedActions.includes('send')
@@ -207,18 +219,18 @@ export class AgentV2WalletSession {
       ...(host?.theme ? { theme: host.theme } : {}),
       ...(activeAccount ? { activeWalletChains: activeAccount.chains } : {}),
       permissions: {
-        agentConsentAccepted: true,
+        agentConsentAccepted: isAgentConsentAccepted,
       },
     };
     const capabilities: AgentCapabilities = {
-      protocolVersion: 3,
+      protocolVersion: 4,
       supportedActions,
       features,
       ...(isNavigationSupported && isActiveAccountAvailable && host?.builtinDapps?.length
         ? { builtinDapps: host.builtinDapps } : {}),
     };
     const walletContext: AgentWalletContextV2 = !activeAccount || !host?.activeNetwork
-      ? { mode: 'none', reason: 'noWallet' }
+      ? { mode: 'none', reason: isAgentConsentAccepted ? 'noWallet' : 'noConsent' }
       : {
         mode: 'wallet',
         sessionId: this.sessionId,
@@ -295,8 +307,8 @@ export class AgentV2WalletSession {
     }
   }
 
-  getAssetRef(accountId: string, slug: string, chain: string) {
-    return this.refs.getAssetRef(accountId, slug, chain);
+  getAssetRef(accountId: string, tokenId: string, chain: string) {
+    return this.refs.getAssetRef(accountId, tokenId, chain);
   }
 
   resolveAssetRef(assetRef: string) {
@@ -314,6 +326,12 @@ export class AgentV2WalletSession {
   resolveWalletAddressRefs(accountId: string, chain: string) {
     return this.refs.resolveWalletAddressRefs(accountId, chain);
   }
+}
+
+function canOpenFuturesLink(host: AgentV2HostContextSnapshot, activeAccount?: AgentV2HostAccount) {
+  return host.uiCapabilities.supportsFuturesOpenLink && host.platform === 'classic' && host.client === 'web'
+    && host.isTestnet === false && activeAccount?.state === 'active' && !activeAccount.isViewOnly
+    && activeAccount.accountType !== 'ledger';
 }
 
 function findActiveAccount(snapshot: AgentV2HostContextSnapshot): AgentV2HostAccount | undefined {
@@ -417,7 +435,7 @@ function isValidHostAsset(asset: AgentV2HostAsset) {
 
 function isValidSwapAsset(asset: AgentV2HostAsset) {
   return Boolean(asset && typeof asset === 'object')
-    && Boolean(asset.slug)
+    && Boolean(asset.tokenId)
     && Boolean(asset.chain)
     && Boolean(asset.symbol)
     && Number.isInteger(asset.decimals)

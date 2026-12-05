@@ -68,9 +68,9 @@ fileprivate struct AmountSection: View {
     
     /// even when withdrawing "staked", show normal token
     var displayToken: ApiToken {
-        if model.stakedTokenSlug == STAKED_TON_SLUG ||
-            model.stakedTokenSlug == STAKED_MYCOIN_SLUG ||
-            model.stakedTokenSlug == TON_TSUSDE_SLUG {
+        if model.stakedTokenId == STAKED_TON_TOKEN_ID ||
+            model.stakedTokenId == STAKED_MYCOIN_TOKEN_ID ||
+            model.stakedTokenId == TON_TSUSDE_TOKEN_ID {
             model.baseToken
         } else {
             model.stakedToken
@@ -96,14 +96,14 @@ fileprivate struct UnstakeInfoSection: View {
                     }
                 }
                 if case .liquid(let liquid) = model.stakingState, liquid.instantAvailable > 0 {
-                    let amnt = TokenAmount(liquid.instantAvailable, TokenStore.tokens[TONCOIN_SLUG]!)
+                    let amnt = TokenAmount(liquid.instantAvailable, TokenStore.tokens[TONCOIN_TOKEN_ID]!)
                     InsetCell {
                         HStack {
                             Text(lang("Instant Withdrawal"))
                                 .font17h22()
                                 .foregroundStyle(Color.air.secondaryLabel)
                             Spacer()
-                            Text(L10n.upToAmountLowercase(amount: amnt.formatted(.none, maxDecimals: 0)))
+                            Text(L10n.upToAmountLowercase(amount: amnt.formatted(.defaultAdaptive, roundHalfUp: false)))
                         }
                         .padding(.top, -1)
                     }

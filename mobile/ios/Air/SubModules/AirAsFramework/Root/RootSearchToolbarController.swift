@@ -24,12 +24,19 @@ protocol RootSearchToolbarHost: AnyObject {
     var searchRootContentControllers: [UIViewController] { get }
     var searchEditingNavigator: NftsEditingNavigator? { get }
     var showsRootSearchToolbar: Bool { get }
+    /// What the toolbar's field searches on the page shown
+    var searchScope: RootSearchScope { get }
     /// Whether Home's banners float above the root tabs' toolbar while Wallet is not the first tab, rather than stay
     /// where the layout keeps them, such as in a sidebar
     var canFloatPromotions: Bool { get }
     /// The loaded root screens the floating banners cover, which keep their content clear of them
     var promotionOverlayContentControllers: [UIViewController] { get }
     var searchToolbarVerticalEdge: UIRectEdge? { get }
+    /// Whether the toolbar shows the account button where the user puts it; the split layout keeps the settings in
+    /// its sidebar instead
+    var isToolbarAccountsShown: Bool { get }
+    /// The view beside the toolbar's screen, such as the split layout's sidebar
+    var searchSideView: UIView? { get }
     func searchToolbarWillDetach()
     func searchToolbarGeometryDidChange()
     func setSearchVisible(_ isVisible: Bool, coordinator: (any UIViewControllerTransitionCoordinator)?)
@@ -49,6 +56,9 @@ extension RootSearchToolbarHost {
     }
     var canFloatPromotions: Bool { false }
     var promotionOverlayContentControllers: [UIViewController] { [] }
+    var isToolbarAccountsShown: Bool { true }
+    var searchSideView: UIView? { nil }
+    var searchScope: RootSearchScope { .everything }
     func searchToolbarWillDetach() {}
     func searchToolbarGeometryDidChange() {}
     func setSearchVisible(_ isVisible: Bool, coordinator: (any UIViewControllerTransitionCoordinator)?) {}
@@ -67,6 +77,10 @@ final class RootSearchToolbarController: NSObject {
     private var sideTabBarFrame: CGRect?
     private var lastSideToolbarFrame: CGRect?
     private var viewportHorizontalConstraints: [NSLayoutConstraint] = []
+    /// The host's trailing side a column beside its content takes, as the discussion beside News's feed, which the
+    /// toolbar and its gradient keep clear of
+    private var trailingColumnWidth: CGFloat = 0
+    private var bottomGradientTrailingConstraint: NSLayoutConstraint?
     private var searchToolbarCenterXConstraint: NSLayoutConstraint?
     private var searchToolbarHeightConstraint: NSLayoutConstraint?
     private var searchToolbarSideWidthConstraint: NSLayoutConstraint?
@@ -87,11 +101,16 @@ final class RootSearchToolbarController: NSObject {
     private weak var actionDragHint: HomeToolbarDragHintView?
     /// The account button's place on a side of the top bar, in window coordinates, for the screen whose top bar has it
     var topAccountFrameProvider: ((_ isAtStart: Bool) -> CGRect?)?
+    /// The top bar's tabs as they stand on screen, in window coordinates
+    var topBarFrameProvider: (() -> CGRect?)?
     var onTopAccountHeldChange: ((Bool) -> Void)?
-    /// The account button is being dragged, so the top bar keeps room for it at both ends
-    var onTopAccountDragActiveChange: ((Bool) -> Void)?
+    /// The account button is being dragged, so the top bar keeps room for it only at the end where it would drop,
+    /// `isAtStart`, and none while it would go to the toolbar
+    var onTopAccountDragChange: ((_ isActive: Bool, _ isAtStart: Bool?) -> Void)?
     /// A hold on an account button that opened its menu is turning into a drag
     var onWillLiftAccounts: (() -> Void)?
+    /// The row of actions under the wallet card of the screen on show, where a dragged action can drop
+    var cardRowProvider: (() -> (any HomeToolbarEditorCardRow)?)?
     private var traitCollection: UITraitCollection { searchToolbarHostView.traitCollection }
 
     override init() {
@@ -173,6 +192,8 @@ final class RootSearchToolbarController: NSObject {
             installBottomBar()
             updateToolbarPlacement()
             configureNavigationControllers()
+            // The layout decides whether the account button stands on the toolbar
+            applyToolbarConfiguration(animated: false)
         } else {
             self.host = host
         }
@@ -181,10 +202,14 @@ final class RootSearchToolbarController: NSObject {
         navigation.viewControllers.forEach(applyChromeInsets)
         updatePresentation()
         fulfillSystemSearch()
+        ToastController.findBarGuide = { [weak self] container in self?.findToastBoundary(for: container) }
     }
 
     func prepareForLayoutChange() {
         isMigrating = true
+        // The next layout folds the toolbar for its own page, if it keeps only the circle
+        setSearchCircleOnly(false)
+        hostNewsScrollButton(nil)
         if isSearchVisible, searchToolbar.isEditing {
             universalSearchViewController?.restoresKeyboard = true
         }
@@ -203,6 +228,7 @@ final class RootSearchToolbarController: NSObject {
     private func detach() {
         sideTabBarFrame = nil
         searchToolbarDisplacementView.transform = .identity
+        newsScrollButtonHolder.transform = .identity
         (overlayAppearanceController as? any ContentOverlayAppearanceProviding)?.onContentOverlayAppearanceChange = nil
         overlayAppearanceController = nil
         overlayAppearanceTransitionID = nil
@@ -218,6 +244,8 @@ final class RootSearchToolbarController: NSObject {
         searchToolbarKeyboardConstraint = nil
         NSLayoutConstraint.deactivate(viewportHorizontalConstraints)
         viewportHorizontalConstraints = []
+        trailingColumnWidth = 0
+        bottomGradientTrailingConstraint = nil
         sideBarEdge = nil
         NSLayoutConstraint.deactivate(hostConstraints)
         hostConstraints = []
@@ -234,6 +262,7 @@ final class RootSearchToolbarController: NSObject {
         contentInsets = [:]
         sharedMainNavigationController = nil
         host = nil
+        ToastController.findBarGuide = nil
     }
 
     @discardableResult
@@ -246,11 +275,17 @@ final class RootSearchToolbarController: NSObject {
     private let bottomGradientView = RootBottomGradientView()
     private let searchToolbarViewportView = RootSearchToolbarContainerView()
     private let searchToolbarContainerView = RootSearchToolbarContainerView()
+    /// Holds News's scroll button at the toolbar's trailing end, under the toolbar, whose trailing button folds into it
+    /// as News takes the screen. It shows only over the home toolbar.
+    private let newsScrollButtonHolder = WTouchPassView()
     private let searchToolbarDisplacementView = WTouchPassView()
+    private static var searchPlaceholder: String { lang("Search or Ask") }
+    private static var searchShortPlaceholder: String { lang("Search") }
+    /// The top of the toolbar, which the toasts of the screens over it rest above, as the Agent's rest above its field
+    private let toastBoundary = UILayoutGuide()
     let searchToolbar = UniversalSearchFieldView(configuration: .init(
-        placeholder: lang("Search or Ask"),
-        shortPlaceholder: lang("Search"),
-        showsMicrophone: false
+        placeholder: searchPlaceholder,
+        shortPlaceholder: searchShortPlaceholder
     ))
     private var searchToolbarLeadingConstraint: NSLayoutConstraint?
     private var searchToolbarTrailingConstraint: NSLayoutConstraint?
@@ -263,6 +298,9 @@ final class RootSearchToolbarController: NSObject {
     private var isToolbarKeyboardShown = false
     /// How far the toolbar has turned into the Agent tab's question field, which only its own tab shows
     private var agentMorphProgress: CGFloat = 0
+    /// The page keeps only the toolbar's search circle, as News does, whose scroll button stands at the row's other
+    /// end, with neither the gradient nor the banners under them
+    private var isSearchCircleOnly = false
     /// The screen under the toolbar is dimmed while the toolbar is rearranged
     private var isToolbarEditorDimmed = false
     /// The Wallet's NFT selection toolbar stands in for the toolbar, and Home's banners leave with it
@@ -309,7 +347,7 @@ final class RootSearchToolbarController: NSObject {
         search.stop()
         universalSearchViewController = nil
         host?.setSearchVisible(false, coordinator: nil)
-        clearSharedSearchField()
+        clearSharedSearchField(leaving: search)
         searchSheetObservation?.invalidate()
         searchSheetObservation = nil
         if let navigationController = sharedMainNavigationController {
@@ -463,6 +501,84 @@ final class RootSearchToolbarController: NSObject {
         refreshContentOverlayAppearance(animated: false)
     }
 
+    /// Stands News's scroll button at the toolbar's trailing end, outside the tabs' sliding pages, so it stays in
+    /// place while they page. Its glass lives in the toolbar's container and takes over from the trailing button and the
+    /// Agent's bar's trailing circle as they fold into its place, looking as they do, and its chevron, above them all,
+    /// grows in as their glyphs shrink away.
+    func hostNewsScrollButton(_ button: AgentScrollToBottomButton?) {
+        guard button !== agentBar.trailingPlaceControl else { return }
+        if let previous = agentBar.trailingPlaceControl {
+            previous.setGlassHost(nil)
+            previous.removeFromSuperview()
+        }
+        agentBar.trailingPlaceControl = nil
+        guard let button else { return }
+        if newsScrollButtonHolder.superview == nil {
+            newsScrollButtonHolder.translatesAutoresizingMaskIntoConstraints = false
+            searchToolbarContainerView.addSubview(newsScrollButtonHolder)
+            // Above the Agent's bar too, which the container takes later
+            newsScrollButtonHolder.layer.zPosition = 1
+            NSLayoutConstraint.activate([
+                newsScrollButtonHolder.trailingAnchor.constraint(equalTo: searchToolbar.trailingAnchor),
+                newsScrollButtonHolder.bottomAnchor.constraint(equalTo: searchToolbar.bottomAnchor),
+                newsScrollButtonHolder.widthAnchor.constraint(equalToConstant: HomeToolbarLayout.buttonSize),
+                newsScrollButtonHolder.heightAnchor.constraint(equalToConstant: HomeToolbarLayout.buttonSize),
+            ])
+        }
+        button.translatesAutoresizingMaskIntoConstraints = false
+        newsScrollButtonHolder.addSubview(button)
+        NSLayoutConstraint.activate([
+            button.topAnchor.constraint(equalTo: newsScrollButtonHolder.topAnchor),
+            button.bottomAnchor.constraint(equalTo: newsScrollButtonHolder.bottomAnchor),
+            button.leadingAnchor.constraint(equalTo: newsScrollButtonHolder.leadingAnchor),
+            button.trailingAnchor.constraint(equalTo: newsScrollButtonHolder.trailingAnchor),
+        ])
+        button.setGlassHost(searchToolbar.glassContentView)
+        agentBar.trailingPlaceControl = button
+        updateNewsScrollButtonVisibility(at: searchToolbar.presentation)
+    }
+
+    /// News's scroll button stands in the toolbar's row, or at the foot of its column beside the content, only while it
+    /// is the root tabs' toolbar
+    private func updateNewsScrollButtonVisibility(at presentation: UniversalSearchFieldPresentation) {
+        let isHidden = presentation != .homeToolbar && presentation != .sideToolbar
+        newsScrollButtonHolder.isHidden = isHidden
+        agentBar.trailingPlaceControl?.isHostHidden = isHidden
+    }
+
+    /// Folds the toolbar into its search circle for a page that keeps only the circle, or unfolds it. The gradient
+    /// under the toolbar fades out and the banners leave while it is folded.
+    func setSearchCircleOnly(_ isCircleOnly: Bool) {
+        guard isCircleOnly != isSearchCircleOnly else { return }
+        isSearchCircleOnly = isCircleOnly
+        agentBar.setSearchCircleOnly(isCircleOnly)
+        let isGradientShown = showsBottomGradient(for: searchToolbar.presentation)
+        if isGradientShown { bottomGradientView.isHidden = false }
+        let changes = { self.bottomGradientView.alpha = isGradientShown ? 1 : 0 }
+        if bottomGradientView.window != nil, !UIAccessibility.isReduceMotionEnabled {
+            UIView.animate(
+                withDuration: rootSearchAnimationDuration,
+                delay: 0,
+                options: [.beginFromCurrentState, .allowUserInteraction],
+                animations: changes
+            )
+        } else {
+            changes()
+        }
+        refreshPromotionOverlayVisibility()
+    }
+
+    /// The top of the bottom toolbar in the window, where it rests over the safe area's bottom, or nil while the
+    /// toolbar stands beside the content
+    func getToolbarTopInWindow() -> CGFloat? {
+        let hostView = searchToolbarHostView
+        guard sideBarEdge == nil, hostView.window != nil else { return nil }
+        // The toolbar rests a little lower than its container's foot over a home indicator, and higher without one
+        let top = hostView.bounds.maxY - hostView.safeAreaInsets.bottom - searchToolbarContainerView.bounds.height
+            + homeToolbarBottomInset(in: hostView)
+        return hostView.convert(CGPoint(x: 0, y: top), to: nil).y
+    }
+
     func updatePresentation() {
         guard let navigationController = sharedMainNavigationController,
               let viewController = navigationController.topViewController else {
@@ -501,7 +617,7 @@ final class RootSearchToolbarController: NSObject {
         prepareBottomChromeVisibilityForTransition()
         navigationController.view.layoutIfNeeded()
 
-        guard let coordinator else {
+        let applyTargetPresentation = { [self] in
             updateSearchToolbarGeometry(for: targetPresentation)
             searchToolbar.setCompactActions(targetActions)
             searchToolbar.setPresentation(targetPresentation, animated: false)
@@ -511,6 +627,13 @@ final class RootSearchToolbarController: NSObject {
                 provider: provider,
                 presentation: targetPresentation
             )
+        }
+        guard let coordinator else {
+            applyTargetPresentation()
+            return
+        }
+        if coordinator.isAnimated, !coordinator.isInteractive, navigationController.isTransitionInPlace {
+            swapBottomChromeInPlace(along: coordinator, changes: applyTargetPresentation)
             return
         }
 
@@ -573,6 +696,40 @@ final class RootSearchToolbarController: NSObject {
         }
     }
 
+    /// Swaps the toolbar and its gradient where they are, for a transition that keeps the screens in place: sliding them
+    /// away with screens that stay would leave them gliding over the screen that opens. The outgoing ones fade out before
+    /// the swap, as their glass then keeps showing what lies under it while that blurs, where a still image of them would
+    /// keep a sharp picture of it. The incoming ones appear once what opens has mostly settled.
+    private func swapBottomChromeInPlace(
+        along coordinator: any UIViewControllerTransitionCoordinator,
+        changes: @escaping () -> Void
+    ) {
+        let duration = coordinator.transitionDuration
+        UIView.animate(withDuration: duration * 0.3, delay: 0, options: .curveEaseInOut) { [self] in
+            bottomGradientView.alpha = 0
+            searchToolbarViewportView.alpha = 0
+        } completion: { [self] _ in
+            // Only this swap hides the toolbar's viewport, and the changes set the gradient, so a repeated update that
+            // starts another swap before this one ends still leaves both shown as the changes have them
+            searchToolbarViewportView.alpha = 1
+            changes()
+            let gradientAlpha = bottomGradientView.alpha
+            bottomGradientView.alpha = 0
+            // The glass materializes in place without a bounce, as Liquid Glass with no counterpart appears
+            let materializeGlass = searchToolbar.prepareGlassToMaterialize()
+            UIView.animate(
+                withDuration: duration * 0.28,
+                delay: 0,
+                usingSpringWithDamping: 1,
+                initialSpringVelocity: 0,
+                options: []
+            ) { [self] in
+                bottomGradientView.alpha = gradientAlpha
+                materializeGlass()
+            }
+        }
+    }
+
     private func synchronizeSharedBottomToolbar(
         for viewController: UIViewController,
         in navigationController: WNavigationController
@@ -612,13 +769,32 @@ final class RootSearchToolbarController: NSObject {
         updatePresentation()
     }
 
+    /// Lays out the toolbar and its gradient with the discussion column as it opens, closes, or resizes.
+    func discussionColumnWidthDidChange() {
+        guard searchToolbarViewportView.superview != nil else { return }
+        updateTrailingColumnWidth(for: searchToolbar.presentation)
+        searchToolbarHostView.layoutIfNeeded()
+    }
+
+    private func updateTrailingColumnWidth(for presentation: UniversalSearchFieldPresentation) {
+        let news = sharedMainNavigationController?.viewControllers.first as? AgentNewsTabVC
+        let width = presentation == .homeToolbar ? news?.discussionColumnWidth ?? 0 : 0
+        guard width != trailingColumnWidth else { return }
+        trailingColumnWidth = width
+        updateViewportConstraints()
+        bottomGradientTrailingConstraint?.constant = -width
+    }
+
     private func updateViewportConstraints() {
         guard searchToolbarViewportView.superview != nil else { return }
         NSLayoutConstraint.deactivate(viewportHorizontalConstraints)
         let hostView = searchToolbarHostView
         viewportHorizontalConstraints = sideBarEdge == nil ? [
             searchToolbarViewportView.leadingAnchor.constraint(equalTo: hostView.safeAreaLayoutGuide.leadingAnchor),
-            searchToolbarViewportView.trailingAnchor.constraint(equalTo: hostView.safeAreaLayoutGuide.trailingAnchor),
+            searchToolbarViewportView.trailingAnchor.constraint(
+                equalTo: hostView.safeAreaLayoutGuide.trailingAnchor,
+                constant: -trailingColumnWidth
+            ),
         ] : [
             searchToolbarViewportView.leadingAnchor.constraint(equalTo: hostView.leadingAnchor),
             searchToolbarViewportView.trailingAnchor.constraint(equalTo: hostView.trailingAnchor),
@@ -627,6 +803,7 @@ final class RootSearchToolbarController: NSObject {
     }
 
     private func updateSearchToolbarGeometry(for presentation: UniversalSearchFieldPresentation) {
+        updateTrailingColumnWidth(for: presentation)
         let isSideToolbar = presentation == .sideToolbar && sideBarEdge != nil
         searchToolbarSideWidthConstraint?.isActive = isSideToolbar
         searchToolbarLeadingConstraint?.isActive = !isSideToolbar
@@ -678,6 +855,8 @@ final class RootSearchToolbarController: NSObject {
         } else {
             searchToolbarDisplacementView.transform = .identity
         }
+        // News's scroll button stands on the toolbar, which moves aside from the side tab bar
+        newsScrollButtonHolder.transform = searchToolbarDisplacementView.transform
         if frame != lastSideToolbarFrame {
             lastSideToolbarFrame = frame
             host?.searchToolbarGeometryDidChange()
@@ -804,14 +983,15 @@ final class RootSearchToolbarController: NSObject {
         bottomGradientView.alpha = isVisible ? 1 : 0
         bottomGradientView.isHidden = !isVisible
         updatePromotionOverlayVisibility(at: presentation)
+        updateNewsScrollButtonVisibility(at: presentation)
     }
 
     /// Home's banners float only over the root tabs' full toolbar, and not on the Agent tab, whose question field and
-    /// suggestions take that place, nor over the Wallet's NFT selection or while the toolbar is rearranged
+    /// suggestions take that place, nor on News, nor over the Wallet's NFT selection or while the toolbar is rearranged
     private func updatePromotionOverlayVisibility(at presentation: UniversalSearchFieldPresentation) {
         promotionOverlay.setVisible(
-            presentation == .homeToolbar && agentMorphProgress == 0 && !isNftSelectionToolbarShown
-                && !isToolbarEditorDimmed
+            presentation == .homeToolbar && agentMorphProgress == 0 && !isSearchCircleOnly
+                && !isNftSelectionToolbarShown && !isToolbarEditorDimmed
         )
     }
 
@@ -822,7 +1002,7 @@ final class RootSearchToolbarController: NSObject {
     }
 
     private func showsBottomGradient(for presentation: UniversalSearchFieldPresentation) -> Bool {
-        presentation != .empty && presentation != .sideToolbar
+        presentation != .empty && presentation != .sideToolbar && (presentation != .homeToolbar || !isSearchCircleOnly)
     }
 
     func applyChromeInsets(to controller: UIViewController) {
@@ -838,6 +1018,17 @@ final class RootSearchToolbarController: NSObject {
             controller.additionalSafeAreaInsets.bottom += bottom - previous
         }
         contentInsets[identifier] = ContentInset(controller: controller, bottom: bottom)
+    }
+
+    /// The toolbar's top, for the toasts of a screen it stands over, as the Agent's rest above its field: a screen of
+    /// the main navigation while the toolbar shows at the bottom, not one in a sheet over it
+    func findToastBoundary(for container: UIView) -> UILayoutGuide? {
+        let hostView = searchToolbarHostView
+        guard sideBarEdge == nil, searchToolbar.presentation != .empty, container.isDescendant(of: hostView),
+              searchToolbarViewportView.window != nil, !searchToolbarViewportView.isHidden, searchToolbarViewportView.alpha > 0.01
+        else { return nil }
+        let toolbarTop = searchToolbar.convert(searchToolbar.bounds, to: nil).minY
+        return toolbarTop < container.convert(container.bounds, to: nil).maxY ? toastBoundary : nil
     }
 
     func removeChrome(from controller: UIViewController) {
@@ -863,11 +1054,11 @@ final class RootSearchToolbarController: NSObject {
         searchToolbar.onTextChange = { [weak self] text in
             guard let self, isSearchVisible, let search = universalSearchViewController else { return }
             search.fieldConfiguration.text = text
-            search.session.updateQuery(text)
+            search.updateQuery(text)
         }
         searchToolbar.onReturn = { [weak self] _ in
             guard let self else { return }
-            if universalSearchViewController?.screen.selectPreselectedItem() != true {
+            if universalSearchViewController?.selectPreselectedItem() != true {
                 searchToolbar.endEditing()
             }
         }
@@ -1017,7 +1208,12 @@ final class RootSearchToolbarController: NSObject {
         container.addSubview(placement)
         searchToolbar.translatesAutoresizingMaskIntoConstraints = false
         placement.addSubview(searchToolbar)
+        searchToolbar.addLayoutGuide(toastBoundary)
         NSLayoutConstraint.activate([
+            toastBoundary.topAnchor.constraint(equalTo: searchToolbar.topAnchor),
+            toastBoundary.leadingAnchor.constraint(equalTo: searchToolbar.leadingAnchor),
+            toastBoundary.trailingAnchor.constraint(equalTo: searchToolbar.trailingAnchor),
+            toastBoundary.bottomAnchor.constraint(equalTo: searchToolbar.bottomAnchor),
             searchToolbar.leadingAnchor.constraint(equalTo: placement.leadingAnchor),
             searchToolbar.trailingAnchor.constraint(equalTo: placement.trailingAnchor),
             searchToolbar.topAnchor.constraint(equalTo: placement.topAnchor),
@@ -1072,7 +1268,7 @@ final class RootSearchToolbarController: NSObject {
                 highlightCornerRadius: 24
             ))
         )
-        // A held action lifts: it takes another's place in the menu, or leaves through the menu's top for the toolbar
+        // A held action lifts: it takes another's place in the menu, or leaves the menu for the toolbar
         page.onReorder = { [weak self] sourceIndex, destinationIndex in
             actions.insert(actions.remove(at: sourceIndex), at: destinationIndex)
             self?.storeActionsOrder(actions)
@@ -1087,12 +1283,17 @@ final class RootSearchToolbarController: NSObject {
             onExit: { [weak self] lift in
                 guard let self, actions.indices.contains(lift.index) else { return false }
                 return beginActionDrag(actions[lift.index], lift: lift)
-            }
+            },
+            // On the iPad the menu stands apart from the toolbar, and on the iPhone Duo the toolbar stands at the side,
+            // so a held action reaches out of any side of the menu there
+            exitEdges: traitCollection.horizontalSizeClass == .regular || sideBarEdge != nil ? .all : .top
         )
 
         return ContextMenuConfiguration(
             rootPage: page,
             backdrop: .none,
+            // On the iPad the menu stands over the button with an arrow at it
+            popoverPointsAtSource: true,
             style: ContextMenuStyle(
                 minWidth: rootActionMenuWidth,
                 maxWidth: maximumWidth,
@@ -1165,7 +1366,7 @@ final class RootSearchToolbarController: NSObject {
 
     /// The finger carried `action` out of the actions menu: the menu closes and the toolbar's editor takes the drag
     private func beginActionDrag(_ action: SplitHomeActionItem, lift: ContextMenuRowLift) -> Bool {
-        guard canEditToolbar, actionDragTracker.trackedTouch != nil else { return false }
+        guard canEditCardRow, actionDragTracker.trackedTouch != nil else { return false }
         let rowView = lift.rowView
         let tileSize = ActionMenuTileView.size
         let tileFrame = rowView.convert(
@@ -1174,8 +1375,9 @@ final class RootSearchToolbarController: NSObject {
         )
         guard toolbarEditor.beginExternalDrag(
             item: action.toolbarItem,
-            standIn: ActionMenuTileView(item: action),
+            standIn: ActionMenuTileView(item: action.toolbarItem),
             frame: tileFrame,
+            cornerRadius: ActionMenuTileView.getCornerRadius(width: tileSize),
             touch: lift.locationInWindow
         ) else { return false }
         rowView.isHidden = true
@@ -1242,7 +1444,7 @@ final class RootSearchToolbarController: NSObject {
             search.restoresKeyboard = false
             search.fieldConfiguration.text = query
             search.fieldConfiguration.autocomplete = nil
-            search.session.updateQuery(query)
+            search.updateQuery(query)
             navigationController.popToViewController(search, animated: false)
             searchToolbar.configuration = search.fieldConfiguration
             searchToolbar.endEditing()
@@ -1254,10 +1456,11 @@ final class RootSearchToolbarController: NSObject {
 
     func openSearch() {
         guard sharedMainNavigationController?.transitionCoordinator == nil else { return }
-        openSearch(initialQuery: "", focusKeyboard: true)
+        openSearch(initialQuery: "", focusKeyboard: true, scope: host?.searchScope ?? .everything)
     }
 
-    private func openSearch(initialQuery: String, focusKeyboard: Bool) {
+    /// A query from outside the app, such as Spotlight's, searches everything
+    private func openSearch(initialQuery: String, focusKeyboard: Bool, scope: RootSearchScope = .everything) {
         guard !isMigrating, !isSearchVisible,
               sharedMainNavigationController?.presentedViewController == nil,
               let navigationController = sharedMainNavigationController else { return }
@@ -1265,18 +1468,24 @@ final class RootSearchToolbarController: NSObject {
         var configuration = searchToolbar.configuration
         configuration.text = initialQuery
         configuration.autocomplete = nil
-        let search = RootSearchViewController(configuration: configuration)
+        if case .tab(let id) = scope, let tabSearch = AppTabAddons.addon(for: id)?.search {
+            configuration.placeholder = tabSearch.placeholder()
+            configuration.shortPlaceholder = nil
+        }
+        let search = RootSearchViewController(configuration: configuration, scope: scope)
         search.restoresKeyboard = focusKeyboard
         search.fieldAccessibilityIdentifier = searchToolbar.compactAccessibilityIdentifier
-        search.screen.onClose = { [weak self] in self?.closeSearch() }
-        search.session.onSelectRoute = { [weak self] route in
-            self?.handleUniversalSearchRoute(route)
-        }
-        search.session.onAutocompleteChange = { [weak self, weak search] autocomplete in
-            guard let self, let search else { return }
-            search.fieldConfiguration.autocomplete = autocomplete
-            if isSearchVisible, searchToolbar.presentation == .search {
-                searchToolbar.configuration = search.fieldConfiguration
+        if scope == .everything {
+            search.screen.onClose = { [weak self] in self?.closeSearch() }
+            search.session.onSelectRoute = { [weak self] route in
+                self?.handleUniversalSearchRoute(route)
+            }
+            search.session.onAutocompleteChange = { [weak self, weak search] autocomplete in
+                guard let self, let search else { return }
+                search.fieldConfiguration.autocomplete = autocomplete
+                if isSearchVisible, searchToolbar.presentation == .search {
+                    searchToolbar.configuration = search.fieldConfiguration
+                }
             }
         }
         search.onAppear = { [weak self, weak search] in
@@ -1285,13 +1494,21 @@ final class RootSearchToolbarController: NSObject {
         }
         universalSearchViewController = search
         actionsMenuInteraction?.detach()
-        search.session.start(initialQuery: initialQuery)
+        search.start(initialQuery: initialQuery)
         navigationController.withCrossfade(
             duration: rootSearchAnimationDuration,
             keepingAboveTransition: [bottomGradientView, searchToolbarViewportView]
         ) {
             navigationController.pushViewController(search, animated: true)
         }
+    }
+
+    /// Leaves universal search for the tab's own search of the query, which lists every match, on that tab
+    private func showTabSearch(tabID: AppTabId, query: String) {
+        guard AppTabManager.shared.isAvailable(tabID) else { return }
+        discardSearch()
+        currentRootContainerRouter().showTab(tabID, popToRoot: true)
+        openSearch(initialQuery: query, focusKeyboard: false, scope: .tab(tabID))
     }
 
     func closeSearch() {
@@ -1337,7 +1554,7 @@ final class RootSearchToolbarController: NSObject {
     private func searchNavigationDidShow(_ viewController: UIViewController) {
         guard !isMigrating, let search = universalSearchViewController,
               let navigationController = sharedMainNavigationController else { return }
-        if viewController !== search { clearSharedSearchField() }
+        if viewController !== search { clearSharedSearchField(leaving: search) }
         if !navigationController.viewControllers.contains(where: { $0 === search }) {
             search.stop()
             universalSearchViewController = nil
@@ -1357,10 +1574,16 @@ final class RootSearchToolbarController: NSObject {
         }
     }
 
-    private func clearSharedSearchField() {
+    private func clearSharedSearchField(leaving search: RootSearchViewController) {
         var configuration = searchToolbar.configuration
         configuration.text = ""
         configuration.autocomplete = nil
+        // A tab's own search names what it searches in its placeholder, so leaving it brings the toolbar's own back.
+        // Any other search took the toolbar's placeholders and leaves them as they are.
+        if search.tabSearch != nil {
+            configuration.placeholder = Self.searchPlaceholder
+            configuration.shortPlaceholder = Self.searchShortPlaceholder
+        }
         searchToolbar.configuration = configuration
     }
 
@@ -1442,9 +1665,9 @@ final class RootSearchToolbarController: NSObject {
             switch action {
             case .fund: AppActions.showReceive(accountContext: context, chain: nil)
             case .send: AppActions.showSend(accountContext: context, prefilledValues: .init())
-            case .earn: AppActions.showEarn(accountContext: context, tokenSlug: nil)
+            case .earn: AppActions.showEarn(accountContext: context, tokenId: nil)
             case .buyWithCard: AppActions.showBuyWithCard(accountContext: context, chain: nil, push: nil)
-            case .sell: AppActions.showSell(accountContext: context, tokenSlug: nil)
+            case .sell: AppActions.showSell(accountContext: context, tokenId: nil)
             case .scan: AppActions.scanAndHandleQR(accountContext: context)
             case .swap:
                 Task {
@@ -1495,6 +1718,12 @@ final class RootSearchToolbarController: NSObject {
         case .futuresMarket(let accountID, let assetID):
             AppActions.showPerpsMarket(accountId: accountID, assetId: assetID)
 
+        case .addon(let action):
+            AddonActions.perform(action)
+
+        case .tabSearch(let tabID, let query):
+            showTabSearch(tabID: tabID, query: query)
+
         case .wallet(let account):
             Task {
                 do {
@@ -1517,6 +1746,14 @@ final class RootSearchToolbarController: NSObject {
                 query: query,
                 entryPoint: query.map { _ in entryPoint }
             )
+
+        case .agentSupport:
+            Task { @MainActor [weak self, weak search] in
+                guard await AgentSearchProvider.isSupportAvailable(),
+                      let self, let search, self.universalSearchViewController === search,
+                      self.isSearchVisible, !self.isClosingSearch else { return }
+                AppActions.showAgentSupportRequest()
+            }
 
         case .agentThread(let thread):
             sharedMainNavigationController?.pushViewController(
@@ -1571,6 +1808,11 @@ final class RootSearchToolbarController: NSObject {
                 object: nil
             )
         }
+        let bottomGradientTrailingConstraint = bottomGradientView.trailingAnchor.constraint(
+            equalTo: toolbarHostView.safeAreaLayoutGuide.trailingAnchor,
+            constant: -trailingColumnWidth
+        )
+        self.bottomGradientTrailingConstraint = bottomGradientTrailingConstraint
         hostConstraints = [
             // A split secondary can span the window behind the sidebar. Its safe
             // area identifies the actual content panel in both split behaviors.
@@ -1582,7 +1824,7 @@ final class RootSearchToolbarController: NSObject {
             keyboardGuideConstraint,
             searchToolbarContainerView.heightAnchor.constraint(equalToConstant: 48),
             bottomGradientView.leadingAnchor.constraint(equalTo: toolbarHostView.safeAreaLayoutGuide.leadingAnchor),
-            bottomGradientView.trailingAnchor.constraint(equalTo: toolbarHostView.safeAreaLayoutGuide.trailingAnchor),
+            bottomGradientTrailingConstraint,
             bottomGradientView.bottomAnchor.constraint(equalTo: toolbarHostView.bottomAnchor),
             bottomGradientView.heightAnchor.constraint(equalToConstant: rootBottomGradientHeight),
         ]
@@ -1604,6 +1846,7 @@ extension RootSearchToolbarController: HomeToolbarEditorHost {
     var toolbarEditorConfiguration: HomeToolbarConfiguration { ToolbarSettings.configuration() }
 
     func getToolbarEditorDisplayedConfiguration(_ configuration: HomeToolbarConfiguration) -> HomeToolbarConfiguration {
+        let configuration = host?.isToolbarAccountsShown == false ? configuration.hiding([.accounts]) : configuration
         guard let account = AccountStore.account else { return configuration }
         let availableItems = Set(SplitHomeActionItem.availableItems(for: account).map(\.toolbarItem))
         return configuration.hiding(Set(HomeToolbarItem.actionItems).subtracting(availableItems))
@@ -1613,8 +1856,22 @@ extension RootSearchToolbarController: HomeToolbarEditorHost {
         ToolbarSettings.setConfiguration(configuration)
     }
 
+    /// The Agent tab's bar stands where the toolbar is, and on News the toolbar is folded into its search circle, so
+    /// there only the top bar is rearranged
     var canEditToolbar: Bool {
-        searchToolbar.presentation == .homeToolbar && sideBarEdge == nil && !isSearchVisible && !isToolbarEditing
+        let isSideToolbar = searchToolbar.presentation == .sideToolbar && canEditCardRow
+        return (canEditTopBar || isSideToolbar) && agentMorphProgress == 0 && !isSearchCircleOnly
+    }
+
+    var canEditTopBar: Bool {
+        searchToolbar.presentation == .homeToolbar && sideBarEdge == nil && canEditCardRow
+    }
+
+    /// On the home the row under the card is rearranged with the toolbar a row at the bottom or a column at the side,
+    /// as on the iPhone Duo
+    var canEditCardRow: Bool {
+        let presentation = searchToolbar.presentation
+        return (presentation == .homeToolbar || presentation == .sideToolbar) && !isSearchVisible && !isToolbarEditing
             && searchToolbar.window != nil && sharedMainNavigationController?.transitionCoordinator == nil
     }
 
@@ -1622,6 +1879,10 @@ extension RootSearchToolbarController: HomeToolbarEditorHost {
         guard let container = bottomGradientView.superview else { return nil }
         return (container, bottomGradientView)
     }
+
+    var toolbarEditorBarView: UIView? { searchToolbarViewportView }
+
+    var toolbarEditorSideView: UIView? { host?.searchSideView }
 
     func setToolbarEditorDimmed(_ isDimmed: Bool) {
         isToolbarEditorDimmed = isDimmed
@@ -1636,11 +1897,19 @@ extension RootSearchToolbarController: HomeToolbarEditorHost {
         onTopAccountHeldChange?(isHeld)
     }
 
-    func setTopAccountDragActive(_ isActive: Bool) {
-        onTopAccountDragActiveChange?(isActive)
+    func setTopAccountDrag(isActive: Bool, isAtStart: Bool?) {
+        onTopAccountDragChange?(isActive, isAtStart)
+    }
+
+    var toolbarEditorTopBarFrame: CGRect? {
+        topBarFrameProvider?()
     }
 
     var opensMenuOnAccountsHold: Bool { true }
+
+    var toolbarEditorCardRow: (any HomeToolbarEditorCardRow)? {
+        cardRowProvider?()
+    }
 
     func toolbarEditorWillLiftAccounts() {
         accountsMenuInteraction?.cancelActivationGesture()

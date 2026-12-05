@@ -20,7 +20,7 @@ public class EarnVC: WViewController, WSegmentedControllerContent, WSensitiveDat
     private var stakingData: MStakingData? { accountContext.stakingData }
     
     private var config: StakingConfig { earnVM.config }
-    private var tokenSlug: String { config.baseTokenSlug }
+    private var tokenId: String { config.baseTokenId }
     private var token: ApiToken { config.baseToken }
     private var stakingState: ApiStakingState? { config.stakingState(stakingData: stakingData) }
 
@@ -74,7 +74,7 @@ public class EarnVC: WViewController, WSegmentedControllerContent, WSensitiveDat
     }
 
     private func setupViews() {
-        let tokenSlug = self.tokenSlug
+        let tokenId = self.tokenId
         title = config.displayTitle
 
         // Continue the history background to the bottom, but leave the side safe areas gray.
@@ -108,7 +108,7 @@ public class EarnVC: WViewController, WSegmentedControllerContent, WSensitiveDat
         }
         let historyHeaderCellRegistration = UICollectionView.CellRegistration<EarnHistoryHeaderCell, Row> { [unowned self] cell, _, _ in
             let earnedAmount: TokenAmount?
-            if tokenSlug == TONCOIN_SLUG, let totalProfit = stakingData?.totalProfit {
+            if tokenId == TONCOIN_TOKEN_ID, let totalProfit = stakingData?.totalProfit {
                 earnedAmount = TokenAmount(totalProfit, ApiToken.TONCOIN)
             } else if case .jetton(let jetton) = self.stakingState {
                 earnedAmount = TokenAmount(jetton.unclaimedRewards, self.token)

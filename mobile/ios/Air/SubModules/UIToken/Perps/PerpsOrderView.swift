@@ -1,4 +1,3 @@
-import ContextMenuKit
 import SwiftNavigation
 import UIKit
 import UIComponents
@@ -26,30 +25,27 @@ final class PerpsOrderView: NativeTradeEntryView {
     private let currentLabel = UILabel()
     private lazy var resetPresence = TradePresenceView(reset)
     private lazy var currentPresence = TradePresenceView(current)
-    private var fundingMenu: ContextMenuInteraction?
     private var rendered = false
 
-    init(state: PerpsOrderState, selectLeverage: @escaping () -> Void) {
+    init(state: PerpsOrderState, selectFunding: @escaping () -> Void, selectLeverage: @escaping () -> Void) {
         self.state = state
         let controls = NativeTradeInputControls(percentages: state.fractionPresets,
-            showsPositiveSign: state.data.editingPosition != nil, accessibilityPrefix: "perps.order",
+            showsPositiveSign: state.data.editingPosition != nil, accessibilityPrefix: "futures_order",
             onFraction: { [weak state] in state?.request(.fraction($0)) },
             onContinue: { [weak state] in state?.request(.review) })
         self.controls = controls
-        super.init(method: TradePaymentControl(isBuying: true), controls: controls, keypadAccessibilityPrefix: "perps.order")
-        scrollView.accessibilityIdentifier = "perps.order.content"
+        super.init(method: TradePaymentControl(isBuying: true), controls: controls, keypadAccessibilityPrefix: "futures_order")
+        scrollView.accessibilityIdentifier = "futures_order_content"
         [leveragePresence, liquidationPresence, positionSizePresence, resetPresence, currentPresence, unavailablePresence].forEach { amountCard.addSubview($0) }
-        amountField.accessibilityIdentifier = "perps.order.amount"
-        amountField.clearAccessibilityIdentifier = "perps.order.clear"
+        amountField.accessibilityIdentifier = "futures_order_amount"
+        amountField.clearAccessibilityIdentifier = "futures_order_clear"
         amountField.onChange = { [weak state] in state?.editAmount($0) }
-        conversion.accessibilityIdentifier = "perps.order.conversion"
+        conversion.accessibilityIdentifier = "futures_order_conversion"
         conversion.isSelectable = false
-        method.accessibilityIdentifier = "perps.order.payment"
-        let fundingMenu = ContextMenuInteraction(triggers: [.tap]) { [weak state] _ in
-            state.flatMap(Self.fundingMenu)
-        }
-        fundingMenu.attach(to: method)
-        self.fundingMenu = fundingMenu
+        method.accessibilityIdentifier = "futures_order_payment"
+        method.addAction(UIAction { [weak state] _ in
+            if state?.canSelectFunding == true { selectFunding() }
+        }, for: .touchUpInside)
         leverage.content.backgroundColor = AirTintColor.withAlphaComponent(0.1)
         leverage.content.layer.cornerRadius = 16
         leverageLabel.font = WTypography.uiFont(.bodyEmphasized)
@@ -58,19 +54,22 @@ final class PerpsOrderView: NativeTradeEntryView {
         leverageChevron.tintColor = AirTintColor
         leverage.content.addSubview(leverageLabel)
         leverage.content.addSubview(leverageChevron)
-        leverage.accessibilityIdentifier = "perps.order.leverage"
+        leverage.accessibilityIdentifier = "futures_order_leverage"
         leverage.addAction(UIAction { _ in selectLeverage() }, for: .touchUpInside)
         for label in [liquidation, positionSize] {
             label.font = WTypography.uiFont(.supportingEmphasized)
             label.textColor = .air.secondaryLabel
         }
-        liquidation.accessibilityIdentifier = "perps.order.liquidationPrice"
-        positionSize.accessibilityIdentifier = "perps.order.positionSize"
-        unavailableNotice.accessibilityIdentifier = "perps.order.unavailable"
+        liquidation.accessibilityIdentifier = "futures_order_liquidation_price"
+        positionSize.accessibilityIdentifier = "futures_order_position_size"
+        unavailableNotice.accessibilityIdentifier = "futures_order_unavailable"
+        unavailableNotice.actionAccessibilityIdentifier = "futures_order_unavailable_action"
         unavailableNotice.onAction = { [weak state] in
             guard let state else { return }
             if let action = state.data.fundingRequirement?.action {
                 state.request(action == .buyUsdc ? .buyUsdc : .buyEth)
+            } else if let token = state.depositBuyToken {
+                state.request(.buyDepositToken(token))
             } else if state.canRetryFunding {
                 state.request(.refreshFunding)
             }
@@ -87,8 +86,8 @@ final class PerpsOrderView: NativeTradeEntryView {
             button.accessibilityLabel = lang("Reset to Current Amount")
             button.addAction(UIAction { [weak state] _ in state?.request(.resetAmount) }, for: .touchUpInside)
         }
-        reset.accessibilityIdentifier = "perps.order.reset"
-        current.accessibilityIdentifier = "perps.order.current"
+        reset.accessibilityIdentifier = "futures_order_reset"
+        current.accessibilityIdentifier = "futures_order_current"
         observe { [weak self] in self?.refreshContent() }
     }
 
@@ -137,7 +136,7 @@ final class PerpsOrderView: NativeTradeEntryView {
         leveragePresence.setContentVisible(data.editingPosition == nil && !showsFundingRequirement, animated: animated)
         leverage.content.alpha = leverage.isEnabled ? 1 : 0.5
         liquidationPresence.setContentVisible(data.editingPosition != nil && !showsFundingRequirement, animated: animated)
-        Self.setText(NSAttributedString(string: lang("Liquidation") + ": " + (data.editingPosition?.liquidationPrice ?? "—")),
+        Self.setText(NSAttributedString(string: lang("Liquidation Price") + ": " + (data.editingPosition?.liquidationPrice ?? "—")),
                      on: liquidation, animated: animated)
         Self.setText(NSAttributedString(string: lang("Position Size") + ": " + (data.positionSize ?? "—")),
                      on: positionSize, animated: animated)
@@ -152,10 +151,12 @@ final class PerpsOrderView: NativeTradeEntryView {
         if let requirement = data.fundingRequirement {
             showsUnavailableNotice = true
             unavailableNotice.update(.init(title: requirement.title, message: requirement.message, actionTitle: requirement.actionTitle), animated: animated)
-        } else if case .unavailable(let reason) = data.status {
+        } else if case .unavailable(let reason, _) = data.status {
             showsUnavailableNotice = true
+            let actionTitle = state.depositBuyToken.map { L10n.buyToken(token: $0.symbol) }
+                ?? (state.canRetryFunding ? lang("Retry") : nil)
             unavailableNotice.update(.init(title: "", message: reason,
-                actionTitle: state.canRetryFunding ? lang("Retry") : nil), animated: animated)
+                actionTitle: actionTitle), animated: animated)
         } else {
             showsUnavailableNotice = false
         }
@@ -175,26 +176,6 @@ final class PerpsOrderView: NativeTradeEntryView {
         } else {
             label.attributedText = text
         }
-    }
-
-    /// Wallet USDC on Arbitrum, or USDC already on Hyperliquid.
-    private static func fundingMenu(_ state: PerpsOrderState) -> ContextMenuConfiguration? {
-        guard state.canSelectFunding else { return nil }
-        let data = state.data
-        func option(_ funding: ApiPerpsFundingSource, _ chain: ApiChain, _ balance: String?) -> ContextMenuItem {
-            .action(ContextMenuAction(id: "perps.order.funding." + funding.rawValue, title: chain.config.title,
-                subtitle: balance.flatMap { Decimal(string: $0, locale: Locale(identifier: "en_US_POSIX")) }.map {
-                    $0.formatted(.number.locale(.forNumberFormatters).precision(.fractionLength(0...2)).rounded(rule: .down))
-                        + " " + PerpsSDKAdapter.usdc.symbol
-                },
-                icon: data.input.funding == funding ? .system("checkmark") : .placeholder) { [weak state] in
-                    state?.selectFunding(funding)
-                })
-        }
-        return TradeInfoMenu.configuration(items: [
-            option(.wallet, .arbitrum, data.walletBalance),
-            option(.balance, .hyperliquid, data.hyperliquidBalance),
-        ])
     }
 
     override func layoutSubviews() {

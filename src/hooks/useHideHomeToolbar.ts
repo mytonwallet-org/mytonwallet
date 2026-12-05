@@ -10,3 +10,7 @@ export default function useHideHomeToolbar(isHidden: boolean) {
 export function useIsHomeToolbarHidden() {
   return homeToolbarHideCounter.useIsHidden();
 }
+
+export function getIsHomeToolbarHidden() {
+  return homeToolbarHideCounter.getIsHidden();
+}

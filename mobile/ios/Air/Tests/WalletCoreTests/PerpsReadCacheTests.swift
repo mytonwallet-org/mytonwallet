@@ -450,35 +450,71 @@ struct PerpsReadCacheTests {
         #expect(!value.isHistoryStale(accountId: "a"))
     }
 
-    @Test func capabilityIsAssumedUntilTheSDKReportsItAndTradingNeedsAnEligibleSnapshot() async throws {
+    @Test func tradingRequiresLiveFeatureEnablementAndAnEligibleSnapshot() async throws {
         let account = MAccount(id: "a-mainnet", title: "Wallet", type: .mnemonic,
                                byChain: [.arbitrum: AccountChain(address: "0x1234")])
         let testnet = MAccount(id: "b-testnet", title: "Wallet", type: .mnemonic,
                                byChain: [.arbitrum: AccountChain(address: "0x5678")])
         var snapshot = self.account()
-        var supported: Bool?
+        var isEnabled = false
         var client = client()
         client.positions = { _ in snapshot }
-        client.supported = {
-            guard let supported else { throw PerpsError.invalidResponse }
-            return supported
-        }
+        client.supported = { isEnabled }
         let value = store(client: client)
-        await value.loadCapabilities()
         #expect(!PerpsAvailability.canRead(account, store: value))
+        isEnabled = true
+        value.updateFuturesAvailability()
+        #expect(PerpsAvailability.canRead(account, store: value))
         #expect(!PerpsAvailability.canRead(testnet, store: value))
         await value.refresh(accountId: account.id)
         #expect(!PerpsAvailability.canTrade(account, store: value))
         snapshot.tradingAvailability = .init(isAvailable: true)
         await value.refresh(accountId: account.id)
-        #expect(!PerpsAvailability.canTrade(account, store: value))
-        supported = false
-        await value.loadCapabilities()
+        #expect(PerpsAvailability.canTrade(account, store: value))
+        isEnabled = false
+        value.updateFuturesAvailability()
         #expect(!PerpsAvailability.canRead(account, store: value))
         #expect(!PerpsAvailability.canTrade(account, store: value))
-        supported = true
-        await value.loadCapabilities()
-        #expect(!PerpsAvailability.canRead(account, store: value))
+    }
+
+    @Test func theRegionDecidesWhichOperationsAnAccountThatCanTradeMayStart() async throws {
+        let account = MAccount(id: "a-mainnet", title: "Wallet", type: .mnemonic,
+                               byChain: [.arbitrum: AccountChain(address: "0x1234")])
+        var snapshot = self.account()
+        snapshot.tradingAvailability = .init(isAvailable: true)
+        var region = PerpsRegionAccess.available
+        var client = client()
+        client.positions = { _ in snapshot }
+        client.supported = { true }
+        let value = store(client: client, regionAccess: { region })
+        value.updateFuturesAvailability()
+        await value.refresh(accountId: account.id)
+        func allowed() -> [PerpsOperationScope] {
+            [.entry, .close, .withdrawal].filter { PerpsAvailability.canTrade(account, store: value, for: $0) }
+        }
+        #expect(allowed() == [.entry, .close, .withdrawal])
+        #expect(PerpsAvailability.tradingUnavailableReason(account, store: value) == nil)
+
+        region = .closeOnly
+        value.updateRegionAccess()
+        #expect(allowed() == [.close, .withdrawal])
+        #expect(PerpsAvailability.tradingUnavailableReason(account, store: value) == lang("PerpsRegionCloseOnly"))
+        #expect(PerpsAvailability.tradingUnavailableReason(account, store: value, for: .close) == nil)
+
+        region = .restricted
+        value.updateRegionAccess()
+        #expect(allowed() == [.withdrawal])
+        #expect(PerpsAvailability.tradingUnavailableReason(account, store: value, for: .close) == lang("PerpsRegionRestricted"))
+        // An account that can't sign keeps its own reason wherever it is
+        snapshot.tradingAvailability = .init(isAvailable: false, reason: "PerpsUnsupportedAccount")
+        await value.refresh(accountId: account.id)
+        #expect(allowed().isEmpty)
+        #expect(PerpsAvailability.tradingUnavailableReason(account, store: value) == lang("PerpsUnsupportedAccount"))
+    }
+
+    @Test func theKindOfAnOperationNamesWhatItDoesToExposure() {
+        #expect(["open", "increase", "leverage", "unchanged"].map(PerpsOperationScope.init(kind:)) == [.entry, .entry, .entry, .entry])
+        #expect(["reduce", "close"].map(PerpsOperationScope.init(kind:)) == [.close, .close])
     }
 
     // MARK: - Pushed positions
@@ -759,9 +795,10 @@ struct PerpsReadCacheTests {
     }
 
     private func store(client: PerpsClient, directory: URL? = nil, current: CurrentAccount? = nil,
-                       operations: [ApiPerpsOperation] = []) -> PerpsStore {
-        PerpsStore(client: client, cacheDirectory: directory, currentAccountId: { current?.id }, load: { operations },
-                   save: { _ in }, loadDismissedStatuses: { [] }, saveDismissedStatuses: { _ in })
+                       operations: [ApiPerpsOperation] = [],
+                       regionAccess: @escaping () -> PerpsRegionAccess = { .available }) -> PerpsStore {
+        PerpsStore(client: client, cacheDirectory: directory, currentAccountId: { current?.id }, regionAccess: regionAccess,
+                   load: { operations }, save: { _ in }, loadDismissedStatuses: { [] }, saveDismissedStatuses: { _ in })
     }
 
     private func push(_ snapshot: ApiPerpsAccountSnapshot, to store: PerpsStore, accountId: String) {
@@ -770,6 +807,7 @@ struct PerpsReadCacheTests {
 
     private func client() -> PerpsClient {
         var client = PerpsClient()
+        client.supported = { true }
         client.marketSnapshot = { throw PerpsError.invalidResponse }
         client.positions = { _ in throw PerpsError.invalidResponse }
         client.history = { _ in throw PerpsError.invalidResponse }
@@ -780,6 +818,7 @@ struct PerpsReadCacheTests {
     /// A client for data that must render before the SDK answers anything.
     private func offlineClient() -> PerpsClient {
         var client = PerpsClient()
+        client.supported = { true }
         client.marketSnapshot = { Issue.record("Restored data must not read the catalogue"); throw PerpsError.invalidResponse }
         client.positions = { _ in Issue.record("Restored data must not read positions"); throw PerpsError.invalidResponse }
         client.history = { _ in Issue.record("Restored data must not read Activity"); throw PerpsError.invalidResponse }

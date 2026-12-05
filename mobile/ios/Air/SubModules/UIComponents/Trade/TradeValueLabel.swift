@@ -151,6 +151,9 @@ public final class TradeShineView: UIView {
         gradient.startPoint = CGPoint(x: 0, y: 0.5)
         gradient.endPoint = CGPoint(x: 1, y: 0.5)
         gradient.colors = [UIColor.white.cgColor, UIColor.white.withAlphaComponent(0.35).cgColor, UIColor.white.cgColor]
+        // Without locations of its own, the render server draws the default stops, a fixed fade across the middle, and never
+        // plays the sweep. These hold the band out of view, where the sweep starts.
+        gradient.locations = [-0.6, -0.3, 0]
         let environment = CardBackgroundAnimationEnvironment.shared
         motionSubscription = Publishers.CombineLatest4(environment.$applicationActive, environment.$animationsEnabled,
             environment.$lowPowerMode, environment.$reduceMotion).sink { [weak self] _ in

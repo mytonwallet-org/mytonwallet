@@ -8,13 +8,18 @@ struct TokenSendingHeaderView: ConfirmationContent {
     let confirmed: ConfirmedTokenSend
 
     var body: some View {
-        TransactionOverviewView(
-            amount: confirmed.amount,
-            token: confirmed.token,
-            isOutgoing: true,
-            text: lang("Send to") + " ",
-            addressViewModel: confirmed.addressViewModel
-        )
+        ConfirmationHero {
+            ConfirmationAssetIcons([.token(confirmed.token)])
+        } title: {
+            ConfirmationAmountTitle(TokenAmount(-confirmed.amount, confirmed.token), shouldShowMinus: true)
+                .heroSensitiveData()
+        } caption: {
+            TappableAddressLine(
+                title: lang("Send to"),
+                account: AccountContext(source: .accountId(confirmed.account.id)),
+                model: confirmed.addressViewModel
+            )
+        }
     }
 
     var compactRepresentation: some View {
@@ -30,25 +35,31 @@ struct TokenSendingHeaderView: ConfirmationContent {
                 chainVerticalOffset: 0
             )
         } label: {
-            destinationLabel
+            makeDestinationLabel(.body, emphasized: .bodyEmphasized)
         }
     }
 
-    private var destinationLabel: Text {
+    var toastRepresentation: some View {
+        SuccessToastSummary(makeDestinationLabel(.successToast, emphasized: .successToast)) {
+            SuccessToastAssets([.token(confirmed.token)])
+        }
+    }
+
+    private func makeDestinationLabel(_ regular: WTextStyle, emphasized: WTextStyle) -> Text {
         let subject = TokenAmount(
             confirmed.amount,
             confirmed.token
-        ).formatted(.defaultAdaptive)
+        ).formatted(.defaultAdaptive, roundHalfUp: false)
         let destination = confirmed.addressViewModel.name
             ?? confirmed.addressViewModel.address.map {
                 formatStartEndAddress($0)
             }
             ?? ""
         return Text(subject)
-            .textStyle(.bodyEmphasized, content: .technical)
+            .textStyle(emphasized, content: .technical)
             + Text(" \(lang("to")) ")
-                .textStyle(.body)
+                .textStyle(regular)
             + Text(destination)
-                .textStyle(.bodyEmphasized, content: .technical)
+                .textStyle(emphasized, content: .technical)
     }
 }

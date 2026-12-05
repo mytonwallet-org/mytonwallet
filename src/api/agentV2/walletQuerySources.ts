@@ -48,17 +48,17 @@ export async function refreshPositions(
     await assertCurrentAuthority(dependencies);
     return accounts;
   }
-  const catalog = new Map(snapshot.host?.assetCatalog?.map((asset) => [asset.slug, asset]) ?? []);
+  const catalog = new Map(snapshot.host?.assetCatalog?.map((asset) => [asset.tokenId, asset]) ?? []);
   return accounts.map((account) => {
     const update = refreshed.get(account.accountId);
     if (!update) return account;
     const successfulChains = Object.keys(update.byChain);
     const retained = account.holdings.filter(({ asset }) => !successfulChains.includes(asset.chain));
-    const existing = new Map(account.holdings.map((holding) => [holding.asset.slug, holding]));
+    const existing = new Map(account.holdings.map((holding) => [holding.asset.tokenId, holding]));
     const holdings = successfulChains.flatMap((chain) => Object.entries(update.byChain[chain] ?? {}).flatMap(
-      ([slug, amount]) => {
-        const previous = existing.get(slug);
-        const asset = previous?.asset ?? catalog.get(slug);
+      ([tokenId, amount]) => {
+        const previous = existing.get(tokenId);
+        const asset = previous?.asset ?? catalog.get(tokenId);
         if (!asset || asset.chain !== chain) return [];
         const balance = toDecimal(amount, asset.decimals, true);
         const fiatValue = previous?.fiatPrice
@@ -89,9 +89,9 @@ export async function refreshPositions(
 export async function scanTransactionAccount(
   dependencies: WalletQueryMaterializationDependencies,
   account: AgentV2HostAccount,
-  options: { tokenSlug?: string; targetHash?: string; periodStart?: number } = {},
+  options: { tokenId?: string; targetHash?: string; periodStart?: number } = {},
 ): Promise<TransactionScanOutcome> {
-  const { tokenSlug, targetHash, periodStart } = options;
+  const { tokenId, targetHash, periodStart } = options;
   const fetchPastActivities = dependencies.fetchPastActivities!;
   const activities: ApiActivity[] = [];
   const seen = new Set<string>();
@@ -111,7 +111,7 @@ export async function scanTransactionAccount(
       slice = await withSingleRetry(
         () => {
           requestAttempts += 1;
-          return fetchPastActivities(account.accountId, requestLimit, tokenSlug, undefined, {
+          return fetchPastActivities(account.accountId, requestLimit, tokenId, undefined, {
             signal: dependencies.signal,
             shouldThrowOnError: true,
           });

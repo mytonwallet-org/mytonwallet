@@ -6,7 +6,7 @@ import type { UserToken } from '../../../global/types';
 import type { TokenBalanceChange } from '../helpers/resolveBalanceChange';
 
 import { selectCurrentAccountId, selectIsMultichainAccount } from '../../../global/selectors';
-import { getAssetAmountPrecision } from '../../../util/assetPrecision';
+import { getAssetAmountFractionDigits } from '../../../util/assetPrecision';
 import buildClassName from '../../../util/buildClassName';
 import { calcBigChangeValue } from '../../../util/calcChangeValue';
 import { toBig, toDecimal } from '../../../util/decimals';
@@ -64,8 +64,9 @@ function Balance({
     : calcBigChangeValue(valueBig, change24h).toNumber();
   const changePercent = (chartChange ? chartChange.price / chartChange.initialPrice - 1 : change24h) * 100;
 
+  const displayAmount = toDecimal(amount, decimals);
   const { wholePart, fractionPart, handleAmountClick, hideFullAmount } = useFullAmountToggle(
-    toDecimal(amount, decimals), decimals, getAssetAmountPrecision(token),
+    displayAmount, decimals, getAssetAmountFractionDigits(token, displayAmount),
   );
 
   useLayoutEffect(updateFontScale, [wholePart, fractionPart, symbol, updateFontScale]);
@@ -117,7 +118,7 @@ function Balance({
             {' · '}
             {changeValue > 0 ? '↑' : '↓'}&thinsp;
             {formatCurrency(Math.abs(changeValue), currencySymbol)}
-            {` (${formatPercent(Math.abs(changePercent))})`}
+            {` · ${formatPercent(Math.abs(changePercent))}`}
           </span>
         )}
       </SensitiveData>

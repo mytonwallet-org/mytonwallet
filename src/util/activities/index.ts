@@ -1,3 +1,4 @@
+import type { UiAddonTransferLabel } from '../../addons';
 import type {
   ApiActivity,
   ApiChain,
@@ -13,7 +14,7 @@ import { ALL_STAKING_POOLS, BURN_ADDRESS } from '../../config';
 import { unique } from '../iteratees';
 import { getIsTransactionWithPoisoning } from '../poisoningHash';
 import { getSwapType } from '../swap/getSwapType';
-import { getChainBySlug } from '../tokens';
+import { getChainByTokenId } from '../tokens';
 
 type UnusualTxType = 'backend-swap' | 'local' | 'additional';
 
@@ -30,8 +31,8 @@ const TRANSACTION_TYPE_TITLES: Partial<Record<ApiTransactionType & keyof any, Tr
   bounced: ['Bounced', 'Bouncing', '$bounce_action'],
   mint: ['Minted', 'Minting', '$mint_action'],
   burn: ['Burned', 'Burning', '$burn_action'],
-  perps_deposit: ['Perps Deposit', 'Perps Deposit', '$perps_deposit_action'],
-  perps_withdraw: ['Perps Withdrawal', 'Perps Withdrawal', '$perps_withdraw_action'],
+  perps_deposit: ['Futures Deposit', 'Futures Deposit', '$futures_deposit_action'],
+  perps_withdraw: ['Futures Withdrawal', 'Futures Withdrawal', '$futures_withdraw_action'],
   auctionBid: ['NFT Auction Bid', 'Bidding at NFT Auction', 'NFT Auction Bid '],
   nftAuctionStart: ['Started Auction', 'Starting Auction', '$start_nft_auction_action'],
   nftAuctionCancel: ['Cancelled Auction', 'Cancelling Auction', '$cancel_nft_auction_action'],
@@ -47,6 +48,10 @@ const TRANSACTION_TYPE_TITLES: Partial<Record<ApiTransactionType & keyof any, Tr
 
 export const STAKING_TRANSACTION_TYPES = new Set<ApiTransactionType | undefined>([
   'stake', 'unstake', 'unstakeRequest',
+]);
+
+export const PERPS_TRANSACTION_TYPES = new Set<ApiTransactionType | undefined>([
+  'perps_deposit', 'perps_withdraw',
 ]);
 
 export const DNS_TRANSACTION_TYPES = new Set<ApiTransactionType | undefined>([
@@ -90,6 +95,16 @@ export function buildBackendSwapId(backendId: string) {
   return buildTxId(backendId, undefined, 'backend-swap');
 }
 
+/**
+ * A swap row stands for a whole exchange made through the built-in swap: the backend history row, or the local row
+ * `swapSubmit` creates for it. A local swap predicted for a dapp transaction is a chain action like any other.
+ */
+export function isSwapRow(activity: ApiActivity): activity is ApiSwapActivity {
+  if (activity.kind !== 'swap') return false;
+  if (getIsBackendSwapId(activity.id)) return true;
+  return getIsTxIdLocal(activity.id) && activity.extra?.reconciliation?.reason === 'local-intent';
+}
+
 export function buildLocalTxId(hash: string, subId?: number) {
   return buildTxId(hash, subId, 'local');
 }
@@ -100,15 +115,15 @@ export function buildTxId(hash: string, subId?: number | string, type?: UnusualT
   return `${hash}:${subId ?? ''}:${type}`;
 }
 
-/** Returns the token slugs that the activity is a part of the history of */
-export function getActivityTokenSlugs(activity: ApiActivity): string[] {
+/** Returns the token tokenIds that the activity is a part of the history of */
+export function getActivityTokenIds(activity: ApiActivity): string[] {
   switch (activity.kind) {
     case 'transaction': {
       if (activity.nft) return []; // We don't want NFT activities to get into any token activity list
-      return [activity.slug];
+      return [activity.tokenId];
     }
     case 'swap': {
-      return unique([activity.from, activity.to]);
+      return getIsPerpsDepositSwap(activity) ? [activity.from] : unique([activity.from, activity.to]);
     }
   }
 }
@@ -116,15 +131,25 @@ export function getActivityTokenSlugs(activity: ApiActivity): string[] {
 export function getActivityChains(activity: ApiActivity): ApiChain[] {
   switch (activity.kind) {
     case 'transaction': {
-      return [getChainBySlug(activity.slug)];
+      return [getChainByTokenId(activity.tokenId)];
     }
     case 'swap': {
-      return unique([
-        getChainBySlug(activity.from),
-        getChainBySlug(activity.to),
-      ]);
+      return getIsPerpsDepositSwap(activity)
+        ? [getChainByTokenId(activity.from)]
+        : unique([
+          getChainByTokenId(activity.from),
+          getChainByTokenId(activity.to),
+        ]);
     }
   }
+}
+
+/**
+ * The swap the backend keeps for a Futures deposit. It is hidden, and the transfer of the deposit is what shows.
+ * Only its paid side belongs to the wallet: the credit lands on HyperCore, which is neither a token nor a chain here.
+ */
+export function getIsPerpsDepositSwap(activity: ApiActivity) {
+  return activity.kind === 'swap' && Boolean(activity.perpsDeposit);
 }
 
 export function getIsActivitySuitableForFetchingTimestamp(activity: ApiActivity | undefined) {
@@ -171,12 +196,19 @@ export function getActivityContinuationTimestamp<T>(
 }
 
 export function getTransactionTitle(
-  { type, isIncoming, nft }: ApiTransaction,
+  { type: transactionType, isIncoming, nft }: ApiTransaction,
   tense: 'past' | 'present' | 'future',
   translate: LangFn,
+  isFuturesEnabled = false,
+  /** An addon names the transfer, the same in every tense */
+  transferLabel?: UiAddonTransferLabel,
 ) {
+  if (transferLabel) return translate(transferLabel.title);
+
   const tenseIndex = tense === 'past' ? 0 : tense === 'present' ? 1 : 2;
   let titles: TranslationTenses;
+
+  const type = getTransactionDisplayType(transactionType, isFuturesEnabled);
 
   if (type === 'nftTrade') {
     titles = isIncoming
@@ -199,6 +231,13 @@ export function getTransactionTitle(
   }
 
   return translate(titles[tenseIndex]);
+}
+
+export function getTransactionDisplayType(
+  transactionType: ApiTransaction['type'],
+  isFuturesEnabled = false,
+) {
+  return PERPS_TRANSACTION_TYPES.has(transactionType) && !isFuturesEnabled ? undefined : transactionType;
 }
 
 export function isScamTransaction(transaction: ApiTransaction) {
@@ -282,16 +321,20 @@ export function shouldShowTransactionAnnualYield(transaction: ApiTransaction) {
 }
 
 export function getIsActivityWithHash(activity: ApiTransactionActivity) {
-  return !getIsTxIdLocal(activity.id) || !activity.extra?.withW5Gasless;
+  return !getIsTxIdLocal(activity.id) || !(activity.extra?.withW5Gasless || activity.extra?.isHashPending);
 }
 
 export function getIsActivityPending(activity: ApiActivity) {
   // "Pending" is a blockchain term. The activities originated by our backend are never considered pending in this sense.
-  return getIsActivityPendingForUser(activity) && !getIsBackendSwapId(activity.id);
+  return PENDING_STATUSES.has(activity.status) && !getIsBackendSwapId(activity.id);
 }
 
+/**
+ * Whether the user is still waiting for the activity. A Futures deposit paid through NEAR Intents is waited for
+ * after the chain has confirmed its transfer, until the exchange credits the Futures balance or gives it up.
+ */
 export function getIsActivityPendingForUser(activity: ApiActivity) {
-  return PENDING_STATUSES.has(activity.status);
+  return PENDING_STATUSES.has(activity.status) || activity.extra?.perpsDeposit?.status === 'pending';
 }
 
 /**

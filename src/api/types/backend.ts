@@ -2,10 +2,10 @@ import type { DieselStatus } from '../../global/types';
 import type { AgentProtocolVersion } from '../../util/agent/agentOverride';
 import type { StakingPoolConfig } from '../chains/ton/contracts/JettonStaking/StakingPool';
 import type { ApiTonWalletVersion } from '../chains/ton/types';
-import type { ApiChain, ApiCountryCode, ApiLoyaltyType, ApiMtwCardType, ApiTokenWithPrice } from './misc';
+import type { ApiChain, ApiCountryCode, ApiLoyaltyType, ApiMwCardType, ApiTokenWithPrice } from './misc';
 
 export type ApiTokenPriceDetails = Pick<
-  ApiTokenWithPrice, 'slug' | 'type' | 'priceUsd' | 'percentChange24h' | 'localizedName' | 'precision'
+  ApiTokenWithPrice, 'tokenId' | 'type' | 'priceUsd' | 'percentChange24h' | 'localizedName' | 'precision'
 > & {
   tokenInfo?: {
     description?: string;
@@ -121,6 +121,13 @@ export type ApiSwapEstimateVariant = {
   dieselFee?: string;
 };
 
+/**
+ * The diesel status of a backend swap estimate. `not-requested` means that the backend quoted no diesel and the chain
+ * SDK may quote one; `swapEstimate` resolves it, so the app never gets it. `not-available` means that no diesel can pay
+ * the swap, for example when the transaction sends native value on top of gas.
+ */
+export type ApiSwapEstimateDieselStatus = DieselStatus | 'not-requested';
+
 export type ApiSwapDexEstimateResponse = {
   route: 'dex';
   chain?: ApiChain;
@@ -229,10 +236,9 @@ export type ApiSwapBuildTransactionRequest = {
 export type ApiSwapCexBuildRequest = Pick<ApiSwapBuildTransactionRequest,
   'fromAmount' | 'toAmount' | 'slippage' | 'swapMode' | 'networkFee' | 'swapFee' | 'cexLabel' | 'payoutExtraId'
 > & {
+  /** Token IDs keep the chain unambiguous even if a token contract is shared across networks. */
   from: string;
   to: string;
-  /** Swap asset ids may be a bare token contract shared across networks, so the source chain is named apart */
-  fromChain: string;
   toAddress: string;
 };
 
@@ -319,7 +325,7 @@ export type ApiSwapAsset = {
   name: string;
   symbol: string;
   chain: string;
-  slug: string;
+  tokenId: string;
   decimals: number;
   precision?: number;
   isPopular: boolean;
@@ -334,7 +340,7 @@ export type ApiSwapAsset = {
 
 export type ApiSwapPairAsset = {
   symbol: string;
-  slug: string;
+  tokenId: string;
   contract?: string;
   isReverseProhibited?: boolean;
 };
@@ -375,6 +381,13 @@ export type ApiSwapHistoryItem = BaseApiSwapHistoryItem & {
   transactionIds: ApiSwapTransactionIds;
   isCanceled?: boolean;
   cexLabel?: ApiSwapCexLabel;
+  /**
+   * Set on the swap the backend keeps for a Futures deposit paid through NEAR Intents, with the journal activity the
+   * deposit funds. Its `to` is HyperCore USDC, which is no token or chain of the wallet. The row never shows: the SDK
+   * hides it and writes what it says on the transfer of the deposit (`extra.perpsDeposit`). A platform only stores it
+   * and hands it back, which keeps the polling of pending swaps asking about it.
+   */
+  perpsDeposit?: { activityId: string };
   /** Provider settlement is separate from the requested token and quoted amount. */
   layerzero?: { quoteId: string; status?: string };
   lifi?: {
@@ -552,7 +565,7 @@ export type ApiCardInfo = {
   };
 };
 
-export type ApiCardsInfo = Record<ApiMtwCardType, ApiCardInfo>;
+export type ApiCardsInfo = Record<ApiMwCardType, ApiCardInfo>;
 
 export type ApiAccountConfig = {
   cardsInfo?: ApiCardsInfo;
@@ -633,6 +646,14 @@ export type ApiCardOverlayPromotion = {
   };
 };
 
+/** A place in the app that opens support: in-app support where the backend config lists it, Telegram elsewhere */
+export type ApiAgentSupportEntryPoint =
+  | 'settings'
+  | 'agentChatMenu'
+  | 'agentStarterHint'
+  | 'agentChatListHint'
+  | 'agentChatListHeadset';
+
 export type ApiBackendConfig = {
   isLimited: boolean;
   /** Narrower than `isLimited`: covers only swaps and the on-ramp. Absent on older backends */
@@ -653,9 +674,19 @@ export type ApiBackendConfig = {
   knowledgeBaseVersion?: string;
   agentProtocolVersion?: AgentProtocolVersion;
   preferredAgent?: 'local' | 'online' | 'hybrid';
+  enabledFeatures?: string[];
+  /** All five entry points open in-app support. An older field that `agentSupportEntryPoints` decides once present */
   isAgentSupportEnabled?: boolean;
+  /** The entry points where this client opens in-app support; every other one opens support in Telegram */
+  agentSupportEntryPoints?: string[];
   // Lower-case currency codes the on/off-ramp surfaces may offer; the client may only narrow its own baseline with it
   allowedOnOffRampCurrencies?: string[];
   // Names of the compliance features the client must hide. Absent on backends that do not send it
   restrictedFeatures?: string[];
+  /**
+   * What Futures allows in the client's region: everything, closing and withdrawing, or withdrawing only. The backend
+   * refuses anything else with `PerpsRegionCloseOnly` or `PerpsRegionRestricted`. Absent on backends that refuse
+   * nothing.
+   */
+  perpsRegionAccess?: 'available' | 'close_only' | 'restricted';
 };

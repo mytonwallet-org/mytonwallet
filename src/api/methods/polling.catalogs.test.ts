@@ -51,7 +51,7 @@ jest.mock('../environment', () => ({ getEnvironment: () => ({ apiHeaders: {} }) 
 jest.mock('../common/other', () => ({ getClientId: () => 'catalog-polling-test' }));
 jest.mock('../common/accounts', () => ({ fetchStoredAccounts: () => Promise.resolve({}) }));
 jest.mock('../common/heldTokens', () => ({
-  getHeldSlugs: () => new Set(),
+  getHeldTokenIds: () => new Set(),
   forgetAllHeldTokens: jest.fn(),
   forgetHeldTokens: jest.fn(),
   forgetNetworkHeldTokens: jest.fn(),
@@ -455,7 +455,7 @@ it.each(CATALOGS)('retries an initial failure after one minute for $path', async
   expect(requestCount(path)).toBe(DEFAULT_RETRIES + 1);
   if (path === SWAP_PATH) {
     expect(swapUpdates()).toHaveLength(1);
-    expect(swapUpdates()[0].tokens.toncoin.symbol).toBe('RECOVERED');
+    expect(swapUpdates()[0].tokens['ton:native'].symbol).toBe('RECOVERED');
   } else {
     expect(getKnownAddresses()).not.toBe(addresses);
     expect(getKnownAddresses()).toEqual({ EQKnown: { name: 'Recovered' } });
@@ -527,7 +527,7 @@ it('applies changed catalogs and compares their exact text including whitespace'
   await jest.advanceTimersByTimeAsync(10 * MINUTE);
 
   expect(swapUpdates()).toHaveLength(2);
-  expect(swapUpdates().at(-1)?.tokens.toncoin.symbol).toBe('NEW');
+  expect(swapUpdates().at(-1)?.tokens['ton:native'].symbol).toBe('NEW');
   expect(getKnownAddresses()).not.toBe(initialAddresses);
   expect(getKnownAddresses()).toEqual({ EQKnown: { name: 'Updated' } });
   const changedAddresses = getKnownAddresses();
@@ -579,7 +579,7 @@ it.each([true, false])('ignores old initial responses after restarting with dest
   pending.resolve();
   await jest.advanceTimersByTimeAsync(0);
   expect(swapUpdates()).toHaveLength(1);
-  expect(swapUpdates()[0].tokens.toncoin.symbol).toBe('CURRENT');
+  expect(swapUpdates()[0].tokens['ton:native'].symbol).toBe('CURRENT');
   expect(getKnownAddresses()).toBe(addresses);
   expect(getScamMarkers()).toBe(markers);
   expect(await getNftSuperCollectionsByCollectionAddress()).toBe(collections);
@@ -588,7 +588,7 @@ it.each([true, false])('ignores old initial responses after restarting with dest
   expect(requestCount(SWAP_PATH)).toBe(4);
   expect(requestCount(KNOWN_PATH)).toBe(6);
   expect(swapUpdates()).toHaveLength(1);
-  expect(swapUpdates()[0].tokens.toncoin.symbol).toBe('CURRENT');
+  expect(swapUpdates()[0].tokens['ton:native'].symbol).toBe('CURRENT');
   expect(getKnownAddresses()).toBe(addresses);
   expect(getKnownAddresses()).toEqual({ EQKnown: { name: 'Current' } });
   expect(getScamMarkers()).toBe(markers);
@@ -717,7 +717,7 @@ it.each(CATALOGS)('retries malformed JSON without remembering it for $path', asy
   await jest.advanceTimersByTimeAsync(period);
   if (path === SWAP_PATH) {
     expect(swapUpdates()).toHaveLength(2);
-    expect(swapUpdates().at(-1)?.tokens.toncoin.symbol).toBe('RECOVERED');
+    expect(swapUpdates().at(-1)?.tokens['ton:native'].symbol).toBe('RECOVERED');
   } else {
     expect(getKnownAddresses()).toEqual({ EQKnown: { name: 'Recovered' } });
   }
@@ -753,7 +753,7 @@ it.each(CATALOGS.flatMap((catalog) => [
   await jest.advanceTimersByTimeAsync(period);
   if (path === SWAP_PATH) {
     expect(swapUpdates()).toHaveLength(2);
-    expect(swapUpdates().at(-1)?.tokens.toncoin.symbol).toBe('RECOVERED');
+    expect(swapUpdates().at(-1)?.tokens['ton:native'].symbol).toBe('RECOVERED');
   } else {
     expect(getKnownAddresses()).toEqual({ EQKnown: { name: 'Recovered' } });
   }
@@ -772,7 +772,7 @@ it('retries swap text after its update callback fails', async () => {
   shouldThrow = false;
   await jest.advanceTimersByTimeAsync(10 * MINUTE);
   expect(swapUpdates()).toHaveLength(3);
-  expect(swapUpdates().at(-1)?.tokens.toncoin.symbol).toBe('RETRY');
+  expect(swapUpdates().at(-1)?.tokens['ton:native'].symbol).toBe('RETRY');
   await jest.advanceTimersByTimeAsync(10 * MINUTE);
   expect(swapUpdates()).toHaveLength(3);
 });
@@ -821,7 +821,7 @@ function currencyRateUpdates() {
 }
 
 function swapText(symbol: string) {
-  return JSON.stringify([{ slug: 'toncoin', chain: 'ton', symbol, name: 'Toncoin', decimals: 9 }]);
+  return JSON.stringify([{ tokenId: 'ton:native', chain: 'ton', symbol, name: 'Toncoin', decimals: 9 }]);
 }
 
 function knownText(name: string, scamMarker = 'scam') {

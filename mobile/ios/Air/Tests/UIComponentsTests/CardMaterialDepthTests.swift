@@ -15,7 +15,7 @@ final class CardMaterialDepthTests: XCTestCase {
         ]
         let account = MAccount(id: "card-address-mainnet", title: "Wallet", type: .mnemonic,
                                byChain: Dictionary(uniqueKeysWithValues: chains))
-        let view = MtwCardAccountLineView()
+        let view = MwCardAccountLineView()
         view.configure(address: account.addressLine(orderedChains: chains), name: account.displayName,
                        showsName: false, isTemporary: false, nft: nil)
 
@@ -37,16 +37,16 @@ final class CardMaterialDepthTests: XCTestCase {
         var withoutMaterials = CardMotionPreset.black
         withoutMaterials.materialEnabled = false
         for preset in [CardMotionPreset.myDefault, .gramDefault, .standard, .black, withoutMaterials] {
-            let view = MtwCardAccountLineView()
+            let view = MwCardAccountLineView()
             view.frame = CGRect(x: 0, y: 0, width: 360, height: 30)
-            var nft = ApiNft.sampleMtwCard
+            var nft = ApiNft.sampleMwCard
             nft.metadata?.mtwCardType = .black
             for showsName in [true, false] {
                 view.configure(address: line, name: "View wallet", showsName: showsName, isTemporary: false, nft: nft)
                 view.layoutIfNeeded()
                 let badge = try XCTUnwrap(view.addressesButton.subviews.compactMap { $0 as? CardBadgeBackground }.first)
                 for tilt in [CGPoint.zero, CGPoint(x: -1, y: 1), CGPoint(x: 1, y: -1)] {
-                    preset.applyContentLight(CardSurfaceLight(borderTilt: tilt), balance: UIView(), change: MtwCardChangeView(),
+                    preset.applyContentLight(CardSurfaceLight(borderTilt: tilt), balance: UIView(), change: MwCardChangeView(),
                                              accountLine: view, decoration: UIView())
                     XCTAssertEqual(view.layer.shadowOpacity, 0, "An offset white shadow creates a second address and badge")
                     XCTAssertEqual(view.transform.tx, tilt.x * CGFloat(preset.materialEnabled ? preset.materialDepth : 0) * 0.8, accuracy: 0.001)
@@ -70,7 +70,7 @@ final class CardMaterialDepthTests: XCTestCase {
         }
         let host = UIView(frame: CGRect(x: 0,y: 0,width: 400,height: 232))
         let balance = CountingView(frame: CGRect(x: 20,y: 30,width: 200,height: 50))
-        let change = MtwCardChangeView(), line = MtwCardAccountLineView(), decoration = UIView()
+        let change = MwCardChangeView(), line = MwCardAccountLineView(), decoration = UIView()
         for view in [balance,change,line,decoration] { host.addSubview(view); view.layoutIfNeeded() }
         let initial = balance.layouts
         for index in 0..<120 {
@@ -87,12 +87,12 @@ final class CardMaterialDepthTests: XCTestCase {
         _ = WalletResourcesBundle.bundle.load()
         let chain = AccountChain(address: "UQDQ7EXuEywyezyEWzfNkHZTSbe8qbPKETFYHr_KTZnnJ-xL")
         let account = MAccount(id: "depth-mainnet", title: "Depth test", type: .view, byChain: [.ton: chain])
-        let data = MtwCardContentData(account: account, addressLine: account.addressLine(orderedChains: [(.ton, chain)]),
+        let data = MwCardContentData(account: account, addressLine: account.addressLine(orderedChains: [(.ton, chain)]),
                                     balance: .fromDouble(1234.56, .USD), previousBalance: .fromDouble(1100.23, .USD),
                                     balanceChange: 12.2, nft: nil)
         for preset in [CardMotionPreset.myDefault, .gramDefault] {
             XCTAssertEqual(Double(preset.materialDepth), 3.5, accuracy: 0.03)
-            let content = MtwCardContentView(mode: .expanded)
+            let content = MwCardContentView(mode: .expanded)
             content.frame = CGRect(x: 0, y: 0, width: 386, height: 232)
             content.configure(data, cardWidth: 386, animatesBalance: false)
             content.layoutIfNeeded()

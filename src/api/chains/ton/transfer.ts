@@ -402,6 +402,7 @@ export async function checkTransactionDraft(
           canTransferGasfully,
           toncoinBalance: effectiveToncoinBalance,
           tokenBalance: balance,
+          transferAmount: toncoinAmount,
           signal,
         });
       }
@@ -413,15 +414,15 @@ export async function checkTransactionDraft(
       }
     }
 
-    const tokenSlug = tokenAddress
-      ? getTokenByAddress(tokenAddress)!.slug
-      : getNativeToken('ton').slug;
+    const tokenId = tokenAddress
+      ? getTokenByAddress(tokenAddress)!.tokenId
+      : getNativeToken('ton').tokenId;
 
     result.explainedFee = explainApiTransferFee({
       fee,
       realFee,
       diesel: result.diesel,
-      tokenSlug,
+      tokenId,
     });
     if (mfaExtensionSeqno !== undefined) {
       result.explainedFee.canTransferFullBalance = false;
@@ -470,6 +471,7 @@ export async function checkToAddress(network: ApiNetwork, toAddress: string, sig
     resolvedAddress: resolved.address,
     isMemoRequired: resolved.isMemoRequired,
     isScam: resolved.isScam,
+    isKnownAddressListMissing: resolved.isKnownAddressListMissing,
     isBounceable,
   };
 
@@ -1599,6 +1601,7 @@ async function getDiesel({
   canTransferGasfully,
   toncoinBalance,
   tokenBalance,
+  transferAmount,
   signal,
 }: {
   accountId: string;
@@ -1607,6 +1610,7 @@ async function getDiesel({
   // The below fields allow to avoid network requests if you already have these data
   toncoinBalance?: bigint;
   tokenBalance?: bigint;
+  transferAmount?: bigint;
   signal?: AbortSignal;
 }): Promise<ApiFetchEstimateDieselResult> {
   const { network } = parseAccountId(accountId);
@@ -1623,10 +1627,12 @@ async function getDiesel({
   if (!gaslessRoute) return DIESEL_NOT_AVAILABLE;
 
   toncoinBalance ??= await getWalletBalance(network, wallet, signal);
-  const fee = getDieselToncoinFee(token);
+  if (toncoinBalance >= MAX_BALANCE_WITH_CHECK_DIESEL) return DIESEL_NOT_AVAILABLE;
+
+  const fee = await getDieselToncoinFee(token, address, transferAmount, signal);
   const toncoinNeeded = fee.amount - toncoinBalance;
 
-  if (toncoinBalance >= MAX_BALANCE_WITH_CHECK_DIESEL || toncoinNeeded <= 0n) return DIESEL_NOT_AVAILABLE;
+  if (toncoinNeeded <= 0n) return DIESEL_NOT_AVAILABLE;
 
   const rawDiesel = await estimateDiesel(
     address,
@@ -1673,16 +1679,39 @@ async function getDiesel({
  * `realFee` is approximately what will be actually spent (the rest will return in the excess);
  * `isStars` tells whether the fee is estimated considering that the diesel will be paid in stars.
  */
-function getDieselToncoinFee(token: ApiToken) {
+async function getDieselToncoinFee(
+  token: ApiToken, fromAddress: string, transferAmount?: bigint, signal?: AbortSignal,
+) {
   const isStars = !token.isGaslessEnabled && token.isStarsEnabled;
   let { amount, realAmount: realFee } = getToncoinAmountForTransfer(token, false);
 
-  // Multiplying by 2 because the diesel transfer has 2 transactions:
-  // - for the transfer itself,
-  // - for sending the diesel to the My Wallet.
-  if (!isStars) {
-    amount *= 2n;
-    realFee *= 2n;
+  if (!isStars || transferAmount === undefined) {
+    try {
+      ({ amount, realAmount: realFee } = await buildTokenTransfer({
+        network: 'mainnet',
+        tokenAddress: token.tokenAddress!,
+        fromAddress,
+        toAddress: DIESEL_ADDRESS,
+        amount: 1n,
+        payload: getOurFeePayload(),
+        shouldSkipMintless: true,
+        signal,
+      }));
+    } catch (err) {
+      throwIfAborted(signal);
+      logDebugError('Failed to estimate diesel transfer attachment', err);
+    }
+  }
+
+  // The draft supplies its actual recipient budget, including larger payloads and mintless claims
+  const recipientAmount = transferAmount ?? amount;
+  const recipientRealFee = realFee > recipientAmount ? recipientAmount : realFee;
+  if (isStars) {
+    amount = recipientAmount;
+    realFee = recipientRealFee;
+  } else {
+    amount += recipientAmount;
+    realFee += recipientRealFee;
   }
 
   amount += DEFAULT_FEE;

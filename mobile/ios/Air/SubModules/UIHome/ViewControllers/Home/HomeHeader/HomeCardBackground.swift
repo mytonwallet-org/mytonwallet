@@ -4,7 +4,7 @@ import UIComponents
 import WalletCore
 
 final class HomeCardBackground: UIView {
-    private let backgroundView = MtwCardBackgroundView()
+    private let backgroundView = MwCardBackgroundView()
     private var appearanceObservation: ObserveToken?
     private var opacityObservation: ObserveToken?
 

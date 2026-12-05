@@ -17,7 +17,7 @@ import type {
 import type { ApiAnyDisplayError } from './errors';
 import type {
   ApiActivityTimestamps,
-  ApiBalanceBySlug,
+  ApiBalanceByTokenId,
   ApiChain,
   ApiDerivation,
   ApiNetwork,
@@ -34,6 +34,7 @@ import type {
   ApiBuildOnchainSwapTransferResult,
   ApiSubmitOnchainSwapTransferOptions,
   ApiSubmitOnchainSwapTransferResult,
+  ApiSwapNativeFeeOptions,
 } from './swap';
 import type {
   ApiCheckTransactionDraftOptions,
@@ -84,6 +85,9 @@ export interface ChainMfaSupport {
   installMfaExtension: typeof tonMfa.installMfaExtension;
   createRemoveMfaExtensionPayload: typeof tonMfa.createRemoveMfaExtensionPayload;
   resolveExtensionAddress: typeof tonMfa.resolveExtensionAddress;
+  fetchMfaRecoveryState: typeof tonMfa.fetchMfaRecoveryState;
+  startOrFinishMfaRecovery: typeof tonMfa.startOrFinishMfaRecovery;
+  cancelMfaRecovery: typeof tonMfa.cancelMfaRecovery;
 }
 
 /**
@@ -122,7 +126,7 @@ export interface ChainSdk<T extends ApiChain> {
       address: string,
       sendUpdateTokens: NoneToVoidFunction,
       options?: { signal?: AbortSignal },
-    ): Promise<ApiBalanceBySlug>;
+    ): Promise<ApiBalanceByTokenId>;
   };
 
   /** May return `undefined` if the activity doesn't change and there are no unexpected errors */
@@ -284,6 +288,10 @@ export interface ChainSdk<T extends ApiChain> {
     nativeFee: bigint,
   ): MaybePromise<ApiFetchEstimateDieselResult>;
 
+  /** The native balance the wallet must hold to send a DEX swap, when sending costs more than the network fee the
+   * backend quoted. Chains whose quote already is that balance leave it out. */
+  estimateSwapNativeFee?: (accountId: string, options: ApiSwapNativeFeeOptions) => MaybePromise<bigint>;
+
   //
   // Wallet info
   //
@@ -303,7 +311,7 @@ export interface ChainSdk<T extends ApiChain> {
     address: string,
     sendUpdateTokens: NoneToVoidFunction,
     options?: { signal?: AbortSignal },
-  ): Promise<ApiBalanceBySlug>;
+  ): Promise<ApiBalanceByTokenId>;
 
   /**
    * Opens the verification screen of the chain's app on the Ledger device.

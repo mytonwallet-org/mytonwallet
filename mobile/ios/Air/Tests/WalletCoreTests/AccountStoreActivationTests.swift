@@ -1,3 +1,4 @@
+import Foundation
 import GRDB
 import Testing
 import WalletContext
@@ -5,6 +6,63 @@ import WalletContext
 
 @Suite("Account Store Activation")
 struct AccountStoreActivationTests {
+    @Test(arguments: [ApiMfaRecoveryState.Phase.inProgress, .readyToFinish])
+    func cachedRecoverySurvivesRelaunchAndAcceptsCancellation(phase: ApiMfaRecoveryState.Phase) async throws {
+        let db = try makeDatabase()
+        let account = MAccount(
+            id: "recovery-mainnet", title: "Recovery", type: .mnemonic,
+            byChain: [.ton: AccountChain(address: "EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c")]
+        )
+        try await db.write { try account.insert($0) }
+        func update(_ recovery: String) throws -> ApiUpdate.UpdateAccount {
+            try JSONDecoder().decode(ApiUpdate.UpdateAccount.self, from: Data(
+                "{\"type\":\"updateAccount\",\"accountId\":\"recovery-mainnet\",\"chain\":\"ton\",\"mfaRecovery\":\(recovery)}".utf8
+            ))
+        }
+        let first = _AccountStore(db: db)
+        _ = try await first.accountForActivation(accountId: account.id)
+        await first.handleUpdateAccount(update: try update(
+            "{\"phase\":\"\(phase.rawValue)\",\"blockedUntil\":4000000000}"
+        ))
+
+        let reopened = _AccountStore(db: db)
+        let cached = try await reopened.accountForActivation(accountId: account.id)
+        #expect(cached.getChainInfo(chain: .ton)?.mfaRecovery?.isRunning == true)
+        #expect(!cached.supportsSend)
+
+        await reopened.handleUpdateAccount(update: try update(
+            "{\"phase\":\"cooldown\",\"blockedUntil\":4000000000}"
+        ))
+        #expect(reopened.accountsById[account.id]?.supportsSend == true)
+        let restarted = try await _AccountStore(db: db).accountForActivation(accountId: account.id)
+        #expect(restarted.getChainInfo(chain: .ton)?.mfaRecovery?.phase == .cooldown)
+        #expect(restarted.getChainInfo(chain: .ton)?.mfaRecovery?.isRunning == false)
+        #expect(restarted.supportsSend)
+    }
+
+    @Test(arguments: [ApiMfaRecoveryState.Phase.inProgress, .removed])
+    func recoveryReadUpdatesHomeCapabilitiesAndSecurityState(phase: ApiMfaRecoveryState.Phase) async throws {
+        let db = try makeDatabase()
+        var chain = AccountChain(address: "EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c")
+        chain.mfa = AccountMfa(address: "test-extension")
+        let account = MAccount(id: "1-mainnet", title: "Recovery", type: .mnemonic, byChain: [.ton: chain])
+        try await db.write { try account.insert($0) }
+        let store = _AccountStore(db: db)
+        _ = try await store.accountForActivation(accountId: account.id)
+        let recovery = try JSONDecoder().decode(ApiMfaRecoveryState.self, from: Data(
+            "{\"phase\":\"\(phase.rawValue)\",\"blockedUntil\":4000000000}".utf8
+        ))
+
+        try await store.updateMfaRecovery(accountId: account.id, recovery: recovery)
+
+        let updated = try #require(store.accountsById[account.id])
+        #expect(updated.supportsSend == (phase == .removed))
+        #expect((updated.getChainInfo(chain: .ton)?.mfa == nil) == (phase == .removed))
+        let restored = try await _AccountStore(db: db).accountForActivation(accountId: account.id)
+        #expect(restored.getChainInfo(chain: .ton)?.mfaRecovery == recovery)
+        #expect(restored.getChainInfo(chain: .ton)?.mfa == updated.getChainInfo(chain: .ton)?.mfa)
+    }
+
     @Test
     func `saved view wallet can activate before database observation arrives`() async throws {
         let db = try makeDatabase()

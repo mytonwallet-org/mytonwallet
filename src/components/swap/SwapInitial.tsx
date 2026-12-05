@@ -1,8 +1,8 @@
 import React, { memo, useEffect, useMemo, useRef, useState } from '../../lib/teact/teact';
 import { getActions, getGlobal, withGlobal } from '../../global';
 
-import type { ApiSwapCexLabel, ApiToken } from '../../api/types';
-import type { ActionPayloads, AppTheme, AssetPairs, GlobalState, Theme, UserSwapToken } from '../../global/types';
+import type { ApiToken } from '../../api/types';
+import type { ActionPayloads, AssetPairs, GlobalState, UserSwapToken } from '../../global/types';
 import type { LangFn } from '../../hooks/useLang';
 import type { ExplainedSwapFee } from '../../util/fee/swapFee';
 import type { FeePrecision, FeeTerms } from '../../util/fee/types';
@@ -12,7 +12,13 @@ import {
   ANIMATED_STICKER_TINY_SIZE_PX,
   ANIMATION_LEVEL_MAX,
 } from '../../config';
-import { selectCurrentAccountId, selectSwapTokens, selectSwapType } from '../../global/selectors';
+import {
+  selectAreProviderTermsAccepted,
+  selectCurrentAccountId,
+  selectCurrentCexProviderName,
+  selectSwapTokens,
+  selectSwapType,
+} from '../../global/selectors';
 import buildClassName from '../../util/buildClassName';
 import { toDecimal } from '../../util/decimals';
 import { stopEvent } from '../../util/domEvents';
@@ -21,7 +27,6 @@ import { vibrate } from '../../util/haptics';
 import { isSwapReverseProhibited } from '../../util/swap/isSwapReverseProhibited';
 import { ANIMATED_STICKERS_PATHS } from '../ui/helpers/animatedAssets';
 
-import useAppTheme from '../../hooks/useAppTheme';
 import useDebouncedCallback from '../../hooks/useDebouncedCallback';
 import useFlag from '../../hooks/useFlag';
 import useLang from '../../hooks/useLang';
@@ -35,18 +40,13 @@ import AmountInputMaxButton from '../ui/AmountInputMaxButton';
 import AnimatedIconWithPreview from '../ui/AnimatedIconWithPreview';
 import FeeLine from '../ui/FeeLine';
 import RichNumberInput from '../ui/RichNumberInput';
-import CexLegalDescription from './components/CexLegalDescription';
 import SwapHint from './components/SwapHint';
 import SwapSubmitButton from './components/SwapSubmitButton';
+import SwapProviderTermsDialog from './SwapProviderTermsDialog';
 import SwapSettingsModal from './SwapSettingsModal';
 
 import modalStyles from '../ui/Modal.module.scss';
 import styles from './Swap.module.scss';
-
-import changellyLogoDark from '../../assets/swap_provider_changelly_dark.svg';
-import changellyLogoLight from '../../assets/swap_provider_changelly_light.svg';
-import nearIntentsLogoDark from '../../assets/swap_provider_near_dark.svg';
-import nearIntentsLogoLight from '../../assets/swap_provider_near_light.svg';
 
 interface OwnProps {
   isActive?: boolean;
@@ -57,27 +57,19 @@ interface StateProps {
   tokens?: UserSwapToken[];
   swapType: SwapType;
   isSensitiveDataHidden?: true;
-  pairsBySlug?: Record<string, AssetPairs>;
+  pairsByTokenId?: Record<string, AssetPairs>;
   isComplete?: boolean;
-  theme: Theme;
+  areProviderTermsAccepted?: boolean;
+  cexProviderName?: string;
 }
 
 const SET_AMOUNT_DEBOUNCE_TIME = 500;
 
-const CEX_PROVIDER_LOGOS: Record<ApiSwapCexLabel, Record<AppTheme, string> & { width: number; height: number }> = {
-  changelly: {
-    light: changellyLogoLight, dark: changellyLogoDark, width: 87, height: 18,
-  },
-  'near-intents': {
-    light: nearIntentsLogoLight, dark: nearIntentsLogoDark, width: 81, height: 11,
-  },
-};
-
 function SwapInitial({
   currentSwap,
   currentSwap: {
-    tokenInSlug,
-    tokenOutSlug,
+    tokenInId,
+    tokenOutId,
     amountIn,
     amountOut,
     errorType,
@@ -87,11 +79,6 @@ function SwapInitial({
     limits,
     isLoading,
     dieselStatus,
-    currentCexLabel,
-    currentCexProviderName,
-    currentCexTermsOfUseUrl,
-    currentCexPrivacyPolicyUrl,
-    currentCexAmlKycPolicyUrl,
     swapHint,
     swapQuoteHint,
     estimateDebugSummary,
@@ -101,8 +88,9 @@ function SwapInitial({
   isComplete,
   swapType,
   isSensitiveDataHidden,
-  pairsBySlug,
-  theme,
+  pairsByTokenId,
+  areProviderTermsAccepted,
+  cexProviderName,
 }: OwnProps & StateProps) {
   const {
     setDefaultSwapParams,
@@ -116,14 +104,13 @@ function SwapInitial({
     showToast,
   } = getActions();
   const lang = useLang();
-  const appTheme = useAppTheme(theme);
 
   const inputInRef = useRef<HTMLDivElement>();
   const inputOutRef = useRef<HTMLDivElement>();
 
   const {
-    currentTokenInSlug,
-    currentTokenOutSlug,
+    currentTokenInTokenId,
+    currentTokenOutTokenId,
     tokenIn,
     tokenOut,
     balanceIn,
@@ -142,15 +129,15 @@ function SwapInitial({
     isCrosschain,
   } = useSwapFormState(currentSwap, tokens, swapType);
 
-  const handleIntermediateHintClick = useLastCallback((tokenSlug: string) => {
-    setSwapTokenOut({ tokenSlug });
+  const handleIntermediateHintClick = useLastCallback((tokenId: string) => {
+    setSwapTokenOut({ tokenId });
   });
 
   const [isBuyAmountInputDisabled, handleBuyAmountInputClick] = useReverseProhibited(
     swapType,
-    pairsBySlug,
-    currentTokenInSlug,
-    currentTokenOutSlug,
+    pairsByTokenId,
+    currentTokenInTokenId,
+    currentTokenOutTokenId,
     showToast,
     lang,
   );
@@ -167,12 +154,13 @@ function SwapInitial({
   const hint = swapHint ?? quoteHint;
 
   const [currentSubModal, openSettingsModal, openFeeModal, closeSubModal] = useSubModals(explainedFee);
+  const [isProviderTermsDialogOpen, openProviderTermsDialog, closeProviderTermsDialog] = useFlag();
 
   useEffect(() => {
-    if (!tokenInSlug && !tokenOutSlug) {
+    if (!tokenInId && !tokenOutId) {
       setDefaultSwapParams();
     }
-  }, [tokenInSlug, tokenOutSlug]);
+  }, [tokenInId, tokenOutId]);
 
   useEffect(() => {
     if (isComplete) clearForm();
@@ -228,13 +216,31 @@ function SwapInitial({
 
     vibrate();
 
+    if (cexProviderName && !areProviderTermsAccepted) {
+      openProviderTermsDialog();
+      return;
+    }
+
+    proceedToConfirmation();
+  });
+
+  // An estimate may have made the form invalid while the dialog was open
+  const handleProviderTermsContinue = useLastCallback(() => {
+    closeProviderTermsDialog();
+
+    if (canSubmit) {
+      proceedToConfirmation();
+    }
+  });
+
+  function proceedToConfirmation() {
     if (swapType === SwapType.CrosschainFromWallet) {
       setSwapCexAddress({ toAddress: '' });
       setSwapScreen({ state: SwapState.Blockchain });
     } else {
       setSwapScreen({ state: SwapState.Password });
     }
-  });
+  }
 
   const handleSwitchTokens = useLastCallback(() => {
     vibrate();
@@ -309,44 +315,6 @@ function SwapInitial({
     );
   }
 
-  function renderCexProviderInfo() {
-    if (!isCrosschain || !currentCexLabel) {
-      return undefined;
-    }
-
-    const providerName = currentCexProviderName;
-    if (!providerName) {
-      return undefined;
-    }
-
-    // `cexLabel` comes from the backend, so it can name a provider this app version has no logo for
-    const logo = CEX_PROVIDER_LOGOS[currentCexLabel];
-    const provider = logo ? (
-      <img
-        src={logo[appTheme]}
-        alt={providerName}
-        width={logo.width}
-        height={logo.height}
-        className={styles.providerLogo}
-      />
-    ) : providerName;
-
-    return (
-      <div className={styles.providerInfo}>
-        <span className={styles.providerInfoTitle}>
-          {lang('Cross-chain exchange provided by %provider%', { provider })}
-        </span>
-        <CexLegalDescription
-          providerName={providerName}
-          termsOfUseUrl={currentCexTermsOfUseUrl}
-          privacyPolicyUrl={currentCexPrivacyPolicyUrl}
-          amlKycPolicyUrl={currentCexAmlKycPolicyUrl}
-          className={styles.providerInfoDescription}
-        />
-      </div>
-    );
-  }
-
   return (
     <>
       <form className={modalStyles.transitionContent} onSubmit={handleSubmit}>
@@ -370,13 +338,17 @@ function SwapInitial({
               <SelectTokenButton
                 token={tokenIn as ApiToken}
                 testId={isActive ? getTestId('swap_sell_token') : undefined}
+                chainIconTestId={isActive ? getTestId('swap_sell_token_chain') : undefined}
                 onClick={handleSelectTokenInModalOpen}
               />
             </RichNumberInput>
           </div>
 
           <div className={styles.swapButtonWrapper}>
-            <AnimatedArrows onClick={handleSwitchTokens} />
+            <AnimatedArrows
+              testId={isActive ? getTestId('swap_reverse_button') : undefined}
+              onClick={handleSwitchTokens}
+            />
           </div>
 
           <div ref={inputOutRef} className={styles.inputContainer}>
@@ -398,6 +370,7 @@ function SwapInitial({
               <SelectTokenButton
                 token={tokenOut as ApiToken}
                 testId={isActive ? getTestId('swap_buy_token') : undefined}
+                chainIconTestId={isActive ? getTestId('swap_buy_token_chain') : undefined}
                 onClick={handleSelectTokenOutModalOpen}
               />
             </RichNumberInput>
@@ -415,7 +388,6 @@ function SwapInitial({
               onIntermediateClick={handleIntermediateHintClick}
             />
           )}
-          {renderCexProviderInfo()}
           {estimateDebugSummary && (
             <div className={styles.estimateDebugSummary}>
               {estimateDebugSummary}
@@ -457,6 +429,11 @@ function SwapInitial({
         excessFeePrecision="approximate"
         token={tokenIn}
       />
+      <SwapProviderTermsDialog
+        isOpen={isProviderTermsDialogOpen}
+        onContinue={handleProviderTermsContinue}
+        onCancel={closeProviderTermsDialog}
+      />
     </>
   );
 }
@@ -469,9 +446,10 @@ export default memo(
         tokens: selectSwapTokens(global),
         swapType: selectSwapType(global),
         isSensitiveDataHidden: global.settings.isSensitiveDataHidden,
-        pairsBySlug: global.swapPairs?.bySlug,
+        pairsByTokenId: global.swapPairs?.byTokenId,
         isComplete: global.currentSwap.state === SwapState.Complete,
-        theme: global.settings.theme,
+        areProviderTermsAccepted: selectAreProviderTermsAccepted(global),
+        cexProviderName: selectCurrentCexProviderName(global),
       };
     },
     (global, _, stickToFirst) => stickToFirst(selectCurrentAccountId(global)),
@@ -480,13 +458,18 @@ export default memo(
 
 function useReverseProhibited(
   swapType: SwapType,
-  pairsBySlug: Record<string, AssetPairs> | undefined,
-  currentTokenInSlug: string,
-  currentTokenOutSlug: string,
+  pairsByTokenId: Record<string, AssetPairs> | undefined,
+  currentTokenInTokenId: string,
+  currentTokenOutTokenId: string,
   showToast: (arg: ActionPayloads['showToast']) => void,
   lang: LangFn,
 ) {
-  const isReverseProhibited = isSwapReverseProhibited(currentTokenInSlug, currentTokenOutSlug, swapType, pairsBySlug);
+  const isReverseProhibited = isSwapReverseProhibited(
+    currentTokenInTokenId,
+    currentTokenOutTokenId,
+    swapType,
+    pairsByTokenId,
+  );
   const isBuyAmountInputDisabled = isReverseProhibited;
 
   const handleBuyAmountInputClick = useMemo(() => {
@@ -501,7 +484,7 @@ function useReverseProhibited(
   return [isBuyAmountInputDisabled, handleBuyAmountInputClick] as const;
 }
 
-function AnimatedArrows({ onClick }: { onClick?: NoneToVoidFunction }) {
+function AnimatedArrows({ testId, onClick }: { testId?: string; onClick?: NoneToVoidFunction }) {
   const animationLevel = getGlobal().settings.animationLevel;
   const shouldAnimate = (animationLevel === ANIMATION_LEVEL_MAX);
   const [hasAnimation, startAnimation, stopAnimation] = useFlag(false);
@@ -534,7 +517,7 @@ function AnimatedArrows({ onClick }: { onClick?: NoneToVoidFunction }) {
   }
 
   return (
-    <div className={styles.swapButton} onClick={handleClick}>
+    <div className={styles.swapButton} data-testid={testId} onClick={handleClick}>
       {renderArrow()}
       {renderArrow(true)}
     </div>

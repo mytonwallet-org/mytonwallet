@@ -10,17 +10,20 @@ struct PerpsPositionSummaryView: View {
     let margin: BaseCurrencyAmount
     var previousMargin: BaseCurrencyAmount? = nil
     var showsPlus = false
-    var isLoss = false
-    var isEstimated = false
+    var amountTone: PerpsValue.Tone = .neutral
     var shouldHideUnavailableAmount = false
     var spacing: CGFloat = 24
     var backgroundColor: Color = .air.headerBackground
+    var onOpenMarket: (() -> Void)?
     let accessibilityPrefix: String
+
+    private var secondaryAmountColor: UIColor {
+        amountTone == .neutral ? .air.secondaryLabel : amountTone.uiColor
+    }
 
     var body: some View {
         VStack(spacing: spacing) {
-            TokenHeroView(token: token, size: 80, shouldShowChain: false)
-                .accessibilityHidden(true)
+            assetIcon
                 .overlay(alignment: .bottom) {
                     Text(leverage > 0 ? L10n.perpsLeverageDirection(
                         leverage: leverage.formatted(.number.locale(.forNumberFormatters)),
@@ -33,30 +36,41 @@ struct PerpsPositionSummaryView: View {
                         .padding(.vertical, 4)
                         .background(direction == .long ? Color.air.positiveAmount : Color.air.negativeAmount, in: .capsule)
                         .overlay(Capsule().stroke(backgroundColor, lineWidth: 2))
+                        .confirmationAssetAttachment()
                         .offset(y: 12)
-                        .accessibilityIdentifier(accessibilityPrefix + ".direction")
+                        .allowsHitTesting(false)
+                        .accessibilityIdentifier(accessibilityPrefix + "_direction")
                 }
             if !shouldHideUnavailableAmount || margin.optionalAmount != nil {
                 HStack(spacing: 8) {
-                    if margin.optionalAmount != nil, let previousMargin, previousMargin.optionalAmount != nil {
+                    if margin.optionalAmount != nil, let previousMargin, previousMargin.optionalAmount != nil,
+                       previousMargin.formatted(.defaultAdaptive) != margin.formatted(.defaultAdaptive) {
                         amount(previousMargin, previous: true)
                         Text("→")
                             .font(.system(size: 30, weight: .bold, design: .rounded))
-                            .foregroundStyle(Color.air.secondaryLabel)
-                    }
-                    if isEstimated, margin.optionalAmount != nil {
-                        Text("≈")
-                            .textStyle(.screenTitle, content: .technical)
                             .foregroundStyle(Color.air.secondaryLabel)
                     }
                     amount(margin, previous: false)
                 }
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
-                .accessibilityIdentifier(accessibilityPrefix + ".margin")
+                .accessibilityIdentifier(accessibilityPrefix + "_margin")
             }
         }
         .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder private var assetIcon: some View {
+        let icon = TokenHeroView(token: token, size: 80, shouldShowChain: false)
+            .confirmationAssetSpin(turns: 3)
+        if let onOpenMarket {
+            Button(action: onOpenMarket) { icon.contentShape(.circle) }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L10n.perpsMarketTitle(asset: token.name))
+                .accessibilityIdentifier(accessibilityPrefix + "_market")
+        } else {
+            icon.accessibilityHidden(true)
+        }
     }
 
     @ViewBuilder private func amount(_ value: BaseCurrencyAmount, previous: Bool) -> some View {
@@ -75,15 +89,14 @@ struct PerpsPositionSummaryView: View {
             if value.amount < 0 || (!previous && showsPlus && value.amount > 0) {
                 Text(value.amount < 0 ? "−" : "+")
                     .font(.system(size: 31, weight: .bold, design: .rounded))
-                    .foregroundStyle(isLoss ? Color.air.error : Color.air.secondaryLabel)
+                    .foregroundStyle(Color(secondaryAmountColor))
             }
             // Keep the sign outside AmountText so the currency symbol remains at the start of its numeric run.
-            AmountText(amount: value, format: .init(preset: .defaultAdaptive, showMinus: false, roundHalfUp: false),
+            AmountText(amount: value, format: .init(preset: .defaultAdaptive, showMinus: false),
                        integerFont: .compactRounded(ofSize: 34, weight: .bold),
                        fractionFont: .compactRounded(ofSize: 28, weight: .bold),
                        symbolFont: .compactRounded(ofSize: 31, weight: .bold),
-                       integerColor: isLoss ? .air.error : .label,
-                       fractionColor: isLoss ? .air.error : .air.secondaryLabel, symbolColor: isLoss ? .air.error : .air.secondaryLabel)
+                       integerColor: amountTone.uiColor, fractionColor: secondaryAmountColor, symbolColor: secondaryAmountColor)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(value.formatted(.defaultAdaptive, showPlus: !previous && showsPlus))

@@ -1,9 +1,11 @@
 const fs = require('fs');
 const path = require('path');
 const { convertI18nYamlToJson } = require('./convertI18nYamlToJson');
+const { readLangPackYaml } = require('./langPackSources');
 
 const ROOT_DIR = path.resolve(__dirname, '../..');
-const SOURCE_FILE = path.resolve(ROOT_DIR, 'src/i18n/en.yaml');
+const I18N_DIR = path.resolve(ROOT_DIR, 'src/i18n');
+const SOURCE_FILE = path.resolve(I18N_DIR, 'en.yaml');
 const TARGET_FILE = path.resolve(ROOT_DIR, 'src/i18n/en.json');
 
 function buildDefaultI18n() {
@@ -15,7 +17,7 @@ function buildDefaultI18n() {
       process.exit(1);
     }
 
-    const yamlContent = fs.readFileSync(SOURCE_FILE, 'utf8');
+    const yamlContent = readLangPackYaml(I18N_DIR, 'en');
     const jsonContent = convertI18nYamlToJson(yamlContent);
 
     if (!jsonContent) {

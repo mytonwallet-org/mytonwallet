@@ -214,6 +214,7 @@ $seed_phrase_scam_warning: |
   **Не вносите** свои средства, так как вы можете их потерять! Подробнее об этом и других схемах мошенничества в нашей %help_center_link%.
 $help_center_prepositional: Базе знаний
 Optional: При необходимости
+What went wrong?: Что пошло не так?
 $send_token_symbol: Отправить %symbol%
 Is it all ok?: Всё верно?
 Receiving Address: Адрес получателя
@@ -483,11 +484,8 @@ $swap_cex_to_wallet_description: Отправьте %value% на этот адр
 Exchange failed and coins were refunded to your wallet.: Обмен не удался и монеты были возвращены на ваш кошелёк.
 Swap Expired: Обмен истёк
 Address for %blockchain% transfer: Адрес для перевода %blockchain%
-Cross-chain exchange provided by %provider%: Сервис предоставлен %provider%
 $swap_cex_terms_of_use: условиями использования
 $swap_cex_privacy_policy: политикой конфиденциальности
-$swap_cex_aml_kyc_policy: AML/KYC
-AML/KYC Policy: Политика AML/KYC
 $swap_cex_legal_message: "Продолжая, вы соглашаетесь с %terms% и %policy%."
 $swap_cex_legal_message_with_aml: Продолжая, вы соглашаетесь с %terms% и %policy% и понимаете, что перевод может вызвать проверку согласно %aml%.
 Password must contain %length% digits.: Пароль должен содержать %length% цифры.
@@ -633,6 +631,7 @@ Open %provider% to swap this pair in the browser.: Откройте %provider%, 
 Buy %token%: Купить %token%
 Open %provider%: Открыть %provider%
 Cannot load widget: Невозможно загрузить виджет
+Cannot open this page in the app: Не удалось открыть эту страницу в приложении
 Explore: Обзор
 $lockdown_mode_enabled_title: Режим изоляции включён
 $lockdown_mode_walletconnect_unavailable: "WalletConnect недоступен в режиме изоляции. Чтобы использовать его, отключите режим изоляции для %app_name% в Настройки > Конфиденциальность и безопасность > Режим изоляции > Настроить веб-браузинг."
@@ -894,6 +893,7 @@ $fee_details: |
   %full_fee% будет мгновенно списано с вашего кошелька для оплаты комиссии. Часть этой суммы будет возвращена вам **в** %excess_symbol% как сдача в течение нескольких минут.
 
   Так работает блокчейн %chain_name%.
+$fee_details_reserve: "Для отправки на кошельке должно быть %full_fee%. Спишется только итоговая комиссия, остальное останется на кошельке."
 Got It: Понятно
 Wallet: Кошелёк
 Trending: В тренде
@@ -933,10 +933,10 @@ $mint_action: Минтинг
 Burning: Сжигание
 Burned: Сожжено
 $burn_action: Сжигание
-Perps Deposit: Депозит в перпы
-$perps_deposit_action: Депозит в перпы
-Perps Withdrawal: Вывод из перпов
-$perps_withdraw_action: Вывод из перпов
+Futures Deposit: Депозит во фьючерсы
+$futures_deposit_action: Депозит во фьючерсы
+Futures Withdrawal: Вывод из фьючерсов
+$futures_withdraw_action: Вывод из фьючерсов
 Updating Address: Обновление адреса
 Updated Address: Обновлён адрес
 $update_address_action: Обновление адреса
@@ -1368,9 +1368,8 @@ Top Address: Основной адрес
 Highest-Balance Address: Адрес с наибольшим балансом
 3 Highest-Balance Addresses: 3 адреса с наибольшим балансом
 3 Top Addresses: 3 основных адреса
-Action Buttons: Кнопки действий
 Collectibles Section: Раздел NFT
-$settings_wallet_card_description: Настройте, что отображается на карте кошелька и показывать ли кнопки действий.
+$settings_wallet_card_description: Настройте, что отображается на карте кошелька.
 Retry: Повторить
 $agent_chat_running: Работает в фоне
 $agent_connection_interrupted: Соединение с агентом прервано. Попробуйте ещё раз.
@@ -1446,6 +1445,10 @@ $agent_hint_staking_options_title: Варианты стейкинга
 $agent_hint_staking_options_prompt: Какие есть варианты стейкинга?
 $agent_hint_multisend_title: Перевод нескольким
 $agent_hint_multisend_prompt: Как перевести сразу нескольким людям?
+$agent_hint_tips_title: Советы по кошельку
+$agent_hint_tips_prompt: Дай несколько советов по работе с кошельком
+$agent_hint_fun_fact_title: Забавный факт
+$agent_hint_fun_fact_prompt: Расскажи забавный факт о крипте
 $agent_hint_action_swap_title: Обменять токены
 $agent_hint_action_send_title: Отправить токены
 $agent_hint_action_stake_title: Начать стейкинг
@@ -1471,7 +1474,6 @@ $agent_dictation_microphone_denied_browser: "Разрешите доступ к 
 $agent_dictation_microphone_denied_system: "Разрешите доступ к микрофону в настройках системы, чтобы диктовать."
 $agent_dictation_hold_hint: "Удерживайте, чтобы диктовать. Вверх — запись без рук."
 $agent_dictation_too_short: "Слишком коротко — удерживайте, пока говорите."
-$agent_dictation_slide_to_cancel: "Влево — отмена"
 $agent_dictation_deleted: "Запись удалена"
 $agent_error_invalid_response: Не удалось прочитать ответ агента. Попробуйте ещё раз.
 $agent_error_update_required: Обновите приложение, чтобы продолжить.
@@ -1664,7 +1666,6 @@ App Icon: Иконка приложения
 Rounded Toolbars: Закруглённые панели инструментов
 Toolbar: Панель инструментов
 Toolbars: Панели
-Shared Background: Общий фон
 Side Gutters: Боковые отступы
 Gradient Navigation Bar: Градиентная панель навигации
 Tokens on Home Screen: Токены на главном экране
@@ -2171,7 +2172,6 @@ $dapp_identity_not_confirmed: Подлинность приложения **не
 "Fiat": "Фиат"
 "Stocks": "Акции"
 "Popular Currencies": "Популярные валюты"
-"Cross-chain Provider": "Провайдер кроссчейн-обмена"
 "Min": "Мин."
 Ruble: Рубль
 $token_price_value: "Цена: %value%"
@@ -2256,6 +2256,10 @@ $perps_open_interest_hint: "Общая стоимость контрактов, 
 "$perps_closing_value_hint": "Сумма, оставшаяся после ликвидации вашей позиции. В зависимости от результата ликвидации эта сумма может быть меньше вложенной или равна нулю."
 "$perps_fees_hint": "Общая сумма комиссий за эту транзакцию. В зависимости от транзакции сюда могут входить торговая комиссия, комиссия за обмен и сетевая комиссия."
 "$perps_liquidation_price_hint": "Расчётная цена, при которой ваша позиция может быть автоматически закрыта из-за недостатка средств для её поддержания."
+"Max. Slippage": "Макс. проскальзывание"
+"$perps_max_slippage_hint": "Насколько цена сделки может отличаться от цены выше. Если цена уйдёт дальше, ордер не исполнится."
+"$perps_slippage_receipt_hint": "Насколько цена сделки отличалась от %price% — цены, которую вы подтвердили. Минус — цена оказалась хуже для вас."
+"$perps_near_liquidation": "Цена %asset% близка к цене ликвидации %price%. Если она её достигнет, позиция закроется автоматически и вы можете потерять вложенные средства."
 "$perps_leverage_disclaimer": "Высокое плечо увеличивает потенциальную прибыль и убытки. Даже небольшое изменение цены против вашей позиции может привести к её автоматическому закрытию."
 
 "Open Position": "Открыть позицию"
@@ -2282,7 +2286,6 @@ $perps_open_interest_hint: "Общая стоимость контрактов, 
 "$perps_edit_long": "Изменить лонг %asset%"
 "$perps_edit_short": "Изменить шорт %asset%"
 "Current:": "Сейчас:"
-"Liquidation": "Ликвидация"
 "You Pay or Receive": "Вы платите или получаете"
 "Reset to Current Amount": "Вернуть текущую сумму"
 "Network Fee": "Комиссия сети"
@@ -2294,6 +2297,7 @@ $perps_open_interest_hint: "Общая стоимость контрактов, 
 "Current Value": "Текущая стоимость"
 "Closing Value": "Стоимость при закрытии"
 "Entry / Exit Price": "Цена входа / выхода"
+"Time in Position": "Время в позиции"
 "Entry / Liquidation Price": "Цена входа / ликвидации"
 "You Paid": "Вы заплатили"
 "You Received": "Вы получили"
@@ -2311,6 +2315,7 @@ $perps_open_interest_hint: "Общая стоимость контрактов, 
 "$perps_liquidated_message": "Рыночная цена достигла цены ликвидации, что привело к убытку."
 
 "Open Positions": "Открытые позиции"
+"My Positions": "Мои позиции"
 "Show All Positions": "Все позиции"
 "Futures": "Фьючерсы"
 "Futures Market": "Рынок фьючерсов"
@@ -2327,15 +2332,24 @@ $perps_open_interest_hint: "Общая стоимость контрактов, 
 "PerpsReviewChanged": "Ордер изменился. Вернитесь и проверьте его ещё раз."
 "PerpsInsufficientUsdc": "Недостаточно USDC в Arbitrum с учётом комиссии моста."
 "EvmUserOperationMismatch": "Оплата газа не совпадает с этой транзакцией."
-"PerpsInsufficientBalance": "Недостаточно USDC на балансе Hyperliquid с учётом торговых комиссий."
+"EvmUserOperationPending": "Транзакция отправлена, но её результат пока неизвестен. Не отправляйте её повторно: проверьте историю через несколько минут."
+"EvmGaslessFeeAboveLimit": "Сейчас комиссия сети слишком высокая, чтобы оплатить её этим токеном. Попробуйте позже."
+"PerpsInsufficientBalance": "Недостаточно USDC на балансе фьючерсов с учётом торговых комиссий."
+"PerpsInsufficientDeposit": "Недостаточно этого токена для депозита."
 "PerpsMarketNeedsUnifiedAccount": "Этот рынок нельзя пополнить из кошелька при текущем типе аккаунта Hyperliquid."
 "PerpsRequiresMultichainWallet": "Переключитесь на мультичейн-кошелёк или создайте новый, чтобы начать торговать."
+"$perps_wallet_multichain_needed": "Нужен мультичейн-кошелёк"
+"$perps_wallet_multichain_message": "Переключитесь на него или создайте новый."
+"$perps_wallet_view_only": "Кошелёк только для просмотра"
+"$perps_wallet_switch": "Сменить"
 "PerpsSwitchesToUnifiedAccount": "Этот ордер также переведёт ваш аккаунт Hyperliquid в режим Unified, и один баланс USDC будет покрывать все рынки."
 "PerpsAmountTooSmall": "Эта сумма ниже минимальной для рынка."
-"$perps_minimum_amount": "Минимальная сумма: %amount% USDC."
+"$perps_minimum_amount": "Минимальная сумма: %amount% %symbol%."
 "$perps_minimum_reduction": "Уменьшите сумму более чем на %amount% USDC, чтобы покрыть комиссию моста."
-"$perps_required_balance": "Нужно: %required% USDC с учётом комиссий. Доступно на Hyperliquid: %available% USDC."
-"$perps_available_balance": "Доступно на Hyperliquid: %available% USDC. Уменьшите сумму с учётом торговых комиссий."
+"$perps_required_balance": "Нужно: %required% USDC с учётом комиссий. Доступно на балансе фьючерсов: %available% USDC."
+"$perps_available_balance": "Доступно на балансе фьючерсов: %available% USDC. Уменьшите сумму с учётом торговых комиссий."
+"$perps_required_deposit": "Нужно: %required% %symbol%. Доступно: %available% %symbol%."
+"$perps_available_deposit": "Доступно: %available% %symbol%."
 "PerpsUnchanged": "Введите другую сумму, чтобы изменить позицию."
 "PerpsPositionChanged": "Позиция изменилась. Обновите данные и попробуйте ещё раз."
 "PerpsPositionExists": "У вас уже есть позиция на этом рынке. Измените существующую позицию."
@@ -2351,13 +2365,13 @@ $perps_open_interest_hint: "Общая стоимость контрактов, 
 "PerpsFeesAtExecution": "Комиссии будут определены при исполнении"
 "PerpsWithdrawalPending": "Позиция обновлена, но вывод USDC ещё не завершён. Не отправляйте ордер повторно."
 "PerpsOperationStatus": "Статус ордера"
-"PerpsExecutionUnknown": "Результат ещё не подтверждён. Обновите данные и проверьте позицию и перевод перед следующим действием."
+"PerpsExecutionUnknown": "Результат ещё не подтверждён. Проверьте позицию и перевод перед следующим действием."
 "PerpsProcessing": "Ордер обрабатывается. Перевод через мост и расчёты могут занять несколько минут."
 "PerpsCompleted": "Ордер исполнен"
 "PerpsReconciled": "Данные счёта обновлены. Подробности сделки появятся, когда будет доступна запись об исполнении."
 
 PerpsWithdrawReleased: "Вывести высвобождённые средства"
-PerpsWithdrawDescription: "Перевести доступные USDC с Hyperliquid в этот кошелёк в сети Arbitrum. Комиссия за пересылку — 0,20 USDC."
+PerpsWithdrawDescription: "Перевести доступные USDC с баланса фьючерсов в этот кошелёк в сети Arbitrum. Комиссия за пересылку — 0,20 USDC."
 PerpsPartialFill: "Ордер исполнен частично. Ниже указана исполненная сумма. Проверьте текущую позицию перед новым ордером."
 
 Receiver %blockchain% Address: Адрес %blockchain% получателя
@@ -2380,7 +2394,7 @@ Could not save the image. Please try again.: Не удалось сохрани�
 "$perps_funding_usdc": "Чтобы открыть позицию, нужно не менее %minUSDC% USDC в Arbitrum."
 "$perps_funding_usdc_increase": "Чтобы увеличить эту позицию, нужно не менее %minUSDC% USDC в Arbitrum."
 "PerpsFundingGasTitle": "Недостаточно ETH для комиссии"
-"$perps_funding_gas": "Комиссии в Arbitrum оплачиваются в ETH. Получите %feeETH% ETH (~%feeFiat%)."
+"$perps_funding_gas": "Комиссии в Arbitrum оплачиваются в ETH. Получите %feeETH% ETH (%feeFiat%)."
 "Not Enough Funds": "Недостаточно средств"
 "Unsupported Token": "Токен не поддерживается"
 "PerpsReviewUpdated": "Цены обновились. Проверьте ордер ещё раз перед подтверждением."
@@ -2401,8 +2415,10 @@ Could not save the image. Please try again.: Не удалось сохрани�
 "PerpsBridgeFee": "Комиссия моста"
 "PerpsFirstWithdrawalFee": "Комиссия за первый вывод"
 "PerpsTotalFees": "Всего комиссий в USDC"
-"PerpsFeeEstimateHint": "Комиссии со знаком ≈ приблизительны и могут измениться при исполнении. Комиссия сети Arbitrum оплачивается отдельно в ETH."
+"PerpsFeeEstimateHint": "Комиссии приблизительны и могут измениться при исполнении. Комиссия сети Arbitrum оплачивается отдельно в ETH."
 "PerpsUnallocatedCollateral": "Нераспределённое обеспечение"
+"PerpsReviewPositionSizeHint": "Общая стоимость вашей позиции с учётом плеча.\n\nНапример, если вы вкладываете %collateral% с плечом %leverage%x, размер позиции составляет %position_size%.\n\nИтоговый размер может немного отличаться: рынок округляет его и исполняет ордер по текущей цене."
+"PerpsPositionSizeEstimateHint": "Размер позиции указан приблизительно. Рынок округляет размер ордера, поэтому итоговый размер позиции может отличаться."
 "PerpsUnallocatedCollateralHint": "Из-за округления до допустимого размера сделки часть USDC может остаться вне позиции. Эти средства остаются на вашем фьючерсном счёте и не являются комиссией."
 "PerpsOnboardingTitle": "Фьючерсы\nв %app_name%!"
 "PerpsOnboardingDescription": "Торгуйте на росте\nи падении цен."
@@ -2448,8 +2464,6 @@ Liked: Понравилось
 Disliked: Не понравилось
 $agent_feedback_liked_toast: "Агент будет чаще отвечать так."
 $agent_feedback_disliked_toast: "Мы изучим этот ответ, чтобы улучшить агента."
-$agent_voice_pause: "Приостановить запись"
-$agent_voice_resume: "Продолжить запись"
 $agent_message_copied: Сообщение скопировано.
 $agent_copied: "Скопировано."
 $agent_news_empty: "Новостей пока нет"
@@ -2460,28 +2474,30 @@ $agent_chats_unavailable: "Не удалось загрузить чаты"
 "PerpsBalanceWithdrawalTitle": "Вывод в кошелёк"
 "PerpsWithdrawalFromHyperliquid": "С Hyperliquid"
 "PerpsWithdrawalToWallet": "В кошелёк Arbitrum"
+"PerpsWithdrawalDestinationWallet": "На кошелёк"
+"PerpsWithdrawalComplete": "Вывод завершён"
+"PerpsWithdrawalInWallet": "%amount% уже в кошельке на Arbitrum."
 "PerpsBalanceWithdrawalNote": "USDC поступят в кошелёк Arbitrum в течение нескольких минут. 0,03 USDC останутся на Hyperliquid для оплаты газа за вывод."
-"PerpsBalanceWithdrawalUpdated": "Баланс на Hyperliquid изменился. Проверьте вывод ещё раз перед подтверждением."
+"PerpsBalanceWithdrawalUpdated": "Баланс фьючерсов изменился. Проверьте сумму перед подтверждением."
 "PerpsWithdrawalStatus": "Статус вывода"
 "PerpsWithdrawalCompleted": "Вывод отправлен"
 "PerpsWithdrawalOnItsWay": "USDC уже в пути в ваш кошелёк Arbitrum. Это может занять несколько минут."
 "PerpsWithdrawalProcessing": "Вывод обрабатывается. Перевод через мост может занять несколько минут."
-"PerpsWithdrawalUnknown": "Результат ещё не подтверждён. Проверьте баланс на Hyperliquid и кошелёк перед следующим действием."
-"PerpsAcknowledgeWithdrawalUnknown": "Вывод ещё может завершиться. Сначала проверьте баланс на Hyperliquid и кошелёк. Разрешение новых ордеров его не отменяет."
-"PerpsNothingToWithdraw": "Сейчас на балансе Hyperliquid нечего выводить."
-"PerpsWithdrawalRejected": "Hyperliquid отклонил этот вывод. USDC остаются на балансе Hyperliquid."
+"PerpsWithdrawalUnknown": "Результат ещё не подтверждён. Проверьте баланс фьючерсов и кошелёк перед следующим действием."
+"PerpsAcknowledgeWithdrawalUnknown": "Вывод ещё может завершиться. Сначала проверьте баланс фьючерсов и кошелёк. Разрешение новых ордеров его не отменяет."
+"PerpsNothingToWithdraw": "Сейчас на балансе фьючерсов нечего выводить."
+"PerpsWithdrawalRejected": "Hyperliquid отклонил этот вывод. USDC остаются на балансе фьючерсов."
+"PerpsWithdrawalLeftOnBalance": "Ваши средства остались на балансе фьючерсов."
 "View your assets and activity": "Ваши активы и история операций"
 "Ask AI and follow the news": "Задавайте вопросы ИИ и следите за новостями"
 $underlying_stock: 'Акция %symbol%'
-$agent_support_requested: "Вы позвали поддержку. Оператор ответит здесь — обычно это занимает пару минут"
+$agent_support_requested: "Оператор ответит через пару минут"
 $agent_support_operator_joined: "К чату подключилась поддержка: %name%"
-$agent_support_closed_operator: "Поддержка закрыла обращение. Дальше отвечает агент"
+$agent_support_closed_operator: "Ваше обращение закрыто"
 $agent_support_closed_inactivity: "Обращение закрыто: 48 часов без ответа. Дальше отвечает агент"
-$agent_support_waiting: "Поддержка · ждём оператора"
-$agent_support_with_operator: "Поддержка · %name%"
+$agent_support_waiting: "Ждём оператора"
 $agent_support_label: "Поддержка"
-$agent_support_badge: "Поддержка %app_name%"
-$agent_support_placeholder: "Сообщение для поддержки"
+$agent_support_placeholder: "Сообщение"
 "PerpsStoryFinaleTitle": "Готовы попробовать фьючерсы?"
 "PerpsStoryFinaleBody": "Выбирайте рынок, открывайте позиции и следите за ними прямо в %app_name%!"
 "PerpsStoryViewMarkets": "Посмотреть рынки"
@@ -2489,7 +2505,14 @@ Unlink Wallet: Отвязать кошелёк
 Confirm Unlinking: Подтвердить отвязку
 Domain Unlinked: Домен отвязан
 Drag here to add to the toolbar: Перетащите сюда, чтобы добавить на панель
-$toolbar_settings_hint: Удерживайте кнопку и перетащите её, чтобы изменить порядок на панелях. Кнопка, перетащенная с панели, убирается; кнопка аккаунта переходит в верхнюю панель.
+Switch Wallet: Сменить кошелёк
+"Awaiting Resolution": "Ожидает результата"
+"shares": "акции"
+"Minimum": "Минимум"
+"End Date": "Дата окончания"
+"Options": "Варианты"
+"Closed": "Закрыто"
+$toolbar_settings_hint: Нажмите на кнопку, чтобы поставить её, или на −, чтобы убрать. Перетаскиванием кнопку можно поставить на любое место.
 $toolbar_full_title: Панель заполнена
 $toolbar_full_hint: Уберите кнопку, чтобы добавить другую
 $send_only_chain_and_token: Отправляйте на этот адрес только %symbol%, %tokenSymbol% или другие активы сети %chain%. Отправка других токенов приведёт к их потере.
@@ -2526,13 +2549,12 @@ $agent_dictation_microphone_denied_device: "Разрешите доступ к �
 "PerpsOrderNotPlaced": "Ордер не был размещён. USDC, переведённые для него, остаются на балансе Hyperliquid."
 $agent_feedback_support_liked_toast: "Спасибо! Оценка уйдёт команде поддержки."
 $agent_feedback_support_disliked_toast: "Команда поддержки разберёт этот ответ."
-$agent_support_request_message: "Хочу поговорить с живым человеком"
 $agent_support_contact: "Связаться с поддержкой"
 $agent_support_confirm_title: "Позвать оператора?"
-$agent_support_confirm_text: "Оператор поддержки увидит этот чат и адреса кошелька и ответит здесь."
-$agent_support_confirm_text_no_wallet: "Оператор поддержки увидит этот чат и ответит здесь."
+$agent_support_confirm_text: "Оператор поддержки увидит этот чат, адреса кошелька и коды недавних ошибок приложения и ответит в этом чате."
+$agent_support_confirm_text_no_wallet: "Оператор поддержки увидит этот чат и коды недавних ошибок приложения и ответит в этом чате."
 $agent_support_confirm_action: "Позвать"
-$agent_support_rate_limited: "Сегодня вы уже трижды обращались в поддержку. Попробуйте завтра или напишите @mysupport в Telegram."
+$agent_support_rate_limited: "Сегодня вы слишком часто обращались в поддержку. Попробуйте завтра или напишите @mysupport в Telegram."
 $agent_news_digests_empty: "Сводок пока нет"
 $agent_news_view_all: "Все новости"
 $agent_news_view_digests: "Сводки"
@@ -2549,6 +2571,252 @@ $biometric_recovery_failed: "Не удалось настроить биомет
 "$perps_leverage_value": "Плечо %value%"
 "$perps_edit_action": "Изменить"
 "PerpsRequiresOwnWallet": "Переключитесь на свой кошелёк или создайте новый, чтобы начать торговать."
+$system_update_banner_title: "Пора обновить %os%"
+$system_update_banner_description: "Обновите систему, чтобы лучше защитить кошелёк"
+$system_update_title: "Обновите %os%"
+$system_update_description: "Безопасность кошелька зависит от вашего устройства. Apple устраняет уязвимости системы в обновлениях. Пока вы их не установите, устройство остаётся уязвимым для известных атак."
+$system_update_steps_description: "В «Настройках» откройте «Основные» → «Обновление ПО»."
+$system_update_macos_steps_description: "В «Системных настройках» откройте «Основные» → «Обновление ПО»."
+$system_update_how_update: "Как обновить систему?"
+$system_update_wallet_safe: "Как защитить кошелёк?"
+$system_update_update_now: "Обновить сейчас"
+$system_update_recent_attacks: "Узнать о недавних атаках на iPhone"
+$agent_support_contact_message: "Связаться с поддержкой."
+$agent_support_chat_title: "Поддержка"
+"Lost access to Telegram?": "Потеряли доступ к Telegram?"
+"Remove 2FA": "Отключить 2FA"
+"Your recovery phrase can remove Telegram confirmation. It takes 14 days.": "Фраза восстановления позволяет отключить подтверждения через Telegram. Это займёт 14 дней."
+"The 14-day wait is fixed by the blockchain.": "Период ожидания в 14 дней установлен блокчейном."
+"Sending is paused while you wait.": "Во время ожидания отправка недоступна."
+"Progress lives on the blockchain. Come back on any device.": "Статус хранится в блокчейне. Продолжить можно на любом устройстве."
+"Start Removal": "Начать отключение"
+"Removal Started": "Отключение начато"
+"Nothing is needed from you until the wait is over.": "До окончания ожидания от вас ничего не требуется."
+"Ready": "Готово"
+"Ready to Finish": "Можно завершить"
+"The 14-day wait is over. Confirm once more and Telegram confirmation is gone.": "14 дней ожидания прошли. Подтвердите ещё раз, чтобы отключить подтверждения через Telegram."
+"Request sent": "Запрос отправлен"
+"Funds stay locked for 14 days": "Средства заблокированы на 14 дней"
+"Unlocks %date%": "Разблокировка: %date%"
+"The wait is over": "Ожидание завершено"
+"%time% left": "Осталось: %time%"
+"Less than a minute": "Меньше минуты"
+"Come back and confirm": "Вернитесь и подтвердите"
+"Removal is not automatic - you finish it here": "Отключение не завершится автоматически — завершите его здесь"
+"Finish Removal": "Завершить отключение"
+"Stop Removal, Keep 2FA": "Остановить и сохранить 2FA"
+"Removal Stopped": "Отключение остановлено"
+"Telegram confirmation stays on, and sending works again.": "Подтверждения через Telegram сохранены, отправка снова доступна."
+"You can start the removal over on %date%.": "Начать отключение заново можно %date%."
+"Did not start this removal? Someone else has your recovery phrase - move your funds to a wallet with a new one.": "Не вы начали отключение? Кто-то ещё знает вашу фразу восстановления. Переведите средства на кошелёк с новой фразой."
+"Create a New Wallet": "Создать новый кошелёк"
+"2FA Removed": "2FA отключена"
+"Your wallet works with the passcode and recovery phrase again.": "Кошелёк снова работает с кодом доступа и фразой восстановления."
+"Transfers, swaps and staking work as usual.": "Переводы, обмены и стейкинг работают как обычно."
+"You can connect Telegram again at any time from Security settings.": "Вы можете снова подключить Telegram в любое время в настройках безопасности."
+"Continuing starts the 14-day wait.": "Продолжив, вы запустите период ожидания в 14 дней."
+"Continuing unlinks your Telegram account and ends the second factor.": "Продолжив, вы отвяжете свой аккаунт Telegram и отключите второй фактор."
+"Continuing stops the countdown. Starting over becomes available in 24 hours.": "Продолжив, вы остановите обратный отсчёт. Начать заново можно будет через 24 часа."
+"Stop Removal": "Остановить отключение"
+"More Info": "Подробнее"
+"Back to Wallet": "Назад в кошелёк"
+"Someone started removing your 2FA": "Кто-то начал отключать вашу 2FA"
+"2FA Removal in Progress": "Идёт отключение 2FA"
+"2FA Removal Almost Ready": "Отключение 2FA почти завершено"
+"Completes %date%. Nothing is needed from you until then.": "Завершится %date%. До этого от вас ничего не требуется."
+"The 14-day wait is over - finish it to unlink Telegram.": "14 дней ожидания прошли — завершите отключение, чтобы отвязать Telegram."
+"Completes %date%. If this was not you, your recovery phrase is compromised - stop it now and move your funds to a new wallet.": "Завершится %date%. Если это были не вы, ваша фраза восстановления скомпрометирована. Остановите отключение и переведите средства на новый кошелёк."
+"The wait is over and it can be finished at any moment. If this was not you, stop it now and move your funds to a new wallet.": "Ожидание завершено, и отключение можно завершить в любой момент. Если это были не вы, остановите его сейчас и переведите средства на новый кошелёк."
+"$mfa_recovery_not_confirmed": "Не удалось подтвердить результат. Проверьте статус восстановления перед повторной попыткой."
+"State Unavailable": "Статус недоступен"
+"The 2FA service did not answer. Check your connection and try again.": "Сервис 2FA не ответил. Проверьте подключение и попробуйте снова."
+
+Service provided by %provider%: "Сервис предоставлен %provider%"
+Don't show again: "Больше не показывать"
+$provider_terms_consent: "Включает согласие с %terms%."
+$provider_terms_extended: "расширенными условиями и политиками"
+Provider: "Провайдер"
+Third-Party Provider Terms: "Условия сторонних провайдеров"
+$swap_cex_legal_message_with_aml_screening: "Продолжая, вы соглашаетесь с %terms% и %policy% и понимаете, что адреса перевода могут быть проверены по спискам подозрительных адресов согласно %aml%."
+$swap_cex_aml_screening_with_provider: "правилам рисков и комплаенса %provider%"
 $agent_dictation_release_to_stop: "Отпустите для остановки"
 $agent_dictation_release_to_cancel: "Отпустите для отмены"
 $agent_dictation_release_to_send: "Отпустите для отправки"
+$agent_support_confirm_separate_chat_text: "Оператор поддержки увидит адреса кошелька и коды недавних ошибок приложения и ответит в отдельном чате."
+$agent_support_confirm_separate_chat_text_no_wallet: "Оператор поддержки увидит коды недавних ошибок приложения и ответит в отдельном чате."
+Toolbars and Buttons: Панели и кнопки
+Top Bar: Верхняя панель
+Under the Card: Под картой
+Bottom Bar: Нижняя панель
+Not Added: Не добавлены
+$put_under_card: Под карту
+To the Bottom Bar: На нижнюю панель
+No Room: Нет места
+On the Left: Слева
+On the Right: Справа
+$card_actions_full_title: Под картой нет места
+$search_request_blocked_by_security_policy: "Запрос не может быть обработан из-за политики безопасности"
+"Futures Balance": "Баланс фьючерсов"
+"$perps_funding_not_enough": "недостаточно"
+"PerpsBalanceHint": "Свободные USDC на вашем фьючерсном счёте. Они не задействованы ни в одной позиции — их можно использовать для открытия новых сделок или вывести."
+$agent_digest_more_below:
+  oneValue: "и ещё %count% новость — они ниже в ленте"
+  fewValue: "и ещё %count% новости — они ниже в ленте"
+  manyValue: "и ещё %count% новостей — они ниже в ленте"
+  otherValue: "и ещё %count% новостей — они ниже в ленте"
+$agent_news_all_caught_up: "🎉 Вы прочитали всё новое"
+$news_explore: "Новости крипторынка и сводки"
+"PerpsAddingAmount": "Пополняем на %amount%"
+"PerpsAddingToBalance": "На баланс фьючерсов, обычно за несколько минут."
+"PerpsRiskDisclosure": "Предупреждение о рисках"
+"PerpsRiskDisclosureDescription": "Торговля фьючерсами с кредитным плечом связана с риском. Ваша позиция может быть ликвидирована, и вы можете потерять всю вложенную сумму."
+"PerpsRiskDisclosureUnderstand": "Я понимаю риски."
+"PerpsRiskDisclosureUSPerson": "Я подтверждаю, что не являюсь лицом США (в значении, определённом в Положении S Закона США о ценных бумагах 1933 года), не нахожусь на территории США и не действую от имени, за счёт или в интересах лица США."
+"$perps_status_close_only": "Фьючерсы ограничены в вашем регионе"
+"$perps_status_restricted": "Фьючерсы недоступны в вашем регионе"
+"PerpsRegionCloseOnly": "Открывать и увеличивать позиции в вашем регионе нельзя. Вы по-прежнему можете закрывать позиции и выводить средства."
+"PerpsRegionRestricted": "Торговля фьючерсами недоступна в вашем регионе. Вы по-прежнему можете вывести баланс фьючерсов."
+"PerpsBalance": "Баланс фьючерсов"
+"PerpsBalanceHelp": "Свободные USDC на фьючерсном счёте. Они не заняты в позициях: на них можно открывать новые сделки или вывести."
+"PerpsTooLittleToWithdraw": "Мало для вывода"
+"PerpsTooLittleToWithdrawHelp": "Вывод доступен свыше 0.25 USDC. Он стоит 0.23 USDC: комиссия моста 0.2 и ещё 0.03 на газ. Первый вывод дороже: к нему добавляется разовая комиссия."
+"PerpsPositionSizeApproximation": "Итоговый размер может немного отличаться: рынок округляет его и исполняет ордер по текущей цене."
+"PerpsFromBalance": "С баланса фьючерсов"
+"PerpsWithdrawalAuthorization": "Вывод с баланса фьючерсов в кошелёк"
+"PerpsWithdrawalBridgeHelp": "Комиссия за перевод USDC в ваш кошелёк в сети Arbitrum. Ещё 0.03 USDC остаются на балансе фьючерсов для оплаты газа."
+"PerpsReceiveToken": "Получить %token%"
+"PerpsViewOnlyTitle": "Кошелёк только для просмотра"
+"PerpsViewOnlyDescription": "Импортируйте его или переключитесь на свой."
+"PerpsSwitchWalletTitle": "Нужен мультичейн-кошелёк"
+"PerpsSwitchWalletDescription": "Переключитесь на него или создайте новый."
+"PerpsDataOutdated": "Данные не обновились"
+"PerpsDataOutdatedDescription": "Торговля и вывод на паузе."
+"$perps_saved_at": "Сохранено %date%"
+"PerpsWithdrawalFailedTitle": "Вывод не прошёл"
+"$perps_withdrawal_failed_status": "%amount% снова на балансе фьючерсов."
+"PerpsWithdrawalNotConfirmedTitle": "Вывод ещё не подтверждён"
+"PerpsWithdrawalNotConfirmedDescription": "Обновите статус, прежде чем выводить снова."
+"PerpsWithdrawalTakingLonger": "Вывод идёт дольше обычного"
+"PerpsWithdrawalUsuallyArrives": "Обычно приходят за несколько минут."
+"$perps_withdrawing": "Выводим %amount%"
+"$perps_withdrawal_still_on_way": "%amount% ещё в пути к кошельку."
+"PerpsPositionNotConfirmedTitle": "Позиция ещё не подтверждена"
+"PerpsPositionNotConfirmedDescription": "Обновите статус, прежде чем открывать новую."
+"$perps_adding": "Переводим %amount%"
+"PerpsAddingDescription": "На баланс фьючерсов, пара минут."
+"$perps_opening_status": "Открываем %position%"
+"$perps_opening_description": "%amount% · Может занять несколько минут."
+"$perps_open_failed_status": "Не открылась позиция %position%"
+"$perps_toast_opening": "Открываем %position%"
+"$perps_toast_opened": "Позиция %position% открыта"
+"$perps_toast_closing": "Закрываем %position%"
+"$perps_toast_increasing": "Увеличиваем %position%"
+"$perps_toast_reducing": "Уменьшаем %position%"
+"PerpsToastOpenFailed": "Позиция не открылась"
+"PerpsToastCloseFailed": "Позиция не закрылась"
+"PerpsToastIncreaseFailed": "Позиция не увеличилась"
+"PerpsToastReduceFailed": "Позиция не уменьшилась"
+"PerpsWithdrawalFailedNotice": "Вывод не прошёл."
+"$perps_open_failed_balance": "%amount% остались на балансе фьючерсов."
+
+"$perps_feedback_position": "%leverage% %direction% %asset%"
+"$perps_toast_increased": "Позиция %position% увеличена"
+"$perps_toast_reduced": "Позиция %position% уменьшена"
+"$perps_toast_closed_pnl": "Позиция закрыта %pnl%"
+"PerpsTradeTakingLonger": "Может занять несколько минут."
+"Import": "Импорт"
+"Switch": "Сменить"
+"Status": "Статус"
+"$perps_review_updated": "**Цены обновились**\nПроверьте ордер ещё раз перед подтверждением."
+"New to Futures?": "Впервые во фьючерсах?"
+"See how it works in under 1 minute.": "Узнайте, как это работает, меньше чем за минуту."
+"How Futures Work": "Как работают фьючерсы"
+"$perps_consent_feature_leverage": "Кредитное плечо увеличивает как прибыль, так и убытки."
+"$perps_consent_feature_liquidation": "Ваша позиция может быть ликвидирована."
+"$perps_consent_feature_availability": "Торговля фьючерсами доступна не во всех регионах."
+"Opening %leverage% %side% %asset%": "Открываем %leverage% %side% %asset%"
+"%leverage% %side% %asset% Opened": "Открыт %leverage% %side% %asset%"
+"Position Didn't Open": "Позиция не открылась"
+"Closing %leverage% %side% %asset%": "Закрываем %leverage% %side% %asset%"
+"Position Didn't Close": "Позиция не закрылась"
+"Increasing %leverage% %side% %asset%": "Увеличиваем %leverage% %side% %asset%"
+"Position Didn't Increase": "Позиция не увеличилась"
+"Reducing %leverage% %side% %asset%": "Уменьшаем %leverage% %side% %asset%"
+"Position Didn't Reduce": "Позиция не уменьшилась"
+"$perps_feedback_long": "Лонг"
+"$perps_feedback_short": "Шорт"
+"$perps_review_updated_title": "Цены обновились"
+"$perps_review_updated_message": "Проверьте ордер ещё раз перед подтверждением."
+Play: Воспроизвести
+Pause: Пауза
+"$agent_support_attach": "Прикрепить фото или видео"
+"$agent_support_logs_requested": "Поддержка запросила логи приложения"
+"$agent_support_logs_explanation": "Логи содержат сведения о приложении и устройстве, идентификаторы аккаунтов и действия в приложении. Секретной фразы и ключей в них нет."
+"$agent_support_logs_share": "Отправить логи"
+"$agent_support_logs_shared": "Логи отправлены"
+"$agent_support_logs_file": "Файл логов"
+"$agent_support_attachment_failed": "Не удалось прикрепить файл"
+"$agent_support_logs_failed": "Не удалось подготовить логи"
+"$agent_support_video": "Видео"
+"$agent_support_video_too_large": "Можно отправить видео до 25 МБ"
+"$agent_support_video_failed": "Не удалось воспроизвести видео"
+"$agent_support_attachment_removed": "Больше недоступно"
+"$agent_support_video_play": "Воспроизвести видео"
+"$agent_support_upload_video_too_large": "Видео больше 25 МБ"
+"$agent_support_upload_too_large": "Файл слишком большой"
+"$agent_support_upload_unsupported": "Этот тип файлов не поддерживается"
+"$agent_support_upload_closed": "Поддержка закрыла этот чат"
+"$agent_support_upload_offline": "Нет соединения. Нажмите, чтобы повторить"
+"$agent_support_upload_failed": "Не удалось отправить. Нажмите, чтобы повторить"
+"$agent_support_upload_cancel": "Отменить загрузку"
+No expiry: Бессрочно
+Your address: Ваш адрес
+Scroll To Top: Прокрутить вверх
+"$perps_operation_finish": "Завершить вывод"
+"$perps_operation_in_balance": "Средства на балансе фьючерсов"
+"$perps_operation_nothing_changed": "Ничего не изменилось"
+"$operation_step_deposit": "Отправляем депозит"
+"$operation_step_arrival": "Ждём зачисления средств"
+"$operation_step_authorize": "Подтвердите, чтобы завершить"
+"$operation_step_withdraw": "В пути"
+"$operation_step_order": "Размещаем ордер"
+"$operation_nothing_spent": "Ничего не потрачено"
+"$operation_check_activity": "Проверьте историю кошелька"
+"$operation_check_positions": "Проверьте свои позиции"
+"$operation_withdrawing_title": "Вывод %amount%"
+"$operation_withdrawn_title": "Выведено %amount%"
+"$operation_withdrawal_failed_title": "Не удалось вывести %amount%"
+"$operation_live_activity_needs_confirmation": "Нужно ваше подтверждение"
+"$operation_live_activity_stopped": "Остановлено"
+"$operation_live_activity_open_app": "Откройте приложение, чтобы продолжить"
+"$perps_receive_estimate_hint": "Оценка: %amount%. Итоговая сумма зависит от цены исполнения."
+$card_actions_full_kept_hint: Часть мест занята действиями, недоступными на этом кошельке
+"$perps_activity_partially_liquidated": "Частичная ликвидация %asset%"
+"Position Partially Liquidated": "Позиция частично ликвидирована"
+"$perps_partially_liquidated_title": "Часть позиции закрыта автоматически."
+"$agent_support_media_warning_title": "Отправить в поддержку?"
+"$agent_support_media_warning": "Убедитесь, что на фото и видео не видно вашей секретной фразы или приватных ключей."
+"$agent_support_secret_phrase_warning_title": "Секретная фраза в сообщении"
+"$agent_support_secret_phrase_warning": "Похоже, в сообщении есть секретная фраза. Поддержка никогда её не попросит, а перед отправкой фраза будет удалена."
+"$agent_support_send_anyway": "Всё равно отправить"
+"$agent_support_safety_notice": "Поддержка никогда не попросит вашу секретную фразу или приватные ключи."
+"$agent_support_close": "Закрыть обращение"
+"$agent_support_close_confirm_title": "Закрыть обращение?"
+"$agent_support_close_confirm_text": "Поддержка перестанет отвечать в этом чате, а ваши следующие сообщения получит агент."
+"$agent_support_close_failed": "Не удалось закрыть обращение. Попробуйте ещё раз."
+"$agent_support_closed_user": "Вы закрыли обращение"
+"$agent_support_rating_title": "Как вам помогла поддержка?"
+"$agent_support_rating_thanks": "Спасибо за оценку"
+"$shake_to_report": "Встряхнуть, чтобы сообщить о проблеме"
+"$shake_to_report_description": "Встряхните телефон, чтобы сообщить о проблеме в поддержку со снимком экрана."
+"$agent_support_report_title": "Сообщить о проблеме?"
+"$agent_support_report_screenshot": "К сообщению будет приложен снимок этого экрана. Его можно удалить перед отправкой."
+"$agent_support_report_action": "Сообщить"
+"$agent_support_reply_minutes": "Поддержка обычно отвечает в течение %minutes% мин"
+"$agent_support_back_at": "Поддержка вернётся в %time%"
+"$agent_support_private_key_warning_title": "Приватный ключ в сообщении"
+"$agent_support_private_key_warning": "Похоже, в сообщении есть приватный ключ. Поддержка никогда его не попросит, а тот, у кого он есть, распоряжается вашим кошельком. Отправляйте, только если это хеш транзакции."
+"Current Price": "Текущая цена"
+"$perps_current_price_hint": "Текущая маркировочная цена актива, по которой рассчитывается прибыль или убыток вашей позиции."
+"$perps_chart_entry": "Вход"
+"$perps_chart_liquidation": "Ликв."

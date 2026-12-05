@@ -1,7 +1,6 @@
 import UIKit
 import UIAgent
 import UIComponents
-import UIUniversalSearch
 
 /// The root toolbar that carries the Agent list's bar
 @MainActor
@@ -47,11 +46,44 @@ final class RootAgentBarController {
     /// leading edge. Transitions that start meanwhile start from this.
     private var isQuestionHeld = false
     private var questionAnimator: UIViewPropertyAnimator?
+    /// How far the bar's morph has folded the toolbar into its search circle, as last applied
+    private var barCircleCollapse: CGFloat = 0
+    /// How far the toolbar has folded into its search circle for a page that keeps only the circle, as News does
+    private var circleOnlyFold: CGFloat = 0
+    private var isCircleOnly = false
+    /// Leaving a circle-only page for the Agent tab, the fold holds the circle until the bar's morph holds it, so the
+    /// toolbar doesn't open up between the two
+    private var isCircleOnlyFoldHeldForBar = false
+    private var circleOnlyCurve: GlassSpringCurve?
+    /// The circle-only fold swelled the toolbar's pieces, which settle back to their size with it
+    private var isCircleOnlyFoldSwelling = false
+    /// The circle-only page has a control at the row's trailing end, as News's scroll button while it shows: the
+    /// toolbar's trailing buttons and the bar's trailing circle fold into its place, and come back out of it, rather
+    /// than flying out past the row's trailing edge
+    var isTrailingPlaceKept = false {
+        didSet {
+            if isTrailingPlaceKept != oldValue { applyTrailingHandoff() }
+        }
+    }
+    /// The control at the row's trailing end, as News's scroll button, whose glass lives in the toolbar's container:
+    /// its glyph grows in as the trailing button's and the bar's trailing circle's shrink away at its place
+    weak var trailingPlaceControl: AgentScrollToBottomButton? {
+        didSet { applyTrailingHandoff() }
+    }
+    /// How far the bar's trailing circle shows its glyph, as last applied
+    private var barActionContent: CGFloat = 0
+    private lazy var circleOnlyClock = GlassMotionClock { [weak self] time in self?.stepCircleOnlyFold(at: time) }
 
     init(host: any RootAgentBarHost, searchToolbar: UniversalSearchFieldView, containerView: UIView) {
         self.host = host
         self.searchToolbar = searchToolbar
         self.containerView = containerView
+        searchToolbar.hostedGlassViews = { [weak self] in self?.hostedGlassViews ?? [] }
+    }
+
+    /// The glass of the bar and of the trailing place's control that lives in the toolbar's container
+    private var hostedGlassViews: [UIView] {
+        (bar?.hostedGlassViews ?? []) + (trailingPlaceControl?.hostedGlassViews ?? [])
     }
 
     var isEditing: Bool {
@@ -83,7 +115,6 @@ final class RootAgentBarController {
         // Set once: replacing the container's effect redraws all of its glass
         searchToolbar.setGlassMergeSpacing(AgentListBottomBar.glassMergeSpacing)
         bar.setGlassHost(searchToolbar.glassContentView)
-        searchToolbar.hostedGlassViews = { [weak bar] in bar?.hostedGlassViews ?? [] }
         bar.onHostEditingChange = { [weak self] isEditing in
             self?.handleEditingChange(isEditing)
         }
@@ -167,11 +198,130 @@ final class RootAgentBarController {
         applyMorph()
     }
 
+    /// Folds the toolbar into its search circle, or unfolds it, on the glass spring, for a page that keeps only the
+    /// circle, as News does, whose scroll button stands at the row's other end
+    func setSearchCircleOnly(_ isCircleOnly: Bool) {
+        guard isCircleOnly != self.isCircleOnly else { return }
+        self.isCircleOnly = isCircleOnly
+        isCircleOnlyFoldHeldForBar = false
+        if isCircleOnly {
+            // The circle the Agent's bar is folding back into stays as it is
+            circleOnlyFold = max(circleOnlyFold, barCircleCollapse)
+        } else if morphProgress >= 1 {
+            stopCircleOnlyFold()
+            isCircleOnlyFoldHeldForBar = true
+            releaseCircleOnlyFoldIfBarHolds()
+            return
+        }
+        animateCircleOnlyFold(to: isCircleOnly ? 1 : 0)
+    }
+
+    private func animateCircleOnlyFold(to target: CGFloat) {
+        let now = CACurrentMediaTime()
+        let velocity = circleOnlyCurve?.getVelocity(at: now) ?? 0
+        stopCircleOnlyFold()
+        guard abs(circleOnlyFold - target) > 0.001, searchToolbar.window != nil, UIView.areAnimationsEnabled,
+              !UIAccessibility.isReduceMotionEnabled else {
+            circleOnlyFold = target
+            applyTrailingHandoff()
+            return
+        }
+        circleOnlyCurve = GlassSpringCurve(
+            startTime: now, from: circleOnlyFold, velocity: velocity, target: target, spring: GlassMotion.transition
+        )
+        circleOnlyClock.start()
+    }
+
+    private func stepCircleOnlyFold(at time: CFTimeInterval) {
+        guard let curve = circleOnlyCurve else {
+            circleOnlyClock.stop()
+            return
+        }
+        circleOnlyFold = curve.getValue(at: time)
+        applyTrailingHandoff()
+        guard time >= curve.restTime else { return }
+        stopCircleOnlyFold()
+        applyCircleOnlyFoldSwell()
+    }
+
+    private func stopCircleOnlyFold() {
+        circleOnlyClock.stop()
+        circleOnlyCurve = nil
+    }
+
+    /// The bar's morph holds the circle now, or paging went on elsewhere before it did
+    private func releaseCircleOnlyFoldIfBarHolds() {
+        guard isCircleOnlyFoldHeldForBar else { return }
+        if morphProgress < 1 {
+            isCircleOnlyFoldHeldForBar = false
+            animateCircleOnlyFold(to: 0)
+        } else if barCircleCollapse >= 0.999 {
+            isCircleOnlyFoldHeldForBar = false
+            circleOnlyFold = 0
+            applyTrailingHandoff()
+        }
+    }
+
+    /// The circle-only page shapes the fold: on its way to the circle-only page, held for the bar, or folding back
+    /// further than the bar's morph does
+    private var isCircleOnlyFoldShaping: Bool {
+        isCircleOnly || isCircleOnlyFoldHeldForBar || circleOnlyFold > barCircleCollapse
+    }
+
+    /// The toolbar folds as far into its search circle as the bar's morph or a circle-only page takes it. For the
+    /// circle-only page its buttons fold into the trailing button's place, where the page's control at the row's end
+    /// takes over, or fly out past the row's trailing edge while the page has none showing, as the bar's trailing
+    /// circle does; the bar grows out of the circle or folds back into it without the toolbar's buttons. Its trailing
+    /// button swells through the fold, as through the bar's morph.
+    private func applyTrailingHandoff() {
+        let isShaping = isCircleOnlyFoldShaping
+        searchToolbar.shrinksTrailingButtonGlyph = isShaping
+        searchToolbar.foldsHomeActionsPastTrailingEdge = isShaping && !isTrailingPlaceKept
+        bar?.isGrowingFromSearchCircle = isShaping
+        bar?.keepsTrailingCircle = isTrailingPlaceKept
+        searchToolbar.setTrailingHandoffProgress(max(barCircleCollapse, circleOnlyFold))
+        applyCircleOnlyFoldSwell()
+        // The two glyphs at the trailing place swap there, one shrinking away as the other grows in
+        trailingPlaceControl?.contentReveal = min(searchToolbar.homeActionsContentSwap, 1 - barActionContent)
+        updateTrailingPlaceCover()
+    }
+
+    /// Without the bar's morph, which swells them itself, the search circle and the trailing button swell through the
+    /// circle-only fold as through the morph, and come back to their size once it settles. Buttons flying out past the
+    /// row's edge, with no control at the trailing place to fold into, keep their size.
+    private func applyCircleOnlyFoldSwell() {
+        guard bar?.isHidden != false, !isNavigationHandoffActive else { return }
+        let swell: CGFloat
+        if circleOnlyCurve != nil {
+            swell = AgentListBottomBar.swell(at: min(1.15, max(-0.1, circleOnlyFold)))
+            isCircleOnlyFoldSwelling = true
+        } else if isCircleOnlyFoldSwelling {
+            swell = 1
+            isCircleOnlyFoldSwelling = false
+        } else {
+            return
+        }
+        searchToolbar.setFieldHandoffAppearance(scale: swell, alpha: 1)
+        let trailingSwell = isTrailingPlaceKept ? swell : 1
+        searchToolbar.setTrailingButtonHandoffScale(trailingSwell)
+        searchToolbar.setHomeActionsGlassSwell(trailingSwell)
+    }
+
+    /// The trailing place's control keeps its glass hidden while the toolbar's trailing button or the bar's trailing
+    /// circle stands there, and shows it as they go, in the same frame: one circle takes over from the other in place
+    /// rather than the two flowing into each other while their shapes differ
+    private func updateTrailingPlaceCover() {
+        trailingPlaceControl?.isCoveredByHostGlass = searchToolbar.isTrailingButtonShown || bar?.isHidden == false
+    }
+
     private func applyMorph() {
         let progress = morphProgress
         host?.agentBarMorphProgressDidChange(progress)
         guard let bar else {
-            searchToolbar.setTrailingHandoffProgress(progress)
+            barCircleCollapse = progress
+            barActionContent = 0
+            applyTrailingHandoff()
+            releaseCircleOnlyFoldIfBarHolds()
             return
         }
         // The bar follows on a spring and reports each frame back through `applyMorphFrame`
@@ -186,11 +336,15 @@ final class RootAgentBarController {
         let clamped = min(1, max(0, progress))
         // The toolbar's own pieces show whenever the bar doesn't, so no frame goes without the trailing button
         let isBarFolded = clamped <= 0.001
-        bar.toolbarActionsWidth = searchToolbar.homeActionsWidth
+        bar.toolbarActionsWidth = isCircleOnlyFoldShaping ? 0 : searchToolbar.homeActionsWidth
         bar.toolbarLeadingInset = searchToolbar.homeFieldLeadingInset
-        searchToolbar.setTrailingHandoffProgress(isBarFolded ? 0 : AgentListBottomBar.getSearchCircleCollapse(at: clamped))
+        barCircleCollapse = isBarFolded ? 0 : AgentListBottomBar.getSearchCircleCollapse(at: clamped)
+        barActionContent = isBarFolded ? 0 : AgentListBottomBar.getActionContent(at: clamped)
+        applyTrailingHandoff()
+        releaseCircleOnlyFoldIfBarHolds()
         let isOnRoot = host?.agentBarNavigationController?.viewControllers.count ?? 1 <= 1
         bar.isHidden = isBarFolded || !isOnRoot || !isAvailable
+        updateTrailingPlaceCover()
         if !bar.isHidden, bar.alpha < 1, !isNavigationHandoffActive { bar.alpha = 1 }
         guard !isNavigationHandoffActive, bar.isEditing == false else { return }
         let swell = progress > 0.001 && progress < 0.999 || abs(progress - morphProgress) > 0.001
@@ -365,12 +519,15 @@ final class RootAgentBarController {
             return
         }
         isNavigationHandoffActive = handoffTarget != nil
+        // A glass bar doesn't fade with a screen that has no composer to hand over to, as Settings: its glass keeps
+        // its look under any alpha, and its text alone would go pale. It stays as it is and goes as the transition ends.
+        let fadesWithScreen = handoffTarget == nil && !IOS_26_MODE_ENABLED
         // The field shows Stop where the chat's composer it stands in for shows it
         bar.setHandoffTarget(handoffTarget)
         bar.isHidden = false
         if isShowingRoot {
             bar.setExpansion(handoffTarget == nil ? restingExpansion : 1)
-            bar.alpha = handoffTarget == nil || keepsComposer ? 0 : 1
+            bar.alpha = fadesWithScreen || keepsComposer ? 0 : 1
             if handoffTarget != nil || isSearchCircleAway {
                 applySearchCircleFlight(1)
             }
@@ -382,9 +539,9 @@ final class RootAgentBarController {
 
         guard handoffTarget != nil else {
             let accepted = coordinator.animate(alongsideTransition: { _ in
-                bar.alpha = finalAlpha
-            }, completion: { context in
-                finish(isRootShown: context.isCancelled ? !isShowingRoot : isShowingRoot)
+                if fadesWithScreen { bar.alpha = finalAlpha }
+            }, completion: { _ in
+                finish(isRootShown: Self.isListShown(in: navigationController))
             })
             if !accepted { finish(isRootShown: isShowingRoot) }
             return
@@ -420,7 +577,7 @@ final class RootAgentBarController {
             if !context.isInteractive { motion.start() }
             if keepsComposer { bar.alpha = finalAlpha }
         }, completion: { context in
-            let isRootShown = context.isCancelled ? !isShowingRoot : isShowingRoot
+            let isRootShown = Self.isListShown(in: navigationController)
             isRootShownAfterTransition = isRootShown
             if context.isCancelled || !motion.isRunning {
                 finish(isRootShown: isRootShown)
@@ -429,6 +586,13 @@ final class RootAgentBarController {
         if !accepted {
             finish(isRootShown: isShowingRoot)
         }
+    }
+
+    /// Whether the list shows once a transition ends: whether it is the stack's top. UIKit announces the screen a
+    /// swipe to Settings that is let go of leaves showing as one more transition, cancelled already, so what that
+    /// transition was to show tells nothing about the screen on top.
+    private static func isListShown(in navigationController: UINavigationController) -> Bool {
+        navigationController.topViewController === navigationController.viewControllers.first
     }
 
     /// Keeps the chat's composer hidden while the list's field, in its place, rides the keyboard down, and calls
@@ -498,6 +662,7 @@ final class RootAgentBarController {
         isShowingRoot: Bool,
         coordinator: any UIViewControllerTransitionCoordinator
     ) {
+        let navigationController = host?.agentBarNavigationController
         isNavigationHandoffActive = true
         bar.isHidden = false
         bar.alpha = 1
@@ -542,7 +707,8 @@ final class RootAgentBarController {
         let accepted = coordinator.animate(alongsideTransition: { context in
             if !context.isInteractive { motion.start() }
         }, completion: { context in
-            let isRootShown = context.isCancelled ? !isShowingRoot : isShowingRoot
+            let isRootShown = navigationController.map { Self.isListShown(in: $0) }
+                ?? (context.isCancelled ? !isShowingRoot : isShowingRoot)
             isRootShownAfterTransition = isRootShown
             if context.isCancelled || !motion.isRunning {
                 finish(isRootShown)

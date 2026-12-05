@@ -1,0 +1,24 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="30dp"
+    android:height="30dp"
+    android:viewportWidth="30"
+    android:viewportHeight="30">
+  <group>
+    <!-- The eye stays clear of the slash by a band along it -->
+    <clip-path android:pathData="M2.5,0L30,0L30,27.5ZM0,2.5L0,30L27.5,30Z" />
+    <path
+        android:pathData="M5.25,15C7.1,11.3 10.6,8.75 15,8.75C19.4,8.75 22.9,11.3 24.75,15C22.9,18.7 19.4,21.25 15,21.25C10.6,21.25 7.1,18.7 5.25,15Z"
+        android:strokeWidth="1.5"
+        android:strokeColor="#000000"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M15,11.6A3.4,3.4 0,1 1,15 18.4A3.4,3.4 0,1 1,15 11.6Z"
+        android:strokeWidth="1.5"
+        android:strokeColor="#000000" />
+  </group>
+  <path
+      android:pathData="M6.75,6.75L23.25,23.25"
+      android:strokeWidth="1.5"
+      android:strokeColor="#000000"
+      android:strokeLineCap="round" />
+</vector>

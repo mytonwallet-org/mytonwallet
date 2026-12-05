@@ -43,12 +43,14 @@ public struct SwapOverviewView: View {
         let toToken = toAmount.type
         HStack(spacing: 0) {
             hero(for: fromToken)
+                .confirmationAssetSpin(turns: 3)
                 .frame(width: 64, height: 60, alignment: .leading)
             Image(systemName: "chevron.forward")
                 .textStyle(.body, content: .technical)
                 .foregroundStyle(Color.air.secondaryLabel)
                 .frame(width: 32, height: 32)
             hero(for: toToken)
+                .confirmationAssetSpin(turns: 3, index: 1)
                 .frame(width: 64, height: 60, alignment: .leading)
                 .padding(.leading, 4)
         }
@@ -87,6 +89,7 @@ public struct SwapOverviewView: View {
             .heroSensitiveData(maskSize: CGSize(width: 90, height: 18))
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("transaction_swap_from_amount")
     }
     
     @ViewBuilder
@@ -109,5 +112,6 @@ public struct SwapOverviewView: View {
             .heroSensitiveData()
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("transaction_swap_to_amount")
     }
 }

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Stable resource ids for UI automation, named as on iOS -->
+<resources>
+    <item name="futures_home_content" type="id" />
+    <item name="futures_market_row" type="id" />
+    <!-- On a market these read Long and Short; with an open position the same buttons read Edit and Close -->
+    <item name="futures_market_long" type="id" />
+    <item name="futures_market_short" type="id" />
+    <item name="futures_home_region_status" type="id" />
+    <item name="futures_order_title" type="id" />
+    <item name="futures_order_key_0" type="id" />
+    <item name="futures_order_key_1" type="id" />
+    <item name="futures_order_key_2" type="id" />
+    <item name="futures_order_key_3" type="id" />
+    <item name="futures_order_key_4" type="id" />
+    <item name="futures_order_key_5" type="id" />
+    <item name="futures_order_key_6" type="id" />
+    <item name="futures_order_key_7" type="id" />
+    <item name="futures_order_key_8" type="id" />
+    <item name="futures_order_key_9" type="id" />
+    <item name="futures_order_key_decimal" type="id" />
+    <item name="futures_order_delete" type="id" />
+    <item name="futures_order_amount" type="id" />
+    <item name="futures_order_review" type="id" />
+    <item name="futures_order_unavailable" type="id" />
+</resources>

@@ -1,7 +1,7 @@
 import type { ApiChain, ApiDappTransfer, ApiToken } from '../../../api/types';
 import type { Account, SavedAddress, UserToken } from '../../../global/types';
 
-import { STON_PTON_SLUG, TONCOIN, UNKNOWN_TOKEN } from '../../../config';
+import { STON_PTON_TOKEN_ID, TONCOIN, UNKNOWN_TOKEN } from '../../../config';
 import { getChainConfig } from '../../../util/chain';
 import { getTelegramAvatarUrlFromDomain } from '../../../util/dns';
 import { findOtherAccountId, findSavedAddressName } from '../../../util/getLocalAddressName';
@@ -25,13 +25,13 @@ export type ConfirmationRecipient =
 export function getDappTransferAssets(
   transactions: ApiDappTransfer[],
   shouldHideTransfers: boolean | undefined,
-  tokensBySlug: Record<string, ApiToken>,
+  tokensByTokenId: Record<string, ApiToken>,
 ): ConfirmationAsset[] {
   if (shouldHideTransfers || transactions.some((transaction) => transaction.isDangerous)) {
     return [];
   }
 
-  return transactions.map((transaction) => getDappTransferAsset(transaction, tokensBySlug));
+  return transactions.map((transaction) => getDappTransferAsset(transaction, tokensByTokenId));
 }
 
 /**
@@ -70,24 +70,24 @@ export function getTransferRecipient({
 
 function getDappTransferAsset(
   { chain, amount, payload }: ApiDappTransfer,
-  tokensBySlug: Record<string, ApiToken>,
+  tokensByTokenId: Record<string, ApiToken>,
 ): ConfirmationAsset {
   if (isNftTransferPayload(payload)) {
     return { type: 'nft', name: payload.nft?.name || payload.nftName, thumbnail: payload.nft?.thumbnail };
   }
 
   if (isTokenTransferPayload(payload) || payload?.type === 'tokens:burn') {
-    const { slug } = payload;
+    const { tokenId } = payload;
 
     // pTON is the STON.fi wrapper that lets its routers swap Toncoin as a jetton. The wallet never holds pTON:
     // the swapped Toncoin is attached to the message, so the swap is shown as the Toncoin it spends.
-    if (slug === STON_PTON_SLUG) {
-      return { type: 'token', token: tokensBySlug[TONCOIN.slug] ?? TONCOIN, amount: payload.amount };
+    if (tokenId === STON_PTON_TOKEN_ID) {
+      return { type: 'token', token: tokensByTokenId[TONCOIN.tokenId] ?? TONCOIN, amount: payload.amount };
     }
 
     return {
       type: 'token',
-      token: tokensBySlug[slug] ?? { ...UNKNOWN_TOKEN, name: UNKNOWN_TOKEN.symbol, slug, chain },
+      token: tokensByTokenId[tokenId] ?? { ...UNKNOWN_TOKEN, name: UNKNOWN_TOKEN.symbol, tokenId, chain },
       amount: payload.amount,
     };
   }
@@ -95,5 +95,5 @@ function getDappTransferAsset(
   // Comments, contract calls and other payloads move only the native token attached to the message
   const { nativeToken } = getChainConfig(chain);
 
-  return { type: 'token', token: tokensBySlug[nativeToken.slug] ?? nativeToken, amount };
+  return { type: 'token', token: tokensByTokenId[nativeToken.tokenId] ?? nativeToken, amount };
 }

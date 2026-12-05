@@ -4,6 +4,7 @@ import type { LangFn } from '../../util/langProvider';
 import { formatAgentTime } from '../agent/helpers/agentDateFormat';
 import {
   getAgentV2ErrorText,
+  getAgentV2HintCopy,
   getAgentV2NoticeTexts,
 } from './agentV2Copy';
 
@@ -14,6 +15,10 @@ const lang = ((key: string, value?: unknown) => {
 lang.code = 'en';
 
 describe('Agent V2 error copy', () => {
+  it('has fallback text when the existing support chat cannot be opened', () => {
+    expect(getAgentV2ErrorText('support_ticket_open_elsewhere', lang)).toBe('$agent_error_generic');
+  });
+
   it('distinguishes a transport interruption from provider availability failures', () => {
     expect(getAgentV2ErrorText('network_error', lang)).toBe('$agent_connection_lost');
     expect(getAgentV2ErrorText('provider_timeout', lang)).toBe('$agent_capacity_limit_unknown');
@@ -27,6 +32,23 @@ describe('Agent V2 error copy', () => {
     expect(getAgentV2ErrorText('user_quota_exhausted', lang)).toBe('$agent_daily_limit_reached');
     expect(getAgentV2ErrorText('user_quota_exhausted', lang, Date.now()))
       .toBe('$agent_daily_limit_reached');
+  });
+});
+
+describe('Agent V2 starter hint copy', () => {
+  const HINT_STRINGS: Record<string, string> = {
+    $agent_hint_tips_title: 'Wallet tips',
+    $agent_hint_tips_prompt: 'Give me a few tips for using the wallet',
+    $agent_hint_fun_fact_title: 'Fun fact',
+    $agent_hint_fun_fact_prompt: 'Tell me a fun fact about crypto',
+  };
+  const translate = ((key: string) => HINT_STRINGS[key] ?? key) as LangFn;
+
+  it.each([
+    ['learn.tips', 'Wallet tips', 'Give me a few tips for using the wallet'],
+    ['learn.fun_fact', 'Fun fact', 'Tell me a fun fact about crypto'],
+  ] as const)('shows the %s title on the chip and sends its prompt', (id, title, prompt) => {
+    expect(getAgentV2HintCopy(id, translate)).toEqual({ title, subtitle: '', prompt });
   });
 });
 

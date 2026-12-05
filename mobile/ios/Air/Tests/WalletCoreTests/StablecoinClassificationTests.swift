@@ -6,29 +6,29 @@ import WalletCore
 struct StablecoinClassificationTests {
     @Test
     func includesConfiguredUsdcAcrossChains() {
-        let slugs = getStablecoinSlugs()
-        for slug in [
-            "arbitrum-0xaf88d065",
-            SOLANA_USDC_MAINNET_SLUG,
-            ETH_USDC_MAINNET_SLUG,
-            BASE_USDC_MAINNET_SLUG,
-            HYPERLIQUID_USDC_MAINNET_SLUG,
+        let tokenIds = getStablecoinTokenIds()
+        for tokenId in [
+            "arbitrum:0xaf88d065e77c8cC2239327C5EDb3A432268e5831",
+            SOLANA_USDC_MAINNET_TOKEN_ID,
+            ETH_USDC_MAINNET_TOKEN_ID,
+            BASE_USDC_MAINNET_TOKEN_ID,
+            HYPERLIQUID_USDC_MAINNET_TOKEN_ID,
         ] {
-            #expect(slugs.contains(slug))
+            #expect(tokenIds.contains(tokenId))
         }
-        #expect(ApiChain.arbitrum.usdcSlug[.mainnet] == "arbitrum-0xaf88d065")
-        #expect(ApiChain.arbitrum.usdcSlug[.testnet] == nil)
+        #expect(ApiChain.arbitrum.usdcTokenId[.mainnet] == "arbitrum:0xaf88d065e77c8cC2239327C5EDb3A432268e5831")
+        #expect(ApiChain.arbitrum.usdcTokenId[.testnet] == nil)
     }
 
     @Test
     func includesUsdtOnBothNetworksWithoutMatchingUnconfiguredTokens() {
-        let slugs = getStablecoinSlugs()
-        #expect(slugs.contains(TON_USDT_SLUG))
-        #expect(slugs.contains(TON_USDT_TESTNET_SLUG))
-        #expect(slugs.contains(TRON_USDT_SLUG))
-        #expect(slugs.contains(TRON_USDT_TESTNET_SLUG))
-        #expect(!slugs.contains(""))
-        #expect(!slugs.contains(TONCOIN_SLUG))
-        #expect(!slugs.contains("arbitrum-unlisted-usdc"))
+        let tokenIds = getStablecoinTokenIds()
+        #expect(tokenIds.contains(TON_USDT_TOKEN_ID))
+        #expect(tokenIds.contains(TON_USDT_TESTNET_TOKEN_ID))
+        #expect(tokenIds.contains(TRON_USDT_TOKEN_ID))
+        #expect(tokenIds.contains(TRON_USDT_TESTNET_TOKEN_ID))
+        #expect(!tokenIds.contains(""))
+        #expect(!tokenIds.contains(TONCOIN_TOKEN_ID))
+        #expect(!tokenIds.contains("arbitrum-unlisted-usdc"))
     }
 }

@@ -218,7 +218,7 @@ function hideMfaRefillActivity(activities: ApiActivity[], extensionAddress: Addr
 }
 
 function isMfaRefillActivity(activity: ApiActivity, extensionAddress: Address, refillAmount: bigint) {
-  if (activity.kind !== 'transaction' || activity.isIncoming || activity.slug !== TONCOIN.slug
+  if (activity.kind !== 'transaction' || activity.isIncoming || activity.tokenId !== TONCOIN.tokenId
     || activity.amount !== -refillAmount) {
     return false;
   }

@@ -9,7 +9,7 @@ final class CardBackgroundResumeTests: XCTestCase {
         window.rootViewController = UIViewController(); window.isHidden = false
         defer { window.isHidden = true }
         let host = try XCTUnwrap(window.rootViewController?.view)
-        let background = MtwCardBackgroundView(); background.frame = host.bounds
+        let background = MwCardBackgroundView(); background.frame = host.bounds
         host.addSubview(background)
         var surface = CardSurfaceConfiguration.gramWallet; surface.motion = .gramDefault
         background.configure(nft: nil, isAnimationEnabled: true, isShineEnabled: true,
@@ -97,7 +97,7 @@ final class CardBackgroundResumeTests: XCTestCase {
         window.rootViewController = UIViewController()
         window.isHidden = false
         let host = try XCTUnwrap(window.rootViewController?.view)
-        let background = MtwCardBackgroundView()
+        let background = MwCardBackgroundView()
         background.frame = host.bounds
         host.addSubview(background)
         var light = CardSurfaceLight()

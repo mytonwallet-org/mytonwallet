@@ -53,7 +53,9 @@ export default function useAgentTranscriptReveal({ inputValue, onInput }: {
 
   const showCharacters = useLastCallback((state: RevealState, count: number) => {
     state.count = count;
-    onInput(state.base + state.characters.slice(0, count).join(''));
+    const text = state.base + state.characters.slice(0, count).join('');
+    onInput(text);
+    return text;
   });
 
   const clearTimers = useLastCallback(() => {
@@ -69,23 +71,23 @@ export default function useAgentTranscriptReveal({ inputValue, onInput }: {
     setReveal(undefined);
   });
 
-  // The rest of the transcript comes at once, as when the user types or sends while it is being written
+  // The rest of the transcript comes at once, as when the user types or sends while it is being written. It returns
+  // the draft it has completed, which the caller's `inputValue` doesn't hold until the next render.
   const finish = useLastCallback(() => {
     const state = stateRef.current;
-    if (!state) return false;
+    if (!state) return undefined;
 
     const isWriting = state.count < state.characters.length;
-    if (isWriting) showCharacters(state, state.characters.length);
+    const completed = isWriting ? showCharacters(state, state.characters.length) : undefined;
     settle();
-    return isWriting;
+    return completed;
   });
 
   const revealTranscript = useLastCallback((text: string) => {
-    finish();
+    const draft = (finish() ?? inputValue).trim();
     const characters = segmentGraphemes(text.trim());
     if (!characters.length) return;
 
-    const draft = inputValue.trim();
     const isReduced = Boolean(isReducedMotion) || getGlobal().settings.animationLevel === ANIMATION_LEVEL_MIN;
     const state: RevealState = {
       base: draft ? `${draft} ` : '',

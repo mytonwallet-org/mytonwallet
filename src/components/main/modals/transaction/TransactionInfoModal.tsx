@@ -33,9 +33,11 @@ import { getIsSupportedChain } from '../../../../util/chain';
 import resolveSlideTransitionName from '../../../../util/resolveSlideTransitionName';
 import { shareUrl } from '../../../../util/share';
 import { getSwapTransactionIdRows } from '../../../../util/swap/transactionIds';
-import { getChainBySlug } from '../../../../util/tokens';
+import { getChainByTokenId } from '../../../../util/tokens';
 import { getViewTransactionUrl } from '../../../../util/url';
+import { getUiAddon } from '../../../../addons';
 
+import useAddonTransferLabel from '../../../../hooks/useAddonTransferLabel';
 import useAppTheme from '../../../../hooks/useAppTheme';
 import useEncryptedComment from '../../../../hooks/useEncryptedComment';
 import useLang from '../../../../hooks/useLang';
@@ -61,8 +63,8 @@ interface StateProps {
   activities?: ApiActivity[];
   selectedActivityIndex?: number;
   error?: string;
-  tokensBySlug: Record<string, ApiTokenWithPrice>;
-  swapTokensBySlug?: Record<string, ApiSwapAsset>;
+  tokensByTokenId: Record<string, ApiTokenWithPrice>;
+  swapTokensByTokenId?: Record<string, ApiSwapAsset>;
   theme: Theme;
   baseCurrency: ApiBaseCurrency;
   currencyRates: ApiCurrencyRates;
@@ -73,6 +75,8 @@ interface StateProps {
   accounts?: Record<string, Account>;
   isMediaViewerOpen?: boolean;
   isSensitiveDataHidden?: true;
+  isFuturesEnabled?: boolean;
+  addonTransferData?: unknown;
   isGramDiamondEnabled: boolean;
   isTestnet?: boolean;
   isHardwareAccount: boolean;
@@ -91,8 +95,8 @@ function TransactionInfoModal({
   state,
   activities,
   selectedActivityIndex,
-  tokensBySlug,
-  swapTokensBySlug,
+  tokensByTokenId,
+  swapTokensByTokenId,
   theme,
   baseCurrency,
   currencyRates,
@@ -103,6 +107,8 @@ function TransactionInfoModal({
   accounts,
   isMediaViewerOpen,
   isSensitiveDataHidden,
+  isFuturesEnabled,
+  addonTransferData,
   isGramDiamondEnabled,
   isTestnet,
   isHardwareAccount,
@@ -133,6 +139,9 @@ function TransactionInfoModal({
   const selectedTransactionActivity = selectedActivity?.kind === 'transaction'
     ? selectedActivity
     : undefined;
+  const transferLabel = useAddonTransferLabel(
+    selectedTransactionActivity, addonTransferData, tokensByTokenId, accounts,
+  );
 
   const selectedSwapActivity = selectedActivity?.kind === 'swap'
     ? selectedActivity
@@ -197,9 +206,9 @@ function TransactionInfoModal({
 
   const selectedShareInfo = useMemo(() => {
     return selectedActivity
-      ? getActivityShareInfo(selectedActivity, swapTokensBySlug)
+      ? getActivityShareInfo(selectedActivity, swapTokensByTokenId)
       : undefined;
-  }, [selectedActivity, swapTokensBySlug]);
+  }, [selectedActivity, swapTokensByTokenId]);
 
   const handleDetailShareClick = useLastCallback(() => {
     const url = getViewTransactionUrl(selectedShareInfo!.chain, selectedShareInfo!.hash, isTestnet);
@@ -209,9 +218,9 @@ function TransactionInfoModal({
   const firstActivity = activities?.[0];
   const firstActivityShareInfo = useMemo(() => {
     return firstActivity
-      ? getActivityShareInfo(firstActivity, swapTokensBySlug)
+      ? getActivityShareInfo(firstActivity, swapTokensByTokenId)
       : undefined;
-  }, [firstActivity, swapTokensBySlug]);
+  }, [firstActivity, swapTokensByTokenId]);
 
   const handleListShareClick = useLastCallback(() => {
     const url = getViewTransactionUrl(firstActivityShareInfo!.chain, firstActivityShareInfo!.hash, isTestnet);
@@ -257,8 +266,10 @@ function TransactionInfoModal({
                   activity={activity}
                   isLast={index === activities.length - 1}
                   className={styles.activity}
-                  tokensBySlug={tokensBySlug}
-                  swapTokensBySlug={swapTokensBySlug}
+                  tokensByTokenId={tokensByTokenId}
+                  swapTokensByTokenId={swapTokensByTokenId}
+                  isFuturesEnabled={isFuturesEnabled}
+                  addonTransferData={addonTransferData}
                   appTheme={appTheme}
                   nftsByAddress={nftsByAddress}
                   currentAccountId={currentAccountId}
@@ -296,6 +307,8 @@ function TransactionInfoModal({
           <TransactionHeader
             isModalOpen={isOpen}
             transaction={selectedTransactionActivity}
+            isFuturesEnabled={isFuturesEnabled}
+            transferLabel={transferLabel}
             appTheme={appTheme}
             className={styles.scrollableContent}
             onBackClick={backButton}
@@ -304,7 +317,7 @@ function TransactionInfoModal({
           />
           <TransactionInfo
             transaction={selectedTransactionActivity}
-            tokensBySlug={tokensBySlug}
+            tokensByTokenId={tokensByTokenId}
             savedAddresses={savedAddresses}
             nftsByAddress={nftsByAddress}
             accounts={accounts}
@@ -344,7 +357,7 @@ function TransactionInfoModal({
         <div className={buildClassName(modalStyles.transitionContent, styles.scrollableContent)}>
           <SwapActivityInfo
             activity={activity}
-            tokensBySlug={swapTokensBySlug}
+            tokensByTokenId={swapTokensByTokenId}
             isSensitiveDataHidden={isSensitiveDataHidden}
             selectedExplorerIds={selectedExplorerIds}
           />
@@ -417,8 +430,8 @@ export default memo(withGlobal((global): StateProps => {
     activities: currentTransactionInfo.activities,
     selectedActivityIndex: currentTransactionInfo.selectedActivityIndex,
     error: currentTransactionInfo.error,
-    tokensBySlug: global.tokenInfo.bySlug,
-    swapTokensBySlug: global.swapTokenInfo.bySlug,
+    tokensByTokenId: global.tokenInfo.byTokenId,
+    swapTokensByTokenId: global.swapTokenInfo.byTokenId,
     theme: global.settings.theme,
     baseCurrency: global.settings.baseCurrency,
     currencyRates: global.currencyRates,
@@ -428,6 +441,8 @@ export default memo(withGlobal((global): StateProps => {
     savedAddresses: accountState?.savedAddresses,
     accounts,
     isMediaViewerOpen: Boolean(global.mediaViewer.mediaId),
+    isFuturesEnabled: global.isFuturesEnabled,
+    addonTransferData: getUiAddon()?.activity?.selectTransferData(global),
     isSensitiveDataHidden: global.settings.isSensitiveDataHidden,
     isGramDiamondEnabled: selectIsGramDiamondEnabled(global),
     isTestnet: global.settings.isTestnet,
@@ -439,10 +454,10 @@ export default memo(withGlobal((global): StateProps => {
 
 function getActivityShareInfo(
   activity: ApiActivity,
-  swapTokensBySlug?: Record<string, ApiSwapAsset>,
+  swapTokensByTokenId?: Record<string, ApiSwapAsset>,
 ): { chain: ApiChain; hash: string } | undefined {
   if (activity.kind === 'transaction') {
-    const chain = getChainBySlug(activity.slug);
+    const chain = getChainByTokenId(activity.tokenId);
     const hash = parseTxId(activity.id).hash;
     return chain && hash ? { chain, hash } : undefined;
   }
@@ -452,7 +467,7 @@ function getActivityShareInfo(
     return { chain: firstTransactionId.chain, hash: firstTransactionId.hash };
   }
 
-  const fromToken = swapTokensBySlug ? resolveSwapAsset(swapTokensBySlug, activity.from) : undefined;
+  const fromToken = swapTokensByTokenId ? resolveSwapAsset(swapTokensByTokenId, activity.from) : undefined;
   const chain = fromToken?.chain && getIsSupportedChain(fromToken.chain) ? fromToken.chain : undefined;
   const hash = parseTxId(activity.id).hash;
   return chain && hash ? { chain, hash } : undefined;

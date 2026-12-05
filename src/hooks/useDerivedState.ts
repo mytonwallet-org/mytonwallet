@@ -18,7 +18,8 @@ function useDerivedState<T>(resolver: AsyncResolver<T>, dependencies: readonly a
 function useDerivedState<T>(signal: Signal<T>): T;
 
 function useDerivedState<T>(resolverOrSignal: Resolver<T> | T, dependencies?: readonly any[], isAsync = false) {
-  const resolver = dependencies ? resolverOrSignal as Resolver<T> : () => ((resolverOrSignal as Signal<T>)());
+  // A signal is a zero-argument getter, so it also serves as a sync resolver
+  const resolver = resolverOrSignal as Resolver<T>;
   dependencies ??= [resolverOrSignal];
 
   const valueRef = useRef<T>();

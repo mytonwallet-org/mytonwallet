@@ -12,7 +12,7 @@ struct SwapBackendHintTests {
     func `an error-only estimate decodes and displays an intermediate suggestion`() throws {
         let response = try decodeHintResponse([
             "error": "Pair not found",
-            "hint": ["type": "intermediate", "token": SOLANA_SLUG]
+            "hint": ["type": "intermediate", "token": SOLANA_TOKEN_ID]
         ])
         #expect(!response.isQuote)
         #expect(SwapHint.fromBackend(response.hint, sellingToken: .TONCOIN, buyingToken: ApiChain.ethereum.nativeToken)
@@ -53,7 +53,7 @@ struct SwapBackendHintTests {
     @Test(arguments: ["dex", "cex"])
     func `quotes retain optional hints and still count as quotes`(_ route: String) throws {
         var payload: [String: Any] = [
-            "route": route, "from": TONCOIN_SLUG, "to": TON_USDT_SLUG,
+            "route": route, "from": TONCOIN_TOKEN_ID, "to": TON_USDT_TOKEN_ID,
             "fromAmount": "1", "toAmount": "5", "swapFee": "0",
             "hint": ["type": "external", "providerName": "Service", "url": "https://example.com"]
         ]
@@ -81,7 +81,7 @@ struct SwapBackendHintTests {
     func `both estimate flows preserve backend hints without producing executable quotes`(crosschain: Bool) async throws {
         let response = try decodeHintResponse([
             "error": "Pair not found",
-            "hint": ["type": "intermediate", "token": SOLANA_SLUG]
+            "hint": ["type": "intermediate", "token": SOLANA_TOKEN_ID]
         ])
         let input = hintInput()
         let account = SwapAccountSnapshot(account: MAccount(
@@ -90,8 +90,8 @@ struct SwapBackendHintTests {
         ), balances: [:])
         let fetch: (String, ApiSwapEstimateRequest) async throws -> ApiSwapEstimateResponse = { accountId, request in
             #expect(accountId == input.accountId)
-            #expect(request.from == input.selling.token.swapIdentifier)
-            #expect(request.to == input.buying.token.swapIdentifier)
+            #expect(request.from == input.selling.token.tokenId)
+            #expect(request.to == input.buying.token.tokenId)
             #expect(request.fromAmount?.value == 1)
             return response
         }
@@ -119,7 +119,7 @@ struct SwapBackendHintTests {
     func `a hint preserves the user entered buy amount when the route switches estimate direction`() async throws {
         let response = try decodeHintResponse([
             "error": "Pair not found",
-            "hint": ["type": "intermediate", "token": SOLANA_SLUG]
+            "hint": ["type": "intermediate", "token": SOLANA_TOKEN_ID]
         ])
         let selling = ApiChain.ethereum.nativeToken
         let buying = ApiChain.ton.nativeToken
@@ -140,7 +140,7 @@ struct SwapBackendHintTests {
             $0[_TokenStore.self] = TokenStore
             $0[_BalancesStore.self] = _BalancesStore.liveValue
         } operation: {
-            SwapInputModel(sellingTokenSlug: selling.slug, buyingTokenSlug: buying.slug, tokenBalance: nil,
+            SwapInputModel(sellingToken: selling, buyingToken: buying, tokenBalance: nil,
                            accountContext: AccountContext(source: .constant(account)))
         }
         model.buyingAmount = input.buying.amount
@@ -148,8 +148,8 @@ struct SwapBackendHintTests {
         update.apply(to: model)
         let selectedSelling: ApiToken? = model.sellingToken
         let selectedBuying: ApiToken? = model.buyingToken
-        #expect(selectedSelling?.slug == selling.slug)
-        #expect(selectedBuying?.slug == buying.slug)
+        #expect(selectedSelling?.tokenId == selling.tokenId)
+        #expect(selectedBuying?.tokenId == buying.tokenId)
         #expect(model.buyingAmount == input.buying.amount)
         #expect(model.inputSource == .buying)
     }
@@ -158,7 +158,7 @@ struct SwapBackendHintTests {
     func `hints disappear when any request input changes or a replacement has no hint`() throws {
         let response = try decodeHintResponse([
             "error": "Pair not found",
-            "hint": ["type": "intermediate", "token": SOLANA_SLUG]
+            "hint": ["type": "intermediate", "token": SOLANA_TOKEN_ID]
         ])
         var state = SwapEstimateModel()
         state.apply(SwapEstimateResult(changedFrom: .selling, response: response), input: hintInput())
@@ -213,9 +213,9 @@ struct SwapBackendHintTests {
     func `a pair absent from the catalog remains eligible for a backend estimate`() async throws {
         let selling = ApiChain.ethereum.nativeToken
         let buying = ApiChain.solana.nativeToken
-        let previous = TokenStore.swapPairs[selling.swapIdentifier]
-        TokenStore.swapPairs[selling.swapIdentifier] = []
-        defer { TokenStore.swapPairs[selling.swapIdentifier] = previous }
+        let previous = TokenStore.swapPairs[selling.tokenId]
+        TokenStore.swapPairs[selling.tokenId] = []
+        defer { TokenStore.swapPairs[selling.tokenId] = previous }
         let resolution = try await SwapPairResolver().resolve(selling: selling, buying: buying, accountChains: [.ethereum, .solana])
         #expect(!resolution.isValidPair)
         #expect(isSwapPairInAccountScope(selling: selling, buying: buying, accountChains: [.ethereum, .solana]))

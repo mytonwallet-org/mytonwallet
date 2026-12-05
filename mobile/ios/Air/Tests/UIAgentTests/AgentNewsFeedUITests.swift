@@ -1,3 +1,4 @@
+import ContextMenuKit
 import XCTest
 import UIKit
 @testable import UIAgent
@@ -9,35 +10,6 @@ import Kingfisher
 
 @MainActor
 final class AgentNewsFeedUITests: XCTestCase {
-    func testCardCollapsesMissingImageAndReadsHeadlineBodyAndTime() throws {
-        _ = WalletResourcesBundle.bundle.load()
-        let cell = AgentNewsFeedCardCell(frame: CGRect(x: 0, y: 0, width: 370, height: 400))
-        let item = ApiAgentV2NewsFeedItem(
-            eventId: 1,
-            deliveredAt: "2026-10-20T10:30:00Z",
-            headline: "Market news",
-            body: "Bitcoin is **rising**.",
-            sources: [.init(url: "https://example.com/first"), .init(name: "Market Source", url: "https://example.com/second")]
-        )
-        cell.configure(with: item)
-        let image = try XCTUnwrap(descendants(cell).compactMap { $0 as? WImageView }.first)
-        XCTAssertTrue(image.isHidden)
-        XCTAssertFalse(image.isAccessibilityElement)
-        let element = cell.newsView.accessibilityContentElement
-        XCTAssertEqual(element.accessibilityCustomActions?.count, 2)
-        XCTAssertTrue(element.accessibilityLabel?.hasPrefix("Market news, Bitcoin is rising., ") == true)
-        XCTAssertFalse(element.accessibilityLabel?.contains("Market Source") == true)
-        let body = try XCTUnwrap(descendants(cell).compactMap { $0 as? UILabel }.first {
-            $0.attributedText?.string == "Bitcoin is rising."
-        })
-        let boldRange = (body.attributedText!.string as NSString).range(of: "rising")
-        let font = try XCTUnwrap(body.attributedText?.attribute(.font, at: boldRange.location, effectiveRange: nil) as? UIFont)
-        XCTAssertTrue(font.fontDescriptor.symbolicTraits.contains(.traitBold))
-        cell.prepareForReuse()
-        cell.configure(with: makeItem(2))
-        XCTAssertTrue(image.isHidden)
-        XCTAssertEqual(element.accessibilityCustomActions?.count, 1)
-    }
 
     func testCopyAndShareTextIncludesPlainBodyAndFirstSource() {
         let item = ApiAgentV2NewsFeedItem(
@@ -81,15 +53,16 @@ final class AgentNewsFeedUITests: XCTestCase {
         defer { window.isHidden = true }
         let navigationController = try XCTUnwrap(controller.navigationController)
         let collection = try XCTUnwrap(descendants(controller.view).compactMap { $0 as? UICollectionView }.first)
-        try await waitUntil { !model.isLoading && collection.visibleCells.contains { $0 is AgentNewsFeedCardCell } }
+        try await waitUntil { !model.isLoading && collection.visibleCells.contains { $0 is AgentNewsStreamCell } }
         collection.setContentOffset(CGPoint(x: 0, y: -collection.adjustedContentInset.top), animated: false)
         collection.layoutIfNeeded()
-        let cell = try XCTUnwrap(collection.visibleCells.first { $0.accessibilityIdentifier == "AgentNewsCard-1" })
-        let button = try XCTUnwrap(descendants(cell).compactMap { $0 as? UIButton }.first)
+        let cell = try XCTUnwrap(
+            collection.visibleCells.first { $0.accessibilityIdentifier == "AgentNewsStreamItem-1" }
+        )
+        let button = try self.button("AgentNewsDiscussion-1", in: cell)
 
-        let action = try XCTUnwrap(button.actions(forTarget: cell, forControlEvent: .touchUpInside)?.first)
-        cell.perform(NSSelectorFromString(action), with: button)
-        cell.perform(NSSelectorFromString(action), with: button)
+        button.sendActions(for: .touchUpInside)
+        button.sendActions(for: .touchUpInside)
 
         let request = try XCTUnwrap(requests.first)
         let completion = try XCTUnwrap(completions.first)
@@ -111,10 +84,12 @@ final class AgentNewsFeedUITests: XCTestCase {
         try await waitUntil {
             window.layoutIfNeeded()
             return navigationController.topViewController === controller && !model.isLoading
-                && collection.visibleCells.contains { $0.accessibilityIdentifier == "AgentNewsCard-1" }
+                && collection.visibleCells.contains { $0.accessibilityIdentifier == "AgentNewsStreamItem-1" }
         }
-        let updatedCell = try XCTUnwrap(collection.visibleCells.first { $0.accessibilityIdentifier == "AgentNewsCard-1" })
-        let updatedButton = try XCTUnwrap(descendants(updatedCell).compactMap { $0 as? UIButton }.first)
+        let updatedCell = try XCTUnwrap(
+            collection.visibleCells.first { $0.accessibilityIdentifier == "AgentNewsStreamItem-1" }
+        )
+        let updatedButton = try self.button("AgentNewsDiscussion-1", in: updatedCell)
         try await waitUntil {
             updatedButton.accessibilityLabel == L10n.agentNewsContinueDiscussionAccessibility(headline: "Headline 1")
         }
@@ -126,10 +101,12 @@ final class AgentNewsFeedUITests: XCTestCase {
         try await waitUntil {
             window.layoutIfNeeded()
             return navigationController.topViewController === controller && !model.isLoading
-                && collection.visibleCells.contains { $0.accessibilityIdentifier == "AgentNewsCard-1" }
+                && collection.visibleCells.contains { $0.accessibilityIdentifier == "AgentNewsStreamItem-1" }
         }
-        let resetCell = try XCTUnwrap(collection.visibleCells.first { $0.accessibilityIdentifier == "AgentNewsCard-1" })
-        let resetButton = try XCTUnwrap(descendants(resetCell).compactMap { $0 as? UIButton }.first)
+        let resetCell = try XCTUnwrap(
+            collection.visibleCells.first { $0.accessibilityIdentifier == "AgentNewsStreamItem-1" }
+        )
+        let resetButton = try self.button("AgentNewsDiscussion-1", in: resetCell)
         try await waitUntil {
             resetButton.accessibilityLabel == "\(lang("$agent_news_discuss")), Headline 1"
         }
@@ -201,16 +178,16 @@ final class AgentNewsFeedUITests: XCTestCase {
             }
             collection.setContentOffset(CGPoint(x: 0, y: -collection.adjustedContentInset.top), animated: false)
             collection.layoutIfNeeded()
-            let card = try XCTUnwrap(collection.visibleCells.compactMap { $0 as? AgentNewsFeedCardCell }.first {
-                $0.accessibilityIdentifier == "AgentNewsCard-1"
+            let card = try XCTUnwrap(collection.visibleCells.compactMap { $0 as? AgentNewsStreamCell }.first {
+                $0.accessibilityIdentifier == "AgentNewsStreamItem-1"
             })
             let cardBottom = card.convert(card.bounds, to: window).maxY
             collection.setContentOffset(CGPoint(x: 0, y: collection.contentOffset.y + cardBottom - 340), animated: false)
             collection.layoutIfNeeded()
-            let nextCard = try XCTUnwrap(collection.visibleCells.compactMap { $0 as? AgentNewsFeedCardCell }.first {
-                $0.accessibilityIdentifier == "AgentNewsCard-2"
+            let nextCard = try XCTUnwrap(collection.visibleCells.compactMap { $0 as? AgentNewsStreamCell }.first {
+                $0.accessibilityIdentifier == "AgentNewsStreamItem-2"
             })
-            try await waitUntil { nextCard.newsView.imageView.image != nil }
+            try await waitUntil { nextCard.pictureView.image != nil }
             try await Task.sleep(for: .milliseconds(350))
             XCTAssertTrue(nextCard.convert(nextCard.bounds, to: window).intersects(window.bounds))
 
@@ -228,7 +205,7 @@ final class AgentNewsFeedUITests: XCTestCase {
                     let x = layer.convert(layer.bounds, to: windowLayer).minX
                     if x > 1 && x < window.bounds.width - 1 {
                         movingSamples += 1
-                        XCTAssertEqual(nextCard.newsView.alpha, 1, "Neighbor hidden during push \(attempt)")
+                        XCTAssertEqual(nextCard.avatarView.alpha, 1, "Neighbor hidden during push \(attempt)")
                         XCTAssertFalse(nextCard.isHidden)
                         XCTAssertTrue(nextCard.window === window)
                     }
@@ -239,7 +216,7 @@ final class AgentNewsFeedUITests: XCTestCase {
             try await waitUntil { navigation.transitionCoordinator == nil && chat.newsPostArrival == nil }
             navigation.popViewController(animated: true)
             try await waitUntil { navigation.transitionCoordinator == nil && navigation.topViewController === feed }
-            XCTAssertEqual(card.newsView.alpha, 1)
+            XCTAssertEqual(card.avatarView.alpha, 1)
             clients.last?.resumeThreadCreation()
         }
     }
@@ -301,11 +278,17 @@ final class AgentNewsFeedUITests: XCTestCase {
             let collection = try XCTUnwrap(descendants(controller.view).compactMap { $0 as? UICollectionView }.first)
             try await waitUntil {
                 window.layoutIfNeeded()
-                return collection.visibleCells.contains { $0 is AgentNewsFeedCardCell }
+                return collection.visibleCells.contains { $0 is AgentNewsStreamCell }
             }
-            let cell = try XCTUnwrap(collection.visibleCells.compactMap { $0 as? AgentNewsFeedCardCell }.first)
+            let cell = try XCTUnwrap(collection.visibleCells.compactMap { $0 as? AgentNewsStreamCell }.first)
             delegate.openedURLs = []
-            cell.openSourceAction?()
+            guard let menu = cell.sourcesMenuConfigurationProvider?() else {
+                // A source the app can't open isn't offered
+                XCTAssertEqual(expected, "unsupported", rawURL)
+                continue
+            }
+            guard case .action(let source)? = menu.rootPage.items.first else { return XCTFail(rawURL) }
+            source.handler?()
 
             XCTAssertEqual(delegate.openedURLs, expected == "screen" ? [url] : [], rawURL)
             XCTAssertEqual(browserURLs, expected == "browser" ? [url] : [], rawURL)
@@ -338,85 +321,6 @@ final class AgentNewsFeedUITests: XCTestCase {
         XCTAssertEqual(client.cursors.count, 2)
     }
 
-    func testInitialScrollShowsUnreadDividerAndHeaderHasNoMenuOrComposer() async throws {
-        _ = WalletResourcesBundle.bundle.load()
-        let defaults = makeDefaults()
-        let readState = AgentNewsReadState(userDefaults: defaults)
-        readState.markRead(items: [makeItem(6)])
-        let items = (1...9).map { makeItem($0, longBody: true) }
-        let client = NewsFeedUIClient(first: .success(.init(locale: "en", items: Array(items.reversed()))))
-        let model = AgentNewsFeedModel(client: client, readState: readState)
-        let controller = AgentNewsFeedVC(model: model)
-        let window = present(controller)
-        defer { window.isHidden = true }
-        let collection = try XCTUnwrap(descendants(controller.view).compactMap { $0 as? UICollectionView }.first)
-        try await waitUntil {
-            window.layoutIfNeeded()
-            return collection.visibleCells.contains { $0.accessibilityIdentifier == "AgentNewsUnreadDivider" }
-        }
-        let divider = try XCTUnwrap(collection.visibleCells.first { $0.accessibilityIdentifier == "AgentNewsUnreadDivider" })
-        XCTAssertEqual(divider.frame.minY - collection.contentOffset.y, collection.adjustedContentInset.top, accuracy: 3)
-        XCTAssertEqual(model.unreadEventId, 7)
-        XCTAssertTrue(collection.visibleCells.contains { $0.accessibilityIdentifier == "AgentNewsCard-7" })
-        // The header's trailing slot holds the bell of the digest and notifications sheet, without a chat's menu
-        XCTAssertEqual(
-            AgentChatNavigation.findButton(in: controller.navigationItem.rightBarButtonItem)?.accessibilityIdentifier,
-            AgentChatNavigation.digestSettingsButtonIdentifier
-        )
-        XCTAssertFalse(descendants(controller.view).contains { $0 is AgentComposerView })
-        XCTAssertEqual(controller.title, lang("News"))
-        // The view switch stands in the title's place, and the header's morph takes it for the title's pill
-        let titleView = try XCTUnwrap(controller.navigationItem.titleView)
-        let viewSwitch = try XCTUnwrap(descendants(titleView).compactMap { $0 as? WSegmentedControl }.first)
-        XCTAssertFalse(descendants(titleView).contains { $0 is NavigationTitleView })
-        XCTAssertTrue(controller.navigationHandoffTitlePill === viewSwitch)
-        XCTAssertEqual(viewSwitch.model.items.map(\.id), ["all", "digests"])
-    }
-
-    func testPushedFeedSharesTheChatHeaderAndThreadsButton() throws {
-        _ = WalletResourcesBundle.bundle.load()
-        let model = AgentNewsFeedModel(
-            client: NewsFeedUIClient(first: .success(.init(locale: "en", items: [makeItem(1)]))),
-            readState: AgentNewsReadState(userDefaults: makeDefaults())
-        )
-        let controller = AgentNewsFeedVC(model: model)
-        let navigation = UINavigationController(rootViewController: UIViewController())
-        let window = makeKeyWindow(showing: navigation)
-        defer { window.isHidden = true }
-        navigation.pushViewController(controller, animated: false)
-        controller.loadViewIfNeeded()
-        controller.viewIsAppearing(false)
-
-        let threadsCircle = try XCTUnwrap(controller.navigationHandoffLeadingView as? AgentGlassCircleButton)
-        XCTAssertEqual(threadsCircle.button.accessibilityIdentifier, "agent_threads_button")
-        XCTAssertEqual(threadsCircle.bounds.size, CGSize(width: 44, height: 44))
-        XCTAssertTrue(controller.navigationItem.hidesBackButton)
-        let bell = try XCTUnwrap(controller.navigationHandoffTrailingView as? AgentGlassCircleButton)
-        XCTAssertEqual(bell.button.accessibilityIdentifier, AgentChatNavigation.digestSettingsButtonIdentifier)
-        XCTAssertEqual(bell.button.accessibilityLabel, lang("$agent_digest_settings_title"))
-        var presenters: [UIViewController] = []
-        let bellController = AgentNewsFeedVC(model: model, presentDigestSettings: { presenters.append($0) })
-        navigation.pushViewController(bellController, animated: false)
-        bellController.loadViewIfNeeded()
-        bellController.viewIsAppearing(false)
-        let bellButton = try XCTUnwrap(AgentChatNavigation.findButton(in: bellController.navigationItem.rightBarButtonItem))
-        bellButton.sendActions(for: .primaryActionTriggered)
-        XCTAssertTrue(presenters.first === bellController)
-        for appearance in [controller.navigationItem.standardAppearance, controller.navigationItem.scrollEdgeAppearance] {
-            let appearance = try XCTUnwrap(appearance)
-            XCTAssertNil(appearance.backgroundEffect)
-            XCTAssertEqual(appearance.backgroundColor?.cgColor.alpha ?? 0, 0)
-        }
-        let collection = try XCTUnwrap(descendants(controller.view).compactMap { $0 as? UICollectionView }.first)
-        if #available(iOS 26.0, *) {
-            XCTAssertTrue(collection.topEdgeEffect.isHidden)
-        }
-        controller.setNavigationHandoffHidden(true)
-        XCTAssertEqual(threadsCircle.alpha, 0)
-        controller.setNavigationHandoffHidden(false)
-        XCTAssertEqual(threadsCircle.alpha, 1)
-    }
-
     func testCachedPageShowsAtOnceAndAnEmptyFeedLoadsBehindTheSkeleton() async throws {
         _ = WalletResourcesBundle.bundle.load()
         let page = ApiAgentV2NewsFeedPage(locale: "en", items: [makeItem(2), makeItem(1)])
@@ -437,7 +341,7 @@ final class AgentNewsFeedUITests: XCTestCase {
         defer { cachedWindow.isHidden = true }
         let cachedCollection = try XCTUnwrap(descendants(cachedController.view).compactMap { $0 as? UICollectionView }.first)
         cachedCollection.layoutIfNeeded()
-        XCTAssertTrue(cachedCollection.visibleCells.contains { $0.accessibilityIdentifier == "AgentNewsCard-2" })
+        XCTAssertTrue(cachedCollection.visibleCells.contains { $0.accessibilityIdentifier == "AgentNewsStreamItem-2" })
         XCTAssertTrue(try XCTUnwrap(descendants(cachedController.view).compactMap { $0 as? AgentMessagesSkeletonView }.first).isHidden)
         try await waitUntil { cachedClient.cursors.contains(nil) && !cached.isLoading }
         XCTAssertEqual(cachedClient.cursors, [nil])
@@ -455,52 +359,28 @@ final class AgentNewsFeedUITests: XCTestCase {
         try await waitUntil { model.items.count == 2 && skeleton.isHidden }
     }
 
-    func testNoUnreadStartsAtBottomAndOlderPagePreservesVisibleCard() async throws {
+    /// While the feed of posts loads, its skeleton shows posts from the top, under the header, rather than the cards'
+    /// bubbles from the bottom
+    func testThePostsSkeletonShowsPostsFromTheTop() async throws {
         _ = WalletResourcesBundle.bundle.load()
-        let client = NewsFeedUIClient(first: .success(.init(
-            locale: "en", items: Array((3...10).map { makeItem($0, longBody: true) }.reversed()), nextCursor: "older"
-        )))
-        client.older = .init(locale: "en", items: [makeItem(2, longBody: true), makeItem(1, longBody: true)])
-        var releaseOlderPage: CheckedContinuation<Void, Never>?
-        client.beforeOlderPage = { await withCheckedContinuation { releaseOlderPage = $0 } }
-        let model = AgentNewsFeedModel(client: client, readState: AgentNewsReadState(userDefaults: makeDefaults()))
+        let model = AgentNewsFeedModel(
+            client: NewsFeedUIClient(first: .success(.init(locale: "en", items: [makeItem(1)]))),
+            readState: AgentNewsReadState(userDefaults: makeDefaults())
+        )
         let controller = AgentNewsFeedVC(model: model)
         let window = present(controller)
-        defer {
-            releaseOlderPage?.resume()
-            window.isHidden = true
-        }
-        let collection = try XCTUnwrap(descendants(controller.view).compactMap { $0 as? UICollectionView }.first)
-        try await waitUntil {
-            window.layoutIfNeeded()
-            return collection.visibleCells.contains { $0.accessibilityIdentifier == "AgentNewsCard-10" }
-        }
-        XCTAssertEqual(collection.contentOffset.y, collection.contentSize.height - collection.bounds.height + collection.adjustedContentInset.bottom, accuracy: 3)
-        let scrollToLatest = try XCTUnwrap(descendants(controller.view).compactMap { $0 as? AgentScrollToBottomButton }.first {
-            $0.accessibilityIdentifier == "AgentNewsScrollToBottom"
-        })
-        XCTAssertFalse(scrollToLatest.isButtonVisible)
-        collection.setContentOffset(CGPoint(x: 0, y: -collection.adjustedContentInset.top), animated: false)
-        collection.layoutIfNeeded()
-        controller.scrollViewDidScroll(collection)
-        XCTAssertTrue(scrollToLatest.isButtonVisible)
-        XCTAssertEqual(scrollToLatest.bounds.size, CGSize(width: AgentScrollToBottomButton.size, height: AgentScrollToBottomButton.size))
-        let original = try XCTUnwrap(collection.visibleCells.first { $0.accessibilityIdentifier == "AgentNewsCard-3" })
-        let originalY = original.frame.minY - collection.contentOffset.y
-        let loading = Task { await model.loadMore() }
-        try await waitUntil { releaseOlderPage != nil }
-        releaseOlderPage?.resume()
-        releaseOlderPage = nil
-        await loading.value
-        try await waitUntil {
-            collection.layoutIfNeeded()
-            guard collection.numberOfItems(inSection: 0) == 11,
-                  let retained = collection.visibleCells.first(where: { $0.accessibilityIdentifier == "AgentNewsCard-3" }) else { return false }
-            return abs(retained.frame.minY - collection.contentOffset.y - originalY) < 3
-        }
-        let retained = try XCTUnwrap(collection.visibleCells.first { $0.accessibilityIdentifier == "AgentNewsCard-3" })
-        XCTAssertEqual(retained.frame.minY - collection.contentOffset.y, originalY, accuracy: 3)
-        XCTAssertEqual(client.cursors, [nil, "older"])
+        defer { window.isHidden = true }
+        let skeleton = try XCTUnwrap(descendants(controller.view).compactMap { $0 as? AgentMessagesSkeletonView }.first)
+        XCTAssertFalse(skeleton.isHidden)
+        controller.view.layoutIfNeeded()
+        XCTAssertFalse(descendants(skeleton).contains { $0 is AgentBubbleBackgroundView && !$0.isHidden })
+        let first = try XCTUnwrap(skeleton.placeholdersInWindow().first)
+        let collection = controller.collectionView
+        let contentTop = collection.convert(
+            CGPoint(x: 0, y: collection.bounds.minY + collection.adjustedContentInset.top), to: nil
+        ).y
+        XCTAssertEqual(first.frame.minY, contentTop, accuracy: 0.5)
+        try await waitUntil { model.items.count == 1 && skeleton.isHidden }
     }
 
     func testConnectionErrorsUseOfflineCopyWithoutMaskingServerErrors() {
@@ -576,48 +456,10 @@ final class AgentNewsFeedUITests: XCTestCase {
         page?.resume()
         try await waitUntil {
             window.layoutIfNeeded()
-            return message.isHidden && controller.collectionView.visibleCells.contains { $0.accessibilityIdentifier == "AgentNewsCard-1" }
+            return message.isHidden && controller.collectionView.visibleCells.contains { $0.accessibilityIdentifier == "AgentNewsStreamItem-1" }
         }
         XCTAssertFalse(skeleton.isShowing)
         XCTAssertEqual(client.cursors, [nil, nil])
-    }
-
-    /// Two fingers on the latest picture keep the feed where it rests at its end, over a home indicator: the list stops
-    /// scrolling for the pinch and keeps that indicator's height in its insets
-    func testPinchOnTheLatestPictureKeepsTheFeedAtItsEnd() async throws {
-        let imageKey = "https://example.invalid/news-pinch-\(UUID().uuidString).png"
-        let image = UIGraphicsImageRenderer(size: CGSize(width: 16, height: 9)).image { context in
-            UIColor.orange.setFill()
-            context.fill(CGRect(x: 0, y: 0, width: 16, height: 9))
-        }
-        try await ImageCache.default.store(image, forKey: imageKey, toDisk: false)
-        defer { ImageCache.default.removeImage(forKey: imageKey, fromDisk: false, completionHandler: nil) }
-        let items = (1...6).map { makeNewsItem($0, isLong: true, imageURL: $0 == 6 ? imageKey : nil) }
-        let feed = TestFeed(page: .init(locale: "en", items: items.reversed()), safeAreaBottom: 34)
-        defer { feed.close() }
-        let list = feed.controller.collectionView
-        var latestPicture: UIImageView?
-        try await feed.waitUntil {
-            latestPicture = list.visibleCells.compactMap { $0 as? AgentNewsFeedCardCell }
-                .first { $0.accessibilityIdentifier == "AgentNewsCard-6" }?.newsView.imageView
-            return latestPicture?.image != nil
-        }
-        try await feed.waitForStableLayout()
-        let restingY = list.contentOffset.y
-        let bottomInset = list.adjustedContentInset.bottom
-        XCTAssertEqual(restingY, feed.controller.maxContentOffsetY, accuracy: 0.5)
-        let touchGuard = try XCTUnwrap(latestPicture?.gestureRecognizers?.compactMap { $0 as? PinchTouchGuard }.first)
-
-        touchGuard.updateTouchCount(2)
-        feed.layout()
-        XCTAssertFalse(list.panGestureRecognizer.isEnabled)
-        XCTAssertEqual(list.adjustedContentInset.bottom, bottomInset, accuracy: 0.5)
-        XCTAssertEqual(list.contentOffset.y, restingY, accuracy: 0.5)
-
-        touchGuard.reset()
-        feed.layout()
-        XCTAssertTrue(list.panGestureRecognizer.isEnabled)
-        XCTAssertEqual(list.contentOffset.y, restingY, accuracy: 0.5)
     }
 
     /// A digest's headline opens its news item's discussion over the feed, as the item's card does, or once it loads
@@ -678,7 +520,7 @@ final class AgentNewsFeedUITests: XCTestCase {
         func tap(_ identifier: String, on digest: ApiAgentV2NewsFeedDigest) async throws -> UIViewController {
             // The feed refreshes as it comes back from a chat
             try await waitUntil { !model.isLoading && collection.numberOfItems(inSection: 0) == 4 }
-            let cell = try await revealCell("AgentNewsDigest-\(digest.id)", in: collection)
+            let cell = try await revealCell("AgentNewsStreamDigest-\(digest.id)", in: collection)
             try button(identifier, in: cell).sendActions(for: .touchUpInside)
             try await waitUntil { navigationController.viewControllers.count == 2 }
             XCTAssertTrue(navigationController.viewControllers.first === controller)
@@ -726,7 +568,14 @@ final class AgentNewsFeedUITests: XCTestCase {
         )))
         client.pagesByCursor = [
             "older1": .init(locale: "en", items: [makeItem(4, longBody: true), makeItem(3, longBody: true)], nextCursor: "older2"),
-            "older2": .init(locale: "en", items: [makeItem(2, longBody: true), makeItem(1, longBody: true, day: 18)], nextCursor: "older3", digests: [digest]),
+            // Posts older than the digest follow it, so the newest-first feed can bring it to the top
+            "older2": .init(
+                locale: "en",
+                items: [makeItem(2, longBody: true), makeItem(1, longBody: true, day: 18)]
+                    + (10...13).reversed().map { makeItem($0, longBody: true, day: 17) },
+                nextCursor: "older3",
+                digests: [digest]
+            ),
         ]
         let model = AgentNewsFeedModel(client: client, readState: AgentNewsReadState(userDefaults: makeDefaults()), requestedDigestId: digest.id)
         let controller = AgentNewsFeedVC(model: model)
@@ -735,13 +584,13 @@ final class AgentNewsFeedUITests: XCTestCase {
         let collection = try XCTUnwrap(descendants(controller.view).compactMap { $0 as? UICollectionView }.first)
         try await waitUntil {
             window.layoutIfNeeded()
-            return collection.visibleCells.contains { $0.accessibilityIdentifier == "AgentNewsDigest-\(digest.id)" }
+            return collection.visibleCells.contains { $0.accessibilityIdentifier == "AgentNewsStreamDigest-\(digest.id)" }
         }
-        let card = try XCTUnwrap(collection.visibleCells.first { $0.accessibilityIdentifier == "AgentNewsDigest-\(digest.id)" })
+        let card = try XCTUnwrap(collection.visibleCells.first { $0.accessibilityIdentifier == "AgentNewsStreamDigest-\(digest.id)" })
         XCTAssertEqual(card.frame.minY - collection.contentOffset.y, collection.adjustedContentInset.top, accuracy: 3)
         XCTAssertEqual(client.cursors, [nil, "older1", "older2"])
 
-        // A digest the pages reach back past without bringing it leaves the feed at its latest news
+        // A digest the pages reach back past without bringing it leaves the feed at its latest news, at its top
         let missingDigest = try makeDigest(id: "en:2026-10-20T10:05:30.000Z", headlines: [5])
         let missingPage = ApiAgentV2NewsFeedPage(
             locale: "en", items: (1...9).reversed().map { makeItem($0, longBody: true, day: $0 == 1 ? 18 : 20) }, nextCursor: "older"
@@ -758,17 +607,13 @@ final class AgentNewsFeedUITests: XCTestCase {
         let missingCollection = try XCTUnwrap(descendants(missingController.view).compactMap { $0 as? UICollectionView }.first)
         try await waitUntil {
             missingWindow.layoutIfNeeded()
-            return !missing.isLoading && missingCollection.visibleCells.contains { $0.accessibilityIdentifier == "AgentNewsCard-9" }
+            return !missing.isLoading && missingCollection.visibleCells.contains { $0.accessibilityIdentifier == "AgentNewsStreamItem-9" }
         }
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertFalse(missing.isLoadingMore)
         XCTAssertEqual(missing.items.count, 9)
         XCTAssertEqual(missing.nextCursor, "older")
-        XCTAssertEqual(
-            missingCollection.contentOffset.y,
-            missingCollection.contentSize.height - missingCollection.bounds.height + missingCollection.adjustedContentInset.bottom,
-            accuracy: 3
-        )
+        XCTAssertEqual(missingCollection.contentOffset.y, -missingCollection.adjustedContentInset.top, accuracy: 3)
 
         let previousRowCount = missingCollection.numberOfItems(inSection: 0)
         missingClient.first = .success(.init(locale: "en", items: missingPage.items, digests: [missingDigest]))
@@ -779,8 +624,8 @@ final class AgentNewsFeedUITests: XCTestCase {
         }
         try await Task.sleep(for: .milliseconds(100))
         missingWindow.layoutIfNeeded()
-        XCTAssertTrue(missingCollection.visibleCells.contains { $0.accessibilityIdentifier == "AgentNewsCard-9" })
-        XCTAssertFalse(missingCollection.visibleCells.contains { $0.accessibilityIdentifier == "AgentNewsDigest-\(missingDigest.id)" })
+        XCTAssertTrue(missingCollection.visibleCells.contains { $0.accessibilityIdentifier == "AgentNewsStreamItem-9" })
+        XCTAssertFalse(missingCollection.visibleCells.contains { $0.accessibilityIdentifier == "AgentNewsStreamDigest-\(missingDigest.id)" })
 
         let failedClient = NewsFeedUIClient(first: .success(.init(
             locale: "en", items: (5...9).reversed().map { makeItem($0, longBody: true) }, nextCursor: "older1"
@@ -811,8 +656,8 @@ final class AgentNewsFeedUITests: XCTestCase {
         try await Task.sleep(for: .milliseconds(100))
         failedWindow.layoutIfNeeded()
         XCTAssertEqual(failedClient.cursors, [nil, "older1", nil, "older1"])
-        XCTAssertTrue(failedCollection.visibleCells.contains { $0.accessibilityIdentifier == "AgentNewsCard-9" })
-        XCTAssertFalse(failedCollection.visibleCells.contains { $0.accessibilityIdentifier == "AgentNewsDigest-\(digest.id)" })
+        XCTAssertTrue(failedCollection.visibleCells.contains { $0.accessibilityIdentifier == "AgentNewsStreamItem-9" })
+        XCTAssertFalse(failedCollection.visibleCells.contains { $0.accessibilityIdentifier == "AgentNewsStreamDigest-\(digest.id)" })
     }
 
     /// The scroll button the user taps while older pages load leaves the feed at its latest news when the digest comes
@@ -836,8 +681,8 @@ final class AgentNewsFeedUITests: XCTestCase {
         try await waitUntil { model.digests.count == 1 && !model.isLoadingMore }
         try await Task.sleep(for: .milliseconds(100))
         window.layoutIfNeeded()
-        XCTAssertFalse(collection.visibleCells.contains { $0.accessibilityIdentifier == "AgentNewsDigest-\(digest.id)" })
-        XCTAssertTrue(collection.visibleCells.contains { $0.accessibilityIdentifier == "AgentNewsCard-9" })
+        XCTAssertFalse(collection.visibleCells.contains { $0.accessibilityIdentifier == "AgentNewsStreamDigest-\(digest.id)" })
+        XCTAssertTrue(collection.visibleCells.contains { $0.accessibilityIdentifier == "AgentNewsStreamItem-9" })
 
         let draggingClient = NewsFeedUIClient(first: .success(.init(
             locale: "en", items: (5...9).reversed().map { makeItem($0, longBody: true, day: 26) }, nextCursor: "older1",
@@ -862,7 +707,7 @@ final class AgentNewsFeedUITests: XCTestCase {
         try await waitUntil {
             draggingWindow.layoutIfNeeded()
             return releaseDraggingPage != nil
-                && draggingCollection.visibleCells.contains { $0.accessibilityIdentifier == "AgentNewsCard-9" }
+                && draggingCollection.visibleCells.contains { $0.accessibilityIdentifier == "AgentNewsStreamItem-9" }
         }
         let prefetch = try XCTUnwrap(dragging.prefetchTask)
         draggingController.scrollViewWillBeginDragging(draggingCollection)
@@ -899,7 +744,7 @@ final class AgentNewsFeedUITests: XCTestCase {
         let collection = try XCTUnwrap(descendants(controller.view).compactMap { $0 as? UICollectionView }.first)
         try await waitUntil {
             window.layoutIfNeeded()
-            return collection.visibleCells.contains { $0.accessibilityIdentifier == "AgentNewsDigest-\(digest.id)" }
+            return collection.visibleCells.contains { $0.accessibilityIdentifier == "AgentNewsStreamDigest-\(digest.id)" }
         }
         XCTAssertEqual(client.cursors, [nil, "older1", "older2"])
     }
@@ -920,12 +765,12 @@ final class AgentNewsFeedUITests: XCTestCase {
             window.layoutIfNeeded()
             return collection.visibleCells.contains { $0.accessibilityIdentifier == identifier }
         }
-        try await waitUntil { shows("AgentNewsDigest-\(evening.id)") && shows("AgentNewsCard-1") }
+        try await waitUntil { shows("AgentNewsStreamDigest-\(evening.id)") && shows("AgentNewsStreamItem-1") }
 
         client.first = .success(.init(locale: "en", items: [makeItem(1)], digests: [morning]))
         let outcome = await settings.setDigestTime(hour: 9, minute: 0)
         XCTAssertEqual(outcome, .ok)
-        try await waitUntil { shows("AgentNewsDigest-\(morning.id)") && !shows("AgentNewsDigest-\(evening.id)") && shows("AgentNewsCard-1") }
+        try await waitUntil { shows("AgentNewsStreamDigest-\(morning.id)") && !shows("AgentNewsStreamDigest-\(evening.id)") && shows("AgentNewsStreamItem-1") }
         XCTAssertEqual(model.digests, [morning])
         XCTAssertEqual(model.items.map(\.eventId), [1])
         XCTAssertEqual(client.digestHours.last, 9)
@@ -934,9 +779,232 @@ final class AgentNewsFeedUITests: XCTestCase {
         client.first = .success(.init(locale: "en", items: [makeItem(1)], digests: [quarter]))
         let quarterOutcome = await settings.setDigestTime(hour: 9, minute: 45)
         XCTAssertEqual(quarterOutcome, .ok)
-        try await waitUntil { shows("AgentNewsDigest-\(quarter.id)") && !shows("AgentNewsDigest-\(morning.id)") }
+        try await waitUntil { shows("AgentNewsStreamDigest-\(quarter.id)") && !shows("AgentNewsStreamDigest-\(morning.id)") }
         XCTAssertEqual(model.digests, [quarter])
         XCTAssertEqual(client.digestMinutes.last, 45)
+    }
+
+    /// A digest's post keeps its title by its avatar's top, as a news item's headline, its count as large as the
+    /// title, also when the row is laid out taller than it was measured
+    func testADigestPostKeepsItsTitleByItsAvatar() throws {
+        _ = WalletResourcesBundle.bundle.load()
+        let digest = try makeDigest(id: "en:2026-10-20T18:00:00.000Z", headlines: [1, 2, 3])
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let cell = AgentNewsStreamCell(frame: CGRect(x: 0, y: 0, width: 402, height: 180))
+        window.addSubview(cell)
+        cell.configure(with: digest, isInDigestsView: false)
+        let attributes = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: 0, section: 0))
+        attributes.size = CGSize(width: 402, height: 180)
+        let size = cell.preferredLayoutAttributesFitting(attributes).size
+        let labels = descendants(cell).compactMap { $0 as? UILabel }
+        let title = try XCTUnwrap(labels.first { !$0.isHidden && $0.text == lang("$agent_digest_title") })
+        let count = try XCTUnwrap(labels.first { $0 !== title && $0.text?.contains("12") == true })
+        for height in [size.height, size.height + 100] {
+            cell.frame.size = CGSize(width: 402, height: height)
+            cell.layoutIfNeeded()
+            let titleTop = title.convert(title.bounds, to: cell).minY
+            let avatarTop = cell.avatarView.convert(cell.avatarView.bounds, to: cell).minY
+            print("STREAMDIAG height \(height) title \(titleTop) avatar \(avatarTop) count \(count.frame)")
+            XCTAssertEqual(titleTop, avatarTop, accuracy: 4)
+        }
+        let titleFont = title.attributedText?.attribute(.font, at: 0, effectiveRange: nil) as? UIFont
+        XCTAssertEqual(count.font.pointSize, titleFont?.pointSize)
+    }
+
+    /// On the home the posts hide the host's tabs and toolbar as the user's finger scrolls down to older news and show
+    /// them as it scrolls back up, the chrome following the finger; as the finger lets go the chrome settles to the
+    /// state it is closer to, or the way a fling goes, and it comes back as the list reaches the newest. The band
+    /// under the header, the stuck capsule's place and the scroll button move with it.
+    func testTheHomesPostsHideTheChromeScrollingDownAndShowItScrollingUp() async throws {
+        _ = WalletResourcesBundle.bundle.load()
+        let items = (1...8).map { makeItem($0, longBody: true) }
+        let model = AgentNewsFeedModel(
+            client: NewsFeedUIClient(first: .success(.init(locale: "en", items: items))),
+            readState: AgentNewsReadState(userDefaults: makeDefaults())
+        )
+        let controller = AgentNewsFeedVC(model: model)
+        var settled: [CGFloat] = []
+        controller.onChromeProgressChange = { progress, isSettling in
+            if isSettling { settled.append(progress) }
+        }
+        controller.chromeTravel = 50
+        let window = present(controller)
+        defer { window.isHidden = true }
+        let collection = controller.collectionView
+        try await waitUntil {
+            collection.layoutIfNeeded()
+            return collection.contentSize.height > collection.bounds.height * 2
+        }
+        let startY = collection.contentOffset.y
+        func drag(to offsetY: CGFloat) {
+            collection.setContentOffset(CGPoint(x: 0, y: startY + offsetY), animated: false)
+        }
+        func letGo(velocity: CGFloat, targetY: CGFloat) {
+            var target = CGPoint(x: 0, y: startY + targetY)
+            controller.scrollViewWillEndDragging(
+                collection, withVelocity: CGPoint(x: 0, y: velocity), targetContentOffset: &target
+            )
+            controller.scrollViewDidEndDragging(collection, willDecelerate: false)
+        }
+
+        // A move quicker than the chrome follows frame by frame takes it there on the spring
+        controller.scrollViewWillBeginDragging(collection)
+        drag(to: 200)
+        XCTAssertEqual(controller.chromeProgress, 1)
+        XCTAssertEqual(settled, [1])
+        drag(to: 190)
+        drag(to: 180)
+        XCTAssertEqual(controller.chromeProgress, 0.6, accuracy: 0.01)
+        XCTAssertEqual(settled, [1])
+        letGo(velocity: 0, targetY: 180)
+        XCTAssertEqual(settled, [1, 1])
+
+        controller.scrollViewWillBeginDragging(collection)
+        drag(to: 170)
+        drag(to: 160)
+        drag(to: 150)
+        XCTAssertEqual(controller.chromeProgress, 0.4, accuracy: 0.01)
+        letGo(velocity: 0, targetY: 150)
+        XCTAssertEqual(settled, [1, 1, 0])
+
+        // A fling down hides the chrome however little the finger moved
+        controller.scrollViewWillBeginDragging(collection)
+        drag(to: 155)
+        letGo(velocity: 2, targetY: 800)
+        XCTAssertEqual(settled, [1, 1, 0, 1])
+        // Not scrolled by the finger, the posts keep the chrome as it is, until they reach the newest
+        drag(to: 300)
+        XCTAssertEqual(controller.chromeProgress, 1)
+        drag(to: 0)
+        XCTAssertEqual(settled, [1, 1, 0, 1, 0])
+
+        // The band under the header and the stuck day capsule's place rise with the header into the tabs' place, and
+        // the scroll button stays in the toolbar's row, which doesn't hide
+        let band = try XCTUnwrap(descendants(controller.view).first {
+            String(describing: type(of: $0)) == "NavigationBarEdgeEffectBackgroundView"
+        })
+        let capsuleContainer = try XCTUnwrap(controller.stickyDayCapsule.superview)
+        let button = controller.scrollToBottomButton
+        func frame(of view: UIView) -> CGRect { view.convert(view.bounds, to: controller.view) }
+        let bandBottom = frame(of: band).maxY
+        let capsuleTop = frame(of: capsuleContainer).minY
+        let buttonBottom = frame(of: button).maxY
+        let lift: CGFloat = 52
+        controller.setHeaderLift(lift)
+        XCTAssertEqual(frame(of: band).maxY, bandBottom - lift, accuracy: 0.5)
+        XCTAssertEqual(frame(of: capsuleContainer).minY, capsuleTop - lift, accuracy: 0.5)
+        XCTAssertEqual(frame(of: button).maxY, buttonBottom, accuracy: 0.5)
+        controller.setHeaderLift(lift / 2)
+        XCTAssertEqual(frame(of: band).maxY, bandBottom - lift / 2, accuracy: 0.5)
+        controller.setHeaderLift(0)
+        XCTAssertEqual(frame(of: band).maxY, bandBottom, accuracy: 0.5)
+        XCTAssertEqual(frame(of: button).maxY, buttonBottom, accuracy: 0.5)
+    }
+
+    /// The posts' newest day has no line, so its capsule stays away while the feed rests at its top, shows as the user
+    /// scrolls its posts under the header, and fades out as they come back
+    func testTheNewestDaysCapsuleShowsOnlyWhileItsPostsScrollUnderTheHeader() async throws {
+        _ = WalletResourcesBundle.bundle.load()
+        let items = (1...8).map { makeItem($0, longBody: true) }
+        let model = AgentNewsFeedModel(
+            client: NewsFeedUIClient(first: .success(.init(locale: "en", items: items))),
+            readState: AgentNewsReadState(userDefaults: makeDefaults())
+        )
+        let controller = AgentNewsFeedVC(model: model)
+        let window = present(controller)
+        defer { window.isHidden = true }
+        let collection = controller.collectionView
+        try await waitUntil {
+            collection.layoutIfNeeded()
+            return collection.contentSize.height > collection.bounds.height * 2
+        }
+        let capsule = controller.stickyDayCapsule
+        let startY = collection.contentOffset.y
+        XCTAssertEqual(capsule.alpha, 0)
+        controller.scrollViewWillBeginDragging(collection)
+        XCTAssertEqual(capsule.alpha, 0)
+        collection.setContentOffset(CGPoint(x: 0, y: startY + 300), animated: false)
+        XCTAssertEqual(capsule.alpha, 1)
+        // Back at the top, it fades out rather than vanishing
+        collection.setContentOffset(CGPoint(x: 0, y: startY), animated: false)
+        XCTAssertEqual(capsule.alpha, 0)
+        XCTAssertEqual(capsule.layer.animationKeys()?.isEmpty, false)
+    }
+
+    /// A post longer than ten lines, its headline's counted, ends with Expand, which shows it whole
+    func testALongPostEndsWithExpandWhichShowsItWhole() async throws {
+        _ = WalletResourcesBundle.bundle.load()
+        let model = AgentNewsFeedModel(
+            client: NewsFeedUIClient(first: .success(.init(locale: "en", items: [makeItem(1, longBody: true)]))),
+            readState: AgentNewsReadState(userDefaults: makeDefaults())
+        )
+        let controller = AgentNewsFeedVC(model: model)
+        let window = present(controller)
+        defer { window.isHidden = true }
+        let collection = try XCTUnwrap(descendants(controller.view).compactMap { $0 as? UICollectionView }.first)
+        func findPost() -> AgentNewsStreamCell? {
+            collection.layoutIfNeeded()
+            return collection.visibleCells.compactMap { $0 as? AgentNewsStreamCell }.first
+        }
+        try await waitUntil { findPost()?.isCollapsed == true }
+        let post = try XCTUnwrap(findPost())
+        let collapsedHeight = post.frame.height
+        let content = try XCTUnwrap(post.accessibilityElements?.first as? UIView)
+        XCTAssertEqual(content.accessibilityCustomActions?.map(\.name), [lang("Expand"), lang("More actions")])
+
+        let expand = try XCTUnwrap(content.accessibilityCustomActions?.first)
+        XCTAssertEqual(expand.actionHandler?(expand), true)
+        try await waitUntil { !post.isCollapsed && post.frame.height > collapsedHeight + 20 }
+        XCTAssertEqual(content.accessibilityCustomActions?.map(\.name), [lang("More actions")])
+    }
+
+    /// The posts that came since the user last read the feed show the unread dot, and the line under them tells the
+    /// user they read everything new
+    func testThePostsMarkTheNewOnesAndTheLineUnderThemSaysTheUserIsCaughtUp() async throws {
+        _ = WalletResourcesBundle.bundle.load()
+        let readState = AgentNewsReadState(userDefaults: makeDefaults())
+        readState.markRead(items: [makeItem(1)])
+        let model = AgentNewsFeedModel(
+            client: NewsFeedUIClient(first: .success(.init(locale: "en", items: [makeItem(2), makeItem(1)]))),
+            readState: readState
+        )
+        let controller = AgentNewsFeedVC(model: model)
+        let window = present(controller)
+        defer { window.isHidden = true }
+        let collection = try XCTUnwrap(descendants(controller.view).compactMap { $0 as? UICollectionView }.first)
+        func visibleCell(_ identifier: String) -> UICollectionViewCell? {
+            collection.layoutIfNeeded()
+            return collection.visibleCells.first { $0.accessibilityIdentifier == identifier }
+        }
+        func hasUnreadDot(_ cell: UICollectionViewCell) -> Bool {
+            descendants(cell).contains { $0 is AgentUnreadBadgeView && !$0.isHidden }
+        }
+        try await waitUntil {
+            visibleCell("AgentNewsStreamItem-1") != nil && visibleCell("AgentNewsUnreadDivider") != nil
+        }
+        let new = try XCTUnwrap(visibleCell("AgentNewsStreamItem-2"))
+        let read = try XCTUnwrap(visibleCell("AgentNewsStreamItem-1"))
+        let line = try XCTUnwrap(visibleCell("AgentNewsUnreadDivider") as? AgentNewsStreamDayCell)
+        XCTAssertTrue(hasUnreadDot(new))
+        XCTAssertFalse(hasUnreadDot(read))
+        // The dot stands in the middle of the capitals of the headline's first line
+        let dot = try XCTUnwrap(descendants(new).first { $0 is AgentUnreadBadgeView })
+        let headline = try XCTUnwrap(descendants(new).compactMap { $0 as? UILabel }.first { $0.text == "Headline 2" })
+        let font = try XCTUnwrap(headline.attributedText?.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)
+        let headlineTop = headline.convert(CGPoint.zero, to: new).y
+        // A round dot of its own size, which the row's free width doesn't stretch
+        XCTAssertEqual(dot.bounds.width, dot.intrinsicContentSize.width, accuracy: 0.5)
+        XCTAssertEqual(dot.bounds.width, dot.bounds.height, accuracy: 0.5)
+        XCTAssertEqual(
+            dot.convert(CGPoint(x: 0, y: dot.bounds.midY), to: new).y,
+            headlineTop + font.ascender - font.capHeight / 2,
+            accuracy: 1
+        )
+        XCTAssertEqual(line.accessibilityLabel, lang("$agent_news_all_caught_up"))
+        XCTAssertLessThan(new.frame.minY, line.frame.minY)
+        XCTAssertLessThan(line.frame.minY, read.frame.minY)
     }
 
     /// Quick repeated taps open one chat; a failed opening releases the tap, which opens the chat when repeated
@@ -967,7 +1035,7 @@ final class AgentNewsFeedUITests: XCTestCase {
         defer { window.isHidden = true }
         let collection = try XCTUnwrap(descendants(controller.view).compactMap { $0 as? UICollectionView }.first)
         try await waitUntil { !model.isLoading && model.digests.count == 1 }
-        let cell = try await revealCell("AgentNewsDigest-\(digest.id)", in: collection)
+        let cell = try await revealCell("AgentNewsStreamDigest-\(digest.id)", in: collection)
         let headline = try button("AgentNewsDigestHeadline-42", in: cell)
         let discuss = try button("AgentNewsDigestDiscussion-\(digest.id)", in: cell)
 

@@ -1,0 +1,246 @@
+@use "../../styles/mixins";
+
+@use "../agent/agentFollowupPill";
+
+@use "../agent/agentMark";
+
+// The design's `Tabs/Hover`: the main text color at 8% in both themes
+$highlightBackground: rgba(var(--color-black-rgb), 0.08);
+
+.root,
+.skeleton {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+
+  min-height: 3.5rem;
+  padding: 0.5625rem 0.75rem;
+  border-radius: 0.75rem;
+}
+
+.root {
+  --agent-label: #{agentMark.$lightLabelGradient};
+
+  cursor: var(--custom-cursor, pointer);
+
+  @include mixins.transition(background-color 150ms);
+
+  @media (hover: hover) {
+    &:hover {
+      background-color: $highlightBackground;
+    }
+  }
+}
+
+.singleLine {
+  min-height: 3.25rem;
+}
+
+.selected,
+.bestMatch {
+  background-color: $highlightBackground;
+}
+
+.agentBestMatch {
+  @include agentFollowupPill.followup-pill;
+
+  width: fit-content;
+  max-width: 100%;
+}
+
+// Follows the pill, so the Ask Agent best match takes this radius instead of the pill's own
+.bestMatch {
+  border-radius: var(--border-radius-default);
+}
+
+:global(html.theme-dark) .root {
+  --agent-label: #{agentMark.$darkSearchLabelGradient};
+}
+
+// On the dark theme the design shows the glow and the ring alone, over the background of the results
+:global(html.theme-dark) .agentBestMatch {
+  --followup-base: transparent;
+  --followup-sheen: none;
+}
+
+.icon {
+  display: flex;
+  flex: 0 0 1.5rem;
+  align-items: center;
+  justify-content: center;
+
+  width: 1.5rem;
+  height: 1.5rem;
+
+  color: var(--color-black);
+}
+
+.fontIcon {
+  font-size: 1.5rem;
+  line-height: 1;
+}
+
+.actionIcon {
+  color: var(--color-accent);
+}
+
+.addonGlyph {
+  display: flex;
+  color: var(--color-accent);
+
+  > svg {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+}
+
+.chatIcon {
+  font-size: 1.25rem;
+  line-height: 1.5rem;
+}
+
+.agentGlyphGradient {
+  background-image: var(--agent-label);
+}
+
+.nftImage,
+.appIcon,
+.settingIcon {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
+.nftImage {
+  border-radius: 0.25rem;
+}
+
+.appIcon {
+  overflow: hidden;
+  border-radius: 0.375rem;
+}
+
+.appImage {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.walletAvatar {
+  --wallet-avatar-size: 1.5rem;
+
+  padding-top: 0;
+  font-size: 0.5625rem;
+}
+
+.text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 0.125rem;
+
+  min-width: 0;
+}
+
+.title,
+.subtitle {
+  unicode-bidi: plaintext;
+  overflow: hidden;
+
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.title,
+.amount {
+  font-size: 0.9375rem;
+  font-weight: 650;
+  line-height: 1.25rem;
+  color: var(--color-black);
+}
+
+.subtitle,
+.value {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1rem;
+  color: var(--color-gray-2);
+}
+
+.agentTitle {
+  color: transparent;
+  overflow-wrap: anywhere;
+  white-space: normal;
+
+  background-image: var(--agent-label);
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+
+// A spam ticker can be as long as a sentence, so the column takes at most half of the row and cuts its text
+.end {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 0.125rem;
+  align-items: flex-end;
+
+  min-width: 0;
+  max-width: 50%;
+}
+
+.amount,
+.value,
+.endContent {
+  max-width: 100%;
+}
+
+.endText {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.openButton {
+  padding: 0.1875rem 0.625rem;
+  border-radius: 0.875rem;
+
+  font-size: 0.8125rem;
+  font-weight: 700;
+  line-height: 1.125rem;
+  color: var(--color-accent);
+
+  background-color: var(--color-accent-10o);
+}
+
+.skeleton {
+  --skeleton-background-color: var(--color-gray-4);
+}
+
+.skeletonIcon {
+  flex-shrink: 0;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+}
+
+.skeletonLines {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.skeletonTitle,
+.skeletonSubtitle {
+  height: 0.5rem;
+  border-radius: 0.25rem;
+}
+
+.skeletonTitle {
+  width: 6.5rem;
+}
+
+.skeletonSubtitle {
+  width: 11rem;
+}

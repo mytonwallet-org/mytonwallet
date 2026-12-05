@@ -18,7 +18,7 @@ interface OwnProps {
   onActionClick?: NoneToVoidFunction;
 }
 
-/** A notice of a trade form, in the look of the hints of the Buy / Sell screen */
+/** A notice of a trade form, in the colors of the hints of the Buy / Sell screen */
 function TradeNotice({
   ref, title, message, actionTitle, isWarning, isInformational, className, onActionClick,
 }: OwnProps) {
@@ -30,13 +30,19 @@ function TradeNotice({
     <div ref={ref} className={fullClassName}>
       <div className={styles.text}>
         {Boolean(title) && <span className={styles.title}>{title}</span>}
-        <span className={styles.message}>{message}</span>
+        <span className={styles.message}>
+          {message}
+          {Boolean(actionTitle) && (
+            <button
+              type="button"
+              className={buildClassName(styles.action, styles.trailingAction)}
+              onClick={onActionClick}
+            >
+              {actionTitle}
+            </button>
+          )}
+        </span>
       </div>
-      {Boolean(actionTitle) && (
-        <button type="button" className={styles.action} onClick={onActionClick}>
-          {actionTitle}
-        </button>
-      )}
     </div>
   );
 }

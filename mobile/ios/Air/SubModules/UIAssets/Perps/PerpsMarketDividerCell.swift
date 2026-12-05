@@ -3,11 +3,11 @@ import UIKit
 import WalletContext
 
 final class PerpsMarketDividerCell: UICollectionViewCell {
+    private let title = UILabel()
+
     override init(frame: CGRect) {
         super.init(frame: frame)
-        let title = UILabel()
         title.applyTextStyle(.body)
-        title.text = lang("Futures Market")
         title.textColor = .air.secondaryLabel
         title.textAlignment = .center
         title.adjustsFontSizeToFitWidth = true
@@ -32,4 +32,8 @@ final class PerpsMarketDividerCell: UICollectionViewCell {
         ])
     }
     @available(*, unavailable) required init?(coder: NSCoder) { nil }
+
+    func configure(title text: String) {
+        title.text = text
+    }
 }

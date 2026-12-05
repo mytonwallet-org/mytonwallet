@@ -63,7 +63,7 @@ final class HiddenBalanceLayoutTests: XCTestCase, ActivityCell.Delegate {
         let cell = WalletTokenCell(frame: CGRect(x: 0, y: 0, width: 300, height: 60))
         for hasBadge in [false, true] {
             cell.prepareForReuse()
-            cell.configure(with: MTokenBalance(tokenSlug: "Ethena USDe Staking", balance: 0, isStaking: false),
+            cell.configure(with: MTokenBalance(tokenId: "Ethena USDe Staking", balance: 0, isStaking: false),
                            animated: false,
                            badgeContent: hasBadge ? .tokenLabel(text: "4.76%", style: .regular) : nil,
                            stakingAccessoryContent: nil, isMultichain: false, isPinned: hasBadge)
@@ -101,7 +101,7 @@ final class HiddenBalanceLayoutTests: XCTestCase, ActivityCell.Delegate {
             let activity = ApiActivity.transaction(ApiTransactionActivity(
                 id: "spoiler-layout", kind: "transaction", externalMsgHashNorm: nil,
                 timestamp: 1_782_203_040_000, amount: 0, fromAddress: address, toAddress: address,
-                comment: nil, encryptedComment: nil, fee: 0, slug: "toncoin", isIncoming: true,
+                comment: nil, encryptedComment: nil, fee: 0, tokenId: "ton:native", isIncoming: true,
                 normalizedAddress: address, type: nil,
                 metadata: .init(name: "A very long recipient name", isScam: isScam, isMemoRequired: nil),
                 nft: nil, status: .confirmed

@@ -120,6 +120,7 @@ public final class UniversalSearchViewController: UIViewController, UICollection
         case openWebsite(id: String, title: String, subtitle: String)
         case google(id: String, query: String)
         case prompt(id: String, text: String)
+        case note(id: String, text: String)
 
         @MainActor init(_ item: UniversalSearchItem) {
             switch item.content {
@@ -180,6 +181,8 @@ public final class UniversalSearchViewController: UIViewController, UICollection
                 self = .google(id: item.id, query: query)
             case .prompt(let prompt):
                 self = .prompt(id: item.id, text: prompt.text)
+            case .note(let text):
+                self = .note(id: item.id, text: text)
             }
         }
     }
@@ -482,6 +485,15 @@ public final class UniversalSearchViewController: UIViewController, UICollection
             cell.configure(prompt)
         }
 
+        let noteRegistration = UICollectionView.CellRegistration<
+            UniversalSearchNoteCell,
+            ItemIdentifier
+        > { [weak self] cell, _, identifier in
+            guard let item = self?.itemsByIdentifier[identifier],
+                  case .note(let text) = item.content else { return }
+            cell.configure(text: text)
+        }
+
         dataSource = UICollectionViewDiffableDataSource<String, ItemIdentifier>(
             collectionView: collectionView
         ) { [weak self] collectionView, indexPath, identifier in
@@ -522,6 +534,12 @@ public final class UniversalSearchViewController: UIViewController, UICollection
             case .prompt:
                 cell = collectionView.dequeueConfiguredReusableCell(
                     using: promptRegistration,
+                    for: indexPath,
+                    item: identifier
+                )
+            case .note:
+                cell = collectionView.dequeueConfiguredReusableCell(
+                    using: noteRegistration,
                     for: indexPath,
                     item: identifier
                 )
@@ -785,7 +803,7 @@ public final class UniversalSearchViewController: UIViewController, UICollection
             section = promptPagesSection(
                 items: model.items,
                 rowsPerPage: max(1, rowsPerPage),
-                maximumColumnWidth: pageWidth
+                maximumItemWidth: pageWidth
             )
         }
 
@@ -866,45 +884,36 @@ public final class UniversalSearchViewController: UIViewController, UICollection
         return section
     }
 
+    /// Rows of prompts that scroll sideways together. The prompts go down the first column, then the next, and each
+    /// row packs its own prompts, so a long prompt doesn't widen the others of its column.
     private func promptPagesSection(
         items: [UniversalSearchItem],
         rowsPerPage: Int,
-        maximumColumnWidth: CGFloat
+        maximumItemWidth: CGFloat
     ) -> NSCollectionLayoutSection {
         let rowHeight = UniversalSearchPromptCell.height
         let rowSpacing: CGFloat = 12
-        let columnSpacing: CGFloat = 20
-        let rows = max(1, rowsPerPage)
+        let itemSpacing: CGFloat = 20
+        let populatedRows = max(1, min(rowsPerPage, items.count))
         let itemWidths = items.map { item -> CGFloat in
-            guard case .prompt(let prompt) = item.content else { return maximumColumnWidth }
-            return UniversalSearchPromptCell.width(for: prompt.text, maximumWidth: maximumColumnWidth)
+            guard case .prompt(let prompt) = item.content else { return maximumItemWidth }
+            return UniversalSearchPromptCell.width(for: prompt.text, maximumWidth: maximumItemWidth)
         }
-        let columnCount = max(1, Int(ceil(Double(items.count) / Double(rows))))
-        let columnWidths = (0..<columnCount).map { columnIndex -> CGFloat in
-            let start = columnIndex * rows
-            let end = min(start + rows, itemWidths.count)
-            return start < end ? itemWidths[start..<end].max() ?? 1 : 1
-        }
-        var columnOrigins: [CGFloat] = []
-        var nextColumnOrigin: CGFloat = 0
-        for columnWidth in columnWidths {
-            columnOrigins.append(nextColumnOrigin)
-            nextColumnOrigin += columnWidth + columnSpacing
-        }
-        let totalWidth = max(1, nextColumnOrigin - columnSpacing)
-        let populatedRows = max(1, min(rows, items.count))
-        let totalHeight = rowHeight * CGFloat(populatedRows)
-            + rowSpacing * CGFloat(max(0, populatedRows - 1))
+        var rowEnds = [CGFloat](repeating: 0, count: populatedRows)
         let customItems = itemWidths.enumerated().map { index, width in
-            let column = index / rows
-            let row = index % rows
-            return NSCollectionLayoutGroupCustomItem(frame: CGRect(
-                x: columnOrigins[column],
+            let row = index % populatedRows
+            let frame = CGRect(
+                x: rowEnds[row],
                 y: CGFloat(row) * (rowHeight + rowSpacing),
                 width: width,
                 height: rowHeight
-            ))
+            )
+            rowEnds[row] = frame.maxX + itemSpacing
+            return NSCollectionLayoutGroupCustomItem(frame: frame)
         }
+        let totalWidth = max(1, (rowEnds.max() ?? 0) - itemSpacing)
+        let totalHeight = rowHeight * CGFloat(populatedRows)
+            + rowSpacing * CGFloat(max(0, populatedRows - 1))
         let group = NSCollectionLayoutGroup.custom(
             layoutSize: NSCollectionLayoutSize(
                 widthDimension: .absolute(totalWidth),

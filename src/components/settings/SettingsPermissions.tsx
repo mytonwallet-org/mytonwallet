@@ -1,7 +1,7 @@
 import React, { memo, useEffect, useMemo, useState } from '../../lib/teact/teact';
 import { withGlobal } from '../../global';
 
-import type { ApiChain } from '../../api/types';
+import type { ApiChain, ApiTokenWithPrice } from '../../api/types';
 import type { ApiTonPlugin, ApiWalletPermission } from '../../api/types/misc';
 import type { Account } from '../../global/types';
 import type { TabWithProperties } from '../ui/TabList';
@@ -11,6 +11,7 @@ import {
   selectCurrentAccount,
   selectCurrentAccountId,
 } from '../../global/selectors';
+import { getAssetAmountFractionDigits } from '../../util/assetPrecision';
 import buildClassName from '../../util/buildClassName';
 import { getChainConfig, getChainTitle, getOrderedAccountChains } from '../../util/chain';
 import { toDecimal } from '../../util/decimals';
@@ -47,12 +48,14 @@ interface OwnProps {
 interface StateProps {
   accountId?: string;
   byChain?: Account['byChain'];
+  tokensByTokenId?: Record<string, ApiTokenWithPrice>;
 }
 
 function SettingsPermissions({
   isActive,
   accountId,
   byChain,
+  tokensByTokenId,
   onBackClick,
 }: OwnProps & StateProps) {
   const lang = useLang();
@@ -99,7 +102,7 @@ function SettingsPermissions({
 
         return !(
           item.kind === 'approval'
-          && item.tokenSlug === permission.tokenSlug
+          && item.tokenId === permission.tokenId
           && item.spenderAddress === permission.spenderAddress
         );
       })
@@ -196,12 +199,19 @@ function SettingsPermissions({
     const isUnlimited = approval.isUnlimited;
     const amountStr = isUnlimited
       ? lang('Unlimited')
-      : formatCurrency(toDecimal(BigInt(approval.allowance), approval.tokenDecimals), approval.tokenSymbol);
+      : formatCurrency(
+        toDecimal(BigInt(approval.allowance), approval.tokenDecimals),
+        approval.tokenSymbol,
+        getAssetAmountFractionDigits(
+          tokensByTokenId?.[approval.tokenId] ?? {},
+          toDecimal(BigInt(approval.allowance), approval.tokenDecimals),
+        ),
+      );
 
     const spenderLabel = approval.spenderName ?? shortenAddress(approval.spenderAddress);
 
     const fakeToken = {
-      slug: approval.tokenSlug,
+      tokenId: approval.tokenId,
       name: approval.tokenName,
       symbol: approval.tokenSymbol,
       image: approval.tokenImage,
@@ -211,7 +221,7 @@ function SettingsPermissions({
 
     return (
       <div
-        key={`${approval.tokenSlug}:${approval.spenderAddress}`}
+        key={`${approval.tokenId}:${approval.spenderAddress}`}
         className={styles.item}
         onClick={() => handlePermissionClick(approval)}
       >
@@ -316,6 +326,7 @@ export default memo(
     return {
       accountId: selectCurrentAccountId(global),
       byChain: account?.byChain,
+      tokensByTokenId: global.tokenInfo.byTokenId,
     };
   })(SettingsPermissions),
 );

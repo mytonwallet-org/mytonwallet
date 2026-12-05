@@ -8,7 +8,7 @@ import { excludeModules } from './excludeModules';
 import { vendoredModules } from './vendoredModules';
 
 export const ROOT_DIR = path.resolve(__dirname, '..');
-const LIB_DIR = path.join(ROOT_DIR, 'src/lib');
+export const LIB_DIR = path.join(ROOT_DIR, 'src/lib');
 
 // Browserslist names of the engines that Oxc can compile for, mapped to Oxc's names. Browsers missing here,
 // such as Opera Mobile, have their own version numbers and are covered by the Chromium entries.
@@ -42,7 +42,7 @@ const NODE_GLOBALS: Record<string, string | [string, string]> = {
 const GLOBAL_DEFINE = { global: 'globalThis' };
 
 // Non-English BIP39 word lists are loaded by `bip39` inside `try` and are never used by the app
-const EXCLUDED_MODULES = /\/wordlists\/(?!english).*\.json$/;
+export const EXCLUDED_MODULES = /\/wordlists\/(?!english).*\.json$/;
 
 interface BaseConfigOptions {
   mode: string;
@@ -61,7 +61,7 @@ interface BaseConfigOptions {
  * `Buffer`/`process` injection.
  *
  * Output stays flat with `name.hash.ext` file names. `deploy/copy_to_dist.sh` deletes `assets/`, the
- * immutable caching rule in `_headers` matches `/*.*.*`, and the stack trace resolver expects a map
+ * immutable caching rule in `_headers` matches `/*\.*\.*`, and the stack trace resolver expects a map
  * next to each script.
  */
 export function createBaseConfig({
@@ -206,7 +206,7 @@ function compareVersions(a: string, b: string) {
  * On import, Dexie only registers itself in a global to detect two copies in one app. The vendored CommonJS
  * libraries only define their exports, but look side-effectful after `vendoredModules` wraps them.
  */
-function getModuleSideEffects(id: string) {
+export function getModuleSideEffects(id: string) {
   return /[\\/]node_modules[\\/]dexie[\\/]|[\\/]src[\\/]lib[\\/]((aes-js|noble-ed25519)[\\/]|quantize\.js$)/.test(id)
     ? false
     : undefined;
@@ -223,7 +223,7 @@ function nodeGlobalsInDev(): Plugin[] {
   let define: Record<string, string>;
 
   return [{
-    name: 'mtw:define-in-dev',
+    name: 'mw:define-in-dev',
     apply: 'serve',
     enforce: 'post',
     configResolved(config) {
@@ -241,7 +241,7 @@ function nodeGlobalsInDev(): Plugin[] {
       },
     },
   }, {
-    name: 'mtw:inject-node-globals',
+    name: 'mw:inject-node-globals',
     apply: 'serve',
     enforce: 'post',
     transform: {

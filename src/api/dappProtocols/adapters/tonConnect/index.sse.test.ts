@@ -1,6 +1,7 @@
 import nacl from 'tweetnacl';
 
 import type { ApiSseDeliveryState } from '../../../types';
+import type { StoredDappConnection } from '../../storage';
 
 import { createTonConnectAdapter } from './index';
 
@@ -278,6 +279,70 @@ describe('TonConnectAdapter SSE delivery', () => {
 
     expect(mockStorage.state?.cursor).toBe('11');
   });
+
+  it('acknowledges a dapp disconnect without emitting a wallet disconnect event', async () => {
+    const { source } = await createAdapter();
+
+    await source.emit('11', 'disconnect', []);
+
+    expect(jest.requireMock('../../../methods/dapps').deleteDapp).toHaveBeenCalledWith(
+      MOCK_ACCOUNT_ID, MOCK_DAPP_URL, mockSseOptions.appClientId, true,
+    );
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(decryptResponse(mockFetch.mock.calls[0], dappKeys.secretKey)).toEqual({ id: '11', result: {} });
+  });
+
+  it('notifies only the removed session when a site has multiple connections', async () => {
+    const otherWalletKeys = nacl.box.keyPair();
+    const otherDapp = {
+      ...mockStoredDapp,
+      sse: {
+        clientId: toHex(otherWalletKeys.publicKey),
+        appClientId: toHex(otherDappKeys.publicKey),
+        secretKey: toHex(otherWalletKeys.secretKey),
+        lastOutputId: 4,
+      },
+    };
+    jest.requireMock('../../../methods/dapps').getDappsState.mockResolvedValueOnce({
+      [MOCK_ACCOUNT_ID]: {
+        [MOCK_DAPP_URL]: {
+          [mockSseOptions.appClientId]: mockStoredDapp,
+          [otherDapp.sse.appClientId]: otherDapp,
+        },
+      },
+    });
+    const { adapter } = await createAdapter();
+
+    await adapter.closeRemoteConnection(MOCK_ACCOUNT_ID, otherDapp);
+
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    const requestUrl = new URL(mockFetch.mock.calls[0][0]);
+    expect(requestUrl.searchParams.get('client_id')).toBe(otherDapp.sse.clientId);
+    expect(requestUrl.searchParams.get('to')).toBe(otherDapp.sse.appClientId);
+    expect(decryptResponse(mockFetch.mock.calls[0], otherDappKeys.secretKey)).toEqual({
+      event: 'disconnect', id: 5, payload: {},
+    });
+  });
+
+  it('notifies the stored session even when it is not in the active bridge subscription', async () => {
+    const adapter = createTonConnectAdapter();
+
+    await adapter.closeRemoteConnection(MOCK_ACCOUNT_ID, mockStoredDapp);
+
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(decryptResponse(mockFetch.mock.calls[0], dappKeys.secretKey)).toEqual({
+      event: 'disconnect', id: 1, payload: {},
+    });
+  });
+
+  it('does not disconnect an SSE session when removing a same-site injected connection', async () => {
+    const { adapter } = await createAdapter();
+    const injectedDapp: StoredDappConnection = { ...mockStoredDapp, sse: undefined };
+
+    await adapter.closeRemoteConnection(MOCK_ACCOUNT_ID, injectedDapp);
+
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
 });
 
 describe('TonConnectAdapter deep link return URL', () => {
@@ -316,3 +381,12 @@ describe('TonConnectAdapter deep link return URL', () => {
     expect(await getDisconnectedUrl(ret)).toBe(ret);
   });
 });
+
+function decryptResponse([url, init]: [URL, RequestInit], secretKey: Uint8Array) {
+  const encrypted = Buffer.from(init.body as string, 'base64');
+  const clientId = new URL(url).searchParams.get('client_id')!;
+  const plaintext = nacl.box.open(
+    encrypted.subarray(24), encrypted.subarray(0, 24), Buffer.from(clientId, 'hex'), secretKey,
+  )!;
+  return JSON.parse(Buffer.from(plaintext).toString());
+}

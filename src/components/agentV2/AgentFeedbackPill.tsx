@@ -1,7 +1,7 @@
 import React, {
   memo, useEffect, useLayoutEffect, useRef, useState,
 } from '../../lib/teact/teact';
-import { addExtraClass, removeExtraClass, setExtraStyles } from '../../lib/teact/teact-dom';
+import { removeExtraClass, setExtraStyles } from '../../lib/teact/teact-dom';
 import { getActions } from '../../global';
 
 import type { AgentAnswerFeedbackV2 } from '../../api/agentV2/protocol/types';
@@ -153,8 +153,6 @@ function AgentFeedbackPill({
       return;
     }
 
-    const icon = getOptionIcon(reaction);
-    if (icon) addExtraClass(icon, styles.iconFlown);
     stopFlightRef.current = startAgentFeedbackFlight(messageId, {
       reaction,
       getCloudIcon: () => getOptionIcon(reaction),

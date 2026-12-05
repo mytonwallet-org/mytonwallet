@@ -23,6 +23,7 @@ public enum SearchEntityKind: String, CaseIterable, Codable, Hashable, Sendable 
     case collection
     case application
     case futuresMarket
+    case addonItem
     case wallet
     case walletAction
     case setting

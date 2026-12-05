@@ -1,5 +1,8 @@
 import { wordlist } from '@ton/crypto/dist/mnemonic/wordlist';
 
+// The bug report's secret guard loads this file alone from source (`autopilot/intake/core/guard.mjs`), so it imports
+// nothing but the wordlist
+
 // The shortest recovery phrase; shorter runs of wordlist words occur in ordinary text
 const MIN_PHRASE_WORDS = 12;
 // A mistyped word stays part of the phrase: up to this many words outside the wordlist, inside the phrase or at its ends
@@ -13,6 +16,10 @@ const LEADING_NUMBER_PATTERN = /(?:^|\D)([#(]?\d{1,2}[.):]?\s*)$/u;
 const SENTENCE_END_PATTERN = /[.!?…]\s/u;
 const CAPITALIZED_WORD_PATTERN = /^\p{Lu}\p{Ll}/u;
 const LIST_NUMBER_PATTERN = /[#(]?\d{1,2}[.):]/gu;
+// `PRIVATE_KEY_HEX_LENGTH` of the config, which this file can't import
+const PRIVATE_KEY_HEX_LENGTH = 64;
+// The private key the app imports, as many hex digits as it has and not a part of a longer run, also after `0x`
+const PRIVATE_KEY_PATTERN = new RegExp(`(?:^|[^\\da-f])[\\da-f]{${PRIVATE_KEY_HEX_LENGTH}}(?![\\da-f])`, 'i');
 
 export const DEFAULT_SECRET_PHRASE_PLACEHOLDER = '[secret words removed and not sent]';
 
@@ -105,6 +112,14 @@ export function removeSecretPhrases(text: string, wordList: ReadonlySet<string>,
 /** Whether the text holds a recovery phrase that `removeSecretPhrases` replaces */
 export function hasSecretPhrase(text: string, wordList: ReadonlySet<string>) {
   return removeSecretPhrases(text, wordList, '') !== text;
+}
+
+/**
+ * Whether the text holds a private key as the app imports it. A transaction hash is written the same way, so the text
+ * keeps it, and the user decides whether it goes
+ */
+export function hasPrivateKey(text: string) {
+  return PRIVATE_KEY_PATTERN.test(text);
 }
 
 function isMistypedWord(token: Token, wordList: ReadonlySet<string>) {

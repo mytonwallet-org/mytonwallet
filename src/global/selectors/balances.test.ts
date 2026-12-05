@@ -10,8 +10,8 @@ const ACCOUNT_B = 'mainnet-1';
 const ONE_TON = 1_000_000_000n; // 1 TON, 9 decimals
 
 const TOKEN_INFO = {
-  bySlug: {
-    [TONCOIN.slug]: { ...TONCOIN, priceUsd: 5, percentChange24h: 0 },
+  byTokenId: {
+    [TONCOIN.tokenId]: { ...TONCOIN, priceUsd: 5, percentChange24h: 0 },
   },
 } as GlobalState['tokenInfo'];
 
@@ -23,7 +23,7 @@ const BASE_CURRENCY: ApiBaseCurrency = 'USD';
 function buildByAccountId(tonByAccount: Record<string, bigint>) {
   const byAccountId: Record<string, unknown> = {};
   for (const accountId of Object.keys(tonByAccount)) {
-    byAccountId[accountId] = { balances: { bySlug: { [TONCOIN.slug]: tonByAccount[accountId] } } };
+    byAccountId[accountId] = { balances: { byTokenId: { [TONCOIN.tokenId]: tonByAccount[accountId] } } };
   }
   return byAccountId as GlobalState['byAccountId'];
 }
@@ -65,9 +65,9 @@ describe('selectMultipleAccountsBalances', () => {
     const byAccountId1 = buildByAccountId({ [ACCOUNT_A]: ONE_TON, [ACCOUNT_B]: 2n * ONE_TON });
     const first = select([ACCOUNT_A, ACCOUNT_B], byAccountId1);
 
-    // New top-level reference; account B keeps its previous `balances.bySlug` object, A changes.
+    // New top-level reference; account B keeps its previous `balances.byTokenId` object, A changes.
     const byAccountId2 = {
-      [ACCOUNT_A]: { balances: { bySlug: { [TONCOIN.slug]: 3n * ONE_TON } } },
+      [ACCOUNT_A]: { balances: { byTokenId: { [TONCOIN.tokenId]: 3n * ONE_TON } } },
       [ACCOUNT_B]: byAccountId1[ACCOUNT_B],
     } as GlobalState['byAccountId'];
     const second = select([ACCOUNT_A, ACCOUNT_B], byAccountId2);

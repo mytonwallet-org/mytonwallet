@@ -75,12 +75,12 @@ struct ActivityPreviewViewModelTests {
     @Test @MainActor
     func `only metadata for displayed activity tokens changes the presentation`() {
         let visible = activity(id: "visible")
-        let originalToken = ApiToken(slug: "toncoin", name: "Toncoin", symbol: "TON", decimals: 9, chain: .ton)
-        let old = presentation([visible], tokens: ["toncoin": originalToken])
-        var tokens = ["toncoin": originalToken, "unrelated": originalToken]
+        let originalToken = ApiToken(tokenId: "ton:native", name: "Toncoin", symbol: "TON", decimals: 9, chain: .ton)
+        let old = presentation([visible], tokens: ["ton:native": originalToken])
+        var tokens = ["ton:native": originalToken, "unrelated": originalToken]
         tokens["unrelated"]?.image = "new-icon"
         #expect(old == presentation([visible], tokens: tokens))
-        tokens["toncoin"]?.image = "new-icon"
+        tokens["ton:native"]?.image = "new-icon"
         #expect(old != presentation([visible], tokens: tokens))
         #expect(presentation([visible]) != old)
     }
@@ -153,7 +153,7 @@ struct ActivityPreviewViewModelTests {
             comment: comment,
             encryptedComment: nil,
             fee: 0,
-            slug: "toncoin",
+            tokenId: "ton:native",
             isIncoming: isIncoming,
             normalizedAddress: nil,
             type: nil,

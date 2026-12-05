@@ -8,15 +8,15 @@ import { getAccountStates } from './toncenter';
 
 export async function updateTokenHashes(
   network: ApiNetwork,
-  tokenSlugs: string[],
+  tokenIds: string[],
   sendUpdateTokens?: NoneToVoidFunction,
   signal?: AbortSignal,
 ) {
   await raceWithAbortSignal(tokensPreload.promise, signal);
-  const cachedTokens = getTokensCache().bySlug;
+  const cachedTokens = getTokensCache().byTokenId;
 
-  const tokensToFetch = tokenSlugs.reduce<ApiTokenWithPrice[]>((tokensToFetch, tokenSlug) => {
-    const token = cachedTokens[tokenSlug];
+  const tokensToFetch = tokenIds.reduce<ApiTokenWithPrice[]>((tokensToFetch, tokenId) => {
+    const token = cachedTokens[tokenId];
 
     if (
       token

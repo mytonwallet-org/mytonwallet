@@ -35,9 +35,25 @@ public class TokenSelectionVC: WViewController {
         }
     }
 
+    /// A balance held outside the wallet, such as one at a trading venue, listed first under `title`
+    public struct ExternalBalance {
+        public let title: String
+        public let token: ApiToken
+        public let balance: BigInt
+        public let onSelect: () -> Void
+
+        public init(title: String, token: ApiToken, balance: BigInt, onSelect: @escaping () -> Void) {
+            self.title = title
+            self.token = token
+            self.balance = balance
+            self.onSelect = onSelect
+        }
+    }
+
     // MARK: - Diffable Data Source Types
-    
+
     private enum Section: Hashable {
+        case external(String)
         case fiat
         case myAssets
         case stablecoins
@@ -47,6 +63,8 @@ public class TokenSelectionVC: WViewController {
 
         var title: String {
             switch self {
+            case .external(let title):
+                title
             case .myAssets:
                 lang("My")
             case .popular:
@@ -62,18 +80,21 @@ public class TokenSelectionVC: WViewController {
     }
     
     private enum Item: Hashable {
+        case externalBalance(String)
         case fiatCurrency(MBaseCurrency)
         case walletToken(MTokenBalance)
         case apiToken(ApiToken, Section)
-        
+
         static func == (lhs: Item, rhs: Item) -> Bool {
             switch (lhs, rhs) {
+            case (.externalBalance(let l), .externalBalance(let r)):
+                return l == r
             case (.fiatCurrency(let l), .fiatCurrency(let r)):
                 return l == r
             case (.walletToken(let l), .walletToken(let r)):
-                return l.tokenSlug == r.tokenSlug
+                return l.tokenId == r.tokenId
             case (.apiToken(let lToken, let lSection), .apiToken(let rToken, let rSection)):
-                return lToken.slug == rToken.slug && lSection == rSection
+                return lToken.tokenId == rToken.tokenId && lSection == rSection
             default:
                 return false
             }
@@ -81,15 +102,18 @@ public class TokenSelectionVC: WViewController {
         
         func hash(into hasher: inout Hasher) {
             switch self {
+            case .externalBalance(let tokenId):
+                hasher.combine("external")
+                hasher.combine(tokenId)
             case .fiatCurrency(let currency):
                 hasher.combine("fiat")
                 hasher.combine(currency)
             case .walletToken(let token):
                 hasher.combine("wallet")
-                hasher.combine(token.tokenSlug)
+                hasher.combine(token.tokenId)
             case .apiToken(let token, let section):
                 hasher.combine("api")
-                hasher.combine(token.slug)
+                hasher.combine(token.tokenId)
                 hasher.combine(section)
             }
         }
@@ -99,8 +123,8 @@ public class TokenSelectionVC: WViewController {
     
     private weak var delegate: TokenSelectionVCDelegate?
     private var forceAvailable: String?
-    private let disabledTokenSlug: String?
-    private let extraWalletTokenSlugs: [String]
+    private let disabledTokenId: String?
+    private let extraWalletTokenIds: [String]
     private var otherSymbolOrMinterAddress: String?
     private let showMyAssets: Bool
     private let showOnlyMyAssets: Bool
@@ -108,7 +132,9 @@ public class TokenSelectionVC: WViewController {
     private let isModal: Bool
     private let onlySupportedChains: Bool
     private let chainFilter: ApiChain?
+    private let allowedTokenIds: Set<String>?
     private let fiatOptions: [FiatOption]
+    private let externalBalances: [ExternalBalance]
     private let isTokenTrade: Bool
     private var availablePairs: [MPair]?
     private let log = Log()
@@ -139,8 +165,8 @@ public class TokenSelectionVC: WViewController {
     // MARK: - Init
     
     public init(forceAvailable: String? = nil,
-                disabledTokenSlug: String? = nil,
-                extraWalletTokenSlugs: [String] = [],
+                disabledTokenId: String? = nil,
+                extraWalletTokenIds: [String] = [],
                 otherSymbolOrMinterAddress: String? = nil,
                 showMyAssets: Bool = true,
                 showOnlyMyAssets: Bool = false,
@@ -150,11 +176,13 @@ public class TokenSelectionVC: WViewController {
                 isModal: Bool,
                 onlySupportedChains: Bool,
                 chainFilter: ApiChain? = nil,
+                allowedTokenIds: Set<String>? = nil,
                 fiatOptions: [FiatOption] = [],
+                externalBalances: [ExternalBalance] = [],
                 isTokenTrade: Bool = false) {
         self.forceAvailable = forceAvailable
-        self.disabledTokenSlug = disabledTokenSlug
-        self.extraWalletTokenSlugs = extraWalletTokenSlugs
+        self.disabledTokenId = disabledTokenId
+        self.extraWalletTokenIds = extraWalletTokenIds
         self.otherSymbolOrMinterAddress = otherSymbolOrMinterAddress
         self.showMyAssets = showMyAssets
         self.showOnlyMyAssets = showOnlyMyAssets
@@ -163,7 +191,9 @@ public class TokenSelectionVC: WViewController {
         self.isModal = isModal
         self.onlySupportedChains = onlySupportedChains
         self.chainFilter = chainFilter
+        self.allowedTokenIds = allowedTokenIds
         self.fiatOptions = fiatOptions
+        self.externalBalances = externalBalances
         self.isTokenTrade = isTokenTrade
         super.init(nibName: nil, bundle: nil)
         self.title = title
@@ -191,7 +221,7 @@ public class TokenSelectionVC: WViewController {
             activityIndicatorView?.startAnimating(animated: true)
             Task {
                 do {
-                    let pairs = try await Api.swapGetPairs(symbolOrMinter: otherSymbolOrMinterAddress)
+                    let pairs = try await Api.swapGetPairs(tokenId: otherSymbolOrMinterAddress)
                     availablePairs = pairs
                 } catch {
                     log.error("failed to load swap pairs \(error, .public)")
@@ -247,7 +277,7 @@ public class TokenSelectionVC: WViewController {
         contentView = TokenPickerContentView(parent: self) { [unowned self] category in
             makeCollectionView(for: category)
         }
-        contentView.searchBar.onTextChange = { [weak self] text in
+        contentView.onSearchTextChange = { [weak self] text in
             guard let self else { return }
             keyword = text
             filterTokens()
@@ -310,37 +340,43 @@ public class TokenSelectionVC: WViewController {
     
     private func configure(cell: TokenCell, for item: Item, at indexPath: IndexPath) {
         switch item {
+        case .externalBalance(let tokenId):
+            if let option = externalBalances.first(where: { $0.token.tokenId == tokenId }) {
+                cell.configure(with: option.token, balance: option.balance, isAvailable: true, secondaryAmountMode: secondaryAmountMode) {
+                    option.onSelect()
+                }
+            }
         case .fiatCurrency(let currency):
             if let option = fiatOptions.first(where: { $0.currency == currency }) {
                 cell.configure(currency: currency, onSelect: option.onSelect)
             }
         case .walletToken(let token):
-            let isAvailable = isTokenAvailable(slug: token.tokenSlug)
+            let isAvailable = isTokenAvailable(tokenId: token.tokenId)
             cell.configure(
                 with: token,
                 isAvailable: isAvailable,
                 secondaryAmountMode: secondaryAmountMode
             ) { [weak self] in
-                guard let self, isTokenAvailable(slug: token.tokenSlug) else { return }
-                recordSearchSelection(tokenSlug: token.tokenSlug)
+                guard let self, isTokenAvailable(tokenId: token.tokenId) else { return }
+                recordSearchSelection(tokenId: token.tokenId)
                 delegate?.didSelect(token: token)
                 navigationController?.popViewController(animated: true)
             }
             
         case .apiToken(let token, _):
-            let isAvailable = isTokenAvailable(slug: token.slug)
-            let tokenSlug = token.slug
+            let isAvailable = isTokenAvailable(tokenId: token.tokenId)
+            let tokenId = token.tokenId
             cell.configure(
                 with: token,
-                balance: $account.balances[token.slug] ?? 0,
+                balance: $account.balances[token.tokenId] ?? 0,
                 isAvailable: isAvailable,
                 secondaryAmountMode: secondaryAmountMode
             ) { [weak self] in
-                guard let self, isTokenAvailable(slug: token.slug) else { return }
-                recordSearchSelection(tokenSlug: token.slug)
+                guard let self, isTokenAvailable(tokenId: token.tokenId) else { return }
+                recordSearchSelection(tokenId: token.tokenId)
                 if shouldSaveSelectedApiToken {
                     AssetsAndActivityDataStore.update(accountId: account.id, update: { settings in
-                        settings.saveImportedToken(slug: tokenSlug)
+                        settings.saveImportedToken(tokenId: tokenId)
                     })
                 }
                 delegate?.didSelect(token: token)
@@ -349,17 +385,17 @@ public class TokenSelectionVC: WViewController {
         }
     }
     
-    private func isTokenAvailable(slug: String) -> Bool {
-        if slug == disabledTokenSlug {
+    private func isTokenAvailable(tokenId: String) -> Bool {
+        if tokenId == disabledTokenId {
             return false
         }
-        if slug == forceAvailable {
+        if tokenId == forceAvailable {
             return true
         }
         if otherSymbolOrMinterAddress == nil {
             return true
         }
-        return availablePairs?.contains { $0.slug == slug } ?? false
+        return availablePairs?.contains { $0.tokenId == tokenId } ?? false
     }
     
     private func updateTheme() {
@@ -370,9 +406,9 @@ public class TokenSelectionVC: WViewController {
         tokenSearchNeedsUpdate = true
         walletTokens = showMyAssets ? $account.walletTokens ?? [] : []
         guard showMyAssets else { return }
-        for slug in extraWalletTokenSlugs where walletTokens.contains(where: { $0.tokenSlug == slug }) == false {
-            guard TokenStore.getToken(slug: slug) != nil else { continue }
-            walletTokens.append(MTokenBalance(tokenSlug: slug, balance: 0, isStaking: false))
+        for tokenId in extraWalletTokenIds where walletTokens.contains(where: { $0.tokenId == tokenId }) == false {
+            guard TokenStore.getToken(tokenId: tokenId) != nil else { continue }
+            walletTokens.append(MTokenBalance(tokenId: tokenId, balance: 0, isStaking: false))
         }
     }
     
@@ -386,7 +422,7 @@ public class TokenSelectionVC: WViewController {
         }
         
         showingWalletTokens = (isTokenTrade ? ownedTradeTokens : walletTokens).filter { token in
-            guard let apiToken = TokenStore.tokens[token.tokenSlug] else { return false }
+            guard allowedTokenIds?.contains(token.tokenId) != false, let apiToken = TokenStore.tokens[token.tokenId] else { return false }
             guard shouldIncludeChain(apiToken.chain) else { return false }
             if !isTokenTrade, myAssetsDisplayMode == .swap, (apiToken.price ?? 0) == 0 {
                 return false
@@ -399,36 +435,38 @@ public class TokenSelectionVC: WViewController {
         } else {
             TokenStore.swapAssets ?? []
         }
-        let eligibleAssets = showOnlyMyAssets ? [] : sourceAssets.filter { shouldIncludeChain($0.chain) }
+        let eligibleAssets = showOnlyMyAssets ? [] : sourceAssets.filter {
+            allowedTokenIds?.contains($0.tokenId) != false && shouldIncludeChain($0.chain)
+        }
         contentView.updateCategories(TokenPickerCategory.getAvailableCategories(
-            tokenSlugs: showingWalletTokens.map(\.tokenSlug) + eligibleAssets.map(\.slug),
+            tokenIds: showingWalletTokens.map(\.tokenId) + eligibleAssets.map(\.tokenId),
             hasFiat: !fiatOptions.isEmpty
         ))
         showingStablecoins = []
         if !keyword.isEmpty {
-            let balancesBySlug = Dictionary(
-                showingWalletTokens.map { ($0.tokenSlug, $0) },
+            let balancesByTokenId = Dictionary(
+                showingWalletTokens.map { ($0.tokenId, $0) },
                 uniquingKeysWith: { first, _ in first }
             )
-            let assetsBySlug = Dictionary(
-                eligibleAssets.map { ($0.slug, $0) },
+            let assetsByTokenId = Dictionary(
+                eligibleAssets.map { ($0.tokenId, $0) },
                 uniquingKeysWith: { first, _ in first }
             )
             if tokenSearchNeedsUpdate {
-                let candidates = showingWalletTokens.compactMap { TokenStore.tokens[$0.tokenSlug] } + eligibleAssets
+                let candidates = showingWalletTokens.compactMap { TokenStore.tokens[$0.tokenId] } + eligibleAssets
                 tokenSearch.update(
                     accountID: account.id,
                     tokens: candidates,
                     balances: BalanceDataStore.walletTokensData(accountId: account.id)?.allTokenBalances ?? walletTokens,
-                    trackedTokenSlugs: AssetsAndActivityDataStore.data(accountId: account.id)?.importedSlugs ?? []
+                    trackedTokenIds: AssetsAndActivityDataStore.data(accountId: account.id)?.importedTokenIds ?? []
                 )
                 tokenSearchNeedsUpdate = false
             }
-            showingSearchItems = tokenSearch.search(keyword).compactMap { slug in
-                if let balance = balancesBySlug[slug] {
+            showingSearchItems = tokenSearch.search(keyword).compactMap { tokenId in
+                if let balance = balancesByTokenId[tokenId] {
                     return .walletToken(balance)
                 }
-                return assetsBySlug[slug].map { .apiToken($0, .search) }
+                return assetsByTokenId[tokenId].map { .apiToken($0, .search) }
             }
             if isTokenTrade {
                 showingWalletTokens = showingSearchItems.compactMap {
@@ -456,8 +494,8 @@ public class TokenSelectionVC: WViewController {
                 if lhsAmount != rhsAmount {
                     return lhsAmount > rhsAmount
                 }
-                let lhsName = lhs.token?.displayName(strippingLabelWhenShown: false) ?? lhs.tokenSlug
-                let rhsName = rhs.token?.displayName(strippingLabelWhenShown: false) ?? rhs.tokenSlug
+                let lhsName = lhs.token?.displayName(strippingLabelWhenShown: false) ?? lhs.tokenId
+                let rhsName = rhs.token?.displayName(strippingLabelWhenShown: false) ?? rhs.tokenId
                 return lhsName.localizedCaseInsensitiveCompare(rhsName) == .orderedAscending
             }
         }
@@ -469,12 +507,12 @@ public class TokenSelectionVC: WViewController {
             }
 
         if isTokenTrade {
-            let ownedSlugs = Set(showingWalletTokens.map(\.tokenSlug))
-            let remainingAssets = filteredAssets.filter { !ownedSlugs.contains($0.slug) }
+            let ownedTokenIds = Set(showingWalletTokens.map(\.tokenId))
+            let remainingAssets = filteredAssets.filter { !ownedTokenIds.contains($0.tokenId) }
             showingStablecoins = remainingAssets.filter(isStablecoin)
-            let stablecoinSlugs = Set(showingStablecoins.map(\.slug))
+            let stablecoinTokenIds = Set(showingStablecoins.map(\.tokenId))
             showingPopularTokens = remainingAssets.filter {
-                !stablecoinSlugs.contains($0.slug) && $0.isPopular == true
+                !stablecoinTokenIds.contains($0.tokenId) && $0.isPopular == true
             }
             showingAllAssets = []
         } else {
@@ -494,6 +532,15 @@ public class TokenSelectionVC: WViewController {
         }
         
         var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
+        for option in externalBalances {
+            let query = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard query.isEmpty || [option.title, option.token.name, option.token.symbol].contains(where: { $0.localizedStandardContains(query) }) else {
+                continue
+            }
+            let section = Section.external(option.title)
+            if !snapshot.sectionIdentifiers.contains(section) { snapshot.appendSections([section]) }
+            snapshot.appendItems([.externalBalance(option.token.tokenId)], toSection: section)
+        }
         for option in fiatOptions {
             let query = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
             let matches = query.isEmpty || [option.currency.rawValue, option.currency.name, option.subtitle]
@@ -544,9 +591,10 @@ public class TokenSelectionVC: WViewController {
             for section in snapshot.sectionIdentifiers {
                 let items = snapshot.itemIdentifiers(inSection: section).filter { item in
                     switch item {
+                    case .externalBalance: category == .all
                     case .fiatCurrency: category == .all || category == .fiat
-                    case .walletToken(let token): category.shouldInclude(tokenSlug: token.tokenSlug)
-                    case .apiToken(let token, _): category.shouldInclude(tokenSlug: token.slug)
+                    case .walletToken(let token): category.shouldInclude(tokenId: token.tokenId)
+                    case .apiToken(let token, _): category.shouldInclude(tokenId: token.tokenId)
                     }
                 }
                 if !items.isEmpty {
@@ -561,18 +609,19 @@ public class TokenSelectionVC: WViewController {
         }
     }
 
+    /// The tokens a trade can pay with: the allowed ones when the caller names them, otherwise swap assets
     private var ownedTradeTokens: [MTokenBalance] {
-        let assetSlugs = Set((TokenStore.swapAssets ?? []).map(\.slug))
-        return walletTokens.filter { $0.balance > 0 && assetSlugs.contains($0.tokenSlug) }
+        let assetTokenIds = allowedTokenIds ?? Set((TokenStore.swapAssets ?? []).map(\.tokenId))
+        return walletTokens.filter { $0.balance > 0 && assetTokenIds.contains($0.tokenId) }
     }
 
     private func isStablecoin(_ token: ApiToken) -> Bool {
-        getStablecoinSlugs().contains(token.slug)
+        getStablecoinTokenIds().contains(token.tokenId)
     }
 
-    private func recordSearchSelection(tokenSlug: String) {
+    private func recordSearchSelection(tokenId: String) {
         guard !keyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        tokenSearch.recordSelection(tokenSlug: tokenSlug, accountID: account.id)
+        tokenSearch.recordSelection(tokenId: tokenId, accountID: account.id)
         tokenSearchNeedsUpdate = true
     }
 }

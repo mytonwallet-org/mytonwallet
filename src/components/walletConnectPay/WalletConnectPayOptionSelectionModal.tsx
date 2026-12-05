@@ -177,10 +177,10 @@ function WalletConnectPayOptionSelectionModal({
   }
 
   function renderOption(option: WcPayPaymentOption) {
-    const { display, slug } = option;
-    const token = slug ? tokenInfo?.bySlug[slug] : undefined;
-    const balance = slug
-      ? (byAccountId?.[selectedAccountId]?.balances?.bySlug[slug] ?? 0n)
+    const { display, tokenId } = option;
+    const token = tokenId ? tokenInfo?.byTokenId[tokenId] : undefined;
+    const balance = tokenId
+      ? (byAccountId?.[selectedAccountId]?.balances?.byTokenId[tokenId] ?? 0n)
       : 0n;
     const fiatFormatted = formatWcPayFiat(paymentInfo?.amount?.fiatAmount, baseCurrency, currencyRates);
 
@@ -207,7 +207,7 @@ function WalletConnectPayOptionSelectionModal({
           )}
           <div className={styles.optionText}>
             <div className={styles.optionSymbol}>{display.assetName}</div>
-            {slug && (
+            {tokenId && (
               <div className={styles.optionNetwork}>
                 {lang('$available_balance', { balance: formatPayOptionWalletBalance(option, balance, token) })}
               </div>
@@ -241,8 +241,8 @@ function WalletConnectPayOptionSelectionModal({
           <HeroAmount
             value={value}
             decimals={fiatAmount.decimals}
-            prefix={getShortCurrencySymbol(fiatAmount.slug)}
-            baseCurrencyValue={formatInBaseCurrency(value, fiatAmount.slug, baseCurrency, currencyRates)}
+            prefix={getShortCurrencySymbol(fiatAmount.tokenId)}
+            baseCurrencyValue={formatInBaseCurrency(value, fiatAmount.tokenId, baseCurrency, currencyRates)}
           />
         );
       }
@@ -417,17 +417,17 @@ function formatPayOptionWalletBalance(
 
 function formatInBaseCurrency(
   value: string,
-  slug: ApiBaseCurrency,
+  tokenId: ApiBaseCurrency,
   baseCurrency?: ApiBaseCurrency,
   currencyRates?: ApiCurrencyRates,
 ): string | undefined {
-  if (!baseCurrency || !currencyRates || slug === baseCurrency) {
+  if (!baseCurrency || !currencyRates || tokenId === baseCurrency) {
     return undefined;
   }
 
-  const amountInUsd = slug === 'USD'
+  const amountInUsd = tokenId === 'USD'
     ? Number(value)
-    : Big(value).div(currencyRates[slug]).toNumber();
+    : Big(value).div(currencyRates[tokenId]).toNumber();
   const valueInBaseCurrency = calculateTokenPrice(amountInUsd, baseCurrency, currencyRates);
 
   return formatCurrency(valueInBaseCurrency, getShortCurrencySymbol(baseCurrency));
@@ -445,8 +445,8 @@ function formatWcPayFiat(
   try {
     const value = toDecimal(BigInt(fiatAmount.value), fiatAmount.decimals);
 
-    return formatInBaseCurrency(value, fiatAmount.slug, baseCurrency, currencyRates)
-      ?? formatCurrency(value, getShortCurrencySymbol(fiatAmount.slug));
+    return formatInBaseCurrency(value, fiatAmount.tokenId, baseCurrency, currencyRates)
+      ?? formatCurrency(value, getShortCurrencySymbol(fiatAmount.tokenId));
   } catch {
     return undefined;
   }
@@ -463,6 +463,9 @@ export default memo(withGlobal((global): StateProps => {
     tokenInfo,
   } = global;
 
+  // Every price tick replaces the balances, rates and tokens, and the closed modal renders nothing
+  const isOpen = Boolean(selection?.promiseId);
+
   return {
     promiseId: selection?.promiseId,
     accountId: selection?.accountId,
@@ -474,9 +477,9 @@ export default memo(withGlobal((global): StateProps => {
     currentAccountId: selectCurrentAccountId(global)!,
     accounts: global.accounts?.byId,
     baseCurrency,
-    currencyRates,
-    byAccountId,
-    tokenInfo,
+    currencyRates: isOpen ? currencyRates : undefined,
+    byAccountId: isOpen ? byAccountId : undefined,
+    tokenInfo: isOpen ? tokenInfo : undefined,
     network: selectCurrentNetwork(global),
   };
 })(WalletConnectPayOptionSelectionModal));

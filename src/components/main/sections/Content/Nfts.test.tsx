@@ -76,8 +76,8 @@ function renderWidget() {
   TeactDOM.render(<Nfts isActive isWidget />, root);
 }
 
-function getIsSpinnerShown() {
-  return Boolean(root.querySelector('.icon-spinner'));
+function getIsLoadingShown() {
+  return Boolean(root.querySelector('[aria-busy="true"]'));
 }
 
 function getIsEmptyStateShown() {
@@ -108,13 +108,13 @@ describe('Nfts landscape widget', () => {
   it('renders NFT data arriving after mount when no collection is involved', async () => {
     renderWidget();
     await flushUpdates();
-    expect(getIsSpinnerShown()).toBe(true);
+    expect(getIsLoadingShown()).toBe(true);
 
     emitTerminalNftUpdate();
     await flushUpdates();
 
     expect(getIsEmptyStateShown()).toBe(true);
-    expect(getIsSpinnerShown()).toBe(false);
+    expect(getIsLoadingShown()).toBe(false);
   });
 
   it('keeps receiving NFT updates across a collection open/close cycle', async () => {
@@ -131,7 +131,7 @@ describe('Nfts landscape widget', () => {
     await flushUpdates();
 
     expect(getIsEmptyStateShown()).toBe(true);
-    expect(getIsSpinnerShown()).toBe(false);
+    expect(getIsLoadingShown()).toBe(false);
   });
 
   it('renders NFT data when mounted while a collection is open elsewhere', async () => {
@@ -143,7 +143,7 @@ describe('Nfts landscape widget', () => {
 
     renderWidget();
     await flushUpdates();
-    expect(getIsSpinnerShown()).toBe(true);
+    expect(getIsLoadingShown()).toBe(true);
 
     getActions().closeNftCollection();
     await flushUpdates();
@@ -152,7 +152,7 @@ describe('Nfts landscape widget', () => {
     await flushUpdates();
 
     expect(getIsEmptyStateShown()).toBe(true);
-    expect(getIsSpinnerShown()).toBe(false);
+    expect(getIsLoadingShown()).toBe(false);
   });
 
   it('filters by the collection passed as a prop', async () => {
@@ -182,7 +182,7 @@ describe('Nfts landscape widget', () => {
     expect(getIsEmptyStateShown()).toBe(true);
   });
 
-  it('is not left on a spinner when NFTs finish loading', async () => {
+  it('is not left loading when NFTs finish loading', async () => {
     // Sanity for the whole account state after the scenarios above
     renderWidget();
     emitTerminalNftUpdate();
@@ -190,7 +190,7 @@ describe('Nfts landscape widget', () => {
 
     const { nfts } = getGlobal().byAccountId[MAIN_ACCOUNT_ID];
     expect(nfts?.orderedAddresses).toEqual([]);
-    expect(getIsSpinnerShown()).toBe(false);
+    expect(getIsLoadingShown()).toBe(false);
   });
 });
 

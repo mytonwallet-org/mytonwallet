@@ -10,14 +10,34 @@ private let actionsRowFadeDuration: TimeInterval = 0.3
 
 @MainActor let actionsRowHeight = WScalableButton.preferredHeight
 
-final class ActionsVC: WViewController, WalletCoreData.EventsObserver {
+final class ActionsVC: WViewController, WalletCoreData.EventsObserver, HomeToolbarEditorCardRow {
     
     var actionsContainerView: ActionsContainerView { view as! ActionsContainerView }
     var actionsView: ActionsView { actionsContainerView.actionsView }
+    /// A held button, for the toolbar's editor to lift: the hold's state and its point in window coordinates, the
+    /// action, a view that draws the button for the lifted glass, and whether the hold also opens the button's menu
+    var onHold: ((UIGestureRecognizer.State, CGPoint, HomeToolbarItem, @escaping () -> UIView?, Bool) -> Void)?
+    /// Whether the toolbar's editor can lift a button now. A hold it would refuse does not begin, so the home still
+    /// scrolls from the button.
+    var canHold: (() -> Bool)? {
+        get { actionsView.canHold }
+        set { actionsView.canHold = newValue }
+    }
+    /// The row grew or shrank along with an animated change, such as a drag that opens and closes its free place.
+    /// The home lays out with it at once, before a layout pass can apply the new height without animation.
+    var onAnimatedHeightChange: (() -> Void)?
     
     @AccountContext var account: MAccount
+    private let rowState = ActionsRowState()
+    /// The action being dragged over the home screen, and its place among the stored actions where a drop would
+    /// leave it in the row
+    private var drag: (item: HomeToolbarItem, index: Int?)?
     private lazy var opacityAnimator = DisplayLinkAlphaAnimator(view: view)
     private var targetAlpha: CGFloat?
+
+    /// The spring the row's buttons move with as its free place opens and closes, as the toolbar's do in a drag
+    private static let layoutDuration: TimeInterval = 0.42
+    private static let layoutDamping: CGFloat = 0.8
     
     init(accountSource: AccountSource) {
         self._account = AccountContext(source: accountSource)
@@ -35,9 +55,19 @@ final class ActionsVC: WViewController, WalletCoreData.EventsObserver {
     override func viewDidLoad() {
         super.viewDidLoad()
         actionsView.accountContext = $account
+        actionsView.onHold = { [weak self] state, point, item in
+            guard let self else { return }
+            onHold?(state, point, item, { [weak self] in self?.actionsView.makeStandIn(for: item) }, item == .send)
+        }
         WalletCoreData.add(eventObserver: self)
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(toolbarSettingsDidChange),
+            name: ToolbarSettings.didChangeNotification,
+            object: nil
+        )
         displayedAccountId = account.id
-        hideUnsupportedActions()
+        updateItems()
         observeAccount()
     }
 
@@ -55,32 +85,62 @@ final class ActionsVC: WViewController, WalletCoreData.EventsObserver {
     }
 
     private func accountChanged() {
-        guard account.id != displayedAccountId else { return }
         displayedAccountId = account.id
-        hideUnsupportedActions(animated: true)
+        updateItems(animated: true)
     }
 
     func switchAccountTo(_ accountId: String, animated: Bool = false) {
-        guard displayedAccountId != accountId else { return }
-        displayedAccountId = accountId
+        guard $account.accountId != accountId || displayedAccountId != account.id else { return }
         $account.accountId = accountId
-        hideUnsupportedActions(animated: animated)
+        // The context keeps its previous account until the store holds the new one, so the row records the resolved
+        // account, and `accountChanged` updates it once the new account arrives
+        displayedAccountId = account.id
+        updateItems(animated: animated)
     }
 
-    private func hideUnsupportedActions(animated: Bool = false) {
-        if account.isView {
-            view.isUserInteractionEnabled = false
-            setActionButtonsAlpha(0, animated: animated)
-        } else {
-            view.isUserInteractionEnabled = true
-            actionsView.sendButton.isHidden = !account.supportsSend
-            actionsView.swapButton.isHidden = !account.supportsSwap
-            actionsView.earnButton.isHidden = !account.supportsEarn
-            actionsView.sendButton.alpha = account.supportsSend ? 1 : 0
-            actionsView.swapButton.alpha = account.supportsSwap ? 1 : 0
-            actionsView.earnButton.alpha = account.supportsEarn ? 1 : 0
-            actionsView.update()
-            setActionButtonsAlpha(1, animated: animated)
+    @objc private func toolbarSettingsDidChange() {
+        updateItems(animated: true)
+    }
+
+    /// The card's actions from the toolbar settings that this account can take. A view account shows none. While an
+    /// action is dragged it leaves its place, and the row keeps a free place for it while it has room.
+    private func updateItems(animated: Bool = false) {
+        let storedItems = getStoredItems()
+        let items = storedItems.filter(availableActions.contains)
+        let placeIndex = drag.flatMap { drag -> Int? in
+            // An account that cannot take the action, such as a view account, has no place for it
+            guard storedItems.count < HomeToolbarConfiguration.maxCardItemCount,
+                  availableActions.contains(drag.item) else { return nil }
+            guard let index = drag.index else { return items.count }
+            return items.filter { (storedItems.firstIndex(of: $0) ?? 0) < index }.count
+        }
+        let height = calculatedHeight
+        if items != rowState.items { rowState.items = items }
+        let showsPlace = placeIndex != nil
+        if showsPlace != rowState.showsPlace { rowState.showsPlace = showsPlace }
+        if animated, calculatedHeight != height { onAnimatedHeightChange?() }
+        actionsView.setItems(items)
+        actionsView.setPlaceholder(index: placeIndex, isTargeted: drag?.index != nil)
+        view.isUserInteractionEnabled = !items.isEmpty
+        setActionButtonsAlpha(items.isEmpty && !showsPlace ? 0 : 1, animated: animated)
+    }
+
+    private var availableActions: [HomeToolbarItem] {
+        account.isView ? [] : account.homeActions
+    }
+
+    /// The stored actions, less the dragged one
+    private func getStoredItems() -> [HomeToolbarItem] {
+        var items = ToolbarSettings.configuration().cardItems
+        if let drag { items.removeAll { $0 == drag.item } }
+        return items
+    }
+
+    private func animateRowLayout() {
+        actionsView.setNeedsLayout()
+        UIView.animate(withDuration: Self.layoutDuration, delay: 0, usingSpringWithDamping: Self.layoutDamping,
+                       initialSpringVelocity: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+            self.actionsView.layoutIfNeeded()
         }
     }
 
@@ -96,19 +156,86 @@ final class ActionsVC: WViewController, WalletCoreData.EventsObserver {
     }
     
     var calculatedHeight: CGFloat {
-        account.isView ? 0 : actionsRowHeight
+        rowState.items.isEmpty && !rowState.showsPlace ? 0 : actionsRowHeight
+    }
+
+    // MARK: - HomeToolbarEditorCardRow
+
+    var cardRowFrame: CGRect? {
+        // A row scrolled under the header takes no drops
+        guard view.window != nil, rowState.showsPlace || !rowState.items.isEmpty,
+              actionsView.bounds.height >= actionsRowHeight / 2 else { return nil }
+        return actionsView.convert(actionsView.bounds, to: nil)
+    }
+
+    var cardRowPresentedSlotFrames: [CGRect] {
+        cardRowFrame == nil ? [] : actionsView.presentedSlotFrames
+    }
+
+    func getCardRowIndex(at point: CGPoint) -> Int {
+        let storedItems = getStoredItems()
+        let items = storedItems.filter(availableActions.contains)
+        let index = actionsView.getInsertionIndex(at: actionsView.convert(point, from: nil))
+        // A place among the shown buttons is the place before the stored action that follows it
+        guard index < items.count else { return storedItems.count }
+        return storedItems.firstIndex(of: items[index]) ?? storedItems.count
+    }
+
+    func getCardRowItemFrame(_ item: HomeToolbarItem) -> CGRect? {
+        guard let button = actionsView.getButton(for: item), button.window != nil else { return nil }
+        return button.convert(button.bounds, to: nil)
+    }
+
+    func setCardRowDrag(_ item: HomeToolbarItem, index: Int?) {
+        drag = (item, index)
+        actionsView.isJiggling = true
+        updateItems(animated: true)
+        // The buttons make room for the free place, also as the drag begins and fewer buttons narrow to fit it
+        animateRowLayout()
+    }
+
+    func endCardRowDrag(landingItem: HomeToolbarItem?) -> CGRect? {
+        guard drag != nil || landingItem != nil else { return nil }
+        drag = nil
+        actionsView.isJiggling = false
+        actionsView.heldItem = landingItem
+        updateItems(animated: true)
+        animateRowLayout()
+        return landingItem.flatMap(getCardRowItemFrame)
+    }
+
+    func finishCardRowLanding() {
+        UIView.performWithoutAnimation {
+            actionsView.heldItem = nil
+            actionsView.layoutIfNeeded()
+        }
+    }
+
+    func makeCardRowStandIn(_ item: HomeToolbarItem) -> UIView? {
+        actionsView.makeStandIn(for: item)
+    }
+
+    func cardRowWillLift(_ item: HomeToolbarItem) {
+        actionsView.dismissMenu()
     }
 
     nonisolated func walletCore(event: WalletCore.WalletCoreData.Event) {
         MainActor.assumeIsolated {
             switch event {
             case .configChanged:
-                hideUnsupportedActions()
+                updateItems()
             default:
                 break
             }
         }
     }
+}
+
+/// The actions the row shows, and whether it keeps a free place for a dragged one, which its height follows
+@Perceptible @MainActor
+private final class ActionsRowState {
+    var items: [HomeToolbarItem] = []
+    var showsPlace = false
 }
 
 
@@ -135,101 +262,132 @@ final class ActionsContainerView: UIView {
     }
 }
 
-final class ActionsView: ButtonsToolbar {
+final class ActionsView: HomeCardActionsRowView, UIGestureRecognizerDelegate {
     var accountContext: AccountContext?
-    var addButton: UIView!
-    var sendButton: UIView!
-    var swapButton: UIView!
-    var earnButton: UIView!
+    /// A held button, for the toolbar's editor to lift: every state of the hold, with its point in window coordinates
+    var onHold: ((UIGestureRecognizer.State, CGPoint, HomeToolbarItem) -> Void)?
+    var canHold: (() -> Bool)?
+    private let holdRecognizer = UILongPressGestureRecognizer()
+    private var heldButtonItem: HomeToolbarItem?
     private var sendMenuInteraction: ContextMenuInteraction?
+
+    /// Longer than the hold that opens Send's menu, so the menu opens first
+    private static let holdDuration: TimeInterval = 0.4
     
     init() {
-        super.init(frame: .zero)
-        setup() 
+        weak var weakSelf: ActionsView?
+        super.init { item in weakSelf?.makeButton(item) ?? UIView() }
+        weakSelf = self
+        translatesAutoresizingMaskIntoConstraints = false
+        clipsToBounds = false
+        holdRecognizer.minimumPressDuration = Self.holdDuration
+        holdRecognizer.delegate = self
+        holdRecognizer.addTarget(self, action: #selector(handleHold(_:)))
+        addGestureRecognizer(holdRecognizer)
     }
     
     required init(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
-        
-    private func setup() {
-        translatesAutoresizingMaskIntoConstraints = false
-        clipsToBounds = false
-        
-        addButton = WScalableButton(
-            title: lang("Fund"),
-            image: WActionButtonIcon.fund,
-            onTap: { [weak self] in
-                guard let accountContext = self?.accountContext else { return }
-                AppActions.showReceive(accountContext: accountContext, chain: nil)
-            }
+
+    private func makeButton(_ item: HomeToolbarItem) -> UIView {
+        let button = WScalableButton(
+            title: item.cardTitle,
+            image: item.cardImage,
+            onTap: { [weak self] in self?.perform(item) }
         )
-        addButton.accessibilityIdentifier = "header_action_fund"
-        addArrangedSubview(addButton)
-        
-        let sendButton = WScalableButton(
-            title: lang("Send"),
-            image: WActionButtonIcon.send,
-            onTap: { [weak self] in
-                guard let accountContext = self?.accountContext else { return }
-                AppActions.showSend(accountContext: accountContext, prefilledValues: .init())
-            }
-        )
-        let sendMenuInteraction = ContextMenuInteraction(
-            triggers: [.longPress],
-            presentationMode: .zoomPopover,
-            longPressDuration: 0.25,
-            sourcePortal: ContextMenuSourcePortal(
-                mask: .roundedAttachmentRect(
-                    cornerRadius: WScalableButton.preferredCornerRadius,
-                    cornerCurve: .continuous
-                ),
-                showsBackdropCutout: true
-            )
-        ) { [weak self] _ in
-            self?.makeSendMenuConfiguration() ?? ContextMenuConfiguration(
-                rootPage: ContextMenuPage(items: []),
-                backdrop: .defaultBlurred()
-            )
+        button.accessibilityIdentifier = item.cardAccessibilityIdentifier
+        if item == .send {
+            attachSendMenu(to: button)
+        }
+        return button
+    }
+
+    /// As the account button's: the hold opens the menu, and the row's own hold lifts the button once the finger
+    /// heads away from the menu
+    private func attachSendMenu(to sendButton: UIView) {
+        let sendMenuInteraction = ContextMenuInteraction(triggers: [.longPress]) { [weak self] _ in
+            self?.makeSendMenuConfiguration()
         }
         sendMenuInteraction.attach(to: sendButton)
         self.sendMenuInteraction = sendMenuInteraction
-        sendButton.accessibilityIdentifier = "header_action_send"
-        addArrangedSubview(sendButton)
-        self.sendButton = sendButton
-        
-        swapButton = WScalableButton(
-            title: lang("Trade"),
-            image: WActionButtonIcon.trade,
-            onTap: { [weak self] in
-                guard let accountContext = self?.accountContext else { return }
-                Task {
-                    await AppActions.showSwap(accountContext: accountContext, defaultSellingToken: nil, defaultBuyingToken: nil, defaultSellingAmount: nil, push: nil)
-                }
-            }
-        )
-        swapButton.accessibilityIdentifier = "header_action_swap"
-        addArrangedSubview(swapButton)
-        
-        earnButton = WScalableButton(
-            title: lang("Earn"),
-            image: WActionButtonIcon.earn,
-            onTap: { [weak self] in
-                guard let accountContext = self?.accountContext else { return }
-                AppActions.showEarn(accountContext: accountContext, tokenSlug: nil)
-            }
-        )
-        earnButton.accessibilityIdentifier = "header_action_earn"
-        addArrangedSubview(earnButton)
     }
 
-    private func makeSendMenuConfiguration() -> ContextMenuConfiguration {
-        guard let accountContext else {
-            return ContextMenuConfiguration(
-                rootPage: ContextMenuPage(items: []),
-                backdrop: .defaultBlurred()
-            )
+    func dismissMenu() {
+        sendMenuInteraction?.cancelActivationGesture()
+        sendMenuInteraction?.dismiss()
+    }
+
+    /// The button of `item` as it looks in the row, for the glass that lifts off it
+    func makeStandIn(for item: HomeToolbarItem) -> UIView? {
+        guard let button = getButton(for: item) else { return nil }
+        let standIn = WScalableButton(title: item.cardTitle, image: item.cardImage)
+        // The title as the row fitted it, so that the button looks the same as it comes back
+        if let source = button as? WScalableButton {
+            standIn.titleFont = source.titleFont
         }
+        standIn.translatesAutoresizingMaskIntoConstraints = true
+        standIn.frame = button.bounds
+        standIn.layoutIfNeeded()
+        return standIn
+    }
+
+    @objc private func handleHold(_ recognizer: UILongPressGestureRecognizer) {
+        if recognizer.state == .began {
+            heldButtonItem = getItem(at: recognizer.location(in: self))
+        }
+        guard let item = heldButtonItem else { return }
+        onHold?(recognizer.state, recognizer.locationInWindow, item)
+        if [.ended, .cancelled, .failed].contains(recognizer.state) {
+            heldButtonItem = nil
+        }
+    }
+
+    private func getItem(at point: CGPoint) -> HomeToolbarItem? {
+        items.first { getButton(for: $0)?.frame.contains(point) == true }
+    }
+
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === holdRecognizer else { return super.gestureRecognizerShouldBegin(gestureRecognizer) }
+        return onHold != nil && canHold?() != false && getItem(at: gestureRecognizer.location(in: self)) != nil
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        // Send's menu opens under the same hold
+        !(otherGestureRecognizer is UIPanGestureRecognizer)
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        // A finger resting on a button is not scrolling the home screen
+        otherGestureRecognizer is UIPanGestureRecognizer
+    }
+
+    private func perform(_ item: HomeToolbarItem) {
+        guard let accountContext else { return }
+        switch item {
+        case .fund: AppActions.showReceive(accountContext: accountContext, chain: nil)
+        case .send: AppActions.showSend(accountContext: accountContext, prefilledValues: .init())
+        case .earn: AppActions.showEarn(accountContext: accountContext, tokenId: nil)
+        case .sell: AppActions.showSell(accountContext: accountContext, tokenId: nil)
+        case .buy: AppActions.showBuyWithCard(accountContext: accountContext, chain: nil, push: nil)
+        case .scan: AppActions.scanAndHandleQR(accountContext: accountContext)
+        case .trade:
+            Task {
+                await AppActions.showSwap(accountContext: accountContext, defaultSellingToken: nil, defaultBuyingToken: nil, defaultSellingAmount: nil, push: nil)
+            }
+        case .search, .accounts, .actions:
+            break
+        }
+    }
+
+    private func makeSendMenuConfiguration() -> ContextMenuConfiguration? {
+        guard let accountContext else { return nil }
 
         var items: [ContextMenuItem] = [
             .action(
@@ -254,7 +412,7 @@ final class ActionsView: ButtonsToolbar {
             ),
         ]
 
-        if !ConfigStore.shared.shouldRestrictSell {
+        if accountContext.account.homeActions.contains(.sell) {
             items.append(
                 .action(
                     ContextMenuAction(
@@ -262,17 +420,17 @@ final class ActionsView: ButtonsToolbar {
                         icon: .airBundle("MenuSell26"),
                         accessibilityIdentifier: "send_menu_sell",
                         handler: {
-                            AppActions.showSell(accountContext: accountContext, tokenSlug: nil)
+                            AppActions.showSell(accountContext: accountContext, tokenId: nil)
                         }
                     )
                 )
             )
         }
 
+        // The screen stays clear around the menu
         return ContextMenuConfiguration(
             rootPage: ContextMenuPage(items: items),
-            backdrop: .defaultBlurred(),
-            popoverVerticalAlignment: .sourceTop,
+            backdrop: .none,
             style: ContextMenuStyle(minWidth: 180.0, maxWidth: 280.0)
         )
     }

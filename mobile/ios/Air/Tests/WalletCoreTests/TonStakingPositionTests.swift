@@ -66,7 +66,7 @@ struct TonStakingPositionTests {
     ) -> MStakingData {
         let liquid = ApiStakingState.liquid(ApiStakingStateLiquid(
             id: "liquid",
-            tokenSlug: TONCOIN_SLUG,
+            tokenId: TONCOIN_TOKEN_ID,
             annualYield: MDouble(13.62),
             yieldType: .apy,
             balance: liquidBalance,
@@ -85,7 +85,7 @@ struct TonStakingPositionTests {
         if let nominatorsBalance {
             stateById["nominators"] = .nominators(ApiStakingStateNominators(
                 id: "nominators",
-                tokenSlug: TONCOIN_SLUG,
+                tokenId: TONCOIN_TOKEN_ID,
                 annualYield: MDouble(9.58),
                 yieldType: .apy,
                 balance: nominatorsBalance,

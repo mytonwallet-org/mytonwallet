@@ -63,7 +63,30 @@ public struct MDouble: Equatable, Hashable, Codable, Sendable, Comparable, Expre
         }
         return doubleToBigInt(value, decimals: decimals)
     }
-    
+
+    /// Amount in token units, truncated to `decimals`: from the exact string when it is a plain decimal, otherwise
+    /// from the shortest decimal form of the Double.
+    public func exactBigintAmount(decimals: Int) -> BigInt {
+        guard value.isFinite,
+              let digits = plainDecimalDigits ?? Decimal(string: String(abs(value)), locale: Locale(identifier: "en_US_POSIX")).map({ NSDecimalNumber(decimal: $0).stringValue })
+        else {
+            return 0
+        }
+        let amount = normalizedAmountValue(digits, digits: decimals)
+        return value < 0 ? -amount : amount
+    }
+
+    private var plainDecimalDigits: String? {
+        guard let exactStringValue else { return nil }
+        let unsigned = exactStringValue.hasPrefix("-") ? String(exactStringValue.dropFirst()) : exactStringValue
+        guard unsigned.contains(where: \.isNumber),
+              unsigned.allSatisfy({ $0.isASCII && ($0.isNumber || $0 == ".") }),
+              unsigned.filter({ $0 == "." }).count <= 1 else {
+            return nil
+        }
+        return unsigned
+    }
+
     public static func == (lhs: MDouble, rhs: MDouble) -> Bool {
         lhs.value == rhs.value
     }

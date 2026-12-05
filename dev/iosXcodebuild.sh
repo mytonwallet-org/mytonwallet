@@ -39,7 +39,7 @@ if (@ARGV && $ARGV[0] eq "--slot") {
         unless defined($requested_slot) && $requested_slot =~ /\A[123]\z/;
 }
 
-my $root = $ENV{MTW_DERIVED_DATA_ROOT};
+my $root = $ENV{MW_DERIVED_DATA_ROOT};
 $root = "$ENV{HOME}/Library/Developer/Xcode/DerivedData" unless defined($root) && length($root);
 make_path($root);
 

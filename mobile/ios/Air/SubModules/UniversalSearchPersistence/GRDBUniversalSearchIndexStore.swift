@@ -4,11 +4,13 @@ import OSLog
 import UniversalSearchCore
 
 private let persistenceLog = Logger(
-    subsystem: "org.mytonwallet.air",
+    subsystem: "io.mywallet.air",
     category: "UniversalSearchPersistence"
 )
 
-public final class GRDBUniversalSearchIndexStore: UniversalSearchIndexStore, @unchecked Sendable {
+/// Opens its database on first use, off the caller's thread. The database is a rebuildable cache: a file written in
+/// another format, or one that fails to open, is deleted and created anew.
+public actor GRDBUniversalSearchIndexStore: UniversalSearchIndexStore {
     private struct LoadedSnapshots {
         let snapshots: [UniversalSearchSourceSnapshot]
         let removedCorruptRows: Bool
@@ -19,83 +21,34 @@ public final class GRDBUniversalSearchIndexStore: UniversalSearchIndexStore, @un
         .appendingPathComponent("search", isDirectory: true)
         .appendingPathComponent("UniversalSearch.sqlite", isDirectory: false)
 
-    private static let storageFormatVersion = "2"
-    private static let analyzerVersion = "1"
+    /// Stored in `user_version`. Bump it whenever the schema, the payload encoding or `SearchTextNormalizer` changes.
+    private static let formatVersion = 5
+    /// A source keeps its snapshots of this many scopes, the ones it was used in most recently. Every account has its
+    /// own scope, and a snapshot of the token catalog takes megabytes.
+    private static let maxScopesPerSource = 4
 
-    private let database: DatabasePool
+    private let databaseURL: URL
+    private var database: DatabasePool?
 
-    public convenience init() throws {
-        try self.init(
-            databaseURL: Self.defaultDatabaseURL,
-            resetsIncompatibleDatabase: true
-        )
-    }
-
-    public convenience init(databaseURL: URL) throws {
-        try self.init(databaseURL: databaseURL, resetsIncompatibleDatabase: false)
-    }
-
-    private init(
-        databaseURL: URL,
-        resetsIncompatibleDatabase: Bool
-    ) throws {
-        let directoryURL = databaseURL.deletingLastPathComponent()
-        try FileManager.default.createDirectory(
-            at: directoryURL,
-            withIntermediateDirectories: true
-        )
-        var resourceValues = URLResourceValues()
-        resourceValues.isExcludedFromBackup = true
-        var mutableDirectoryURL = directoryURL
-        try? mutableDirectoryURL.setResourceValues(resourceValues)
-
-        do {
-            database = try Self.openDatabase(at: databaseURL)
-        } catch {
-            guard resetsIncompatibleDatabase else { throw error }
-            try Self.removeDatabaseFiles(at: databaseURL)
-            database = try Self.openDatabase(at: databaseURL)
-        }
-    }
-
-    private static func openDatabase(at databaseURL: URL) throws -> DatabasePool {
-        var configuration = Configuration()
-        configuration.foreignKeysEnabled = true
-        configuration.label = "UniversalSearch"
-        let database = try DatabasePool(
-            path: databaseURL.path(percentEncoded: false),
-            configuration: configuration
-        )
-        try Self.makeMigrator().migrate(database)
-        try Self.resetForIncompatibleFormatIfNeeded(database)
-        return database
-    }
-
-    private static func removeDatabaseFiles(at databaseURL: URL) throws {
-        let fileManager = FileManager.default
-        for url in [
-            databaseURL,
-            URL(filePath: databaseURL.path(percentEncoded: false) + "-wal"),
-            URL(filePath: databaseURL.path(percentEncoded: false) + "-shm"),
-        ] where fileManager.fileExists(atPath: url.path(percentEncoded: false)) {
-            try fileManager.removeItem(at: url)
-        }
+    public init(databaseURL: URL = GRDBUniversalSearchIndexStore.defaultDatabaseURL) {
+        self.databaseURL = databaseURL
     }
 
     public func snapshots(
         forScopeKeys scopeKeys: Set<String>
     ) async throws -> [UniversalSearchSourceSnapshot] {
         guard !scopeKeys.isEmpty else { return [] }
-        return try await database.write { db in
+        return try await openedDatabase().write { db in
             var snapshots: [UniversalSearchSourceSnapshot] = []
+            let useOrder = try Self.nextUseOrder(db)
             for scopeKey in scopeKeys.sorted() {
+                try db.execute(
+                    sql: "UPDATE search_source_snapshots SET use_order = ? WHERE scope_key = ?",
+                    arguments: [useOrder, scopeKey]
+                )
                 let loaded = try Self.loadSnapshots(db, scopeKey: scopeKey)
                 if loaded.removedCorruptRows {
-                    try Self.synchronizeMaterializedDocuments(
-                        UniversalSearchCorpus(snapshots: loaded.snapshots).documents(),
-                        scopeKey: scopeKey,
-                        db: db
-                    )
+                    try Self.synchronizeMaterializedDocuments(scopeKey: scopeKey, db: db)
                 }
                 snapshots.append(contentsOf: loaded.snapshots)
             }
@@ -108,7 +61,7 @@ public final class GRDBUniversalSearchIndexStore: UniversalSearchIndexStore, @un
         scopeKey: String
     ) async throws {
         let payload = try Self.encode(snapshot)
-        try await database.write { db in
+        try await openedDatabase().write { db in
             let existing: Data? = try Data.fetchOne(
                 db,
                 sql: """
@@ -117,24 +70,19 @@ public final class GRDBUniversalSearchIndexStore: UniversalSearchIndexStore, @un
                     """,
                 arguments: [scopeKey, snapshot.sourceID.rawValue]
             )
-            guard existing != payload else { return }
-
             try db.execute(
                 sql: """
-                    INSERT INTO search_source_snapshots (scope_key, source_id, payload)
-                    VALUES (?, ?, ?)
+                    INSERT INTO search_source_snapshots (scope_key, source_id, payload, use_order)
+                    VALUES (?, ?, ?, ?)
                     ON CONFLICT (scope_key, source_id)
-                    DO UPDATE SET payload = excluded.payload
+                    DO UPDATE SET payload = excluded.payload, use_order = excluded.use_order
                     """,
-                arguments: [scopeKey, snapshot.sourceID.rawValue, payload]
+                arguments: [scopeKey, snapshot.sourceID.rawValue, payload, try Self.nextUseOrder(db)]
             )
-            let loaded = try Self.loadSnapshots(db, scopeKey: scopeKey)
-            let documents = UniversalSearchCorpus(snapshots: loaded.snapshots).documents()
-            try Self.synchronizeMaterializedDocuments(
-                documents,
-                scopeKey: scopeKey,
-                db: db
-            )
+            if existing != payload {
+                try Self.synchronizeMaterializedDocuments(scopeKey: scopeKey, db: db)
+            }
+            try Self.removeLeastRecentlyUsedScopes(sourceID: snapshot.sourceID, db: db)
         }
     }
 
@@ -142,22 +90,8 @@ public final class GRDBUniversalSearchIndexStore: UniversalSearchIndexStore, @un
         sourceID: SearchSourceID,
         scopeKey: String
     ) async throws {
-        try await database.write { db in
-            try db.execute(
-                sql: """
-                    DELETE FROM search_source_snapshots
-                    WHERE scope_key = ? AND source_id = ?
-                    """,
-                arguments: [scopeKey, sourceID.rawValue]
-            )
-            guard db.changesCount > 0 else { return }
-
-            let loaded = try Self.loadSnapshots(db, scopeKey: scopeKey)
-            try Self.synchronizeMaterializedDocuments(
-                UniversalSearchCorpus(snapshots: loaded.snapshots).documents(),
-                scopeKey: scopeKey,
-                db: db
-            )
+        try await openedDatabase().write { db in
+            try Self.removeSnapshot(sourceID: sourceID, scopeKey: scopeKey, db: db)
         }
     }
 
@@ -169,7 +103,7 @@ public final class GRDBUniversalSearchIndexStore: UniversalSearchIndexStore, @un
         guard !query.isEmpty, limit > 0, !scopeKeys.isEmpty else { return [] }
         let orderedScopeKeys = scopeKeys.sorted()
         let scopeKeyPlaceholders = orderedScopeKeys.map { _ in "?" }.joined(separator: ", ")
-        return try await database.read { db in
+        return try await openedDatabase().read { db in
             var result: [SearchEntityID] = []
             var seen = Set<SearchEntityID>()
 
@@ -226,118 +160,144 @@ public final class GRDBUniversalSearchIndexStore: UniversalSearchIndexStore, @un
         }
     }
 
-    private static func makeMigrator() -> DatabaseMigrator {
-        var migrator = DatabaseMigrator()
-        migrator.registerMigration("v1") { db in
-            try db.create(table: "search_metadata") { table in
-                table.primaryKey("key", .text)
-                table.column("value", .text).notNull()
-            }
-            try db.create(table: "search_source_snapshots") { table in
-                table.column("context_key", .text).notNull()
-                table.column("source_id", .text).notNull()
-                table.column("payload", .blob).notNull()
-                table.primaryKey(["context_key", "source_id"])
-            }
-            try db.create(table: "search_documents") { table in
-                table.autoIncrementedPrimaryKey("id")
-                table.column("context_key", .text).notNull().indexed()
-                table.column("entity_id", .text).notNull()
-                table.column("kind", .text).notNull()
-                table.column("retrieval_priority", .integer).notNull()
-                table.column("payload", .blob).notNull()
-                table.uniqueKey(["context_key", "entity_id"])
-            }
-            try db.create(table: "search_exact_identifiers") { table in
-                table.column("document_id", .integer)
-                    .notNull()
-                    .references("search_documents", onDelete: .cascade)
-                table.column("kind", .text).notNull()
-                table.column("normalized_value", .text).notNull().indexed()
-                table.primaryKey(["document_id", "kind", "normalized_value"])
-            }
-            try db.execute(sql: """
-                CREATE VIRTUAL TABLE search_documents_fts USING fts5(
-                    title,
-                    symbol,
-                    aliases,
-                    url,
-                    keywords,
-                    description,
-                    tokenize = 'unicode61 remove_diacritics 2',
-                    prefix = '2 3'
-                )
-                """)
+    private func openedDatabase() throws -> DatabasePool {
+        if let database {
+            return database
         }
-        migrator.registerMigration("v2") { db in
-            // Rows are keyed by scope key instead of full context; the store is a rebuildable
-            // cache, so the old rows are dropped rather than migrated
-            try db.drop(table: "search_exact_identifiers")
-            try db.execute(sql: "DROP TABLE search_documents_fts")
-            try db.drop(table: "search_documents")
-            try db.drop(table: "search_source_snapshots")
-
-            try db.create(table: "search_source_snapshots") { table in
-                table.column("scope_key", .text).notNull()
-                table.column("source_id", .text).notNull()
-                table.column("payload", .blob).notNull()
-                table.primaryKey(["scope_key", "source_id"])
-            }
-            try db.create(table: "search_documents") { table in
-                table.autoIncrementedPrimaryKey("id")
-                table.column("scope_key", .text).notNull().indexed()
-                table.column("entity_id", .text).notNull()
-                table.column("kind", .text).notNull()
-                table.column("retrieval_priority", .integer).notNull()
-                table.column("payload", .blob).notNull()
-                table.uniqueKey(["scope_key", "entity_id"])
-            }
-            try db.create(table: "search_exact_identifiers") { table in
-                table.column("document_id", .integer)
-                    .notNull()
-                    .references("search_documents", onDelete: .cascade)
-                table.column("kind", .text).notNull()
-                table.column("normalized_value", .text).notNull().indexed()
-                table.primaryKey(["document_id", "kind", "normalized_value"])
-            }
-            try db.execute(sql: """
-                CREATE VIRTUAL TABLE search_documents_fts USING fts5(
-                    title,
-                    symbol,
-                    aliases,
-                    url,
-                    keywords,
-                    description,
-                    tokenize = 'unicode61 remove_diacritics 2',
-                    prefix = '2 3'
-                )
-                """)
-        }
-        return migrator
+        let database = try Self.openDatabase(at: databaseURL)
+        self.database = database
+        return database
     }
 
-    private static func resetForIncompatibleFormatIfNeeded(
-        _ database: DatabasePool
-    ) throws {
-        try database.write { db in
-            let expectedVersion = "\(storageFormatVersion):\(analyzerVersion)"
-            let storedVersion: String? = try String.fetchOne(
-                db,
-                sql: "SELECT value FROM search_metadata WHERE key = 'format_version'"
-            )
-            guard storedVersion != expectedVersion else { return }
+    private static func openDatabase(at databaseURL: URL) throws -> DatabasePool {
+        var directoryURL = databaseURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+        var resourceValues = URLResourceValues()
+        resourceValues.isExcludedFromBackup = true
+        try? directoryURL.setResourceValues(resourceValues)
 
-            try db.execute(sql: "DELETE FROM search_documents_fts")
-            try db.execute(sql: "DELETE FROM search_documents")
-            try db.execute(sql: "DELETE FROM search_source_snapshots")
-            try db.execute(
-                sql: """
-                    INSERT INTO search_metadata (key, value) VALUES ('format_version', ?)
-                    ON CONFLICT (key) DO UPDATE SET value = excluded.value
-                    """,
-                arguments: [expectedVersion]
+        do {
+            if let database = try openDatabaseInCurrentFormat(at: databaseURL) {
+                return database
+            }
+        } catch {
+            persistenceLog.error(
+                "Discarding unreadable search index error=\(String(describing: error), privacy: .public)"
             )
         }
+        try removeDatabaseFiles(at: databaseURL)
+        let database = try makeDatabasePool(at: databaseURL)
+        try database.write { db in
+            try createSchema(db)
+        }
+        return database
+    }
+
+    /// Returns `nil` when there is no database file or it was written in another format
+    private static func openDatabaseInCurrentFormat(at databaseURL: URL) throws -> DatabasePool? {
+        guard FileManager.default.fileExists(atPath: databaseURL.path(percentEncoded: false)) else { return nil }
+        let database = try makeDatabasePool(at: databaseURL)
+        let storedFormatVersion = try database.read { db in
+            try Int.fetchOne(db, sql: "PRAGMA user_version")
+        }
+        guard storedFormatVersion == formatVersion else {
+            try database.close()
+            return nil
+        }
+        return database
+    }
+
+    private static func makeDatabasePool(at databaseURL: URL) throws -> DatabasePool {
+        var configuration = Configuration()
+        configuration.foreignKeysEnabled = true
+        configuration.label = "UniversalSearch"
+        return try DatabasePool(
+            path: databaseURL.path(percentEncoded: false),
+            configuration: configuration
+        )
+    }
+
+    private static func removeDatabaseFiles(at databaseURL: URL) throws {
+        let fileManager = FileManager.default
+        for url in [
+            databaseURL,
+            URL(filePath: databaseURL.path(percentEncoded: false) + "-wal"),
+            URL(filePath: databaseURL.path(percentEncoded: false) + "-shm"),
+        ] where fileManager.fileExists(atPath: url.path(percentEncoded: false)) {
+            try fileManager.removeItem(at: url)
+        }
+    }
+
+    private static func createSchema(_ db: Database) throws {
+        try db.create(table: "search_source_snapshots") { table in
+            table.column("scope_key", .text).notNull()
+            table.column("source_id", .text).notNull()
+            table.column("payload", .blob).notNull()
+            table.column("use_order", .integer).notNull()
+            table.primaryKey(["scope_key", "source_id"])
+        }
+        try db.create(table: "search_documents") { table in
+            table.autoIncrementedPrimaryKey("id")
+            table.column("scope_key", .text).notNull().indexed()
+            table.column("entity_id", .text).notNull()
+            table.column("kind", .text).notNull()
+            table.column("retrieval_priority", .integer).notNull()
+            table.column("payload", .blob).notNull()
+            table.uniqueKey(["scope_key", "entity_id"])
+        }
+        try db.create(table: "search_exact_identifiers") { table in
+            table.column("document_id", .integer)
+                .notNull()
+                .references("search_documents", onDelete: .cascade)
+            table.column("kind", .text).notNull()
+            table.column("normalized_value", .text).notNull().indexed()
+            table.primaryKey(["document_id", "kind", "normalized_value"])
+        }
+        try db.execute(sql: """
+            CREATE VIRTUAL TABLE search_documents_fts USING fts5(
+                title,
+                symbol,
+                aliases,
+                url,
+                keywords,
+                description,
+                tokenize = 'unicode61 remove_diacritics 2',
+                prefix = '2 3'
+            )
+            """)
+        try db.execute(sql: "PRAGMA user_version = \(formatVersion)")
+    }
+
+    private static func nextUseOrder(_ db: Database) throws -> Int64 {
+        try Int64.fetchOne(db, sql: "SELECT coalesce(max(use_order), 0) + 1 FROM search_source_snapshots") ?? 1
+    }
+
+    private static func removeLeastRecentlyUsedScopes(sourceID: SearchSourceID, db: Database) throws {
+        let scopeKeys = try String.fetchAll(
+            db,
+            sql: """
+                SELECT scope_key FROM search_source_snapshots
+                WHERE source_id = ?
+                ORDER BY use_order DESC
+                LIMIT -1 OFFSET ?
+                """,
+            arguments: [sourceID.rawValue, maxScopesPerSource]
+        )
+        for scopeKey in scopeKeys {
+            try removeSnapshot(sourceID: sourceID, scopeKey: scopeKey, db: db)
+        }
+    }
+
+    private static func removeSnapshot(sourceID: SearchSourceID, scopeKey: String, db: Database) throws {
+        try db.execute(
+            sql: """
+                DELETE FROM search_source_snapshots
+                WHERE scope_key = ? AND source_id = ?
+                """,
+            arguments: [scopeKey, sourceID.rawValue]
+        )
+        guard db.changesCount > 0 else { return }
+        try synchronizeMaterializedDocuments(scopeKey: scopeKey, db: db)
     }
 
     private static func loadSnapshots(
@@ -378,11 +338,11 @@ public final class GRDBUniversalSearchIndexStore: UniversalSearchIndexStore, @un
         )
     }
 
-    private static func synchronizeMaterializedDocuments(
-        _ documents: [SearchDocument],
-        scopeKey: String,
-        db: Database
-    ) throws {
+    /// Brings the searchable rows of a scope in line with the snapshots stored for it, rewriting only the documents
+    /// that changed
+    private static func synchronizeMaterializedDocuments(scopeKey: String, db: Database) throws {
+        let documents = UniversalSearchCorpus(snapshots: try loadSnapshots(db, scopeKey: scopeKey).snapshots)
+            .documents()
         let existingRows = try Row.fetchAll(
             db,
             sql: """

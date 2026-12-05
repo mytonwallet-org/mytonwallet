@@ -28,19 +28,22 @@ export function assertPerpsCctpDepositIntegrity(
   deposit: ApiPerpsCctpDeposit,
   walletAddress: string,
   expectedAmountUsdc: string,
-): void {
+) {
   try {
     const wallet = getAddress(walletAddress);
     const amount = parseUnits(expectedAmountUsdc, ARBITRUM_USDC_MAINNET.decimals);
     const { domain, types, values } = deposit.permitData;
     const burn = deposit.burnCall;
     const forwarder = zeroPadValue(CCTP_FORWARDER, 32).toLowerCase();
+
     // Circle's cctp-forward v0 hook: 24-byte magic, version, data length, wallet, perps DEX (0).
     const hook = `${hexlify(toUtf8Bytes('cctp-forward')).padEnd(50, '0')}0000000000000018`
       + `${wallet.slice(2).toLowerCase()}00000000`;
+
     // The backend subtracts the fee with JS numbers (e.g. 10.117612000000001).
     // Compare informational credit at USDC precision; signed and burned amounts stay exact below.
     const creditedAmount = Big(deposit.creditedAmountUsdc).round(ARBITRUM_USDC_MAINNET.decimals, Big.roundHalfUp);
+
     if (
       deposit.requiresPermitSignature !== true
       || amount <= PERPS_CCTP_FORWARD_FEE_USDC_BASE_UNITS
@@ -64,19 +67,28 @@ export function assertPerpsCctpDepositIntegrity(
     ) throw new Error('Invalid CCTP deposit');
 
     const expectedDomain = {
-      name: 'USD Coin', version: '2', chainId: HYPERLIQUID_BRIDGE_CHAIN_ID,
+      name: 'USD Coin',
+      version: '2',
+      chainId: HYPERLIQUID_BRIDGE_CHAIN_ID,
       verifyingContract: ARBITRUM_USDC_MAINNET.tokenAddress,
     };
+
     // Comparing against the local schema also rejects a permit for a different action/domain or altered field types.
     const expectedDigest = TypedDataEncoder.hash(
       expectedDomain, { ReceiveWithAuthorization: RECEIVE_WITH_AUTHORIZATION }, {
-        from: wallet, to: PERPS_CCTP_EXTENSION_ADDRESS, value: amount,
-        validAfter: values.validAfter, validBefore: values.validBefore, nonce: values.nonce,
+        from: wallet,
+        to: PERPS_CCTP_EXTENSION_ADDRESS,
+        value: amount,
+        validAfter: values.validAfter,
+        validBefore: values.validBefore,
+        nonce: values.nonce,
       },
     );
+
     const suppliedDigest = TypedDataEncoder.hash(
       domain, types as Record<string, typeof RECEIVE_WITH_AUTHORIZATION>, values,
     );
+
     if (expectedDigest !== suppliedDigest) throw new Error('Invalid USDC authorization');
   } catch {
     throw new Error('PerpsReviewChanged');

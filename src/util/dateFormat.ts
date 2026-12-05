@@ -34,6 +34,11 @@ const formatDayToStringWithCache = withCache((
 export function formatRelativeHumanDateTime(
   langCode: LangCode = 'en',
   time: number,
+  /**
+   * How many units the result may carry, largest first. Across a span of days the smallest of them is noise that
+   * changes every minute while the answer does not, so a caller measuring in days asks for two.
+   */
+  maxUnits?: number,
 ) {
   const total = time - Date.now();
   const minutes = Math.floor((total / 1000 / 60) % 60);
@@ -46,22 +51,29 @@ export function formatRelativeHumanDateTime(
     style: 'long',
   });
 
+  const formatUnit = (value: number, unit: 'day' | 'hour' | 'minute') => {
+    const parts = rtf.formatToParts(value, unit);
+    const numericIndex = parts.findIndex(({ type }) => type !== 'literal');
+    // Singular and dual relative forms can consist only of literal text
+    const formatted = numericIndex === -1
+      ? new Intl.NumberFormat(langCode, { style: 'unit', unit, unitDisplay: 'long' }).format(value)
+      : parts.slice(numericIndex).map(({ value: part }) => part).join('');
+    return formatted.replace(' ', '\u00A0');
+  };
+
   const result: string[] = [];
 
   if (days > 0) {
-    const [daysPlural, daysValue] = rtf.formatToParts(days, 'day').reverse();
-    result.push(`${daysValue.value}${daysPlural.value}`.replace(' ', '\u00A0'));
+    result.push(formatUnit(days, 'day'));
   }
   if (hours > 0) {
-    const [hoursPlural, hoursValue] = rtf.formatToParts(hours, 'hour').reverse();
-    result.push(`${hoursValue.value}${hoursPlural.value}`.replace(' ', '\u00A0'));
+    result.push(formatUnit(hours, 'hour'));
   }
   if (minutes > 0) {
-    const [minutesPlural, minutesValue] = rtf.formatToParts(minutes, 'minute').reverse();
-    result.push(`${minutesValue.value}${minutesPlural.value}`.replace(' ', '\u00A0'));
+    result.push(formatUnit(minutes, 'minute'));
   }
 
-  return result.join(' ');
+  return (maxUnits === undefined ? result : result.slice(0, maxUnits)).join(' ');
 }
 
 export function formatHumanDay(lang: LangFn, datetime: string | number) {
@@ -114,6 +126,13 @@ export function formatDateRange(langCode: LangCode, startTs: number, endTs: numb
   return `${formatShortDay(langCode, startTs)} – ${formatShortDay(langCode, endTs)}`;
 }
 
+/** The day and the time of an activity row, as in "Aug 11 · 14:20" or "Today · 14:20" */
+export function formatDayAndTime(lang: LangFn, time: number) {
+  const day = isToday(time) ? lang('Today') : formatShortDay(lang.code!, time);
+
+  return `${day} · ${formatTime(time)}`;
+}
+
 export function formatTime(datetime: string | number) {
   const date = new Date(datetime);
 
@@ -121,7 +140,7 @@ export function formatTime(datetime: string | number) {
 }
 
 /** A number of days, hours or minutes, as in "3h". The number and the unit stay on one line. */
-export function formatTimeUnit(langCode: LangCode, value: number, unit: 'day' | 'hour' | 'minute') {
+export function formatTimeUnit(langCode: LangCode, value: number, unit: 'day' | 'hour' | 'minute' | 'second') {
   return new Intl.NumberFormat(langCode, { style: 'unit', unit, unitDisplay: 'narrow' })
     .format(value)
     .replace(' ', '\u00A0');
@@ -133,6 +152,24 @@ export function getCountDaysToDate(datetime: string | number | Date) {
     : new Date(datetime);
 
   return Math.ceil((date.getTime() - today.getTime()) / DAY);
+}
+
+/**
+ * The duration in the largest unit it fills: seconds, minutes, hours or days. `round` makes a whole count of that
+ * unit, such as `Math.floor` for the time that has passed and `Math.ceil` for the time that is left.
+ */
+export function formatDuration(lang: LangFn, duration: number, round: (value: number) => number) {
+  const seconds = round(duration / SECOND);
+  if (seconds < MINUTE / SECOND) return lang('second', seconds, undefined, seconds);
+
+  const minutes = round(duration / MINUTE);
+  if (minutes < HOUR / MINUTE) return lang('minute', minutes, undefined, minutes);
+
+  const hours = round(duration / HOUR);
+  if (hours < DAY / HOUR) return lang('hour', hours, undefined, hours);
+
+  const days = round(duration / DAY);
+  return lang('day', days, undefined, days);
 }
 
 // `$in_days` is a pure plural ("in N days"). `today`/`tomorrow` are handled separately because

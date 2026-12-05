@@ -10,6 +10,16 @@ extension ApiToken: DecimalBackingType {
     public var preferredDecimals: Int? {
         AssetPrecision.amountPrecision(precision: precision, priceUsd: priceUsd)
     }
+
+    public var isPerps: Bool { tokenId.hasPrefix("perps/") }
+
+    /// Fractional digits for a balance or an activity amount shown without an `AdaptivePreset`.
+    public func amountDecimals(for amount: BigInt) -> Int {
+        guard !isPerps, let preferredDecimals else {
+            return tokenDecimals(for: amount, tokenDecimals: decimals)
+        }
+        return AssetPrecision.amountDecimals(for: amount, tokenDecimals: decimals, precision: preferredDecimals)
+    }
 }
 
 extension DecimalAmount where Backing == ApiToken {

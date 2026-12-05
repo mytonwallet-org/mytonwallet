@@ -9,6 +9,7 @@ import type { AgentV2SupportRequestSource } from '../../api/agentV2/types';
 import type { AgentHint, AgentMessage, AnimationLevel } from '../../global/types';
 import type { FollowupSource } from '../agentV2/agentFollowupMorph';
 import type { AgentHintsFrame } from './AgentHints';
+import type { AgentInputBarAttachments } from './AgentInputBar';
 import type { AgentMessagesSkeletonLayout } from './AgentMessagesSkeleton';
 import type { BezierCurve, MotionRect } from './helpers/agentMotion';
 import type { SentTextPicture } from './helpers/sentQuestionFlight';
@@ -38,6 +39,7 @@ import {
   measureFollowupMorph,
   rippleFollowupsAway,
 } from '../agentV2/agentFollowupMorph';
+import { AGENT_LIVE_TAIL_RESERVE_ATTRIBUTE, getAgentV2LaidOutBottomScrollTop } from '../agentV2/inputBarSpacing';
 import {
   getBezierProgress,
   getBorderRadii,
@@ -49,10 +51,15 @@ import {
   TELEGRAM_EASING,
 } from './helpers/agentMotion';
 import buildMessageIds, { DATE_ITEM_ID_PREFIX, UNREAD_ITEM_ID_PREFIX } from './helpers/buildMessageIds';
+import buildMessageRunJoins from './helpers/buildMessageRunJoins';
 import buildMessageTurnIds from './helpers/buildMessageTurnIds';
 import { getReturnKeyAction, insertLineBreak } from './helpers/composerReturnKey';
 import focusAtEnd from './helpers/focusAtEnd';
+import getVisibleBounds from './helpers/getVisibleBounds';
 import { planHistoryReveal } from './helpers/historyReveal';
+import {
+  getRunAvatarTop, getRunBounds, getRunElements, RUN_AVATAR_ATTRIBUTE, SUBPIXEL_TOLERANCE,
+} from './helpers/operatorRun';
 import { finishRelayScroll, measureRelayScroll } from './helpers/relayScroll';
 import {
   createSentTextPicture,
@@ -105,10 +112,6 @@ const SCROLL_FLICKER_THRESHOLD = 10;
 // The scroll-to-latest button shows once the last row ends this far below the visible bottom, as on mobile
 const SCROLL_BOTTOM_THRESHOLD = 60;
 const LIVE_TAIL_REQUEST_TIMEOUT = 1000;
-// A day's line stuck at the top fades away once the news feed has rested this long, as in Telegram Web A
-const STUCK_DATE_LINE_HIDE_DELAY = 1000;
-// Subpixel layout can leave a stuck line a fraction of a pixel off its sticky inset
-const STUCK_DATE_LINE_TOLERANCE = 1;
 const QUESTION_FLY_UP_DURATION = 300;
 // A question with nothing to come out of appears as on iOS and Android: Android's row opens on a critically damped
 // spring of stiffness 500 from 30% of its height, and the bubble fades in and grows from 80% over the last 30% of that
@@ -122,6 +125,8 @@ const QUESTION_IN_PLACE_FRAME_RATE = 60;
 // from where it appeared, as iOS's `sentUserMessagePinDelay` and Android's `INCOMING_MESSAGE_DELAY_MS`
 const QUESTION_APPEARED_PAUSE = 200;
 const DISSOLVE_GAP_CLOSE_DURATION = 400;
+// An arriving message rises into place in about as long as Telegram brings a message in
+const ARRIVAL_RISE_DURATION = 300;
 // The field grows with its text until it comes this short of the header, as on iOS and Android, as in Telegram
 const INPUT_HEADER_CLEARANCE = 120;
 // It can always grow as tall as this, as on iOS and Android
@@ -136,7 +141,6 @@ const ROW_MOVE_EASING = `cubic-bezier(${ROW_MOVE_CURVE.x1}, ${ROW_MOVE_CURVE.y1}
   + `${ROW_MOVE_CURVE.x2}, ${ROW_MOVE_CURVE.y2})`;
 // A smaller move of a row in a frame is its own entrance or the layout's rounding rather than a jump
 const ROW_MOVE_MIN_SHIFT = 1;
-const LIVE_TAIL_RESERVE_ATTRIBUTE = 'data-agent-live-tail-reserve';
 const LIVE_TAIL_SPACE_ATTRIBUTE = 'data-agent-live-tail-space';
 // iOS's `AgentSkeletonReveal` changes the fill and fades the contents with the system's ease-in-out
 const HISTORY_FADE_EASING = 'ease-in-out';
@@ -150,14 +154,16 @@ const MESSAGE_ELEMENT_SELECTOR = '[data-agent-v2-message-id]';
 const ROW_SELECTOR = `${MESSAGE_ELEMENT_SELECTOR}, [data-agent-run-activity], [data-agent-list-footer]`;
 const SKELETON_SELECTOR = '[data-agent-skeleton]';
 const PLACEHOLDER_SELECTOR = '[data-agent-skeleton-role]';
+// A question's placeholder, a bubble as the question's own
+const QUESTION_PLACEHOLDER_SELECTOR = '[data-agent-skeleton-role="user"]';
+// A computed color with no alpha: `transparent`, or an `rgba` whose alpha is 0
+const CLEAR_COLOR_REGEX = /^transparent$|^rgba\(.*,\s*0\)$/;
 const MESSAGE_ROLE_SELECTOR = '[data-agent-v2-message-role]';
 const FOLLOWUP_BUTTON_SELECTOR = '[data-agent-followup-id]';
 const FOLLOWUP_ROW_SELECTOR = '[data-agent-followup-row]';
 const QUESTION_TEXT_SELECTOR = '[data-agent-question-text]';
 const HINTS_SELECTOR = '[data-agent-hints]';
 const HEADER_SELECTOR = '[data-agent-header]';
-// The header and what is attached under it, which together cover the top of the list
-const HEADER_COVER_SELECTOR = `${HEADER_SELECTOR}, [data-agent-header-accessory]`;
 const NO_COMPOSER: Partial<AgentConversationComposer> = {};
 // The lines that come before a message: its date and the "New" line
 const MARKER_SELECTOR = `.${styles.dateLine}, .${styles.unreadDivider}`;
@@ -166,6 +172,10 @@ export interface AgentConversationMessageContext {
   shouldAnimateTextStreaming: boolean;
   textRevealPresentation?: TextRevealPresentation;
   isJustAdded: boolean;
+  /** The next message of its run follows it, as Telegram merges a sender's messages */
+  isContinuedInRun?: boolean;
+  /** It follows a message of its run */
+  isContinuingRun?: boolean;
   onEditMessage: (id: number, text: string) => void;
   onReportMessage?: (id: number) => void;
   onTextRevealProgress: NoneToVoidFunction;
@@ -192,6 +202,7 @@ export interface AgentConversationComposerProps {
    * field gets the field's focus back if the user closes the sheet.
    */
   onRequestConsent?: (action: NoneToVoidFunction, field?: HTMLElement) => void;
+  attachments?: AgentInputBarAttachments;
 }
 
 export interface AgentConversationComposerHeightContext {
@@ -218,26 +229,13 @@ export interface AgentConversation {
   hasOpeningQuestion?: boolean;
   /** Shows the outlines of bubbles until the history loads, for a chat that has a history to load */
   hasHistoryPlaceholder?: boolean;
-  /** The placeholder shows the outlines of news cards in place of a chat's bubbles */
-  isNewsPlaceholder?: boolean;
   /** What the chat holds as far as its list row tells, which the placeholder's rows follow */
   historyPlaceholderLayout?: AgentMessagesSkeletonLayout;
-  /**
-   * A date line comes before the first message of each day rather than after a pause. It names the day alone, and stays
-   * at the top over the day's messages as they scroll under it.
-   */
-  hasDailyDateLines?: boolean;
   /**
    * The first message the user has not seen. A "New" line comes before it, and the list opens at it, under the header
    * with the lines before it, rather than at its end.
    */
   unreadMessageId?: number;
-  /**
-   * A message the list goes to, as a tap on the news feed's pinned digest asks: once for each key, bringing it into the
-   * rendered window first when it is out of it. As Telegram places a pinned message, it stands in the middle of the list
-   * under the day's stuck line when it fits there, otherwise with its top under that line.
-   */
-  scrollRequest?: { messageId: number; key: number };
   /**
    * The failure shows centered with Retry in place of a list that has nothing to show, and as the failure line with
    * Retry at the end of the messages already shown
@@ -282,7 +280,10 @@ export interface AgentConversationComposer {
    * send, with the questions that still wait under its answer
    */
   sentQueuedMessage?: { id: number };
-  shouldHide?: boolean;
+  /** A message that left the chat unsent, whose text comes back into the field, a new object each time */
+  returnedDraft?: { text: string };
+  /** The paperclip and the files it picked, which go without text too */
+  attachments?: AgentInputBarAttachments;
   canStop?: boolean;
   onStop?: NoneToVoidFunction;
   onSendMessage: (text: string, editingMessageId?: number) => void;
@@ -296,27 +297,12 @@ export interface AgentConversationComposer {
 export interface AgentConversationHistory {
   hasOlderMessages: boolean;
   isLoading: boolean;
-  /** Older messages come in as they load, with no spinner under the header while they do, as the news feed's posts */
-  noLoadingIndicator?: boolean;
   mode: 'continuous' | 'windowed';
   loadOlderMessages: () => void | Promise<void>;
-  /**
-   * Older messages load as the list scrolls up with at most this many rows, date lines and the "New" line among them,
-   * wholly above the part of it under the header, as Android counts them, rather than within a distance of its top
-   */
-  thresholdRowCount?: number;
 }
 
 export interface AgentConversationSlots {
   body?: TeactNode;
-  /**
-   * What is attached under the header on its backdrop, as the news feed's pinned digest, at its height in rem; the
-   * messages start below it
-   */
-  headerAccessory?: {
-    content: TeactNode;
-    height: number;
-  };
   messageListFooter?: TeactNode;
   /**
    * The activity of the answer being produced, before the answer's message comes. It follows the question the answer
@@ -341,7 +327,7 @@ export interface AgentConversationHeader {
   hasBackButton?: boolean;
   /** Shows the chat menu, whose items are Report a Problem, Contact Support and Delete Chat once they are offered */
   hasMenu?: boolean;
-  /** Enables the support button and Contact Support, which `onRequestSupport` shows */
+  /** Enables Contact Support in the chat menu, which `onRequestSupport` shows */
   canRequestSupport?: boolean;
 }
 
@@ -349,16 +335,13 @@ export interface AgentConversationActions {
   onBack: NoneToVoidFunction;
   /** Offers Delete Chat in the chat menu */
   onDelete?: NoneToVoidFunction;
-  /** Offers support from the header's button and the chat menu */
+  /** Offers support from the chat menu */
   onRequestSupport?: (source: AgentV2SupportRequestSource) => void;
+  /** Offers to close the chat's open support request in the chat menu */
+  onCloseSupport?: NoneToVoidFunction;
   /** Reports the conversation, or the message when `messageId` is given. Without it nothing offers a report. */
   onReportProblem?: (messageId: number | undefined, comment: string) => Promise<AgentProblemReportOutcome>;
   onScroll?: (event: React.UIEvent<HTMLDivElement>) => void;
-  onMessageVisible?: (id: number) => void;
-  /** The scroll button is taking the list to its end */
-  onScrollToBottom?: (container: HTMLDivElement) => void;
-  /** Shows the settings button at the header's end, as the news feed does, which opens the daily digest's settings */
-  onOpenDigestSettings?: NoneToVoidFunction;
 }
 
 /**
@@ -493,7 +476,7 @@ function AgentConversationShell({
 }: AgentConversationShellProps) {
   const {
     messages, hints, isInitialLoadComplete, hasOpeningQuestion = false, hasHistoryPlaceholder = false,
-    isNewsPlaceholder = false, historyPlaceholderLayout, hasDailyDateLines = false, unreadMessageId, scrollRequest,
+    historyPlaceholderLayout, unreadMessageId,
     loadFailure, emptyText, isRunActive = false, queuedMessageCount = 0, textRevealPresentations, dissolvingMessageIds,
     isFooterDissolving = false, onDissolveStart, renderMessage,
   } = conversation;
@@ -502,7 +485,8 @@ function AgentConversationShell({
     isDisabled: isInputDisabled = false,
     isQueueing = false,
     sentQueuedMessage,
-    shouldHide: shouldHideComposer = false,
+    returnedDraft,
+    attachments,
     canStop = false,
     onStop,
     onSendMessage,
@@ -512,18 +496,13 @@ function AgentConversationShell({
     render: renderComposer,
   } = composer ?? NO_COMPOSER;
   const {
-    onBack, onReportProblem, onRequestSupport, onScroll: onExternalScroll, onMessageVisible, onScrollToBottom, onDelete,
-    onOpenDigestSettings,
+    onBack, onReportProblem, onRequestSupport, onCloseSupport, onScroll: onExternalScroll, onDelete,
   } = actions;
   const hasOlderMessages = history?.hasOlderMessages ?? false;
   const isLoadingOlderMessages = history?.isLoading ?? false;
-  const shouldShowHistorySpinner = isLoadingOlderMessages && !history?.noLoadingIndicator;
   const loadOlderMessages = history?.loadOlderMessages;
-  const historyThresholdRowCount = history?.thresholdRowCount;
   const shouldUseContinuousHistory = history?.mode === 'continuous';
   const conversationSlot = slots?.body;
-  const headerAccessory = slots?.headerAccessory;
-  const headerAccessoryStyle = headerAccessory && `--agent-header-accessory-height: ${headerAccessory.height}rem`;
   const isEmptyAfterLoad = Boolean(loadFailure || emptyText) && !messages.length;
   const hasMessageList = conversationSlot === undefined && !isEmptyAfterLoad;
   const messageListFooter = slots?.messageListFooter;
@@ -560,7 +539,6 @@ function AgentConversationShell({
   const [isRunActivityHeld, setIsRunActivityHeld] = useState(false);
   // While removed messages turn to dust or fade, the run's activity under the question waits for them to go
   const [areMessagesDissolving, setAreMessagesDissolving] = useState(false);
-  const [areDateLinesSticky, markDateLinesSticky] = useFlag();
   const messagesRef = useRef<HTMLDivElement>();
   // What a sent question flies through on its way into the list, over the field
   const motionLayerRef = useRef<HTMLDivElement>();
@@ -608,7 +586,6 @@ function AgentConversationShell({
   const runActivityHoldTimeoutRef = useRef<number>();
   const isScrolledUpUpdatePendingRef = useRef(false);
   const lastAutoLoadLengthRef = useRef<number>();
-  const stuckDateLinesTimeoutRef = useRef<number>();
 
   const forceUpdate = useForceUpdate();
 
@@ -634,7 +611,6 @@ function AgentConversationShell({
       window.clearTimeout(inPlaceScrollTimeoutRef.current);
       window.clearTimeout(runActivityHoldTimeoutRef.current);
       finishQuestionMotionRef.current?.();
-      window.clearTimeout(stuckDateLinesTimeoutRef.current);
     };
   }, []);
 
@@ -643,8 +619,8 @@ function AgentConversationShell({
   const { isScrolled, handleScroll: handleMessagesScroll, update: updateScrolledState } = useScrolledState();
 
   const allIds = useMemo(
-    () => buildMessageIds(messages, { unreadMessageId, hasDailyDateLines }),
-    [hasDailyDateLines, messages, unreadMessageId],
+    () => buildMessageIds(messages, { unreadMessageId }),
+    [messages, unreadMessageId],
   );
   const messagesById = useMemo(() => {
     const nextMessagesById: Record<number, AgentMessage> = {};
@@ -655,9 +631,10 @@ function AgentConversationShell({
 
     return nextMessagesById;
   }, [messages]);
+  const runJoins = useMemo(() => buildMessageRunJoins(allIds, messagesById), [allIds, messagesById]);
   const turnIdByItemId = useMemo(
-    () => buildMessageTurnIds(allIds, messagesById, hasDailyDateLines),
-    [allIds, hasDailyDateLines, messagesById],
+    () => buildMessageTurnIds(allIds, messagesById, runJoins.continuingIds),
+    [allIds, messagesById, runJoins],
   );
   // The question being answered is the last that doesn't wait, so the questions queued after it never take its place
   const lastOutgoingMessage = useMemo(
@@ -675,6 +652,12 @@ function AgentConversationShell({
   const isLiveTailPending = liveTailRequest !== undefined && liveTailRequest !== focusedLiveTailRequest;
   const isLiveTailPendingRef = useStateRef(isLiveTailPending);
   const lastMessage = messages[messages.length - 1];
+  // A news or digest discussion without a question yet holds its post at the top, where its card lands, with the
+  // follow-ups under it, as on mobile
+  const isShowingOnlyNewsPost = useMemo(() => (
+    messages.some(({ isNewsPost }) => isNewsPost) && !messages.some(({ isOutgoing }) => isOutgoing)
+  ), [messages]);
+  const isShowingOnlyNewsPostRef = useStateRef(isShowingOnlyNewsPost);
   // The last message that doesn't wait: the question being answered, or its answer, above the questions that wait
   const runningMessage = messages[messages.length - 1 - queuedMessageCount];
   // The run's activity ends the turn of the question being answered
@@ -908,6 +891,9 @@ function AgentConversationShell({
   previousFirstViewportIdRef.current = firstViewportId;
   // The live tail's turn is near the end, so it is rendered once the latest messages are
   const isLiveTailShown = liveTailTurnId !== undefined && isViewportAtEnd;
+  const isLiveTailShownRef = useStateRef(isLiveTailShown);
+  // The last message that came at the end and rose into place with the rows above it
+  const risenArrivalIdRef = useRef<number>();
 
   const updateScrollPosition = useLastCallback((element: HTMLDivElement) => {
     const distanceToBottom = element.scrollHeight - element.scrollTop - element.clientHeight;
@@ -938,6 +924,13 @@ function AgentConversationShell({
     });
   });
 
+  // Rows rising into place reach past the list's end, so a scroll meanwhile, as the field shrinking once the message has
+  // gone, finds the list short of its end. The rise ending moves nothing to tell otherwise, so the list looks again.
+  const followArrivalRise = useLastCallback((rise: NoneToVoidFunction) => () => {
+    rise();
+    window.setTimeout(requestScrolledUpUpdate, ARRIVAL_RISE_DURATION);
+  });
+
   // A chat that comes on screen again opens where it was left. Otherwise it opens at its first unread message, and at
   // its end without one.
   const getOpeningMessageId = useLastCallback(() => {
@@ -966,7 +959,8 @@ function AgentConversationShell({
     const openingScrollTop = openingMessageId !== undefined
       ? getOpeningScrollTop(element, openingMessageId)
       : undefined;
-    element.scrollTo({ top: anchorScrollTop ?? openingScrollTop ?? element.scrollHeight, behavior: 'instant' });
+    const endScrollTop = isShowingOnlyNewsPost ? 0 : element.scrollHeight;
+    element.scrollTo({ top: anchorScrollTop ?? openingScrollTop ?? endScrollTop, behavior: 'instant' });
     if (!scrollAnchor && openingScrollTop === undefined) return;
 
     ownEndScrollTopRef.current = undefined;
@@ -976,7 +970,8 @@ function AgentConversationShell({
   const scrollToBottom = useLastCallback(() => {
     requestMeasure(() => {
       const element = messagesRef.current;
-      if (!element) return;
+      // A discussion that holds only its post keeps it where it landed
+      if (!element || isShowingOnlyNewsPostRef.current) return;
 
       element.scrollTo({ top: element.scrollHeight, behavior: 'instant' });
       ownEndScrollTopRef.current = element.scrollTop;
@@ -995,49 +990,6 @@ function AgentConversationShell({
         onEnd: releaseFrozenSpacer,
       }));
     });
-  });
-
-  // A message asked for comes into the rendered window, and the list then goes to it on the spring it scrolls on. The
-  // window holds while the list goes there: the animation aims at where the message was as it started, and messages
-  // loaded on the way would move it from there.
-  const handledScrollRequestKeyRef = useRef<number>();
-  const isScrollingToRequestRef = useRef(false);
-  useEffect(() => {
-    if (!scrollRequest || !isReadyToShow || handledScrollRequestKeyRef.current === scrollRequest.key) return;
-
-    const { messageId, key } = scrollRequest;
-    const listId = String(messageId);
-    // The list leaves its end, so that following the end doesn't take the rendered window back there
-    isAtBottomRef.current = false;
-    if (!viewportIds?.includes(listId)) {
-      if (allIds.includes(listId)) getMore?.({ direction: LoadMoreDirection.Backwards, offsetId: listId });
-      return;
-    }
-
-    handledScrollRequestKeyRef.current = key;
-    requestMeasure(() => {
-      const element = messagesRef.current;
-      if (!element) return;
-
-      isScrollingToRequestRef.current = true;
-      requestMutation(animateScroll(
-        element,
-        (container) => getCenteredScrollTop(container, messageId) ?? container.scrollTop,
-        {
-          forceDuration: scrollDuration,
-          onEnd: () => {
-            isScrollingToRequestRef.current = false;
-            updateScrollPosition(element);
-          },
-        },
-      ));
-    });
-  }, [allIds, getMore, isReadyToShow, scrollDuration, scrollRequest, updateScrollPosition, viewportIds]);
-
-  const handleLoadMore = useLastCallback(({ direction }: { direction: LoadMoreDirection }) => {
-    if (isScrollingToRequestRef.current && isAnimatingScroll(messagesRef.current)) return;
-
-    getMore?.({ direction });
   });
 
   // A list about to open at a message is placed there rather than at its end
@@ -1214,8 +1166,9 @@ function AgentConversationShell({
     wakeWaitingRowMoves();
   });
 
+  // A discussion that holds only its post keeps it where it landed as its follow-ups come in
   const followTextReveal = useScrollToBottomOnReveal(
-    () => isAtBottomRef.current || isFollowSuppressedRef.current,
+    () => !isShowingOnlyNewsPost && (isAtBottomRef.current || isFollowSuppressedRef.current),
     handleRevealFrame,
   );
 
@@ -1226,7 +1179,6 @@ function AgentConversationShell({
   });
 
   const handleScrollToBottomClick = useLastCallback(() => {
-    if (messagesRef.current) onScrollToBottom?.(messagesRef.current);
     isAtBottomRef.current = true;
     isFollowSuppressedRef.current = false;
     setIsScrolledUp(false);
@@ -1329,6 +1281,10 @@ function AgentConversationShell({
       if (isFieldQuestionInPlace || isFollowupInPlace) {
         const appearanceDuration = flight ? SENT_QUESTION_FLIGHT_DURATION
           : morph ? FOLLOWUP_MORPH_DURATION : QUESTION_IN_PLACE_DURATION;
+        // The run's activity comes in a moment after the question has appeared, and the list takes the question up
+        // then. A tapped suggestion's question comes up at once, as on iOS and Android, its morph following its bubble.
+        const activityDelay = appearanceDuration + QUESTION_APPEARED_PAUSE;
+        const pinDelay = morph ? 0 : activityDelay;
         return () => {
           if (startMotion) {
             startQuestionMotion(startMotion);
@@ -1336,11 +1292,11 @@ function AgentConversationShell({
             animateQuestionInPlace(question!.bubble);
           }
           setIsQuestionInPlace(true);
-          releaseRunActivity(appearanceDuration + QUESTION_APPEARED_PAUSE);
+          releaseRunActivity(activityDelay);
           inPlaceScrollTimeoutRef.current = window.setTimeout(() => {
             inPlaceScrollTimeoutRef.current = undefined;
             scrollToLiveTail();
-          }, appearanceDuration + QUESTION_APPEARED_PAUSE);
+          }, pinDelay);
         };
       }
 
@@ -1528,8 +1484,9 @@ function AgentConversationShell({
       if (noLiveTail) isFollowSuppressedRef.current = false;
     }
 
-    // The list scrolls to the sent question once it arrives, so it must not jump to the bottom before that
-    if (isLiveTailPending || isFollowSuppressedRef.current) return;
+    // The list scrolls to the sent question once it arrives, so it must not jump to the bottom before that. A
+    // discussion that holds only its post keeps it where it landed as its follow-ups come.
+    if (isLiveTailPending || isFollowSuppressedRef.current || isShowingOnlyNewsPost) return;
 
     if (!isAtBottomRef.current) {
       requestScrolledUpUpdate();
@@ -1539,6 +1496,24 @@ function AgentConversationShell({
     if (areNewsFollowupsArriving && shouldAnimate) {
       animateToBottom();
       return;
+    }
+
+    // Messages that arrive at the end rise into sight from under the field with the rows above them, as in a messenger.
+    // They are messages from support, lines about the handover, or the user's in a chat without the live tail.
+    const risingArrivals = isLastItemChanged && shouldAnimate && justAddedIds
+      ? getRisingArrivals(messages, justAddedIds, noLiveTail)
+      : undefined;
+    // The new messages may leave the list at its end, as in a short chat whose spacer shrinks for them. Then the rows
+    // have moved in this frame, so they rise from this frame on. A spacer held under a pinned question does not shrink.
+    // The new messages take the space reserved below it, and the rows above stay in place.
+    if (risingArrivals && !isLiveTailShownRef.current) {
+      requestForcedReflow(() => {
+        const element = messagesRef.current;
+        if (!element || isAnimatingScroll(element) || getEndDistance(element) > 0) return undefined;
+        const rise = measureArrivalRise(element, risingArrivals, 0);
+        if (rise) risenArrivalIdRef.current = risingArrivals.lastId;
+        return rise && followArrivalRise(rise);
+      });
     }
 
     // A new last item, as a regenerated answer, makes the list restore its scroll anchor in this frame, which would
@@ -1553,9 +1528,21 @@ function AgentConversationShell({
         return;
       }
 
-      element.scrollTo({ top: element.scrollHeight, behavior: 'instant' });
+      // The messages that have already risen as the spacer gave way, and grew a little since, rise no more. Their rows
+      // are still shifted down by the rise, which reaches past the list's end, so the end is where they are laid out.
+      const hasRisen = risingArrivals && risenArrivalIdRef.current === risingArrivals.lastId;
+      const endDistance = hasRisen ? getLaidOutEndDistance(element) : getEndDistance(element);
+      const rise = risingArrivals && endDistance > 0 && !hasRisen
+        ? measureArrivalRise(element, risingArrivals, endDistance)
+        : undefined;
+      if (rise) risenArrivalIdRef.current = risingArrivals!.lastId;
+      element.scrollTo({
+        top: hasRisen ? element.scrollTop + endDistance : element.scrollHeight,
+        behavior: 'instant',
+      });
       ownEndScrollTopRef.current = element.scrollTop;
       isAtBottomRef.current = true;
+      if (rise) requestMutation(followArrivalRise(rise));
     });
   }, [
     animateToBottom,
@@ -1564,6 +1551,9 @@ function AgentConversationShell({
     isLiveTailPending,
     loadFailure,
     isLiveTailRequestFulfilled,
+    isLiveTailShownRef,
+    isShowingOnlyNewsPost,
+    justAddedIds,
     lastAllId,
     lastMessage,
     messages,
@@ -1721,38 +1711,6 @@ function AgentConversationShell({
     });
   });
 
-  // The days' lines stick to the top once the list scrolls after it came on screen, as Telegram Web A's dates do, which
-  // keeps the one stuck at the top from showing as the list opens. They all show while the list scrolls, and the stuck
-  // one fades away once it rests.
-  const updateStickyDateLines = useLastCallback((element: HTMLDivElement) => {
-    if (!isReadyToShow) return;
-
-    markDateLinesSticky();
-    if (!element.classList.contains(styles.messagesScrolling)) {
-      requestMutation(() => addExtraClass(element, styles.messagesScrolling));
-    }
-    window.clearTimeout(stuckDateLinesTimeoutRef.current);
-    stuckDateLinesTimeoutRef.current = window.setTimeout(() => {
-      requestMeasure(() => {
-        const stuckCapsules = findStuckDateLines(element)
-          .map((line) => line.querySelector<HTMLElement>(`.${styles.dateSeparatorDayHeader}`)!);
-
-        requestMutation(() => {
-          element.querySelectorAll<HTMLElement>(`.${styles.dateSeparatorStuck}`).forEach((capsule) => {
-            removeExtraClass(capsule, styles.dateSeparatorStuck);
-          });
-          stuckCapsules.forEach((capsule) => addExtraClass(capsule, styles.dateSeparatorStuck));
-          removeExtraClass(element, styles.messagesScrolling);
-        });
-      });
-    }, STUCK_DATE_LINE_HIDE_DELAY);
-  });
-
-  // Older messages load only once the list has been placed
-  const getIsNearTopByRows = useLastCallback((element: HTMLDivElement) => (
-    isReadyToShow && getIsWithinRowsOfTop(element, historyThresholdRowCount!)
-  ));
-
   const handleScroll = useLastCallback((event: React.UIEvent<HTMLDivElement>) => {
     const element = event.target as HTMLDivElement;
     // Intermediate positions of an animated scroll must not reset `isAtBottomRef` or flash the scroll button
@@ -1761,7 +1719,6 @@ function AgentConversationShell({
       releaseHiddenSpace(element);
       if (isAnswerSettled) trimLiveTailReserve(element);
     }
-    if (hasDailyDateLines) updateStickyDateLines(element);
     handleMessagesScroll(event);
     onExternalScroll?.(event);
   });
@@ -1818,6 +1775,8 @@ function AgentConversationShell({
     const input = inputRef.current;
     const layer = motionLayerRef.current;
     if (!shouldAnimate || !input || !layer || hasSecretPhrase(input.value, getSecretPhraseWordList())) return undefined;
+    // A recording sent from the field is not in the field yet, so its bubble doesn't come out of what the field shows
+    if (input.value.trim() !== getInputValue().trim()) return undefined;
 
     const picture = createSentTextPicture(input, layer);
     return picture && {
@@ -1831,11 +1790,13 @@ function AgentConversationShell({
   const handleSend = useLastCallback(() => {
     const text = getInputValue().trim();
     // The draft stays editable while an answer is running; a question then waits for it, and an edit can't
-    if (!text || isInputDisabled || isEditWaiting) return;
+    const hasAttachments = Boolean(attachments?.hasFiles);
+    if ((!text && !hasAttachments) || isInputDisabled || isEditWaiting) return;
 
     const messageId = getEditingMessageId();
-    // An edited question keeps its bubble, so only a new one comes out of the field
-    replaceSentSource(messageId === undefined ? captureFieldSource() : undefined);
+    // An edited question keeps its bubble, so only a new one comes out of the field, and a message of files alone
+    // comes out of nothing in it
+    replaceSentSource(messageId === undefined && text && !hasAttachments ? captureFieldSource() : undefined);
     setInputValue('');
     setEditingMessageId(undefined);
     pendingEditRef.current = undefined;
@@ -1869,6 +1830,18 @@ function AgentConversationShell({
       pendingEditRef.current = undefined;
     }
   });
+
+  // What the user typed while the message was away stays, after the message's text
+  const returnDraft = useLastCallback((text: string) => {
+    const typed = getInputValue();
+    setInputValue(typed ? `${text}\n${typed}` : text);
+    setEditingMessageId(undefined);
+    pendingEditRef.current = undefined;
+  });
+
+  useEffect(() => {
+    if (returnedDraft) returnDraft(returnedDraft.text);
+  }, [returnDraft, returnedDraft]);
 
   const handleEditMessage = useLastCallback((id: number, text: string) => {
     setInputValue(text);
@@ -1939,7 +1912,7 @@ function AgentConversationShell({
       if (getIsAnyModalOpen() || getGlobal().isAppLockActive) return;
       focusAtEnd(input);
     });
-  }, [isActive, shouldHideComposer]);
+  }, [isActive]);
 
   const shouldKeepPlaceOffScreen = session?.shouldKeepPlaceOffScreen;
   const keepPlace = useLastCallback(() => {
@@ -2020,30 +1993,6 @@ function AgentConversationShell({
     onExternalScroll(syntheticEvent);
   }, [isActive, onExternalScroll]);
 
-  useEffect(() => {
-    const element = messagesRef.current;
-    if (!isActive || !isReadyToShow || !hasMessageList || !onMessageVisible || !element) return undefined;
-
-    let observer: IntersectionObserver | undefined;
-    let isCancelled = false;
-    requestMeasure(() => {
-      if (isCancelled) return;
-      const topInset = Math.max(0, getHeaderCoverBottom(element) - element.getBoundingClientRect().top);
-      observer = new IntersectionObserver((entries) => {
-        if (isCancelled) return;
-        entries.forEach((entry) => {
-          if (!entry.isIntersecting || !entry.intersectionRect.height) return;
-          onMessageVisible(Number((entry.target as HTMLElement).dataset.agentV2MessageId));
-        });
-      }, { root: element, rootMargin: `-${topInset}px 0px 0px 0px` });
-      element.querySelectorAll(MESSAGE_ELEMENT_SELECTOR).forEach((message) => observer!.observe(message));
-    });
-    return () => {
-      isCancelled = true;
-      observer?.disconnect();
-    };
-  }, [hasMessageList, isActive, isReadyToShow, onMessageVisible, viewportIds]);
-
   // The field grows with its text up to `INPUT_HEADER_CLEARANCE` short of the header, wherever the chat's size puts it
   useEffect(() => {
     const root = rootRef.current;
@@ -2078,7 +2027,7 @@ function AgentConversationShell({
       // it up, so the field shrinking back after the send does not take the list to its end ahead of that, to come back
       // down when it does. On a slow device the field can shrink before the list has placed the question.
       getIsAtBottom: () => isAtBottomRef.current && !isLiveTailPendingRef.current
-        && inPlaceScrollTimeoutRef.current === undefined,
+        && inPlaceScrollTimeoutRef.current === undefined && !isShowingOnlyNewsPostRef.current,
       onTextRevealProgress: handleTextRevealProgress,
     });
   });
@@ -2094,6 +2043,7 @@ function AgentConversationShell({
     onSend: handleSend,
     onHeightChange: onComposerHeightChange ? handleComposerHeightChange : undefined,
     onRequestConsent,
+    attachments,
   };
 
   function renderItem(id: string) {
@@ -2103,7 +2053,7 @@ function AgentConversationShell({
       const dateMessage = messagesById[Number(id.slice(DATE_ITEM_ID_PREFIX.length))];
       if (!dateMessage) return undefined;
 
-      return <AgentDateLine key={id} timestamp={dateMessage.timestamp} isDayHeader={hasDailyDateLines} />;
+      return <AgentDateLine key={id} timestamp={dateMessage.timestamp} />;
     }
 
     const message = messagesById[Number(id)];
@@ -2115,6 +2065,10 @@ function AgentConversationShell({
       // A sent question is carried into its place by the scroll, or comes out of what it was sent from, without a fade
       isJustAdded: Boolean(justAddedIds?.has(id)) && !(isLiveTailPending && message.id === liveTailMessageId)
         && message.id !== messengerQuestionId,
+      isContinuedInRun: runJoins.continuedIds.has(message.id),
+      // A run may begin above the rendered window. Then its first rendered message starts the run here and holds the
+      // avatar and the author's name.
+      isContinuingRun: runJoins.continuingIds.has(message.id) && id !== firstViewportId,
       onEditMessage: handleEditMessage,
       onReportMessage: onReportProblem ? openMessageReport : undefined,
       onTextRevealProgress: handleTextRevealProgress,
@@ -2194,52 +2148,29 @@ function AgentConversationShell({
     return <div className={styles.emptyText}>{emptyText}</div>;
   }
 
-  function renderHeaderAccessory() {
-    if (!headerAccessory) return undefined;
-
-    return (
-      <div className={styles.headerAccessory} data-agent-header-accessory>
-        {headerAccessory.content}
-      </div>
-    );
-  }
-
-  function renderHeaderBackdrop() {
-    if (!headerAccessory) return undefined;
-
-    return <div className={buildClassName(styles.headerBackdrop, isScrolled && 'is-scrolled')} aria-hidden />;
-  }
-
   if (!hasMessageList) {
-    // A chat with nothing to show after its load keeps its menu, so it can still be deleted, and what is attached under
-    // its header
+    // A chat with nothing to show after its load keeps its menu, so it can still be deleted
     const isEmpty = conversationSlot === undefined;
 
     return (
-      <div className={styles.root} style={headerAccessoryStyle}>
-        {renderHeaderBackdrop()}
+      <div className={styles.root}>
         <AgentHeader
-          hasAccessory={Boolean(headerAccessory)}
           isMenuVisible={isEmpty && header?.hasMenu}
           title={header?.title}
           titleContent={header?.titleContent}
           icon={header?.icon}
           onBack={header?.hasBackButton ? onBack : undefined}
           onDelete={isEmpty ? onDelete : undefined}
-          onOpenDigestSettings={onOpenDigestSettings}
         />
-        {renderHeaderAccessory()}
         {isEmpty ? renderEmptyList() : conversationSlot}
       </div>
     );
   }
 
   return (
-    <div ref={rootRef} className={styles.root} style={headerAccessoryStyle} data-agent-conversation>
-      {renderHeaderBackdrop()}
+    <div ref={rootRef} className={styles.root} data-agent-conversation>
       <AgentHeader
         isScrolled={isScrolled}
-        hasAccessory={Boolean(headerAccessory)}
         isMenuVisible={header?.hasMenu}
         title={header?.title}
         titleContent={header?.titleContent}
@@ -2250,15 +2181,13 @@ function AgentConversationShell({
         onReportProblem={onReportProblem ? openConversationReport : undefined}
         onRequestSupport={onRequestSupport}
         canRequestSupport={header?.canRequestSupport}
+        onCloseSupport={onCloseSupport}
         onDelete={onDelete}
-        onOpenDigestSettings={onOpenDigestSettings}
       />
-      {renderHeaderAccessory()}
 
       {hasHistoryPlaceholder && (
         <AgentMessagesSkeleton
           isOpen={!isReadyToShow}
-          isNewsFeed={isNewsPlaceholder}
           layout={historyPlaceholderLayout}
           onClosed={handlePlaceholderClosed}
         />
@@ -2275,27 +2204,24 @@ function AgentConversationShell({
           !isReadyToShow && styles.hidden,
           areMessagesDissolving && styles.messagesDissolving,
           !hasComposer && styles.messagesWithoutComposer,
-          Boolean(headerAccessory) && styles.messagesUnderHeaderAccessory,
-          areDateLinesSticky && styles.messagesStickyDates,
           'custom-scroll',
         )}
         items={viewportIds}
         itemSelector={MESSAGE_LIST_ITEM_SELECTOR}
         loadMoreStrategy={shouldUseContinuousHistory ? 'scrollDirection' : 'anchorMovement'}
         preloadBackwards={PRELOAD_BACKWARD_SLICE}
-        getIsNearTop={historyThresholdRowCount !== undefined ? getIsNearTopByRows : undefined}
         noScrollRestore={
           isLiveTailPending || isQuestionInPlace || isAnimatingScroll(messagesRef.current) || !isViewportTopChanged
         }
         shouldRestoreByShownItem
-        onLoadMore={handleLoadMore}
+        onLoadMore={getMore}
         onScroll={handleScroll}
         onClick={handleMessageLinkClick}
       >
         <div
           key="spacer"
           ref={spacerRef}
-          className={buildClassName(styles.spacer, isLiveTailShown && styles.spacerHeld)}
+          className={buildClassName(styles.spacer, (isLiveTailShown || isShowingOnlyNewsPost) && styles.spacerHeld)}
           style={frozenSpacerHeight ? `min-height: ${frozenSpacerHeight}px` : undefined}
         />
         {viewportIds && renderTurns(viewportIds)}
@@ -2312,10 +2238,10 @@ function AgentConversationShell({
       </InfiniteScroll>
 
       {/* Over the messages, so that those on screen stay where they are while older ones load */}
-      {shouldShowHistorySpinner && <Spinner className={styles.historySpinner} />}
+      {isLoadingOlderMessages && <Spinner className={styles.historySpinner} />}
 
-      {hasComposer && !shouldHideComposer && beforeComposerSlot}
-      {hasComposer && !shouldHideComposer && (
+      {hasComposer && beforeComposerSlot}
+      {hasComposer && (
         renderComposer ? renderComposer(composerProps) : <AgentInputBar {...composerProps} />
       )}
       {!hasComposer && <div className={styles.bottomFade} aria-hidden />}
@@ -2361,7 +2287,7 @@ function getAppendedIds(ids: string[], prevIds: string[]) {
 // the top
 function getLiveTailScrollTop(container: HTMLElement) {
   // The live tail is the turn with the reserve, whichever turn has its top space
-  const liveTail = container.querySelector(`.${styles.turn} > [${LIVE_TAIL_RESERVE_ATTRIBUTE}]`)?.parentElement;
+  const liveTail = container.querySelector(`.${styles.turn} > [${AGENT_LIVE_TAIL_RESERVE_ATTRIBUTE}]`)?.parentElement;
   if (!liveTail) return getBottomScrollTop(container);
 
   const { answerEnd, reserveEnd } = measureLiveTailEnds(container, liveTail);
@@ -2376,7 +2302,7 @@ function measureLiveTailEnds(container: HTMLElement, liveTail: HTMLElement) {
   const contentTop = container.getBoundingClientRect().top - container.scrollTop;
   const paddingBottom = parseFloat(getComputedStyle(container).paddingBottom) || 0;
   const answerEnd = liveTail.getBoundingClientRect().bottom - contentTop + paddingBottom;
-  const reserve = liveTail.querySelector<HTMLElement>(`[${LIVE_TAIL_RESERVE_ATTRIBUTE}]`);
+  const reserve = liveTail.querySelector<HTMLElement>(`[${AGENT_LIVE_TAIL_RESERVE_ATTRIBUTE}]`);
 
   return { answerEnd, reserveEnd: reserve ? reserve.getBoundingClientRect().bottom - contentTop : answerEnd };
 }
@@ -2482,16 +2408,6 @@ function getFollowupsSpace(container?: HTMLElement) {
   return row.offsetHeight + (parseFloat(getComputedStyle(row).marginTop) || 0);
 }
 
-/** The part of the list's box that shows its content, between the header and the field */
-function getVisibleBounds(container: HTMLElement) {
-  const style = getComputedStyle(container);
-  const rect = container.getBoundingClientRect();
-  return {
-    top: rect.top + (parseFloat(style.paddingTop) || 0),
-    bottom: rect.bottom - (parseFloat(style.paddingBottom) || 0),
-  };
-}
-
 /**
  * Returns the rise of a sent question from the input's edge into its place when the list stays where it is, as when
  * the first question of a chat is already at the top
@@ -2586,11 +2502,7 @@ function closeDissolveGap(container: HTMLElement, gap: HTMLElement) {
     const shift = turnTopBefore - turn.getBoundingClientRect().top;
     if (!shift) return undefined;
 
-    const containerRect = container.getBoundingClientRect();
-    const shiftedElements = (Array.from(container.children) as HTMLElement[]).filter((element) => {
-      const { top, bottom } = element.getBoundingClientRect();
-      return Math.max(bottom, bottom + shift) > containerRect.top && Math.min(top, top + shift) < containerRect.bottom;
-    });
+    const shiftedElements = getRowsInView(container, 0, shift);
 
     return () => {
       shiftedElements.forEach((element) => {
@@ -2598,6 +2510,109 @@ function closeDissolveGap(container: HTMLElement, gap: HTMLElement) {
       });
     };
   });
+}
+
+/**
+ * Returns the list's rows that are in sight at any point of a move from `fromShift` to `toShift` off their places. A row
+ * that the move brings into sight or takes out of it moves too.
+ */
+function getRowsInView(container: HTMLElement, fromShift: number, toShift = fromShift) {
+  const { top: containerTop, bottom: containerBottom } = container.getBoundingClientRect();
+  return (Array.from(container.children) as HTMLElement[]).filter((element) => {
+    const { top, bottom } = element.getBoundingClientRect();
+    return bottom + Math.max(fromShift, toShift) > containerTop && top + Math.min(fromShift, toShift) < containerBottom;
+  });
+}
+
+// Messages that arrive at the end from support, or that the user sends in a chat without the live tail.
+// The rows above them rise as they arrive, as in a messenger.
+function getRisingArrivals(messages: AgentMessage[], justAddedIds: Set<string>, noLiveTail: boolean) {
+  let firstIndex = messages.length;
+  while (firstIndex > 0 && justAddedIds.has(String(messages[firstIndex - 1].id))) firstIndex--;
+  const arriving = messages.slice(firstIndex);
+  const previous = messages[firstIndex - 1];
+  if (!arriving.length || !previous || !arriving.every(({ operator, supportEvent, isOutgoing }) => (
+    operator || supportEvent || (noLiveTail && isOutgoing)
+  ))) {
+    return undefined;
+  }
+
+  return { previousId: previous.id, lastId: arriving[arriving.length - 1].id };
+}
+
+// Measures how far the arriving messages move the rows above them once the list keeps its end. That is how far the last
+// of them reaches below the message before them. The rows in sight after the list scrolls `scrollShift` to its end start
+// that far down, with the new messages under the field. Then they rise into place together, as Telegram brings a new
+// message in.
+function measureArrivalRise(
+  container: HTMLElement,
+  { previousId, lastId }: NonNullable<ReturnType<typeof getRisingArrivals>>,
+  scrollShift: number,
+) {
+  function findMessage(id: number) {
+    return container.querySelector<HTMLElement>(
+      `[data-agent-v2-message-id="${id}"], [data-agent-v2-support-event-id="${id}"]`,
+    );
+  }
+
+  const previous = findMessage(previousId);
+  const last = findMessage(lastId);
+  if (!previous || !last) return undefined;
+
+  const rise = last.getBoundingClientRect().bottom - previous.getBoundingClientRect().bottom;
+  if (rise <= 0) return undefined;
+
+  const risingElements = getRowsInView(container, -scrollShift);
+  const avatarShifts = measureRunAvatarShifts(container, risingElements, rise, scrollShift);
+
+  return () => {
+    risingElements.forEach((element) => {
+      animateShift(element, 0, rise, ARRIVAL_RISE_DURATION);
+    });
+    avatarShifts.forEach(({ avatar, shift }) => {
+      animateShift(avatar, 0, shift, ARRIVAL_RISE_DURATION);
+    });
+  };
+}
+
+/**
+ * The shifts of the operators' avatars among `risingElements` that the rise would carry under the field. An avatar is
+ * kept above the field while its run goes on below it, as on iOS and Android. So an avatar stuck above the field stays
+ * there as the rows rise under it. An avatar level with its run's end would start under the field with the run. It
+ * starts above the field instead.
+ */
+function measureRunAvatarShifts(
+  container: HTMLElement, risingElements: HTMLElement[], rise: number, scrollShift: number,
+) {
+  const fieldTop = getVisibleBounds(container).bottom;
+  const shifts: { avatar: HTMLElement; shift: number }[] = [];
+  risingElements.forEach((element) => {
+    element.querySelectorAll<HTMLElement>(`[${RUN_AVATAR_ATTRIBUTE}]`).forEach((column) => {
+      const avatar = column.firstElementChild;
+      if (!(avatar instanceof HTMLElement)) return;
+      const { height } = avatar.getBoundingClientRect();
+      // The run once the list has scrolled to its end, where the avatar sticks within it above the field. The run's
+      // own messages tell where it ends, as its column may not have taken in the new ones yet.
+      const { top, bottom } = getRunBounds(getRunElements(column.parentElement!));
+      const run = { top: top - scrollShift, bottom: bottom - scrollShift };
+      const restingTop = getRunAvatarTop(run, fieldTop, height);
+      // Where the avatar stands with its run as the rise starts
+      const startTop = getRunAvatarTop({ top: run.top + rise, bottom: run.bottom + rise }, fieldTop, height);
+      const shift = startTop - (restingTop + rise);
+      if (Math.abs(shift) > SUBPIXEL_TOLERANCE) shifts.push({ avatar, shift });
+    });
+  });
+
+  return shifts;
+}
+
+function getEndDistance(container: HTMLElement) {
+  return Math.max(0, getBottomScrollTop(container) - container.scrollTop);
+}
+
+// The distance to the end of the rows as laid out. It leaves out shifts of the rows, such as a rise that moves them down.
+function getLaidOutEndDistance(container: HTMLElement) {
+  return Math.max(0, getAgentV2LaidOutBottomScrollTop(container) - container.scrollTop);
 }
 
 function findDissolvingFooter(container: HTMLElement) {
@@ -2718,7 +2733,7 @@ function findTurnRowsFrom(container: HTMLElement, messageId: number) {
   const turn = findMessageTurn(container, messageId);
   for (let item: Element | null | undefined = turn; item; item = item.nextElementSibling) {
     rows.push(...(Array.from(item.children) as HTMLElement[]).filter(
-      (row) => !row.hasAttribute(LIVE_TAIL_RESERVE_ATTRIBUTE),
+      (row) => !row.hasAttribute(AGENT_LIVE_TAIL_RESERVE_ATTRIBUTE),
     ));
   }
 
@@ -2768,9 +2783,14 @@ function measureHistoryReveal(container: HTMLElement, layer: HTMLElement): Histo
   const containerRect = container.getBoundingClientRect();
   const containerStyle = getComputedStyle(container);
   const { top, bottom } = containerRect;
-  const placeholders = Array.from(skeleton.querySelectorAll<HTMLElement>(PLACEHOLDER_SELECTOR))
+  const allPlaceholders = Array.from(skeleton.querySelectorAll<HTMLElement>(PLACEHOLDER_SELECTOR))
     .map((element) => ({ element, frame: element.getBoundingClientRect() }))
     .sort((a, b) => b.frame.top - a.frame.top);
+  // The questions' bubbles grow out of the questions' placeholders alone, as on iOS. An answer and a news post stand
+  // without a bubble, so their placeholders, an answer's lines and the post's card, fade out where they are as the
+  // answers and the post fade in.
+  const placeholders = allPlaceholders.filter(({ element }) => element.matches(QUESTION_PLACEHOLDER_SELECTOR));
+  const fadingPlaceholders = allPlaceholders.filter(({ element }) => !element.matches(QUESTION_PLACEHOLDER_SELECTOR));
   const followupAnimations = Array.from(container.querySelectorAll(FOLLOWUP_BUTTON_SELECTOR))
     .flatMap((button) => button.getAnimations());
   const items = Array.from(container.querySelectorAll<HTMLElement>(`${MESSAGE_LIST_ITEM_SELECTOR}, ${MARKER_SELECTOR}`))
@@ -2784,11 +2804,16 @@ function measureHistoryReveal(container: HTMLElement, layer: HTMLElement): Histo
 
     const bubble = element.querySelector<HTMLElement>(`.${bubbleStyles.bubble}`) ?? element;
     const target = bubble.getBoundingClientRect();
-    return target.width && target.height ? [{ element, bubble, target }] : [];
+    const isClear = CLEAR_COLOR_REGEX.test(getComputedStyle(bubble).backgroundColor);
+    return target.width && target.height ? [{
+      element, bubble, target, isClear,
+    }] : [];
   });
   const plan = planHistoryReveal(
     placeholders.map(({ frame }) => frame),
-    messages.map(({ element, target }) => ({ frame: target, isOutgoing: getRevealRole(element) === 'user' })),
+    messages.map(({ element, target, isClear }) => ({
+      frame: target, isOutgoing: getRevealRole(element) === 'user', isClear,
+    })),
     {
       top,
       bottom: bottom - (parseFloat(containerStyle.paddingBottom) || 0),
@@ -2815,7 +2840,14 @@ function measureHistoryReveal(container: HTMLElement, layer: HTMLElement): Histo
   });
   const layerRect = layer.getBoundingClientRect();
   messages.forEach(({ element, bubble }, index) => {
-    const { frame, placeholderIndex } = plan.sources[index];
+    const source = plan.sources[index];
+    // A clear message, as an answer, fades in where it is, as its placeholder's lines fade out
+    if (!source) {
+      measureHistoryFades(element, bubble, reveal, 0);
+      return;
+    }
+
+    const { frame, placeholderIndex } = source;
     const placeholder = placeholderIndex !== undefined ? placeholders[placeholderIndex].element : undefined;
     const bubbleStyle = getComputedStyle(bubble);
     const tail = captureHistoryRevealTail(getComputedStyle(bubble, '::after'));
@@ -2841,6 +2873,9 @@ function measureHistoryReveal(container: HTMLElement, layer: HTMLElement): Histo
   plan.leavingPlaceholders.forEach(({ placeholderIndex, shift }) => {
     const { element, frame } = placeholders[placeholderIndex];
     if (frame.width && frame.height) reveal.leavingPlaceholders.push({ element, shift });
+  });
+  fadingPlaceholders.forEach(({ element, frame }) => {
+    if (frame.width && frame.height) reveal.leavingPlaceholders.push({ element, shift: 0 });
   });
 
   return reveal;
@@ -2870,19 +2905,20 @@ function getRevealRole(element: HTMLElement) {
 
 /**
  * Content inside a bubble fades in while the bubble is still growing. The rest of the message fades in after the
- * bubble reaches its final shape, except the follow-up buttons, whose own entrance waits until then.
+ * bubble reaches its final shape, except the follow-up buttons, whose own entrance waits until then. A message that
+ * doesn't grow fades in all at once, after `delay`.
  */
-function measureHistoryFades(view: HTMLElement, bubble: HTMLElement, reveal: HistoryReveal) {
+function measureHistoryFades(view: HTMLElement, bubble: HTMLElement, reveal: HistoryReveal, delay?: number) {
   Array.from(view.children).forEach((child) => {
     if (child.matches(FOLLOWUP_BUTTON_SELECTOR)) return;
 
     if (child === bubble || child.contains(bubble) || child.querySelector(FOLLOWUP_BUTTON_SELECTOR)) {
-      measureHistoryFades(child as HTMLElement, bubble, reveal);
+      measureHistoryFades(child as HTMLElement, bubble, reveal, delay);
     } else {
       reveal.fades.push({
         element: child as HTMLElement,
         opacity: getComputedStyle(child).opacity,
-        delay: bubble.contains(child) ? HISTORY_BUBBLE_CONTENT_FADE_DELAY : PLACEHOLDER_MORPH_DURATION,
+        delay: delay ?? (bubble.contains(child) ? HISTORY_BUBBLE_CONTENT_FADE_DELAY : PLACEHOLDER_MORPH_DURATION),
         duration: HISTORY_FADE_DURATION,
       });
     }
@@ -3057,54 +3093,6 @@ function getOpeningScrollTop(container: HTMLElement, messageId: number) {
   const marginTop = parseFloat(getComputedStyle(target).marginTop) || 0;
   return target.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop
     - paddingTop - marginTop;
-}
-
-/** The scroll that puts a message in the middle of the list under the day's stuck line, or its top under that line */
-function getCenteredScrollTop(container: HTMLElement, messageId: number) {
-  const message = container.querySelector<HTMLElement>(`[data-agent-v2-message-id="${messageId}"]`);
-  if (!message) return undefined;
-
-  const style = getComputedStyle(container);
-  const lineHeight = container.querySelector<HTMLElement>(`.${styles.dateLineDayHeader}`)?.offsetHeight ?? 0;
-  const top = (parseFloat(style.paddingTop) || 0) + lineHeight;
-  const available = container.clientHeight - top - (parseFloat(style.paddingBottom) || 0);
-  const { top: messageTop, height } = message.getBoundingClientRect();
-  const offset = messageTop - container.getBoundingClientRect().top + container.scrollTop;
-  return offset - top - Math.max(0, (available - height) / 2);
-}
-
-/** The days' lines stuck at the top of the list, or pushed past it by the end of their day, as in Telegram Web A */
-function findStuckDateLines(container: HTMLElement) {
-  const containerTop = container.getBoundingClientRect().top;
-  // A sticky line's inset counts from the list's content edge, under its top padding
-  const contentTop = containerTop + container.clientTop + (parseFloat(getComputedStyle(container).paddingTop) || 0);
-  return Array.from(container.querySelectorAll<HTMLElement>(`.${styles.dateLineDayHeader}`)).filter((line) => {
-    const { top, bottom } = line.getBoundingClientRect();
-    const stuckTop = contentTop + (parseFloat(getComputedStyle(line).top) || 0);
-    return bottom >= containerTop && top <= stuckTop + STUCK_DATE_LINE_TOLERANCE;
-  });
-}
-
-/**
- * Whether at most `rowCount` rows lie wholly above the part of the list under the header, as Android's
- * `findFirstVisibleItemPosition` tells. A day's line stuck under the header counts where it stands in the list, right
- * above the row after it.
- */
-function getIsWithinRowsOfTop(container: HTMLElement, rowCount: number) {
-  const rows = container.querySelectorAll<HTMLElement>(`${MESSAGE_LIST_ITEM_SELECTOR}, ${MARKER_SELECTOR}`);
-  const row = rows[rowCount];
-  if (!row) return true;
-
-  const nextRow = rows[rowCount + 1];
-  const { bottom } = row.getBoundingClientRect();
-  const rowBottom = nextRow ? Math.min(bottom, nextRow.getBoundingClientRect().top) : bottom;
-  return rowBottom > getHeaderCoverBottom(container);
-}
-
-/** Where the header over the list, with what is attached under it, ends */
-function getHeaderCoverBottom(container: HTMLElement) {
-  const elements = container.parentElement!.querySelectorAll<HTMLElement>(HEADER_COVER_SELECTOR);
-  return Math.max(...Array.from(elements, (element) => element.getBoundingClientRect().bottom));
 }
 
 /** The topmost of the lines that come right before a message and belong to it, or the message without them */

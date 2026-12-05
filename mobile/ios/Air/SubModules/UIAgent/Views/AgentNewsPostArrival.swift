@@ -2,24 +2,48 @@ import UIKit
 import UIComponents
 import WalletCore
 
-/// A card of the News feed that flies into its discussion's post: a news item's or a digest's
+/// A post of the News feed that flies into its discussion's post: a news item's or a digest's
 @MainActor
 protocol AgentNewsFlightSource: AnyObject {
-    /// A picture of the card and its frame in the window. The picture leaves out the card's tail, which the post shows
-    /// as the card lands on it.
+    /// A picture of the post and its frame in the window
     func makeFlightSnapshot() -> (view: UIView, frame: CGRect)?
     /// Hides the card while its picture flies into the discussion, so the feed does not show it twice
     func setFlightSourceHidden(_ isHidden: Bool)
 }
 
+/// A part of a post that flies on its own between the feed's layout of the post and a discussion's
+struct AgentNewsFlightPart {
+    enum Kind {
+        case avatar
+        case time
+        case content
+        /// A digest's box of headlines
+        case digestBox
+        case picture
+    }
+
+    let kind: Kind
+    /// A picture of the part
+    let view: UIView
+    /// The part's frame in its post
+    let frame: CGRect
+}
+
+/// A picture of a post that carries pictures of its parts, for a flight that moves them apart
+final class AgentNewsFlightSnapshotView: UIView {
+    var parts: [AgentNewsFlightPart] = []
+}
+
 /// Flies a news or digest card from the feed into a new discussion's post.
 ///
 /// As soon as the chat sliding in lays the post out, the card leaves the place it had on screen and flies onto the post,
-/// turning into it on the way: it lifts toward the viewer with a shadow, leans into its flight in perspective, and drops
+/// turning into it on the way: it lifts toward the viewer, leans into its flight in perspective, and drops
 /// onto the post on a spring that carries it a little past and back, as a card dropped in place. The flight runs in the
 /// navigation host, over both chats as one slides in over the other, follows where the post shows on every frame, and ends with
-/// a stand-in configured like the post exactly over it, so the post takes over without a visible change. A post that
-/// never shows lets the card fade away where it is.
+/// a stand-in configured like the post exactly over it, so the post takes over without a visible change. The feed lays
+/// a post out beside its avatar and a discussion under it, so on the way the card's avatar, time and content each move
+/// from the feed's place to the discussion's, the content taking the discussion's width as its text cross-fades into
+/// the discussion's wrapping. A post that never shows lets the card fade away where it is.
 ///
 /// The native navigation controls and live copies of the screens' header backdrops remain above the card throughout.
 @MainActor
@@ -56,12 +80,11 @@ final class AgentNewsPostArrival {
     /// The post's row may be gone for a moment while the chat reloads it, such as once a new discussion's thread is
     /// made; the card keeps flying to where the post was for this long
     private static let missingPostTolerance: CFTimeInterval = 0.5
-    /// At the top of the flight the card is this much larger, leans this far into its flight and casts its shadow
+    /// At the top of the flight the card is this much larger and leans this far into its flight
     private static let lift: CGFloat = 0.08
     private static let maximumPitch: CGFloat = 16 * .pi / 180
     private static let maximumYaw: CGFloat = 8 * .pi / 180
     private static let perspectiveDistance: CGFloat = 900
-    private static let shadowOpacity: Float = 0.22
     private static let dissolveDuration: TimeInterval = 0.25
 
     var onFinish: (() -> Void)?
@@ -96,10 +119,12 @@ final class AgentNewsPostArrival {
     private var headerHostSize = CGSize.zero
     private weak var hiddenCell: AgentNewsPostCell?
     private var standIn: AgentNewsPostCell?
-    /// The stand-in's bubble in its own coordinates
-    private var standInBubble: CGRect = .zero
-    /// Where the body of the post's bubble last was in the window, and since when its row has been missing
-    private var lastBodyTarget: CGRect?
+    /// The stand-in's post in its own coordinates
+    private var standInPost: CGRect = .zero
+    /// The card's parts and the stand-in's, which fly apart; without them the card and the stand-in cross-fade whole
+    private var partFlights: [(source: AgentNewsFlightPart, target: AgentNewsFlightPart)] = []
+    /// Where the post last was in the window, and since when its row has been missing
+    private var lastPostTarget: CGRect?
     private var missingPostSince: CFTimeInterval?
 
     init(card: UIView, frame: CGRect, contentTop: CGFloat, destination: @escaping () -> Destination?) {
@@ -111,10 +136,6 @@ final class AgentNewsPostArrival {
         card.accessibilityElementsHidden = true
         flightView.isUserInteractionEnabled = false
         flightView.accessibilityElementsHidden = true
-        flightContainer.layer.shadowColor = UIColor.black.cgColor
-        flightContainer.layer.shadowOpacity = 0
-        flightContainer.layer.shadowRadius = 18
-        flightContainer.layer.shadowOffset = CGSize(width: 0, height: 10)
         flightView.addSubview(flightContainer)
         let clear = UIColor.black.withAlphaComponent(0).cgColor
         let opaque = UIColor.black.cgColor
@@ -181,7 +202,7 @@ final class AgentNewsPostArrival {
         case .holding:
             // The card takes off as soon as the post is laid out, while the chat still slides in
             if let cell = destination.cell, let post = destination.post,
-               cell.window != nil, cell.postView.bounds.height > AgentBubbleBackgroundView.tailBottomOverflow {
+               cell.window != nil, cell.postView.bounds.height > 0 {
                 beginFlight(in: destination, cell: cell, post: post)
             } else if CACurrentMediaTime() - phaseStartedAt > Self.holdTimeout {
                 dissolve()
@@ -220,8 +241,8 @@ final class AgentNewsPostArrival {
             return
         }
 
-        // A cell as wide as the post, with the chat's traits and as tall as its own bubble needs, lays the bubble out
-        // like the post, whose row may not have its final height yet while the chat slides in
+        // A cell as wide as the post's, with the chat's traits and as tall as its own post needs, lays the post out
+        // like the chat's, whose row may not have its final height yet while the chat slides in
         let width = cell.bounds.width
         let standIn = AgentNewsPostCell(frame: CGRect(origin: .zero, size: CGSize(width: width, height: cell.postView.bounds.height)))
         standIn.isUserInteractionEnabled = false
@@ -229,24 +250,24 @@ final class AgentNewsPostArrival {
         standIn.alpha = 0
         flightContainer.addSubview(standIn)
         standIn.configure(with: post)
-        standIn.matchTail(of: cell)
         standIn.layoutIfNeeded()
         let fittingHeight = standIn.contentView.systemLayoutSizeFitting(
             CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
             withHorizontalFittingPriority: .required,
             verticalFittingPriority: .fittingSizeLevel
         ).height
-        if fittingHeight > AgentBubbleBackgroundView.tailBottomOverflow {
+        if fittingHeight > 0 {
             standIn.bounds.size.height = fittingHeight
             standIn.layoutIfNeeded()
         }
-        standInBubble = standIn.postView.convert(standIn.postView.bounds, to: standIn)
+        standInPost = standIn.postView.convert(standIn.postView.bounds, to: standIn)
         self.standIn = standIn
 
         card.removeFromSuperview()
         card.transform = .identity
         card.bounds = CGRect(origin: .zero, size: cardFrame.size)
         flightContainer.insertSubview(card, at: 0)
+        preparePartFlights(into: standIn)
 
         phase = .flying
         phaseStartedAt = CACurrentMediaTime()
@@ -255,30 +276,23 @@ final class AgentNewsPostArrival {
     }
 
     private func updateFlight(in destination: Destination) {
-        guard let window, let standIn, standInBubble.height > AgentBubbleBackgroundView.tailBottomOverflow else {
+        guard let window, let standIn, standInPost.height > 0 else {
             finish()
             return
         }
         let now = CACurrentMediaTime()
         let cell = destination.cell
-        let bodyTarget: CGRect
+        let postTarget: CGRect
         if let cell {
             let postView = cell.postView
-            let bubble = postView.convert(postView.bounds, to: destination.hostView)
-            let bubbleTarget = destination.hostView.convertAsShown(bubble, to: flightView)
-            // The post's tail, while it has one, hangs below the body the card lands on
-            bodyTarget = CGRect(
-                x: bubbleTarget.minX,
-                y: bubbleTarget.minY,
-                width: bubbleTarget.width,
-                height: max(1, bubbleTarget.height - cell.postTailOverflow)
-            )
-            lastBodyTarget = bodyTarget
+            let post = postView.convert(postView.bounds, to: destination.hostView)
+            postTarget = destination.hostView.convertAsShown(post, to: flightView)
+            lastPostTarget = postTarget
             missingPostSince = nil
-        } else if let lastBodyTarget, now - (missingPostSince ?? now) < Self.missingPostTolerance {
+        } else if let lastPostTarget, now - (missingPostSince ?? now) < Self.missingPostTolerance {
             // The post's row is being reloaded: fly on to where the post was
             missingPostSince = missingPostSince ?? now
-            bodyTarget = lastBodyTarget
+            postTarget = lastPostTarget
         } else {
             // The post left the screen; there is nothing to land on
             finish()
@@ -291,43 +305,134 @@ final class AgentNewsPostArrival {
         let time = min(1, elapsed / Self.liftDuration)
         let height = sin(.pi * time)
         let center = CGPoint(
-            x: Self.interpolate(sourceFrame.midX, bodyTarget.midX, progress),
-            y: Self.interpolate(sourceFrame.midY, bodyTarget.midY, progress)
+            x: Self.interpolate(sourceFrame.midX, postTarget.midX, progress),
+            y: Self.interpolate(sourceFrame.midY, postTarget.midY, progress)
         )
-        let body = CGSize(
-            width: max(1, Self.interpolate(sourceFrame.width, bodyTarget.width, progress)),
-            height: max(1, Self.interpolate(sourceFrame.height, bodyTarget.height, progress))
+        let size = CGSize(
+            width: max(1, Self.interpolate(sourceFrame.width, postTarget.width, progress)),
+            height: max(1, Self.interpolate(sourceFrame.height, postTarget.height, progress))
         )
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        flightContainer.bounds = CGRect(origin: .zero, size: body)
+        flightContainer.bounds = CGRect(origin: .zero, size: size)
         flightContainer.center = center
-        flightContainer.layer.transform = makeFlightTransform(height: height, from: sourceFrame, to: bodyTarget)
-        flightContainer.layer.shadowOpacity = Self.shadowOpacity * Float(height)
-        flightContainer.layer.shadowPath = UIBezierPath(
-            roundedRect: CGRect(origin: .zero, size: body),
-            cornerRadius: 20
-        ).cgPath
-        card.center = CGPoint(x: body.width / 2, y: body.height / 2)
-        card.transform = CGAffineTransform(
-            scaleX: body.width / max(1, cardFrame.width),
-            y: body.height / max(1, cardFrame.height)
-        )
-        // The stand-in's bubble body covers the flying frame and its tail, if any, hangs below it, as on the post
-        let scaleX = body.width / max(1, standInBubble.width)
-        let scaleY = body.height / max(1, standInBubble.height - standIn.postTailOverflow)
-        standIn.transform = CGAffineTransform(scaleX: scaleX, y: scaleY)
+        flightContainer.layer.transform = makeFlightTransform(height: height, from: sourceFrame, to: postTarget)
+        // The feed's post and the discussion's are laid out apart, so the card and the stand-in keep their proportions,
+        // each as wide as the flying frame from its top, and cross-fade
+        let cardScale = size.width / max(1, cardFrame.width)
+        card.transform = CGAffineTransform(scaleX: cardScale, y: cardScale)
+        card.center = CGPoint(x: size.width / 2, y: cardFrame.height * cardScale / 2)
+        let scale = size.width / max(1, standInPost.width)
+        standIn.transform = CGAffineTransform(scaleX: scale, y: scale)
         standIn.center = CGPoint(
-            x: -scaleX * (standInBubble.minX - standIn.bounds.midX),
-            y: -scaleY * (standInBubble.minY - standIn.bounds.midY)
+            x: -scale * (standInPost.minX - standIn.bounds.midX),
+            y: -scale * (standInPost.minY - standIn.bounds.midY)
         )
-        standIn.alpha = Self.smoothstep(from: 0.05, to: 0.4, time)
-        card.alpha = 1 - Self.smoothstep(from: 0.3, to: 0.7, time)
+        if partFlights.isEmpty {
+            standIn.alpha = Self.smoothstep(from: 0.05, to: 0.4, time)
+            card.alpha = 1 - Self.smoothstep(from: 0.3, to: 0.7, time)
+        } else {
+            updatePartFlights(progress: progress, time: time)
+        }
         CATransaction.commit()
 
         if now >= flightCurve.restTime, elapsed >= Self.liftDuration, let cell {
             land(on: cell)
+        }
+    }
+
+    /// Pairs the card's parts with the stand-in's and puts them in the flight in place of the card and the stand-in,
+    /// which stay out of sight. A card without parts, or a stand-in missing one of them, flies whole.
+    private func preparePartFlights(into standIn: AgentNewsPostCell) {
+        let sourceParts = (card as? AgentNewsFlightSnapshotView)?.parts ?? []
+        let targetParts = standIn.newsView.postView.makeFlightParts()
+        let flights: [(source: AgentNewsFlightPart, target: AgentNewsFlightPart)] = sourceParts.compactMap { source in
+            targetParts.first { $0.kind == source.kind }.map { (source: source, target: $0) }
+        }
+        guard !flights.isEmpty, flights.count == sourceParts.count, flights.count == targetParts.count else { return }
+        // The discussion's picture may still be loading where the feed's has loaded
+        for flight in flights where flight.source.kind == .picture {
+            guard let target = flight.target.view as? UIImageView, target.image == nil else { continue }
+            target.image = (flight.source.view as? UIImageView)?.image
+        }
+        partFlights = flights
+        card.alpha = 0
+        for flight in flights {
+            flight.target.view.alpha = 0
+            flightContainer.addSubview(flight.source.view)
+            flightContainer.addSubview(flight.target.view)
+        }
+    }
+
+    /// Moves each part from its place in the feed's post to its place in the discussion's by `progress`, the card's
+    /// picture of it giving way to the stand-in's as the flight goes by `time`
+    private func updatePartFlights(progress: CGFloat, time: CGFloat) {
+        let arrival = Self.smoothstep(from: 0.1, to: 0.55, time)
+        for flight in partFlights {
+            let source = flight.source.frame
+            let target = flight.target.frame
+            if flight.source.kind == .picture {
+                // One picture flies, filling the frame it moves through, as the feed's and the discussion's show the
+                // same picture at their widths
+                flight.source.view.alpha = 0
+                flight.target.view.transform = .identity
+                flight.target.view.alpha = 1
+                flight.target.view.frame = CGRect(
+                    x: Self.interpolate(source.minX, target.minX, progress),
+                    y: Self.interpolate(source.minY, target.minY, progress),
+                    width: Self.interpolate(source.width, target.width, progress),
+                    height: Self.interpolate(source.height, target.height, progress)
+                )
+                continue
+            }
+            if flight.source.kind == .digestBox {
+                // The box's edges move and stretch from the feed's column to the discussion's width, its headlines
+                // cross-fading into the discussion's wrapping
+                let frame = CGRect(
+                    x: Self.interpolate(source.minX, target.minX, progress),
+                    y: Self.interpolate(source.minY, target.minY, progress),
+                    width: Self.interpolate(source.width, target.width, progress),
+                    height: Self.interpolate(source.height, target.height, progress)
+                )
+                for part in [flight.source, flight.target] {
+                    part.view.transform = .identity
+                    part.view.frame = frame
+                }
+                flight.source.view.alpha = 1 - arrival
+                flight.target.view.alpha = arrival
+                continue
+            }
+            if flight.source.kind == .time {
+                // The time keeps its own size and font, its leading edge and middle moving from under the avatar to
+                // beside it
+                let minX = Self.interpolate(source.minX, target.minX, progress)
+                let midY = Self.interpolate(source.midY, target.midY, progress)
+                for (part, frame) in [(flight.source, source), (flight.target, target)] {
+                    part.view.transform = .identity
+                    part.view.frame = CGRect(
+                        x: minX, y: midY - frame.height / 2, width: frame.width, height: frame.height
+                    )
+                }
+            } else {
+                // The avatar and the content keep their proportions, as wide as the place they move through
+                let origin = CGPoint(
+                    x: Self.interpolate(source.minX, target.minX, progress),
+                    y: Self.interpolate(source.minY, target.minY, progress)
+                )
+                let width = Self.interpolate(source.width, target.width, progress)
+                for (part, frame) in [(flight.source, source), (flight.target, target)] {
+                    let scale = width / max(1, frame.width)
+                    part.view.transform = CGAffineTransform(scaleX: scale, y: scale)
+                    part.view.bounds = CGRect(origin: .zero, size: frame.size)
+                    part.view.center = CGPoint(
+                        x: origin.x + frame.width * scale / 2,
+                        y: origin.y + frame.height * scale / 2
+                    )
+                }
+            }
+            flight.source.view.alpha = 1 - arrival
+            flight.target.view.alpha = arrival
         }
     }
 

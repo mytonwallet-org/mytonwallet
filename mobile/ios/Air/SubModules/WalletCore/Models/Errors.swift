@@ -36,6 +36,7 @@ public enum ApiTransactionError: String, Error {
     case unsuccesfulTransfer = "UnsuccesfulTransfer"
     case wrongAddress = "WrongAddress"
     case wrongNetwork = "WrongNetwork"
+    case mfaRecoveryNotConfirmed = "MfaRecoveryNotConfirmed"
     case concurrentTransaction = "ConcurrentTransaction"
     case telegramWalletContractMismatch = "TelegramWalletContractMismatch"
     case telegramWalletPublicKeyMismatch = "TelegramWalletPublicKeyMismatch"
@@ -94,6 +95,7 @@ public enum ApiAnyDisplayError: RawRepresentable, Codable, Error, Sendable, Equa
     case wrongAddress
     case wrongNetwork
     case concurrentTransaction
+    case mfaRecoveryNotConfirmed
     case telegramWalletContractMismatch
     case telegramWalletPublicKeyMismatch
 
@@ -117,6 +119,8 @@ public enum ApiAnyDisplayError: RawRepresentable, Codable, Error, Sendable, Equa
     case evmBundlerNotConfigured
     case evmUserOperationFailed
     case evmUserOperationMismatch
+    case evmUserOperationPending
+    case evmGaslessFeeAboveLimit
 
     case unknown(String)
 
@@ -173,6 +177,8 @@ public enum ApiAnyDisplayError: RawRepresentable, Codable, Error, Sendable, Equa
             return "WrongAddress"
         case .wrongNetwork:
             return "WrongNetwork"
+        case .mfaRecoveryNotConfirmed:
+            return "MfaRecoveryNotConfirmed"
         case .concurrentTransaction:
             return "ConcurrentTransaction"
         case .telegramWalletContractMismatch:
@@ -205,6 +211,10 @@ public enum ApiAnyDisplayError: RawRepresentable, Codable, Error, Sendable, Equa
             return "EvmUserOperationFailed"
         case .evmUserOperationMismatch:
             return "EvmUserOperationMismatch"
+        case .evmUserOperationPending:
+            return "EvmUserOperationPending"
+        case .evmGaslessFeeAboveLimit:
+            return "EvmGaslessFeeAboveLimit"
         case .unknown(let rawValue):
             return rawValue
         }
@@ -273,6 +283,8 @@ public enum ApiAnyDisplayError: RawRepresentable, Codable, Error, Sendable, Equa
             return .wrongAddress
         case "WrongNetwork":
             return .wrongNetwork
+        case "MfaRecoveryNotConfirmed":
+            return .mfaRecoveryNotConfirmed
         case "ConcurrentTransaction":
             return .concurrentTransaction
         case "TelegramWalletContractMismatch":
@@ -305,6 +317,10 @@ public enum ApiAnyDisplayError: RawRepresentable, Codable, Error, Sendable, Equa
             return .evmUserOperationFailed
         case "EvmUserOperationMismatch":
             return .evmUserOperationMismatch
+        case "EvmUserOperationPending":
+            return .evmUserOperationPending
+        case "EvmGaslessFeeAboveLimit":
+            return .evmGaslessFeeAboveLimit
         default:
             return nil
         }
@@ -354,6 +370,8 @@ public enum ApiAnyDisplayError: RawRepresentable, Codable, Error, Sendable, Equa
             return lang("WrongAddress")
         case .wrongNetwork:
             return lang("WrongNetwork")
+        case .mfaRecoveryNotConfirmed:
+            return lang("$mfa_recovery_not_confirmed")
         case .concurrentTransaction:
             return lang("Another transaction was sent from this wallet simultaneously. Please try again.")
         case .telegramWalletContractMismatch:
@@ -384,6 +402,10 @@ public enum ApiAnyDisplayError: RawRepresentable, Codable, Error, Sendable, Equa
             return lang("Transfer was unsuccessful. Try again later.")
         case .evmUserOperationMismatch:
             return lang("EvmUserOperationMismatch")
+        case .evmUserOperationPending:
+            return lang("EvmUserOperationPending")
+        case .evmGaslessFeeAboveLimit:
+            return lang("EvmGaslessFeeAboveLimit")
         case .unknown(let rawValue):
             return Self.localizedFallback(forRawValue: rawValue) ?? rawValue
         }

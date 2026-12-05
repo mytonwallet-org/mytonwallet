@@ -52,13 +52,22 @@ final class AgentSuggestionTests: XCTestCase {
           {"id":"wallet.assets","group":"wallet"},
           {"id":"wallet.future","group":"wallet"},
           {"id":"market.today","group":"future"},
-          {"id":"action.swap","group":"action"}
+          {"id":"action.swap","group":"action"},
+          {"id":"learn.tips","group":"learn"},
+          {"id":"learn.fun_fact","group":"learn"}
         ]}
         """.utf8))
         XCTAssertEqual(hints, ApiAgentV2StarterHints(catalogVersion: "agent-starter-hints-v2", items: [
             ApiAgentV2StarterHint(id: .walletAssets, group: .wallet),
             ApiAgentV2StarterHint(id: .actionSwap, group: .action),
+            ApiAgentV2StarterHint(id: .learnTips, group: .learn),
+            ApiAgentV2StarterHint(id: .learnFunFact, group: .learn),
         ]))
+        for (id, key) in [(ApiAgentV2StarterHint.ID.learnTips, "tips"), (.learnFunFact, "fun_fact")] {
+            let copy = AgentV2Copy.hint(id)
+            XCTAssertEqual(copy.title, lang("$agent_hint_\(key)_title"))
+            XCTAssertEqual(copy.prompt, lang("$agent_hint_\(key)_prompt"))
+        }
     }
 
     func testHistoryOnlyShowsFollowupsOnTheLastAssistantMessage() {

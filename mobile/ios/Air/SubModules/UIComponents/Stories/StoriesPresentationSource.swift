@@ -12,6 +12,9 @@ import UIKit
     private var snapshot: UIView?
     private var backgroundSnapshot: UIView?
     let cornerRadius: CGFloat
+    /// Whether the source stays in place while the stories show, as a button the stories open from rather than a card
+    /// they grow out of
+    public var keepsViewVisible = false
 
     public init(view: UIView, backgroundView: UIView? = nil, button: UIButton, cornerRadius: CGFloat = 26, isValid: @escaping () -> Bool = { true }) {
         self.view = view
@@ -69,7 +72,7 @@ import UIKit
     func hide(_ anchor: Anchor) {
         guard isValid(), view === anchor.view else { return }
         if hiddenState == nil { hiddenState = anchor.view.isHidden }
-        anchor.view.isHidden = true
+        if !keepsViewVisible { anchor.view.isHidden = true }
         restoreAppearance?()
         restoreAppearance = nil
     }

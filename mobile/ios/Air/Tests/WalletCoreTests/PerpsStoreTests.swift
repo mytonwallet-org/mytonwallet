@@ -30,11 +30,12 @@ struct PerpsStoreTests {
         #expect(store.pendingOperation(accountId: "a", assetId: "hyperliquid:hl:ETH", kind: "increase")?.id == partial.id)
         #expect(store.pendingOperation(accountId: "a", assetId: "hyperliquid:hl:ETH", kind: "open")?.id == partial.id)
 
-        for state in ["unknown", "running"] {
-            partial.state = state
-            let uncertain = PerpsStore(client: client(), load: { [partial] }, save: { _ in })
-            #expect(uncertain.pendingOperation(accountId: "a", assetId: "hyperliquid:hl:ETH", kind: "close") != nil)
-        }
+        partial.state = "unknown"
+        let unknown = PerpsStore(client: client(), load: { [partial] }, save: { _ in })
+        #expect(unknown.pendingOperation(accountId: "a", assetId: "hyperliquid:hl:ETH", kind: "close") == nil)
+        partial.state = "running"
+        let running = PerpsStore(client: client(), load: { [partial] }, save: { _ in })
+        #expect(running.pendingOperation(accountId: "a", assetId: "hyperliquid:hl:ETH", kind: "close") != nil)
         partial.state = "partial"
         partial.orderStatus = nil
         let unconfirmed = PerpsStore(client: client(), load: { [partial] }, save: { _ in })
@@ -456,13 +457,19 @@ struct PerpsStoreTests {
         store.unwatch(by: tab)
     }
 
-    @Test func dismissingUnknownStatusPersistsWithoutUnlockingOrResubmitting() async throws {
+    @Test func dismissingUnknownStatusHidesTheCardWithoutStoppingReconciliation() async throws {
         var client = client()
         let initial = ApiPerpsOperation(id: "interrupted", accountId: "a", assetId: "hyperliquid:hl:BTC", kind: "open", createdAt: 0)
         var updated = initial
         updated.state = "unknown"
         client.reconcile = { _, _ in updated }
-        client.execute = { _, _, _, _ in Issue.record("Dismissal must not permit execution"); return initial }
+        var executed = false
+        client.execute = { account, _, _, id in
+            executed = true
+            var result = ApiPerpsOperation(id: id, accountId: account, assetId: initial.assetId, kind: "open", createdAt: 1)
+            result.state = "completed"
+            return result
+        }
         var dismissed: Set<String> = []
         let store = PerpsStore(client: client, load: { [initial] }, save: { _ in },
                               loadDismissedStatuses: { dismissed }, saveDismissedStatuses: { dismissed = $0 })
@@ -470,22 +477,45 @@ struct PerpsStoreTests {
         #expect(store.visibleOperationStatus(accountId: "a") != nil)
         store.dismissOperationStatus(id: initial.id, accountId: "a")
         #expect(store.visibleOperationStatus(accountId: "a") == nil)
-        #expect(store.pendingOperation(accountId: "a")?.id == initial.id)
-        await #expect(throws: PerpsError.self) { try await store.execute(quote: self.quote(), enclaveToken: "test") }
+        #expect(store.pendingOperation(accountId: "a") == nil)
+        #expect(try await store.execute(quote: self.quote(), enclaveToken: "test").state == "completed")
+        #expect(executed)
         await store.reconcile(accountId: "a")
         #expect(store.visibleOperationStatus(accountId: "a") == nil)
         let restored = PerpsStore(client: client, load: { [updated] }, save: { _ in },
                                  loadDismissedStatuses: { dismissed }, saveDismissedStatuses: { dismissed = $0 })
         #expect(restored.visibleOperationStatus(accountId: "a") == nil)
-        #expect(restored.pendingOperation(accountId: "a") != nil)
+        #expect(restored.pendingOperation(accountId: "a") == nil)
         updated.state = "partial"
         await restored.reconcile(accountId: "a")
         #expect(restored.visibleOperationStatus(accountId: "a")?.state == "partial")
         #expect(dismissed.isEmpty)
     }
 
+    @Test func unknownOperationDoesNotBlockFreshOrdersWhileReconciliationContinues() async throws {
+        var client = client()
+        var initial = ApiPerpsOperation(id: "unknown", accountId: "a", assetId: "hyperliquid:hl:BTC", kind: "open", createdAt: 0)
+        initial.state = "unknown"
+        initial.depositTxHash = "0xdeposit"
+        client.reconcile = { _, saved in saved }
+        client.execute = { account, _, _, id in
+            #expect(id != initial.id)
+            var result = ApiPerpsOperation(id: id, accountId: account, assetId: initial.assetId, kind: "open", createdAt: 1)
+            result.state = "completed"
+            return result
+        }
+        var persisted = [initial]
+        let store = PerpsStore(client: client, load: { persisted }, save: { persisted = $0 })
+        #expect(store.pendingOperation(accountId: "a") == nil)
+        #expect(store.operations[initial.id]?.needsReconciliation == true)
+        #expect(try await store.execute(quote: quote(), enclaveToken: "test").state == "completed")
+        #expect(persisted.first?.depositTxHash == "0xdeposit")
+        #expect(persisted.first?.state == "unknown")
+    }
+
     private func client() -> PerpsClient {
         var client = PerpsClient()
+        client.supported = { true }
         client.marketSnapshot = { throw PerpsError.invalidResponse }
         client.positions = { _ in .init(positions: [], totalEquity: "0", totalPnl: "0", timestamp: 0, unavailableDexs: []) }
         client.history = { _ in .init(fills: []) }
@@ -493,76 +523,21 @@ struct PerpsStoreTests {
         return client
     }
 
-    @Test func explicitAcknowledgementPreservesHistoryAcrossRestartAndUnlocksFreshOrders() async throws {
+    @Test func revokedAuthenticationCannotStartOrRetryAnOperation() async throws {
+        var enabled = true
         var client = client()
-        var initial = ApiPerpsOperation(id: "unknown", accountId: "a", assetId: "hyperliquid:hl:BTC", kind: "open", createdAt: 0)
-        initial.state = "unknown"
-        initial.depositTxHash = "0xdeposit"
-        var calls = 0
-        client.acknowledge = { account, saved in
-            #expect(account == "a" && saved == initial)
-            calls += 1
-            var updated = saved
-            updated.acknowledgedAt = 100
-            return updated
-        }
-        client.reconcile = { _, saved in saved }
-        var persisted = [initial]
-        let store = PerpsStore(client: client, load: { persisted }, save: { persisted = $0 })
-        await #expect(throws: PerpsError.self) { try await store.acknowledgeUnknownOperation(id: initial.id, accountId: "other") }
-        #expect(calls == 0)
-        try await store.acknowledgeUnknownOperation(id: initial.id, accountId: "a")
-        #expect(calls == 1)
-        #expect(store.pendingOperation(accountId: "a") == nil)
-        #expect(store.visibleOperationStatus(accountId: "a") == nil)
-        #expect(store.operations[initial.id]?.needsReconciliation == true)
-        #expect(persisted.first?.depositTxHash == "0xdeposit")
-        #expect(persisted.first?.state == "unknown")
-        client.execute = { account, _, _, id in
-            #expect(id != initial.id)
-            var result = ApiPerpsOperation(id: id, accountId: account, assetId: initial.assetId, kind: "open", createdAt: 1)
-            result.state = "completed"
-            return result
-        }
-        let restored = PerpsStore(client: client, load: { persisted }, save: { persisted = $0 })
-        await restored.reconcile(accountId: "a")
-        #expect(restored.pendingOperation(accountId: "a") == nil)
-        #expect(try await restored.execute(quote: quote(), enclaveToken: "test").state == "completed")
-        #expect(restored.operations[initial.id]?.acknowledgedAt == 100)
+        client.supported = { enabled }
+        var partial = ApiPerpsOperation(id: "partial", accountId: "b", assetId: "BTC", kind: "close", createdAt: 0)
+        partial.state = "partial"
+        let store = PerpsStore(client: client, load: { [partial] }, save: { _ in Issue.record("Unexpected operation write") })
+        let order = try quote()
+        let withdrawal = withdrawalQuote()
+        enabled = false
+        await #expect(throws: PerpsError.unavailable) { try await store.execute(quote: order, enclaveToken: "test") }
+        await #expect(throws: PerpsError.unavailable) { try await store.executeBalanceWithdrawal(quote: withdrawal, enclaveToken: "test") }
+        await #expect(throws: PerpsError.unavailable) { try await store.retryWithdrawal(operation: partial, enclaveToken: "test") }
     }
 
-    @Test func acknowledgementRejectsPartialOrUnacknowledgedResponses() async {
-        var client = client()
-        var initial = ApiPerpsOperation(id: "pending", accountId: "a", assetId: "BTC", kind: "close", createdAt: 0)
-        initial.state = "partial"
-        var calls = 0
-        client.acknowledge = { _, saved in calls += 1; return saved }
-        let partial = PerpsStore(client: client, load: { [initial] }, save: { _ in })
-        await #expect(throws: PerpsError.self) { try await partial.acknowledgeUnknownOperation(id: initial.id, accountId: "a") }
-        #expect(calls == 0)
-        initial.state = "unknown"
-        let unknown = PerpsStore(client: client, load: { [initial] }, save: { _ in })
-        await #expect(throws: PerpsError.self) { try await unknown.acknowledgeUnknownOperation(id: initial.id, accountId: "a") }
-        #expect(calls == 1)
-        #expect(unknown.pendingOperation(accountId: "a") != nil)
-    }
-
-    @Test func lateReconciliationCannotOverwriteAcknowledgement() async throws {
-        var client = client()
-        var initial = ApiPerpsOperation(id: "recovering", accountId: "a", assetId: "BTC", kind: "open", createdAt: 0)
-        initial.state = "unknown"
-        var response: CheckedContinuation<ApiPerpsOperation, Error>?
-        client.reconcile = { _, _ in try await withCheckedThrowingContinuation { response = $0 } }
-        client.acknowledge = { _, saved in var updated = saved; updated.acknowledgedAt = 100; return updated }
-        let store = PerpsStore(client: client, load: { [initial] }, save: { _ in })
-        let reconciliation = Task { await store.reconcile(accountId: "a") }
-        while response == nil { await Task.yield() }
-        try await store.acknowledgeUnknownOperation(id: initial.id, accountId: "a")
-        response?.resume(returning: initial)
-        await reconciliation.value
-        #expect(store.operations[initial.id]?.acknowledgedAt == 100)
-        #expect(store.pendingOperation(accountId: "a") == nil)
-    }
     private func withdrawalQuote(expiresAt: Int64 = Int64(Date().timeIntervalSince1970 * 1000) + 60000) -> ApiPerpsBalanceWithdrawalQuote {
         .init(id: "withdrawal", accountId: "a", destination: "0xwallet", balance: "1.5", amount: "1.47",
               bridgeFee: "0.2", receiveAmount: "1.27", expiresAt: expiresAt)
@@ -635,7 +610,7 @@ struct PerpsStoreTests {
         let store = PerpsStore(client: client, load: { [] }, save: { _ in })
         let result = try await store.executeBalanceWithdrawal(quote: withdrawalQuote(), enclaveToken: "test")
         #expect(result.state == state)
-        #expect((store.pendingOperation(accountId: "a") != nil) == (state == "unknown"))
+        #expect(store.pendingOperation(accountId: "a") == nil)
     }
 
     @Test func aResponseForAnotherOperationIsNeverTakenAsTheWithdrawalsResult() async throws {
@@ -649,7 +624,7 @@ struct PerpsStoreTests {
         let result = try await store.executeBalanceWithdrawal(quote: withdrawalQuote(), enclaveToken: "test")
         #expect(result.state == "unknown")
         #expect(result.kind == "withdraw")
-        #expect(store.pendingOperation(accountId: "a")?.id == result.id)
+        #expect(store.pendingOperation(accountId: "a") == nil)
     }
 
     @Test func withdrawalRefusalsAreLocalized() {
@@ -714,6 +689,54 @@ struct PerpsStoreTests {
         continuation?.resume(returning: update)
         #expect(store.operations[update.id] == update)
         #expect(persisted.first?.error == "PerpsOrderTooSmall")
+    }
+
+    /// The SDK goes on following an order after its execution returned and after a restart, and its updates end the
+    /// lock this store holds for the order.
+    @Test func followedOrderSettlesWithoutAnExecution() async throws {
+        let saved = ApiPerpsOperation(id: "followed", accountId: "a", assetId: "hyperliquid:hl:BTC", kind: "open", createdAt: 0)
+        let store = PerpsStore(client: client(), load: { [saved] }, save: { _ in })
+        #expect(store.pendingOperation(accountId: "a") == nil)
+        var update = saved
+        update.stage = "trade"
+        store.walletCore(event: .perpsOperationUpdated(.init(operation: update)))
+        #expect(store.pendingOperation(accountId: "a")?.id == saved.id)
+        update.state = "completed"
+        update.stage = "finished"
+        store.walletCore(event: .perpsOperationUpdated(.init(operation: update)))
+        #expect(store.pendingOperation(accountId: "a") == nil)
+        #expect(store.operations[saved.id]?.state == "completed")
+    }
+
+    /// The SDK returns an order it goes on following as running, and an outcome that arrives before that return is kept.
+    @Test func outcomeBeforeTheReturnOutlivesIt() async throws {
+        var client = client()
+        var continuation: CheckedContinuation<ApiPerpsOperation, Error>?
+        var pending: ApiPerpsOperation?
+        var refreshed = false
+        client.execute = { account, _, _, id in
+            pending = .init(id: id, accountId: account, assetId: "hyperliquid:hl:BTC", kind: "open", createdAt: 0)
+            return try await withCheckedThrowingContinuation { continuation = $0 }
+        }
+        // The execution refreshes the account once it has recorded its result
+        client.history = { _ in
+            refreshed = true
+            return .init(fills: [])
+        }
+        let store = PerpsStore(client: client, load: { [] }, save: { _ in })
+        let confirmation = Task { try await store.execute(quote: try quote(), enclaveToken: "test") }
+        while continuation == nil { await Task.yield() }
+        var followed = try #require(pending)
+        followed.stage = "trade"
+        var settled = followed
+        settled.state = "completed"
+        settled.stage = "finished"
+        store.walletCore(event: .perpsOperationUpdated(.init(operation: settled)))
+        _ = try await confirmation.value
+        continuation?.resume(returning: followed)
+        while !refreshed { await Task.yield() }
+        #expect(store.operations[followed.id]?.state == "completed")
+        #expect(store.pendingOperation(accountId: "a") == nil)
     }
 
     @Test func completionDoesNotWaitForBalanceRefresh() async throws {
@@ -806,7 +829,7 @@ struct PerpsStoreTests {
         #expect(store.pendingOperation(accountId: "a") == nil)
     }
 
-    @Test func restoredOperationsReconcileWithSavedIdentityAndKeepUnknownLocked() async {
+    @Test func restoredOperationsReconcileWithSavedIdentityWithoutBlockingTrading() async {
         var client = client()
         var initial = ApiPerpsOperation(id: "saved", accountId: "a", assetId: "BTC", kind: "close", createdAt: 0)
         initial.depositTxHash = "0xdeposit"
@@ -816,7 +839,8 @@ struct PerpsStoreTests {
         #expect(store.operations["saved"]?.state == "unknown")
         await store.reconcile(accountId: "a")
         #expect(received?.depositTxHash == "0xdeposit")
-        #expect(store.pendingOperation(accountId: "a")?.id == "saved")
+        #expect(store.pendingOperation(accountId: "a") == nil)
+        #expect(store.operations["saved"]?.needsReconciliation == true)
     }
 
     @Test func partialTradeRetriesOnlyWithdrawalWithFreshAuthentication() async throws {

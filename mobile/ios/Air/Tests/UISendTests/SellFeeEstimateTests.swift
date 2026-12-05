@@ -63,7 +63,7 @@ struct SellFeeEstimateTests {
     @Test
     func `full-native-balance chains keep their existing amount without a fee probe`() async throws {
         let amount = try await SellFeeEstimate.maximumAmount(
-            accountId: "fee-test-mainnet", tokenSlug: TONCOIN_SLUG, chain: .ton, balance: 100,
+            accountId: "fee-test-mainnet", tokenId: TONCOIN_TOKEN_ID, chain: .ton, balance: 100,
             checkDraft: { _, _ in throw Failure.offline }
         )
         #expect(amount == 100)
@@ -71,7 +71,7 @@ struct SellFeeEstimateTests {
 
     private func sellAmount(_ load: @Sendable () async throws -> ApiCheckTransactionDraftResult) async throws -> BigInt? {
         try await SellFeeEstimate.maximumAmount(
-            accountId: "fee-test-mainnet", tokenSlug: "eth", chain: .ethereum, balance: 100, checkDraft: { _, _ in try await load() }
+            accountId: "fee-test-mainnet", tokenId: "ethereum:native", chain: .ethereum, balance: 100, checkDraft: { _, _ in try await load() }
         )
     }
 }

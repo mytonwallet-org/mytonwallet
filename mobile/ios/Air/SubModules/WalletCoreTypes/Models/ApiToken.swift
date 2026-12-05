@@ -10,7 +10,7 @@ import WalletContext
 
 public struct ApiToken: Equatable, Hashable, Codable, Sendable {
     
-    public let slug: String
+    public let tokenId: String
     
     public var name: String
     public var localizedName: String?
@@ -45,8 +45,8 @@ public struct ApiToken: Equatable, Hashable, Codable, Sendable {
     public var priceUsd: Double?
     public var percentChange24h: Double?
 
-    public init(slug: String, name: String, localizedName: String? = nil, symbol: String, decimals: Int, chain: ApiChain, type: ApiTokenType? = nil, tokenAddress: String? = nil, tokenWalletAddress: String? = nil, image: String? = nil, isPopular: Bool? = nil, keywords: [String]? = nil, cmcSlug: String? = nil, color: String? = nil, isGaslessEnabled: Bool? = nil, isStarsEnabled: Bool? = nil, isTiny: Bool? = nil, customPayloadApiUrl: String? = nil, codeHash: String? = nil, label: String? = nil, isFromBackend: Bool? = nil, precision: Int? = nil, priceUsd: Double? = nil, percentChange24h: Double? = nil) {
-        self.slug = slug
+    public init(tokenId: String, name: String, localizedName: String? = nil, symbol: String, decimals: Int, chain: ApiChain, type: ApiTokenType? = nil, tokenAddress: String? = nil, tokenWalletAddress: String? = nil, image: String? = nil, isPopular: Bool? = nil, keywords: [String]? = nil, cmcSlug: String? = nil, color: String? = nil, isGaslessEnabled: Bool? = nil, isStarsEnabled: Bool? = nil, isTiny: Bool? = nil, customPayloadApiUrl: String? = nil, codeHash: String? = nil, label: String? = nil, isFromBackend: Bool? = nil, precision: Int? = nil, priceUsd: Double? = nil, percentChange24h: Double? = nil) {
+        self.tokenId = tokenId
         self.name = name
         self.localizedName = localizedName
         self.symbol = symbol
@@ -73,7 +73,7 @@ public struct ApiToken: Equatable, Hashable, Codable, Sendable {
     }
 
     enum CodingKeys: CodingKey {
-        case slug
+        case tokenId
         case name
         case localizedName
         case symbol
@@ -108,7 +108,7 @@ public struct ApiToken: Equatable, Hashable, Codable, Sendable {
     
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(self.slug, forKey: .slug)
+        try container.encode(self.tokenId, forKey: .tokenId)
         try container.encode(self.name, forKey: .name)
         try container.encodeIfPresent(self.localizedName, forKey: .localizedName)
         try container.encode(self.symbol, forKey: .symbol)
@@ -136,7 +136,7 @@ public struct ApiToken: Equatable, Hashable, Codable, Sendable {
     
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.slug = try container.decode(String.self, forKey: .slug)
+        self.tokenId = try container.decode(String.self, forKey: .tokenId)
         self.name = try container.decode(String.self, forKey: .name)
         self.localizedName = try container.decodeIfPresent(String.self, forKey: .localizedName)
         self.symbol = try container.decode(String.self, forKey: .symbol)
@@ -187,7 +187,7 @@ public struct ApiToken: Equatable, Hashable, Codable, Sendable {
     
     public init(any: Any) throws {
         let dict = try (any as? [String: Any]).orThrow()
-        self.slug = try (dict["slug"] as? String).orThrow()
+        self.tokenId = try (dict["tokenId"] as? String).orThrow()
         self.name = try (dict["name"] as? String).orThrow()
         self.localizedName = dict["localizedName"] as? String
         self.symbol = try (dict["symbol"] as? String).orThrow()
@@ -221,18 +221,18 @@ public struct ApiToken: Equatable, Hashable, Codable, Sendable {
 }
 
 extension ApiToken: Identifiable {
-    public var id: String { slug }
+    public var id: String { tokenId }
 }
 
 public extension ApiToken {
-    static func unknown(slug: String = "unknown", chain: ApiChain? = nil, decimals: Int = 9, tokenAddress: String? = nil) -> ApiToken {
-        let slug = slug.isEmpty ? "unknown" : slug
+    static func unknown(tokenId: String = "unknown", chain: ApiChain? = nil, decimals: Int = 9, tokenAddress: String? = nil) -> ApiToken {
+        let tokenId = tokenId.isEmpty ? "unknown" : tokenId
         return ApiToken(
-            slug: slug,
+            tokenId: tokenId,
             name: "[Unknown]",
             symbol: "[Unknown]",
             decimals: decimals,
-            chain: chain ?? getChainBySlug(slug) ?? FALLBACK_CHAIN,
+            chain: chain ?? getChainByTokenId(tokenId) ?? FALLBACK_CHAIN,
             tokenAddress: tokenAddress
         )
     }
@@ -250,12 +250,8 @@ extension ApiToken {
         chain.rawValue
     }
     
-    public var swapIdentifier: String {
-        return slug == TONCOIN_SLUG ? "TON" : (tokenAddress?.nilIfEmpty ?? slug)
-    }
-    
     public var isNative: Bool {
-        slug == nativeTokenSlug
+        tokenId == nativeTokenId
     }
 
     /// The tag token rows show beside the name, as the web app does: the label the token data supplies
@@ -263,13 +259,21 @@ extension ApiToken {
         label?.nilIfEmpty
     }
     
-    public var nativeTokenSlug: String {
-        chain.nativeToken.slug
+    public var nativeTokenId: String {
+        chain.nativeToken.tokenId
     }
 
     public var isStakedToken: Bool {
-        return STAKED_TOKEN_SLUGS.contains(slug)
+        return STAKED_TOKEN_IDS.contains(tokenId)
     }
+
+    /// A balance or asset an add-on keeps at a venue, whose chain is the venue's own detail
+    public var isVenueToken: Bool {
+        Self.venueTokenIdPrefixes.all.contains { tokenId.hasPrefix($0) }
+    }
+
+    /// Token ID prefixes add-ons give their venue's balances and assets
+    public static let venueTokenIdPrefixes = AddonHooks<String>()
 
     public var isRwaStock: Bool {
         keywords?.contains("rwa") == true
@@ -292,7 +296,7 @@ extension ApiToken {
     }
     
     public var internalDeeplinkUrl: URL {
-        URL(string: "\(SELF_PROTOCOL)token/\(slug)")!
+        URL(string: "\(SELF_PROTOCOL)token/\(tokenId)")!
     }
 }
 
@@ -311,7 +315,7 @@ private let SOLANA_USDC_MAINNET_IMAGE = "https://raw.githubusercontent.com/solan
 extension ApiToken {
     
     public static let TONCOIN = ApiToken(
-        slug: TONCOIN_SLUG,
+        tokenId: TONCOIN_TOKEN_ID,
         name: "Gram",
         symbol: "GRAM",
         decimals: 9,
@@ -320,7 +324,7 @@ extension ApiToken {
     )
 
     public static let TRX = ApiToken(
-        slug: TRX_SLUG,
+        tokenId: TRX_TOKEN_ID,
         name: "TRON",
         symbol: "TRX",
         decimals: 6,
@@ -329,7 +333,7 @@ extension ApiToken {
     )
     
     public static let SOLANA = ApiToken(
-        slug: SOLANA_SLUG,
+        tokenId: SOLANA_TOKEN_ID,
         name: "Solana",
         symbol: "SOL",
         decimals: 9,
@@ -338,7 +342,7 @@ extension ApiToken {
     )
 
     public static let BITCOIN = ApiToken(
-        slug: BITCOIN_SLUG,
+        tokenId: BITCOIN_TOKEN_ID,
         name: "Bitcoin",
         symbol: "BTC",
         decimals: 8,
@@ -347,7 +351,7 @@ extension ApiToken {
     )
 
     public static let LITECOIN = ApiToken(
-        slug: LITECOIN_SLUG,
+        tokenId: LITECOIN_TOKEN_ID,
         name: "Litecoin",
         symbol: "LTC",
         decimals: 8,
@@ -356,7 +360,7 @@ extension ApiToken {
     )
 
     public static let BITCOINCASH = ApiToken(
-        slug: BITCOINCASH_SLUG,
+        tokenId: BITCOINCASH_TOKEN_ID,
         name: "Bitcoin Cash",
         symbol: "BCH",
         decimals: 8,
@@ -365,7 +369,7 @@ extension ApiToken {
     )
 
     public static let DOGECOIN = ApiToken(
-        slug: DOGECOIN_SLUG,
+        tokenId: DOGECOIN_TOKEN_ID,
         name: "Dogecoin",
         symbol: "DOGE",
         decimals: 8,
@@ -374,7 +378,7 @@ extension ApiToken {
     )
 
     public static let ZCASH = ApiToken(
-        slug: ZCASH_SLUG,
+        tokenId: ZCASH_TOKEN_ID,
         name: "Zcash",
         symbol: "ZEC",
         decimals: 8,
@@ -383,7 +387,7 @@ extension ApiToken {
     )
 
     public static let ETH = ApiToken(
-        slug: ETH_SLUG,
+        tokenId: ETH_TOKEN_ID,
         name: "Ethereum",
         symbol: "ETH",
         decimals: 18,
@@ -391,7 +395,7 @@ extension ApiToken {
     )
 
     public static let BASE = ApiToken(
-        slug: BASE_SLUG,
+        tokenId: BASE_TOKEN_ID,
         name: "Base",
         symbol: "ETH",
         decimals: 18,
@@ -400,7 +404,7 @@ extension ApiToken {
     )
 
     public static let BNB = ApiToken(
-        slug: BNB_SLUG,
+        tokenId: BNB_TOKEN_ID,
         name: "BNB",
         symbol: "BNB",
         decimals: 18,
@@ -408,7 +412,7 @@ extension ApiToken {
     )
 
    public static let POLYGON = ApiToken(
-       slug: POLYGON_SLUG,
+       tokenId: POLYGON_TOKEN_ID,
        name: "Polygon",
        symbol: "POL",
        decimals: 18,
@@ -416,7 +420,7 @@ extension ApiToken {
    )
 
     public static let ARBITRUM = ApiToken(
-        slug: ARBITRUM_SLUG,
+        tokenId: ARBITRUM_TOKEN_ID,
         name: "Arbitrum",
         symbol: "ETH",
         decimals: 18,
@@ -425,7 +429,7 @@ extension ApiToken {
     )
 
     public static let OPTIMISM = ApiToken(
-        slug: OPTIMISM_SLUG,
+        tokenId: OPTIMISM_TOKEN_ID,
         name: "Optimism",
         symbol: "ETH",
         decimals: 18,
@@ -434,7 +438,7 @@ extension ApiToken {
     )
 
    public static let MONAD = ApiToken(
-       slug: MONAD_SLUG,
+       tokenId: MONAD_TOKEN_ID,
        name: "Monad",
        symbol: "MON",
        decimals: 18,
@@ -442,7 +446,7 @@ extension ApiToken {
    )
 
    public static let AVALANCHE = ApiToken(
-       slug: AVALANCHE_SLUG,
+       tokenId: AVALANCHE_TOKEN_ID,
        name: "Avalanche",
        symbol: "AVAX",
        decimals: 18,
@@ -450,7 +454,7 @@ extension ApiToken {
    )
 
     public static let HYPERLIQUID = ApiToken(
-        slug: HYPERLIQUID_SLUG,
+        tokenId: HYPERLIQUID_TOKEN_ID,
         name: "Hyperliquid",
         symbol: "HYPE",
         decimals: 18,
@@ -458,7 +462,7 @@ extension ApiToken {
     )
 
     public static let ROBINHOOD = ApiToken(
-        slug: ROBINHOOD_SLUG,
+        tokenId: ROBINHOOD_TOKEN_ID,
         name: "Robinhood",
         symbol: "ETH",
         decimals: 18,
@@ -467,7 +471,7 @@ extension ApiToken {
     )
 
     public static let ARC = ApiToken(
-        slug: ARC_SLUG,
+        tokenId: ARC_TOKEN_ID,
         name: "Arc",
         symbol: "USDC",
         decimals: 18,
@@ -476,7 +480,7 @@ extension ApiToken {
     )
 
     public static let MYCOIN = ApiToken(
-        slug: MYCOIN_SLUG,
+        tokenId: MYCOIN_TOKEN_ID,
         name: "My Wallet Coin",
         symbol: "MY",
         decimals: 9,
@@ -484,7 +488,7 @@ extension ApiToken {
     )
     
     public static let TON_USDT = ApiToken(
-        slug: TON_USDT_SLUG,
+        tokenId: TON_USDT_TOKEN_ID,
         name: "Tether USD",
         symbol: "USD₮",
         decimals: 6,
@@ -496,7 +500,7 @@ extension ApiToken {
     )
 
     public static let TON_USDT_TESTNET = ApiToken(
-        slug: TON_USDT_TESTNET_SLUG,
+        tokenId: TON_USDT_TESTNET_TOKEN_ID,
         name: "Tether USD",
         symbol: "USD₮",
         decimals: 6,
@@ -507,7 +511,7 @@ extension ApiToken {
     )
 
     public static let TRON_USDT = ApiToken(
-        slug: TRON_USDT_SLUG,
+        tokenId: TRON_USDT_TOKEN_ID,
         name: "Tether USD",
         symbol: "USDT",
         decimals: 6,
@@ -517,7 +521,7 @@ extension ApiToken {
     )
 
     public static let TRON_USDT_TESTNET = ApiToken(
-        slug: TRON_USDT_TESTNET_SLUG,
+        tokenId: TRON_USDT_TESTNET_TOKEN_ID,
         name: "Tether USD",
         symbol: "USDT",
         decimals: 6,
@@ -527,7 +531,7 @@ extension ApiToken {
     )
 
     public static let SOLANA_USDT_MAINNET = ApiToken(
-        slug: SOLANA_USDT_MAINNET_SLUG,
+        tokenId: SOLANA_USDT_MAINNET_TOKEN_ID,
         name: "Tether USD",
         symbol: "USDT",
         decimals: 6,
@@ -539,7 +543,7 @@ extension ApiToken {
     )
 
     public static let SOLANA_USDC_MAINNET = ApiToken(
-        slug: SOLANA_USDC_MAINNET_SLUG,
+        tokenId: SOLANA_USDC_MAINNET_TOKEN_ID,
         name: "USD Coin",
         symbol: "USDC",
         decimals: 6,
@@ -551,7 +555,7 @@ extension ApiToken {
     )
 
     public static let ETH_USDT_MAINNET = ApiToken(
-        slug: ETH_USDT_MAINNET_SLUG,
+        tokenId: ETH_USDT_MAINNET_TOKEN_ID,
         name: "Tether USD",
         symbol: "USDT",
         decimals: 6,
@@ -563,7 +567,7 @@ extension ApiToken {
     )
 
     public static let ETH_USDC_MAINNET = ApiToken(
-        slug: ETH_USDC_MAINNET_SLUG,
+        tokenId: ETH_USDC_MAINNET_TOKEN_ID,
         name: "USD Coin",
         symbol: "USDC",
         decimals: 6,
@@ -575,7 +579,7 @@ extension ApiToken {
     )
 
     public static let BASE_USDT_MAINNET = ApiToken(
-        slug: BASE_USDT_MAINNET_SLUG,
+        tokenId: BASE_USDT_MAINNET_TOKEN_ID,
         name: "Tether USD",
         symbol: "USDT",
         decimals: 6,
@@ -587,7 +591,7 @@ extension ApiToken {
     )
 
     public static let BASE_USDC_MAINNET = ApiToken(
-        slug: BASE_USDC_MAINNET_SLUG,
+        tokenId: BASE_USDC_MAINNET_TOKEN_ID,
         name: "USD Coin",
         symbol: "USDC",
         decimals: 6,
@@ -599,7 +603,7 @@ extension ApiToken {
     )
 
     public static let BSC_USDT_MAINNET = ApiToken(
-        slug: BSC_USDT_MAINNET_SLUG,
+        tokenId: BSC_USDT_MAINNET_TOKEN_ID,
         name: "Tether USD",
         symbol: "USDT",
         decimals: 18,
@@ -611,7 +615,7 @@ extension ApiToken {
     )
 
     public static let AVALANCHE_USDT_MAINNET = ApiToken(
-        slug: AVALANCHE_USDT_MAINNET_SLUG,
+        tokenId: AVALANCHE_USDT_MAINNET_TOKEN_ID,
         name: "Tether USD",
         symbol: "USDT",
         decimals: 6,
@@ -623,7 +627,7 @@ extension ApiToken {
     )
 
     public static let HYPERLIQUID_USDC_MAINNET = ApiToken(
-        slug: HYPERLIQUID_USDC_MAINNET_SLUG,
+        tokenId: HYPERLIQUID_USDC_MAINNET_TOKEN_ID,
         name: "USD Coin",
         symbol: "USDC",
         decimals: 6,
@@ -635,7 +639,7 @@ extension ApiToken {
     )
 
     public static let STAKED_TON = ApiToken(
-        slug: STAKED_TON_SLUG,
+        tokenId: STAKED_TON_TOKEN_ID,
         name: "Staked Gram",
         symbol: "STAKED",
         decimals: 9,
@@ -643,7 +647,7 @@ extension ApiToken {
     )
 
     public static let STAKED_MYCOIN = ApiToken(
-        slug: STAKED_MYCOIN_SLUG,
+        tokenId: STAKED_MYCOIN_TOKEN_ID,
         name: "Staked $MY",
         symbol: "stMY",
         decimals: 9,
@@ -652,7 +656,7 @@ extension ApiToken {
     
     
     public static let TON_USDE = ApiToken(
-        slug: TON_USDE_SLUG,
+        tokenId: TON_USDE_TOKEN_ID,
         name: "Ethena USDe",
         symbol: "USDe",
         decimals: 6,
@@ -662,7 +666,7 @@ extension ApiToken {
     )
     
     public static let TON_TSUSDE = ApiToken(
-        slug: TON_TSUSDE_SLUG,
+        tokenId: TON_TSUSDE_TOKEN_ID,
         name: "Ethena tsUSDe",
         symbol: "tsUSDe",
         decimals: 6,
@@ -672,24 +676,24 @@ extension ApiToken {
     )
     
     public static let defaultTokens: [String: ApiToken] = [
-        TONCOIN_SLUG: .TONCOIN,
-        TRX_SLUG: .TRX,
-        SOLANA_SLUG: .SOLANA,
-        ROBINHOOD_SLUG: .ROBINHOOD,
-        ARC_SLUG: .ARC,
-        BITCOIN_SLUG: .BITCOIN,
-        LITECOIN_SLUG: .LITECOIN,
-        BITCOINCASH_SLUG: .BITCOINCASH,
-        DOGECOIN_SLUG: .DOGECOIN,
-        ZCASH_SLUG: .ZCASH,
-        MYCOIN_SLUG: .MYCOIN,
-        TON_USDE_SLUG: .TON_USDE,
-        STAKED_TON_SLUG: .STAKED_TON,
-        STAKED_MYCOIN_SLUG: .STAKED_MYCOIN,
-        TON_TSUSDE_SLUG: .TON_TSUSDE,
-        TON_USDT_SLUG: .TON_USDT,
-        TRON_USDT_SLUG: .TRON_USDT,
-        SOLANA_USDT_MAINNET_SLUG: .SOLANA_USDT_MAINNET,
+        TONCOIN_TOKEN_ID: .TONCOIN,
+        TRX_TOKEN_ID: .TRX,
+        SOLANA_TOKEN_ID: .SOLANA,
+        ROBINHOOD_TOKEN_ID: .ROBINHOOD,
+        ARC_TOKEN_ID: .ARC,
+        BITCOIN_TOKEN_ID: .BITCOIN,
+        LITECOIN_TOKEN_ID: .LITECOIN,
+        BITCOINCASH_TOKEN_ID: .BITCOINCASH,
+        DOGECOIN_TOKEN_ID: .DOGECOIN,
+        ZCASH_TOKEN_ID: .ZCASH,
+        MYCOIN_TOKEN_ID: .MYCOIN,
+        TON_USDE_TOKEN_ID: .TON_USDE,
+        STAKED_TON_TOKEN_ID: .STAKED_TON,
+        STAKED_MYCOIN_TOKEN_ID: .STAKED_MYCOIN,
+        TON_TSUSDE_TOKEN_ID: .TON_TSUSDE,
+        TON_USDT_TOKEN_ID: .TON_USDT,
+        TRON_USDT_TOKEN_ID: .TRON_USDT,
+        SOLANA_USDT_MAINNET_TOKEN_ID: .SOLANA_USDT_MAINNET,
     ]
 }
 

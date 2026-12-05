@@ -18,12 +18,14 @@ import './api/settings';
 import './api/mfa';
 import './api/portfolio';
 import './api/perps';
+import './api/operations';
 import './apiUpdates/initial';
 import './apiUpdates/agentV2';
 import './apiUpdates/activities';
 import './apiUpdates/dapp';
 import './apiUpdates/walletConnectPay';
 import './apiUpdates/perps';
+import './apiUpdates/operations';
 import './ui/auth';
 import './ui/initial';
 import './ui/auth';
@@ -45,3 +47,10 @@ import './ui/customizeWallet';
 import './ui/enclave';
 import './ui/mfa';
 import './ui/perps';
+import './ui/search';
+
+import { setUiAddons } from '../../addons';
+import uiAddonModules from '../../addons/uiAddonModules';
+
+// In a `NO_EXTRA_FEATURES` build `plugins/disabledImports.ts` replaces the addon modules with a stub
+if (process.env.NO_EXTRA_FEATURES !== '1') setUiAddons(uiAddonModules);

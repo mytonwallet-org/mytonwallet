@@ -16,7 +16,7 @@ import { sortActivities } from '../../../util/activities/order';
 import { playIncomingTransactionSound } from '../../../util/notificationSound';
 import { getIsTransactionWithPoisoning, updatePoisoningCacheFromActivities } from '../../../util/poisoningHash';
 import { waitFor } from '../../../util/schedulers';
-import { getChainBySlug } from '../../../util/tokens';
+import { getChainByTokenId } from '../../../util/tokens';
 import { callApi } from '../../../api';
 import { SEC } from '../../../api/constants';
 import { getIsTinyOrScamTransaction } from '../../helpers';
@@ -57,12 +57,12 @@ addActionHandler('apiUpdate', async (global, actions, update) => {
   switch (update.type) {
     case 'initialActivities': {
       const {
-        accountId, mainActivities, mainHistoryHasMore, bySlug, chain,
+        accountId, mainActivities, mainHistoryHasMore, byTokenId, chain,
       } = update;
 
       updatePoisoningCacheFromActivities(mainActivities);
 
-      global = addInitialActivities(global, accountId, mainActivities, bySlug, chain, mainHistoryHasMore);
+      global = addInitialActivities(global, accountId, mainActivities, byTokenId, chain, mainHistoryHasMore);
       setGlobal(global);
 
       void preloadTopTokenHistory(accountId, chain);
@@ -272,7 +272,10 @@ function notifyAboutNewActivities(global: GlobalState, accountId: string, newAct
       && activity.status === 'completed'
       && (Date.now() - activity.timestamp < TX_AGE_TO_PLAY_SOUND)
       && !getIsHiddenNftActivity(activity, blacklistedNftAddresses, whitelistedNftAddresses, areUnverifiedNftsHidden)
-      && !(areTinyTransfersHidden && getIsTinyOrScamTransaction(activity, global.tokenInfo?.bySlug[activity.slug]))
+      && !(areTinyTransfersHidden && getIsTinyOrScamTransaction(
+        activity,
+        global.tokenInfo?.byTokenId[activity.tokenId],
+      ))
       && !getIsTransactionWithPoisoning(activity);
   });
 
@@ -324,13 +327,13 @@ async function preloadTopTokenHistory(accountId: string, chain: ApiChain) {
 
   const tokens = (selectAccountTokens(global, accountId) ?? [])
     .slice(0, PRELOAD_ACTIVITY_TOKEN_COUNT)
-    .filter((token) => getChainBySlug(token.slug) === chain);
+    .filter((token) => getChainByTokenId(token.tokenId) === chain);
 
-  const { idsBySlug } = selectAccountState(global, accountId)?.activities || {};
+  const { idsByTokenId } = selectAccountState(global, accountId)?.activities || {};
 
-  for (const { slug } of tokens) {
-    if (idsBySlug?.[slug] === undefined) {
-      fetchPastActivities({ accountId, slug });
+  for (const { tokenId } of tokens) {
+    if (idsByTokenId?.[tokenId] === undefined) {
+      fetchPastActivities({ accountId, tokenId });
     }
   }
 }

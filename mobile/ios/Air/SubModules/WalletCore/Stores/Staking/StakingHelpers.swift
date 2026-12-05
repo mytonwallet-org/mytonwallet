@@ -1,6 +1,6 @@
 //
 //  Helpers.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by nikstar on 15.07.2025.
 //
@@ -79,17 +79,27 @@ public func getIsLongUnstake(state: ApiStakingState, amount: BigInt?) -> Bool? {
     case .nominators:
         return true
     case .liquid:
-        if let amount = amount {
-            return amount > state.instantAvailable
-        } else {
-            return false
-        }
+        return state.instantAvailable == 0 || (amount ?? 0) > state.instantAvailable
     case .jetton:
         return false
     case .ethena:
         return true
     default:
         return nil
+    }
+}
+
+public func getIsStakingUnstakeable(state: ApiStakingState) -> Bool {
+    getUnstakeableBalance(state: state) > 0
+}
+
+/// Ethena and jetton balances never include a pending request
+public func getUnstakeableBalance(state: ApiStakingState) -> BigInt {
+    switch state.type {
+    case .nominators, .liquid:
+        return state.balance - (state.unstakeRequestAmount ?? 0)
+    default:
+        return state.balance
     }
 }
 

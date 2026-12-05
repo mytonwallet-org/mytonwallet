@@ -7,40 +7,32 @@ import WalletCore
 struct NftSendingHeaderView: ConfirmationContent {
     let confirmed: ConfirmedNftSend
 
-    @ViewBuilder
     var body: some View {
-        if confirmed.mode == .send, confirmed.nfts.count == 1 {
-            NftOverviewView(
-                nfts: confirmed.nfts,
-                isOutgoing: true,
-                text: lang("Send to") + " ",
-                addressViewModel: confirmed.addressViewModel
-            )
-        } else {
-            VStack(spacing: 16) {
-                NftPreviewSection(
-                    nfts: confirmed.nfts,
-                    maxItems: 3,
-                    maxRows: 3
+        ConfirmationHero {
+            ConfirmationAssetIcons(confirmed.nfts.map { ConfirmationAsset.nft($0) })
+        } title: {
+            if confirmed.nfts.count == 1 {
+                ConfirmationTitle(nftName: subject)
+            } else {
+                ConfirmationTitle(subject, emphasized: String(confirmed.nfts.count))
+            }
+        } caption: {
+            if confirmed.mode == .send {
+                TappableAddressLine(
+                    title: lang("Send to"),
+                    account: AccountContext(source: .accountId(confirmed.account.id)),
+                    model: confirmed.addressViewModel
                 )
-                if confirmed.mode == .send {
-                    TappableAddressLine(
-                        title: lang("Send to"),
-                        account: AccountContext(
-                            source: .accountId(confirmed.account.id)
-                        ),
-                        model: confirmed.addressViewModel
-                    )
-                }
             }
         }
     }
 
     @ViewBuilder
     var compactRepresentation: some View {
+        let label = makeCompactLabel(.body, emphasized: .bodyEmphasized)
         if confirmed.nfts.count > 1 {
             CompactActionSummary {
-                compactLabel
+                label
             }
         } else {
             CompactActionSummary {
@@ -49,25 +41,31 @@ struct NftSendingHeaderView: ConfirmationContent {
                         .clipShape(.rect(cornerRadius: 5))
                 }
             } label: {
-                compactLabel
+                label
             }
         }
     }
 
-    private var compactLabel: Text {
-        let subject: String
-        if confirmed.nfts.count == 1 {
-            subject = confirmed.nfts[0].name?.nilIfEmpty
-                ?? L10n.amountNfts(amount: 1)
-        } else {
-            subject = L10n.amountNfts(amount: confirmed.nfts.count)
+    /// What was sent and where, or what was burned
+    var toastRepresentation: some View {
+        SuccessToastSummary(confirmed.mode == .burn
+            ? Text(subject).textStyle(.successToast, content: .technical)
+            : makeCompactLabel(.successToast, emphasized: .successToast)) {
+            SuccessToastAssets(confirmed.nfts.map { ConfirmationAsset.nft($0) })
         }
+    }
 
+    private var subject: String {
+        guard confirmed.nfts.count == 1 else { return L10n.amountNfts(amount: confirmed.nfts.count) }
+        return confirmed.nfts[0].name?.nilIfEmpty ?? L10n.amountNfts(amount: 1)
+    }
+
+    private func makeCompactLabel(_ regular: WTextStyle, emphasized: WTextStyle) -> Text {
         if confirmed.mode == .burn {
             return Text(lang("Burn") + " ")
-                .textStyle(.body)
+                .textStyle(regular)
                 + Text(subject)
-                    .textStyle(.bodyEmphasized, content: .technical)
+                    .textStyle(emphasized, content: .technical)
         }
         let destination = confirmed.addressViewModel.name
             ?? confirmed.addressViewModel.address.map {
@@ -75,10 +73,10 @@ struct NftSendingHeaderView: ConfirmationContent {
             }
             ?? ""
         return Text(subject)
-            .textStyle(.bodyEmphasized, content: .technical)
+            .textStyle(emphasized, content: .technical)
             + Text(" \(lang("to")) ")
-                .textStyle(.body)
+                .textStyle(regular)
             + Text(destination)
-                .textStyle(.bodyEmphasized, content: .technical)
+                .textStyle(emphasized, content: .technical)
     }
 }

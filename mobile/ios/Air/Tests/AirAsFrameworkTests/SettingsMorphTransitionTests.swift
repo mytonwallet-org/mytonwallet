@@ -39,6 +39,21 @@ final class SettingsMorphTransitionTests: XCTestCase {
         super.tearDown()
     }
 
+    func testStandardSettingsPushAndPopBeforeTheMorphIsAvailable() async throws {
+        guard #unavailable(iOS 26.1) else { throw XCTSkip("Requires iOS 26.0") }
+        let (window, root, navigation) = try await makeRoot(isTestingStandardNavigation: true)
+        defer { window.isHidden = true }
+        guard navigation.customTransitionProvider == nil else {
+            return XCTFail("iOS 26.0 must use standard Settings navigation")
+        }
+
+        root.selectTab(.settings, animated: true)
+        let settings = try XCTUnwrap(navigation.topViewController as? SettingsVC)
+        try await waitForNavigation(navigation, on: settings)
+        navigation.popViewController(animated: true)
+        try await waitForNavigation(navigation, on: root)
+    }
+
     func testToolbarAccountsSkipsTheMorphInBothDirections() async throws {
         let (window, root, navigation) = try await makeRoot()
         defer { window.isHidden = true }
@@ -146,8 +161,9 @@ final class SettingsMorphTransitionTests: XCTestCase {
                         "A subsequent button-driven entry captures a fresh source")
     }
 
-    private func makeRoot() async throws -> (UIWindow, TopTabsRootViewController, WNavigationController) {
+    private func makeRoot(isTestingStandardNavigation: Bool = false) async throws -> (UIWindow, TopTabsRootViewController, WNavigationController) {
         guard #available(iOS 26, *), IOS_26_MODE_ENABLED else { throw XCTSkip("The morph requires Liquid Glass") }
+        if !isTestingStandardNavigation, #unavailable(iOS 26.1) { throw XCTSkip("The morph requires iOS 26.1 or later") }
         let root = TopTabsRootViewController()
         let navigation = WNavigationController(rootViewController: root)
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))

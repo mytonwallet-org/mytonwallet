@@ -8,10 +8,12 @@ import { ElectronAction } from './types';
 import {
   BASE_URL, DEFAULT_LANDSCAPE_WINDOW_SIZE, DEFAULT_PORTRAIT_WINDOW_SIZE, IS_PRODUCTION, IS_STAGING,
 } from '../config';
+import { withTimeout } from '../util/schedulers';
 import { AUTO_UPDATE_SETTING_KEY, getIsAutoUpdateEnabled, setupAutoUpdates } from './autoUpdates';
 import { processDeeplink } from './deeplink';
 import { validateIpcSender } from './ipcSecurity';
 import { handlePermissionRequest, handleWindowOpen, preventDisallowedRedirect } from './navigationGuards';
+import { collectDiskStorageSnapshot } from './storageDiagnostics';
 import { captureStorage, restoreStorage } from './storageUtils';
 import tray from './tray';
 import { shouldStartUpdater } from './updateChannel';
@@ -30,6 +32,10 @@ import {
 } from './utils';
 
 const ALLOWED_DEVICE_ORIGINS = ['http://localhost:4321', 'file://', BASE_URL];
+const BASE_URL_ORIGIN = new URL(BASE_URL).origin;
+const FOREIGN_CODE_CLEANUP_TIMEOUT = 2000;
+
+let windowUrlLoadId = 0;
 
 function maybeSetupAutoUpdates() {
   if (shouldStartUpdater({
@@ -125,17 +131,45 @@ export function createWindow() {
 }
 
 function loadWindowUrl(): void {
+  windowUrlLoadId++;
+
   if (!app.isPackaged) {
     void mainWindow.loadURL('http://localhost:4321');
     mainWindow.webContents.openDevTools();
   } else if (getIsAutoUpdateEnabled()) {
-    void mainWindow.loadURL(BASE_URL);
+    void loadBaseUrl(mainWindow);
   } else if (getIsAutoUpdateEnabled() === undefined && IS_FIRST_RUN) {
     store.set(AUTO_UPDATE_SETTING_KEY, true);
-    void mainWindow.loadURL(BASE_URL);
+    void loadBaseUrl(mainWindow);
   } else {
     void mainWindow.loadURL(`file://${__dirname}/index.html`);
   }
+}
+
+async function loadBaseUrl(window: BrowserWindow) {
+  const loadId = windowUrlLoadId;
+
+  await clearForeignCode(window.webContents.session);
+
+  // The auto-update toggle can pick another page while the cleanup runs, and the latest choice must win
+  if (loadId === windowUrlLoadId && !window.isDestroyed()) {
+    void window.loadURL(BASE_URL);
+  }
+}
+
+// Anyone who can write to userData can plant a service worker or a compiled code cache entry that would run in
+// the wallet origin. The app registers no service worker of its own. `storages` must stay limited to service
+// workers: without it the call also wipes IndexedDB and localStorage, which hold the encrypted keys.
+// A cleanup that fails or hangs still lets the window open, so a broken profile cannot lock the user out.
+function clearForeignCode(session: Electron.Session) {
+  return withTimeout<unknown>(
+    Promise.all([
+      session.clearStorageData({ origin: BASE_URL_ORIGIN, storages: ['serviceworkers'] }),
+      session.clearCodeCaches({}),
+    ]),
+    FOREIGN_CODE_CLEANUP_TIMEOUT,
+    undefined,
+  );
 }
 
 export function setupElectronActionHandlers() {
@@ -218,6 +252,12 @@ export function setupElectronActionHandlers() {
     validateIpcSender(event);
 
     return restoreStorage();
+  });
+
+  ipcMain.handle(ElectronAction.GET_DISK_STORAGE_SNAPSHOT, (event) => {
+    validateIpcSender(event);
+
+    return collectDiskStorageSnapshot(app.getPath('userData'));
   });
 }
 

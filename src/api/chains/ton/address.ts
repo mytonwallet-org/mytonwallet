@@ -7,7 +7,7 @@ import { raceWithAbortSignal, throwIfAborted } from '../../../util/abortSignal';
 import { getDnsDomainZone, isTonChainDns } from '../../../util/dns';
 import { dnsResolve } from './util/dns';
 import { getTonClient, toBase64Address } from './util/tonCore';
-import { getKnownAddressInfo } from '../../common/addresses';
+import { getIsKnownAddressListLoaded, getKnownAddressInfo } from '../../common/addresses';
 import { DnsCategory } from './constants';
 import { fetchAddressBook } from './toncenter';
 
@@ -21,6 +21,7 @@ export async function resolveAddress(
   name?: string;
   isMemoRequired?: boolean;
   isScam?: boolean;
+  isKnownAddressListMissing?: boolean;
 } | { error: ApiCommonError }> {
   const isDomain = isTonChainDns(address);
   let domain: string | undefined;
@@ -47,16 +48,19 @@ export async function resolveAddress(
     return { error: ApiCommonError.InvalidAddress };
   }
   const known = getKnownAddressInfo(normalizedAddress);
+  // Read together with the lookup, so a list that arrives later cannot make the missing flags look checked
+  const isKnownAddressListMissing = !getIsKnownAddressListLoaded() || undefined;
 
   if (known) {
     return {
       address,
       ...known,
       name: domain ?? known.name,
+      isKnownAddressListMissing,
     };
   }
 
-  return { address, name: domain };
+  return { address, name: domain, isKnownAddressListMissing };
 }
 
 export async function resolveAddressByDomain(network: ApiNetwork, domain: string, signal?: AbortSignal) {

@@ -217,7 +217,7 @@ export type WcPayRawAmount = {
 export type WcPayFiatAmount = {
   value: string;
   decimals: number;
-  slug: WcPayFiatCurrency;
+  tokenId: WcPayFiatCurrency;
 };
 
 export type WcPayPaymentAmount = {
@@ -235,7 +235,7 @@ export type WcPayPaymentOption = {
   id: string;
   account: string;
   amountValue: string;
-  slug?: string;
+  tokenId?: string;
   display: WcPayAmountDisplay;
   fiatAmount?: WcPayFiatAmount;
   etaS?: number;

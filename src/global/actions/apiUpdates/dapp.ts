@@ -64,7 +64,7 @@ addActionHandler('apiUpdate', (global, actions, update) => {
         amount,
         comment,
         promiseId,
-        tokenSlug: TONCOIN.slug,
+        tokenId: TONCOIN.tokenId,
         rawPayload,
         stateInit,
       });
@@ -168,7 +168,7 @@ addActionHandler('apiUpdate', (global, actions, update) => {
         toAddress,
         amount: amount ?? 0n,
         comment,
-        tokenSlug: TONCOIN.slug,
+        tokenId: TONCOIN.tokenId,
         binPayload,
       });
 

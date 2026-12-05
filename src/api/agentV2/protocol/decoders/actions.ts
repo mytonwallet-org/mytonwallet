@@ -55,8 +55,8 @@ function stakeBinding(value: unknown, path: string) {
 
 function swapAsset(value: unknown, path: string) {
   const result = object(value, path);
-  extensibleKeys(result, path, ['slug', 'chain', 'symbol', 'name', 'tokenAddress', 'decimals']);
-  boundedString(result.slug, `${path}.slug`, 1, 128);
+  extensibleKeys(result, path, ['tokenId', 'chain', 'symbol', 'name', 'tokenAddress', 'decimals']);
+  boundedString(result.tokenId, `${path}.tokenId`, 1, 128);
   boundedString(result.chain, `${path}.chain`, 1, 32);
   boundedString(result.symbol, `${path}.symbol`, 1, 32);
   if (result.name !== undefined) boundedString(result.name, `${path}.name`, 1, 160);
@@ -146,8 +146,8 @@ export function action(value: unknown, path: string): asserts value is AgentV2Li
     receiveBinding(result.contextBinding, `${path}.contextBinding`);
     if (result.asset !== undefined) {
       const asset = object(result.asset, `${path}.asset`);
-      extensibleKeys(asset, `${path}.asset`, ['slug', 'chain', 'tokenAddress']);
-      boundedString(asset.slug, `${path}.asset.slug`, 1, 128);
+      extensibleKeys(asset, `${path}.asset`, ['tokenId', 'chain', 'tokenAddress']);
+      boundedString(asset.tokenId, `${path}.asset.tokenId`, 1, 128);
       boundedString(asset.chain, `${path}.asset.chain`, 1, 32);
       if (asset.tokenAddress !== undefined) {
         boundedString(asset.tokenAddress, `${path}.asset.tokenAddress`, 1, 256);

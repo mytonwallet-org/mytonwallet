@@ -12,7 +12,7 @@ import {
   RENEWABLE_TON_DNS_COLLECTIONS,
   TELEGRAM_GIFTS_SUPER_COLLECTION,
 } from '../../../../config';
-import { selectCurrentAccountState, selectIsCurrentAccountViewMode } from '../../../../global/selectors';
+import { selectCurrentAccountState, selectIsCurrentAccountReadOnly } from '../../../../global/selectors';
 import buildClassName from '../../../../util/buildClassName';
 import captureEscKeyListener from '../../../../util/captureEscKeyListener';
 import { formatRelativeDays, getCountDaysToDate } from '../../../../util/dateFormat';
@@ -337,7 +337,7 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
   return {
     nfts,
     isTestnet: global.settings.isTestnet,
-    isViewMode: selectIsCurrentAccountViewMode(global),
+    isViewMode: selectIsCurrentAccountReadOnly(global),
     collectionTabs,
     dnsExpiration,
     selectedExplorerIds: global.settings.selectedExplorerIds,

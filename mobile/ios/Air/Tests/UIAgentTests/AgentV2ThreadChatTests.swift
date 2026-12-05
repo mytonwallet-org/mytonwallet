@@ -19,6 +19,361 @@ final class AgentV2ThreadChatTests: XCTestCase {
         _ = WalletResourcesBundle.bundle.load()
     }
 
+    func testSupportDeliveryDebouncesCurrentThreadSignalsAndIgnoresOtherThreads() {
+        for signalTimes in [[0.0], [0, 0.05, 0.1]] {
+            var state = makeSupportDeliveryState()
+            for now in signalTimes {
+                state = reduceAgentV2SupportDeliveryState(state, event: .supportChanged(threadId: "support-thread"), now: now)
+                XCTAssertNil(state.refreshKind)
+            }
+            let deadline = signalTimes.last! + 0.15
+            state = reduceAgentV2SupportDeliveryState(state, event: .supportChanged(threadId: "other-thread"), now: deadline - 0.01)
+            XCTAssertEqual(state.signalRefreshAt, deadline)
+            state = reduceAgentV2SupportDeliveryState(state, event: .tick, now: deadline - 0.001)
+            XCTAssertNil(state.refreshKind)
+            state = reduceAgentV2SupportDeliveryState(state, event: .tick, now: deadline)
+            XCTAssertEqual(state.refreshKind, .signal)
+            XCTAssertNil(state.signalRefreshAt)
+            state = reduceAgentV2SupportDeliveryState(state, event: .tick, now: deadline + 1)
+            XCTAssertNil(state.refreshKind)
+        }
+    }
+
+    func testSupportDeliveryKeepsFifteenSecondFallbackWithoutAnOpenStream() {
+        for shouldReceiveClosedState in [false, true] {
+            var state = makeSupportDeliveryState()
+            if shouldReceiveClosedState {
+                state = reduceAgentV2SupportDeliveryState(state, event: .streamState(isOpen: false), now: 5)
+            }
+            for deadline in [15.0, 30, 45] {
+                state = reduceAgentV2SupportDeliveryState(state, event: .tick, now: deadline - 0.001)
+                XCTAssertNil(state.refreshKind)
+                state = reduceAgentV2SupportDeliveryState(state, event: .tick, now: deadline)
+                XCTAssertEqual(state.refreshKind, .poll)
+                XCTAssertEqual(state.nextPollAt, deadline + 15)
+            }
+        }
+    }
+
+    func testSupportDeliveryKeepsFirstPollFromHistoryThenUsesSixtySeconds() {
+        var state = makeSupportDeliveryState(now: 5, lastHistoryLoadedAt: 2)
+        state = reduceAgentV2SupportDeliveryState(state, event: .streamState(isOpen: true), now: 6)
+        XCTAssertNil(state.refreshKind)
+        XCTAssertEqual(state.nextPollAt, 17)
+        state = reduceAgentV2SupportDeliveryState(state, event: .tick, now: 16.999)
+        XCTAssertNil(state.refreshKind)
+        state = reduceAgentV2SupportDeliveryState(state, event: .tick, now: 17)
+        XCTAssertEqual(state.refreshKind, .poll)
+        XCTAssertEqual(state.nextPollAt, 77)
+        state = reduceAgentV2SupportDeliveryState(state, event: .supportChanged(threadId: "other-thread"), now: 18)
+        XCTAssertNil(state.refreshKind)
+        XCTAssertEqual(state.nextPollAt, 77)
+        state = reduceAgentV2SupportDeliveryState(state, event: .tick, now: 76.999)
+        XCTAssertNil(state.refreshKind)
+        state = reduceAgentV2SupportDeliveryState(state, event: .tick, now: 77)
+        XCTAssertEqual(state.refreshKind, .poll)
+    }
+
+    func testSupportDeliveryRefreshesOnceOnReconnectAndCatchesUpFifteenSecondsAfterFirstOpenWithStaleHistory() {
+        var state = makeSupportDeliveryState()
+        state = reduceAgentV2SupportDeliveryState(state, event: .streamState(isOpen: true), now: 0.1)
+        XCTAssertNil(state.refreshKind)
+        state = reduceAgentV2SupportDeliveryState(state, event: .streamState(isOpen: false), now: 0.2)
+        XCTAssertEqual(state.nextPollAt, 15.2)
+        state = reduceAgentV2SupportDeliveryState(state, event: .streamState(isOpen: true), now: 1.2)
+        XCTAssertEqual(state.refreshKind, .stream)
+        XCTAssertEqual(state.nextPollAt, 61.2)
+        state = reduceAgentV2SupportDeliveryState(state, event: .streamState(isOpen: true), now: 1.201)
+        XCTAssertNil(state.refreshKind)
+        XCTAssertEqual(state.nextPollAt, 61.2)
+        for lastHistoryLoadedAt in [TimeInterval(0), nil] {
+            state = makeSupportDeliveryState(lastHistoryLoadedAt: lastHistoryLoadedAt)
+            state = reduceAgentV2SupportDeliveryState(state, event: .streamState(isOpen: true), now: 16)
+            XCTAssertNil(state.refreshKind)
+            XCTAssertEqual(state.nextPollAt, 31)
+            state = reduceAgentV2SupportDeliveryState(state, event: .tick, now: 30.999)
+            XCTAssertNil(state.refreshKind)
+            state = reduceAgentV2SupportDeliveryState(state, event: .tick, now: 31)
+            XCTAssertEqual(state.refreshKind, .poll)
+            XCTAssertEqual(state.nextPollAt, 91)
+        }
+    }
+
+    func testSupportDeliveryReleasesRequestAndDeadlinesForInactiveContextsAndThreadChanges() {
+        let contexts: [AgentV2SupportDeliveryEvent] = [
+            .context(threadId: nil, isActive: true, isVisible: true, hasSupport: true, lastHistoryLoadedAt: nil),
+            .context(threadId: "support-thread", isActive: false, isVisible: true, hasSupport: true, lastHistoryLoadedAt: 0),
+            .context(threadId: "support-thread", isActive: true, isVisible: false, hasSupport: true, lastHistoryLoadedAt: 0),
+            .context(threadId: "support-thread", isActive: true, isVisible: true, hasSupport: false, lastHistoryLoadedAt: 0)
+        ]
+        for context in contexts {
+            var state = reduceAgentV2SupportDeliveryState(makeSupportDeliveryState(), event: .streamState(isOpen: true), now: 0)
+            state = reduceAgentV2SupportDeliveryState(state, event: .supportChanged(threadId: "support-thread"), now: 0.1)
+            state = reduceAgentV2SupportDeliveryState(state, event: context, now: 0.2)
+            XCTAssertFalse(state.isRequested)
+            XCTAssertFalse(state.isOpen)
+            XCTAssertFalse(state.hasOpened)
+            XCTAssertNil(state.nextPollAt)
+            XCTAssertNil(state.signalRefreshAt)
+            state = reduceAgentV2SupportDeliveryState(state, event: .tick, now: 60)
+            XCTAssertNil(state.refreshKind)
+        }
+        var state = reduceAgentV2SupportDeliveryState(makeSupportDeliveryState(), event: .streamState(isOpen: true), now: 0)
+        state = reduceAgentV2SupportDeliveryState(state, event: .context(
+            threadId: "new-thread", isActive: true, isVisible: true, hasSupport: true, lastHistoryLoadedAt: 1
+        ), now: 1)
+        XCTAssertTrue(state.isRequested)
+        XCTAssertFalse(state.isOpen)
+        XCTAssertFalse(state.hasOpened)
+        XCTAssertEqual(state.nextPollAt, 16)
+    }
+
+    func testSupportDeliveryKeepsPendingSignalWhenPollDeadlineComesFirst() {
+        var state = reduceAgentV2SupportDeliveryState(makeSupportDeliveryState(), event: .streamState(isOpen: true), now: 0)
+        state = reduceAgentV2SupportDeliveryState(state, event: .tick, now: 15)
+        state = reduceAgentV2SupportDeliveryState(state, event: .supportChanged(threadId: "support-thread"), now: 74.9)
+        let signalDeadline = state.signalRefreshAt!
+        state = reduceAgentV2SupportDeliveryState(state, event: .tick, now: 75)
+        XCTAssertEqual(state.refreshKind, .poll)
+        XCTAssertEqual(state.signalRefreshAt, signalDeadline)
+        state = reduceAgentV2SupportDeliveryState(state, event: .tick, now: signalDeadline)
+        XCTAssertEqual(state.refreshKind, .signal)
+        XCTAssertNil(state.signalRefreshAt)
+    }
+
+    private func makeSupportDeliveryState(
+        now: TimeInterval = 0,
+        lastHistoryLoadedAt: TimeInterval? = 0
+    ) -> AgentV2SupportDeliveryState {
+        reduceAgentV2SupportDeliveryState(AgentV2SupportDeliveryState(), event: .context(
+            threadId: "support-thread", isActive: true, isVisible: true, hasSupport: true,
+            lastHistoryLoadedAt: lastHistoryLoadedAt
+        ), now: now)
+    }
+
+    @MainActor
+    func testSupportStreamRequestFollowsLoadedVisibleForegroundSupportAndRuntimeReady() async throws {
+        for support in [ApiAgentV2ThreadSupport.State.waiting, .operator] {
+            var now: TimeInterval = 0
+            let client = try ThreadChatClient(threadId: "support-thread")
+            client.hydration = try makeSupportPage(messageIDs: ["anchor"], state: support)
+            client.blocksMessages = true
+            let coordinator = AgentV2Coordinator(client: client, thread: client.hydration.thread, supportNow: { now })
+            defer {
+                coordinator.stop()
+                client.releasePendingRequests()
+            }
+            coordinator.start()
+            coordinator.setChatVisible(true)
+            try await waitUntil { client.pendingMessages != nil }
+            coordinator.walletCore(event: .agentV2(.runtimeReady(generation: 1)))
+            await Task.yield()
+            XCTAssertTrue(client.supportRequests.isEmpty)
+            client.blocksMessages = false
+            client.resumeMessages(with: .success(client.hydration))
+            await coordinator.waitForInitialLoad()
+            await settleSupportRefresh(coordinator)
+            try await waitUntil { client.supportRequests.count == 1 }
+            XCTAssertEqual(client.supportRequests.map(\.isRequested), [true])
+            coordinator.walletCore(event: .agentV2(.supportEventsState(isOpen: true)))
+            now = 1
+            coordinator.walletCore(event: .agentV2(.runtimeReady(generation: 1)))
+            try await waitUntil { client.supportRequests.count == 2 }
+            XCTAssertEqual(client.supportRequests.map(\.isRequested), [true, true])
+            for isBackground in [true, false] {
+                if isBackground {
+                    coordinator.walletCore(event: .applicationDidEnterBackground)
+                } else {
+                    coordinator.setChatVisible(false)
+                }
+                try await waitUntil { client.supportRequests.last?.isRequested == false }
+                coordinator.walletCore(event: .agentV2(.runtimeReady(generation: 1)))
+                await settleSupportRefresh(coordinator)
+                XCTAssertFalse(client.supportRequests.last!.isRequested)
+                if isBackground {
+                    coordinator.walletCore(event: .applicationWillEnterForeground)
+                } else {
+                    coordinator.setChatVisible(true)
+                }
+                await settleSupportRefresh(coordinator)
+                try await waitUntil { client.supportRequests.last?.isRequested == true }
+            }
+            client.hydration = try makeSupportPage(messageIDs: ["anchor", "closed"], state: .closed, revision: 4)
+            coordinator.walletCore(event: .agentV2(.threadChanged(threadId: "support-thread", thread: client.hydration.thread)))
+            await settleSupportRefresh(coordinator)
+            try await waitUntil { client.supportRequests.last?.isRequested == false }
+            XCTAssertEqual(client.supportRequests.map(\.isRequested), [true, true, false, true, false, true, false])
+            XCTAssertEqual(Set(client.supportRequests.map(\.consumerId)).count, 1)
+        }
+    }
+
+    @MainActor
+    func testSupportStreamReleasesRequestOnDeletionStopDeinitAndThreadReplacement() async throws {
+        for ending in ["deletion", "failedDeletion", "stop", "deinit", "threadReplacement"] {
+            let client = try ThreadChatClient(threadId: "support-thread")
+            client.hydration = try makeSupportPage(messageIDs: ["anchor"])
+            var coordinator: AgentV2Coordinator? = AgentV2Coordinator(
+                client: client, thread: client.hydration.thread, supportNow: { 0 }
+            )
+            coordinator!.start()
+            await coordinator!.waitForInitialLoad()
+            coordinator!.setChatVisible(true)
+            await settleSupportRefresh(coordinator!)
+            try await waitUntil { client.supportRequests.count == 1 }
+            weak var releasedCoordinator = coordinator
+            switch ending {
+            case "deletion":
+                coordinator!.beginChatDeletion { _ in }
+                try await coordinator!.waitForChatDeletion()
+            case "failedDeletion":
+                client.deletionError = ThreadChatClientError.unavailable
+                coordinator!.beginChatDeletion { _ in }
+                do {
+                    try await coordinator!.waitForChatDeletion()
+                    XCTFail("Expected chat deletion to fail")
+                } catch {}
+                try await waitUntil { client.supportRequests.count == 3 }
+                XCTAssertEqual(client.supportRequests.map(\.isRequested), [true, false, true])
+                coordinator!.stop()
+            case "stop":
+                coordinator!.stop()
+            case "threadReplacement":
+                coordinator!.setChatVisible(false)
+                let nextClient = try ThreadChatClient(threadId: "next-thread")
+                nextClient.hydration = try makeSupportPage(messageIDs: ["new"], threadId: "next-thread")
+                let nextCoordinator = AgentV2Coordinator(client: nextClient, thread: nextClient.hydration.thread)
+                nextCoordinator.start()
+                await nextCoordinator.waitForInitialLoad()
+                nextCoordinator.setChatVisible(true)
+                await settleSupportRefresh(nextCoordinator)
+                try await waitUntil { nextClient.supportRequests.count == 1 }
+                XCTAssertTrue(nextClient.supportRequests[0].isRequested)
+                XCTAssertNotEqual(nextClient.supportRequests[0].consumerId, client.supportRequests[0].consumerId)
+                nextCoordinator.stop()
+                try await waitUntil { nextClient.supportRequests.count == 2 }
+                XCTAssertFalse(nextClient.supportRequests[1].isRequested)
+            default:
+                coordinator = nil
+                try await waitUntil { releasedCoordinator == nil }
+            }
+            let expectedRequests = ending == "failedDeletion" ? [true, false, true, false] : [true, false]
+            try await waitUntil { client.supportRequests.count == expectedRequests.count }
+            XCTAssertEqual(client.supportRequests.map(\.isRequested), expectedRequests, ending)
+            XCTAssertEqual(Set(client.supportRequests.map(\.consumerId)).count, 1, ending)
+            coordinator?.stop()
+        }
+    }
+
+    @MainActor
+    func testSupportStreamDebouncesSignalsForCurrentThreadWithInjectedTime() async throws {
+        for signalTimes in [[1.0], [1, 1.05, 1.1]] {
+            var now: TimeInterval = 0
+            let client = try ThreadChatClient(threadId: "support-thread")
+            client.hydration = try makeSupportPage(messageIDs: ["anchor"])
+            let coordinator = AgentV2Coordinator(client: client, thread: client.hydration.thread, supportNow: { now })
+            defer { coordinator.stop() }
+            coordinator.start()
+            await coordinator.waitForInitialLoad()
+            coordinator.setChatVisible(true)
+            await settleSupportRefresh(coordinator)
+            let initialReads = client.messageCursors.count
+            var timer = try XCTUnwrap(Mirror(reflecting: coordinator).children.first {
+                $0.label == "supportPollingTimer"
+            }?.value as? Timer)
+            coordinator.walletCore(event: .agentV2(.supportChanged(threadId: "other-thread")))
+            await settleSupportRefresh(coordinator)
+            XCTAssertTrue(timer.isValid)
+            XCTAssertTrue(Mirror(reflecting: coordinator).children.first {
+                $0.label == "supportPollingTimer"
+            }?.value as? Timer === timer)
+            XCTAssertEqual(client.messageCursors.count, initialReads)
+            client.hydration = try makeSupportPage(messageIDs: ["anchor", "operator"])
+            for signalTime in signalTimes {
+                now = signalTime
+                coordinator.walletCore(event: .agentV2(.supportChanged(threadId: "support-thread")))
+                XCTAssertFalse(timer.isValid)
+                timer = try XCTUnwrap(Mirror(reflecting: coordinator).children.first {
+                    $0.label == "supportPollingTimer"
+                }?.value as? Timer)
+                XCTAssertEqual(timer.timeInterval, 0.15, accuracy: 0.000_001)
+            }
+            XCTAssertEqual(client.messageCursors.count, initialReads)
+            now = signalTimes.last! + 0.15
+            timer.fire()
+            try await waitUntil { client.messageCursors.count == initialReads + 1 && !coordinator.isLoadingHistory }
+            await settleSupportRefresh(coordinator)
+            XCTAssertFalse(timer.isValid)
+            XCTAssertEqual(client.messageCursors.count, initialReads + 1)
+            XCTAssertEqual(coordinator.messages.map(\.id), ["anchor", "operator"])
+        }
+    }
+
+    @MainActor
+    func testSupportStreamPollsAtFifteenOrSixtySecondsAndRefreshesOnceOnReconnect() async throws {
+        for streamState in [Bool?.none, false, true] {
+            var now: TimeInterval = 0
+            let client = try ThreadChatClient(threadId: "support-thread")
+            client.hydration = try makeSupportPage(messageIDs: ["anchor"])
+            let coordinator = AgentV2Coordinator(client: client, thread: client.hydration.thread, supportNow: { now })
+            defer { coordinator.stop() }
+            coordinator.start()
+            await coordinator.waitForInitialLoad()
+            now = 2
+            coordinator.setChatVisible(true)
+            await settleSupportRefresh(coordinator)
+            now = 3
+            _ = await coordinator.refreshSupportHistory()
+            let initialReads = client.messageCursors.count
+            now = 4
+            if let streamState {
+                coordinator.walletCore(event: .agentV2(.supportEventsState(isOpen: streamState)))
+                await settleSupportRefresh(coordinator)
+            }
+            XCTAssertEqual(client.messageCursors.count, initialReads)
+            let firstDeadline: TimeInterval = streamState == true ? 18 : 17
+            for deadline in [firstDeadline, firstDeadline + (streamState == true ? 60 : 15)] {
+                now = deadline - 0.001
+                coordinator.updateSupportDelivery(.tick)
+                await settleSupportRefresh(coordinator)
+                XCTAssertEqual(client.messageCursors.count, initialReads + (deadline == firstDeadline ? 0 : 1))
+                now = deadline
+                coordinator.updateSupportDelivery(.tick)
+                await settleSupportRefresh(coordinator)
+                XCTAssertEqual(client.messageCursors.count, initialReads + (deadline == firstDeadline ? 1 : 2))
+            }
+            guard streamState == true else { continue }
+            now = 80
+            coordinator.walletCore(event: .agentV2(.supportEventsState(isOpen: false)))
+            now = 81
+            coordinator.walletCore(event: .agentV2(.supportEventsState(isOpen: true)))
+            await settleSupportRefresh(coordinator)
+            XCTAssertEqual(client.messageCursors.count, initialReads + 3)
+            coordinator.walletCore(event: .agentV2(.supportEventsState(isOpen: true)))
+            await settleSupportRefresh(coordinator)
+            XCTAssertEqual(client.messageCursors.count, initialReads + 3)
+            now = 82
+            coordinator.walletCore(event: .agentV2(.runtimeReady(generation: 1)))
+            try await waitUntil { client.supportRequests.count == 2 }
+            now = 96.999
+            coordinator.updateSupportDelivery(.tick)
+            await settleSupportRefresh(coordinator)
+            XCTAssertEqual(client.messageCursors.count, initialReads + 3)
+            now = 97
+            coordinator.updateSupportDelivery(.tick)
+            await settleSupportRefresh(coordinator)
+            XCTAssertEqual(client.messageCursors.count, initialReads + 4)
+        }
+    }
+
+    @MainActor
+    private func settleSupportRefresh(_ coordinator: AgentV2Coordinator) async {
+        while let task = Mirror(reflecting: coordinator).children.first(where: {
+            $0.label == "supportRefreshTask"
+        })?.value as? Task<Void, Never> {
+            await task.value
+        }
+    }
+
     @MainActor
     func testSupportPollingFollowsVisibilityForegroundAndTheFifteenSecondTimer() async throws {
         let client = try ThreadChatClient(threadId: "support-thread")
@@ -530,6 +885,7 @@ final class AgentV2ThreadChatTests: XCTestCase {
         let model = try XCTUnwrap(preloader.acquireModel(thread: client.hydration.thread))
         await model.waitForInitialLoad()
 
+        let consentCallCount = client.consentCallCount
         let controller = try XCTUnwrap(
             AgentEntryPoint.makeRootViewController(thread: client.hydration.thread, preloader: preloader) as? AgentVC
         )
@@ -543,7 +899,7 @@ final class AgentV2ThreadChatTests: XCTestCase {
         XCTAssertEqual(model.thread, client.hydration.thread)
         XCTAssertEqual(controller.title, model.chatTitle)
         XCTAssertEqual(client.hydratedThreadIds, ["selected-thread"])
-        XCTAssertEqual(client.consentCallCount, 0)
+        XCTAssertEqual(client.consentCallCount, consentCallCount)
         XCTAssertEqual(client.newsThreadCreateCallCount, 0)
         XCTAssertTrue(model.itemIDs.contains { id in
             guard case .message(let message) = model.item(for: id) else { return false }
@@ -695,7 +1051,7 @@ final class AgentV2ThreadChatTests: XCTestCase {
 
     @MainActor
     func testDigestFlightIsPreparedOnlyBeforeTheUserWritesInItsDiscussion() async throws {
-        try XCTSkipIf(UIAccessibility.isReduceMotionEnabled, "The card stays in place with Reduce Motion")
+        try XCTSkipIf(UIAccessibility.isReduceMotionEnabled, "The post stays in place with Reduce Motion")
         for hasUserMessages in [false, true] {
             var messages = [newsMessage(text: "Digest post")]
             if hasUserMessages {
@@ -728,9 +1084,9 @@ final class AgentV2ThreadChatTests: XCTestCase {
             }
             try await waitUntil {
                 window.layoutIfNeeded()
-                return !feed.isLoading && controller.collectionView.visibleCells.contains { $0 is AgentNewsDigestCardCell }
+                return !feed.isLoading && controller.collectionView.visibleCells.contains { $0 is AgentNewsStreamCell }
             }
-            let cell = try XCTUnwrap(controller.collectionView.visibleCells.compactMap { $0 as? AgentNewsDigestCardCell }.first)
+            let cell = try XCTUnwrap(controller.collectionView.visibleCells.compactMap { $0 as? AgentNewsStreamCell }.first)
             XCTAssertNotNil(cell.makeFlightSnapshot())
             let button = try XCTUnwrap(descendants(of: cell).compactMap { $0 as? UIButton }.first {
                 $0.accessibilityIdentifier == "AgentNewsDigestDiscussion-\(digest.id)"
@@ -739,7 +1095,7 @@ final class AgentV2ThreadChatTests: XCTestCase {
             let chat = try XCTUnwrap(navigation.topViewController as? AgentVC)
 
             XCTAssertEqual(chat.newsPostArrival != nil, !hasUserMessages)
-            XCTAssertEqual(cell.bubbleView.alpha, hasUserMessages ? 1 : 0)
+            XCTAssertEqual(cell.postView.alpha, hasUserMessages ? 1 : 0)
             XCTAssertEqual(discussion.newsPostContent?.accessibilityIdentifier, "AgentDigestPost-\(digest.id)")
         }
     }
@@ -890,8 +1246,8 @@ final class AgentV2ThreadChatTests: XCTestCase {
             window.layoutIfNeeded()
             XCTAssertEqual(
                 root.navigationItem.rightBarButtonItems?.map { AgentChatNavigation.findButton(in: $0)?.accessibilityIdentifier },
-                [AgentChatNavigation.menuButtonIdentifier, AgentChatNavigation.supportButtonIdentifier],
-                "A loading news discussion has the headset, as the loaded one does"
+                [AgentChatNavigation.menuButtonIdentifier],
+                "A loading news discussion has the menu, with Contact Support, as the loaded one does"
             )
             let skeleton = try XCTUnwrap(root.view.subviews.compactMap { $0 as? AgentMessagesSkeletonView }.first)
             let placeholders = skeleton.placeholdersInWindow()
@@ -924,36 +1280,38 @@ final class AgentV2ThreadChatTests: XCTestCase {
         XCTAssertTrue(root.navigationItem.rightBarButtonItem === menuItem)
     }
 
+    /// The Agent's answers stand without a bubble, so their placeholders are their text's lines between the sides'
+    /// margins, and only the user's questions keep Telegram's bubbles, taking turns with the chat's spacing
     @MainActor
-    func testMessageSkeletonAlternatesTelegramsBubblesWithTheChatSpacing() throws {
+    func testMessageSkeletonAlternatesAnswersLinesWithTheUsersBubbles() throws {
         let skeleton = AgentMessagesSkeletonView()
         skeleton.frame = CGRect(x: 0, y: 0, width: 402, height: 700)
         skeleton.layoutIfNeeded()
-        let bubbles = skeleton.subviews
-            .compactMap { $0 as? AgentBubbleBackgroundView }
-            .filter { !$0.isHidden }
-            .sorted { $0.frame.maxY > $1.frame.maxY }
-        let lowest = try XCTUnwrap(bubbles.first)
+        let placeholders = skeleton.placeholdersInWindow().sorted { $0.frame.maxY > $1.frame.maxY }
+        let lowest = try XCTUnwrap(placeholders.first)
         XCTAssertEqual(lowest.frame.maxY, 700)
-        XCTAssertEqual(lowest.frame.width, (402 * 0.86).rounded())
+        XCTAssertFalse(lowest.isOutgoing)
         // The Agent's answers run several paragraphs and the user's questions a line or two
         let heights: [CGFloat] = [248, 56, 216, 40, 264, 56, 232, 40]
         let widthFractions: [CGFloat] = [0.86, 0.56, 0.92, 0.44, 0.80, 0.60, 0.86, 0.48]
-        XCTAssertGreaterThanOrEqual(bubbles.count, 5)
-        // From the bottom, the Agent's bubbles and the user's take turns, each at its side with the chat's insets
-        for (index, bubble) in bubbles.enumerated() {
-            XCTAssertEqual(bubble.frame.height, heights[index] + AgentBubbleBackgroundView.tailBottomOverflow)
+        XCTAssertGreaterThanOrEqual(placeholders.count, 5)
+        let inset = AgentMessageCellMetrics.horizontalInset
+        for (index, placeholder) in placeholders.enumerated() {
+            XCTAssertEqual(placeholder.isOutgoing, !index.isMultiple(of: 2))
             if index.isMultiple(of: 2) {
-                XCTAssertEqual(bubble.frame.minX, AgentMessageCellMetrics.horizontalInset)
-                XCTAssertLessThanOrEqual(bubble.frame.maxX, 402 - AgentMessageCellMetrics.incomingTrailingInset)
+                XCTAssertEqual(placeholder.frame.height, heights[index])
+                XCTAssertEqual(placeholder.frame.minX, inset)
+                XCTAssertEqual(placeholder.frame.maxX, 402 - inset)
             } else {
-                XCTAssertEqual(bubble.frame.width, (402 * widthFractions[index]).rounded())
-                XCTAssertEqual(bubble.frame.maxX, 402 - AgentMessageCellMetrics.horizontalInset)
-                XCTAssertGreaterThanOrEqual(bubble.frame.minX, AgentMessageCellMetrics.outgoingOppositeInset)
+                XCTAssertEqual(placeholder.frame.height, heights[index] + AgentBubbleBackgroundView.tailBottomOverflow)
+                XCTAssertEqual(placeholder.frame.width, (402 * widthFractions[index]).rounded())
+                XCTAssertEqual(placeholder.frame.maxX, 402 - inset)
+                XCTAssertGreaterThanOrEqual(placeholder.frame.minX, AgentMessageCellMetrics.outgoingOppositeInset)
             }
         }
-        // Each tail hangs into the gap below its bubble and stops short of the next one
-        for (lower, upper) in zip(bubbles, bubbles.dropFirst()) {
+        let bubbles = skeleton.subviews.compactMap { $0 as? AgentBubbleBackgroundView }.filter { !$0.isHidden }
+        XCTAssertEqual(bubbles.count, placeholders.filter(\.isOutgoing).count)
+        for (lower, upper) in zip(placeholders, placeholders.dropFirst()) {
             XCTAssertEqual(lower.frame.minY - upper.frame.maxY, AgentVCLayout.rowSpacing, accuracy: 0.01)
         }
     }
@@ -1310,10 +1668,7 @@ final class AgentV2ThreadChatTests: XCTestCase {
             add(baselineAttachment)
 
             let target = cell.postView.convert(cell.postView.bounds, to: window)
-            let sourceFrame = CGRect(
-                x: target.minX, y: target.minY + sourceOffset,
-                width: target.width, height: target.height - cell.postTailOverflow
-            )
+            let sourceFrame = target.offsetBy(dx: 0, dy: sourceOffset)
             XCTAssertTrue(sourceFrame.contains(region))
             let card = UIImageView(image: blackImage)
             let arrival = AgentNewsPostArrival(card: card, frame: sourceFrame, contentTop: barFrame.maxY) {
@@ -1398,16 +1753,65 @@ final class AgentV2ThreadChatTests: XCTestCase {
             buttons = descendants(of: cell).compactMap { $0 as? AgentSuggestionButton }
         }
 
-        // As under an answer, the suggestions rise into place under the post, which loses its tail, and end enabled at
-        // full strength once the discussion can be written in
+        // As under an answer, the suggestions rise into place under the post, and end enabled at full strength once the
+        // discussion can be written in
         XCTAssertEqual(buttons.map(\.accessibilityLabel), ["Why does this matter?"])
         XCTAssertTrue(buttons.allSatisfy { $0.layer.animationKeys()?.isEmpty == false })
-        XCTAssertEqual(cell.postTailOverflow, 0)
         try await Task.sleep(for: .milliseconds(500))
         XCTAssertTrue(model.canSendMessage(draftText: "A question"))
         XCTAssertTrue(buttons.allSatisfy { button in
             button.isEnabled && button.alpha == 1 && abs((button.layer.presentation()?.opacity ?? 1) - 1) < 0.01
         })
+    }
+
+    /// A discussion that holds only its post stays at its top, where the card landed, also once suggestions that make
+    /// it taller than the screen arrive: a tapped suggestion then leaves the post where it is
+    @MainActor
+    func testDiscussionWithOnlyItsPostStaysAtItsTopAsItsSuggestionsArrive() async throws {
+        let item = newsItem(imageUrl: nil)
+        let response = try newsResponse(headline: item.headline, messageCount: 1)
+        let client = try ThreadChatClient(
+            threadId: "news-thread",
+            messages: [newsPostWithSuggestion(for: item)],
+            news: response.thread.news
+        )
+        client.blocksNewsCreation = true
+        let model = AgentV2Model(client: client, news: item, locale: "en") { _ in }
+        let chat = AgentVC(model: model)
+        let card = UIView(frame: CGRect(x: 0, y: 0, width: 370, height: 120))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 400))
+        let isFlying = chat.prepareNewsPostArrival(
+            snapshot: card, from: CGRect(x: 16, y: 160, width: 370, height: 120), contentTop: 100, in: window
+        )
+        try XCTSkipUnless(isFlying, "Reduce Motion keeps the post in place")
+        let navigation = UINavigationController(rootViewController: chat)
+        window.rootViewController = navigation
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            navigation.setViewControllers([], animated: false)
+            model.stop()
+            client.releasePendingRequests()
+        }
+        let cell = try await waitForLandedNewsPost(in: chat, of: model, card: card, window: window)
+        let list = chat.collectionView
+        XCTAssertEqual(list.contentOffset.y, -list.adjustedContentInset.top, accuracy: 0.5)
+        let landedTop = cell.convert(cell.bounds, to: window).minY
+
+        client.resumeNewsCreation(with: .success(response))
+        var buttons: [AgentSuggestionButton] = []
+        for _ in 0..<200 where buttons.isEmpty {
+            try await Task.sleep(for: .milliseconds(5))
+            buttons = descendants(of: cell).compactMap { $0 as? AgentSuggestionButton }
+        }
+        XCTAssertFalse(buttons.isEmpty)
+        try await Task.sleep(for: .milliseconds(600))
+        let visibleHeight = list.bounds.height - list.adjustedContentInset.top - list.adjustedContentInset.bottom
+        XCTAssertGreaterThan(list.contentSize.height, visibleHeight)
+        let post = try XCTUnwrap(model.newsPostItemID.flatMap { chat.messageIndexPath(for: $0) }.flatMap {
+            list.cellForItem(at: $0)
+        })
+        XCTAssertEqual(post.convert(post.bounds, to: window).minY, landedTop, accuracy: 0.5)
     }
 
     @MainActor
@@ -1434,17 +1838,10 @@ final class AgentV2ThreadChatTests: XCTestCase {
             navigation.setViewControllers([], animated: false)
             model.stop()
         }
-        var standInTailOverflows: Set<CGFloat> = []
-        let cell = try await waitForLandedNewsPost(in: chat, of: model, card: card, window: window) { post in
-            for standIn in self.descendants(of: window).compactMap({ $0 as? AgentNewsPostCell }) where standIn !== post {
-                standInTailOverflows.insert(standIn.postTailOverflow)
-            }
-        }
+        let cell = try await waitForLandedNewsPost(in: chat, of: model, card: card, window: window)
         let buttons = descendants(of: cell).compactMap { $0 as? AgentSuggestionButton }
 
-        // The copy of the post the card turns into has no tail either, and the suggestions rise into place as it lands
-        XCTAssertEqual(standInTailOverflows, [0])
-        XCTAssertEqual(cell.postTailOverflow, 0)
+        // The suggestions rise into place as the card lands
         XCTAssertEqual(buttons.map(\.accessibilityLabel), ["Why does this matter?"])
         XCTAssertTrue(buttons.allSatisfy { $0.layer.animationKeys()?.isEmpty == false })
     }
@@ -1582,12 +1979,13 @@ final class AgentV2ThreadChatTests: XCTestCase {
         try await waitUntil { AgentChatNavigation.findButton(in: controller.navigationItem.rightBarButtonItem) != nil }
     }
 
-    /// A news discussion the user hasn't written in has no Delete, after consent as well: its menu has Report a Problem
-    /// alone, and its menu button shows for it
+    /// A news discussion the user hasn't written in has no Delete, after consent as well: its menu has Contact Support
+    /// and Report a Problem, and its menu button shows for it
     @MainActor
-    func testUntouchedNewsDiscussionOffersOnlyAProblemReport() async throws {
+    func testUntouchedNewsDiscussionOffersNoDelete() async throws {
         let response = try newsResponse(headline: newsItem().headline, messageCount: 1)
         let client = try ThreadChatClient(threadId: "news-thread", news: response.thread.news)
+        client.isAgentSupportEnabled = true
         client.isProblemReportAvailable = true
         let model = AgentV2Model(client: client, thread: client.hydration.thread)
         defer { model.stop() }
@@ -1603,7 +2001,10 @@ final class AgentV2ThreadChatTests: XCTestCase {
         try await waitUntil { AgentChatNavigation.findButton(in: chat.navigationItem.rightBarButtonItem) != nil }
         let actions = AgentChatActions(model: model, viewController: chat, cancelDictation: {}, refreshNavigationItemMenu: {})
         XCTAssertFalse(actions.canDeleteChat)
-        XCTAssertEqual(actions.makeOverflowMenu().children.compactMap { ($0 as? UIAction)?.title }, [lang("Report a Problem")])
+        XCTAssertEqual(
+            actions.makeOverflowMenu().children.compactMap { ($0 as? UIAction)?.title },
+            [lang("$agent_support_contact"), lang("Report a Problem")]
+        )
     }
 
     /// With consent, a news discussion offers Report a Problem from the start, while its thread is still being created
@@ -1613,6 +2014,7 @@ final class AgentV2ThreadChatTests: XCTestCase {
         let item = newsItem()
         let response = try newsResponse(headline: item.headline, messageCount: 1)
         let client = try ThreadChatClient(threadId: "news-thread", news: response.thread.news)
+        client.isAgentSupportEnabled = true
         client.blocksNewsCreation = true
         client.isProblemReportAvailable = true
         let model = AgentV2Model(client: client, news: item, locale: "en") { _ in }
@@ -1630,7 +2032,10 @@ final class AgentV2ThreadChatTests: XCTestCase {
         XCTAssertEqual(client.problemReportAvailabilityRequestCount, 0, "Before the server's check")
         try await waitUntil { AgentChatNavigation.findButton(in: controller.navigationItem.rightBarButtonItem) != nil }
         let actions = AgentChatActions(model: model, viewController: controller, cancelDictation: {}, refreshNavigationItemMenu: {})
-        XCTAssertEqual(actions.makeOverflowMenu().children.compactMap { ($0 as? UIAction)?.title }, [lang("Report a Problem")])
+        XCTAssertEqual(
+            actions.makeOverflowMenu().children.compactMap { ($0 as? UIAction)?.title },
+            [lang("$agent_support_contact"), lang("Report a Problem")]
+        )
 
         let report = Task { await model.reportProblem(messageID: nil, comment: "Wrong summary") }
         try await Task.sleep(for: .milliseconds(50))
@@ -1960,7 +2365,7 @@ final class AgentV2ThreadChatTests: XCTestCase {
             let response = try JSONDecoder().decode(
                 ApiAgentV2ThreadCreateResponse.self,
                 from: JSONSerialization.data(withJSONObject: [
-                    "protocolVersion": 3, "created": false,
+                    "protocolVersion": 4, "created": false,
                     "thread": try JSONSerialization.jsonObject(with: JSONEncoder().encode(client.hydration.thread))
                 ])
             )
@@ -2140,13 +2545,13 @@ final class AgentV2ThreadChatTests: XCTestCase {
         XCTAssertTrue(presentation.presentedSheets.isEmpty, "The discussion opens without asking")
         XCTAssertNotNil(model.message(for: postID), "With its post")
         let actions = AgentChatActions(model: model, viewController: controller, cancelDictation: {}, refreshNavigationItemMenu: {})
-        XCTAssertTrue(actions.makeOverflowMenu().children.isEmpty, "Untouched and before consent, its menu has nothing")
+        let menuItems = actions.makeOverflowMenu().children
+        XCTAssertEqual(menuItems.count, 1, "Untouched and before consent, its menu has only Contact Support")
+        let support = try XCTUnwrap(menuItems.first as? UIAction)
+        XCTAssertEqual(support.title, lang("$agent_support_contact"))
+        XCTAssertFalse(support.attributes.contains(.disabled), "Support does not need Agent consent")
         let navigationButtons = (controller.navigationItem.rightBarButtonItems ?? []).compactMap { AgentChatNavigation.findButton(in: $0) }
-        XCTAssertEqual(
-            navigationButtons.map(\.accessibilityIdentifier), [AgentChatNavigation.supportButtonIdentifier],
-            "So it has no menu button, only the headset"
-        )
-        XCTAssertFalse(try XCTUnwrap(navigationButtons.first).isEnabled, "Which waits for consent")
+        XCTAssertEqual(navigationButtons.map(\.accessibilityIdentifier), [AgentChatNavigation.menuButtonIdentifier])
 
         let composer = controller.composerView
         composer.setDraftText("Why does it matter?", focus: false)
@@ -2969,7 +3374,7 @@ final class AgentV2ThreadChatTests: XCTestCase {
         try JSONDecoder().decode(
             ApiAgentV2ThreadCreateResponse.self,
             from: JSONSerialization.data(withJSONObject: [
-                "protocolVersion": 3,
+                "protocolVersion": 4,
                 "created": messageCount == 0,
                 "thread": [
                     "id": "news-thread", "revision": 1, "messageCount": messageCount,
@@ -3047,6 +3452,36 @@ final class AgentV2ThreadChatTests: XCTestCase {
         guard case .message(let first)? = model.item(for: nextID) else { return XCTFail("No message under the divider") }
         XCTAssertTrue(first.text.hasPrefix("Message 8"), first.text)
         XCTAssertTrue(controller.scrollToBottomButton.isButtonVisible)
+    }
+
+    /// A chat with support opens at its latest message, as a messenger does, with the "New" divider still over the
+    /// first reply the user hasn't seen. A closed request opens so too, as an operator who replies and then closes
+    /// it leaves the chat the user opens from the push of that reply.
+    @MainActor
+    func testSupportChatWithUnseenRepliesOpensAtItsLatestMessageUnderTheDivider() async throws {
+        for state in [ApiAgentV2ThreadSupport.State.operator, .closed] {
+            let threadId = "support-unread-\(UUID().uuidString)"
+            let readState = AgentThreadReadState.shared
+            readState.chatDidAppear(threadId: threadId)
+            readState.chatDidDisappear(threadId: threadId, seenMessageCount: 8)
+            defer { readState.remove(threadId: threadId) }
+            let (controller, model, window) = try await openChat(
+                threadId: threadId,
+                messageCount: 12,
+                support: ApiAgentV2ThreadSupport(state: state)
+            )
+            defer {
+                window.isHidden = true
+                model.stop()
+            }
+            XCTAssertTrue(controller.isNearBottom(), "\(state)")
+            let divider = try XCTUnwrap(controller.dataSource.indexPath(for: .unreadDivider), "\(state)")
+            let nextID = try XCTUnwrap(controller.messageItemID(at: IndexPath(item: divider.item + 1, section: 0)))
+            guard case .message(let first)? = model.item(for: nextID) else {
+                return XCTFail("No message under the divider: \(state)")
+            }
+            XCTAssertTrue(first.text.hasPrefix("Message 8"), "\(state): \(first.text)")
+        }
     }
 
     /// A chat the user has seen opens at its latest message, without the divider
@@ -3832,7 +4267,7 @@ final class AgentV2ThreadChatTests: XCTestCase {
                 try makeSummary(id: "thread-\(index)", minute: 50 - index, revision: index == 0 ? firstRevision : 1)
             }
             return ApiAgentV2ThreadListResponse(
-                protocolVersion: 3,
+                protocolVersion: 4,
                 threads: threads.map { ApiAgentV2ThreadListItem(thread: $0, preview: nil) },
                 nextCursor: nil
             )
@@ -4189,7 +4624,11 @@ final class AgentV2ThreadChatTests: XCTestCase {
     }
 
     @MainActor
-    private func openChat(threadId: String, messageCount: Int) async throws -> (AgentVC, AgentV2Model, UIWindow) {
+    private func openChat(
+        threadId: String,
+        messageCount: Int,
+        support: ApiAgentV2ThreadSupport? = nil
+    ) async throws -> (AgentVC, AgentV2Model, UIWindow) {
         let messages: [[String: Any]] = (0..<messageCount).map { index in
             [
                 "id": "message-\(index)",
@@ -4200,7 +4639,7 @@ final class AgentV2ThreadChatTests: XCTestCase {
                 "createdAt": String(format: "2026-10-02T00:%02d:00.000Z", index),
             ]
         }
-        let client = try ThreadChatClient(threadId: threadId, messages: messages)
+        let client = try ThreadChatClient(threadId: threadId, messages: messages, support: support)
         let model = AgentV2Model(client: client, thread: client.hydration.thread)
         await model.waitForInitialLoad()
         let controller = AgentVC(model: model)
@@ -4226,7 +4665,7 @@ final class AgentV2ThreadChatTests: XCTestCase {
             let model = AgentV2Model(client: client, thread: client.hydration.thread)
             await model.waitForInitialLoad()
             XCTAssertFalse(model.isSupportRequestVisible, "\(state)")
-            XCTAssertFalse(model.requestSupport(source: .header))
+            XCTAssertFalse(model.requestSupport(source: .menu))
             // An operator answers without the model, so the daily quota doesn't hold the composer back
             let formatter = ISO8601DateFormatter()
             formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -4278,12 +4717,12 @@ final class AgentV2ThreadChatTests: XCTestCase {
         try await waitUntil { model.isInputBlockedByLimit && !model.hasActiveRun }
         XCTAssertTrue(model.isSupportRequestVisible)
         XCTAssertFalse(model.canRequestSupport)
-        XCTAssertFalse(model.requestSupport(source: .header))
+        XCTAssertFalse(model.requestSupport(source: .menu))
         XCTAssertEqual(client.startedCommands.count, 1)
     }
 
     @MainActor
-    func testSupportConfigChangesUpdateTheLoadedAndLoadingChatHeaders() async throws {
+    func testSupportConfigChangesUpdateTheLoadedChatsMenuAndKeepTheLoadingChatsHeader() async throws {
         for isLoading in [false, true] {
             let client = try ThreadChatClient(threadId: "agent-thread")
             let preloader = AgentPreloader(client: client)
@@ -4315,16 +4754,25 @@ final class AgentV2ThreadChatTests: XCTestCase {
                     AgentChatNavigation.findButton(in: $0)?.accessibilityIdentifier
                 }
             }
+            /// The loaded chat's menu, which opens with Contact Support while the chat offers it
+            func getMenuTitles() throws -> [String] {
+                try findChatActions(in: XCTUnwrap(controller as? AgentVC)).makeOverflowMenu().children
+                    .compactMap { ($0 as? UIAction)?.title }
+            }
             XCTAssertEqual(getNavigationButtonIDs(), [AgentChatNavigation.menuButtonIdentifier])
+            if model != nil {
+                XCTAssertFalse(try getMenuTitles().contains(lang("$agent_support_contact")))
+            }
 
             for isEnabled in [true, false] {
                 client.isAgentSupportEnabled = isEnabled
                 WalletCoreData.notify(event: .configChanged)
-                let expected: [String?] = isEnabled
-                    ? [AgentChatNavigation.menuButtonIdentifier, AgentChatNavigation.supportButtonIdentifier]
-                    : [AgentChatNavigation.menuButtonIdentifier]
-                try await waitUntil { getNavigationButtonIDs() == expected }
-                XCTAssertEqual(getNavigationButtonIDs(), expected)
+                if let model {
+                    try await waitUntil { model.isSupportRequestVisible == isEnabled }
+                    XCTAssertEqual(try getMenuTitles().first == lang("$agent_support_contact"), isEnabled)
+                }
+                // The header has the "…" button alone either way, the loading chat's too
+                XCTAssertEqual(getNavigationButtonIDs(), [AgentChatNavigation.menuButtonIdentifier])
 
                 let originalItems = try XCTUnwrap(controller.navigationItem.rightBarButtonItems)
                 for _ in 0..<2 {
@@ -4359,11 +4807,13 @@ final class AgentV2ThreadChatTests: XCTestCase {
             AgentThreadReadState.shared.remove(threadId: "support-thread")
         }
         window.layoutIfNeeded()
-        let headset = try XCTUnwrap(chat.navigationItem.rightBarButtonItems?
-            .compactMap { AgentChatNavigation.findButton(in: $0) }
-            .first { $0.accessibilityIdentifier == AgentChatNavigation.supportButtonIdentifier })
-        XCTAssertTrue(headset.isEnabled)
-        headset.sendActions(for: .primaryActionTriggered)
+        // Contact Support from the chat's own menu, whose sheet the chat keeps up to date
+        try await waitUntil { model.canRequestSupport }
+        let chatActions = try findChatActions(in: chat)
+        let support = try XCTUnwrap(chatActions.makeOverflowMenu().children.first as? UIAction)
+        XCTAssertEqual(support.title, lang("$agent_support_contact"))
+        XCTAssertFalse(support.attributes.contains(.disabled))
+        chatActions.confirmMenuSupportRequest()
         try await waitUntil { chat.presentedViewController is UIAlertController }
         let sheet = try XCTUnwrap(chat.presentedViewController as? UIAlertController)
         let call = try XCTUnwrap(AgentSupportRequest.findCallAction(in: sheet))
@@ -4405,6 +4855,58 @@ final class AgentV2ThreadChatTests: XCTestCase {
         XCTAssertTrue(client.startedCommands.isEmpty)
     }
 
+    /// The actions behind the chat's own menu, which also keep its support sheet up to date
+    @MainActor
+    private func findChatActions(in chat: AgentVC) throws -> AgentChatActions {
+        try XCTUnwrap(Mirror(reflecting: chat).children.first { $0.label == "$__lazy_storage_$_chatActions" }?.value
+            as? AgentChatActions)
+    }
+
+    @MainActor
+    func testMenuSupportSheetSendsNothingOnceTheConfigTakesTheMenuOutAlone() async throws {
+        let account = MAccount(id: "wallet", title: "Wallet", type: .mnemonic, byChain: [.ton: .init(address: "ton")])
+        try await withDependencies {
+            $0.accountStore = .makePreview(accounts: [account], selectedAccountId: account.id)
+            $0[SavedAddressesStore.self] = .liveValue
+        } operation: {
+            let client = try ThreadChatClient(threadId: "agent-thread")
+            client.isAgentSupportEnabled = true
+            let model = AgentV2Model(client: client, thread: client.hydration.thread, activeAccount: { account })
+            await model.waitForInitialLoad()
+            let chat = AgentVC(model: model)
+            let navigation = UINavigationController(rootViewController: chat)
+            let window = makeKeyWindow(showing: navigation)
+            defer {
+                window.isHidden = true
+                navigation.setViewControllers([], animated: false)
+                model.stop()
+                client.releasePendingRequests()
+            }
+            window.layoutIfNeeded()
+            var sheets: [UIAlertController] = []
+            let actions = AgentChatActions(
+                model: model,
+                viewController: chat,
+                cancelDictation: {},
+                refreshNavigationItemMenu: {},
+                presentConfirmation: { alert, _ in sheets.append(alert) }
+            )
+            try await waitUntil { model.canRequestSupport }
+            actions.confirmMenuSupportRequest()
+            let sheet = try XCTUnwrap(sheets.last)
+            XCTAssertEqual(sheet.actions.last?.isEnabled, true)
+
+            // Settings keeps in-app support while the menu's entry point goes
+            client.disabledSupportEntryPoints = [.agentChatMenu]
+            actions.updateSupportConfirmation()
+            XCTAssertTrue(model.canRequestSupport)
+            XCTAssertEqual(sheet.actions.last?.isEnabled, false)
+            performAlertAction(titled: lang("$agent_support_confirm_action"), in: sheet)
+            for _ in 0..<10 { await Task.yield() }
+            XCTAssertTrue(client.startedCommands.isEmpty)
+        }
+    }
+
     @MainActor
     func testContactSupportAsksFirstSendsItsSourcesAndShowsItsFailureWithoutRetry() async throws {
         let account = MAccount(id: "wallet", title: "Wallet", type: .mnemonic, byChain: [.ton: .init(address: "ton")])
@@ -4417,6 +4919,7 @@ final class AgentV2ThreadChatTests: XCTestCase {
             let client = try ThreadChatClient(threadId: "agent-thread")
             client.isAgentSupportEnabled = true
             client.blocksRuns = true
+            client.isProblemReportAvailable = true
             client.clientRunIds = ["quota-run", "header-run", "hint-run", "second-header-run"]
             let model = AgentV2Model(client: client, thread: client.hydration.thread, activeAccount: { activeAccount })
             await model.waitForInitialLoad()
@@ -4430,7 +4933,7 @@ final class AgentV2ThreadChatTests: XCTestCase {
                 client.releasePendingRequests()
             }
             window.layoutIfNeeded()
-            let requestText = lang("$agent_support_request_message")
+            let requestText = AgentSupportRequest.messageText
             @MainActor func statusControlIDs() -> [String] {
                 model.itemIDs.compactMap { model.message(for: $0) }.last?.controls.map(\.id) ?? []
             }
@@ -4451,22 +4954,26 @@ final class AgentV2ThreadChatTests: XCTestCase {
             try await waitUntil { model.isInputBlockedByLimit && model.canRequestSupport }
             XCTAssertEqual(statusControlIDs(), ["retry-limit"])
 
-            // The headset stands before the "…" button, which stays at the trailing edge
+            // The header has the "…" button alone, and its menu opens with Contact Support, before Report a Problem's bug
             let items = try XCTUnwrap(chat.navigationItem.rightBarButtonItems)
+            XCTAssertEqual(items.count, 1)
             XCTAssertEqual(
-                items.map { AgentChatNavigation.findButton(in: $0)?.accessibilityIdentifier },
-                [AgentChatNavigation.menuButtonIdentifier, AgentChatNavigation.supportButtonIdentifier]
+                AgentChatNavigation.findButton(in: items.first)?.accessibilityIdentifier,
+                AgentChatNavigation.menuButtonIdentifier
             )
-            let header = try XCTUnwrap(AgentChatNavigation.findButton(in: items.last))
-            XCTAssertEqual(header.accessibilityLabel, lang("$agent_support_contact"))
-            XCTAssertTrue(header.isEnabled)
-            // The chat's menu has no Contact Support: the headset offers it
-            let menuTitles = actions.makeOverflowMenu().children.compactMap { ($0 as? UIAction)?.title }
-            XCTAssertFalse(menuTitles.isEmpty)
-            XCTAssertFalse(menuTitles.contains(lang("$agent_support_contact")))
+            @MainActor func findSupportAction() -> UIAction? {
+                (actions.makeOverflowMenu().children.first as? UIAction).flatMap {
+                    $0.title == lang("$agent_support_contact") ? $0 : nil
+                }
+            }
+            let menuActions = actions.makeOverflowMenu().children.compactMap { $0 as? UIAction }
+            XCTAssertEqual(menuActions.first?.image, UIImage(systemName: "headphones"))
+            let reportAction = try XCTUnwrap(menuActions.first { $0.title == lang("Report a Problem") })
+            XCTAssertEqual(reportAction.image, UIImage(systemName: "ladybug"))
+            XCTAssertEqual(findSupportAction()?.attributes.contains(.disabled), false)
 
             // The sheet asks first, and Cancel sends nothing
-            actions.confirmHeaderSupportRequest()
+            actions.confirmMenuSupportRequest()
             var sheet = try XCTUnwrap(sheets.last)
             XCTAssertEqual(sheet.title, lang("$agent_support_confirm_title"))
             XCTAssertEqual(sheet.message, lang("$agent_support_confirm_text"))
@@ -4477,15 +4984,15 @@ final class AgentV2ThreadChatTests: XCTestCase {
             for _ in 0..<10 { await Task.yield() }
             XCTAssertEqual(client.startedCommands.count, 1)
 
-            // Call sends the request from the header as the user's message
-            actions.confirmHeaderSupportRequest()
+            // Call sends the request from the menu as the user's message
+            actions.confirmMenuSupportRequest()
             sheet = try XCTUnwrap(sheets.last)
             performAlertAction(titled: lang("$agent_support_confirm_action"), in: sheet)
             try await waitUntil { client.startedCommands.count == 2 && client.pendingRun != nil }
-            XCTAssertEqual(client.startedCommands.last?.entryPoint, .supportRequest(source: .header))
+            XCTAssertEqual(client.startedCommands.last?.entryPoint, .supportRequest(source: .menu))
             XCTAssertEqual(client.startedCommands.last?.input, .append(text: requestText))
             XCTAssertFalse(model.canRequestSupport)
-            XCTAssertFalse(header.isEnabled)
+            XCTAssertEqual(findSupportAction()?.attributes.contains(.disabled), true)
 
             // Three requests a day: the request shows its failure under it, without Retry, and the held question keeps its
             notifyRunFailed(
@@ -4502,12 +5009,12 @@ final class AgentV2ThreadChatTests: XCTestCase {
             XCTAssertEqual(messages[captionIndex - 1].text, requestText)
             XCTAssertTrue(messages[captionIndex - 1].isEditingDisabled)
             XCTAssertEqual(statusControlIDs(), ["retry-limit"])
-            XCTAssertTrue(header.isEnabled)
+            XCTAssertEqual(findSupportAction()?.attributes.contains(.disabled), false)
 
             // Without a wallet the sheet leaves the addresses out. Call sends nothing once the chat can no longer ask, as a
             // request from the starter hints went meanwhile, and that request takes the failed one's place.
             activeAccount = nil
-            actions.confirmHeaderSupportRequest()
+            actions.confirmMenuSupportRequest()
             sheet = try XCTUnwrap(sheets.last)
             XCTAssertEqual(sheet.message, lang("$agent_support_confirm_text_no_wallet"))
             XCTAssertTrue(model.requestSupport(source: .starterHint))
@@ -4520,24 +5027,27 @@ final class AgentV2ThreadChatTests: XCTestCase {
             for _ in 0..<10 { await Task.yield() }
             XCTAssertEqual(client.startedCommands.count, 3)
 
-            // Once that request is answered, the headset asks again
+            // Once that request is answered, the menu asks again
             client.resumeRun(with: .success(try JSONDecoder().decode(ApiAgentV2RunResult.self, from: Data("""
             {"clientRunId":"hint-run","state":"completed"}
             """.utf8))))
             try await waitUntil { model.canRequestSupport }
-            actions.confirmHeaderSupportRequest()
+            actions.confirmMenuSupportRequest()
             performAlertAction(titled: lang("$agent_support_confirm_action"), in: try XCTUnwrap(sheets.last))
             try await waitUntil { client.startedCommands.count == 4 }
-            XCTAssertEqual(client.startedCommands.last?.entryPoint, .supportRequest(source: .header))
+            XCTAssertEqual(client.startedCommands.last?.entryPoint, .supportRequest(source: .menu))
             client.resumeRun(with: .success(try JSONDecoder().decode(ApiAgentV2RunResult.self, from: Data("""
             {"clientRunId":"second-header-run","state":"completed"}
             """.utf8))))
 
-            // The headset asks with the chat's own sheet
-            try await waitUntil { model.canRequestSupport && header.isEnabled }
-            header.sendActions(for: .primaryActionTriggered)
-            XCTAssertEqual((chat.presentedViewController as? UIAlertController)?.title, lang("$agent_support_confirm_title"))
-            chat.dismiss(animated: false)
+            // The menu's Contact Support asks with the sheet
+            try await waitUntil { model.canRequestSupport }
+            let supportAction = try XCTUnwrap(findSupportAction())
+            XCTAssertFalse(supportAction.attributes.contains(.disabled))
+            typealias Handler = @convention(block) (UIAction) -> Void
+            let handler = try XCTUnwrap(supportAction.value(forKey: "handler"))
+            unsafeBitCast(handler as AnyObject, to: Handler.self)(supportAction)
+            XCTAssertEqual(sheets.last?.title, lang("$agent_support_confirm_title"))
         }
     }
 
@@ -4563,7 +5073,7 @@ final class AgentV2ThreadChatTests: XCTestCase {
             client.resumeThreadList()
         }
         await model.waitForInitialLoad()
-        try await waitUntil { model.visibleHints.count == 3 }
+        try await waitUntil { model.visibleHints.count == 3 && model.canRequestSupport }
         XCTAssertEqual(model.visibleHints.map(\.isSupportRequest), [false, false, true])
         XCTAssertEqual(model.visibleHints.last?.title, lang("$agent_support_contact"))
         // The hint waits for the server's chats
@@ -4631,6 +5141,29 @@ final class AgentV2ThreadChatTests: XCTestCase {
     }
 
     @MainActor
+    func testMessageToSupportShowsNoTypingRow() async throws {
+        for state in [ApiAgentV2ThreadSupport.State.waiting, .operator] {
+            let client = try ThreadChatClient(threadId: "support-thread")
+            client.hydration = try makeSupportPage(messageIDs: ["anchor"], state: state)
+            client.blocksRuns = true
+            let model = AgentV2Model(
+                client: client, thread: client.hydration.thread, supportPollingInterval: Self.drivenPollingInterval
+            )
+            defer {
+                model.stop()
+                client.releasePendingRequests()
+                AgentThreadReadState.shared.remove(threadId: "support-thread")
+            }
+            await model.waitForInitialLoad()
+
+            // Support gets the message without the Agent's answer, so no row shows the Agent thinking while it goes
+            model.send(text: "Where is my transfer?")
+            try await waitUntil { client.startedCommands.count == 1 && model.hasActiveRun }
+            XCTAssertTrue(typingIndicatorIDs(in: model).isEmpty, "support: \(state)")
+        }
+    }
+
+    @MainActor
     func testStoppedMessageToSupportLeavesOnlyTheCopyTheHistoryHas() async throws {
         let text = "Where is my transfer?"
         for isTakenByServer in [false, true] {
@@ -4680,6 +5213,7 @@ final class AgentV2ThreadChatTests: XCTestCase {
     func testStarterHintSupportRequestWaitsForTheNewChatsHistory() async throws {
         let client = try ThreadChatClient(threadId: "new-thread", messages: [])
         client.isAgentSupportEnabled = true
+        client.hasConsent = false
         client.blocksRuns = true
         client.messageFailuresRemaining = 1
         let model = AgentV2Model(client: client, thread: client.hydration.thread)
@@ -4697,7 +5231,7 @@ final class AgentV2ThreadChatTests: XCTestCase {
         model.retryLoad()
         try await waitUntil { client.pendingRun != nil }
         XCTAssertEqual(client.startedCommands.map(\.entryPoint), [.supportRequest(source: .starterHint)])
-        XCTAssertEqual(client.startedCommands.map(\.input), [.append(text: lang("$agent_support_request_message"))])
+        XCTAssertEqual(client.startedCommands.map(\.input), [.append(text: AgentSupportRequest.messageText)])
     }
 
     @MainActor
@@ -4816,7 +5350,7 @@ final class AgentV2ThreadChatTests: XCTestCase {
     }
 
     @MainActor
-    func testHeadsetComesBackEnabledOnceSupportClosesInTheChatOnScreen() async throws {
+    func testContactSupportComesBackEnabledOnceSupportClosesInTheChatOnScreen() async throws {
         let client = try ThreadChatClient(threadId: "support-thread")
         client.isAgentSupportEnabled = true
         client.hydration = try makeSupportPage(messageIDs: ["anchor"], state: .operator)
@@ -4837,25 +5371,29 @@ final class AgentV2ThreadChatTests: XCTestCase {
         window.layoutIfNeeded()
         model.isActive = true
         let coordinator = try XCTUnwrap(Mirror(reflecting: model).children.first { $0.label == "coordinator" }?.value as? AgentV2Coordinator)
-        func findHeadset() -> UIButton? {
-            chat.navigationItem.rightBarButtonItems?
-                .compactMap { AgentChatNavigation.findButton(in: $0) }
-                .first { $0.accessibilityIdentifier == AgentChatNavigation.supportButtonIdentifier }
+        let actions = AgentChatActions(
+            model: model, viewController: chat, cancelDictation: {}, refreshNavigationItemMenu: {}, presentConfirmation: { _, _ in }
+        )
+        /// Contact Support, enabled or not, while the chat's menu offers it
+        func findSupportAction() -> UIAction? {
+            (actions.makeOverflowMenu().children.first as? UIAction).flatMap {
+                $0.title == lang("$agent_support_contact") ? $0 : nil
+            }
         }
         try await waitUntil { client.messageCursors.count >= 2 && !coordinator.isLoadingHistory }
-        XCTAssertNil(findHeadset())
+        XCTAssertNil(findSupportAction())
 
-        // Support closes while the chat shows: its history read brings the headset back, enabled once the read ends
+        // Support closes while the chat shows: its history read brings Contact Support back, enabled once the read ends
         client.hydration = try makeSupportPage(messageIDs: ["anchor", "closed"], state: .closed, revision: 4)
         _ = await coordinator.refreshSupportHistory()
         for _ in 0..<20 { await Task.yield() }
         try await waitUntil { !coordinator.isSupportActive && !coordinator.isLoadingHistory }
         XCTAssertTrue(model.canRequestSupport)
-        XCTAssertEqual(findHeadset()?.isEnabled, true)
+        XCTAssertEqual(findSupportAction()?.attributes.contains(.disabled), false)
     }
 
     @MainActor
-    func testHeadsetIsEnabledOnceARetriedFirstLoadSucceeds() async throws {
+    func testContactSupportIsEnabledOnceARetriedFirstLoadSucceeds() async throws {
         let client = try ThreadChatClient(threadId: "agent-thread")
         client.isAgentSupportEnabled = true
         client.messageFailuresRemaining = 1
@@ -4873,19 +5411,23 @@ final class AgentV2ThreadChatTests: XCTestCase {
         }
         window.layoutIfNeeded()
         let coordinator = try XCTUnwrap(Mirror(reflecting: model).children.first { $0.label == "coordinator" }?.value as? AgentV2Coordinator)
-        func findHeadset() -> UIButton? {
-            chat.navigationItem.rightBarButtonItems?
-                .compactMap { AgentChatNavigation.findButton(in: $0) }
-                .first { $0.accessibilityIdentifier == AgentChatNavigation.supportButtonIdentifier }
+        let actions = AgentChatActions(
+            model: model, viewController: chat, cancelDictation: {}, refreshNavigationItemMenu: {}, presentConfirmation: { _, _ in }
+        )
+        /// Contact Support, enabled or not, while the chat's menu offers it
+        func findSupportAction() -> UIAction? {
+            (actions.makeOverflowMenu().children.first as? UIAction).flatMap {
+                $0.title == lang("$agent_support_contact") ? $0 : nil
+            }
         }
-        XCTAssertEqual(findHeadset()?.isEnabled, false)
+        XCTAssertEqual(findSupportAction()?.attributes.contains(.disabled), true)
 
         // Retry loads the history, and the chat hears of it once the read has ended
         model.retryLoad()
         try await waitUntil { coordinator.hasHydratedMessages && !coordinator.isLoadingHistory }
         for _ in 0..<20 { await Task.yield() }
         XCTAssertTrue(model.canRequestSupport)
-        XCTAssertEqual(findHeadset()?.isEnabled, true)
+        XCTAssertEqual(findSupportAction()?.attributes.contains(.disabled), false)
     }
 
     @MainActor
@@ -4914,7 +5456,7 @@ final class AgentV2ThreadChatTests: XCTestCase {
         try await waitUntil { findLimitRetry() != nil && model.canRequestSupport }
 
         // A support request the server doesn't take leaves the held question its limit and Retry
-        XCTAssertTrue(model.requestSupport(source: .header))
+        XCTAssertTrue(model.requestSupport(source: .menu))
         try await waitUntil { client.pendingRun != nil }
         notifyRunFailed(code: "support_escalation_rate_limited", retryable: false, threadId: "agent-thread", clientRunId: "support-run")
         client.resumeRun(with: .success(try failedRunResult(clientRunId: "support-run")))
@@ -4976,12 +5518,12 @@ final class AgentV2ThreadChatTests: XCTestCase {
         edit.handler?()
         composer.setDraftText(editedText, focus: false)
 
-        // The headset's request goes while the question is edited, and support takes the chat
-        XCTAssertTrue(model.requestSupport(source: .header))
+        // The menu's request goes while the question is edited, and support takes the chat
+        XCTAssertTrue(model.requestSupport(source: .menu))
         try await waitUntil { client.pendingRun != nil }
         let request: [String: Any] = [
             "id": "request", "threadId": "support-thread", "role": "user", "status": "complete",
-            "content": ["kind": "markdown", "text": lang("$agent_support_request_message")],
+            "content": ["kind": "markdown", "text": AgentSupportRequest.messageText],
             "createdAt": "2026-10-02T00:01:00.000Z"
         ]
         var page = try XCTUnwrap(JSONSerialization.jsonObject(
@@ -5118,15 +5660,228 @@ final class AgentV2ThreadChatTests: XCTestCase {
         """.utf8))
     }
 
+    /// A message to support uploads its files before it goes; a file that fails holds the message, with why, at the
+    /// chat's end, and sending it again names the file once it uploads
+    @MainActor
+    func testSupportFilesUploadBeforeTheMessageAndAFailureHoldsItForRetry() async throws {
+        let (client, coordinator) = try await makeSupportChatTakingFiles()
+        defer {
+            coordinator.stop()
+            client.releasePendingRequests()
+        }
+        let attachment = try makeSupportImage()
+        defer { AgentSupportAttachmentFiles.delete(attachment) }
+        client.supportUploadErrors = [ApiAgentV2SupportUploadError(code: nil)]
+
+        XCTAssertTrue(coordinator.send(
+            input: .append(text: ""),
+            visibleText: "",
+            localInputMessageId: "local-ios-files",
+            attachments: [attachment]
+        ))
+        try await waitUntil { coordinator.failedUploads.count == 1 }
+
+        XCTAssertTrue(client.startedCommands.isEmpty)
+        XCTAssertNotEqual(coordinator.activeRun?.isRunning, true)
+        XCTAssertFalse(coordinator.messages.contains { $0.id == "local-ios-files" })
+        let upload = try XCTUnwrap(coordinator.getAttachmentUpload(messageId: "local-ios-files"))
+        XCTAssertEqual(upload.failure?.reason, .connection)
+        XCTAssertEqual(upload.failure?.canRetry, true)
+
+        let failed = try XCTUnwrap(coordinator.takeFailedUpload(messageId: "local-ios-files"))
+        client.blocksRuns = true
+        XCTAssertTrue(coordinator.send(
+            input: .append(text: failed.message.text),
+            visibleText: failed.message.text,
+            localInputMessageId: failed.message.id,
+            attachments: failed.attachments
+        ))
+        try await waitUntil { client.pendingRun != nil }
+
+        XCTAssertEqual(client.startedCommands.last?.input, .append(text: "", attachmentIds: ["attachment-2"]))
+        XCTAssertTrue(coordinator.failedUploads.isEmpty)
+        XCTAssertEqual(coordinator.messages.last?.attachments, [attachment.displayAttachment])
+    }
+
+    /// The cross on a file on its way stops the upload: the message and its file go, and nothing is sent
+    @MainActor
+    func testCancellingAnUploadDropsTheMessageAndSendsNothing() async throws {
+        let (client, coordinator) = try await makeSupportChatTakingFiles()
+        defer {
+            coordinator.stop()
+            client.releasePendingRequests()
+        }
+        let attachment = try makeSupportImage()
+        client.blocksSupportUploads = true
+
+        XCTAssertTrue(coordinator.send(
+            input: .append(text: "Look"),
+            visibleText: "Look",
+            localInputMessageId: "local-ios-files",
+            attachments: [attachment]
+        ))
+        // The bubble shows its file uploading from its first frame
+        XCTAssertEqual(
+            coordinator.getAttachmentUpload(messageId: "local-ios-files")?.progress[attachment.displayAttachment.id],
+            .some(0)
+        )
+        try await waitUntil { client.isSupportUploadPending }
+        XCTAssertEqual(
+            coordinator.getAttachmentUpload(messageId: "local-ios-files")?.progress[attachment.displayAttachment.id],
+            .some(nil)
+        )
+
+        coordinator.discardAttachmentMessage(messageId: "local-ios-files")
+
+        XCTAssertFalse(coordinator.messages.contains { $0.id == "local-ios-files" })
+        XCTAssertNotEqual(coordinator.activeRun?.isRunning, true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: attachment.fileURL.path))
+        client.resumeSupportUpload()
+        try await waitUntil { client.completedSupportUploadCount == 1 }
+        for _ in 0..<5 { await Task.yield() }
+        XCTAssertTrue(client.startedCommands.isEmpty)
+        XCTAssertTrue(coordinator.failedUploads.isEmpty)
+    }
+
+    /// A message naming files the server dropped, as it drops a file no message took within an hour of its upload,
+    /// uploads them again and goes with their new ids, once per send
+    @MainActor
+    func testDroppedFilesUploadAgainOnceBeforeTheMessageGoesAgain() async throws {
+        let (client, coordinator) = try await makeSupportChatTakingFiles()
+        defer {
+            coordinator.stop()
+            client.releasePendingRequests()
+        }
+        let attachment = try makeSupportImage()
+        defer { AgentSupportAttachmentFiles.delete(attachment) }
+        // A message sent again names its file by the id of the file's first upload
+        attachment.attachmentId = "attachment-old"
+        client.blocksRuns = true
+
+        XCTAssertTrue(coordinator.send(
+            input: .append(text: "Look"),
+            visibleText: "Look",
+            localInputMessageId: "local-ios-files",
+            attachments: [attachment]
+        ))
+        try await waitUntil { client.pendingRun != nil }
+        XCTAssertEqual(client.startedCommands.last?.input, .append(text: "Look", attachmentIds: ["attachment-old"]))
+        notifyRunFailed(code: "attachment_invalid", retryable: false, threadId: "support-thread")
+        client.resumeRun(with: .success(try failedRunResult()))
+        try await waitUntil { client.startedCommands.count == 2 && client.pendingRun != nil }
+
+        XCTAssertEqual(client.supportUploadCount, 1)
+        XCTAssertEqual(client.startedCommands.last?.input, .append(text: "Look", attachmentIds: ["attachment-1"]))
+        XCTAssertNil(coordinator.error)
+
+        let readCount = client.messageCursors.count
+        notifyRunFailed(code: "attachment_invalid", retryable: false, threadId: "support-thread")
+        client.resumeRun(with: .success(try failedRunResult()))
+        try await waitUntil { client.messageCursors.count > readCount && !coordinator.isLoadingHistory }
+
+        XCTAssertEqual(client.startedCommands.count, 2)
+        XCTAssertEqual(client.supportUploadCount, 1)
+        XCTAssertNotNil(coordinator.error)
+    }
+
+    @MainActor
+    func testFailedCheckOfSupportFilesKeepsAttachOffered() async throws {
+        let (client, coordinator) = try await makeSupportChatTakingFiles()
+        let checkCount = client.supportAttachmentsStatusCheckCount
+        client.supportAttachmentsStatusError = ApiAgentV2SupportUploadError(code: nil)
+
+        coordinator.setChatVisible(false)
+        coordinator.setChatVisible(true)
+        try await waitUntil { client.supportAttachmentsStatusCheckCount > checkCount }
+        for _ in 0..<5 { await Task.yield() }
+
+        XCTAssertEqual(coordinator.supportAttachmentsStatus, .available)
+        XCTAssertTrue(coordinator.canAttachToSupport)
+    }
+
+    @MainActor
+    func testExpiredLinksAreReadAgainForTheMessageAlone() async throws {
+        let client = try ThreadChatClient(threadId: "support-thread")
+        var page = try makeSupportPage(messageIDs: ["anchor"])
+        page = try withPictures(page, urls: ["https://agent.test/v2/attachments/\(Self.pictureID)?sig=old"])
+        client.hydration = page
+        let coordinator = AgentV2Coordinator(
+            client: client, thread: client.hydration.thread, supportPollingInterval: Self.drivenPollingInterval
+        )
+        coordinator.start()
+        await coordinator.waitForInitialLoad()
+        let historyReads = client.hydratedThreadIds.count
+        client.messageAttachmentsResult = try JSONDecoder().decode([ApiAgentV2Attachment].self, from: JSONSerialization.data(
+            withJSONObject: [Self.pictureJSON(url: "https://agent.test/v2/attachments/\(Self.pictureID)?sig=new")]
+        ))
+
+        let refreshed = await coordinator.refreshAttachments(messageId: "anchor")
+
+        XCTAssertEqual(refreshed?.map(\.url.absoluteString), ["https://agent.test/v2/attachments/\(Self.pictureID)?sig=new"])
+        XCTAssertEqual(coordinator.messages.first { $0.id == "anchor" }?.attachments.map(\.url.absoluteString), [
+            "https://agent.test/v2/attachments/\(Self.pictureID)?sig=new"
+        ])
+        XCTAssertEqual(client.messageAttachmentRequests, ["anchor"])
+        XCTAssertEqual(client.hydratedThreadIds.count, historyReads, "No page of history is read for it")
+    }
+
+    private static let pictureID = "77777777-7777-4777-8777-777777777777"
+
+    private static func pictureJSON(url: String) -> [String: Any] {
+        [
+            "id": pictureID, "kind": "image", "mime": "image/jpeg", "byteSize": 3, "width": 1, "height": 1,
+            "url": url, "urlExpiresAt": "2026-10-02T01:00:00.000Z"
+        ]
+    }
+
+    private func withPictures(_ page: ApiAgentV2ThreadHydration, urls: [String]) throws -> ApiAgentV2ThreadHydration {
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(page)) as? [String: Any])
+        var messages = try XCTUnwrap(json["messages"] as? [[String: Any]])
+        messages[0]["attachments"] = urls.map { Self.pictureJSON(url: $0) }
+        json["messages"] = messages
+        return try JSONDecoder().decode(ApiAgentV2ThreadHydration.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+
+    /// A chat support has, whose server takes the user's files, loaded and on screen
+    @MainActor
+    private func makeSupportChatTakingFiles() async throws -> (ThreadChatClient, AgentV2Coordinator) {
+        let client = try ThreadChatClient(threadId: "support-thread")
+        client.hydration = try makeSupportPage(messageIDs: ["anchor"])
+        client.supportAttachmentsStatusResult = .available
+        let coordinator = AgentV2Coordinator(
+            client: client, thread: client.hydration.thread, supportPollingInterval: Self.drivenPollingInterval
+        )
+        coordinator.start()
+        await coordinator.waitForInitialLoad()
+        coordinator.setChatVisible(true)
+        try await waitUntil { coordinator.canAttachToSupport && !coordinator.isLoadingHistory }
+        return (client, coordinator)
+    }
+
+    @MainActor
+    private func makeSupportImage() throws -> AgentSupportOutgoingAttachment {
+        let url = FileManager.default.temporaryDirectory.appending(component: "support-\(UUID().uuidString).jpg")
+        let data = Data([0xFF, 0xD8, 0xFF, 0xD9])
+        try data.write(to: url)
+        return AgentSupportOutgoingAttachment(
+            kind: .image,
+            mime: "image/jpeg",
+            fileName: url.lastPathComponent,
+            fileURL: url,
+            byteSize: data.count
+        )
+    }
+
     private func makeSupportPage(
         messageIDs: [String],
+        threadId: String = "support-thread",
         nextCursor: String? = nil,
         state: ApiAgentV2ThreadSupport.State = .operator,
         lastOperatorMessageAt: String? = nil,
         revision: Int = 3
     ) throws -> ApiAgentV2ThreadHydration {
         var thread = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(
-            decodeThread(id: "support-thread", revision: revision)
+            decodeThread(id: threadId, revision: revision)
         )) as? [String: Any])
         thread["messageCount"] = 20
         thread["support"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(
@@ -5135,7 +5890,7 @@ final class AgentV2ThreadChatTests: XCTestCase {
         var page: [String: Any] = [
             "thread": thread,
             "messages": messageIDs.map { id in [
-                "id": id, "threadId": "support-thread", "role": "operator", "status": "complete", "text": id,
+                "id": id, "threadId": threadId, "role": "operator", "status": "complete", "text": id,
                 "author": ["operatorId": "alex", "name": "Alex"], "createdAt": "2026-10-02T00:00:00.000Z"
             ] }
         ]
@@ -5165,13 +5920,20 @@ private enum ThreadChatClientError: Error {
 @MainActor
 private final class ThreadChatClient: AgentV2Client, AgentThreadListClient, WalletCoreData.EventsObserver {
     var isAgentSupportEnabled = false
+    /// The entry points the config leaves out while it keeps in-app support elsewhere
+    var disabledSupportEntryPoints: Set<AgentSupportEntryPoint> = []
+    func isAgentSupportEnabled(at entryPoint: AgentSupportEntryPoint) -> Bool {
+        isAgentSupportEnabled && !disabledSupportEntryPoints.contains(entryPoint)
+    }
     var hydration: ApiAgentV2ThreadHydration
     var hydrationByCursor: [String: ApiAgentV2ThreadHydration] = [:]
     private(set) var messageCursors: [String?] = []
     private(set) var messageLimits: [Int] = []
+    private(set) var supportRequests: [(consumerId: String, isRequested: Bool)] = []
     private(set) var defaultThreadCallCount = 0
     private(set) var hydratedThreadIds: [String] = []
     private(set) var deletedThreadIds: [String] = []
+    var deletionError: Error?
     private(set) var consentCallCount = 0
     private(set) var acceptConsentCallCount = 0
     private(set) var hostContextUpdateCallCount = 0
@@ -5224,7 +5986,8 @@ private final class ThreadChatClient: AgentV2Client, AgentThreadListClient, Wall
         icon: String? = nil,
         messages: [[String: Any]]? = nil,
         news: ApiAgentV2ThreadNewsCard? = nil,
-        digest: ApiAgentV2ThreadDigestCard? = nil
+        digest: ApiAgentV2ThreadDigestCard? = nil,
+        support: ApiAgentV2ThreadSupport? = nil
     ) throws {
         var thread: [String: Any] = [
             "id": threadId,
@@ -5241,6 +6004,9 @@ private final class ThreadChatClient: AgentV2Client, AgentThreadListClient, Wall
         }
         if let digest {
             thread["digest"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(digest))
+        }
+        if let support {
+            thread["support"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(support))
         }
         hydration = try JSONDecoder().decode(
             ApiAgentV2ThreadHydration.self,
@@ -5303,7 +6069,8 @@ private final class ThreadChatClient: AgentV2Client, AgentThreadListClient, Wall
     var hintsResult: ApiAgentV2StarterHints?
     func starterHints(
         walletState: ApiAgentV2HintWalletState?,
-        host: ApiAgentV2HostContext?
+        host: ApiAgentV2HostContext?,
+        shouldListAll: Bool
     ) async throws -> ApiAgentV2StarterHints {
         guard let hintsResult else { throw ThreadChatClientError.unavailable }
         return hintsResult
@@ -5323,12 +6090,63 @@ private final class ThreadChatClient: AgentV2Client, AgentThreadListClient, Wall
     }
     func setChatActive(_ isActive: Bool) async {}
 
+    func setSupportEventsRequested(consumerId: String, isRequested: Bool) async {
+        supportRequests.append((consumerId, isRequested))
+    }
+
+    /// The files a read of a message's new links gives, and the messages it was asked for
+    var messageAttachmentsResult: [ApiAgentV2Attachment] = []
+    private(set) var messageAttachmentRequests: [String] = []
+    func messageAttachments(threadId: String, messageId: String) async throws -> [ApiAgentV2Attachment] {
+        messageAttachmentRequests.append(messageId)
+        return messageAttachmentsResult
+    }
+
+    var supportAttachmentsStatusResult: ApiAgentV2SupportAttachmentsStatus?
+    /// Fails the checks of the status while set, as a bridge error does
+    var supportAttachmentsStatusError: Error?
+    private(set) var supportAttachmentsStatusCheckCount = 0
+    func supportAttachmentsStatus() async throws -> ApiAgentV2SupportAttachmentsStatus? {
+        supportAttachmentsStatusCheckCount += 1
+        if let supportAttachmentsStatusError { throw supportAttachmentsStatusError }
+        return supportAttachmentsStatusResult
+    }
+
+    /// Each fails the next upload, in order
+    var supportUploadErrors: [Error] = []
+    /// The next uploads wait for `resumeSupportUpload`
+    var blocksSupportUploads = false
+    private(set) var supportUploadCount = 0
+    private(set) var completedSupportUploadCount = 0
+    private var pendingSupportUpload: CheckedContinuation<Void, Never>?
+    var isSupportUploadPending: Bool { pendingSupportUpload != nil }
+    func uploadSupportAttachment(
+        threadId: String,
+        attachment: AgentSupportOutgoingAttachment,
+        data: Data
+    ) async throws -> String {
+        supportUploadCount += 1
+        let count = supportUploadCount
+        if blocksSupportUploads {
+            await withCheckedContinuation { pendingSupportUpload = $0 }
+        }
+        defer { completedSupportUploadCount += 1 }
+        if !supportUploadErrors.isEmpty { throw supportUploadErrors.removeFirst() }
+        return "attachment-\(count)"
+    }
+    func resumeSupportUpload() {
+        blocksSupportUploads = false
+        let continuation = pendingSupportUpload
+        pendingSupportUpload = nil
+        continuation?.resume()
+    }
+
     func defaultThread() async throws -> ApiAgentV2DefaultThreadResponse {
         defaultThreadCallCount += 1
         return try JSONDecoder().decode(
             ApiAgentV2DefaultThreadResponse.self,
             from: JSONSerialization.data(withJSONObject: [
-                "protocolVersion": 3,
+                "protocolVersion": 4,
                 "thread": try JSONSerialization.jsonObject(with: JSONEncoder().encode(hydration.thread)),
                 "created": false
             ])
@@ -5380,6 +6198,7 @@ private final class ThreadChatClient: AgentV2Client, AgentThreadListClient, Wall
     }
 
     func releasePendingRequests() {
+        resumeSupportUpload()
         resumeCachedHistory()
         resumeConsent()
         resumeNewsCreation(with: .failure(CancellationError()))
@@ -5404,12 +6223,19 @@ private final class ThreadChatClient: AgentV2Client, AgentThreadListClient, Wall
     func updateThread(id: String, update: ApiAgentV2ThreadUpdate) async throws -> ApiAgentV2ThreadUpdateResponse {
         throw ThreadChatClientError.unavailable
     }
+    func closeSupport(threadId: String) async throws -> ApiAgentV2ThreadSummary {
+        throw ThreadChatClientError.unavailable
+    }
+    func rateSupport(threadId: String, value: ApiAgentV2AnswerFeedback) async throws -> ApiAgentV2ThreadSummary {
+        throw ThreadChatClientError.unavailable
+    }
     func deleteThread(id: String) async throws -> ApiAgentV2ThreadDeleteResponse {
         deletedThreadIds.append(id)
+        if let deletionError { throw deletionError }
         return try JSONDecoder().decode(
             ApiAgentV2ThreadDeleteResponse.self,
             from: JSONSerialization.data(withJSONObject: [
-                "protocolVersion": 3, "threadId": id, "duplicate": false
+                "protocolVersion": 4, "threadId": id, "duplicate": false
             ])
         )
     }
@@ -5488,15 +6314,12 @@ private final class ThreadChatClient: AgentV2Client, AgentThreadListClient, Wall
             ApiAgentV2MutationResult<ApiAgentV2ThreadClearResponse>.self,
             from: JSONSerialization.data(withJSONObject: [
                 "ok": true,
-                "value": ["protocolVersion": 3, "thread": thread, "duplicate": false]
+                "value": ["protocolVersion": 4, "thread": thread, "duplicate": false]
             ])
         )
     }
     func reportProblem(threadId: String, report: ApiAgentV2ProblemReport) async throws {
         reports.append((threadId, report))
-    }
-    func transcribeAgentV2Audio(_ request: ApiAgentV2TranscriptionRequest) async throws -> ApiAgentV2TranscriptionResponse {
-        throw ThreadChatClientError.unavailable
     }
     func setMessageFeedback(
         threadId: String,

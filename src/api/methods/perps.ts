@@ -3,8 +3,12 @@ import type { HyperliquidExchangeSignOptions } from '../chains/evm/hyperliquidPa
 import type { PerpsSigner } from '../chains/evm/perps';
 import type { EvmMetaTransaction } from '../chains/evm/smartAccount/types';
 import type {
+  ApiChain,
   ApiHistoryList,
+  ApiPerpsAssetActivity,
   ApiPerpsAssetDetail,
+  ApiPerpsAttachTxRequest,
+  ApiPerpsAttachTxResult,
   ApiPerpsBuildBalanceWithdrawRequest,
   ApiPerpsBuildBalanceWithdrawResult,
   ApiPerpsBuildClosePositionRequest,
@@ -13,12 +17,17 @@ import type {
   ApiPerpsBuildDepositResult,
   ApiPerpsBuildModifyPositionRequest,
   ApiPerpsBuildModifyPositionResult,
+  ApiPerpsBuildNearModifyPositionRequest,
+  ApiPerpsBuildNearPositionRequest,
   ApiPerpsBuildPositionRequest,
   ApiPerpsBuildPositionResult,
   ApiPerpsBuildWithdrawalRequest,
   ApiPerpsBuildWithdrawalResult,
   ApiPerpsCctpDeposit,
   ApiPerpsChain,
+  ApiPerpsCheckActivityStatusResult,
+  ApiPerpsDepositAsset,
+  ApiPerpsEnrichActivitiesResult,
   ApiPerpsEstimateModifyPositionRequest,
   ApiPerpsEstimateModifyPositionResult,
   ApiPerpsEstimatePositionRequest,
@@ -39,6 +48,7 @@ import type {
   ApiPerpsGetPositionsRequest,
   ApiPerpsGetPositionsResult,
   ApiPerpsModifyPositionResult,
+  ApiPerpsOpenOrder,
   ApiPerpsOpenPositionRequest,
   ApiPerpsOpenPositionResult,
   ApiPerpsSignedExchangeAction,
@@ -50,8 +60,12 @@ import { ApiCommonError, ApiTransactionError, EvmSmartAccountError } from '../ty
 
 import { Big } from '../../lib/big.js';
 import { parseAccountId } from '../../util/account';
-import { omitUndefined } from '../../util/iteratees';
+import { parseTxId } from '../../util/activities';
+import { DAY, MINUTE } from '../../util/dateFormat';
+import { fromDecimal } from '../../util/decimals';
+import { omitUndefined, unique } from '../../util/iteratees';
 import { logDebugError } from '../../util/logs';
+import { pause } from '../../util/schedulers';
 import { chains } from '../chains';
 import {
   buildPerpsCctpDepositTransfer,
@@ -61,21 +75,38 @@ import {
   signHyperliquidWithdrawPermit,
   submitPerpsCctpDepositTransfer,
 } from '../chains/evm/perps';
-import { fetchStoredChainAccount } from '../common/accounts';
-import { callBackendPost } from '../common/backend';
+import { fetchStoredAccount, fetchStoredChainAccount } from '../common/accounts';
+import { callBackendGet, callBackendPost } from '../common/backend';
+import { fetchHyperliquidActivities } from '../common/hyperliquidActivities';
+import { postHyperliquidInfo, readHyperliquidRecords, readPerpsLiveMid } from '../common/hyperliquidInfo';
+import { fetchHyperliquidPositions, loadHyperliquidDexBooks } from '../common/hyperliquidPositions';
 import {
   isPerpsVenueRejection,
-  isPerpsWalletAddress,
+  PERPS_ACTIVITY_STATUS_POLL_INTERVAL_MS,
+  PERPS_BUILD_PRICE_TOLERANCE,
   PERPS_BUILD_REQUEST_TIMEOUT_MS,
   PERPS_CCTP_DEPOSIT_CHAIN,
   PERPS_CCTP_FORWARD_FEE_USDC,
   PERPS_CLOSE_EXECUTE_TIMEOUT_MS,
   PERPS_EXECUTE_DEPOSIT_WAIT_TIMEOUT_MS,
   PERPS_GASLESS_GAS_FALLBACK_USDC,
+  PERPS_NEAR_INTENTS_EXECUTE_TIMEOUT_MS,
   PERPS_REVIEW_PRICE_TOLERANCE,
+  PERPS_WITHDRAW_EXECUTE_TIMEOUT_MS,
 } from '../common/perps';
 import { getPerpsAssets, refreshPerpsAssets } from '../common/perpsAssets';
-import { readPerpsMarketOrder, readPositiveDecimal } from '../common/perpsPresentation';
+import { mergeJournalActivities } from '../common/perpsJournalActivities';
+import { getPerpsWireAssetIndex, readPerpsMarketOrder, readPositiveDecimal } from '../common/perpsPresentation';
+
+// A journal row is written at build, and a bridged deposit can hold the order until the funds arrive
+const JOURNAL_LOOKBACK_MS = DAY;
+const JOURNAL_CLOCK_DRIFT_MS = 10 * MINUTE;
+
+// Signing repeats these refusals, so a fallback reserve would only carry the deposit past its review
+const PERPS_GASLESS_REFUSALS: readonly string[] = [
+  EvmSmartAccountError.UserOperationMismatch,
+  EvmSmartAccountError.GaslessFeeAboveLimit,
+];
 
 let onUpdate: OnApiUpdate | undefined;
 
@@ -107,7 +138,7 @@ export async function estimatePerpsDepositFundingGasUsdc(
     const estimate = await estimatePerpsCctpDepositGasUsdc(accountId, address, build.deposit);
 
     if ('error' in estimate) {
-      if (estimate.error === EvmSmartAccountError.UserOperationMismatch) {
+      if (PERPS_GASLESS_REFUSALS.includes(estimate.error)) {
         throw new Error(estimate.error);
       }
 
@@ -116,7 +147,7 @@ export async function estimatePerpsDepositFundingGasUsdc(
 
     return estimate.gasUsdc;
   } catch (err) {
-    if (err instanceof Error && err.message as EvmSmartAccountError === EvmSmartAccountError.UserOperationMismatch) {
+    if (err instanceof Error && PERPS_GASLESS_REFUSALS.includes(err.message)) {
       throw err;
     }
 
@@ -130,6 +161,8 @@ function isPerpsExecuteSuccess(result: ApiPerpsExecutePositionResult): boolean {
 
 export type PerpsExecutionHooks = {
   validateBuild?: (build: Partial<ApiPerpsExchangeBuild> & {
+    /** The backend journal row of the build */
+    activityId?: string;
     deposit?: ApiPerpsCctpDeposit;
     spotToPerp?: ApiPerpsExchangeActionPayload;
     setAbstraction?: ApiPerpsExchangeActionPayload;
@@ -140,8 +173,11 @@ export type PerpsExecutionHooks = {
   onDeposit?: (hash: string) => void;
   onTrade?: (result: ApiPerpsExecutePositionResult) => void;
   onWithdrawal?: (amount: string) => void;
-  /** The venue refused the withdrawal of a filled order. Its proceeds stay on the HyperCore balance. */
-  onWithdrawalRejected?: (reason: string) => void;
+  /**
+   * How the withdrawal that `onWithdrawal` announced ended. `isSubmitted` tells whether its signed permit was sent;
+   * `isRejected` that the venue answered it with an error, so it moved nothing.
+   */
+  onWithdrawalResult?: (result: { error?: string; isSubmitted: boolean; isRejected: boolean }) => void;
 };
 
 function isPerpsCloseOrderSuccess(
@@ -169,11 +205,17 @@ type PerpsWallet = {
 /** The account's Arbitrum wallet, which signs for Hyperliquid, and whether it may trade. */
 export async function getPerpsWallet(accountId: string, forTrading = false): Promise<PerpsWallet> {
   const { network } = parseAccountId(accountId);
+
   if (network !== 'mainnet') throw new Error('PerpsUnsupportedAccount');
+
   const account = await fetchStoredChainAccount(accountId, PERPS_CCTP_DEPOSIT_CHAIN);
+
   const tradingAvailability: ApiPerpsTradingAvailability = account.type === 'view' || account.type === 'ledger'
-    ? { isAvailable: false, reason: 'PerpsUnsupportedAccount' } : { isAvailable: true };
+    ? { isAvailable: false, reason: 'PerpsUnsupportedAccount' }
+    : { isAvailable: true };
+
   if (forTrading && !tradingAvailability.isAvailable) throw new Error(tradingAvailability.reason);
+
   const { address } = account.byChain[PERPS_CCTP_DEPOSIT_CHAIN];
 
   return {
@@ -197,13 +239,19 @@ async function resolvePerpsWallet(
   const wallet = await getPerpsWallet(accountId);
 
   return !wallet.tradingAvailability.isAvailable
-    || (requestAddress !== undefined && !isPerpsWalletAddress(requestAddress, wallet.address))
+    || (requestAddress !== undefined && (
+      typeof requestAddress !== 'string'
+      || chains.arbitrum.normalizeAddress(requestAddress) !== chains.arbitrum.normalizeAddress(wallet.address)
+    ))
     ? { error: ApiTransactionError.UnsuccesfulTransfer }
     : wallet;
 }
 
 function assertPerpsBuildWallet(build: { address?: string }, walletAddress: string) {
-  if (!isPerpsWalletAddress(build.address, walletAddress)) throw new Error('PerpsReviewChanged');
+  if (typeof build.address !== 'string'
+    || chains.arbitrum.normalizeAddress(build.address) !== chains.arbitrum.normalizeAddress(walletAddress)) {
+    throw new Error('PerpsReviewChanged');
+  }
 }
 
 type PerpsSidePayload = 'approveBuilderFee' | 'spotToPerp' | 'setAbstraction'
@@ -272,13 +320,22 @@ async function signPerpsBuild(
  */
 function buildPerpsExecuteRequest(
   chain: ApiPerpsChain,
-  build: { address: string; action?: Record<string, unknown>; nonce?: number; deposit?: ApiPerpsCctpDeposit },
+  build: {
+    address: string;
+    positionId?: string;
+    activityId?: string;
+    action?: Record<string, unknown>;
+    nonce?: number;
+    deposit?: ApiPerpsCctpDeposit;
+  },
   { signature, ...payloads }: PerpsSignedBuild,
   fundingSource?: ApiPerpsFundingSource,
 ): ApiPerpsExecutePositionRequest {
   return omitUndefined({
     chain,
     address: build.address,
+    positionId: build.positionId,
+    activityId: build.activityId,
     ...(signature && { action: build.action, nonce: build.nonce, signature }),
     ...payloads,
     depositAmount: build.deposit?.amountUsdc,
@@ -307,21 +364,22 @@ function assertPerpsOpenFromBalanceBuild(
   ) {
     throw new Error('PerpsReviewChanged');
   }
-  return { size, price };
+  return { size, price, assetIndex: order.a };
 }
 
 /**
- * The order size of an unreviewed open from the balance must match the requested margin. Without the backend's
- * captured mid, the order's own limit price bounds the margin it implies.
+ * An unreviewed open from the balance must carry the backend's captured mid, and its order's limit and size must stay
+ * within slippage of it.
  */
 function assertPerpsOpenFromBalanceMargin(
   request: ApiPerpsOpenPositionRequest,
   build: ApiPerpsOpenPositionResult,
   { size, price }: { size: Big; price: Big },
+  szDecimals: number,
 ) {
   const requested = readPositiveDecimal(String(request.amount));
   if (!requested) throw new Error('PerpsReviewChanged');
-  const slippage = Big(request.slippage ?? Number(PERPS_REVIEW_PRICE_TOLERANCE));
+  const slippage = Big(request.slippage ?? Number(PERPS_BUILD_PRICE_TOLERANCE));
   if (build.marketReferencePrice !== undefined) {
     let reference: Big;
     try {
@@ -330,24 +388,124 @@ function assertPerpsOpenFromBalanceMargin(
       throw new Error('PerpsReviewChanged');
     }
     if (!reference.gt(0)) throw new Error('PerpsReviewChanged');
+    const buying = request.side === 'long';
+    const limit = reference.mul(Big(1).plus(slippage.mul(buying ? 1 : -1)));
+    if (buying ? price.gt(limit) : price.lt(limit)) throw new Error('PerpsReviewChanged');
     const referenceSize = requested.mul(request.leverage).div(reference);
-    if (size.lt(referenceSize.div(Big(1).plus(slippage)))
+    // The backend rounds the size down to the market's lot.
+    if (size.lt(referenceSize.div(Big(1).plus(slippage)).round(szDecimals, Big.roundDown))
       || size.gt(referenceSize.div(Big(1).minus(slippage)))) {
       throw new Error('PerpsReviewChanged');
     }
     return;
   }
-  // A market IOC limit stays within slippage of the mid.
-  const implied = size.mul(price).div(request.leverage);
-  if (implied.minus(requested).abs().gt(requested.mul(slippage).plus(1))) throw new Error('PerpsReviewChanged');
+  // Without the backend's captured mid nothing bounds the order's price.
+  throw new Error('PerpsReviewChanged');
 }
 
-export function perpsGetPositions(request: ApiPerpsGetPositionsRequest): Promise<ApiPerpsGetPositionsResult> {
-  return callBackendPost('/perps/positions', request);
+/**
+ * The build's captured mid and its order's limit stay within the larger of the requested and the reviewed slippage of
+ * an independent live mid, so a stale or false captured mid cannot move the order.
+ */
+function assertPerpsOpenFromBalanceMid(request: ApiPerpsOpenPositionRequest, build: ApiPerpsOpenPositionResult,
+  price: Big, liveMid: string) {
+  const buying = request.side === 'long';
+  const live = Big(liveMid);
+  const tolerance = Big(Math.max(request.slippage ?? 0, Number(PERPS_REVIEW_PRICE_TOLERANCE)));
+  const worst = live.mul(Big(1).plus(tolerance.mul(buying ? 1 : -1)));
+  if (Big(build.marketReferencePrice!).div(live).minus(1).abs().gt(tolerance)
+    || (buying ? price.gt(worst) : price.lt(worst))) {
+    throw new Error('PerpsReviewChanged');
+  }
 }
 
-export function perpsGetActivities(request: ApiPerpsGetActivitiesRequest): Promise<ApiPerpsGetActivitiesResult> {
-  return callBackendPost('/perps/activities', request);
+/** Open orders on one book, including untriggered take-profit and stop-loss orders. */
+export async function perpsGetOpenOrders(accountId: string, dex?: string): Promise<ApiPerpsOpenOrder[]> {
+  const { address } = await getPerpsWallet(accountId);
+  const rows = readHyperliquidRecords(await postHyperliquidInfo({ type: 'frontendOpenOrders', user: address, dex }));
+  return rows.flatMap(({ oid, coin, side, limitPx, sz, orderType, isTrigger, triggerPx, reduceOnly }) => {
+    // The native book also includes spot orders, identified by their pair name or @index.
+    if (!dex && typeof coin === 'string' && (coin.startsWith('@') || coin.includes('/'))) return [];
+    if (typeof oid !== 'bigint' || oid < 0n || typeof coin !== 'string' || (side !== 'A' && side !== 'B')
+      || typeof limitPx !== 'string' || typeof sz !== 'string' || typeof orderType !== 'string'
+      || typeof isTrigger !== 'boolean' || typeof triggerPx !== 'string' || typeof reduceOnly !== 'boolean') {
+      throw new Error('PerpsIncompleteData');
+    }
+    return { oid: oid.toString(), coin, side, limitPx, sz, orderType, isTrigger, triggerPx, reduceOnly };
+  });
+}
+
+/** Open positions and margin, read from Hyperliquid and returned in the `/perps/positions` shape. */
+export async function perpsGetPositions(
+  request: ApiPerpsGetPositionsRequest,
+  source?: 'public',
+): Promise<ApiPerpsGetPositionsResult> {
+  const positionsByChain: ApiPerpsGetPositionsResult['positionsByChain'] = {};
+
+  await Promise.all(Object.entries(request.addressByChain).map(async ([chain, address]) => {
+    if (chain !== 'hyperliquid' || !address) return;
+    positionsByChain.hyperliquid = await fetchHyperliquidPositions(
+      address,
+      await loadHyperliquidDexBooks(address, source),
+      source,
+    );
+  }));
+
+  return { positionsByChain };
+}
+
+/**
+ * Trade history from Hyperliquid, in the `/perps/activities` shape.
+ * Journal rows for those activity ids are merged with `applyJournalContextToActivity`.
+ */
+export async function perpsGetActivities(
+  request: ApiPerpsGetActivitiesRequest,
+): Promise<ApiPerpsGetActivitiesResult> {
+  const activitiesByChain: ApiPerpsGetActivitiesResult['activitiesByChain'] = {};
+  const { addressByChain, ...page } = request;
+
+  await Promise.all(Object.entries(addressByChain).map(async ([chain, address]) => {
+    if (chain !== 'hyperliquid' || !address) return;
+    const snapshot = await fetchHyperliquidActivities(address, page);
+    activitiesByChain.hyperliquid = await mergeSnapshotWithJournal(address, snapshot);
+  }));
+
+  return { activitiesByChain };
+}
+
+async function mergeSnapshotWithJournal<T extends { activities: ApiPerpsAssetActivity[] }>(
+  address: string,
+  snapshot: T,
+): Promise<T> {
+  const orderTimestamps = snapshot.activities.flatMap((activity) => (
+    activity.orderId !== undefined ? [activity.timestamp] : []
+  ));
+  if (orderTimestamps.length === 0) return snapshot;
+
+  try {
+    const journal = await callBackendPost<ApiPerpsEnrichActivitiesResult>('/perps/enrichActivities', {
+      chain: 'hyperliquid',
+      address,
+      startTime: Math.max(0, Math.min(...orderTimestamps) - JOURNAL_LOOKBACK_MS),
+      endTime: Math.max(...orderTimestamps) + JOURNAL_CLOCK_DRIFT_MS,
+    });
+    if (!journal?.contexts?.length) return snapshot;
+
+    return { ...snapshot, activities: mergeJournalActivities(snapshot.activities, journal.contexts) };
+  } catch (err) {
+    logDebugError('mergeSnapshotWithJournal', err);
+    return snapshot;
+  }
+}
+
+/**
+ * Attaches the Arbitrum CCTP burn (or withdraw mint) hash on the journal activity created at build.
+ * Call after the wallet broadcast succeeds, while the monitor is still waiting for the credit.
+ */
+export function perpsAttachTx(
+  request: ApiPerpsAttachTxRequest,
+): Promise<ApiPerpsAttachTxResult> {
+  return callBackendPost('/perps/position/attachTx', request);
 }
 
 /**
@@ -356,6 +514,47 @@ export function perpsGetActivities(request: ApiPerpsGetActivitiesRequest): Promi
  */
 export function perpsGetAssets(langCode?: LangCode, options?: { force?: boolean }): Promise<ApiPerpsGetAssetsResult> {
   return options?.force ? refreshPerpsAssets(langCode) : getPerpsAssets(langCode);
+}
+
+/** Origin tokens a Near Intents swap can deposit into the perps balance. `GET /perps/depositAssets`. */
+export async function perpsGetDepositAssets(): Promise<ApiPerpsDepositAsset[]> {
+  const response = await callBackendGet<{ assets?: unknown }>('/perps/depositAssets');
+
+  if (!Array.isArray(response?.assets)) throw new Error('PerpsIncompleteData');
+
+  return response.assets.flatMap((asset) => {
+    const parsed = readPerpsDepositAsset(asset);
+    return parsed ? [parsed] : [];
+  });
+}
+
+function readPerpsDepositAsset(value: unknown): ApiPerpsDepositAsset | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+
+  const asset = value as Record<string, unknown>;
+  const {
+    tokenId, symbol, name, decimals, blockchain, image, priceUsd, contract,
+  } = asset;
+
+  if (typeof tokenId !== 'string') return undefined;
+
+  const separator = tokenId.indexOf(':');
+  if (separator <= 0 || tokenId.lastIndexOf(':') !== separator || !tokenId.slice(separator + 1)) return undefined;
+  if (typeof symbol !== 'string' || !symbol || typeof name !== 'string') return undefined;
+  if (typeof decimals !== 'number' || !Number.isInteger(decimals) || decimals < 0 || decimals > 36) return undefined;
+  if (typeof blockchain !== 'string' || !blockchain || typeof image !== 'string') return undefined;
+  if (contract !== undefined && typeof contract !== 'string') return undefined;
+
+  return {
+    tokenId,
+    symbol,
+    name,
+    decimals,
+    blockchain,
+    image,
+    priceUsd: typeof priceUsd === 'number' && Number.isFinite(priceUsd) ? priceUsd : 0,
+    ...(typeof contract === 'string' && contract ? { contract } : undefined),
+  };
 }
 
 export function perpsGetAsset(request: ApiPerpsGetAssetRequest): Promise<ApiPerpsAssetDetail> {
@@ -399,11 +598,17 @@ export function perpsEstimateModifyPosition(
   return callPerpsEstimate('/perps/position/modify/estimate', request);
 }
 
-function perpsBuildPosition(request: ApiPerpsBuildPositionRequest): Promise<ApiPerpsBuildPositionResult> {
+function perpsBuildPosition(
+  request: ApiPerpsBuildPositionRequest | ApiPerpsBuildNearPositionRequest,
+  swapHistoryOwner?: SwapHistoryOwner,
+): Promise<ApiPerpsBuildPositionResult> {
   return callBackendPost('/perps/position/build', {
-    ...request, slippage: request.slippage ?? Number(PERPS_REVIEW_PRICE_TOLERANCE),
+    ...request,
+    slippage: request.slippage ?? Number(PERPS_BUILD_PRICE_TOLERANCE),
+    ...(swapHistoryOwner && { historyAddress: swapHistoryOwner.historyAddress }),
   }, {
     timeout: PERPS_BUILD_REQUEST_TIMEOUT_MS,
+    ...(swapHistoryOwner && { authToken: swapHistoryOwner.authToken }),
   });
 }
 
@@ -455,12 +660,16 @@ function isPerpsLeverageChangeCovered(reviewed: number | string, needed: string)
 }
 
 function perpsBuildModifyPosition(
-  request: ApiPerpsBuildModifyPositionRequest,
+  request: ApiPerpsBuildModifyPositionRequest | ApiPerpsBuildNearModifyPositionRequest,
+  swapHistoryOwner?: SwapHistoryOwner,
 ): Promise<ApiPerpsBuildModifyPositionResult> {
   return callBackendPost('/perps/position/modify/build', {
-    ...request, slippage: request.slippage ?? Number(PERPS_REVIEW_PRICE_TOLERANCE),
+    ...request,
+    slippage: request.slippage ?? Number(PERPS_BUILD_PRICE_TOLERANCE),
+    ...(swapHistoryOwner && { historyAddress: swapHistoryOwner.historyAddress }),
   }, {
     timeout: PERPS_BUILD_REQUEST_TIMEOUT_MS,
+    ...(swapHistoryOwner && { authToken: swapHistoryOwner.authToken }),
   });
 }
 
@@ -472,7 +681,7 @@ function perpsBuildClosePosition(
   request: ApiPerpsBuildClosePositionRequest,
 ): Promise<ApiPerpsBuildClosePositionResult> {
   return callBackendPost('/perps/position/close/build', {
-    ...request, slippage: request.slippage ?? Number(PERPS_REVIEW_PRICE_TOLERANCE),
+    ...request, slippage: request.slippage ?? Number(PERPS_BUILD_PRICE_TOLERANCE),
   }, {
     timeout: PERPS_BUILD_REQUEST_TIMEOUT_MS,
   });
@@ -502,18 +711,73 @@ export async function perpsBuildBalanceWithdraw(
 function perpsBuildOpenPosition(request: ApiPerpsOpenPositionRequest): Promise<ApiPerpsOpenPositionResult> {
   return callBackendPost('/perps/position/open', {
     ...request,
-    slippage: request.slippage ?? Number(PERPS_REVIEW_PRICE_TOLERANCE),
+    slippage: request.slippage ?? Number(PERPS_BUILD_PRICE_TOLERANCE),
   }, {
     timeout: PERPS_BUILD_REQUEST_TIMEOUT_MS,
   });
 }
 
 function perpsExecutePosition(request: ApiPerpsExecutePositionRequest): Promise<ApiPerpsExecutePositionResult> {
-  const timeout = request.depositAmount !== undefined
-    ? PERPS_EXECUTE_DEPOSIT_WAIT_TIMEOUT_MS
-    : undefined;
+  const timeout = request.fundingSource === 'nearIntents'
+    ? PERPS_NEAR_INTENTS_EXECUTE_TIMEOUT_MS
+    : request.depositAmount !== undefined
+      ? PERPS_EXECUTE_DEPOSIT_WAIT_TIMEOUT_MS
+      : undefined;
 
-  return callBackendPost('/perps/position/execute', request, { timeout });
+  return callBackendPost<ApiPerpsExecutePositionResult>('/perps/position/execute', request, { timeout })
+    .then((result) => (
+      result.status === 'accepted' && result.activityId
+        ? waitForPerpsActivity(request, result as ApiPerpsExecutePositionResult & { activityId: string })
+        : result
+    ));
+}
+
+export function perpsCheckActivityStatus(address: string, activityId: string) {
+  return callBackendPost<ApiPerpsCheckActivityStatusResult>('/perps/checkActivityStatus', { address, activityId });
+}
+
+/**
+ * Execute has stored the signed order and returned. The monitor submits it when the deposit is credited.
+ * Poll until that activity leaves `pending`, then hand the order result to the same trade flow.
+ */
+async function waitForPerpsActivity(
+  request: ApiPerpsExecutePositionRequest,
+  accepted: ApiPerpsExecutePositionResult & { activityId: string },
+): Promise<ApiPerpsExecutePositionResult> {
+  const timeoutMs = request.fundingSource === 'nearIntents'
+    ? PERPS_NEAR_INTENTS_EXECUTE_TIMEOUT_MS
+    : PERPS_EXECUTE_DEPOSIT_WAIT_TIMEOUT_MS;
+  // One extra interval so a failure the monitor records at the deadline is still observed.
+  const deadline = Date.now() + timeoutMs + PERPS_ACTIVITY_STATUS_POLL_INTERVAL_MS;
+
+  while (Date.now() < deadline) {
+    const snapshot = await perpsCheckActivityStatus(request.address, accepted.activityId);
+
+    if (snapshot.activityStatus === 'completed' || snapshot.activityStatus === 'failed') {
+      const status = snapshot.status ?? (snapshot.activityStatus === 'failed' ? 'error: failed' : 'ok');
+
+      return {
+        address: accepted.address,
+        activityId: accepted.activityId,
+        ...(snapshot.oid !== undefined ? { oid: snapshot.oid } : {}),
+        status,
+        ...(snapshot.filledSize !== undefined ? { filledSize: snapshot.filledSize } : {}),
+        ...(snapshot.avgPrice !== undefined ? { avgPrice: snapshot.avgPrice } : {}),
+        ...(accepted.approveBuilderFee ? { approveBuilderFee: accepted.approveBuilderFee } : {}),
+        ...(accepted.updateLeverage ? { updateLeverage: accepted.updateLeverage } : {}),
+        ...(accepted.updateIsolatedMargin ? { updateIsolatedMargin: accepted.updateIsolatedMargin } : {}),
+        ...(accepted.depositWait ? { depositWait: accepted.depositWait } : {}),
+        rawResponse: accepted.rawResponse,
+      };
+    }
+
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+
+    await pause(Math.min(PERPS_ACTIVITY_STATUS_POLL_INTERVAL_MS, remaining));
+  }
+
+  throw new Error('PerpsUnavailable');
 }
 
 function perpsExecuteClosePosition(
@@ -521,14 +785,17 @@ function perpsExecuteClosePosition(
   options?: { timeout?: number },
 ): Promise<ApiPerpsExecuteClosePositionResult> {
   const isCloseOrderPhase = request.action?.type === 'order';
-  const timeout = options?.timeout ?? (isCloseOrderPhase ? PERPS_CLOSE_EXECUTE_TIMEOUT_MS : undefined);
+  const timeout = options?.timeout ?? (
+    isCloseOrderPhase ? PERPS_CLOSE_EXECUTE_TIMEOUT_MS : PERPS_WITHDRAW_EXECUTE_TIMEOUT_MS
+  );
 
   return callBackendPost('/perps/position/close/execute', request, { timeout });
 }
 
 /**
- * Starts `/perps/position/execute` (CCTP wait + Hyperliquid actions) before the deposit is broadcast, so the backend
- * takes its balance baseline before the funds land, then submits the CCTP burn and waits for the execution.
+ * Starts `/perps/position/execute` before the deposit is broadcast, so the backend takes its balance baseline
+ * before the funds land. Execute returns `accepted`; the monitor submits the order when the credit lands, and this
+ * waits on `/perps/checkActivityStatus`. After the burn is broadcast, `/perps/position/attachTx` records its hash.
  */
 async function executeWithPerpsDeposit(
   signer: PerpsSigner,
@@ -545,11 +812,24 @@ async function executeWithPerpsDeposit(
   if ('error' in deposited) return deposited;
   hooks.onDeposit?.(deposited.txHash);
 
+  if (executeRequest.positionId && executeRequest.activityId) {
+    void perpsAttachTx({
+      chain: executeRequest.chain,
+      address: executeRequest.address,
+      positionId: executeRequest.positionId,
+      activityId: executeRequest.activityId,
+      depositTxHash: deposited.txHash,
+    }).catch((err: unknown) => {
+      logDebugError('perpsAttachTx', err);
+    });
+  }
+
   const result = await execution.catch((err: unknown) => {
     logDebugError('perpsExecutePosition', err);
     throw err;
   });
   hooks.onTrade?.(result);
+
   return { ...result, depositTxHash: deposited.txHash };
 }
 
@@ -559,6 +839,7 @@ async function submitPerpsWithdrawal(
   chain: ApiPerpsChain,
   withdraw: ApiPerpsWithdrawPermit,
   onSubmitting?: NoneToVoidFunction,
+  journal?: Pick<ApiPerpsExecuteClosePositionRequest, 'positionId' | 'activityId'>,
 ): Promise<ApiPerpsExecuteClosePositionResult> {
   const signature = await signHyperliquidWithdrawPermit(signer, withdraw);
   onSubmitting?.();
@@ -568,47 +849,97 @@ async function submitPerpsWithdrawal(
     action: withdraw.action,
     nonce: withdraw.nonce,
     signature,
+    positionId: journal?.positionId,
+    activityId: journal?.activityId,
   });
 }
 
+type CloseOrderReport = {
+  accountId: string;
+  assetId: string;
+  /** A full close reports `positionClosed`. A reduce only reports the withdrawal. */
+  closesPosition: boolean;
+};
+
 /**
  * Submits a signed close or reduce order on `/perps/position/close/execute`, then signs and submits the withdrawal
- * of the released margin when the backend offers one.
+ * of the released margin when the backend offers one. A withdrawal that does not finish leaves the filled order in
+ * place and reports the error. The funds stay on the perps balance, and the order is not kept as a lock.
  */
 async function executePerpsCloseOrder(
   signer: PerpsSigner,
   request: ApiPerpsExecuteClosePositionRequest,
   hooks: PerpsExecutionHooks,
+  report: CloseOrderReport,
 ): Promise<{ close: ApiPerpsExecutePositionResult } | { error: string }> {
   hooks.onSubmitting?.();
   const closePhase = await perpsExecuteClosePosition(request, { timeout: PERPS_CLOSE_EXECUTE_TIMEOUT_MS });
 
   if (closePhase.close) hooks.onTrade?.(closePhase.close);
+
   if (!isPerpsCloseOrderSuccess(closePhase.close)) {
-    return { error: closePhase.close?.status.startsWith('error:')
-      ? closePhase.close.status : ApiTransactionError.UnsuccesfulTransfer };
+    const error = closePhase.close?.status.startsWith('error:')
+      ? closePhase.close.status
+      : ApiTransactionError.UnsuccesfulTransfer;
+
+    reportPositionClosed(report, error);
+
+    return { error };
   }
+
+  reportPositionClosed(report);
+
   if (closePhase.phase !== 'awaiting_withdraw_signature' || !closePhase.withdraw) {
     return { close: closePhase.close };
   }
 
-  hooks.onWithdrawal?.(closePhase.withdraw.amountUsdc);
-  let withdrawPhase: ApiPerpsExecuteClosePositionResult;
+  const amount = closePhase.withdraw.amountUsdc;
+  hooks.onWithdrawal?.(amount);
+  let isSubmitted = false;
   try {
-    withdrawPhase = await submitPerpsWithdrawal(signer, request.chain, closePhase.withdraw);
-  } catch (err) {
-    if (!isPerpsVenueRejection(err)) throw err;
-    hooks.onWithdrawalRejected?.((err as Error).message);
-    return { close: closePhase.close };
-  }
+    const withdrawPhase = await submitPerpsWithdrawal(
+      signer,
+      request.chain,
+      closePhase.withdraw,
+      () => {
+        isSubmitted = true;
+      },
+      { positionId: request.positionId, activityId: request.activityId },
+    );
 
-  if (withdrawPhase.withdrawResult?.status.startsWith('error')) {
-    hooks.onWithdrawalRejected?.(withdrawPhase.withdrawResult.status);
-  } else if (withdrawPhase.phase !== 'completed' || !withdrawPhase.withdrawResult) {
-    return { error: ApiTransactionError.UnsuccesfulTransfer };
+    if (withdrawPhase.phase === 'completed'
+      && withdrawPhase.withdrawResult
+      && !withdrawPhase.withdrawResult.status.startsWith('error')
+    ) {
+      onUpdate?.({ type: 'walletWithdraw', accountId: report.accountId, amount });
+      hooks.onWithdrawalResult?.({ isSubmitted, isRejected: false });
+
+      return { close: closePhase.close };
+    }
+
+    const isRejected = withdrawPhase.withdrawResult?.status.startsWith('error') === true;
+    const error = isRejected ? withdrawPhase.withdrawResult!.status : ApiTransactionError.UnsuccesfulTransfer;
+
+    onUpdate?.({ type: 'walletWithdraw', accountId: report.accountId, error });
+    hooks.onWithdrawalResult?.({ error, isSubmitted, isRejected });
+  } catch (err) {
+    const error = err instanceof Error ? err.message : String(err);
+    onUpdate?.({ type: 'walletWithdraw', accountId: report.accountId, error });
+    hooks.onWithdrawalResult?.({ error, isSubmitted, isRejected: isPerpsVenueRejection(err) });
   }
 
   return { close: closePhase.close };
+}
+
+function reportPositionClosed(report: CloseOrderReport, error?: string) {
+  if (!report.closesPosition) return;
+
+  onUpdate?.({
+    type: 'positionClosed',
+    accountId: report.accountId,
+    assetId: report.assetId,
+    ...(error ? { error } : undefined),
+  });
 }
 
 /** Internal reviewed-order path; do not expose callbacks through the API dispatch table. */
@@ -628,6 +959,8 @@ export async function executePerpsOpenPosition(
   const signer = await wallet.unlock(enclaveToken);
   if ('error' in signer) return signer;
 
+  if (!build.deposit) throw new Error('PerpsReviewChanged');
+
   const signed = await signPerpsBuild(signer, build, {
     action: true,
     payloads: { approveBuilderFee: false, spotToPerp: false, setAbstraction: false, updateLeverage: true },
@@ -639,10 +972,273 @@ export async function executePerpsOpenPosition(
   return executeWithPerpsDeposit(signer, buildPerpsExecuteRequest(request.chain, build, signed), transfer.calls, hooks);
 }
 
+const NEAR_INTENTS_MEMO_CHAINS = new Set<ApiChain>(['ton', 'solana']);
+
+/**
+ * Open funded by a Near Intents swap. Builds the live quote, signs the order and the leverage change, then starts
+ * execute so the backend records the perps balance before the origin token is sent. Execute waits for `amountOut`
+ * and only then submits the order. A memo is sent only on chains that can attach one.
+ */
+export async function executePerpsOpenFromNearIntents(
+  accountId: string,
+  enclaveToken: string,
+  request: ApiPerpsBuildNearPositionRequest,
+  origin: { chain: ApiChain; decimals: number; contract?: string; reviewedAmountIn: string },
+  hooks: PerpsExecutionHooks,
+): Promise<(ApiPerpsExecutePositionResult & { depositTxHash?: string }) | { error: string }> {
+  const wallet = await resolveNearIntentsWallet(accountId, request, origin);
+  if ('error' in wallet) return wallet;
+
+  const swapHistoryOwner = await resolveSwapHistoryOwner(accountId, enclaveToken);
+  const build = await perpsBuildPosition(request, swapHistoryOwner);
+
+  assertPerpsBuildWallet(build, wallet.address);
+
+  return completeNearIntentsDeposit(
+    accountId,
+    enclaveToken,
+    wallet,
+    request.chain,
+    origin,
+    hooks,
+    build,
+    true,
+    swapHistoryOwner,
+  );
+}
+
+/**
+ * Increase funded by a Near Intents swap. Same deposit as an open: the live quote names the origin amount, execute
+ * returns `accepted`, and the activity poll waits for the USDC credit. The signed order uses the position's leverage.
+ * The build carries no leverage change.
+ */
+export async function executePerpsIncreaseFromNearIntents(
+  accountId: string,
+  enclaveToken: string,
+  request: ApiPerpsBuildNearModifyPositionRequest,
+  origin: { chain: ApiChain; decimals: number; contract?: string; reviewedAmountIn: string },
+  hooks: PerpsExecutionHooks,
+): Promise<(ApiPerpsExecutePositionResult & { depositTxHash?: string }) | { error: string }> {
+  const wallet = await resolveNearIntentsWallet(accountId, request, origin);
+  if ('error' in wallet) return wallet;
+
+  const swapHistoryOwner = await resolveSwapHistoryOwner(accountId, enclaveToken);
+  const build = await perpsBuildModifyPosition(request, swapHistoryOwner);
+
+  assertPerpsBuildWallet(build, wallet.address);
+
+  if (build.updateLeverage || build.updateIsolatedMargin) throw new Error('PerpsReviewChanged');
+
+  return completeNearIntentsDeposit(
+    accountId,
+    enclaveToken,
+    wallet,
+    request.chain,
+    origin,
+    hooks,
+    build,
+    false,
+    swapHistoryOwner,
+  );
+}
+
+type SwapHistoryOwner = { historyAddress: string; authToken: string };
+
+/**
+ * The TON wallet whose swap history shows a Near Intents deposit, with the proof a swap build takes. A cross-chain
+ * swap belongs to that wallet whatever chain pays for it, and so does the swap the backend keeps for the deposit.
+ * An account without a TON wallet, or one that can't sign the proof, deposits without that swap.
+ */
+async function resolveSwapHistoryOwner(accountId: string, enclaveToken: string): Promise<SwapHistoryOwner | undefined> {
+  try {
+    const historyAddress = (await fetchStoredAccount(accountId)).byChain.ton?.address;
+    if (!historyAddress) return undefined;
+
+    const { getBackendAuthToken } = await import('./other');
+
+    return { historyAddress, authToken: await getBackendAuthToken(accountId, enclaveToken) };
+  } catch (err) {
+    logDebugError('resolveSwapHistoryOwner', err);
+    return undefined;
+  }
+}
+
+async function resolveNearIntentsWallet(
+  accountId: string,
+  request: { fundingSource: 'nearIntents'; address: string; from?: string; depositAmount?: number | string;
+    fromAddress?: string; },
+  origin: { reviewedAmountIn: string },
+) {
+  if (
+    request.fundingSource !== 'nearIntents' || !request.from || request.depositAmount === undefined
+    || request.depositAmount === '' || !request.fromAddress || !readPositiveDecimal(origin.reviewedAmountIn)
+  ) {
+    throw new Error('PerpsIncompleteData');
+  }
+
+  return resolvePerpsWallet(accountId, request.address);
+}
+
+/**
+ * Signs the order and sends the origin token. Execute returns at once; this waits until the activity settles.
+ * An open also signs its leverage change.
+ */
+async function completeNearIntentsDeposit(
+  accountId: string,
+  enclaveToken: string,
+  wallet: PerpsWallet,
+  chain: ApiPerpsChain,
+  origin: { chain: ApiChain; decimals: number; contract?: string; reviewedAmountIn: string },
+  hooks: PerpsExecutionHooks,
+  build: ApiPerpsBuildPositionResult | ApiPerpsBuildModifyPositionResult,
+  signUpdateLeverage: boolean,
+  swapHistoryOwner?: SwapHistoryOwner,
+): Promise<(ApiPerpsExecutePositionResult & { depositTxHash?: string }) | { error: string }> {
+  const { checkTransactionDraft, submitTransfer } = await import('./transfer');
+  const deposit = build.nearIntents;
+
+  const quotedAmount = deposit && readPositiveDecimal(deposit.amountIn)
+    ? fromDecimal(deposit.amountIn, origin.decimals)
+    : undefined;
+  // The reviewed origin amount carries `PERPS_NEAR_INTENTS_ORIGIN_TOLERANCE` above its dry quote. A live quote above
+  // it means the same dollars now cost more of the token than the review allowed.
+  if (
+    build.deposit || build.spotToPerp
+    || !deposit?.depositAddress
+    || !readPositiveDecimal(deposit.amountOut) || quotedAmount === undefined
+    || quotedAmount > fromDecimal(origin.reviewedAmountIn, origin.decimals)
+  ) {
+    throw new Error('PerpsReviewChanged');
+  }
+
+  if (deposit.depositMemo && !NEAR_INTENTS_MEMO_CHAINS.has(origin.chain)) {
+    throw new Error('PerpsReviewChanged');
+  }
+
+  hooks.validateBuild?.(build);
+
+  const signer = await wallet.unlock(enclaveToken);
+
+  if ('error' in signer) return signer;
+
+  const signed = await signPerpsBuild(signer, build, {
+    action: true,
+    payloads: {
+      approveBuilderFee: false,
+      setAbstraction: false,
+      ...(signUpdateLeverage ? { updateLeverage: true } : undefined),
+    },
+    options: { expectedAccount: signer.address },
+  });
+
+  const payload = deposit.depositMemo ? { type: 'comment' as const, text: deposit.depositMemo } : undefined;
+  const amount = quotedAmount;
+
+  const transfer = {
+    accountId,
+    toAddress: deposit.depositAddress,
+    amount,
+    tokenAddress: origin.contract,
+    payload,
+  };
+
+  const draft = await checkTransactionDraft(origin.chain, transfer);
+
+  if (draft.error) return { error: draft.error };
+
+  hooks.onSubmitting?.();
+
+  const execution = perpsExecutePosition(omitUndefined({
+    chain,
+    address: build.address,
+    positionId: build.positionId,
+    activityId: build.activityId,
+    action: build.action,
+    nonce: build.nonce,
+    signature: signed.signature,
+    approveBuilderFee: signed.approveBuilderFee,
+    setAbstraction: signed.setAbstraction,
+    updateLeverage: signed.updateLeverage,
+    depositAmount: deposit.amountOut,
+    fundingSource: 'nearIntents' as const,
+  }));
+
+  void execution.catch(() => undefined);
+
+  const submitted = await submitTransfer(origin.chain, {
+    ...transfer,
+    enclaveToken,
+    fee: draft.explainedFee?.fullFee?.nativeSum,
+    realFee: draft.explainedFee?.realFee?.nativeSum,
+    noFeeCheck: true,
+    activityType: 'perps_deposit',
+    activityExtra: {
+      perpsDeposit: omitUndefined({
+        swapId: deposit.correlationId,
+        depositAddress: deposit.depositAddress,
+        depositMemo: deposit.depositMemo || undefined,
+        // The deposit is followed by the swap the backend keeps, whether or not the report below reaches the backend
+        ...(deposit.swapId && { backendSwapId: deposit.swapId, status: 'pending' as const }),
+      }),
+    },
+  });
+  if ('error' in submitted) return submitted;
+
+  const depositTxHash = submitted.activityId
+    ? parseTxId(submitted.activityId).hash
+    : undefined;
+
+  if (depositTxHash) hooks.onDeposit?.(depositTxHash);
+
+  if (depositTxHash && build.positionId && build.activityId) {
+    const { swapId } = deposit;
+
+    void perpsAttachTx({
+      chain,
+      address: build.address,
+      positionId: build.positionId,
+      activityId: build.activityId,
+      depositTxHash,
+    }).then(() => {
+      if (!swapHistoryOwner || !swapId) return undefined;
+      return publishDepositSwap(accountId, swapHistoryOwner.historyAddress, swapId, depositTxHash);
+    }).catch((err: unknown) => {
+      logDebugError('perpsAttachTx', err);
+    });
+  }
+
+  const result = await execution.catch((err: unknown) => {
+    logDebugError('perpsExecutePosition', err);
+    throw err;
+  });
+
+  hooks.onTrade?.(result);
+
+  return { ...result, depositTxHash };
+}
+
+/**
+ * Hands the platform the swap the backend keeps for the deposit, which the backend lists once the transfer is
+ * reported. The swap never shows: the reconciler hides it and writes what it says on the transfer, which names it
+ * since it was sent, and the polling of pending swaps follows it until the exchange answers. The row handed over
+ * also names the transfer's hash, the one `attachTx` wrote on the backend's row before this request.
+ */
+async function publishDepositSwap(accountId: string, historyAddress: string, swapId: string, depositTxHash: string) {
+  const { convertSwapItemToTrusted, swapGetHistoryItem, swapItemToActivity } = await import('../common/swap');
+  const activity = swapItemToActivity(convertSwapItemToTrusted(await swapGetHistoryItem(historyAddress, swapId)));
+
+  onUpdate?.({
+    type: 'newActivities',
+    accountId,
+    activities: [{ ...activity, hashes: unique([...activity.hashes, depositTxHash]) }],
+  });
+}
+
 /**
  * Modify: build → sign → `/perps/position/execute`, waiting for the trade (and any withdrawal).
  * A leverage change re-reads `/perps/position/modify/estimate` and builds with that deposit.
- * Increase size and a positive leverage deposit start execute before the CCTP transfer, same as open.
+ * An increase with a deposit starts execute before the CCTP transfer and polls the activity, same as an open.
+ * A positive leverage deposit starts execute before the transfer and still waits in that request.
  * A leverage increase estimates `"0"` and signs `updateLeverage` only.
  * With `fundingSource: 'balance'` nothing is bridged: an increase signs its order, and a leverage change signs
  * `updateLeverage` with any `updateIsolatedMargin`, after the estimate confirms `reviewedMarginAmount`.
@@ -692,6 +1288,8 @@ export async function executePerpsModifyPosition(
     const result = await executePerpsCloseOrder(signer, {
       chain: request.chain,
       address: build.address,
+      positionId: build.positionId,
+      activityId: build.activityId,
       asset: request.asset,
       action: build.action,
       nonce: build.nonce,
@@ -699,7 +1297,7 @@ export async function executePerpsModifyPosition(
       destination: request.address,
       skipPositionFlatWait: true,
       approveBuilderFee: signed.approveBuilderFee,
-    }, hooks);
+    }, hooks, { accountId, assetId: request.asset, closesPosition: false });
     if ('error' in result) return result;
     return result.close;
   }
@@ -745,13 +1343,15 @@ export async function executePerpsClosePosition(
   const result = await executePerpsCloseOrder(signer, {
     chain: request.chain,
     address: build.address,
+    positionId: build.positionId,
+    activityId: build.activityId,
     asset: request.asset,
     action: build.action,
     nonce: build.nonce,
     signature: signed.signature!,
     destination: request.address,
     approveBuilderFee: signed.approveBuilderFee,
-  }, hooks);
+  }, hooks, { accountId, assetId: request.asset, closesPosition: true });
 
   return 'error' in result ? result : undefined;
 }
@@ -911,7 +1511,15 @@ async function signPerpsOpenFromBalance(
   assertPerpsBuildWallet(build, wallet.address);
   const order = assertPerpsOpenFromBalanceBuild(request, build);
   if (validateBuild) validateBuild(build);
-  else assertPerpsOpenFromBalanceMargin(request, build, order);
+  else {
+    const asset = (await getPerpsAssets()).assetsByChain.hyperliquid?.find(({ id }) => id === request.asset);
+    if (!asset) return { error: 'PerpsMarketUnavailable' };
+    if (order.assetIndex !== getPerpsWireAssetIndex(asset)) throw new Error('PerpsReviewChanged');
+    assertPerpsOpenFromBalanceMargin(request, build, order, asset.szDecimals);
+    const liveMid = await readPerpsLiveMid(asset.dex, asset.name);
+    if (!liveMid) return { error: 'PerpsMarketUnavailable' };
+    assertPerpsOpenFromBalanceMid(request, build, order.price, liveMid);
+  }
 
   const signer = await wallet.unlock(enclaveToken);
   if ('error' in signer) return signer;

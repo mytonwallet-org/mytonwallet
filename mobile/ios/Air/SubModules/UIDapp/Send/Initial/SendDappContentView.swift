@@ -103,7 +103,7 @@ private struct SendDappContentView: View {
         var names: [String: String] = [:]
         for activity in request.emulation?.activities ?? [] {
             guard let transaction = activity.transaction,
-                  getChainBySlug(transaction.slug) == operationChain,
+                  getChainByTokenId(transaction.tokenId) == operationChain,
                   let name = transaction.metadata?.name?.nilIfEmpty,
                   let address = transaction.peerAddress?.nilIfEmpty else { continue }
             names[address] = name
@@ -184,11 +184,11 @@ private struct SendDappContentView: View {
 
         switch transaction.payload {
         case .tokensTransfer(let payload):
-            if let token = TokenStore.getToken(slug: payload.slug) {
+            if let token = TokenStore.getToken(tokenId: payload.tokenId) {
                 cost += (token.priceUsd ?? 0) * TokenAmount(payload.amount, token).doubleValue
             }
         case .tokensTransferNonStandard(let payload):
-            if let token = TokenStore.getToken(slug: payload.slug) {
+            if let token = TokenStore.getToken(tokenId: payload.tokenId) {
                 cost += (token.priceUsd ?? 0) * TokenAmount(payload.amount, token).doubleValue
             }
         case .nftTransfer:

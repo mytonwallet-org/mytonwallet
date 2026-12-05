@@ -2,33 +2,32 @@ import type { TeactNode } from '../../../lib/teact/teact';
 import React, { memo, useMemo, useRef } from '../../../lib/teact/teact';
 
 import type { ApiPerpsMarketAsset, ApiPerpsPositionSide } from '../../../api/types';
+import type { PerpsCurrency } from '../../../global/types';
 import type { LangFn } from '../../../util/langProvider';
-import type {
-  PerpsReceiptData, PerpsReceiptEstimate, PerpsReceiptEvent, PerpsReceiptStatus,
-} from '../helpers/perpsReceipt';
+import type { PerpsReceiptData, PerpsReceiptEvent, PerpsReceiptStatus } from '../helpers/perpsReceipt';
 
 import { ARBITRUM_USDC_MAINNET } from '../../../config';
 import { isPerpsNumber } from '../../../global/helpers/perps';
 import { DAY, formatShortDay, formatTimeUnit, HOUR, MINUTE } from '../../../util/dateFormat';
+import { formatCurrencySimple } from '../../../util/formatNumber';
 import { animateHeightReveal, animateShift } from '../../../util/layoutChangeAnimation';
 import { shareUrl } from '../../../util/share';
 import { getPerpsExplorerTransactionUrl } from '../../../util/url';
 import { buildPerpsToken } from '../helpers/buildPerpsSections';
 import {
+  convertPerpsMoney,
   formatPerpsMoney,
-  formatPerpsMoneyEstimate,
-  formatPerpsQuantity,
-  formatPerpsSignedMoney,
+  formatPerpsMoneyRounded,
+  formatPerpsRoundedNumber,
+  formatPerpsSignedMoneyRounded,
   formatPerpsUsdc,
-  formatPerpsUsdcEstimate,
   formatPositionLabel,
+  getPerpsCurrencySymbol,
   getPerpsErrorText,
   getPerpsValueTone,
   getSideLabel,
-  PERPS_CURRENCY_SYMBOL,
 } from '../helpers/formatPerps';
-import { buildPerpsFeeHint, buildPerpsFeeLines } from '../helpers/perpsFees';
-import { getPerpsReceiptStatus, getPerpsReceiptSummary, isReceiptEstimate } from '../helpers/perpsReceipt';
+import { getPerpsReceiptStatus, getPerpsReceiptSummary } from '../helpers/perpsReceipt';
 
 import useHeightChange from '../../../hooks/useHeightChange';
 import useLang from '../../../hooks/useLang';
@@ -40,7 +39,7 @@ import WarningMessage from '../../ui/WarningMessage';
 import DetailRow from '../DetailRow';
 import RemainingCollateral from './RemainingCollateral';
 import TradeSummary from './TradeSummary';
-import TransferId from './TransferId';
+import TransferId, { NearSwapId } from './TransferId';
 
 import resultStyles from '../../common/TransferResult.module.scss';
 import modalStyles from '../../ui/Modal.module.scss';
@@ -50,6 +49,7 @@ interface OwnProps {
   data: PerpsReceiptData;
   /** Gives the compact receipt the market icon */
   asset?: ApiPerpsMarketAsset;
+  currency: PerpsCurrency;
   isExpanded?: boolean;
   onDetailsClick?: NoneToVoidFunction;
   onStatusClick?: NoneToVoidFunction;
@@ -66,7 +66,7 @@ const TITLE_KEYS: Record<PerpsReceiptEvent, string> = {
 };
 
 function Receipt({
-  data, asset, isExpanded, onDetailsClick, onStatusClick, onClose,
+  data, asset, currency, isExpanded, onDetailsClick, onStatusClick, onClose,
 }: OwnProps) {
   const lang = useLang();
 
@@ -88,6 +88,11 @@ function Receipt({
   const label = getPositionLabel(lang, symbol, side, leverage);
   const summary = getPerpsReceiptSummary(data, isExpanded);
   const isClosing = event === 'closed' || event === 'liquidated';
+  const liquidationTitleKey = data.isPartialLiquidation
+    ? '$perps_partially_liquidated_title'
+    : event === 'liquidated' ? '$perps_liquidated_title' : undefined;
+
+  const formatSummaryAmount = useLastCallback((amount: string) => formatPerpsRoundedNumber(amount, currency));
 
   const handleShareClick = useLastCallback(() => {
     void shareUrl(getPerpsExplorerTransactionUrl('hyperliquid', data.txHash!));
@@ -130,14 +135,15 @@ function Receipt({
   function renderPrice() {
     if (data.entryPrice !== undefined || data.exitPrice !== undefined) {
       // A closed position shows its prices only as a known pair, as on iOS
-      if (isClosing && (data.entryPrice === undefined || data.exitPrice === undefined)) return undefined;
+      if (!isPerpsNumber(data.entryPrice) || !isPerpsNumber(data.exitPrice)) return undefined;
 
-      const key = event === 'liquidated' ? 'Entry / Liquidation Price' : 'Entry / Exit Price';
+      const key = liquidationTitleKey ? 'Entry / Liquidation Price' : 'Entry / Exit Price';
+      const exitPrice = formatPerpsMoney(data.exitPrice, currency);
 
       return (
         <DetailRow
           label={lang(key)}
-          value={`${formatPerpsMoney(data.entryPrice)} / ${formatReceiptMoney(data, 'price', data.exitPrice)}`}
+          value={`${formatPerpsMoney(data.entryPrice, currency)} / ${exitPrice}`}
         />
       );
     }
@@ -145,15 +151,18 @@ function Receipt({
     return data.price !== undefined && (
       <DetailRow
         label={lang('$perps_asset_price', { asset: symbol })}
-        value={formatReceiptMoney(data, 'price', data.price)}
+        value={formatPerpsMoney(data.price, currency)}
       />
     );
   }
 
   function renderSize() {
     const size = data.sizeAfter ?? data.sizeBefore;
-    // The amount at the top already shows the same change of the position size
-    if (size === undefined || data.isAmountPositionSize) return undefined;
+    // The amount at the top already shows the same change of the position size, or the same trade size when the
+    // position size is unknown
+    if (size === undefined || data.isAmountPositionSize || (data.isAmountTradeSize && data.isTradeSize)) {
+      return undefined;
+    }
 
     const prevSize = data.sizeAfter !== undefined ? data.sizeBefore : undefined;
     const hint = prevSize !== undefined ? '$perps_position_size_change_hint' : '$perps_position_size_details_hint';
@@ -162,33 +171,23 @@ function Receipt({
       <DetailRow
         label={lang(data.isTradeSize ? 'Trade Size' : 'Position Size')}
         hint={data.isTradeSize ? undefined : lang(hint)}
-        value={formatReceiptMoney(data, 'size', size)}
-        prevValue={prevSize !== undefined ? formatPerpsMoney(prevSize) : undefined}
+        value={formatPerpsMoneyRounded(size, currency)}
+        prevValue={prevSize !== undefined ? formatPerpsMoneyRounded(prevSize, currency) : undefined}
       />
     );
   }
 
   function renderFee() {
-    const { fees, fee, isFeePending } = data;
-    const areFeesEstimated = isReceiptEstimate(data, 'fees');
-    const feeSymbol = data.feeToken ?? ARBITRUM_USDC_MAINNET.symbol;
-    // A closed position lists only the fees it knows, and leaves out a fee nothing is known about, as on iOS
-    const lines = fees
-      ? buildPerpsFeeLines(lang, fees, (value) => formatReceiptFee(feeSymbol, areFeesEstimated, value), {
-        isFromBalance: data.isFromBalance,
-        shouldSkipUnknown: isClosing,
-      })
-      : [];
-    const hasTotal = isPerpsNumber(fees ? fees.total : fee);
-    if (isClosing && !hasTotal && !lines.length && !isFeePending) return undefined;
+    const total = data.fees ? data.fees.total : data.fee;
+    if (!isPerpsNumber(total)) return undefined;
 
-    const total = formatReceiptFee(feeSymbol, areFeesEstimated, fees ? fees.total : fee);
+    const hint = lang('$perps_fees_hint');
 
     return (
       <DetailRow
         label={lang('Fee')}
-        hint={buildPerpsFeeHint(lang, { lines, isPending: isFeePending, isEstimated: areFeesEstimated })}
-        value={total}
+        hint={data.areFeesEstimated ? `${hint}\n\n${lang('PerpsFeeEstimateHint')}` : hint}
+        value={formatReceiptFee(data.feeToken ?? ARBITRUM_USDC_MAINNET.symbol, total)}
       />
     );
   }
@@ -204,14 +203,14 @@ function Receipt({
       <DetailRow
         label={lang('Invested')}
         hint={lang('$perps_invested_hint')}
-        value={formatPerpsMoney(data.invested)}
+        value={formatPerpsMoneyRounded(data.invested, currency)}
       />
     );
     const profitRow = data.profit !== undefined && (
       <DetailRow
         label={lang(isLoss ? 'Loss' : 'Profit')}
         hint={lang(isLoss ? '$perps_loss_hint' : '$perps_profit_hint')}
-        value={formatReceiptProfit(data, data.profit)}
+        value={formatPerpsSignedMoneyRounded(data.profit, currency)}
         valueClassName={profitTone && styles[profitTone]}
       />
     );
@@ -219,28 +218,31 @@ function Receipt({
       <DetailRow
         label={lang('Closing Value')}
         hint={lang('$perps_closing_value_hint')}
-        value={formatPerpsMoney(data.closingValue)}
+        value={formatPerpsMoneyRounded(data.closingValue, currency)}
       />
     );
-    // As on iOS and Android, a change of the position shows a dash for what the history does not know
-    const liquidationRow = (data.liquidationAfter !== undefined || isChange) && (
+    // As on iOS, a position that stays open shows its liquidation price, or a dash when the history does not know it.
+    // The previous price alone would read as the new one, so it shows only next to a known one.
+    // The history never knows it after a partial liquidation, where a dash would read as the price of that liquidation.
+    const hasLiquidation = isPerpsNumber(data.liquidationAfter);
+    const canBeUnknown = isChange || (event === 'reduced' && !data.isPartialLiquidation);
+    const liquidationRow = (canBeUnknown || hasLiquidation) && (
       <DetailRow
-        label={lang('Liquidation')}
+        label={lang('Liquidation Price')}
         hint={lang('$perps_liquidation_price_hint')}
-        value={formatReceiptMoney(data, 'liquidation', data.liquidationAfter)}
-        prevValue={data.liquidationBefore !== undefined && data.liquidationAfter !== undefined
-          ? formatPerpsMoney(data.liquidationBefore)
+        value={formatPerpsMoney(data.liquidationAfter, currency)}
+        prevValue={hasLiquidation && isPerpsNumber(data.liquidationBefore)
+          ? formatPerpsMoney(data.liquidationBefore, currency)
           : undefined}
       />
     );
-    const paidRow = (data.paid !== undefined || isChange) && (
+    const paidRow = isPerpsNumber(data.paid) && (
       <DetailRow
         label={lang(event === 'opened' ? 'You Pay' : 'You Paid')}
-        value={isReceiptEstimate(data, 'paid') ? formatPerpsUsdcEstimate(data.paid) : formatPerpsUsdc(data.paid)}
+        value={formatPerpsUsdc(data.paid)}
       />
     );
-    // As on iOS, a reduce shows a dash until the amount is known, and a closed position leaves the row out
-    const receivedRow = (data.received !== undefined || event === 'reduced') && (
+    const receivedRow = isPerpsNumber(data.received) && (
       <DetailRow label={lang('You Received')} value={formatPerpsUsdc(data.received)} />
     );
 
@@ -255,11 +257,12 @@ function Receipt({
         ) : renderCard(renderSize(), renderPrice(), liquidationRow)}
         {renderCard(paidRow, receivedRow, renderFee())}
         {data.remainingCollateral && (
-          <RemainingCollateral amount={data.remainingCollateral} isEstimated={isReceiptEstimate(data, 'remaining')} />
+          <RemainingCollateral amount={data.remainingCollateral} />
         )}
-        {data.transferId && (
+        {(data.transferId || data.nearSwapId) && (
           <div className={styles.card}>
-            <TransferId hash={data.transferId} />
+            {data.transferId && <TransferId hash={data.transferId} chain={data.transferChain} />}
+            {data.nearSwapId && <NearSwapId id={data.nearSwapId} url={data.nearSwapUrl} />}
           </div>
         )}
       </>
@@ -292,20 +295,20 @@ function Receipt({
       />
       <div ref={contentRef} className={styles.receiptContent}>
         <TradeSummary
-          amount={summary.amount}
-          prevAmount={summary.prevAmount}
-          currency={PERPS_CURRENCY_SYMBOL}
+          amount={summary.amount && convertPerpsMoney(summary.amount, currency)}
+          prevAmount={summary.prevAmount && convertPerpsMoney(summary.prevAmount, currency)}
+          currency={getPerpsCurrencySymbol(currency)}
+          formatAmount={summary.isExact ? undefined : formatSummaryAmount}
           token={isExpanded ? undefined : token}
           caption={summary.captionKey && lang(summary.captionKey)}
           label={label}
           side={side}
           withSign={data.isAmountSigned}
-          isEstimated={summary.isEstimated}
           shouldHideMissingAmount
         />
-        {event === 'liquidated' && (
+        {liquidationTitleKey && (
           <WarningMessage>
-            {lang('$perps_liquidated_title')} {lang('$perps_liquidated_message')}
+            {lang(liquidationTitleKey)} {lang('$perps_liquidated_message')}
           </WarningMessage>
         )}
         {message && <WarningMessage>{message}</WarningMessage>}
@@ -343,7 +346,9 @@ function getPositionLabel(lang: LangFn, symbol: string, side?: ApiPerpsPositionS
     : `${symbol} ${getSideLabel(lang, side)}`;
 }
 
-function getReceiptTitle(lang: LangFn, { event }: PerpsReceiptData, status: PerpsReceiptStatus) {
+function getReceiptTitle(
+  lang: LangFn, { event, isPartialLiquidation }: PerpsReceiptData, status: PerpsReceiptStatus,
+) {
   switch (status) {
     case 'pending':
       return lang('In Progress');
@@ -352,22 +357,12 @@ function getReceiptTitle(lang: LangFn, { event }: PerpsReceiptData, status: Perp
     case 'attention':
       return lang('PerpsOperationStatus');
     default:
-      return lang(TITLE_KEYS[event]);
+      return lang(isPartialLiquidation ? 'Position Partially Liquidated' : TITLE_KEYS[event]);
   }
 }
 
-function formatReceiptMoney(data: PerpsReceiptData, field: PerpsReceiptEstimate, value?: string) {
-  return isReceiptEstimate(data, field) ? formatPerpsMoneyEstimate(value) : formatPerpsMoney(value);
-}
-
-/** A fee in its token at full precision, as on iOS */
-function formatReceiptFee(symbol: string, isEstimated: boolean, value?: string) {
-  const amount = formatPerpsQuantity(symbol, value);
-  return isEstimated && isPerpsNumber(value) ? `≈ ${amount}` : amount;
-}
-
-function formatReceiptProfit(data: PerpsReceiptData, value?: string) {
-  return `${isReceiptEstimate(data, 'amount') ? '≈ ' : ''}${formatPerpsSignedMoney(value)}`;
+function formatReceiptFee(symbol: string, value: string) {
+  return formatCurrencySimple(formatPerpsRoundedNumber(value), symbol);
 }
 
 /** The time a position was held, in at most two units, as on iOS */

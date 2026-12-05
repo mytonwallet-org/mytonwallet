@@ -75,8 +75,8 @@ private struct DappNavigationHeaderContent: View {
         if let request {
             let display = request.tokenToDisplay(accountContext: accountContext)
             AmountText(
-                amount: TokenAmount(display.balance, display.token).roundedForDisplay,
-                format: .init(),
+                amount: TokenAmount(display.balance, display.token),
+                format: .init(preset: .defaultAdaptive, roundHalfUp: false),
                 integerFont: .systemFont(ofSize: 14, weight: .semibold),
                 fractionFont: .systemFont(ofSize: 12, weight: .medium),
                 symbolFont: .systemFont(ofSize: 12, weight: .medium),

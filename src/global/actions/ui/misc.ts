@@ -1,5 +1,5 @@
 import type { getActions } from '../../index';
-import type { GlobalState } from '../../types';
+import type { GlobalState, NavigationTab } from '../../types';
 import {
   AppState,
   AuthState,
@@ -28,15 +28,18 @@ import { vibrate, vibrateOnSuccess } from '../../../util/haptics';
 import { omit } from '../../../util/iteratees';
 import { getTranslation } from '../../../util/langProvider';
 import { logDebugError } from '../../../util/logs';
+import { getDefaultNavigationTabOrder, resolveNavigationTabOrder } from '../../../util/navigationTabOrder';
 import { openUrl } from '../../../util/openUrl';
 import { getTelegramApp } from '../../../util/telegram';
 import {
   getIsMobileTelegramApp,
   IS_ELECTRON,
 } from '../../../util/windowEnvironment';
+import { getUiAddon, selectIsAddonEnabled } from '../../../addons';
 import { callApi } from '../../../api';
 import { holdAccountCreationSession } from '../../helpers/auth';
 import { closeAllOverlays, parsePlainAddressQr, resolveReplacedActivityId } from '../../helpers/misc';
+import { getProviderTermsVersion } from '../../helpers/providerTerms';
 import { addActionHandler, getGlobal, setGlobal } from '../../index';
 import {
   clearCurrentSwap,
@@ -67,6 +70,7 @@ import {
   selectDefaultOffRampChain,
   selectHasPassword,
   selectIsContentListOpen,
+  selectIsFuturesEnabled,
   selectIsOffRampAllowed,
   selectIsOnRampAllowed,
   selectIsWalletTabActive,
@@ -269,6 +273,19 @@ addActionHandler('toggleChainBadges', (global, actions, { isEnabled } = {}) => {
       areChainBadgesShown: isEnabled,
     },
   };
+});
+
+addActionHandler('setTokenChangeThreshold', (global, actions, { threshold }) => {
+  return updateSettings(global, { tokenChangeThreshold: threshold });
+});
+
+addActionHandler('acceptProviderTerms', (global, actions, { terms = 'thirdPartyProviders' } = {}) => {
+  return updateSettings(global, {
+    acceptedTermsVersions: {
+      ...global.settings.acceptedTermsVersions,
+      [terms]: getProviderTermsVersion(terms),
+    },
+  });
 });
 
 addActionHandler('setCurrentTokenPeriod', (global, actions, { period }) => {
@@ -491,6 +508,24 @@ addActionHandler('toggleSeasonalTheming', (global, actions, { isEnabled }) => {
 });
 
 addActionHandler('setNavigationTabOrder', (global, actions, { order }) => {
+  // A tab the backend configuration hides keeps its place in the saved order, so it comes back where it was
+  const addonId = getUiAddon()?.id;
+  const hiddenTabs = new Set<NavigationTab>([
+    ...(selectIsFuturesEnabled(global) ? [] : ['futures' as const]),
+    ...(selectIsAddonEnabled(global) || !addonId ? [] : [addonId]),
+  ]);
+  // A tab this build does not have, as the addon's in a build without it, keeps its place for a build that has it
+  const knownTabs = getDefaultNavigationTabOrder();
+  const savedOrder = resolveNavigationTabOrder(global.settings.navigationTabOrder, true, true);
+  global.settings.navigationTabOrder?.forEach((tab, index) => {
+    if (!knownTabs.includes(tab) && !savedOrder.includes(tab)) savedOrder.splice(index, 0, tab);
+  });
+  savedOrder.forEach((tab, index) => {
+    if ((hiddenTabs.has(tab) || !knownTabs.includes(tab)) && !order.includes(tab)) {
+      order = [...order.slice(0, index), tab, ...order.slice(index)];
+    }
+  });
+
   return {
     ...global,
     settings: {
@@ -729,17 +764,17 @@ addActionHandler('closeReceiveModal', (global): GlobalState => {
 });
 
 addActionHandler('openInvoiceModal', (global, actions, params) => {
-  global = updateCurrentAccountState(global, { invoiceTokenSlug: params?.tokenSlug });
+  global = updateCurrentAccountState(global, { invoiceTokenId: params?.tokenId });
   setGlobal({ ...global, isInvoiceModalOpen: true });
 });
 
 addActionHandler('changeInvoiceToken', (global, actions, params) => {
-  global = updateCurrentAccountState(global, { invoiceTokenSlug: params.tokenSlug });
+  global = updateCurrentAccountState(global, { invoiceTokenId: params.tokenId });
   setGlobal(global);
 });
 
 addActionHandler('closeInvoiceModal', (global): GlobalState => {
-  global = updateCurrentAccountState(global, { invoiceTokenSlug: undefined });
+  global = updateCurrentAccountState(global, { invoiceTokenId: undefined });
   return { ...global, isInvoiceModalOpen: undefined };
 });
 
@@ -782,17 +817,31 @@ addActionHandler('openExplore', (global) => {
   return openSection(global, 'explore');
 });
 
-addActionHandler('openAgent', (global) => {
-  return openSection(global, 'agent');
+// A plain opening, as by `switchToAgent`, keeps a request that still waits for the chats to take it
+addActionHandler('openAgent', (global, actions, payload) => {
+  global = openSection(global, 'agent');
+  return payload ? { ...global, agentOpenRequest: payload } : global;
+});
+
+addActionHandler('clearAgentOpenRequest', (global) => {
+  return { ...global, agentOpenRequest: undefined };
 });
 
 addActionHandler('closeAgent', (global) => {
-  return { ...global, isAgentOpen: undefined };
+  return { ...global, isAgentOpen: undefined, agentOpenRequest: undefined };
+});
+
+addActionHandler('openNews', (global) => {
+  return openSection(global, 'news');
+});
+
+addActionHandler('closeNews', (global) => {
+  return { ...global, isNewsOpen: undefined };
 });
 
 addActionHandler('openAgentNewsDiscussion', (global, actions, { eventId }) => {
   setGlobal({ ...global, agentNewsDiscussionRequest: { eventId } });
-  actions.switchToAgent();
+  actions.switchToNews();
 });
 
 // A request stored after the consumed one waits for its own turn
@@ -800,6 +849,12 @@ addActionHandler('clearAgentNewsDiscussionRequest', (global, actions, { request 
   if (global.agentNewsDiscussionRequest !== request) return undefined;
 
   return { ...global, agentNewsDiscussionRequest: undefined };
+});
+
+addActionHandler('markAgentSupportSafetyNoticeShown', (global) => {
+  if (global.settings.isAgentSupportSafetyNoticeShown) return undefined;
+
+  return updateSettings(global, { isAgentSupportSafetyNoticeShown: true });
 });
 
 // The first like and dislike on this install explain themselves once each for agent and operator replies
@@ -835,6 +890,14 @@ addActionHandler('closeMarket', (global) => {
   return { ...global, isMarketOpen: undefined };
 });
 
+addActionHandler('openAddon', (global) => {
+  return openSection(global, 'addon');
+});
+
+addActionHandler('closeAddon', (global) => {
+  return { ...global, isAddonOpen: undefined };
+});
+
 addActionHandler('openMarketSection', (global, actions, { sectionId }) => {
   return { ...global, marketSectionId: sectionId };
 });
@@ -843,11 +906,11 @@ addActionHandler('closeMarketSection', (global) => {
   return { ...global, marketSectionId: undefined };
 });
 
-addActionHandler('openMarketToken', (global, actions, { slug }) => {
-  const { activeContentTab, activityReturnContentTab, currentTokenSlug } = selectCurrentAccountState(global) ?? {};
-  const isWalletTokenOpen = Boolean(currentTokenSlug) && currentTokenSlug !== global.marketTokenSlug;
+addActionHandler('openMarketToken', (global, actions, { tokenId }) => {
+  const { activeContentTab, activityReturnContentTab, currentTokenId } = selectCurrentAccountState(global) ?? {};
+  const isWalletTokenOpen = Boolean(currentTokenId) && currentTokenId !== global.marketTokenId;
 
-  global = { ...global, marketTokenSlug: slug };
+  global = { ...global, marketTokenId: tokenId };
 
   // The wallet and Market share the selected token, so the market one closes the wallet one, and the wallet returns
   // to where its token was opened from
@@ -857,7 +920,7 @@ addActionHandler('openMarketToken', (global, actions, { slug }) => {
 
   setGlobal(global);
 
-  actions.selectToken({ slug });
+  actions.selectToken({ tokenId });
 });
 
 addActionHandler('openFutures', (global) => {
@@ -870,6 +933,7 @@ addActionHandler('closeFutures', (global) => {
 
 // As on iOS, a market with an open position opens as that position
 addActionHandler('openFuturesMarket', (global, _, { assetId }) => {
+  if (!selectIsFuturesEnabled(global)) return undefined;
   // A link may name a market the loaded catalogue does not have, and Futures then stays on its home screen
   if (global.perps.market && !selectPerpsMarketAsset(global, assetId)) return undefined;
 
@@ -879,11 +943,13 @@ addActionHandler('openFuturesMarket', (global, _, { assetId }) => {
 });
 
 addActionHandler('openFuturesPosition', (global, _, { assetId }) => {
+  if (!selectIsFuturesEnabled(global)) return undefined;
   return updatePerpsAssetNavigation(global, 'position', assetId);
 });
 
 // The Wallet screen also opens a Futures section, so this action opens Futures. A tap on its tab would reset the screen.
 addActionHandler('openFuturesSection', (global, actions, { sectionId }) => {
+  if (!selectIsFuturesEnabled(global)) return undefined;
   setGlobal(updatePerpsNavigation(global, { screen: 'section', sectionId }));
   actions.openFutures(undefined, { forceOnHeavyAnimation: true });
 });
@@ -949,7 +1015,12 @@ addActionHandler('setIsSensitiveDataHidden', (global, actions, { isHidden }) => 
 });
 
 addActionHandler('setIsAppLockActive', (global, actions, { isActive }) => {
-  setGlobal({ ...global, isAppLockActive: isActive || undefined });
+  const onLock = getUiAddon()?.onLock;
+  if (isActive && onLock) global = onLock(global);
+  setGlobal({
+    ...global,
+    isAppLockActive: isActive || undefined,
+  });
 });
 
 addActionHandler('switchAccountAndOpenUrl', async (global, actions, payload) => {
@@ -971,14 +1042,16 @@ addActionHandler('switchToWallet', (global: GlobalState, actions) => {
   setGlobal({ ...global, portfolioReturnTo: undefined });
 
   actions.closeAgent(undefined, { forceOnHeavyAnimation: true });
+  actions.closeNews(undefined, { forceOnHeavyAnimation: true });
   actions.closeExplore(undefined, { forceOnHeavyAnimation: true });
   actions.closeMarket(undefined, { forceOnHeavyAnimation: true });
   actions.closeFutures(undefined, { forceOnHeavyAnimation: true });
+  actions.closeAddon(undefined, { forceOnHeavyAnimation: true });
   actions.closeSettings(undefined, { forceOnHeavyAnimation: true });
   actions.closePortfolio(undefined, { forceOnHeavyAnimation: true });
 
   if (!isHomeTabActive && isWalletTabActive) {
-    actions.selectToken({ slug: undefined }, { forceOnHeavyAnimation: true });
+    actions.selectToken({ tokenId: undefined }, { forceOnHeavyAnimation: true });
     actions.setActiveContentTab({ tab: ContentTab.Overview }, { forceOnHeavyAnimation: true });
 
     if (nfts?.currentCollection) {
@@ -997,6 +1070,7 @@ addActionHandler('switchToAgent', (global: GlobalState, actions) => {
 
   setGlobal({ ...global, portfolioReturnTo: undefined });
 
+  actions.closeNews(undefined, { forceOnHeavyAnimation: true });
   actions.closeExplore(undefined, { forceOnHeavyAnimation: true });
   actions.closeSettings(undefined, { forceOnHeavyAnimation: true });
   actions.closePortfolio(undefined, { forceOnHeavyAnimation: true });
@@ -1014,6 +1088,7 @@ addActionHandler('switchToExplore', (global: GlobalState, actions) => {
   setGlobal({ ...global, portfolioReturnTo: undefined });
 
   actions.closeAgent(undefined, { forceOnHeavyAnimation: true });
+  actions.closeNews(undefined, { forceOnHeavyAnimation: true });
   actions.closeSettings(undefined, { forceOnHeavyAnimation: true });
   actions.closePortfolio(undefined, { forceOnHeavyAnimation: true });
   actions.openExplore(undefined, { forceOnHeavyAnimation: true });
@@ -1023,7 +1098,7 @@ addActionHandler('switchToMarket', (global: GlobalState, actions) => {
   if (global.isMarketOpen) {
     setGlobal({ ...global, marketSectionId: undefined });
 
-    if (global.marketTokenSlug && selectCurrentAccountState(global)?.currentTokenSlug === global.marketTokenSlug) {
+    if (global.marketTokenId && selectCurrentAccountState(global)?.currentTokenId === global.marketTokenId) {
       actions.closeTokenActivity(undefined, { forceOnHeavyAnimation: true });
     }
     return;
@@ -1033,7 +1108,15 @@ addActionHandler('switchToMarket', (global: GlobalState, actions) => {
   actions.openMarket(undefined, { forceOnHeavyAnimation: true });
 });
 
+addActionHandler('switchToNews', (global: GlobalState, actions) => {
+  if (global.isNewsOpen) return;
+
+  closeOtherSections(global, actions);
+  actions.openNews(undefined, { forceOnHeavyAnimation: true });
+});
+
 addActionHandler('switchToFutures', (global: GlobalState, actions) => {
+  if (!selectIsFuturesEnabled(global)) return undefined;
   if (global.isFuturesOpen) return updatePerpsNavigation(global, { screen: 'home' });
 
   // A screen opened from the Wallet screen belongs to it, so Futures does not open on it
@@ -1046,8 +1129,21 @@ addActionHandler('switchToFutures', (global: GlobalState, actions) => {
   return undefined;
 });
 
+addActionHandler('switchToAddon', (global: GlobalState, actions, payload) => {
+  const addon = getUiAddon();
+  if (!addon?.isEnabled(global)) return undefined;
+  // The tab of an open addon goes back to its home, where the addon opened from the wallet starts too
+  if (global.isAddonOpen) return addon.onTabReset?.(global);
+  if (payload?.isFromWallet && addon.onTabReset) global = addon.onTabReset(global);
+
+  closeOtherSections(global, actions);
+  actions.openAddon(undefined, { forceOnHeavyAnimation: true });
+  return undefined;
+});
+
 addActionHandler('switchToSettings', (global: GlobalState, actions) => {
   actions.closeAgent(undefined, { forceOnHeavyAnimation: true });
+  actions.closeNews(undefined, { forceOnHeavyAnimation: true });
   actions.closeExplore(undefined, { forceOnHeavyAnimation: true });
   actions.closePortfolio(undefined, { forceOnHeavyAnimation: true });
   actions.openSettings(undefined, { forceOnHeavyAnimation: true });
@@ -1059,6 +1155,7 @@ addActionHandler('switchToPortfolio', (global: GlobalState, actions) => {
   if (isPortfolioOpen) return;
 
   actions.closeAgent(undefined, { forceOnHeavyAnimation: true });
+  actions.closeNews(undefined, { forceOnHeavyAnimation: true });
   actions.closeExplore(undefined, { forceOnHeavyAnimation: true });
   actions.closeSettings(undefined, { forceOnHeavyAnimation: true });
   actions.openPortfolio(undefined, { forceOnHeavyAnimation: true });
@@ -1099,6 +1196,7 @@ function closeOtherSections(global: GlobalState, actions: ReturnType<typeof getA
   setGlobal({ ...global, portfolioReturnTo: undefined });
 
   actions.closeAgent(undefined, { forceOnHeavyAnimation: true });
+  actions.closeNews(undefined, { forceOnHeavyAnimation: true });
   actions.closeExplore(undefined, { forceOnHeavyAnimation: true });
   actions.closeSettings(undefined, { forceOnHeavyAnimation: true });
   actions.closePortfolio(undefined, { forceOnHeavyAnimation: true });

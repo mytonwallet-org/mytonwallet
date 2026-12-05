@@ -101,13 +101,13 @@ public struct ExplainedSwapFee: Equatable, Hashable, Codable, Sendable {
 
 public func explainSwapFee(_ input: ExplainSwapFeeInput) -> ExplainedSwapFee {
     let tokenIn = input.tokenIn
-    let nativeToken = TokenStore.tokens[tokenIn.nativeTokenSlug]
-    let nativeDecimals = nativeToken?.decimals ?? 0
-    let networkFee = input.networkFee.map { doubleToBigInt($0.value, decimals: nativeDecimals) }
-    let realNetworkFee = input.realNetworkFee.map { doubleToBigInt($0.value, decimals: nativeDecimals) }
+    let nativeToken = TokenStore.tokens[tokenIn.nativeTokenId]
+    let nativeDecimals = nativeToken?.decimals ?? tokenIn.chain.nativeToken.decimals
+    let networkFee = input.networkFee?.bigintAmount(decimals: nativeDecimals)
+    let realNetworkFee = input.realNetworkFee?.bigintAmount(decimals: nativeDecimals)
     let isStarsDiesel = input.dieselStatus == .starsFee
     let dieselDecimals = isStarsDiesel ? 0 : tokenIn.decimals
-    let dieselFee = input.dieselFee.map { doubleToBigInt($0.value, decimals: dieselDecimals) }
+    let dieselFee = input.dieselFee?.bigintAmount(decimals: dieselDecimals)
     let nativeTokenInBalance = input.nativeTokenInBalance
     let excessFee: BigInt? = if let networkFee, let realNetworkFee {
         max(.zero, networkFee - realNetworkFee)
@@ -123,6 +123,9 @@ public func explainSwapFee(_ input: ExplainSwapFeeInput) -> ExplainedSwapFee {
         dieselStatus: input.dieselStatus,
         nativeTokenInBalance: nativeTokenInBalance
     ) {
+        if tokenIn.chain.isEvm {
+            return explainPaymasterSwapFee(networkFee: networkFee, dieselFee: dieselFee)
+        }
         return explainGaslessSwapFee(
             networkFee: networkFee,
             realNetworkFee: realNetworkFee,
@@ -141,30 +144,23 @@ public func explainSwapFee(_ input: ExplainSwapFeeInput) -> ExplainedSwapFee {
 }
 
 public func getMaxSwapAmount(_ input: MaxSwapAmountInput) -> BigInt? {
-    if let maxAmountFromBackend = input.maxAmountFromBackend {
-        return maxAmountFromBackend
-    }
-
-    guard input.swapType.cexTopology != .toWallet, let tokenBalance = input.tokenBalance else {
-        return nil
-    }
-
-    var maxAmount = tokenBalance
+    guard input.swapType.cexTopology != .toWallet else { return nil }
+    guard var maxAmount = input.tokenBalance else { return input.maxAmountFromBackend }
 
     if let fullNetworkFee = input.fullNetworkFee {
-        guard let tokenIn = input.tokenIn else {
-            return nil
-        }
-
-        if input.swapType.route == .cex {
+        guard let tokenIn = input.tokenIn else { return nil }
+        // EVM paymasters charge the selling token on top of the quoted input. TON quotes include diesel.
+        if input.swapType.route == .cex || tokenIn.chain.isEvm {
             maxAmount -= fullNetworkFee.token ?? .zero
         }
-
-        if tokenIn.isNative {
+        if tokenIn.isNative, input.maxAmountFromBackend == nil {
             maxAmount -= fullNetworkFee.native ?? .zero
         }
     }
 
+    if let quotedMax = input.maxAmountFromBackend {
+        maxAmount = min(maxAmount, quotedMax)
+    }
     return max(.zero, maxAmount)
 }
 
@@ -189,6 +185,22 @@ private func explainGasfullSwapFee(
     if let networkFee, let realNetworkFee {
         result.excessFee = max(.zero, networkFee - realNetworkFee)
     }
+    return result
+}
+
+/// An EVM diesel is a paymaster that takes the whole network fee in the sold token, so the native balance pays none of
+/// it. The diesel is quoted with a reserve, so the paymaster takes less. A TON diesel pays only what the balance lacks.
+private func explainPaymasterSwapFee(networkFee: BigInt?, dieselFee: BigInt?) -> ExplainedSwapFee {
+    // No excess fee: the paymaster charges the token it spent, nothing returns as the native token
+    var result = ExplainedSwapFee(isGasless: true)
+    guard let networkFee, let dieselFee else {
+        return result
+    }
+    let terms = MFee.FeeTerms(token: dieselFee, native: nil, stars: nil)
+    result.fullFee = .init(precision: .lessThan, terms: terms, networkTerms: terms)
+    result.realFee = result.fullFee
+    result.fullNetworkFee = .init(precision: .lessThan, terms: terms, nativeSum: networkFee)
+    result.realNetworkFee = result.fullNetworkFee
     return result
 }
 

@@ -9,6 +9,34 @@ import WalletResources
 
 @Suite @MainActor
 struct PerpsHomeViewportTests {
+    @Test func accountNoticeKeepsItsHeightWhileScrollingUnderTheTabBar() throws {
+        try withDependencies { $0.context = .live } operation: {
+            let data = PerpsHomeDisplayData(positions: .init(accountID: "wallet", totalValue: .fromDouble(0, .USD),
+                profitLoss: .init("$0"), positions: []), accountNotice: lang("PerpsRequiresMultichainWallet"), activities: makeActivities())
+            let controller = PerpsHomeVC(data: data) { _ in }
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+            controller.additionalSafeAreaInsets.top = 116
+            window.rootViewController = controller
+            window.isHidden = false
+            defer { window.isHidden = true }
+            window.layoutIfNeeded()
+            controller.updateScrollInsets(controller.view.safeAreaInsets, layoutMargins: controller.view.layoutMargins)
+            window.layoutIfNeeded()
+            let collection = try #require(controller.view.subviews.first { $0 is UICollectionView } as? UICollectionView)
+            let index = IndexPath(item: 0, section: 0)
+            let initialHeight = try #require(collection.layoutAttributesForItem(at: index)).size.height
+            let top = -collection.adjustedContentInset.top
+            for distance: CGFloat in [0, 16, 32, 48, 64] {
+                let offset = top + distance
+                collection.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
+                collection.layoutIfNeeded()
+                let frame = try #require(collection.layoutAttributesForItem(at: index)).frame
+                #expect(frame.height == initialHeight)
+                #expect(abs(collection.contentOffset.y - offset) < 1)
+            }
+        }
+    }
+
     @Test func operationBannerFitsItsMessageAndProvidesSeparateStatusAndDismissActions() throws {
         try withDependencies { $0.context = .live } operation: {
             _ = WalletResourcesBundle.bundle.load()
@@ -28,7 +56,7 @@ struct PerpsHomeViewportTests {
             controller.view.frame = CGRect(x: 0, y: 0, width: 320, height: 874)
             controller.view.layoutIfNeeded()
             let collection = try #require(controller.view.subviews.first { $0 is UICollectionView } as? UICollectionView)
-            let cell = try #require(collection.visibleCells.first { $0.accessibilityIdentifier == "perps.operation.banner" } as? UICollectionViewListCell)
+            let cell = try #require(collection.visibleCells.first { $0.accessibilityIdentifier == "futures_home_operation_banner" } as? UICollectionViewListCell)
             let configuration = try #require(cell.contentConfiguration as? UIListContentConfiguration)
             #expect(configuration.text == "Open Position · BTC")
             #expect(configuration.secondaryText == message)
@@ -36,7 +64,7 @@ struct PerpsHomeViewportTests {
             let index = try #require(collection.indexPath(for: cell))
             collection.delegate?.collectionView?(collection, didSelectItemAt: index)
             #expect(selected)
-            let dismiss = try #require(descendants(cell).compactMap { $0 as? UIButton }.first { $0.accessibilityIdentifier == "perps.operation.dismiss" })
+            let dismiss = try #require(descendants(cell).compactMap { $0 as? UIButton }.first { $0.accessibilityIdentifier == "futures_home_operation_dismiss" })
             dismiss.sendActions(for: .touchUpInside)
             #expect(dismissed)
             #expect(collection.numberOfSections == 0)
@@ -45,12 +73,8 @@ struct PerpsHomeViewportTests {
 
     @Test func parentInsetsWorkWithoutInheritedSafeAreaAndPreserveScrollPosition() throws {
         try withDependencies { $0.context = .live } operation: {
-            let activities = (0..<20).map {
-                PerpsTradeActivity(id: "fill-\($0)", event: .opened, title: "Opened BTC", badge: "Long",
-                                   date: "Oct 25 · 12:00", amount: .init("0.1 BTC"), detail: "Trade Size")
-            }
             let controller = PerpsHomeVC(data: .init(positions: .init(accountID: "wallet", totalValue: .fromDouble(0, .USD),
-                profitLoss: .init("$0"), positions: []), activities: activities), onAction: { _ in })
+                profitLoss: .init("$0"), positions: []), activities: makeActivities()), onAction: { _ in })
             controller.loadViewIfNeeded()
             controller.view.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
             #expect(controller.view.safeAreaInsets == .zero)
@@ -60,8 +84,9 @@ struct PerpsHomeViewportTests {
             controller.endAppearanceTransition()
             let collection = try #require(controller.view.subviews.first { $0 is UICollectionView } as? UICollectionView)
             #expect(collection.frame == controller.view.bounds)
-            #expect(collection.adjustedContentInset == .init(top: 116, left: 0, bottom: 130, right: 0))
-            #expect(collection.contentOffset.y == -116)
+            // The first card stands 3 pt below the tabs, as the Agent's pinned digests do
+            #expect(collection.adjustedContentInset == .init(top: 119, left: 0, bottom: 130, right: 0))
+            #expect(collection.contentOffset.y == -119)
             collection.contentOffset.y = 100
             controller.updateScrollInsets(.init(top: 132, left: 0, bottom: 80, right: 0), layoutMargins: .init(top: 0, left: 20, bottom: 0, right: 20))
             #expect(collection.contentOffset.y == 100)
@@ -81,12 +106,8 @@ struct PerpsHomeViewportTests {
     func parentSideInsetsDoNotCreateHorizontalScrollRange(size: CGSize, insets: UIEdgeInsets) throws {
         try withDependencies { $0.context = .live } operation: {
             _ = WalletResourcesBundle.bundle.load()
-            let activities = (0..<20).map {
-                PerpsTradeActivity(id: "fill-\($0)", event: .opened, title: "Opened BTC", badge: "Long",
-                                  date: "Oct 25 · 12:00", amount: .init("0.1 BTC"), detail: "Trade Size")
-            }
             let controller = PerpsHomeVC(data: .init(positions: .init(accountID: "wallet", totalValue: .fromDouble(0, .USD),
-                profitLoss: .init("$0"), positions: []), activities: activities, showsOnboarding: true), onAction: { _ in })
+                profitLoss: .init("$0"), positions: []), activities: makeActivities(), showsOnboarding: true), onAction: { _ in })
             controller.loadViewIfNeeded()
             controller.view.frame = CGRect(origin: .zero, size: size)
             let margins = UIEdgeInsets(top: 0, left: max(20, insets.left), bottom: 0, right: max(20, insets.right))
@@ -105,7 +126,7 @@ struct PerpsHomeViewportTests {
             #expect(banner.frame.maxX == size.width - margins.right)
             let visibleBannerFrame = collection.convert(banner.frame, to: controller.view)
             #expect(visibleBannerFrame.minY >= 16)
-            if insets.top > 0 { #expect(visibleBannerFrame.minY == insets.top) }
+            if insets.top > 0 { #expect(visibleBannerFrame.minY == insets.top + 3) }
             #expect(collection.contentSize.height > collection.bounds.height)
             #expect(collection.contentOffset.x == -collection.adjustedContentInset.left)
 
@@ -199,6 +220,13 @@ struct PerpsHomeViewportTests {
             #expect(updatedGridFrame.minX == margins.right)
             #expect(updatedGridFrame.maxX == size.width - margins.left)
             #expect(collection.contentSize.width == collection.bounds.width)
+        }
+    }
+
+    private func makeActivities() -> [PerpsTradeActivity] {
+        (0..<20).map {
+            PerpsTradeActivity(id: "fill-\($0)", event: .opened, title: "Opened BTC", badge: "Long",
+                               date: "Oct 25 · 12:00", amount: .init("0.1 BTC"), detail: "Trade Size")
         }
     }
 

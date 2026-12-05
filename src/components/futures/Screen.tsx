@@ -6,30 +6,32 @@ import buildClassName from '../../util/buildClassName';
 import useScrolledState from '../../hooks/useScrolledState';
 
 import BackHeader from '../common/BackHeader';
+import OperationBanner from './OperationBanner';
 
 import styles from './Futures.module.scss';
 
 interface OwnProps {
   title: TeactNode;
-  bodyClassName?: string;
-  /** Stays in place over the scrolling body */
-  overlay?: TeactNode;
   children: TeactNode;
+  bodyClassName?: string;
+  /** The Futures screen, whose operation banners it shows. Addon screens reuse the layout without them. */
+  screen?: 'market' | 'position' | 'section';
+  assetId?: string;
   onBackClick: NoneToVoidFunction;
 }
 
 function Screen({
-  title, bodyClassName, overlay, children, onBackClick,
+  title, children, bodyClassName, screen, assetId, onBackClick,
 }: OwnProps) {
   const { isScrolled, handleScroll } = useScrolledState();
 
   return (
     <div className={styles.screen}>
       <BackHeader title={title} withNotchOnScroll isScrolled={isScrolled} onBackClick={onBackClick} />
-      <div className={buildClassName(styles.body, 'custom-scroll', bodyClassName)} onScroll={handleScroll}>
+      <div className={buildClassName(styles.body, bodyClassName, 'custom-scroll')} onScroll={handleScroll}>
+        {screen && <OperationBanner screen={screen} assetId={assetId} className={styles.tradeBlockNotice} />}
         {children}
       </div>
-      {overlay}
     </div>
   );
 }

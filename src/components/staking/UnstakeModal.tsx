@@ -16,12 +16,14 @@ import {
 import renderText from '../../global/helpers/renderText';
 import {
   selectAccountStakingState,
+  selectAccountState,
   selectCurrentAccount,
   selectCurrentAccountId,
   selectCurrentAccountTokens,
   selectHasMultipleAccounts,
-  selectIsCurrentAccountViewMode,
+  selectIsCurrentAccountReadOnly,
 } from '../../global/selectors';
+import { getAssetAmountFractionDigits } from '../../util/assetPrecision';
 import { getDoesUsePinPad } from '../../util/biometrics';
 import buildClassName from '../../util/buildClassName';
 import { formatRelativeHumanDateTime } from '../../util/dateFormat';
@@ -30,7 +32,7 @@ import { getTonStakingFees } from '../../util/fee/getTonOperationFees';
 import { formatCurrency } from '../../util/formatNumber';
 import { getIsViewAccountDisabled } from '../../util/isViewAccount';
 import resolveSlideTransitionName from '../../util/resolveSlideTransitionName';
-import { getIsLongUnstake, getUnstakeTime } from '../../util/staking';
+import { getIsLongUnstake, getUnstakeableBalance, getUnstakeTime } from '../../util/staking';
 import { getIsMobileTelegramApp } from '../../util/windowEnvironment';
 import { ANIMATED_STICKERS_PATHS } from '../ui/helpers/animatedAssets';
 
@@ -69,6 +71,7 @@ type StateProps = GlobalState['currentStaking'] & {
   isNominators?: boolean;
   theme: Theme;
   stakingState?: ApiStakingState;
+  isLongUnstakeRequested?: boolean;
   isSensitiveDataHidden?: true;
   accountId?: string;
   accountTitle?: string;
@@ -99,6 +102,7 @@ function UnstakeModal({
   amount,
   mfaRequestHash,
   stakingState,
+  isLongUnstakeRequested,
   isSensitiveDataHidden,
   accountId,
   accountTitle,
@@ -117,25 +121,26 @@ function UnstakeModal({
 
   const {
     type: stakingType,
-    tokenSlug,
-    balance: stakingBalance,
+    tokenId,
   } = stakingState ?? {};
+  const unstakeableBalance = stakingState && getUnstakeableBalance(stakingState);
 
   const lang = useLang();
   const isOpen = IS_OPEN_STATES.has(state);
 
   const { gas: networkFee, real: realFee } = getTonStakingFees(stakingState?.type).unstake;
 
-  const nativeToken = useMemo(() => tokens?.find(({ slug }) => slug === TONCOIN.slug), [tokens]);
+  const nativeToken = useMemo(() => tokens?.find(({ tokenId }) => tokenId === TONCOIN.tokenId), [tokens]);
   const isNativeEnough = nativeToken && nativeToken.amount >= networkFee;
   const instantAvailable = stakingState?.type === 'liquid' ? stakingState.instantAvailable : undefined;
 
   const token = useMemo(() => {
-    return tokenSlug ? tokens?.find(({ slug }) => slug === tokenSlug) : undefined;
-  }, [tokenSlug, tokens]);
+    return tokenId ? tokens?.find((candidate) => candidate.tokenId === tokenId) : undefined;
+  }, [tokenId, tokens]);
 
   const isOnlyFullAmount = isNominators;
-  const [unstakeAmount, setUnstakeAmount] = useState(isOnlyFullAmount ? stakingBalance : undefined);
+  const [inputAmount, setInputAmount] = useState<bigint>();
+  const unstakeAmount = isOnlyFullAmount ? unstakeableBalance : inputAmount;
   const [successUnstakeAmount, setSuccessUnstakeAmount] = useState<bigint | undefined>(undefined);
 
   const unstakeTime = getUnstakeTime(stakingState);
@@ -148,21 +153,29 @@ function UnstakeModal({
 
   const { renderingKey, nextKey, updateNextKey } = useModalTransitionKeys(state, isOpen);
 
-  const isAmountGreaterThanBalance = unstakeAmount !== undefined && (!stakingBalance || unstakeAmount > stakingBalance);
+  const isAmountGreaterThanBalance = unstakeAmount !== undefined
+    && (!unstakeableBalance || unstakeAmount > unstakeableBalance);
   const hasAmountError = isAmountGreaterThanBalance || (unstakeAmount !== undefined && unstakeAmount < 0);
 
   const isInsufficientBalance = error === ApiTransactionDraftError.InsufficientBalance || isAmountGreaterThanBalance;
+  const isInvalidAmount = error === ApiTransactionDraftError.InvalidAmount;
   // `isNativeEnough` is `undefined` until the tokens load, which must not look like a fee shortage
   const isInsufficientFee = isNativeEnough === false;
 
-  const isUnstakeDisabled = !isNativeEnough || isInsufficientBalance || !unstakeAmount;
+  const isUnstakeDisabled = !isNativeEnough || isInsufficientBalance || isInvalidAmount || !unstakeAmount;
+
+  const resetInputAmount = useLastCallback(() => {
+    if (state === StakingState.UnstakeInitial) {
+      setInputAmount(undefined);
+    }
+  });
 
   useEffect(() => {
     if (isOpen) {
       fetchStakingHistory();
-      setUnstakeAmount(isOnlyFullAmount ? stakingBalance : undefined);
+      resetInputAmount();
     }
-  }, [isOpen, fetchStakingHistory, isOnlyFullAmount, stakingBalance]);
+  }, [isOpen, fetchStakingHistory, isOnlyFullAmount, unstakeableBalance]);
 
   useSyncEffect(() => {
     if (unstakeTime) {
@@ -204,6 +217,14 @@ function UnstakeModal({
     setStakingScreen({ state: StakingState.UnstakeInitial });
   });
 
+  const handleAmountChange = useLastCallback((nextAmount?: bigint) => {
+    if (error && state === StakingState.UnstakeInitial) {
+      clearStakingError();
+    }
+
+    setInputAmount(nextAmount);
+  });
+
   const handleStartUnstakeClick = useLastCallback(() => {
     submitStakingInitial({ isUnstaking: true, amount: unstakeAmount });
   });
@@ -227,7 +248,11 @@ function UnstakeModal({
         tokenIn={token}
         withChainIcon
         color="green"
-        text={formatCurrency(toDecimal(unstakeAmount, token.decimals), token.symbol)}
+        text={formatCurrency(
+          toDecimal(unstakeAmount, token.decimals),
+          token.symbol,
+          getAssetAmountFractionDigits(token, toDecimal(unstakeAmount, token.decimals)),
+        )}
         className={!getDoesUsePinPad() ? styles.transactionBanner : undefined}
       />
     );
@@ -238,7 +263,7 @@ function UnstakeModal({
     token,
     baseCurrency,
     isAmountReadonly: isOnlyFullAmount,
-    onAmountChange: setUnstakeAmount,
+    onAmountChange: handleAmountChange,
   });
 
   // Wa want to render just the token name, not a token select button. To achieve that, we rely on the fact that
@@ -261,7 +286,11 @@ function UnstakeModal({
         });
       } else if (instantAvailable) {
         content = lang('$unstake_up_to_information', {
-          value: formatCurrency(toDecimal(instantAvailable, token.decimals), token.symbol),
+          value: formatCurrency(
+            toDecimal(instantAvailable, token.decimals),
+            token.symbol,
+            getAssetAmountFractionDigits(token, toDecimal(instantAvailable, token.decimals)),
+          ),
         });
       } else {
         content = lang('$fee_value', {
@@ -354,12 +383,12 @@ function UnstakeModal({
           <AmountInput
             {...amountInputProps}
             labelText={lang('Amount to unstake')}
-            maxAmount={stakingBalance}
+            maxAmount={unstakeableBalance}
             token={token}
             allTokens={selectableTokens}
             hasError={hasAmountError}
             hasMaxAmountError={isAmountGreaterThanBalance}
-            isMaxAmountLoading={stakingBalance === undefined || !token}
+            isMaxAmountLoading={unstakeableBalance === undefined || !token}
             isMaxAmountAllMode
             isSensitiveDataHidden={isSensitiveDataHidden}
             renderBottomRight={renderBottomRight}
@@ -377,9 +406,11 @@ function UnstakeModal({
               >
                 {isInsufficientBalance
                   ? lang('Insufficient Balance')
-                  : isInsufficientFee
-                    ? lang('Insufficient Fee')
-                    : lang('Unstake')}
+                  : isInvalidAmount
+                    ? lang('Invalid amount')
+                    : isInsufficientFee
+                      ? lang('Insufficient Fee')
+                      : lang('Unstake')}
               </Button>
             </div>
           )}
@@ -417,7 +448,7 @@ function UnstakeModal({
   }
 
   function renderComplete(isActive: boolean) {
-    const title = getIsMobileTelegramApp() || isLongUnstake
+    const title = getIsMobileTelegramApp() || isLongUnstakeRequested
       ? lang('Unstake Requested')
       : lang('Unstaked');
 
@@ -430,7 +461,7 @@ function UnstakeModal({
 
         <div className={modalStyles.transitionContent}>
           <TransferResult
-            color={!isLongUnstake ? 'green' : undefined}
+            color={!isLongUnstakeRequested ? 'green' : undefined}
             playAnimation={isActive}
             amount={successUnstakeAmount}
             tokenSymbol={token?.symbol}
@@ -438,7 +469,7 @@ function UnstakeModal({
             noSign
           />
 
-          {isLongUnstake && renderUnstakeTimer()}
+          {isLongUnstakeRequested && renderUnstakeTimer()}
 
           <div className={modalStyles.buttons}>
             <Button onClick={cancelStaking} isPrimary>{lang('Close')}</Button>
@@ -538,8 +569,9 @@ export default memo(withGlobal((global): StateProps => {
     isNominators,
     theme: global.settings.theme,
     stakingState,
+    isLongUnstakeRequested: selectAccountState(global, accountId)?.isLongUnstakeRequested,
     isSensitiveDataHidden,
-    isViewMode: selectIsCurrentAccountViewMode(global),
+    isViewMode: selectIsCurrentAccountReadOnly(global),
     accountId,
     accountTitle: selectCurrentAccount(global)?.title,
     hasMultipleAccounts: selectHasMultipleAccounts(global),

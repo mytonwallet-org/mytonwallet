@@ -25,6 +25,7 @@ import {
 import { estimatePerpsDepositNetworkFee } from './perps';
 import { setupActivePolling, setupInactivePolling } from './polling';
 import { buildOnchainSwapTransfer, resolveSwapNeedsBatch, submitOnchainSwapTransfer } from './swap';
+import { estimateEvmSwapNativeFee } from './swapNativeFee';
 import { fetchTransactionById } from './transactionInfo';
 import {
   checkTransactionDraft,
@@ -96,6 +97,7 @@ class EVMChainSdk<T extends EVMChain> implements ChainSdk<T> {
   submitOnchainSwapTransfer = this.#bindChain(submitOnchainSwapTransfer);
   resolveSwapNeedsBatch = this.#bindChain(resolveSwapNeedsBatch);
   estimateSwapDiesel = this.#bindChain(estimateEvmSwapDiesel);
+  estimateSwapNativeFee = this.#bindChain(estimateEvmSwapNativeFee);
 
   fetchPrivateKeyString = this.#bindChain(fetchPrivateKeyString);
 

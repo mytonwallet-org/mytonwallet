@@ -15,12 +15,12 @@ struct WalletCoreTokenSearchTests {
     func `chain terms complete a token match without promoting chain-only results`(query: String) throws {
         let documents = WalletCoreTokenSearchDocuments.documents(
             tokens: [ether, tonUSDT, ethereumUSDT],
-            balances: [MTokenBalance(tokenSlug: tonUSDT.slug, balance: 100, isStaking: false)],
-            trackedTokenSlugs: []
+            balances: [MTokenBalance(tokenId: tonUSDT.tokenId, balance: 100, isStaking: false)],
+            trackedTokenIds: []
         )
         let hits = UniversalSearchEngine().search(query, in: documents)
 
-        #expect(hits.first?.id == WalletCoreTokenSearchDocuments.entityID(tokenSlug: ethereumUSDT.slug))
+        #expect(hits.first?.id == WalletCoreTokenSearchDocuments.entityID(tokenId: ethereumUSDT.tokenId))
         let hit = try #require(hits.first)
         #expect(hit.match.matchedTermCount == 2)
         #expect(hit.match.totalTermCount == 2)
@@ -33,12 +33,12 @@ struct WalletCoreTokenSearchTests {
         let chainOnly = token("ethereum-usdc", name: "USD Coin", symbol: "USDC", chain: .ethereum)
         let documents = WalletCoreTokenSearchDocuments.documents(
             tokens: [chainOnly, ether],
-            balances: [MTokenBalance(tokenSlug: chainOnly.slug, balance: 100, isStaking: false)],
-            trackedTokenSlugs: [chainOnly.slug]
+            balances: [MTokenBalance(tokenId: chainOnly.tokenId, balance: 100, isStaking: false)],
+            trackedTokenIds: [chainOnly.tokenId]
         )
         let hits = UniversalSearchEngine().search(query, in: documents)
 
-        #expect(hits.map(\.id) == [ether, chainOnly].map { WalletCoreTokenSearchDocuments.entityID(tokenSlug: $0.slug) })
+        #expect(hits.map(\.id) == [ether, chainOnly].map { WalletCoreTokenSearchDocuments.entityID(tokenId: $0.tokenId) })
         #expect(hits.last?.rank.relevanceBand == .weak)
     }
 
@@ -47,19 +47,19 @@ struct WalletCoreTokenSearchTests {
         let defaults = UserDefaults(suiteName: UUID().uuidString)!
         let store = WalletCoreSearchInteractionStore(userDefaults: defaults, storageKey: "test")
         let tokens = [ether, tonUSDT, ethereumUSDT]
-        let balances = [MTokenBalance(tokenSlug: tonUSDT.slug, balance: 1, isStaking: false)]
+        let balances = [MTokenBalance(tokenId: tonUSDT.tokenId, balance: 1, isStaking: false)]
         let account = MAccount(
             id: "wallet", title: "Wallet", type: .mnemonic,
             byChain: [.ton: AccountChain(address: "EQ-test"), .ethereum: AccountChain(address: "0x-test")]
         )
         let documents = WalletCoreTokenSearchSource.documents(input: .init(
-            account: account, tokens: tokens, balances: balances, trackedTokenSlugs: [ether.slug]
+            account: account, tokens: tokens, balances: balances, trackedTokenIds: [ether.tokenId]
         ))
         var search = WalletCoreTokenSearch(interactionStore: store)
-        search.update(accountID: account.id, tokens: tokens, balances: balances, trackedTokenSlugs: [ether.slug])
+        search.update(accountID: account.id, tokens: tokens, balances: balances, trackedTokenIds: [ether.tokenId])
 
         let expected = UniversalSearchEngine().search(query, in: documents).compactMap {
-            $0.document.attributeValue(for: WalletCoreSearchAttributeKey.tokenSlug)
+            $0.document.attributeValue(for: WalletCoreSearchAttributeKey.tokenId)
         }
         #expect(!expected.isEmpty)
         #expect(search.search(query) == expected)
@@ -68,9 +68,9 @@ struct WalletCoreTokenSearchTests {
     @Test
     func `picker candidates include crosschain assets and deduplicate wallet and catalog entries`() {
         var search = WalletCoreTokenSearch()
-        search.update(accountID: "ton-only", tokens: [ether, ether, tonUSDT], balances: [], trackedTokenSlugs: [])
+        search.update(accountID: "ton-only", tokens: [ether, ether, tonUSDT], balances: [], trackedTokenIds: [])
 
-        #expect(search.search("ethereum") == [ether.slug])
+        #expect(search.search("ethereum") == [ether.tokenId])
         #expect(search.search("").isEmpty)
         #expect(search.search("  ").isEmpty)
     }
@@ -78,17 +78,17 @@ struct WalletCoreTokenSearchTests {
     @Test
     func `updates remove ineligible tokens and refresh held-token ranking`() {
         var search = WalletCoreTokenSearch()
-        search.update(accountID: "test", tokens: [tonUSDT, ethereumUSDT], balances: [], trackedTokenSlugs: [])
-        #expect(search.search("usdt").first == ethereumUSDT.slug)
+        search.update(accountID: "test", tokens: [tonUSDT, ethereumUSDT], balances: [], trackedTokenIds: [])
+        #expect(search.search("usdt").first == ethereumUSDT.tokenId)
 
         search.update(
             accountID: "test", tokens: [tonUSDT, ethereumUSDT],
-            balances: [MTokenBalance(tokenSlug: tonUSDT.slug, balance: 1, isStaking: false)], trackedTokenSlugs: []
+            balances: [MTokenBalance(tokenId: tonUSDT.tokenId, balance: 1, isStaking: false)], trackedTokenIds: []
         )
-        #expect(search.search("usdt").first == tonUSDT.slug)
+        #expect(search.search("usdt").first == tonUSDT.tokenId)
 
-        search.update(accountID: "test", tokens: [ethereumUSDT], balances: [], trackedTokenSlugs: [])
-        #expect(search.search("usdt") == [ethereumUSDT.slug])
+        search.update(accountID: "test", tokens: [ethereumUSDT], balances: [], trackedTokenIds: [])
+        #expect(search.search("usdt") == [ethereumUSDT.tokenId])
     }
 
     @Test
@@ -98,13 +98,33 @@ struct WalletCoreTokenSearchTests {
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let store = WalletCoreSearchInteractionStore(userDefaults: defaults, storageKey: "test")
         var search = WalletCoreTokenSearch(interactionStore: store)
-        search.recordSelection(tokenSlug: tonUSDT.slug, accountID: "first")
-        search.update(accountID: "first", tokens: [ether, tonUSDT, ethereumUSDT], balances: [], trackedTokenSlugs: [])
-        #expect(search.search("usdt").first == tonUSDT.slug)
-        #expect(store.records(scopeID: "first").first?.entityID == WalletCoreTokenSearchDocuments.entityID(tokenSlug: tonUSDT.slug))
+        search.recordSelection(tokenId: tonUSDT.tokenId, accountID: "first")
+        search.update(accountID: "first", tokens: [ether, tonUSDT, ethereumUSDT], balances: [], trackedTokenIds: [])
+        #expect(search.search("usdt").first == tonUSDT.tokenId)
+        #expect(store.records(scopeID: "first").first?.entityID == WalletCoreTokenSearchDocuments.entityID(tokenId: tonUSDT.tokenId))
 
-        search.update(accountID: "second", tokens: [ether, tonUSDT, ethereumUSDT], balances: [], trackedTokenSlugs: [])
-        #expect(search.search("usdt").first == ethereumUSDT.slug)
+        search.update(accountID: "second", tokens: [ether, tonUSDT, ethereumUSDT], balances: [], trackedTokenIds: [])
+        #expect(search.search("usdt").first == ethereumUSDT.tokenId)
+    }
+
+    @Test
+    func `search history drops legacy token selections and keeps current selections`() {
+        let suiteName = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let records = """
+        [
+            {"entityID":"token:ton-usdt-legacy","lastSelectedAt":1,"selectionCount":1},
+            {"entityID":"token:ton:native","lastSelectedAt":2,"selectionCount":1},
+            {"entityID":"collectible:nft","lastSelectedAt":3,"selectionCount":1}
+        ]
+        """
+        defaults.set(Data(records.utf8), forKey: "test.Zmlyc3Q")
+
+        let store = WalletCoreSearchInteractionStore(userDefaults: defaults, storageKey: "test")
+        #expect(Set(store.records(scopeID: "first").map(\.entityID)) == [
+            SearchEntityID("token:ton:native"), SearchEntityID("collectible:nft"),
+        ])
     }
 
     @Test
@@ -113,13 +133,13 @@ struct WalletCoreTokenSearchTests {
         var addressedToken = ethereumUSDT
         addressedToken.tokenAddress = address
         var search = WalletCoreTokenSearch()
-        search.update(accountID: "test", tokens: [addressedToken, ether], balances: [], trackedTokenSlugs: [])
+        search.update(accountID: "test", tokens: [addressedToken, ether], balances: [], trackedTokenIds: [])
 
-        #expect(search.search(address) == [addressedToken.slug])
+        #expect(search.search(address) == [addressedToken.tokenId])
         #expect(search.search(String(address.dropLast())).isEmpty)
     }
 }
 
-private func token(_ slug: String, name: String, symbol: String, chain: ApiChain) -> ApiToken {
-    ApiToken(slug: slug, name: name, symbol: symbol, decimals: 6, chain: chain)
+private func token(_ tokenId: String, name: String, symbol: String, chain: ApiChain) -> ApiToken {
+    ApiToken(tokenId: tokenId, name: name, symbol: symbol, decimals: 6, chain: chain)
 }

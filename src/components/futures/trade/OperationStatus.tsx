@@ -2,13 +2,14 @@ import React, { memo, useMemo } from '../../../lib/teact/teact';
 import { getActions, withGlobal } from '../../../global';
 
 import type { ApiPerpsFill, ApiPerpsMarketAsset, ApiPerpsOperation } from '../../../api/types';
-import type { PerpsTradeState } from '../../../global/types';
+import type { PerpsCurrency, PerpsTradeState } from '../../../global/types';
 
 import { findPerpsOperationFill, isPerpsWithdrawalRejected } from '../../../global/helpers/perps';
 import {
   isPerpsOperationBlocking,
   selectCurrentAccountPerps,
   selectCurrentAccountPerpsOperation,
+  selectPerpsCurrency,
 } from '../../../global/selectors';
 import buildClassName from '../../../util/buildClassName';
 import { formatShortDay } from '../../../util/dateFormat';
@@ -20,7 +21,6 @@ import {
   getOperationMessage,
 } from '../helpers/formatPerps';
 
-import useFlag from '../../../hooks/useFlag';
 import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
 import usePerpsOperationRefresh from '../hooks/usePerpsOperationRefresh';
@@ -28,10 +28,10 @@ import usePerpsOperationRefresh from '../hooks/usePerpsOperationRefresh';
 import Button from '../../ui/Button';
 import ModalFooter from '../../ui/ModalFooter';
 import ModalHeader from '../../ui/ModalHeader';
-import Spinner from '../../ui/Spinner';
 import WarningMessage from '../../ui/WarningMessage';
 import DetailRow from '../DetailRow';
 import ErrorText from './ErrorText';
+import StatusHeader from './StatusHeader';
 import TransferId from './TransferId';
 import WithdrawalDetails from './WithdrawalDetails';
 
@@ -46,17 +46,17 @@ interface OwnProps {
 interface StateProps {
   operation?: ApiPerpsOperation;
   fills?: ApiPerpsFill[];
+  currency: PerpsCurrency;
 }
 
 function OperationStatus({
-  trade, asset, operation, fills,
+  trade, asset, operation, fills, currency,
 }: OwnProps & StateProps) {
   const {
-    cancelPerpsTrade, acknowledgePerpsOperation, preparePerpsWithdrawal, hidePerpsOperationBanner, openPerpsActivity,
+    cancelPerpsTrade, preparePerpsWithdrawal, hidePerpsOperationBanner, openPerpsActivity, startPerpsBalanceWithdrawal,
   } = getActions();
   const lang = useLang();
 
-  const [isAcknowledging, startAcknowledging] = useFlag();
   const symbol = asset?.symbol ?? '';
 
   const operationFill = useMemo(() => operation && findPerpsOperationFill(operation, fills), [fills, operation]);
@@ -64,21 +64,18 @@ function OperationStatus({
   // the market in the loaded catalogue.
   const fill = operationFill?.eventKind && operationFill.coin === asset?.name ? operationFill : undefined;
 
-  const handleRefresh = usePerpsOperationRefresh(operation, Boolean(operationFill));
+  const { refresh: handleRefresh, canRefresh } = usePerpsOperationRefresh(operation, Boolean(operationFill));
 
-  // The user has seen the status, so the banner of the operation hides until its state changes
   const handleClose = useLastCallback(() => {
-    if (operation) hidePerpsOperationBanner({ operationId: operation.id });
+    if (operation && operation.kind !== 'withdraw' && operation.state !== 'running' && operation.state !== 'unknown') {
+      hidePerpsOperationBanner({ operationId: operation.id });
+    }
     cancelPerpsTrade();
   });
 
   const handleDetailsClick = useLastCallback(() => {
     cancelPerpsTrade();
     openPerpsActivity({ fill: fill! });
-  });
-
-  const handleAcknowledge = useLastCallback(() => {
-    acknowledgePerpsOperation({ operationId: operation!.id });
   });
 
   const handleWithdraw = useLastCallback(() => {
@@ -88,13 +85,15 @@ function OperationStatus({
   if (!operation) return undefined;
 
   const { state } = operation;
-  const isUnknown = state === 'unknown' && operation.acknowledgedAt === undefined;
   const isBalanceWithdrawal = operation.kind === 'withdraw';
   const isAttentionNeeded = operation.error === 'PerpsPartialFill' || isPerpsWithdrawalRejected(operation);
   const isDone = state === 'completed' && !isAttentionNeeded;
 
   function renderWithdrawalDetails(current: ApiPerpsOperation) {
     const { balanceWithdrawal } = current;
+    const status = state === 'running' ? 'In Progress'
+      : state === 'failed' ? 'Failed'
+        : state === 'completed' ? 'PerpsWithdrawalCompleted' : 'PerpsWithdrawalNotConfirmedTitle';
 
     return (
       <>
@@ -103,14 +102,11 @@ function OperationStatus({
           {balanceWithdrawal && state !== 'failed' && (
             <DetailRow label={lang('You Receive')} value={formatPerpsUsdc(balanceWithdrawal.receiveAmount)} />
           )}
+          <DetailRow label={lang('Status')} value={lang(status)} />
           <DetailRow label={lang('Date')} value={formatShortDay(lang.code!, current.createdAt, true)} />
         </div>
-        {balanceWithdrawal && (
-          <div className={styles.cardGroup}>
-            <WithdrawalDetails withdrawal={balanceWithdrawal} />
-            {state === 'completed' && <p className={styles.cardNote}>{lang('PerpsWithdrawalOnItsWay')}</p>}
-          </div>
-        )}
+        {state === 'failed' && <WarningMessage>{lang('PerpsWithdrawalFailedNotice')}</WarningMessage>}
+        {balanceWithdrawal && <WithdrawalDetails withdrawal={balanceWithdrawal} />}
       </>
     );
   }
@@ -130,40 +126,31 @@ function OperationStatus({
           <div className={styles.card}>
             <DetailRow label={lang('Position Size')} value={formatPerpsQuantity(symbol, current.filledSize)} />
             {current.averagePrice !== undefined && (
-              <DetailRow label={lang('Price')} value={formatPerpsMoney(current.averagePrice)} />
+              <DetailRow label={lang('Price')} value={formatPerpsMoney(current.averagePrice, currency)} />
             )}
           </div>
         )}
         {current.depositTxHash && (
           <div className={styles.card}>
-            <TransferId hash={current.depositTxHash} />
+            <TransferId hash={current.depositTxHash} chain={current.depositChain} />
           </div>
         )}
       </>
     );
   }
 
-  // The icon, the title and the message of the state, as on iOS. A done trade with its receipt needs no message.
+  // A done trade with its receipt needs no message
   function renderStatus(current: ApiPerpsOperation) {
     const message = isDone && fill ? undefined : getOperationMessage(lang, current);
-    const iconTone = isDone ? styles.statusIconDone : state === 'failed' ? styles.statusIconFailed : undefined;
 
     return (
-      <div className={styles.status}>
-        {state === 'running' ? (
-          <Spinner className={styles.statusSpinner} />
-        ) : (
-          <span className={buildClassName(styles.statusIcon, iconTone)}>
-            <i className={isDone ? 'icon-check' : 'icon-exclamation'} aria-hidden />
-          </span>
-        )}
-        <h3 className={buildClassName(styles.statusTitle, isDone && styles.positive)}>
-          {isDone
-            ? lang(isBalanceWithdrawal ? 'PerpsWithdrawalCompleted' : 'PerpsCompleted')
-            : lang(isBalanceWithdrawal ? 'PerpsWithdrawalStatus' : 'PerpsOperationStatus')}
-        </h3>
-        {message && <p className={styles.statusText}>{message}</p>}
-      </div>
+      <StatusHeader
+        state={isDone ? 'done' : state === 'running' || state === 'failed' ? state : 'attention'}
+        title={isDone
+          ? lang(isBalanceWithdrawal ? 'PerpsWithdrawalCompleted' : 'PerpsCompleted')
+          : lang(isBalanceWithdrawal ? 'PerpsWithdrawalStatus' : 'PerpsOperationStatus')}
+        message={message}
+      />
     );
   }
 
@@ -179,25 +166,11 @@ function OperationStatus({
         {isBalanceWithdrawal ? renderWithdrawalDetails(operation) : renderTradeDetails(operation)}
 
         {trade.error && <ErrorText error={trade.error} />}
-        {isAcknowledging && (
-          <WarningMessage>
-            {lang(isBalanceWithdrawal ? 'PerpsAcknowledgeWithdrawalUnknown' : 'PerpsAcknowledgeUnknown')}
-          </WarningMessage>
-        )}
 
         <ModalFooter>
           <div className={styles.statusFooter}>
-            <Button isText className={modalStyles.buttonFullWidth} onClick={handleRefresh}>{lang('Refresh')}</Button>
-            {isUnknown && (
-              <Button
-                isPrimary
-                isLoading={trade.isPreparing}
-                isDisabled={trade.isPreparing}
-                className={modalStyles.buttonFullWidth}
-                onClick={isAcknowledging ? handleAcknowledge : startAcknowledging}
-              >
-                {lang('PerpsAllowNewOrders')}
-              </Button>
+            {canRefresh && (
+              <Button isText className={modalStyles.buttonFullWidth} onClick={handleRefresh}>{lang('Refresh')}</Button>
             )}
             {state === 'partial' && (
               <Button
@@ -209,7 +182,12 @@ function OperationStatus({
                 {lang('PerpsWithdrawReleased')}
               </Button>
             )}
-            {!isUnknown && state !== 'partial' && (
+            {isBalanceWithdrawal && state === 'failed' && (
+              <Button isPrimary className={modalStyles.buttonFullWidth} onClick={startPerpsBalanceWithdrawal}>
+                {lang('Retry')}
+              </Button>
+            )}
+            {state !== 'partial' && !(isBalanceWithdrawal && state === 'failed') && (
               fill ? (
                 <Button isPrimary className={modalStyles.buttonFullWidth} onClick={handleDetailsClick}>
                   {lang('Details')}
@@ -231,5 +209,6 @@ export default memo(withGlobal<OwnProps>((global, { trade }): StateProps => {
   return {
     operation: trade.operationId ? selectCurrentAccountPerpsOperation(global, trade.operationId) : undefined,
     fills: selectCurrentAccountPerps(global)?.history?.fills,
+    currency: selectPerpsCurrency(global),
   };
 })(OperationStatus));

@@ -1,10 +1,10 @@
 plugins {
-    id("org.mytonwallet.android.library")
+    id("io.mywallet.android.library")
     alias(libs.plugins.google.devtools.ksp)
 }
 
 android {
-    namespace = "org.mytonwallet.app_air.walletsdk"
+    namespace = "io.mywallet.app_air.walletsdk"
 }
 
 dependencies {

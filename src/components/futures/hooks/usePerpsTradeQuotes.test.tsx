@@ -24,8 +24,12 @@ const loadPerpsTradePreview = jest.fn();
 
 let root: HTMLDivElement;
 
-function TradeQuotes({ trade = TRADE, usdcBalance = 0n }: { trade?: PerpsTradeState; usdcBalance?: bigint }) {
-  usePerpsTradeQuotes(trade, true, usdcBalance, 0n);
+function TradeQuotes({ trade = TRADE, usdcBalance = 0n, depositBalance = 0n }: {
+  trade?: PerpsTradeState;
+  usdcBalance?: bigint;
+  depositBalance?: bigint;
+}) {
+  usePerpsTradeQuotes(trade, true, usdcBalance, 0n, depositBalance);
 
   return undefined;
 }
@@ -60,6 +64,18 @@ describe('usePerpsTradeQuotes', () => {
     expect(loadPerpsTradePreview).toHaveBeenCalledTimes(1);
   });
 
+  it('estimates again when the picked Near Intents token arrives, since its lack stops the refresh', async () => {
+    const trade = { ...TRADE, depositTokenId: 'ton-usdt', error: 'PerpsInsufficientDeposit' } as PerpsTradeState;
+    TeactDOM.render(<TradeQuotes trade={trade} depositBalance={0n} />, root);
+    await pause(400);
+    loadPerpsTradePreview.mockClear();
+
+    TeactDOM.render(<TradeQuotes trade={trade} depositBalance={2_000_000n} />, root);
+    await pause(400);
+
+    expect(loadPerpsTradePreview).toHaveBeenCalledTimes(1);
+  });
+
   it('does not replace a running estimate with a refresh, and refreshes after it ends', async () => {
     jest.useFakeTimers();
     const idleTrade = { ...TRADE, error: undefined };
@@ -73,6 +89,25 @@ describe('usePerpsTradeQuotes', () => {
 
     TeactDOM.render(<TradeQuotes trade={idleTrade} />, root);
     await jest.advanceTimersByTimeAsync(10_500);
+    expect(loadPerpsTradePreview).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries when swap routers are unavailable without changing the draft', async () => {
+    jest.useFakeTimers();
+    const loadingTrade: PerpsTradeState = { ...TRADE, error: undefined, isPreviewLoading: true };
+
+    TeactDOM.render(<TradeQuotes trade={loadingTrade} />, root);
+    await jest.advanceTimersByTimeAsync(400);
+    loadPerpsTradePreview.mockClear();
+
+    const unavailableTrade: PerpsTradeState = {
+      ...loadingTrade, isPreviewLoading: undefined, error: 'Swap routers are unavailable',
+    };
+    TeactDOM.render(<TradeQuotes trade={unavailableTrade} />, root);
+    await jest.advanceTimersByTimeAsync(19_000);
+    expect(loadPerpsTradePreview).not.toHaveBeenCalled();
+
+    await jest.advanceTimersByTimeAsync(1_500);
     expect(loadPerpsTradePreview).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,6 +1,7 @@
 import { Address } from '@ton/core';
 import { JettonMaster, TonClient } from '@ton/ton';
 
+import { APP_VERSION } from '../../config';
 import { safeExecAsync } from '../../util/safeExec';
 import { pause } from '../../util/schedulers';
 import { buildTokenTransferBody, commentToBytes, packBytesAsSnakeCell } from './tonCore';
@@ -10,7 +11,7 @@ interface RemoteToken {
   chain: 'ton' | 'tron';
   name: string;
   symbol: string;
-  slug: string;
+  tokenId: string;
   tokenAddress: string;
   decimals: number;
   keywords?: string[];
@@ -29,7 +30,7 @@ export function fetchKnownTokens(): Promise<RemoteToken[]> {
 
 async function fetchTokensFromApi(): Promise<RemoteToken[]> {
   try {
-    const response = await fetch('https://api.mywallet.io/assets');
+    const response = await fetch('https://api.mywallet.io/assets', { headers: { 'X-App-Version': APP_VERSION } });
     if (!response.ok) {
       throw new Error(`HTTP error! status: ${response.status}`);
     }

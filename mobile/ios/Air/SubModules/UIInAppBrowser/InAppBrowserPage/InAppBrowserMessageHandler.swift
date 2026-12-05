@@ -155,7 +155,7 @@ private struct InAppBrowserMessageContext {
 
     private func handleWindowOpen(_ url: URL) {
         switch resolveInAppBrowserWindowOpenUrlRouting(url) {
-        case .consume, .allow, .ignore:
+        case .consume, .allow, .ignore, .openSystemBrowser, .offerSystemBrowser:
             return
         case .handleDeeplink(let source):
             _ = WalletContextManager.delegate?.handleDeeplink(url: url, source: source)

@@ -13,8 +13,10 @@ import type {
 } from '../../../api/types';
 import type {
   AssetPairs,
+  DieselStatus,
   GlobalState,
 } from '../../types';
+import { ApiTransactionError } from '../../../api/types';
 import { SWAP_ROUTERS_UNAVAILABLE_ERROR, URANUS_PRICE_DRIFT_ERROR } from '../../../api/types/swap';
 import {
   SwapErrorType,
@@ -23,25 +25,32 @@ import {
   SwapType,
 } from '../../types';
 
-import { DEFAULT_SWAP_FIRST_TOKEN_SLUG, DEFAULT_SWAP_SECOND_TOKEN_SLUG, TONCOIN } from '../../../config';
+import { DEFAULT_SWAP_FIRST_TOKEN_ID, DEFAULT_SWAP_SECOND_TOKEN_ID, TONCOIN } from '../../../config';
 import { Big } from '../../../lib/big.js';
-import { parseTxId } from '../../../util/activities';
+import { bigintMax } from '../../../util/bigint';
 import { getDoesUsePinPad } from '../../../util/biometrics';
 import { getChainConfig, getEvmChains, getIsSupportedChain } from '../../../util/chain';
 import { fromDecimal, roundDecimal, toBig, toDecimal } from '../../../util/decimals';
-import { canAffordSwapEstimateVariant, shouldSwapBeGasless } from '../../../util/fee/swapFee';
+import {
+  canAffordSwapEstimateVariant,
+  canCexDepositBeGasless,
+  isPaymasterSwapDiesel,
+  shouldSwapBeGasless,
+} from '../../../util/fee/swapFee';
+import { getDieselTokenAmount, isDieselAvailable } from '../../../util/fee/transferFee';
 import generateUniqueId from '../../../util/generateUniqueId';
+import { vibrateOnError } from '../../../util/haptics';
 import { mapValues, pick } from '../../../util/iteratees';
 import { logDebugError } from '../../../util/logs';
 import { pause, waitFor } from '../../../util/schedulers';
 import { isSwapPairInAccountScope } from '../../../util/swap/isSwapPairValid';
-import { findNativeToken, getChainBySlug, getIsNativeToken, getNativeToken } from '../../../util/tokens';
+import { findNativeToken, getChainByTokenId, getIsNativeToken, getNativeToken } from '../../../util/tokens';
 import { callApi } from '../../../api';
 import { resolveSwapDefaults } from '../../../api/common/swapDefaults';
-import { addActionHandler, getGlobal, setGlobal } from '../..';
-import { resolveSwapAssetId } from '../../helpers';
+import { addActionHandler, getActions, getGlobal, setGlobal } from '../..';
 import { runActivityUpdateInOrder } from '../../helpers/activityUpdateQueue';
 import {
+  getPolledBackendSwapIds,
   selectCexSwapRefreshContextActivities,
   selectPendingBackendSwapActivities,
 } from '../../helpers/cexSwapRefresh';
@@ -89,6 +98,8 @@ const pairsCache: Record<string, { timestamp: number }> = {};
 
 const CACHE_DURATION = 15 * 60 * 1000; // 15 minutes
 const WAIT_FOR_CEX_DEPOSIT_ADDRESS = 5 * 1000;
+// The relayer prices a deposit again at submit, after the exchange order has fixed its amount
+const CEX_DEPOSIT_DIESEL_RESERVE_PERCENT = 120n;
 const UNSUPPORTED_NEAR_INTENTS_MEMO_ERROR = 'Unsupported deposit memo for source chain';
 const SERVER_ERRORS_MAP = {
   'Insufficient liquidity': SwapErrorType.NotEnoughLiquidity,
@@ -121,8 +132,8 @@ export function buildSwapBuildRequest(global: GlobalState): ApiSwapBuildTransact
 
   const tokenIn = selectCurrentSwapTokenIn(global)!;
   const tokenOut = selectCurrentSwapTokenOut(global)!;
-  const from = resolveSwapAssetId(tokenIn);
-  const to = resolveSwapAssetId(tokenOut);
+  const from = tokenIn.tokenId;
+  const to = tokenOut.tokenId;
 
   const currentAccountId = selectCurrentAccountId(global)!;
   const account = selectAccount(global, currentAccountId);
@@ -137,8 +148,11 @@ export function buildSwapBuildRequest(global: GlobalState): ApiSwapBuildTransact
   const toAddress = getIsSupportedChain(tokenOut.chain)
     ? account?.byChain[tokenOut.chain]?.address
     : global.currentSwap.toAddress;
-  const nativeTokenIn = findNativeToken(getChainBySlug(tokenIn.slug));
-  const nativeTokenInBalance = nativeTokenIn ? selectCurrentAccountTokenBalance(global, nativeTokenIn.slug) : undefined;
+  const nativeTokenIn = findNativeToken(getChainByTokenId(tokenIn.tokenId));
+  const nativeTokenInBalance = nativeTokenIn ? selectCurrentAccountTokenBalance(
+    global,
+    nativeTokenIn.tokenId,
+  ) : undefined;
   const swapType = selectSwapType(global);
   const route = selectSwapRoute(global);
   return {
@@ -202,11 +216,38 @@ function processNativeMaxSwap(global: GlobalState) {
     && global.currentSwap.inputSource === SwapInputSource.In
     && global.currentSwap.isMaxAmount
   ) {
-    const tokenBalance = selectCurrentAccountTokenBalance(global, tokenIn.slug);
-    fromAmount = toDecimal(tokenBalance, tokenIn.decimals);
-    isFromAmountMax = true;
+    const tokenBalance = selectCurrentAccountTokenBalance(global, tokenIn.tokenId);
+    // EVM paymaster diesel is left in the wallet; TON diesel is already inside fromAmount
+    const tokenDieselFee = isPaymasterSwapDiesel(tokenIn.tokenId)
+      && global.currentSwap.dieselStatus === 'available'
+      ? global.currentSwap.dieselFee
+      : undefined;
+    const spendable = tokenDieselFee
+      ? bigintMax(tokenBalance - fromDecimal(tokenDieselFee, tokenIn.decimals), 0n)
+      : tokenBalance;
+    fromAmount = toDecimal(spendable, tokenIn.decimals);
+    // Backend max still subtracts the native fee; once diesel reserved the token, send the exact spendable
+    isFromAmountMax = !tokenDieselFee;
   }
   return { fromAmount, isFromAmountMax };
+}
+
+/** EVM Max leaves the paymaster cost in the wallet. TON takes diesel from inside fromAmount — do not reserve again. */
+function leaveGaslessDieselReserve(
+  fromAmount: string,
+  dieselStatus: string | undefined,
+  dieselFee: string | undefined,
+  decimals: number,
+  tokenId: string,
+) {
+  if (!isPaymasterSwapDiesel(tokenId) || dieselStatus !== 'available' || !dieselFee) {
+    return fromAmount;
+  }
+
+  return toDecimal(
+    bigintMax(fromDecimal(fromAmount, decimals) - fromDecimal(dieselFee, decimals), 0n),
+    decimals,
+  );
 }
 
 addActionHandler('startSwap', (global, actions, payload) => {
@@ -217,7 +258,7 @@ addActionHandler('startSwap', (global, actions, payload) => {
 
   global = updateCurrentSwap(global, {
     ...rest,
-    ...fillMissingSwapToken(global, rest.tokenInSlug, rest.tokenOutSlug),
+    ...fillMissingSwapToken(global, rest.tokenInId, rest.tokenOutId),
     amountIn: normalizedAmountIn,
     state: requiredState,
     swapId: generateUniqueId(),
@@ -236,19 +277,19 @@ addActionHandler('startSwap', (global, actions, payload) => {
   setGlobal(global);
 });
 
-addActionHandler('startTokenTrade', (global, actions, { tokenSlug, direction }) => {
+addActionHandler('startTokenTrade', (global, actions, { tokenId, direction }) => {
   const isBuy = direction === 'buy';
   // The counter token picked by hand last time comes back; otherwise the pair is resolved from the balances.
-  const rememberedSlug = selectCurrentAccountState(global)?.tradeCounterTokenSlugs?.[direction];
-  const counterSlug = getAvailableCounterSlug(global, tokenSlug, rememberedSlug);
-  const tokenInSlug = isBuy ? counterSlug : tokenSlug;
-  const tokenOutSlug = isBuy ? tokenSlug : counterSlug;
+  const rememberedTokenId = selectCurrentAccountState(global)?.tradeCounterTokenIds?.[direction];
+  const counterTokenId = getAvailableCounterTokenId(global, tokenId, rememberedTokenId);
+  const tokenInId = isBuy ? counterTokenId : tokenId;
+  const tokenOutId = isBuy ? tokenId : counterTokenId;
 
   global = clearCurrentSwap(global);
   global = updateCurrentSwap(global, {
-    tokenInSlug,
-    tokenOutSlug,
-    ...fillMissingSwapToken(global, tokenInSlug, tokenOutSlug),
+    tokenInId,
+    tokenOutId,
+    ...fillMissingSwapToken(global, tokenInId, tokenOutId),
     state: SwapState.Initial,
     swapId: generateUniqueId(),
     inputSource: SwapInputSource.In,
@@ -258,17 +299,17 @@ addActionHandler('startTokenTrade', (global, actions, { tokenSlug, direction }) 
   setGlobal(global);
 });
 
-addActionHandler('startTokenSwap', (global, actions, { tokenSlug }) => {
-  const lastPair = selectCurrentAccountState(global)?.lastSwapPairsBySlug?.[tokenSlug];
-  const hasBalance = selectCurrentAccountTokenBalance(global, tokenSlug) > 0n;
-  const isSell = hasBalance && (!lastPair || lastPair.tokenInSlug === tokenSlug);
-  // For a token sold last time and bought now, this is the token itself, which `getAvailableCounterSlug` skips
-  const lastCounterSlug = isSell ? lastPair?.tokenOutSlug : lastPair?.tokenInSlug;
-  const counterSlug = getAvailableCounterSlug(global, tokenSlug, lastCounterSlug);
+addActionHandler('startTokenSwap', (global, actions, { tokenId }) => {
+  const lastPair = selectCurrentAccountState(global)?.lastSwapPairsByTokenId?.[tokenId];
+  const hasBalance = selectCurrentAccountTokenBalance(global, tokenId) > 0n;
+  const isSell = hasBalance && (!lastPair || lastPair.tokenInId === tokenId);
+  // For a token sold last time and bought now, this is the token itself, which `getAvailableCounterTokenId` skips
+  const lastCounterTokenId = isSell ? lastPair?.tokenOutId : lastPair?.tokenInId;
+  const counterTokenId = getAvailableCounterTokenId(global, tokenId, lastCounterTokenId);
 
   actions.startSwap(isSell
-    ? { tokenInSlug: tokenSlug, tokenOutSlug: counterSlug }
-    : { tokenInSlug: counterSlug, tokenOutSlug: tokenSlug });
+    ? { tokenInId: tokenId, tokenOutId: counterTokenId }
+    : { tokenInId: counterTokenId, tokenOutId: tokenId });
 });
 
 addActionHandler('setTradeAmount', (global, actions, payload) => {
@@ -290,8 +331,8 @@ addActionHandler('switchSwapAccount', async (global, actions, { accountId }) => 
 
   // `switchAccount` clears `currentSwap`, so snapshot the user-entered draft and re-apply it afterwards
   const {
-    tokenInSlug,
-    tokenOutSlug,
+    tokenInId,
+    tokenOutId,
     amountIn,
     amountOut,
     inputSource,
@@ -309,8 +350,8 @@ addActionHandler('switchSwapAccount', async (global, actions, { accountId }) => 
   setGlobal(updateCurrentSwap(global, {
     state: SwapState.Initial,
     swapId: generateUniqueId(),
-    tokenInSlug,
-    tokenOutSlug,
+    tokenInId,
+    tokenOutId,
     // The Buy / Sell screen starts empty on the new account: its amount was chosen against the balance of the
     // previous one
     ...(tradeDirection ? undefined : { amountIn, amountOut }),
@@ -327,16 +368,16 @@ addActionHandler('setDefaultSwapParams', (global, actions, payload) => {
   const { withResetAmount } = payload ?? {};
 
   if (
-    global.currentSwap.tokenInSlug === DEFAULT_SWAP_FIRST_TOKEN_SLUG
-    && global.currentSwap.tokenOutSlug === DEFAULT_SWAP_SECOND_TOKEN_SLUG
+    global.currentSwap.tokenInId === DEFAULT_SWAP_FIRST_TOKEN_ID
+    && global.currentSwap.tokenOutId === DEFAULT_SWAP_SECOND_TOKEN_ID
     && !withResetAmount
   ) {
     return;
   }
 
   global = updateCurrentSwap(global, {
-    tokenInSlug: DEFAULT_SWAP_FIRST_TOKEN_SLUG,
-    tokenOutSlug: DEFAULT_SWAP_SECOND_TOKEN_SLUG,
+    tokenInId: DEFAULT_SWAP_FIRST_TOKEN_ID,
+    tokenOutId: DEFAULT_SWAP_SECOND_TOKEN_ID,
     inputSource: SwapInputSource.In,
     ...(withResetAmount ? { amountIn: undefined, amountOut: undefined } : undefined),
   });
@@ -345,12 +386,12 @@ addActionHandler('setDefaultSwapParams', (global, actions, payload) => {
 
 addActionHandler('cancelSwap', (global, actions, { shouldReset } = {}) => {
   if (shouldReset) {
-    const { tokenInSlug, tokenOutSlug } = global.currentSwap;
+    const { tokenInId, tokenOutId } = global.currentSwap;
 
     global = clearCurrentSwap(global);
     global = updateCurrentSwap(global, {
-      tokenInSlug,
-      tokenOutSlug,
+      tokenInId,
+      tokenOutId,
       amountIn: undefined,
       amountOut: undefined,
       inputSource: SwapInputSource.In,
@@ -369,6 +410,33 @@ addActionHandler('cancelSwap', (global, actions, { shouldReset } = {}) => {
   });
   setGlobal(global);
 });
+
+// An EVM swap that pays its fee in the native coin is refused for that coin alone: the sold amount was checked
+// on the form, and the sending path can cost more than the form knew.
+function getShortNativeFeeToken(result: unknown, { from, shouldTryDiesel }: ApiSwapBuildTransactionRequest) {
+  const isRefused = !!result && typeof result === 'object' && 'error' in result
+    && result.error === ApiTransactionError.InsufficientBalance;
+  const chain = getChainByTokenId(from);
+
+  return isRefused && !shouldTryDiesel && getEvmChains().includes(chain)
+    ? getNativeToken(chain)
+    : undefined;
+}
+
+/** Returns `true` if the swap was refused for a shortage of the native coin, which has been shown to the user */
+function reportShortNativeFee(result: unknown, request: ApiSwapBuildTransactionRequest) {
+  const nativeToken = getShortNativeFeeToken(result, request);
+  if (!nativeToken) return false;
+
+  vibrateOnError();
+  setGlobal(clearIsPinAccepted(updateCurrentSwap(getGlobal(), { isLoading: undefined })));
+  getActions().showDialog({
+    message: '$dapp_insufficient_network_fee_warning',
+    entities: { token: nativeToken.symbol },
+  });
+
+  return true;
+}
 
 addActionHandler('submitSwap', withEnclaveSessionRelease(async (global, actions, { enclaveToken }) => {
   if (!prepareTransfer(
@@ -470,6 +538,11 @@ addActionHandler('submitSwap', withEnclaveSessionRelease(async (global, actions,
     return;
   }
 
+  if (reportShortNativeFee(buildResult, swapBuildRequest)) {
+    logDebugError('submitSwap:build', buildResult);
+    return;
+  }
+
   if (!handleTransferResult(buildResult, updateCurrentSwap)) {
     logDebugError('submitSwap:build', buildResult);
     return;
@@ -515,7 +588,9 @@ addActionHandler('submitSwap', withEnclaveSessionRelease(async (global, actions,
   if (isErrorTransferResult(result)) {
     logDebugError('submitSwap:result', result);
 
-    reportErrorTransferResult(result, updateCurrentSwap);
+    if (!reportShortNativeFee(result, swapBuildRequest)) {
+      reportErrorTransferResult(result, updateCurrentSwap);
+    }
 
     return;
   }
@@ -546,8 +621,8 @@ addActionHandler('submitSwapCex', withEnclaveSessionRelease(async (global, actio
 
   const currentAccountId = selectCurrentAccountId(global)!;
   const account = selectCurrentAccount(global);
-  const tokenIn = global.swapTokenInfo.bySlug[global.currentSwap.tokenInSlug!];
-  const tokenOut = global.swapTokenInfo.bySlug[global.currentSwap.tokenOutSlug!];
+  const tokenIn = global.swapTokenInfo.byTokenId[global.currentSwap.tokenInId!];
+  const tokenOut = global.swapTokenInfo.byTokenId[global.currentSwap.tokenOutId!];
   const isFromWallet = !!account?.byChain[tokenIn.chain as ApiChain];
   const isToWallet = !!account?.byChain[tokenOut.chain as ApiChain];
   let toAddress: string;
@@ -567,9 +642,8 @@ addActionHandler('submitSwapCex', withEnclaveSessionRelease(async (global, actio
     currentCexQuoteSlippage,
   } = global.currentSwap;
   const swapTransactionRequest: ApiSwapCexBuildRequest = {
-    from: resolveSwapAssetId(tokenIn),
-    to: resolveSwapAssetId(tokenOut),
-    fromChain: tokenIn.chain,
+    from: tokenIn.tokenId,
+    to: tokenOut.tokenId,
     fromAmount: amountIn!,
     toAmount: quotedAmountOut ?? amountOut!,
     ...(currentCexQuoteSlippage !== undefined && { slippage: currentCexQuoteSlippage }),
@@ -635,9 +709,25 @@ addActionHandler('submitSwapCex', withEnclaveSessionRelease(async (global, actio
       payload,
     };
 
+    const nativeTokenIn = getNativeToken(tokenIn.chain as ApiChain);
+    const { dieselFee } = global.currentSwap;
+    const isGasless = shouldSwapBeGasless({
+      ...global.currentSwap,
+      swapType: selectSwapType(global),
+      route: 'cex',
+      nativeTokenInBalance: selectCurrentAccountTokenBalance(global, nativeTokenIn.tokenId),
+    });
+    const dieselFeeCap = isGasless && dieselFee ? fromDecimal(dieselFee, tokenIn.decimals) : undefined;
+
     await pause(WAIT_FOR_CEX_DEPOSIT_ADDRESS);
 
-    const transferResult = await callApi('swapCexSubmit', tokenIn.chain as ApiChain, transferOptions, swapItem.swap.id);
+    const transferResult = await callApi(
+      'swapCexSubmit',
+      tokenIn.chain as ApiChain,
+      transferOptions,
+      swapItem.swap.id,
+      dieselFeeCap,
+    );
 
     if (isErrorTransferResult(transferResult)) {
       reportErrorTransferResult(transferResult, updateCurrentSwap);
@@ -717,73 +807,73 @@ addActionHandler('updateSwapMfaRequestStatus', async (global) => {
 
 addActionHandler('switchSwapTokens', (global) => {
   const {
-    tokenInSlug, tokenOutSlug, amountIn, amountOut,
+    tokenInId, tokenOutId, amountIn, amountOut,
   } = global.currentSwap;
 
   global = updateCurrentSwap(global, {
     isMaxAmount: false,
     amountIn: amountOut,
     amountOut: amountIn,
-    tokenInSlug: tokenOutSlug,
-    tokenOutSlug: tokenInSlug,
+    tokenInId: tokenOutId,
+    tokenOutId: tokenInId,
     inputSource: SwapInputSource.In,
     maxAmountFromBackend: undefined,
   });
   setGlobal(global);
 });
 
-addActionHandler('setSwapTokenIn', (global, actions, { tokenSlug: newTokenInSlug }) => {
+addActionHandler('setSwapTokenIn', (global, actions, { tokenId: newTokenInTokenId }) => {
   const {
     amountIn,
     amountOut,
-    tokenInSlug,
-    tokenOutSlug,
+    tokenInId,
+    tokenOutId,
   } = global.currentSwap;
-  const newTokenIn = global.swapTokenInfo.bySlug[newTokenInSlug];
+  const newTokenIn = global.swapTokenInfo.byTokenId[newTokenInTokenId];
   const adjustedAmountIn = amountIn ? roundDecimal(amountIn, newTokenIn.decimals) : amountIn;
 
   // Don't set the same token in both inputs
-  const newTokenOutSlug = newTokenInSlug === tokenOutSlug ? tokenInSlug : tokenOutSlug;
-  const newTokenOut = newTokenOutSlug ? global.swapTokenInfo.bySlug[newTokenOutSlug] : undefined;
+  const newTokenOutTokenId = newTokenInTokenId === tokenOutId ? tokenInId : tokenOutId;
+  const newTokenOut = newTokenOutTokenId ? global.swapTokenInfo.byTokenId[newTokenOutTokenId] : undefined;
   const adjustedAmountOut = amountOut && newTokenOut ? roundDecimal(amountOut, newTokenOut.decimals) : amountOut;
 
   global = updateCurrentSwap(global, {
     amountIn: adjustedAmountIn === '0' ? undefined : adjustedAmountIn,
     amountOut: adjustedAmountOut === '0' ? undefined : adjustedAmountOut,
-    tokenInSlug: newTokenInSlug,
-    tokenOutSlug: newTokenOutSlug,
+    tokenInId: newTokenInTokenId,
+    tokenOutId: newTokenOutTokenId,
     maxAmountFromBackend: undefined,
   });
   if (global.currentSwap.tradeDirection === 'buy') {
-    global = updateTradeCounterToken(global, 'buy', newTokenInSlug);
+    global = updateTradeCounterToken(global, 'buy', newTokenInTokenId);
   }
   setGlobal(global);
 });
 
-addActionHandler('setSwapTokenOut', (global, actions, { tokenSlug: newTokenOutSlug }) => {
+addActionHandler('setSwapTokenOut', (global, actions, { tokenId: newTokenOutTokenId }) => {
   const {
     amountIn,
     amountOut,
-    tokenInSlug,
-    tokenOutSlug,
+    tokenInId,
+    tokenOutId,
   } = global.currentSwap;
-  const newTokenOut = global.swapTokenInfo.bySlug[newTokenOutSlug];
+  const newTokenOut = global.swapTokenInfo.byTokenId[newTokenOutTokenId];
   const adjustedAmountOut = amountOut ? roundDecimal(amountOut, newTokenOut.decimals) : amountOut;
 
   // Don't set the same token in both inputs
-  const newTokenInSlug = newTokenOutSlug === tokenInSlug ? tokenOutSlug : tokenInSlug;
-  const newTokenIn = newTokenInSlug ? global.swapTokenInfo.bySlug[newTokenInSlug] : undefined;
+  const newTokenInTokenId = newTokenOutTokenId === tokenInId ? tokenOutId : tokenInId;
+  const newTokenIn = newTokenInTokenId ? global.swapTokenInfo.byTokenId[newTokenInTokenId] : undefined;
   const adjustedAmountIn = amountIn && newTokenIn ? roundDecimal(amountIn, newTokenIn.decimals) : amountIn;
 
   global = updateCurrentSwap(global, {
     amountOut: adjustedAmountOut === '0' ? undefined : adjustedAmountOut,
     amountIn: adjustedAmountIn === '0' ? undefined : adjustedAmountIn,
-    tokenOutSlug: newTokenOutSlug,
-    tokenInSlug: newTokenInSlug,
+    tokenOutId: newTokenOutTokenId,
+    tokenInId: newTokenInTokenId,
     maxAmountFromBackend: undefined,
   });
   if (global.currentSwap.tradeDirection === 'sell') {
-    global = updateTradeCounterToken(global, 'sell', newTokenOutSlug);
+    global = updateTradeCounterToken(global, 'sell', newTokenOutTokenId);
   }
   setGlobal(global);
 });
@@ -812,15 +902,15 @@ addActionHandler('setSlippage', (global, actions, { slippage }) => {
 
 addActionHandler('estimateSwap', async () => {
   await estimateSwapConcurrently(async (global, shouldStop) => {
-    const { tokenInSlug, tokenOutSlug } = global.currentSwap;
+    const { tokenInId, tokenOutId } = global.currentSwap;
     const accountChains = selectCurrentAccount(global)?.byChain ?? {};
 
-    if (tokenInSlug) {
+    if (tokenInId) {
       // The swap pairs are loaded for `TokenSelector` to highlight the allowed swap pairs, and to know the pairs that
       // cannot be estimated by the buy amount. The `loadSwapPairs` is awaited because: 1) to keep the code simpler and
       // more reliable, 2) `loadSwapPairs` has no own concurrent execution protection, it relies on the `estimateSwap`
       // concurrent execution protection.
-      await loadSwapPairs(tokenInSlug);
+      await loadSwapPairs(tokenInId);
 
       if (shouldStop()) return;
       global = getGlobal();
@@ -828,7 +918,7 @@ addActionHandler('estimateSwap', async () => {
 
     // As in the native apps, a pair missing from the swap pairs is still estimated: the backend answers that it cannot
     // swap the pair and suggests a way around it
-    if (tokenInSlug && tokenOutSlug && !isSwapPairInAccountScope(tokenInSlug, tokenOutSlug, accountChains)) {
+    if (tokenInId && tokenOutId && !isSwapPairInAccountScope(tokenInId, tokenOutId, accountChains)) {
       return {
         ...getSwapEstimateResetParams(global),
         errorType: SwapErrorType.InvalidPair,
@@ -844,15 +934,15 @@ addActionHandler('estimateSwap', async () => {
 });
 
 export async function estimateSwap(global: GlobalState, shouldStop: () => boolean): Promise<SwapEstimateResult> {
-  const tokenIn = global.swapTokenInfo.bySlug[global.currentSwap.tokenInSlug!];
-  const tokenOut = global.swapTokenInfo.bySlug[global.currentSwap.tokenOutSlug!];
+  const tokenIn = global.swapTokenInfo.byTokenId[global.currentSwap.tokenInId!];
+  const tokenOut = global.swapTokenInfo.byTokenId[global.currentSwap.tokenOutId!];
 
   const swapType = selectSwapType(global);
   const isOnChain = swapType === SwapType.OnChain;
   const canUseBackendDexRoute = isOnChain || swapType === SwapType.CrosschainInsideWallet;
 
-  const from = resolveSwapAssetId(tokenIn);
-  const to = resolveSwapAssetId(tokenOut);
+  const from = tokenIn.tokenId;
+  const to = tokenOut.tokenId;
 
   let estimateRequest: ApiSwapEstimateRequest;
   let shouldTryDiesel: boolean | undefined;
@@ -871,7 +961,7 @@ export async function estimateSwap(global: GlobalState, shouldStop: () => boolea
     const toAmount = global.currentSwap.amountOut ?? '0';
     const estimateAmount = global.currentSwap.inputSource === SwapInputSource.In ? { fromAmount } : { toAmount };
 
-    const nativeBalance = selectCurrentAccountTokenBalance(global, nativeTokenIn.slug);
+    const nativeBalance = selectCurrentAccountTokenBalance(global, nativeTokenIn.tokenId);
     const isNativeFeeShort = nativeBalance
       < fromDecimal(global.currentSwap.networkFee ?? '0', nativeTokenIn.decimals);
 
@@ -920,8 +1010,8 @@ export async function estimateSwap(global: GlobalState, shouldStop: () => boolea
   }
 
   if (swapType !== SwapType.CrosschainToWallet && estimateRequest.fromAddress && getIsSupportedChain(tokenIn.chain)) {
-    const { slug, decimals } = getNativeToken(tokenIn.chain);
-    const balance = selectCurrentAccountState(global)?.balances?.bySlug[slug];
+    const { tokenId, decimals } = getNativeToken(tokenIn.chain);
+    const balance = selectCurrentAccountState(global)?.balances?.byTokenId[tokenId];
     if (balance !== undefined) estimateRequest.nativeBalance = toDecimal(balance, decimals);
   }
 
@@ -988,7 +1078,13 @@ export async function estimateSwap(global: GlobalState, shouldStop: () => boolea
       ),
       quotedAmountOut: currentEstimate.toAmount,
       ...(isFromAmountMax ? {
-        amountIn: currentEstimate.fromAmount,
+        amountIn: leaveGaslessDieselReserve(
+          currentEstimate.fromAmount,
+          dexEstimate.dieselStatus,
+          currentEstimate.dieselFee,
+          tokenIn.decimals,
+          tokenIn.tokenId,
+        ),
         maxAmountFromBackend: currentEstimate.fromAmount,
       } : undefined),
       amountOutMin: currentEstimate.toMinAmount,
@@ -1018,6 +1114,8 @@ export async function estimateSwap(global: GlobalState, shouldStop: () => boolea
 
     let networkFee: string | undefined;
     let realNetworkFee: string | undefined;
+    let dieselStatus: DieselStatus = 'not-available';
+    let dieselFee: string | undefined;
     let amountIn = cexEstimate.fromAmount;
     let isNetworkFeeUnknown = false;
 
@@ -1026,8 +1124,8 @@ export async function estimateSwap(global: GlobalState, shouldStop: () => boolea
         throw new Error(`Unexpected chain ${tokenIn.chain}`);
       }
 
-      const tokenInBalance = selectCurrentAccountTokenBalance(global, tokenIn.slug);
-      const draftAmount = getIsNativeToken(tokenIn.slug)
+      const tokenInBalance = selectCurrentAccountTokenBalance(global, tokenIn.tokenId);
+      const draftAmount = getIsNativeToken(tokenIn.tokenId)
         ? global.currentSwap.isMaxAmount ? tokenInBalance : fromDecimal(fromAmount, tokenIn.decimals)
         : undefined;
 
@@ -1045,10 +1143,38 @@ export async function estimateSwap(global: GlobalState, shouldStop: () => boolea
       // An unpriced transfer may exceed the wallet's gas and would only fail at submit, so the button is blocked here.
       isNetworkFeeUnknown = networkFee === undefined;
 
+      const nativeTokenIn = getNativeToken(tokenIn.chain);
+      const isNativeFeeShort = networkFee !== undefined
+        && selectCurrentAccountTokenBalance(global, nativeTokenIn.tokenId)
+        < fromDecimal(networkFee, nativeTokenIn.decimals);
+
+      if (isNativeFeeShort && canCexDepositBeGasless(tokenIn.tokenId)) {
+        const gaslessDraft = await callApi('checkTransactionDraft', tokenIn.chain, {
+          accountId: selectCurrentAccountId(global)!,
+          toAddress: getChainConfig(tokenIn.chain).feeCheckAddress,
+          tokenAddress: tokenIn.tokenAddress,
+          allowGasless: true,
+        });
+
+        const diesel = gaslessDraft?.diesel;
+        if (diesel && isDieselAvailable(diesel)) {
+          dieselStatus = diesel.status;
+          const reserved = (getDieselTokenAmount(diesel) * CEX_DEPOSIT_DIESEL_RESERVE_PERCENT + 99n) / 100n;
+          dieselFee = toDecimal(reserved, tokenIn.decimals);
+        }
+      }
+
       // Auto-adjust amountIn for crosschain swaps when fee becomes known
-      if (global.currentSwap.isMaxAmount && networkFee && getIsNativeToken(tokenIn.slug)) {
-        const tokenBalance = selectCurrentAccountTokenBalance(global, tokenIn.slug);
+      if (global.currentSwap.isMaxAmount && networkFee && getIsNativeToken(tokenIn.tokenId)) {
+        const tokenBalance = selectCurrentAccountTokenBalance(global, tokenIn.tokenId);
         const amountInBigint = tokenBalance - fromDecimal(networkFee, tokenIn.decimals);
+
+        amountIn = toDecimal(amountInBigint, tokenIn.decimals);
+      }
+
+      // The relayer takes its fee in the token on top of the deposit, which must match the exchange order
+      if (global.currentSwap.isMaxAmount && dieselFee) {
+        const amountInBigint = bigintMax(tokenInBalance - fromDecimal(dieselFee, tokenIn.decimals), 0n);
 
         amountIn = toDecimal(amountInBigint, tokenIn.decimals);
       }
@@ -1073,7 +1199,8 @@ export async function estimateSwap(global: GlobalState, shouldStop: () => boolea
       realNetworkFee,
       ourFee: cexEstimate.ourFee ?? '0',
       ourFeePercent: cexEstimate.ourFeePercent ?? 0,
-      dieselStatus: 'not-available',
+      dieselStatus,
+      dieselFee,
       amountOutMin: cexEstimate.toAmount,
       route: 'cex',
       swapQuoteHint,
@@ -1109,21 +1236,21 @@ addActionHandler('clearSwapError', (global) => {
   setGlobal(global);
 });
 
-async function loadSwapPairs(tokenInSlug: string) {
+async function loadSwapPairs(tokenInId: string) {
   await waitFor(() => {
-    const { swapTokenInfo: { isLoaded, bySlug } } = getGlobal();
-    return !!(isLoaded || bySlug[tokenInSlug]);
+    const { swapTokenInfo: { isLoaded, byTokenId } } = getGlobal();
+    return !!(isLoaded || byTokenId[tokenInId]);
   }, 500, 100);
   let global = getGlobal();
 
-  const tokenIn = global.swapTokenInfo.bySlug[tokenInSlug];
+  const tokenIn = global.swapTokenInfo.byTokenId[tokenInId];
   if (!tokenIn) {
     return;
   }
 
-  const assetId = resolveSwapAssetId(tokenIn);
+  const assetId = tokenIn.tokenId;
 
-  const cache = pairsCache[tokenInSlug];
+  const cache = pairsCache[tokenInId];
   const isCacheValid = cache && (Date.now() - cache.timestamp <= CACHE_DURATION);
   if (isCacheValid) {
     return;
@@ -1132,26 +1259,26 @@ async function loadSwapPairs(tokenInSlug: string) {
   const pairs = await callApi('swapGetPairs', assetId);
   global = getGlobal();
 
-  const bySlug: AssetPairs = {};
+  const byTokenId: AssetPairs = {};
 
   if (pairs) {
     for (const pair of pairs) {
-      bySlug[pair.slug] = {
+      byTokenId[pair.tokenId] = {
         ...(pair.isReverseProhibited && {
           isReverseProhibited: pair.isReverseProhibited,
         }),
       };
     }
 
-    pairsCache[tokenInSlug] = { timestamp: Date.now() };
+    pairsCache[tokenInId] = { timestamp: Date.now() };
   }
 
   setGlobal({
     ...global,
     swapPairs: {
-      bySlug: {
-        ...global.swapPairs?.bySlug,
-        [tokenInSlug]: bySlug,
+      byTokenId: {
+        ...global.swapPairs?.byTokenId,
+        [tokenInId]: byTokenId,
       },
     },
   });
@@ -1174,7 +1301,7 @@ addActionHandler('updatePendingSwaps', async (global, actions, payload) => {
     if (!activities) return;
 
     const pendingSwaps = selectPendingBackendSwapActivities(global, accountId);
-    const items = pendingSwaps.map((activity) => ({ id: parseTxId(activity.id).hash, chain: 'ton' as const }));
+    const items = getPolledBackendSwapIds(activities, pendingSwaps).map((id) => ({ id, chain: 'ton' as const }));
     if (!items.length) return;
 
     const result = await callApi(
@@ -1286,12 +1413,12 @@ function chooseSwapEstimate(
     throw new Error('Unexpected empty `newEstimates` array');
   }
 
-  const { tokenInSlug } = global.currentSwap;
+  const { tokenInId } = global.currentSwap;
 
-  const tokenIn = tokenInSlug ? global.swapTokenInfo.bySlug[tokenInSlug] : undefined;
-  const tokenInBalance = tokenInSlug ? selectCurrentAccountTokenBalance(global, tokenInSlug) : undefined;
-  const nativeTokenIn = tokenInSlug ? findNativeToken(getChainBySlug(tokenInSlug)) : undefined;
-  const nativeTokenInBalance = nativeTokenIn && selectCurrentAccountTokenBalance(global, nativeTokenIn.slug);
+  const tokenIn = tokenInId ? global.swapTokenInfo.byTokenId[tokenInId] : undefined;
+  const tokenInBalance = tokenInId ? selectCurrentAccountTokenBalance(global, tokenInId) : undefined;
+  const nativeTokenIn = tokenInId ? findNativeToken(getChainByTokenId(tokenInId)) : undefined;
+  const nativeTokenInBalance = nativeTokenIn && selectCurrentAccountTokenBalance(global, nativeTokenIn.tokenId);
   let availableEstimates = newEstimates.filter((variant) => canAffordSwapEstimateVariant({
     variant,
     tokenIn,
@@ -1317,40 +1444,40 @@ function chooseSwapEstimate(
  * the default token in the empty slot, but `isSwapFormFilled` would stay false and the swap would never
  * be estimated.
  */
-function fillMissingSwapToken(global: GlobalState, tokenInSlug?: string, tokenOutSlug?: string) {
-  if (!tokenInSlug === !tokenOutSlug) {
+function fillMissingSwapToken(global: GlobalState, tokenInId?: string, tokenOutId?: string) {
+  if (!tokenInId === !tokenOutId) {
     return undefined;
   }
 
-  const givenSlug = (tokenInSlug || tokenOutSlug)!;
-  const givenToken = selectToken(global, givenSlug);
-  const balancesBySlug = selectCurrentAccountState(global)?.balances?.bySlug ?? {};
+  const givenTokenId = (tokenInId || tokenOutId)!;
+  const givenToken = selectToken(global, givenTokenId);
+  const balancesByTokenId = selectCurrentAccountState(global)?.balances?.byTokenId ?? {};
   const defaults = givenToken ? resolveSwapDefaults({
-    tokenIn: tokenInSlug ? givenToken : undefined,
-    tokenOut: tokenOutSlug ? givenToken : undefined,
+    tokenIn: tokenInId ? givenToken : undefined,
+    tokenOut: tokenOutId ? givenToken : undefined,
     accountChains: selectCurrentAccountChainDisplay(global)?.orderedChains ?? [],
     network: selectCurrentNetwork(global),
-    balancesUsdBySlug: mapValues(balancesBySlug, (balance, slug) => {
-      const token = selectToken(global, slug);
+    balancesUsdByTokenId: mapValues(balancesByTokenId, (balance, tokenId) => {
+      const token = selectToken(global, tokenId);
       return token ? toBig(balance, token.decimals).mul(token.priceUsd).toNumber() : 0;
     }),
   }) : undefined;
-  const fallbackSlug = givenSlug === DEFAULT_SWAP_FIRST_TOKEN_SLUG
-    ? DEFAULT_SWAP_SECOND_TOKEN_SLUG
-    : DEFAULT_SWAP_FIRST_TOKEN_SLUG;
+  const fallbackTokenId = givenTokenId === DEFAULT_SWAP_FIRST_TOKEN_ID
+    ? DEFAULT_SWAP_SECOND_TOKEN_ID
+    : DEFAULT_SWAP_FIRST_TOKEN_ID;
 
   return {
-    tokenInSlug: tokenInSlug || defaults?.tokenIn?.slug || fallbackSlug,
-    tokenOutSlug: tokenOutSlug || defaults?.tokenOut?.slug || fallbackSlug,
+    tokenInId: tokenInId || defaults?.tokenIn?.tokenId || fallbackTokenId,
+    tokenOutId: tokenOutId || defaults?.tokenOut?.tokenId || fallbackTokenId,
   };
 }
 
 // A remembered counter token is dropped only once the swap tokens are loaded and it is not among them
-function getAvailableCounterSlug(global: GlobalState, tokenSlug: string, counterSlug?: string) {
+function getAvailableCounterTokenId(global: GlobalState, tokenId: string, counterTokenId?: string) {
   const { swapTokenInfo } = global;
 
-  return counterSlug && counterSlug !== tokenSlug
-    && (!swapTokenInfo.isLoaded || swapTokenInfo.bySlug[counterSlug])
-    ? counterSlug
+  return counterTokenId && counterTokenId !== tokenId
+    && (!swapTokenInfo.isLoaded || swapTokenInfo.byTokenId[counterTokenId])
+    ? counterTokenId
     : undefined;
 }

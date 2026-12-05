@@ -14,7 +14,7 @@ struct PerpsOrderStateTests {
         data.conversion = "25 TON"
         data.positionSize = "$1 002"
         data.paymentAmount = "100.2"
-        data.tradingFee = "$3.61"
+        data.fee = "$3.61"
         data.fundingRate = "0.0012%"
         data.leverageEstimate = .init(leverage: 10, liquidationPrice: "$4.50")
         data.availableCollateral = .init(text: "400")
@@ -30,7 +30,7 @@ struct PerpsOrderStateTests {
         #expect(state.data.conversion == "25 TON")
         #expect(state.data.positionSize == nil)
         #expect(state.data.paymentAmount == "100.2")
-        #expect(state.data.tradingFee == nil)
+        #expect(state.data.fee == nil)
         #expect(state.data.fundingRate == "0.0012%")
         #expect(state.data.leverageEstimate == nil)
         state.editAmount(.init(text: "12"))
@@ -134,8 +134,30 @@ struct PerpsOrderStateTests {
         empty.input = change.input
         #expect(offered.update(data: empty, for: change))
         #expect(offered.canSelectFunding)
-        offered.selectFunding(.wallet)
-        #expect(requests.last?.input.funding == .wallet)
+        offered.selectFunding(.bridge)
+        #expect(requests.last?.input.funding == .bridge)
+    }
+
+    @Test func `a wallet token from the picker pays over the bridge or through its Near Intents deposit`() throws {
+        let usdt = try #require(ApiToken.TON_USDT.tokenAddress)
+        let ton = ApiPerpsDepositAsset(tokenId: "ton:native", symbol: "TON", name: "Toncoin", decimals: 9, blockchain: "ton")
+        let tether = ApiPerpsDepositAsset(tokenId: "ton:" + usdt.lowercased(), symbol: "USDT", name: "Tether", decimals: 6, blockchain: "ton")
+        var data = fixture()
+        data.depositAssets = [ton, tether]
+        data.input.funding = .balance
+        var requests: [PerpsOrderRequest] = []
+        let state = PerpsOrderState(data: data) { requests.append($0) }
+        #expect(state.fundingTokenIds == [PerpsSDKAdapter.usdc.tokenId, ApiToken.TONCOIN.tokenId, ApiToken.TON_USDT.tokenId])
+
+        state.selectFunding(tokenId: ApiToken.TON_USDT.tokenId)
+        #expect(state.data.input.deposit == tether)
+        #expect(state.data.input.funding == .bridge)
+        state.selectFunding(tokenId: PerpsSDKAdapter.usdc.tokenId)
+        #expect(state.data.input.deposit == nil)
+        #expect(state.data.input.funding == .bridge)
+        state.selectFunding(tokenId: ApiToken.SOLANA.tokenId)
+        #expect(state.data.input.deposit == nil)
+        #expect(requests.map(\.action) == [.fundingChanged, .fundingChanged])
     }
 
     @Test func `fractions wait for a known maximum`() {

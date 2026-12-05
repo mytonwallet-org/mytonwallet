@@ -244,6 +244,10 @@
   :global(html.with-home-toolbar.is-windows.is-opera.is-extension) & {
     --safe-area-top: calc(var(--device-safe-area-top) + #{v.$homeToolbarOperaExtensionOffset});
   }
+
+  :global(html.with-home-toolbar.is-explorer) & {
+    --safe-area-top: calc(var(--device-safe-area-top) + #{v.$homeToolbarExplorerOffset});
+  }
 }
 
 // Shared container for the draggable segmented "pill" controls (bottom bar, time-range selector).
@@ -385,15 +389,4 @@
   z-index: 1;
   top: 0.5625rem;
   inset-inline-start: 0.5625rem;
-}
-
-// The element and its content keep the default accent, whatever accent the account picks
-
-@mixin defaultAccent() {
-  --color-accent: var(--color-default-accent);
-  --color-accent-10o: var(--color-default-accent-10o);
-  --color-accent-button-background: var(--color-default-accent);
-  --color-accent-button-background-hover: var(--color-default-accent-button-background-hover);
-  --color-accent-button-text: #FFFFFF;
-  --color-accent-button-text-hover: #FFFFFF;
 }

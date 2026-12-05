@@ -9,6 +9,7 @@ import WalletResources
 
 @MainActor
 final class SplitRootToolbarTabsTests: XCTestCase {
+    private var previousConfig: ApiUpdate.UpdateConfig?
     private var previousTabIds: [AppTabId] = []
 
     override func invokeTest() {
@@ -22,7 +23,11 @@ final class SplitRootToolbarTabsTests: XCTestCase {
             let db = try DatabaseQueue()
             try makeMigrator().migrate(db)
             SettingsStore.liveValue.use(db: db)
-            previousTabIds = AppTabManager.shared.orderedTabIds
+            previousConfig = ConfigStore.shared.config
+            ConfigStore.shared.config = try JSONDecoder().decode(ApiUpdate.UpdateConfig.self, from: Data(#"{"isFuturesEnabled":true}"#.utf8))
+            AppTabManager.shared.updateFuturesAvailability()
+            AppTabManager.shared.updateAddonAvailability()
+            previousTabIds = AppTabManager.shared.configuredTabIds
             AppTabManager.shared.resetToDefault()
         }
     }
@@ -30,6 +35,9 @@ final class SplitRootToolbarTabsTests: XCTestCase {
     override func tearDown() {
         MainActor.assumeIsolated {
             AppTabManager.shared.setTabIds(previousTabIds)
+            ConfigStore.shared.config = previousConfig
+            AppTabManager.shared.updateFuturesAvailability()
+            AppTabManager.shared.updateAddonAvailability()
             SettingsStore.liveValue.clean()
         }
         super.tearDown()
@@ -37,7 +45,7 @@ final class SplitRootToolbarTabsTests: XCTestCase {
 
     func testToolbarOrderUpdatesWhenTabsAreHiddenRestoredAndReordered() {
         let tabs = AppTabManager.shared
-        XCTAssertEqual(tabs.toolbarTabIds, [.wallet, .market, .agent, .explore])
+        XCTAssertEqual(tabs.toolbarTabIds, [.wallet, .market, .news, .futures, .agent, .explore])
         var updates: [[AppTabId]] = []
         let observer = NSObject()
         tabs.addObserver(observer) { _ in updates.append(tabs.toolbarTabIds) }
@@ -57,12 +65,42 @@ final class SplitRootToolbarTabsTests: XCTestCase {
         XCTAssertEqual(updates.count, 3)
     }
 
-    func testFuturesIsAbsentEvenFromSavedTabOrders() {
+    func testFuturesIsInsertedOnceIntoExistingTabOrder() {
         let tabs = AppTabManager.shared
-        XCTAssertFalse(tabs.registeredTabIds.contains(.futures))
-        XCTAssertEqual(tabs.validatedTabOrder(from: ["futures", "wallet", "settings"]), [.wallet, .settings])
-        XCTAssertEqual(tabs.validatedTabOrder(from: ["wallet", "market", "futures", "agent", "settings"]),
-                       [.wallet, .market, .agent, .settings])
+        XCTAssertEqual(tabs.validatedTabOrder(from: ["wallet", "market", "settings"], addsFutures: true),
+                       [.wallet, .market, .futures, .settings])
+        XCTAssertEqual(tabs.validatedTabOrder(from: ["settings", "wallet"], addsFutures: true),
+                       [.settings, .wallet, .market, .futures])
+        XCTAssertEqual(tabs.validatedTabOrder(from: ["futures", "wallet", "settings"], addsFutures: true),
+                       [.futures, .wallet, .market, .settings])
+        XCTAssertEqual(tabs.validatedTabOrder(from: ["wallet", "market", "settings"]), [.wallet, .market, .settings])
+    }
+
+    func testMarketCannotBeHiddenAndComesBackAfterTheTabItFollows() {
+        let tabs = AppTabManager.shared
+        XCTAssertFalse(AppTabId.market.isHideable)
+        XCTAssertTrue(AppTabId.futures.isHideable)
+        XCTAssertTrue(AppTabId.agent.isHideable)
+        XCTAssertEqual(tabs.validatedTabOrder(from: ["wallet", "settings"]), [.wallet, .market, .settings])
+        XCTAssertEqual(tabs.validatedTabOrder(from: ["agent", "settings", "wallet"]), [.agent, .settings, .wallet, .market])
+    }
+
+    /// News comes after the Market in an order saved before it had a tab, the Market coming back if the order lacks it
+    func testNewsMigrationPreservesCustomOrderAndDoesNotRestoreHiddenTabs() {
+        let tabs = AppTabManager.shared
+        XCTAssertEqual(tabs.validatedTabOrder(from: ["explore", "market", "wallet", "settings"], addsNews: true),
+                       [.explore, .market, .news, .wallet, .settings])
+        XCTAssertEqual(
+            tabs.validatedTabOrder(
+                from: ["wallet", "market", "settings"], addsFutures: true, addsNews: true
+            ),
+            [.wallet, .market, .news, .futures, .settings]
+        )
+        XCTAssertEqual(tabs.validatedTabOrder(from: ["agent", "wallet", "settings"], addsNews: true),
+                       [.agent, .wallet, .market, .news, .settings])
+        XCTAssertEqual(tabs.validatedTabOrder(from: ["news", "wallet", "settings"], addsNews: true),
+                       [.news, .wallet, .market, .settings])
+        XCTAssertEqual(tabs.validatedTabOrder(from: ["wallet", "market", "settings"]), [.wallet, .market, .settings])
     }
 
     func testMovingAccountsRemovesAndRestoresTheVerticalHeaderButton() throws {

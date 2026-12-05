@@ -118,6 +118,7 @@ private struct UnusedStorageProvider: IKeychainStorageProvider {
     func get(key: String) -> (Bool, String?) { (false, nil) }
     func remove(key: String) -> Bool { false }
     func keys() -> [String] { [] }
+    func listKeys() throws -> [String] { [] }
     func load(key: String) throws -> String? { nil }
     func store(key: String, value: String) throws {}
     func removeOrThrow(key: String) throws {}
