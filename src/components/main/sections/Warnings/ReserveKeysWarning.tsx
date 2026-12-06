@@ -184,7 +184,7 @@ function ReserveKeysWarning({ accountId, publication }: OwnProps) {
             {record ? (
               <>
                 <dl className={styles.hashes}>
-                  <dt>{lang(isTestnet ? 'Testnet' : 'Mainnet')}</dt><dd>{record.address}</dd>
+                  <dt>{lang(isTestnet ? 'Testnet address' : 'Mainnet address')}</dt><dd>{record.address}</dd>
                   <dt>ML-DSA-44 · SHA-512</dt><dd>{record.mlHash}</dd>
                   <dt>SLH-DSA-SHA2-192s · SHA-512</dt><dd>{record.slhHash}</dd>
                 </dl>
@@ -206,7 +206,6 @@ function ReserveKeysWarning({ accountId, publication }: OwnProps) {
                 >
                   {lang('$qday_publish')}
                 </Button>
-                <p>{lang('$qday_confirm')}</p>
               </>
             ) : (
               <Button isPrimary className={modalStyles.buttonFullWidth} onClick={() => setIsUnlocking(true)}>
