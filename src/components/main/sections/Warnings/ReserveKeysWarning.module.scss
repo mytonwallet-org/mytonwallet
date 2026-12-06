@@ -1,0 +1,28 @@
+.content {
+  display: grid;
+  gap: 1rem;
+  padding: 0 1rem 1rem;
+
+  p {
+    margin: 0;
+  }
+
+  summary {
+    cursor: pointer;
+    color: var(--color-accent);
+  }
+
+  details p {
+    margin-top: 0.5rem;
+  }
+}
+
+.hashes {
+  margin: 0;
+
+  dd {
+    margin: 0 0 0.5rem;
+    font-family: monospace;
+    overflow-wrap: anywhere;
+  }
+}

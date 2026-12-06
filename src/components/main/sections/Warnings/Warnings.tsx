@@ -1,9 +1,13 @@
 import React, { memo, useRef } from '../../../../lib/teact/teact';
 import { withGlobal } from '../../../../global';
 
+import type { AccountSettings } from '../../../../global/types';
+
 import { IS_EXPLORER, IS_EXTENSION, IS_TELEGRAM_APP } from '../../../../config';
 import {
+  selectCurrentAccount,
   selectCurrentAccountId,
+  selectCurrentAccountSettings,
   selectCurrentAccountState,
   selectIsCurrentAccountViewMode,
   selectIsMnemonicAccount,
@@ -15,6 +19,7 @@ import useHeightChange from '../../../../hooks/useHeightChange';
 import BackupWarning from './BackupWarning';
 import DeprecatedWebsiteWarning from './DeprecatedWebsiteWarning';
 import RenewDomainWarning from './RenewDomainWarning';
+import ReserveKeysWarning from './ReserveKeysWarning';
 import ScamWalletWarning from './ScamWalletWarning';
 import SecurityWarning from './SecurityWarning';
 
@@ -29,6 +34,9 @@ interface StateProps {
   isBackupRequired: boolean;
   isViewMode: boolean;
   isMnemonicAccount: boolean;
+  reserveAccountId?: string;
+  reserveAddress?: string;
+  publication?: AccountSettings['reserveKeyPublication'];
 }
 
 const IS_UNSAFE_WEB = !IS_ELECTRON && !IS_EXTENSION && !IS_IOS && !IS_ANDROID && !IS_TELEGRAM_APP;
@@ -37,6 +45,9 @@ function Warnings({
   isBackupRequired,
   isViewMode,
   isMnemonicAccount,
+  reserveAccountId,
+  reserveAddress,
+  publication,
   onOpenBackupWallet,
   onHeightChange,
 }: OwnProps & StateProps) {
@@ -54,6 +65,13 @@ function Warnings({
           <RenewDomainWarning />
           <ScamWalletWarning />
           <BackupWarning isRequired={isBackupRequired} onOpenBackupWallet={onOpenBackupWallet} />
+          {reserveAccountId && reserveAddress && (
+            <ReserveKeysWarning
+              key={`${reserveAccountId}:${reserveAddress}`}
+              accountId={reserveAccountId}
+              publication={publication?.address === reserveAddress ? publication : undefined}
+            />
+          )}
         </>
       )}
       {/* On the legacy host, the native-app notice competes with the migration notice */}
@@ -65,7 +83,13 @@ function Warnings({
 export default memo(
   withGlobal<OwnProps>(
     (global): StateProps => {
+      const account = selectCurrentAccount(global);
+      const ton = account?.byChain.ton;
       return {
+        reserveAccountId: account?.type === 'mnemonic' && !account.isPrivateKeyBased && !account.isRecoveryRequired
+          && ton?.version && ton.version !== 'telegram' ? selectCurrentAccountId(global) : undefined,
+        reserveAddress: ton?.address,
+        publication: selectCurrentAccountSettings(global)?.reserveKeyPublication,
         isBackupRequired: Boolean(selectCurrentAccountState(global)?.isBackupRequired),
         isViewMode: selectIsCurrentAccountViewMode(global),
         isMnemonicAccount: selectIsMnemonicAccount(global),

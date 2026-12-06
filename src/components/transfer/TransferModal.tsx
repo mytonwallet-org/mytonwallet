@@ -114,7 +114,11 @@ function TransferModal({
 
   const handleBackClick = useLastCallback(() => {
     if (state === TransferState.Confirm) {
-      setTransferScreen({ state: TransferState.Initial });
+      if (currentTransfer.lockedSenderId) {
+        cancelTransfer({ shouldReset: true });
+      } else {
+        setTransferScreen({ state: TransferState.Initial });
+      }
     }
     if (state === TransferState.Password) {
       setTransferScreen({ state: TransferState.Confirm });

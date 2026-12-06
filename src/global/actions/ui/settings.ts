@@ -15,6 +15,10 @@ import { selectNotificationAddressesSlow } from '../../selectors/notifications';
 
 let prevGlobal: GlobalState | undefined;
 
+addActionHandler('rememberReserveKeyPublication', (global, actions, { accountId, ...publication }) => {
+  return updateAccountSettings(global, accountId, { reserveKeyPublication: publication });
+});
+
 addCallback((global: GlobalState) => {
   if (!prevGlobal || !(prevGlobal as AnyLiteral).settings) {
     prevGlobal = global;

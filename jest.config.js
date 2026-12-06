@@ -35,8 +35,8 @@ module.exports = {
       plugins: [...babelConfig.plugins, 'babel-plugin-transform-import-meta'],
     }],
   },
-  // ESM-only packages: `uint8arrays` and `multiformats` come with the WalletConnect SDK
+  // WalletConnect and the reserve-key algorithms have ESM-only dependencies.
   transformIgnorePatterns: [
-    '/node_modules/(?!(axios|uint8arrays|multiformats)/)',
+    '/node_modules/(?!(axios|uint8arrays|multiformats|@noble/(?:post-quantum|hashes|curves|ciphers))/)',
   ],
 };

@@ -64,6 +64,7 @@ function TransferConfirm({
     comment,
     shouldEncrypt,
     promiseId,
+    lockedSenderId,
     isLoading,
     toAddressName,
     isToNewAddress,
@@ -280,8 +281,8 @@ function TransferConfirm({
 
         <div className={buildClassName(modalStyles.buttons, modalStyles.buttonsInsideContentWithScroll)}>
           {!isOfframp && (
-            <Button className={modalStyles.button} onClick={promiseId ? onClose : onBack}>
-              {promiseId ? lang('Cancel') : lang('Edit')}
+            <Button className={modalStyles.button} onClick={promiseId || lockedSenderId ? onClose : onBack}>
+              {promiseId || lockedSenderId ? lang('Cancel') : lang('Edit')}
             </Button>
           )}
           <Button
