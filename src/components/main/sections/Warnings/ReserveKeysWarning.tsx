@@ -30,7 +30,7 @@ interface OwnProps {
   publication?: AccountSettings['reserveKeyPublication'];
 }
 
-const SELF_TRANSFER_AMOUNT = 1n;
+const SELF_TRANSFER_AMOUNT = 1_000_000n; // 0.001 TON in nanoton
 
 function ReserveKeysWarning({ accountId, publication }: OwnProps) {
   const lang = useLang();
