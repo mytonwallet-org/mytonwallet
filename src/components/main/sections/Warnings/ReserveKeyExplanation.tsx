@@ -37,6 +37,7 @@ function ReserveKeyExplanation() {
           <figcaption>{lang('$qday_diagram_caption')}</figcaption>
         </figure>
         <section>
+          <p>{lang('$qday_independent_schemes')}</p>
           <p>{lang('$qday_migration')}</p>
           <p>{lang('$qday_proof')}</p>
           <a href="https://t.me/toncore/139" target="_blank" rel="noopener noreferrer">
