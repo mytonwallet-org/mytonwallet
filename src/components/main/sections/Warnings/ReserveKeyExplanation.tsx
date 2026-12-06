@@ -5,7 +5,6 @@ import useLang from '../../../../hooks/useLang';
 import styles from './ReserveKeysWarning.module.scss';
 
 import diagramUrl from '../../../../assets/reserve-key-derivation.svg';
-import diagramRuUrl from '../../../../assets/reserve-key-derivation-ru.svg';
 
 function ReserveKeyExplanation() {
   const lang = useLang();
@@ -34,12 +33,7 @@ function ReserveKeyExplanation() {
           })}
         </p>
         <figure>
-          <img
-            src={lang.code === 'ru' ? diagramRuUrl : diagramUrl}
-            alt={lang('$qday_diagram_alt')}
-            width={300}
-            height={436}
-          />
+          <img src={diagramUrl} alt={lang('$qday_diagram_alt')} width={300} height={436} />
           <figcaption>{lang('$qday_diagram_caption')}</figcaption>
         </figure>
         <section>
