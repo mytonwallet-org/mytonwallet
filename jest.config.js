@@ -30,13 +30,14 @@ module.exports = {
   ],
   testEnvironment: 'jest-environment-jsdom',
   transform: {
-    '\\.(jsx?|tsx?)$': ['babel-jest', {
+    '\\.(mjs|jsx?|tsx?)$': ['babel-jest', {
       ...babelConfig,
       plugins: [...babelConfig.plugins, 'babel-plugin-transform-import-meta'],
     }],
   },
   // WalletConnect and the reserve-key algorithms have ESM-only dependencies.
   transformIgnorePatterns: [
-    '/node_modules/(?!(axios|uint8arrays|multiformats|@noble/(?:post-quantum|hashes|curves|ciphers))/)',
+    '/node_modules/(?!@ton/crypto/post-quantum\\.mjs$|'
+      + '(?:axios|uint8arrays|multiformats|@noble/(?:post-quantum|hashes|curves|ciphers))/)',
   ],
 };
