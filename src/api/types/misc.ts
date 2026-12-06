@@ -124,6 +124,13 @@ export type ApiTransactionType = 'stake' | 'unstake' | 'unstakeRequest'
   | 'liquidityDeposit' | 'liquidityWithdraw'
   | undefined;
 
+export interface ApiReserveKeyRegistration {
+  networkGlobalId: number;
+  wallet: string;
+  mlHash: string;
+  slhHash: string;
+}
+
 export interface ApiTransaction extends BaseApiTransaction {
   timestamp: number;
   comment?: string;
@@ -133,6 +140,7 @@ export interface ApiTransaction extends BaseApiTransaction {
   shouldHide?: boolean;
   type?: ApiTransactionType;
   isApprovalUnlimited?: boolean;
+  reserveKeyRegistration?: ApiReserveKeyRegistration;
   metadata?: ApiTransactionMetadata;
   nft?: ApiNft;
   /**

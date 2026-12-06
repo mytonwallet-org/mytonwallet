@@ -82,6 +82,7 @@ type BaseAction = {
 
 export type AnyAction = TonTransferAction
   | CallContractAction
+  | CreatePqKeysAction
   | ContractDeployAction
   | JettonMintAction
   | JettonTransferAction
@@ -218,6 +219,18 @@ export type CallContractAction = BaseAction & {
     source: string;
     destination: string;
     value: string;
+  };
+};
+
+export type CreatePqKeysAction = BaseAction & {
+  type: 'create_pq_keys';
+  details: {
+    wallet: string;
+    value: string;
+    version: number;
+    network_global_id: number;
+    ml_dsa_44_hash: string;
+    slh_dsa_sha2_192s_hash: string;
   };
 };
 
@@ -664,7 +677,7 @@ export type SubscribeSocketMessage = BaseSocketMessage & {
   include_metadata?: boolean;
   action_types?: string[];
   /** @default ['latest'] */
-  supported_action_types?: ('v1' | 'v2' | 'latest')[];
+  supported_action_types?: ('v1' | 'v2' | 'latest' | AnyAction['type'])[];
 };
 
 export type UnsubscribeSocketMessage = BaseSocketMessage & {

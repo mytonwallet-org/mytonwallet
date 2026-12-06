@@ -112,10 +112,9 @@ describe('packBytesAsSnakeCell', () => {
     const payload = 'Lorem ipsum dolor sit amet, consectetur adipiscing elit. Morbi aliquam vehicula tellus non'
       + ' vehicula. Praesent dictum, tellus aliquet bibendum dapibus, ipsum massa tempus diam, id auctor ligula dui et'
       + ' orci. Ut consequat congue ipsum, in mattis lectus dignissim efficitur.';
-    const payloadBuffer = Buffer.from(payload).buffer;
     const startOffset = 8;
     const endOffset = 11;
-    const input = new Uint8Array(payloadBuffer, startOffset, payload.length - startOffset - endOffset);
+    const input = new TextEncoder().encode(payload).subarray(startOffset, -endOffset);
     const result = packBytesAsSnakeCell(input);
     expectCellsToEqual(
       result,

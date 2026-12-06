@@ -125,6 +125,20 @@ describe('apiUpdate activity reconciliation bridge', () => {
     setGlobal(buildGlobal([makePendingCexSwap()]));
   });
 
+  it.each(['pending', 'failed', 'completed'] as const)('rechecks a %s reserve-key action', async (status) => {
+    const wallet = 'EQ-account';
+    const registration = makeRawReceive({
+      status, isIncoming: false, fromAddress: wallet, toAddress: wallet, type: 'callContract',
+      reserveKeyRegistration: { wallet, networkGlobalId: -239, mlHash: '00'.repeat(64), slhHash: 'ff'.repeat(64) },
+    });
+    (callApi as jest.Mock).mockResolvedValue(undefined);
+    await (getActions().apiUpdate({
+      type: 'newActivities', accountId: ACCOUNT_ID, activities: [registration], chain: 'ton',
+    }) as unknown as Promise<void>);
+    const lookups = (callApi as jest.Mock).mock.calls.filter(([method]) => method === 'findReserveKeyPublication');
+    expect(lookups).toHaveLength(status === 'completed' ? 1 : 0);
+  });
+
   it('applies UTXO confirmation metadata through generic newActivities', async () => {
     const bitcoinActivity = makeRawReceive({
       id: 'btc-tx-id',

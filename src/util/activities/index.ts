@@ -171,14 +171,16 @@ export function getActivityContinuationTimestamp<T>(
 }
 
 export function getTransactionTitle(
-  { type, isIncoming, nft }: ApiTransaction,
+  { type, isIncoming, nft, reserveKeyRegistration }: ApiTransaction,
   tense: 'past' | 'present' | 'future',
   translate: LangFn,
 ) {
   const tenseIndex = tense === 'past' ? 0 : tense === 'present' ? 1 : 2;
   let titles: TranslationTenses;
 
-  if (type === 'nftTrade') {
+  if (reserveKeyRegistration) {
+    titles = ['$qday_published', '$qday_publishing', '$qday_publish_action'];
+  } else if (type === 'nftTrade') {
     titles = isIncoming
       ? ['Sold NFT', 'Selling NFT', '$sell_nft_action']
       : ['Bought NFT', 'Buying NFT', '$buy_nft_action'];
@@ -236,7 +238,7 @@ export function shouldShowTransactionComment(transaction: ApiTransaction) {
     && !isScamTransaction(transaction);
 }
 
-export function getTransactionAmountDisplayMode({ type, amount, nft }: ApiTransaction) {
+export function getTransactionAmountDisplayMode({ type, amount, nft, reserveKeyRegistration }: ApiTransaction) {
   if (type === 'approval') {
     return 'approval';
   }
@@ -245,7 +247,7 @@ export function getTransactionAmountDisplayMode({ type, amount, nft }: ApiTransa
   if (!amount && !isPlainTransfer) {
     return 'hide';
   }
-  return type === 'stake' || type === 'unstake'
+  return type === 'stake' || type === 'unstake' || reserveKeyRegistration
     ? 'noSign'
     : 'normal';
 }

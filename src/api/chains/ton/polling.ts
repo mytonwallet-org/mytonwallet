@@ -95,7 +95,7 @@ export function setupActivePolling(
     onUpdate,
     onUpdatingStatusChange.bind(undefined, 'activities'),
   );
-  const domainPolling = setupDomainPolling(accountId, account.byChain.ton.address, onUpdate);
+  const walletInfoPolling = setupWalletInfoPolling(accountId, account.byChain.ton.address, onUpdate);
   const nftPolling = setupNftPolling(accountId, account.byChain.ton.address, onUpdate);
   const walletInitializationPolling = setupWalletInitializationPolling(accountId);
   const stopWalletVersionPolling = setupWalletVersionsPolling(accountId, onUpdate);
@@ -116,7 +116,7 @@ export function setupActivePolling(
     await pause(POLL_DELAY_AFTER_SOCKET);
 
     // These data change only when the wallet gets new activities. The other pollings don't depend on the wallet content.
-    domainPolling.poll();
+    walletInfoPolling.poll();
     tonDnsPolling.poll();
     nftPolling.poll();
     walletInitializationPolling.poll();
@@ -125,7 +125,7 @@ export function setupActivePolling(
   return () => {
     balancePolling.stop();
     stopActivityPolling();
-    domainPolling.stop();
+    walletInfoPolling.stop();
     nftPolling.stop();
     stopWalletVersionPolling();
     tonDnsPolling.stop();
@@ -263,10 +263,11 @@ function setupActivityPolling(
   };
 }
 
-function setupDomainPolling(accountId: string, address: string, onUpdate: OnApiUpdate) {
+function setupWalletInfoPolling(accountId: string, address: string, onUpdate: OnApiUpdate) {
   const { network } = parseAccountId(accountId);
   let isStopped = false;
   let domain: string | false | undefined; // Undefined means unknown, false means no domain
+  let isInitialized: boolean | undefined;
 
   const walletWatcher = getToncenterSocket(network).watchWallets(
     [{ address, chain: 'ton' }],
@@ -278,20 +279,22 @@ function setupDomainPolling(accountId: string, address: string, onUpdate: OnApiU
   const scheduler = new FallbackPollingScheduler(
     async () => {
       try {
-        const { domain: newDomain = false } = await getWalletInfo(network, address);
+        const { domain: newDomain = false, isInitialized: newIsInitialized } = await getWalletInfo(network, address);
         if (isStopped) return;
 
-        if (newDomain !== domain) {
+        if (newDomain !== domain || newIsInitialized !== isInitialized) {
           domain = newDomain;
+          isInitialized = newIsInitialized;
           onUpdate({
             type: 'updateAccount',
             accountId,
             chain: 'ton',
             domain,
+            isInitialized,
           });
         }
       } catch (err) {
-        logDebugError('setupDomainPolling', err);
+        logDebugError('setupWalletInfoPolling', err);
       }
     },
     walletWatcher.isConnected,

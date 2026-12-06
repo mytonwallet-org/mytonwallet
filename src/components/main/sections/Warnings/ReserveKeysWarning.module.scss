@@ -1,0 +1,123 @@
+.banner {
+  border: 0;
+  font-family: inherit;
+  text-align: start;
+
+  > span {
+    display: block;
+  }
+}
+
+.sticker {
+  flex-shrink: 0;
+  margin: 0 auto 1.25rem;
+}
+
+.title {
+  line-height: 1.25;
+  text-wrap: balance;
+  white-space: normal;
+}
+
+.content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  justify-items: center;
+
+  padding: 0 1.25rem max(1.25rem, var(--safe-area-bottom, 0px));
+
+  line-height: 1.4;
+  text-align: center;
+
+  p {
+    margin: 0;
+  }
+}
+
+.explanation {
+  width: 100%;
+
+  summary {
+    cursor: pointer;
+    color: var(--color-accent);
+  }
+}
+
+.guide {
+  display: grid;
+  gap: 1.25rem;
+
+  margin-top: 1rem;
+
+  font-size: 1rem;
+  line-height: 1.5;
+  color: var(--color-black);
+  text-align: start;
+
+  figure {
+    margin: 0;
+  }
+
+  img {
+    display: block;
+
+    width: 100%;
+    max-width: 22rem;
+    height: auto;
+    margin-inline: auto;
+  }
+
+  figcaption {
+    margin-top: 0.5rem;
+    font-size: 0.875rem;
+    color: var(--color-gray-1);
+  }
+
+  section {
+    display: grid;
+    gap: 0.5rem;
+  }
+
+  ul {
+    margin: 0;
+    padding-inline-start: 1.5rem;
+    list-style: disc;
+  }
+}
+
+.content > button {
+  white-space: normal;
+}
+
+.passwordContent {
+  text-align: center;
+
+  button[type="button"] {
+    min-width: 0;
+    white-space: normal;
+  }
+}
+
+.hashes {
+  width: 100%;
+  margin: 0;
+
+  dt {
+    font-weight: 600;
+  }
+
+  dd {
+    direction: ltr;
+
+    margin: 0.25rem 0 0.75rem;
+
+    font-family: monospace;
+    font-size: 0.8125rem;
+    overflow-wrap: anywhere;
+  }
+
+  dd:last-child {
+    margin-bottom: 0;
+  }
+}

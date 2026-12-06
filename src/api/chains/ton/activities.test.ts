@@ -14,6 +14,44 @@ import { parseTrace } from './traces';
 const ABSENT = null;
 
 describe('parseActionsToActivities', () => {
+  it('shows create_pq_keys as an outgoing publication, preserving both commitments and the trace', () => {
+    const wallet = '0:C684B047DB5C56FB0F6686F08BFFE9D43646C410FDA2025164689EDB2D311C36';
+    const walletAddress = 'UQDGhLBH21xW-w9mhvCL_-nUNkbEEP2iAlFkaJ7bLTEcNlYE';
+    const action = {
+      type: 'create_pq_keys',
+      trace_id: 'ihq6Nw2ZOLgzNcrCKfwp4e/cEbSGXbp4LjCMnTpYJ/c=',
+      action_id: '3I4sabm4Qd8z+rrm9NY8x5ugkw98/T0ClDOgLYQ0AOo=',
+      start_lt: '121397820000033', end_lt: '121397820000034', trace_end_lt: '121397820000034',
+      start_utime: 1796572436, end_utime: 1796572436, trace_end_utime: 1796572436,
+      trace_mc_seqno_end: 110092633, success: true,
+      transactions: [
+        'ihq6Nw2ZOLgzNcrCKfwp4e/cEbSGXbp4LjCMnTpYJ/c=', 'Bot5dSaImdmahYA5TkWIoUKJDYDHzEXTd0u0MVOAG1s=',
+      ],
+      trace_external_hash: 'jqX3yMnGNQgm85pgfsgUu1go6ekZqaMd3XdYYjXxJgI=',
+      details: {
+        wallet, value: '1000000', version: 2, network_global_id: -239,
+        ml_dsa_44_hash: '94'.repeat(64), slh_dsa_sha2_192s_hash: 'd9'.repeat(64),
+      },
+    } satisfies AnyAction;
+    const options = {
+      network: 'mainnet' as const,
+      walletAddress,
+      addressBook: { [wallet]: { user_friendly: walletAddress, domain: '' } },
+      metadata: {}, nftSuperCollectionsByCollectionAddress: {},
+    };
+    const [activity] = parseActionsToActivities([action], options);
+    expect(activity).toMatchObject({
+      kind: 'transaction', isIncoming: false, amount: -1000000n, traceId: action.trace_id, shouldLoadDetails: true,
+      status: 'completed', fromAddress: walletAddress, toAddress: walletAddress,
+      reserveKeyRegistration: {
+        wallet: walletAddress, networkGlobalId: -239, mlHash: action.details.ml_dsa_44_hash,
+        slhHash: action.details.slh_dsa_sha2_192s_hash,
+      },
+    });
+    expect(parseActionsToActivities([{ ...action, success: false }], options)[0].status).toBe('failed');
+    expect(parseActionsToActivities([action], { ...options, network: 'testnet' })).toEqual([]);
+  });
+
   it('uses the address book domain as the called contract name', () => {
     const walletAddress = 'UQB-anbTtZhmf-KztXAQVWyrlUBC04Ah60ao_ar9rthihczy';
     const contractAddress = 'EQANEViM3AKQzi6Aj3sEeyqFu8pXqhy9Q9xGoId_0qp3CNVJ';

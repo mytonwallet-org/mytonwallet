@@ -20,6 +20,7 @@ import type {
   AuctionBidAction,
   CallContractAction,
   ContractDeployAction,
+  CreatePqKeysAction,
   DexDepositLiquidityAction,
   DexSlug,
   DexWithdrawLiquidityAction,
@@ -84,6 +85,7 @@ import { buildTokenSlug, getTokenBySlug } from '../../../common/tokens';
 import {
   EXCESS_OP_CODES,
   JettonStakingOpCode,
+  NETWORK_CONFIG,
   OpCode,
   TeleitemOpCode,
 } from '../constants';
@@ -242,6 +244,10 @@ function parseAction(action: AnyAction, options: ParseOptions): ParsedAction {
       result = parseCallContract(action, options);
       break;
     }
+    case 'create_pq_keys': {
+      result = parseCreatePqKeys(action, options);
+      break;
+    }
     case 'contract_deploy': {
       result = parseContractDeploy(action, options);
       break;
@@ -352,6 +358,28 @@ function parseTonTransfer(action: TonTransferAction, options: ParseOptions): Par
     action,
     activities: [activity],
   };
+}
+
+function parseCreatePqKeys(action: CreatePqKeysAction, options: ParseOptions): ParsedAction {
+  const {
+    wallet, value, network_global_id: networkGlobalId, ml_dsa_44_hash: mlHash, slh_dsa_sha2_192s_hash: slhHash, version,
+  } = action.details;
+  if (!options.addressBook[wallet] || version !== 2 || networkGlobalId !== NETWORK_CONFIG[options.network].chainId
+    || !/^\d+$/.test(value) || !/^[a-f\d]{128}$/i.test(mlHash) || !/^[a-f\d]{128}$/i.test(slhHash)) {
+    return { action, activities: [] };
+  }
+
+  const common = parseCommonFields(action, options, wallet, wallet);
+  const activity: ApiTransactionActivity = {
+    ...common,
+    type: 'callContract',
+    slug: TONCOIN.slug,
+    // The wallet initiated this call. Its attached amount returns to the same address.
+    isIncoming: false,
+    amount: -BigInt(value),
+    reserveKeyRegistration: { networkGlobalId, wallet: common.fromAddress, mlHash, slhHash },
+  };
+  return { action, activities: [activity] };
 }
 
 function parseCallContract(action: CallContractAction, options: ParseOptions): ParsedAction {

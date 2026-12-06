@@ -3,7 +3,7 @@ import type { ApiNetwork, ApiWalletInfo } from '../../../types';
 import type { ApiTonWalletVersion } from '../types';
 import type { AccountState, AddressBook, MetadataMap, WalletState, WalletVersion } from './types';
 
-import { TONCENTER_ACTIONS_VERSION } from '../../../../config';
+import { TONCENTER_EXTRA_ACTION_TYPE } from '../../../../config';
 import { buildTxId } from '../../../../util/activities';
 import { fetchJson } from '../../../../util/fetch';
 import { buildCollectionByKey, split } from '../../../../util/iteratees';
@@ -153,6 +153,6 @@ export function getToncenterHeaders(network: ApiNetwork) {
   return {
     ...apiHeaders,
     ...(apiKey && { 'X-Api-Key': apiKey }),
-    'X-Actions-Version': TONCENTER_ACTIONS_VERSION,
+    'X-Actions-Version': TONCENTER_EXTRA_ACTION_TYPE,
   };
 }

@@ -762,6 +762,8 @@ export interface AccountChain {
   ledgerIndex?: number;
   /** Is set only in TON wallets */
   version?: ApiTonWalletVersion;
+  /** Whether the TON wallet contract is active on-chain. */
+  isInitialized?: boolean;
   mfa?: {
     address: string;
     user?: {
@@ -1009,6 +1011,12 @@ export interface ChainDisplayConfiguration {
   manualOrder?: ApiChain[];
 }
 
+interface ReserveKeyPublication {
+  address: string;
+  bodyHash: string;
+  txHash?: string;
+}
+
 export interface AccountSettings {
   pinnedSlugs?: string[];
   alwaysShownSlugs?: string[];
@@ -1026,6 +1034,7 @@ export interface AccountSettings {
   areCollectiblesHidden?: boolean;
   overviewCellSize?: OverviewCellSize;
   dismissedHomeBannerIds?: string[];
+  reserveKeyRegistration?: ReserveKeyPublication;
 }
 
 export type OverviewCellSize = 'small' | 'medium' | 'big';
@@ -1144,6 +1153,7 @@ export type GlobalState = {
     isGaslessWithStars?: boolean;
     scamWarningType?: ScamWarningType;
     isTransferReadonly?: boolean;
+    lockedSenderId?: string;
     isOfframp?: boolean;
     // Set for a transfer opened from a deeplink, a QR code or the agent rather than the app's own controls.
     // Such a transfer asks for the passcode even while the Remember Passcode window is open.
@@ -1709,6 +1719,14 @@ export interface ActionPayloads {
   setTransferToAddress: { toAddress?: string };
   setTransferComment: { comment?: string };
   setTransferShouldEncrypt: { shouldEncrypt?: boolean };
+  rememberReserveKeyPublication: ReserveKeyPublication & { accountId: string };
+  reviewReserveKeyTransfer: {
+    accountId: string;
+    address: string;
+    amount: bigint;
+    boc: string;
+    explainedFee: ExplainedTransferFee;
+  };
   startTransfer: {
     tokenSlug?: string;
     amount?: bigint;

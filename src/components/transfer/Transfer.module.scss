@@ -42,6 +42,14 @@
   margin-bottom: 1.25rem;
 }
 
+.rawSigningData {
+  summary {
+    cursor: pointer;
+    margin-bottom: 0.5rem;
+    color: var(--color-accent);
+  }
+}
+
 .inputReadOnly {
   position: relative;
 

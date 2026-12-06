@@ -283,7 +283,7 @@ export const TINY_TRANSFER_MAX_COST = 0.01;
 
 export const IMAGE_CACHE_NAME = IS_EXPLORER ? 'explorer-image' : 'mtw-image';
 
-export const LANG_CACHE_NAME = 'mtw-lang-404';
+export const LANG_CACHE_NAME = 'mtw-lang-409';
 
 export const LANG_LIST: LangItem[] = [{
   langCode: 'en',
@@ -1108,7 +1108,8 @@ export const DEFAULT_NOMINATORS_STAKING_STATE: ApiNominatorsStakingState = {
 };
 
 export const SWAP_API_VERSION = 3;
-export const TONCENTER_ACTIONS_VERSION = 'v1';
+// Toncenter always includes the baseline actions in addition to the requested action type.
+export const TONCENTER_EXTRA_ACTION_TYPE = 'create_pq_keys';
 
 export const JVAULT_URL = 'https://jvault.xyz';
 

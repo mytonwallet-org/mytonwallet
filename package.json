@@ -203,7 +203,7 @@
     "@ton-community/tlb-runtime": "1.0.0-alpha.3",
     "@ton-community/ton-ledger": "7.4.0-pre.0",
     "@ton/core": "0.60.1",
-    "@ton/crypto": "3.3.0",
+    "@ton/crypto": "4.0.0",
     "@ton/ton": "15.2.1",
     "@tonconnect/sdk": "^3.4.1",
     "@tonconnect/ui": "^2.2.0",

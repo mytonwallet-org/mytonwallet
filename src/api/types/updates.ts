@@ -448,6 +448,7 @@ export type ApiUpdateAccount = {
   isMultisig?: boolean;
   derivation?: ApiDerivation;
   version?: ApiTonWalletVersion;
+  isInitialized?: boolean;
   mfa?: ApiTonWallet['mfa'] | false;
 };
 

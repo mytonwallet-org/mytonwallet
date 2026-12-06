@@ -65,3 +65,21 @@ describe('setIsAutoConfirmEnabled', () => {
     expect(result.enclaveSession).toBe(enclaveSession);
   });
 });
+
+it('keeps a confirmed reserve key publication when a pending draft arrives', () => {
+  const accountId = '0-mainnet';
+  const address = 'wallet';
+  const global = {
+    accounts: { byId: { [accountId]: { byChain: { ton: { address } } } } },
+    settings: { byAccountId: {} },
+  } as unknown as GlobalState;
+
+  const remember = getHandler('rememberReserveKeyPublication');
+  const pending = remember(global, {}, { accountId, address, bodyHash: 'local-hashes' });
+  expect(pending.settings.byAccountId[accountId].reserveKeyRegistration).toEqual({ address, bodyHash: 'local-hashes' });
+  const published = remember(pending, {}, { accountId, address, bodyHash: 'published-hashes', txHash: 'tx' });
+  expect(published.settings.byAccountId[accountId].reserveKeyRegistration?.txHash).toBe('tx');
+  expect(remember(published, {}, {
+    accountId, address, bodyHash: 'local-hashes',
+  })).toBeUndefined();
+});

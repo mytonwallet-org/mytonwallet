@@ -175,7 +175,8 @@ function Transaction({
   );
   const attachmentsTakeSubheader = shouldAttachmentTakeSubheader(transaction, isFuture, shouldRenderAnnualYield);
   const isNoSubheaderLeft = getIsNoSubheaderLeft(transaction, isFuture, shouldRenderAnnualYield);
-  const titleTense = isFuture || status === 'failed' ? 'future' : 'past';
+  const titleTense = isFuture || status === 'failed' ? 'future'
+    : transaction.reserveKeyRegistration && getIsActivityPendingForUser(transaction) ? 'present' : 'past';
 
   let operationColorClass: string | undefined;
   let pendingIndicatorColor: PendingIndicatorColor = 'Gray';
@@ -282,6 +283,8 @@ function Transaction({
     let iconName: string;
     if (isStaking) {
       iconName = 'icon-earn';
+    } else if (transaction.reserveKeyRegistration) {
+      iconName = 'icon-key';
     } else if (type === 'callContract' || type === 'contractDeploy' || type === 'approval') {
       iconName = 'icon-cog';
     } else if (isDnsOperation) {

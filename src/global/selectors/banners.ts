@@ -2,8 +2,24 @@ import type { ApiForeignStakingPromotion, ApiInfoBannerPromotion } from '../../a
 import type { AccountState, GlobalState } from '../types';
 
 import memoize from '../../util/memoize';
-import { selectCurrentAccountSettings, selectCurrentAccountState, selectIsCurrentAccountViewMode } from './accounts';
+import {
+  selectCurrentAccount, selectCurrentAccountSettings, selectCurrentAccountState, selectIsCurrentAccountViewMode,
+} from './accounts';
 import { selectIsStakingDisabled } from './staking';
+import { selectCurrentToncoinBalance } from './tokens';
+
+const RESERVE_KEY_MIN_BALANCE = 10_000_000n; // 0.01 GRAM
+
+export function selectReserveKeyWarningAddress(global: GlobalState) {
+  const account = selectCurrentAccount(global);
+  const wallet = account?.byChain.ton;
+  if (account?.type !== 'mnemonic' || account.isPrivateKeyBased || account.isRecoveryRequired
+    || !wallet?.version || wallet.version === 'telegram') return undefined;
+
+  return wallet.isInitialized || selectCurrentToncoinBalance(global) >= RESERVE_KEY_MIN_BALANCE
+    ? wallet.address
+    : undefined;
+}
 
 const selectUnstakeableStakingBannersMemoized = memoize((
   stakingBanners: ApiForeignStakingPromotion[],

@@ -10,7 +10,7 @@ import { ApiCommonError } from '../../../api/types';
 import { ApiTransactionDraftError } from '../../../api/types';
 import { ScamWarningType, TransferState } from '../../types';
 
-import { DEFAULT_CHAIN, NFT_BATCH_SIZE } from '../../../config';
+import { DEFAULT_CHAIN, NFT_BATCH_SIZE, TONCOIN } from '../../../config';
 import { bigintDivideToNumber } from '../../../util/bigint';
 import { getDoesUsePinPad } from '../../../util/biometrics';
 import { getChainConfig } from '../../../util/chain';
@@ -48,8 +48,25 @@ import { getIsAccountSwitchCurrent, switchAccount } from './auth';
 // The token and NFT fee checks share `isLoading`, so only the newest check may clear it
 let activeFeeRequestId = 0;
 
+addActionHandler('reviewReserveKeyTransfer', (global, actions, { accountId, address, amount, boc, explainedFee }) => {
+  if (selectCurrentAccountId(global) !== accountId || selectCurrentAccount(global)?.byChain.ton?.address !== address) {
+    return;
+  }
+  return updateCurrentTransfer(clearCurrentTransfer(global), {
+    state: TransferState.Confirm,
+    lockedSenderId: accountId,
+    tokenSlug: TONCOIN.slug,
+    toAddress: address,
+    resolvedAddress: address,
+    amount,
+    binPayload: boc,
+    explainedFee,
+    shouldRequireFreshAuth: true,
+  });
+});
+
 addActionHandler('switchTransferAccount', async (global, actions, { accountId }) => {
-  if (accountId === selectCurrentAccountId(global)) {
+  if (global.currentTransfer.lockedSenderId || accountId === selectCurrentAccountId(global)) {
     return;
   }
 
@@ -308,6 +325,8 @@ addActionHandler('fetchNftFee', async (global, actions, payload) => {
 });
 
 addActionHandler('submitTransfer', withEnclaveSessionRelease(async (global, actions, payload) => {
+  const { lockedSenderId } = global.currentTransfer;
+  if (lockedSenderId && lockedSenderId !== selectCurrentAccountId(global)) return;
   const enclaveToken = payload?.enclaveToken;
   const {
     resolvedAddress,
@@ -337,6 +356,7 @@ addActionHandler('submitTransfer', withEnclaveSessionRelease(async (global, acti
 
   global = getGlobal();
 
+  if (lockedSenderId && lockedSenderId !== selectCurrentAccountId(global)) return;
   const { explainedFee } = global.currentTransfer;
   const fullNativeFee = explainedFee?.fullFee?.nativeSum;
   const realNativeFee = explainedFee?.realFee?.nativeSum;
@@ -393,7 +413,7 @@ addActionHandler('submitTransfer', withEnclaveSessionRelease(async (global, acti
       dieselAmount: diesel && getDieselTokenAmount(diesel),
       stateInit,
       isGaslessWithStars,
-      noFeeCheck: true,
+      noFeeCheck: !lockedSenderId,
       gaslessTransaction: diesel?.transaction,
     };
 

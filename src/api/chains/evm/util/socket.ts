@@ -430,7 +430,7 @@ function buildSubscribeMessage(sub: Subscription): AlchemySocketClientMessage {
 
 function getSocketUrl(network: ApiNetwork, chain: EVMChain) {
   const url = new URL(`${EVM_RPC_URLS[network](chain)}/v2`);
-  url.protocol = 'wss:';
+  url.protocol = url.protocol === 'http:' ? 'ws:' : 'wss:';
 
   return url;
 }

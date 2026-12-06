@@ -103,10 +103,10 @@ function TransferModal({
   const { renderingKey, nextKey, updateNextKey } = useModalTransitionKeys(state, isOpen);
 
   useEffect(() => (
-    state === TransferState.Confirm
+    state === TransferState.Confirm && !currentTransfer.lockedSenderId
       ? captureKeyboardListeners({ onEnter: () => submitTransferConfirm() })
       : undefined
-  ), [state, submitTransferConfirm]);
+  ), [state, currentTransfer.lockedSenderId, submitTransferConfirm]);
 
   const handleTransferSubmit = useLastCallback((enclaveToken: string) => {
     submitTransfer({ enclaveToken });
@@ -114,7 +114,11 @@ function TransferModal({
 
   const handleBackClick = useLastCallback(() => {
     if (state === TransferState.Confirm) {
-      setTransferScreen({ state: TransferState.Initial });
+      if (currentTransfer.lockedSenderId) {
+        cancelTransfer({ shouldReset: true });
+      } else {
+        setTransferScreen({ state: TransferState.Initial });
+      }
     }
     if (state === TransferState.Password) {
       setTransferScreen({ state: TransferState.Confirm });
