@@ -43,6 +43,8 @@ function ReserveKeyExplanation() {
             <li>{lang('$qday_scheme_slh')}</li>
           </ul>
           <p>{lang('$qday_scheme_risk')}</p>
+        </section>
+        <section>
           <p>{lang('$qday_migration')}</p>
           <p>{lang('$qday_proof')}</p>
           <a href="https://t.me/toncore/139" target="_blank" rel="noopener noreferrer">
