@@ -2571,7 +2571,7 @@ $qday_core_statement: "Сообщение TON Core от 5 декабря 2026 г
 $qday_unlock: "Сгенерировать ключи"
 $qday_prepare: "Сгенерировать"
 $qday_prepare_error: "Не удалось создать запасные ключи для этого кошелька."
-Mainnet address: "Адрес в основной сети"
+Mainnet address: "Mainnet адрес"
 Testnet address: "Адрес в тестовой сети"
 $qday_publish: "Подписать и опубликовать"
 $qday_published: "Запасные ключи опубликованы"
