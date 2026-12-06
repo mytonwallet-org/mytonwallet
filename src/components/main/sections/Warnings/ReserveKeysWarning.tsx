@@ -6,17 +6,21 @@ import type { ApiCheckTransactionDraftResult } from '../../../../api/types';
 import type { AccountSettings } from '../../../../global/types';
 import { ApiCommonError } from '../../../../api/types';
 
-import { TONCOIN } from '../../../../config';
+import { ANIMATED_STICKER_MIDDLE_SIZE_PX, TONCOIN } from '../../../../config';
 import { dropEnclaveSessionHold, holdEnclaveSession } from '../../../../global/helpers/enclave';
 import { errorCodeToMessage } from '../../../../global/helpers/errors';
 import { selectCurrentAccountId } from '../../../../global/selectors';
 import { parseAccountId } from '../../../../util/account';
+import buildClassName from '../../../../util/buildClassName';
 import { getExplorerTransactionUrl } from '../../../../util/url';
 import { callApi, callApiWithThrow } from '../../../../api';
+import { ANIMATED_STICKERS_PATHS } from '../../../ui/helpers/animatedAssets';
 
+import { useDeviceScreen } from '../../../../hooks/useDeviceScreen';
 import useLang from '../../../../hooks/useLang';
 import useLastCallback from '../../../../hooks/useLastCallback';
 
+import AnimatedIconWithPreview from '../../../ui/AnimatedIconWithPreview';
 import Button from '../../../ui/Button';
 import FeeLine from '../../../ui/FeeLine';
 import Modal from '../../../ui/Modal';
@@ -35,6 +39,7 @@ const SELF_TRANSFER_AMOUNT = 1_000_000n; // 0.001 TON in nanoton
 
 function ReserveKeysWarning({ accountId, publication }: OwnProps) {
   const lang = useLang();
+  const { isLandscape } = useDeviceScreen();
   const [isOpen, setIsOpen] = useState(false);
   const [isUnlocking, setIsUnlocking] = useState(false);
   const [isPreparing, setIsPreparing] = useState(false);
@@ -127,11 +132,27 @@ function ReserveKeysWarning({ accountId, publication }: OwnProps) {
 
   return (
     <>
-      <button type="button" className={warningStyles.wrapper} onClick={() => setIsOpen(true)}>
+      <button
+        type="button"
+        className={buildClassName(warningStyles.wrapper, isLandscape && warningStyles.wrapper_landscape, styles.banner)}
+        onClick={() => setIsOpen(true)}
+      >
         {title}
-        <i className={`${warningStyles.icon} icon-chevron-right`} aria-hidden />
+        <i className={buildClassName(warningStyles.icon, 'icon-chevron-right')} aria-hidden />
+        {!publication?.txHash && <span className={warningStyles.text}>{lang('$qday_subtitle')}</span>}
       </button>
       <Modal isOpen={isOpen} title={title} titleClassName={styles.title} hasCloseButton onClose={close}>
+        {(!isUnlocking || publication?.txHash) && (
+          <AnimatedIconWithPreview
+            className={styles.sticker}
+            tgsUrl={ANIMATED_STICKERS_PATHS.tnt}
+            previewUrl={ANIMATED_STICKERS_PATHS.tntPreview}
+            size={ANIMATED_STICKER_MIDDLE_SIZE_PX}
+            play={isOpen}
+            noLoop={false}
+            nonInteractive
+          />
+        )}
         {publication?.txHash ? (
           <div className={styles.content}>
             <p>{lang('$qday_published_info')}</p>

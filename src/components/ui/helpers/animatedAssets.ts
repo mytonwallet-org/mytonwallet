@@ -35,6 +35,7 @@ import noData from '../../../assets/lottie/duck_no-data.tgs';
 import run from '../../../assets/lottie/duck_run.tgs';
 import snitch from '../../../assets/lottie/duck_snitch.tgs';
 import thumbUp from '../../../assets/lottie/duck_thumb.tgs';
+import tnt from '../../../assets/lottie/duck_tnt.tgs';
 import holdTon from '../../../assets/lottie/duck_ton.tgs';
 import wait from '../../../assets/lottie/duck_wait.tgs';
 import yeee from '../../../assets/lottie/duck_yeee.tgs';
@@ -109,6 +110,7 @@ import noDataPreview from '../../../assets/lottiePreview/duck_no-data.png';
 import runPreview from '../../../assets/lottiePreview/duck_run.png';
 import snitchPreview from '../../../assets/lottiePreview/duck_snitch.png';
 import thumbUpPreview from '../../../assets/lottiePreview/duck_thumb.png';
+import tntPreview from '../../../assets/lottiePreview/duck_tnt.png';
 import holdTonPreview from '../../../assets/lottiePreview/duck_ton.png';
 import waitPreview from '../../../assets/lottiePreview/duck_wait.png';
 import yeeePreview from '../../../assets/lottiePreview/duck_yeee.png';
@@ -152,6 +154,7 @@ export const ANIMATED_STICKERS_PATHS = {
   snitch,
   bill,
   thumbUp,
+  tnt,
   holdTon,
   happy,
   noData,
@@ -164,6 +167,7 @@ export const ANIMATED_STICKERS_PATHS = {
   snitchPreview,
   billPreview,
   thumbUpPreview,
+  tntPreview,
   holdTonPreview,
   happyPreview,
   noDataPreview,
