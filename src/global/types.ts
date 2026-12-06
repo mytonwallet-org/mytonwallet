@@ -1009,6 +1009,12 @@ export interface ChainDisplayConfiguration {
   manualOrder?: ApiChain[];
 }
 
+interface ReserveKeyPublication {
+  address: string;
+  bodyHash: string;
+  txHash?: string;
+}
+
 export interface AccountSettings {
   pinnedSlugs?: string[];
   alwaysShownSlugs?: string[];
@@ -1026,7 +1032,8 @@ export interface AccountSettings {
   areCollectiblesHidden?: boolean;
   overviewCellSize?: OverviewCellSize;
   dismissedHomeBannerIds?: string[];
-  reserveKeyPublication?: { address: string; bodyHash: string; txHash?: string };
+  reserveKeyPublication?: ReserveKeyPublication; // v1 (SHA-256), also used by older clients
+  reserveKeyPublicationV2?: ReserveKeyPublication;
 }
 
 export type OverviewCellSize = 'small' | 'medium' | 'big';
@@ -1711,7 +1718,7 @@ export interface ActionPayloads {
   setTransferToAddress: { toAddress?: string };
   setTransferComment: { comment?: string };
   setTransferShouldEncrypt: { shouldEncrypt?: boolean };
-  rememberReserveKeyPublication: { accountId: string; address: string; bodyHash: string; txHash?: string };
+  rememberReserveKeyPublication: ReserveKeyPublication & { accountId: string; version: 1 | 2 };
   reviewReserveKeyTransfer: {
     accountId: string;
     address: string;

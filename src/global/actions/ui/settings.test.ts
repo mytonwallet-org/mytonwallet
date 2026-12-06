@@ -66,7 +66,7 @@ describe('setIsAutoConfirmEnabled', () => {
   });
 });
 
-it('keeps a discovered publication when a concurrent local preparation finishes', () => {
+it('preserves the old v1 cache through a v2 upgrade, and never downgrades a confirmed v2 to a draft', () => {
   const accountId = '0-mainnet';
   const address = 'wallet';
   const global = {
@@ -76,7 +76,15 @@ it('keeps a discovered publication when a concurrent local preparation finishes'
     } } },
   } as unknown as GlobalState;
 
-  expect(getHandler('rememberReserveKeyPublication')(global, {}, {
-    accountId, address, bodyHash: 'local-hashes',
+  const remember = getHandler('rememberReserveKeyPublication');
+  const pending = remember(global, {}, { accountId, version: 2, address, bodyHash: 'local-hashes' });
+  expect(pending.settings.byAccountId[accountId]).toEqual({
+    reserveKeyPublication: global.settings.byAccountId[accountId].reserveKeyPublication,
+    reserveKeyPublicationV2: { address, bodyHash: 'local-hashes' },
+  });
+  const published = remember(pending, {}, { accountId, version: 2, address, bodyHash: 'v2-hashes', txHash: 'v2-tx' });
+  expect(published.settings.byAccountId[accountId].reserveKeyPublicationV2?.txHash).toBe('v2-tx');
+  expect(remember(published, {}, {
+    accountId, version: 2, address, bodyHash: 'local-hashes',
   })).toBeUndefined();
 });

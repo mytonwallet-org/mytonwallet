@@ -1,7 +1,19 @@
+.title {
+  line-height: 1.25;
+  text-wrap: balance;
+  white-space: normal;
+}
+
 .content {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
-  padding: 0 1rem 1rem;
+  justify-items: center;
+
+  padding: 0 1.25rem max(1.25rem, var(--safe-area-bottom, 0px));
+
+  line-height: 1.4;
+  text-align: center;
 
   p {
     margin: 0;
@@ -17,12 +29,38 @@
   }
 }
 
+.content > button {
+  white-space: normal;
+}
+
+.passwordContent {
+  text-align: center;
+
+  button[type="button"] {
+    min-width: 0;
+    white-space: normal;
+  }
+}
+
 .hashes {
+  width: 100%;
   margin: 0;
 
+  dt {
+    font-weight: 600;
+  }
+
   dd {
-    margin: 0 0 0.5rem;
+    direction: ltr;
+
+    margin: 0.25rem 0 0.75rem;
+
     font-family: monospace;
+    font-size: 0.8125rem;
     overflow-wrap: anywhere;
+  }
+
+  dd:last-child {
+    margin-bottom: 0;
   }
 }

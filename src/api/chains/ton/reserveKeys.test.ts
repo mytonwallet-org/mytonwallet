@@ -1,7 +1,7 @@
 import { buildReserveKeyBinding } from './reserveKeyBinding';
 import { deriveReserveKeyHashes } from './reserveKeys';
 
-// Public fixtures only. The native vector is also shared with the OpenSSL implementation.
+// Public fixtures only. Expected digests are SHA-512 of the raw public keys.
 const NATIVE_WORDS = ('century property cereal retire proud umbrella combine pretty shop obscure tired once '
   + 'proof brave little siren ritual mass float ahead border shadow piano snap').split(' ');
 const BIP39_WORDS = [...Array<string>(23).fill('abandon'), 'art'];
@@ -10,18 +10,24 @@ const WALLET = '0:007f71dc28e7578e06bd16bbe15361dddfa56a40222dc4910261e05aa6c14b
 describe('Q-Day reserve key registration', () => {
   it('reproduces the native TON vector and unsigned registration cell', async () => {
     const hashes = await deriveReserveKeyHashes('ton', NATIVE_WORDS);
-    expect(hashes.ml.toString('hex')).toBe('7d6eb0d31ed1d0f7e1e0d8f9a14393b19d8012839f853b6cca00fa216d273193');
-    expect(hashes.slh.toString('hex')).toBe('0c64005c721ef45377a68c08d55ce5f9b0b02b7784685e95cab78c186faf8661');
+    expect(hashes.ml.toString('hex')).toBe('00342a64d9a6ca60c905b85054d21fbb9aefc1739d5d30e30de438480b4aea91'
+      + '4631789af8f8ce3406aed9b9f50a0cc13d09806e267e00517058b95a99d264bc');
+    expect(hashes.slh.toString('hex')).toBe('8e060ed8829e43ff0d7c3abd893fce1c5bac36f36ea473a4ef4932955203339f'
+      + '891d8d6e23791bc660cbb7b11f7cfde0f345654c451d7d6e4e1cc6063150b4f2');
     const cell = buildReserveKeyBinding('mainnet', WALLET, hashes);
-    expect(cell.bits.length).toBe(867);
-    expect(cell.refs).toHaveLength(0);
-    expect(cell.hash().toString('hex')).toBe('cd1e60bfe1b737ad957a7a597af639daad5185313099c3749295b3269c20e332');
+    expect(cell.bits.length).toBe(859);
+    expect(cell.refs).toHaveLength(1);
+    expect(cell.refs[0].bits.length).toBe(520);
+    expect(cell.refs[0].refs).toHaveLength(0);
+    expect(cell.hash().toString('hex')).toBe('14580f60e8ac59aa781df507237f422cdef57c9c3d083eaa0b1bfa31d65fbf6e');
     expect(buildReserveKeyBinding('testnet', WALLET, hashes).equals(cell)).toBe(false);
   });
 
   it('derives both BIP-39 keys from the root before the TON account path', async () => {
     const hashes = await deriveReserveKeyHashes('bip39', BIP39_WORDS);
-    expect(hashes.ml.toString('hex')).toBe('565973328f3170d3742bcdb730eadb9ca9f5aff2941aa74c91c407998d96b0df');
-    expect(hashes.slh.toString('hex')).toBe('988fac03ba24919357b24ad1e1d9b2dd9e4e02de4411f62ba6d743fdc2171406');
+    expect(hashes.ml.toString('hex')).toBe('8652504cb26a8abbbe5ca89416bf5ef74e4d27a9545abb99788ac187ccabb76e'
+      + '07107dec6a8dc148a9b16d6b9dc910d3453a37b81c459d5c7e6f349f2aa874a6');
+    expect(hashes.slh.toString('hex')).toBe('632939f1841e3403426bbef12a40558c62d1faf5501cced0b6705e72d0a46e11'
+      + '34a778f3a57c8b744e22cc8b121be4399cd34fa9a05f978036f1a82ca3061b7a');
   });
 });

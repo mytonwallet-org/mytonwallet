@@ -1,4 +1,4 @@
-import { mnemonicToMlDsa44Seed, mnemonicToSlhDsaSha2_192sSeed, pbkdf2_sha512, sha256_sync } from '@ton/crypto';
+import { mnemonicToMlDsa44Seed, mnemonicToSlhDsaSha2_192sSeed, pbkdf2_sha512, sha512_sync } from '@ton/crypto';
 import { mnemonicToSeed, validateMnemonic } from 'bip39';
 
 import type { ApiAccountWithMnemonic } from '../../types';
@@ -31,7 +31,7 @@ export async function deriveReserveKeyHashes(type: ApiAccountWithMnemonic['type'
     const hashes = [ml_dsa44, slh_dsa_sha2_192s].map((scheme, i) => {
       const { publicKey, secretKey } = scheme.keygen(seeds[i]);
       secretKey.fill(0);
-      return sha256_sync(Buffer.from(publicKey));
+      return sha512_sync(Buffer.from(publicKey));
     });
     return { ml: hashes[0], slh: hashes[1] };
   } finally {

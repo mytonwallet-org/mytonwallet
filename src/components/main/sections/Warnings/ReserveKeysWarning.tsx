@@ -22,17 +22,19 @@ import FeeLine from '../../../ui/FeeLine';
 import Modal from '../../../ui/Modal';
 import PasswordForm from '../../../ui/PasswordForm';
 
+import modalStyles from '../../../ui/Modal.module.scss';
 import styles from './ReserveKeysWarning.module.scss';
 import warningStyles from './Warnings.module.scss';
 
 interface OwnProps {
   accountId: string;
-  publication?: AccountSettings['reserveKeyPublication'];
+  publication?: AccountSettings['reserveKeyPublicationV2'];
+  legacyTxHash?: string;
 }
 
 const SELF_TRANSFER_AMOUNT = 1_000_000n; // 0.001 TON in nanoton
 
-function ReserveKeysWarning({ accountId, publication }: OwnProps) {
+function ReserveKeysWarning({ accountId, publication, legacyTxHash }: OwnProps) {
   const lang = useLang();
   const [isOpen, setIsOpen] = useState(false);
   const [isUnlocking, setIsUnlocking] = useState(false);
@@ -45,7 +47,8 @@ function ReserveKeysWarning({ accountId, publication }: OwnProps) {
   const isCurrent = () => selectCurrentAccountId(getGlobal()) === accountId;
   const isTestnet = parseAccountId(accountId).network === 'testnet';
   const txUrl = publication?.txHash && getExplorerTransactionUrl('ton', { hash: publication.txHash }, isTestnet);
-  const title = lang(publication?.txHash ? '$qday_published' : '$qday_title');
+  const legacyTxUrl = legacyTxHash && getExplorerTransactionUrl('ton', { hash: legacyTxHash }, isTestnet);
+  const title = lang(publication?.txHash ? '$qday_published' : legacyTxHash ? '$qday_legacy_title' : '$qday_title');
 
   useEffect(() => {
     if (!record || !isOpen) return undefined;
@@ -71,7 +74,9 @@ function ReserveKeysWarning({ accountId, publication }: OwnProps) {
       if (isCancelled) return;
       if (found) {
         getActions().rememberReserveKeyPublication({ accountId, ...found });
-      } else if ((publication || found === undefined) && ++attempts < 12) {
+        if (found.version === 2) return;
+      }
+      if ((publication || found === undefined) && ++attempts < 12) {
         timer = setTimeout(checkPublication, 10000);
       }
     }
@@ -100,7 +105,9 @@ function ReserveKeysWarning({ accountId, publication }: OwnProps) {
       if (request !== generation.current || !isCurrent()) return;
       setRecord(result);
       setIsUnlocking(false);
-      getActions().rememberReserveKeyPublication({ accountId, address: result.address, bodyHash: result.bodyHash });
+      getActions().rememberReserveKeyPublication({
+        accountId, version: 2, address: result.address, bodyHash: result.bodyHash,
+      });
     } catch {
       if (request === generation.current) {
         setError('$qday_prepare_error');
@@ -130,7 +137,7 @@ function ReserveKeysWarning({ accountId, publication }: OwnProps) {
         {title}
         <i className={`${warningStyles.icon} icon-chevron-right`} aria-hidden />
       </button>
-      <Modal isOpen={isOpen} title={title} hasCloseButton onClose={close}>
+      <Modal isOpen={isOpen} title={title} titleClassName={styles.title} hasCloseButton onClose={close}>
         {publication?.txHash ? (
           <div className={styles.content}>
             <p>{lang('$qday_published_info')}</p>
@@ -138,6 +145,7 @@ function ReserveKeysWarning({ accountId, publication }: OwnProps) {
           </div>
         ) : isUnlocking ? (
           <PasswordForm
+            containerClassName={styles.passwordContent}
             isActive={isOpen}
             isLoading={isPreparing}
             noAutoConfirm
@@ -149,7 +157,12 @@ function ReserveKeysWarning({ accountId, publication }: OwnProps) {
           />
         ) : (
           <div className={styles.content}>
-            <p>{lang('$qday_intro')}</p>
+            {legacyTxUrl ? (
+              <>
+                <p>{lang('$qday_legacy_info')}</p>
+                <a href={legacyTxUrl} target="_blank" rel="noopener noreferrer">{lang('$qday_legacy_transaction')}</a>
+              </>
+            ) : <p>{lang('$qday_intro')}</p>}
             {error ? <p role="alert">{lang(error)}</p> : undefined}
             <details>
               <summary>{lang('$qday_why')}</summary>
@@ -160,8 +173,8 @@ function ReserveKeysWarning({ accountId, publication }: OwnProps) {
               <>
                 <dl className={styles.hashes}>
                   <dt>{lang(isTestnet ? 'Testnet' : 'Mainnet')}</dt><dd>{record.address}</dd>
-                  <dt>ML-DSA-44 · SHA-256</dt><dd>{record.mlHash}</dd>
-                  <dt>SLH-DSA-SHA2-192s · SHA-256</dt><dd>{record.slhHash}</dd>
+                  <dt>ML-DSA-44 · SHA-512</dt><dd>{record.mlHash}</dd>
+                  <dt>SLH-DSA-SHA2-192s · SHA-512</dt><dd>{record.slhHash}</dd>
                 </dl>
                 {draft?.explainedFee?.realFee && (
                   <FeeLine terms={draft.explainedFee.realFee.terms} token={TONCOIN} precision="approximate" />
@@ -173,6 +186,7 @@ function ReserveKeysWarning({ accountId, publication }: OwnProps) {
                   </>
                 ) : undefined}
                 <Button
+                  className={modalStyles.buttonFullWidth}
                   isPrimary
                   isLoading={!draft}
                   isDisabled={!draft?.explainedFee || Boolean(draft.error)}
@@ -183,7 +197,9 @@ function ReserveKeysWarning({ accountId, publication }: OwnProps) {
                 <p>{lang('$qday_confirm')}</p>
               </>
             ) : (
-              <Button isPrimary onClick={() => setIsUnlocking(true)}>{lang('$qday_unlock')}</Button>
+              <Button isPrimary className={modalStyles.buttonFullWidth} onClick={() => setIsUnlocking(true)}>
+                {lang('$qday_unlock')}
+              </Button>
             )}
           </div>
         )}

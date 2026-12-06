@@ -15,11 +15,13 @@ import { selectNotificationAddressesSlow } from '../../selectors/notifications';
 
 let prevGlobal: GlobalState | undefined;
 
-addActionHandler('rememberReserveKeyPublication', (global, actions, { accountId, ...publication }) => {
+addActionHandler('rememberReserveKeyPublication', (global, actions, { accountId, version, ...publication }) => {
   if (selectAccount(global, accountId)?.byChain.ton?.address !== publication.address) return;
-  const previous = selectAccountSettings(global, accountId)?.reserveKeyPublication;
-  if (previous?.address === publication.address && previous.txHash && !publication.txHash) return;
-  return updateAccountSettings(global, accountId, { reserveKeyPublication: publication });
+  const key = version === 2 ? 'reserveKeyPublicationV2' : 'reserveKeyPublication';
+  const previous = selectAccountSettings(global, accountId)?.[key];
+  if (previous?.address === publication.address && previous.txHash
+    && (!publication.txHash || publication.txHash === previous.txHash)) return;
+  return updateAccountSettings(global, accountId, { [key]: publication });
 });
 
 addCallback((global: GlobalState) => {
