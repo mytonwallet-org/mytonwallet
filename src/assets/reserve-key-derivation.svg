@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 476" width="300" height="476" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 436" width="300" height="436" role="img" aria-labelledby="title desc">
   <title id="title">One recovery phrase, separate signing keys</title>
-  <desc id="desc">The 12 or 24 words lead to separate signing and reserve keys. Each reserve seed is derived from the phrase root using PBKDF2-HMAC-SHA512 with 100,000 iterations and its own salt. A hypothetical quantum attack goes from the public Ed25519 key back to its signing secret, not to the phrase. Only the SHA-512 hashes of the two reserve public keys are published.</desc>
+  <desc id="desc">The 12 or 24 words lead to separate signing and reserve keys. The signing path uses 2,048 PBKDF2-HMAC-SHA512 iterations for BIP-39 or 100,000 for a native TON phrase. Each reserve seed is derived from the phrase root using PBKDF2-HMAC-SHA512 with 100,000 iterations and its own salt. A hypothetical quantum attack goes from the public Ed25519 key back to its signing secret, not to the phrase. Only the SHA-512 hashes of the two reserve public keys are published.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="4" markerHeight="4" orient="auto">
       <path d="M0 0 8 4 0 8Z" fill="#758398"/>
@@ -13,63 +13,57 @@
     <path d="M150 55v16"/>
     <path d="M150 71H62v18" marker-end="url(#arrow)"/>
     <path d="M150 71h66v18" marker-end="url(#arrow)"/>
-    <path d="M62 207v20" marker-end="url(#arrow)"/>
-    <path d="M216 207v20" marker-end="url(#arrow)"/>
-    <path d="M48 289v32" marker-end="url(#arrow)"/>
-    <path d="M76 323v-32" stroke="#c74739" stroke-dasharray="4 3" marker-end="url(#reverse)"/>
-    <path d="M216 289v32" marker-end="url(#arrow)"/>
-    <path d="M62 396v24" marker-end="url(#arrow)"/>
-    <path d="M216 396v24" marker-end="url(#arrow)"/>
+    <path d="M62 167v20" marker-end="url(#arrow)"/>
+    <path d="M216 167v20" marker-end="url(#arrow)"/>
+    <path d="M48 249v32" marker-end="url(#arrow)"/>
+    <path d="M76 283v-32" stroke="#c74739" stroke-dasharray="4 3" marker-end="url(#reverse)"/>
+    <path d="M216 249v32" marker-end="url(#arrow)"/>
+    <path d="M62 356v24" marker-end="url(#arrow)"/>
+    <path d="M216 356v24" marker-end="url(#arrow)"/>
   </g>
   <g stroke-width="1.5">
     <rect x="56" y="1" width="188" height="54" rx="12" fill="#e4efff" stroke="#6594dc"/>
-    <rect x="1" y="91" width="122" height="116" rx="10" fill="#edf0f5" stroke="#9ba8b9"/>
-    <rect x="133" y="91" width="166" height="116" rx="10" fill="#e4f4e9" stroke="#71a384"/>
-    <rect x="1" y="229" width="122" height="60" rx="10" fill="#ffebe6" stroke="#d78779"/>
-    <rect x="133" y="229" width="166" height="60" rx="10" fill="#e4f4e9" stroke="#71a384"/>
-    <rect x="1" y="324" width="122" height="72" rx="10" fill="#edf0f5" stroke="#9ba8b9"/>
-    <rect x="133" y="324" width="166" height="72" rx="10" fill="#e4f4e9" stroke="#71a384"/>
-    <rect x="1" y="423" width="122" height="52" rx="10" fill="#edf0f5" stroke="#9ba8b9"/>
-    <rect x="133" y="423" width="166" height="52" rx="10" fill="#e4f4e9" stroke="#71a384"/>
+    <rect x="1" y="91" width="122" height="76" rx="10" fill="#edf0f5" stroke="#9ba8b9"/>
+    <rect x="133" y="91" width="166" height="76" rx="10" fill="#e4f4e9" stroke="#71a384"/>
+    <rect x="1" y="189" width="122" height="60" rx="10" fill="#ffebe6" stroke="#d78779"/>
+    <rect x="133" y="189" width="166" height="60" rx="10" fill="#e4f4e9" stroke="#71a384"/>
+    <rect x="1" y="284" width="122" height="72" rx="10" fill="#edf0f5" stroke="#9ba8b9"/>
+    <rect x="133" y="284" width="166" height="72" rx="10" fill="#e4f4e9" stroke="#71a384"/>
+    <rect x="1" y="383" width="122" height="52" rx="10" fill="#edf0f5" stroke="#9ba8b9"/>
+    <rect x="133" y="383" width="166" height="52" rx="10" fill="#e4f4e9" stroke="#71a384"/>
   </g>
   <g font-family="system-ui, sans-serif" text-anchor="middle" font-size="15" fill="#26364a">
     <g fill="#224879">
       <text x="150" y="24" font-size="17" font-weight="700">Recovery phrase</text>
       <text x="150" y="44">12 or 24 words</text>
     </g>
-    <g font-size="13">
-      <text x="62" y="113" font-weight="700">Signing key path</text>
-      <text x="62" y="137">TON: PBKDF2 with</text>
-      <text x="62" y="154">HMAC-SHA512</text>
-      <text x="62" y="171">100,000 iterations</text>
-      <text x="62" y="194">BIP-39: HD path</text>
-    </g>
+    <text x="62" y="113" font-weight="700">PBKDF2</text>
+    <text x="62" y="136" font-size="13">2,048× / 100,000×</text>
+    <text x="62" y="156">HMAC-SHA512</text>
     <g fill="#225137">
-      <text x="216" y="113" font-weight="700">Reserve key path</text>
-      <text x="216" y="137">PBKDF2 with</text>
-      <text x="216" y="155">HMAC-SHA512</text>
-      <text x="216" y="173">100,000 iterations</text>
-      <text x="216" y="195">One salt per seed</text>
+      <text x="216" y="113" font-weight="700">PBKDF2</text>
+      <text x="216" y="136">100,000×</text>
+      <text x="216" y="156">HMAC-SHA512</text>
     </g>
     <g fill="#832e25">
-      <text x="62" y="254" font-weight="700">Signing secret</text>
-      <text x="62" y="275">Ed25519 scalar <tspan font-style="italic">a</tspan></text>
+      <text x="62" y="214" font-weight="700">Signing secret</text>
+      <text x="62" y="235">Ed25519 scalar <tspan font-style="italic">a</tspan></text>
     </g>
     <g fill="#225137">
-      <text x="216" y="254" font-weight="700">Two reserve seeds</text>
-      <text x="216" y="275">One per algorithm</text>
+      <text x="216" y="214" font-weight="700">Two reserve seeds</text>
+      <text x="216" y="235">One per algorithm</text>
     </g>
-    <text x="62" y="348" font-weight="700">Public key A</text>
-    <text x="62" y="368">A = [a]B</text>
-    <text x="62" y="387">On-chain</text>
+    <text x="62" y="308" font-weight="700">Public key A</text>
+    <text x="62" y="328">A = [a]B</text>
+    <text x="62" y="347">On-chain</text>
     <g fill="#225137">
-      <text x="216" y="347" font-weight="700">Reserve public keys</text>
-      <text x="216" y="368">ML-DSA-44</text>
-      <text x="216" y="387">SLH-DSA-SHA2-192s</text>
+      <text x="216" y="307" font-weight="700">Reserve public keys</text>
+      <text x="216" y="328">ML-DSA-44</text>
+      <text x="216" y="347">SLH-DSA-SHA2-192s</text>
     </g>
-    <text x="62" y="445">Verifies today’s</text>
-    <text x="62" y="465">signatures</text>
-    <text x="216" y="445" font-weight="700" fill="#225137">Two SHA-512 hashes</text>
-    <text x="216" y="465" fill="#225137">Published on-chain</text>
+    <text x="62" y="405">Verifies today’s</text>
+    <text x="62" y="425">signatures</text>
+    <text x="216" y="405" font-weight="700" fill="#225137">Two SHA-512 hashes</text>
+    <text x="216" y="425" fill="#225137">Published on-chain</text>
   </g>
 </svg>

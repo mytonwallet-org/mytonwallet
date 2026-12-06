@@ -15,7 +15,7 @@ function ReserveKeyExplanation() {
       <div className={styles.guide}>
         <p>{lang('$qday_explanation')}</p>
         <figure>
-          <img src={diagramUrl} alt={lang('$qday_diagram_alt')} width={300} height={476} />
+          <img src={diagramUrl} alt={lang('$qday_diagram_alt')} width={300} height={436} />
           <figcaption>{lang('$qday_diagram_caption')}</figcaption>
         </figure>
         <section>
