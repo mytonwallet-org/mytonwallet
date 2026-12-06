@@ -1108,7 +1108,8 @@ export const DEFAULT_NOMINATORS_STAKING_STATE: ApiNominatorsStakingState = {
 };
 
 export const SWAP_API_VERSION = 3;
-export const TONCENTER_ACTIONS_VERSION = 'v1';
+// Toncenter always includes the baseline actions in addition to the requested action type.
+export const TONCENTER_EXTRA_ACTION_TYPE = 'create_pq_keys';
 
 export const JVAULT_URL = 'https://jvault.xyz';
 

@@ -125,6 +125,14 @@ addActionHandler('apiUpdate', async (global, actions, update) => {
 
     case 'newActivities': {
       const { accountId, activities: newConfirmedActivities, pendingActivities, chain } = update;
+      // Publication may happen in another client, or after the short post-preparation poll has ended.
+      const saved = selectAccountSettings(global, accountId)?.reserveKeyRegistration;
+      if (newConfirmedActivities.some((activity) => activity.kind === 'transaction' && activity.status === 'completed'
+        && activity.reserveKeyRegistration && !(saved?.txHash && saved.address === activity.fromAddress))) {
+        void callApi('findReserveKeyPublication', accountId).then((publication) => {
+          if (publication) actions.rememberReserveKeyPublication({ accountId, ...publication });
+        });
+      }
       await runActivityUpdateInOrder(accountId, async () => {
         global = getGlobal();
         const { activities } = selectAccountState(global, accountId) ?? {};

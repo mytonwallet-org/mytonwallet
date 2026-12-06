@@ -1,6 +1,7 @@
 import { Address, Cell } from '@ton/core';
 
 import type { TransactionMessage } from '../chains/ton/toncenter/types';
+import type { ApiNetwork } from '../types';
 
 import { parseAccountId } from '../../util/account';
 import isMnemonicPrivateKey from '../../util/isMnemonicPrivateKey';
@@ -11,6 +12,11 @@ import { getMnemonic } from '../common/mnemonic';
 
 const PUBLICATION_PAGE_SIZE = 32;
 type IndexedMessage = TransactionMessage & { out_msg_tx_hash?: string };
+
+export async function previewReserveKeyRegistration(network: ApiNetwork, wallet: string, boc: string) {
+  const { decodeReserveKeyBinding } = await import('../chains/ton/reserveKeyPreview');
+  return decodeReserveKeyBinding(network, wallet, boc);
+}
 
 export async function prepareReserveKeyRegistration(accountId: string, enclaveToken: string) {
   const account = await fetchStoredChainAccount(accountId, 'ton');

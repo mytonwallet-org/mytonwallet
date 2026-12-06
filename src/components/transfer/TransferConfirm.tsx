@@ -13,9 +13,11 @@ import {
   NFT_BATCH_SIZE,
   NOTCOIN_EXCHANGERS,
   STARS_SYMBOL,
+  TONCOIN,
 } from '../../config';
 import renderText from '../../global/helpers/renderText';
 import { selectCurrentAccountId, selectNetworkAccounts } from '../../global/selectors';
+import { parseAccountId } from '../../util/account';
 import buildClassName from '../../util/buildClassName';
 import { getChainConfig, getChainTitle } from '../../util/chain';
 import { toDecimal } from '../../util/decimals';
@@ -37,6 +39,7 @@ import InteractiveTextField from '../ui/InteractiveTextField';
 import ModalHeader from '../ui/ModalHeader';
 import NftChips from './NftChips';
 import NftInfo from './NftInfo';
+import TransferSigningData from './TransferSigningData';
 
 import modalStyles from '../ui/Modal.module.scss';
 import styles from './Transfer.module.scss';
@@ -158,34 +161,15 @@ function TransferConfirm({
 
   function renderComment() {
     if (binPayload || stateInit) {
+      const isReserveSelfTransfer = lockedSenderId === currentAccountId && tokenSlug === TONCOIN.slug
+        && !isNftTransfer && resolvedAddress === accounts?.[currentAccountId]?.byChain.ton?.address;
       return (
-        <>
-          {binPayload && (
-            <>
-              <div className={styles.label}>{lang('Signing Data')}</div>
-              <InteractiveTextField
-                text={binPayload}
-                copyNotification={lang('Data Copied')}
-                className={styles.addressWidget}
-              />
-            </>
-          )}
-
-          {stateInit && (
-            <>
-              <div className={styles.label}>{lang('Contract Initialization Data')}</div>
-              <InteractiveTextField
-                text={stateInit}
-                copyNotification={lang('Data Copied')}
-                className={styles.addressWidget}
-              />
-            </>
-          )}
-
-          <div className={styles.error}>
-            {renderText(lang('$signature_warning'))}
-          </div>
-        </>
+        <TransferSigningData
+          binPayload={binPayload}
+          stateInit={stateInit}
+          network={parseAccountId(currentAccountId).network}
+          reserveWallet={isReserveSelfTransfer ? resolvedAddress : undefined}
+        />
       );
     }
 

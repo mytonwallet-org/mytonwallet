@@ -1,4 +1,7 @@
+import { Address, beginCell } from '@ton/core';
+
 import { buildReserveKeyBinding } from './reserveKeyBinding';
+import { decodeReserveKeyBinding } from './reserveKeyPreview';
 import { deriveReserveKeyHashes } from './reserveKeys';
 
 // Public fixtures only. Expected digests are SHA-512 of the raw public keys.
@@ -29,5 +32,23 @@ describe('Q-Day reserve key registration', () => {
       + '07107dec6a8dc148a9b16d6b9dc910d3453a37b81c459d5c7e6f349f2aa874a6');
     expect(hashes.slh.toString('hex')).toBe('632939f1841e3403426bbef12a40558c62d1faf5501cced0b6705e72d0a46e11'
       + '34a778f3a57c8b744e22cc8b121be4399cd34fa9a05f978036f1a82ca3061b7a');
+  });
+
+  it.each(['mainnet', 'testnet'] as const)('decodes %s commitments with leading zero bytes', (network) => {
+    const hashes = { ml: Buffer.alloc(64), slh: Buffer.alloc(64, 255) };
+    hashes.ml[63] = 0x9a;
+    const body = buildReserveKeyBinding(network, WALLET, hashes);
+    const boc = body.toBoc().toString('base64');
+    expect(decodeReserveKeyBinding(network, WALLET, boc)).toEqual({
+      networkGlobalId: network === 'mainnet' ? -239 : -3,
+      wallet: Address.parse(WALLET).toString({ bounceable: false, testOnly: network === 'testnet' }),
+      mlHash: hashes.ml.toString('hex'),
+      slhHash: hashes.slh.toString('hex'),
+    });
+    expect(decodeReserveKeyBinding(network, `0:${'12'.repeat(32)}`, boc)).toBeUndefined();
+    expect(decodeReserveKeyBinding(network === 'mainnet' ? 'testnet' : 'mainnet', WALLET, boc)).toBeUndefined();
+    const trailing = beginCell().storeSlice(body.beginParse()).storeBit(0).endCell();
+    expect(decodeReserveKeyBinding(network, WALLET, trailing.toBoc().toString('base64'))).toBeUndefined();
+    expect(decodeReserveKeyBinding(network, WALLET, 'invalid')).toBeUndefined();
   });
 });

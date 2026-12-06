@@ -133,15 +133,19 @@ function ReserveKeysWarning({ accountId, publication }: OwnProps) {
 
   return (
     <>
-      <button
-        type="button"
-        className={buildClassName(warningStyles.wrapper, isLandscape && warningStyles.wrapper_landscape, styles.banner)}
-        onClick={() => setIsOpen(true)}
-      >
-        {title}
-        <i className={buildClassName(warningStyles.icon, 'icon-chevron-right')} aria-hidden />
-        {!publication?.txHash && <span className={warningStyles.text}>{lang('$qday_subtitle')}</span>}
-      </button>
+      {!publication?.txHash && (
+        <button
+          type="button"
+          className={buildClassName(
+            warningStyles.wrapper, isLandscape && warningStyles.wrapper_landscape, styles.banner,
+          )}
+          onClick={() => setIsOpen(true)}
+        >
+          {title}
+          <i className={buildClassName(warningStyles.icon, 'icon-chevron-right')} aria-hidden />
+          <span className={warningStyles.text}>{lang('$qday_subtitle')}</span>
+        </button>
+      )}
       <Modal isOpen={isOpen} title={title} titleClassName={styles.title} hasCloseButton onClose={close}>
         {(!isUnlocking || publication?.txHash) && (
           <AnimatedIconWithPreview

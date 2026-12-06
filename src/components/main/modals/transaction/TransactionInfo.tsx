@@ -44,6 +44,7 @@ import useTransactionDetails from '../../../../hooks/useTransactionDetails';
 
 import GramDiamond from '../../../common/GramDiamond';
 import HeroAmount from '../../../common/HeroAmount';
+import ReserveKeyRegistrationInfo from '../../../common/ReserveKeyRegistrationInfo';
 import TransactionAmount from '../../../common/TransactionAmount';
 import TransactionFee from '../../../common/TransactionFee';
 import NftInfo from '../../../transfer/NftInfo';
@@ -350,7 +351,8 @@ function TransactionInfo({
       && stakingStatus === 'active';
     const buttons: TeactNode[] = [];
 
-    if (!isOurStaking && !isApproval && !isIncoming && !isNftTransfer && onSendClick) {
+    if (!isOurStaking && !isApproval && !transaction?.reserveKeyRegistration && !isIncoming
+      && !isNftTransfer && onSendClick) {
       buttons.push(
         <Button onClick={onSendClick} className={styles.button}>
           {lang('Repeat')}
@@ -484,6 +486,9 @@ function TransactionInfo({
       )}
 
       {renderEstimatedTime()}
+      {transaction?.reserveKeyRegistration && (
+        <ReserveKeyRegistrationInfo registration={transaction.reserveKeyRegistration} isTestnet={isTestnet} />
+      )}
       {renderFee()}
       {renderComment()}
       {shouldRenderTransactionId && renderTransactionId()}
