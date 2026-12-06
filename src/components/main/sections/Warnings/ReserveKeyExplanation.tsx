@@ -13,7 +13,25 @@ function ReserveKeyExplanation() {
     <details className={styles.explanation}>
       <summary>{lang('$qday_why')}</summary>
       <div className={styles.guide}>
-        <p>{lang('$qday_explanation')}</p>
+        <p>
+          {lang('$qday_explanation', {
+            signatures: <strong>{lang('$qday_ed25519_signatures')}</strong>,
+            resistance: (
+              <a href="https://www.mdpi.com/2079-3197/12/6/125" target="_blank" rel="noopener noreferrer">
+                {lang('$qday_quantum_resistant')}
+              </a>
+            ),
+            suite: (
+              <a
+                href="https://www.nsa.gov/Cybersecurity/Post-Quantum-Cybersecurity-Resources/"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                CNSA 2.0
+              </a>
+            ),
+          })}
+        </p>
         <figure>
           <img src={diagramUrl} alt={lang('$qday_diagram_alt')} width={300} height={436} />
           <figcaption>{lang('$qday_diagram_caption')}</figcaption>
