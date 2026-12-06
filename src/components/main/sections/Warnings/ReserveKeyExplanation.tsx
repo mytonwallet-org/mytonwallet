@@ -32,7 +32,10 @@ function ReserveKeyExplanation() {
             ),
           })}
         </p>
-        <img src={diagramUrl} alt={lang('$qday_diagram_alt')} width={300} height={436} />
+        <figure>
+          <img src={diagramUrl} alt={lang('$qday_diagram_alt')} width={300} height={436} />
+          <figcaption>{lang('$qday_diagram_caption')}</figcaption>
+        </figure>
         <section>
           <h3>{lang('$qday_migration_title')}</h3>
           <p>{lang('$qday_migration')}</p>
