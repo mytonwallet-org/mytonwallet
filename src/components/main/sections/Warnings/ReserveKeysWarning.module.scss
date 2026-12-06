@@ -78,6 +78,12 @@
     display: grid;
     gap: 0.5rem;
   }
+
+  ul {
+    margin: 0;
+    padding-inline-start: 1.5rem;
+    list-style: disc;
+  }
 }
 
 .content > button {
