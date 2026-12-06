@@ -1,0 +1,48 @@
+import React from '../../../../lib/teact/teact';
+
+import useLang from '../../../../hooks/useLang';
+
+import styles from './ReserveKeysWarning.module.scss';
+
+import diagramUrl from '../../../../assets/reserve-key-derivation.svg';
+
+function ReserveKeyExplanation() {
+  const lang = useLang();
+
+  return (
+    <details className={styles.explanation}>
+      <summary>{lang('$qday_why')}</summary>
+      <div className={styles.guide}>
+        <p>{lang('$qday_explanation')}</p>
+        <figure>
+          <img src={diagramUrl} alt={lang('$qday_diagram_alt')} width={300} height={338} />
+          <figcaption>{lang('$qday_diagram_caption')}</figcaption>
+        </figure>
+        <section>
+          <h3>{lang('$qday_risk_title')}</h3>
+          <p>{lang('$qday_risk')}</p>
+        </section>
+        <section>
+          <h3>{lang('$qday_seeds_title')}</h3>
+          <p>{lang('$qday_seeds')}</p>
+          <p>{lang('$qday_phrase_risk')}</p>
+        </section>
+        <section>
+          <h3>{lang('$qday_record_title')}</h3>
+          <p>{lang('$qday_record')}</p>
+          <p>{lang('$qday_shared')}</p>
+        </section>
+        <section>
+          <h3>{lang('$qday_migration_title')}</h3>
+          <p>{lang('$qday_migration')}</p>
+          <p>{lang('$qday_proof')}</p>
+          <a href="https://t.me/toncore/139" target="_blank" rel="noopener noreferrer">
+            {lang('$qday_core_statement')}
+          </a>
+        </section>
+      </div>
+    </details>
+  );
+}
+
+export default ReserveKeyExplanation;

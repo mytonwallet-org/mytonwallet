@@ -25,6 +25,7 @@ import Button from '../../../ui/Button';
 import FeeLine from '../../../ui/FeeLine';
 import Modal from '../../../ui/Modal';
 import PasswordForm from '../../../ui/PasswordForm';
+import ReserveKeyExplanation from './ReserveKeyExplanation';
 
 import modalStyles from '../../../ui/Modal.module.scss';
 import styles from './ReserveKeysWarning.module.scss';
@@ -157,6 +158,7 @@ function ReserveKeysWarning({ accountId, publication }: OwnProps) {
           <div className={styles.content}>
             <p>{lang('$qday_published_info')}</p>
             <a href={txUrl} target="_blank" rel="noopener noreferrer">{lang('$qday_view_transaction')}</a>
+            <ReserveKeyExplanation />
           </div>
         ) : isUnlocking ? (
           <PasswordForm
@@ -174,11 +176,7 @@ function ReserveKeysWarning({ accountId, publication }: OwnProps) {
           <div className={styles.content}>
             <p>{lang('$qday_intro')}</p>
             {error ? <p role="alert">{lang(error)}</p> : undefined}
-            <details>
-              <summary>{lang('$qday_why')}</summary>
-              <p>{lang('$qday_explanation')}</p>
-              <p>{lang('$qday_shared')}</p>
-            </details>
+            <ReserveKeyExplanation />
             {record ? (
               <>
                 <dl className={styles.hashes}>

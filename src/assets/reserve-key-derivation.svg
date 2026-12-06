@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 338" width="300" height="338" role="img" aria-labelledby="title desc">
+  <title id="title">One recovery phrase, separate signing keys</title>
+  <desc id="desc">The phrase derives the Ed25519 signing secret and two separate reserve seeds. A hypothetical quantum attack goes from the public Ed25519 key back to its signing secret, not to the phrase. The reserve seeds produce ML-DSA-44 and SLH-DSA-SHA2-192s keys. Only the hashes of the reserve public keys are published.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="4" markerHeight="4" orient="auto">
+      <path d="M0 0 8 4 0 8Z" fill="#758398"/>
+    </marker>
+    <marker id="reverse" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="4" markerHeight="4" orient="auto">
+      <path d="M0 0 8 4 0 8Z" fill="#c74739"/>
+    </marker>
+  </defs>
+  <g fill="none" stroke="#758398" stroke-width="2">
+    <path d="M150 55v16"/>
+    <path d="M150 71H62v18" marker-end="url(#arrow)"/>
+    <path d="M150 71h66v18" marker-end="url(#arrow)"/>
+    <path d="M48 151v32" marker-end="url(#arrow)"/>
+    <path d="M76 185v-32" stroke="#c74739" stroke-dasharray="4 3" marker-end="url(#reverse)"/>
+    <path d="M216 151v32" marker-end="url(#arrow)"/>
+    <path d="M62 258v24" marker-end="url(#arrow)"/>
+    <path d="M216 258v24" marker-end="url(#arrow)"/>
+  </g>
+  <g stroke-width="1.5">
+    <rect x="56" y="1" width="188" height="54" rx="12" fill="#e4efff" stroke="#6594dc"/>
+    <rect x="1" y="91" width="122" height="60" rx="10" fill="#ffebe6" stroke="#d78779"/>
+    <rect x="133" y="91" width="166" height="60" rx="10" fill="#e4f4e9" stroke="#71a384"/>
+    <rect x="1" y="186" width="122" height="72" rx="10" fill="#edf0f5" stroke="#9ba8b9"/>
+    <rect x="133" y="186" width="166" height="72" rx="10" fill="#e4f4e9" stroke="#71a384"/>
+    <rect x="1" y="285" width="122" height="52" rx="10" fill="#edf0f5" stroke="#9ba8b9"/>
+    <rect x="133" y="285" width="166" height="52" rx="10" fill="#e4f4e9" stroke="#71a384"/>
+  </g>
+  <g font-family="system-ui, sans-serif" text-anchor="middle" font-size="15" fill="#26364a">
+    <g fill="#224879">
+      <text x="150" y="24" font-size="17" font-weight="700">Recovery phrase</text>
+      <text x="150" y="44">Shared secret root</text>
+    </g>
+    <g fill="#832e25">
+      <text x="62" y="116" font-weight="700">Signing secret</text>
+      <text x="62" y="137">Ed25519 scalar <tspan font-style="italic">a</tspan></text>
+    </g>
+    <g fill="#225137">
+      <text x="216" y="116" font-weight="700">Two reserve seeds</text>
+      <text x="216" y="137">One per algorithm</text>
+    </g>
+    <text x="62" y="210" font-weight="700">Public key A</text>
+    <text x="62" y="230">A = [a]B</text>
+    <text x="62" y="249">On-chain</text>
+    <g fill="#225137">
+      <text x="216" y="209" font-weight="700">Reserve public keys</text>
+      <text x="216" y="230">ML-DSA-44</text>
+      <text x="216" y="249">SLH-DSA-SHA2-192s</text>
+    </g>
+    <text x="62" y="307">Verifies today’s</text>
+    <text x="62" y="327">signatures</text>
+    <text x="216" y="307" font-weight="700" fill="#225137">Two SHA-512 hashes</text>
+    <text x="216" y="327" fill="#225137">Published on-chain</text>
+  </g>
+</svg>

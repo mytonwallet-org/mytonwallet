@@ -33,14 +33,56 @@
   p {
     margin: 0;
   }
+}
+
+.explanation {
+  width: 100%;
 
   summary {
     cursor: pointer;
     color: var(--color-accent);
   }
+}
 
-  details p {
+.guide {
+  display: grid;
+  gap: 1.25rem;
+
+  margin-top: 1rem;
+
+  font-size: 1rem;
+  line-height: 1.5;
+  color: var(--color-black);
+  text-align: start;
+
+  figure {
+    margin: 0;
+  }
+
+  img {
+    display: block;
+
+    width: 100%;
+    max-width: 22rem;
+    height: auto;
+    margin-inline: auto;
+  }
+
+  figcaption {
     margin-top: 0.5rem;
+    font-size: 0.875rem;
+    color: var(--color-gray-1);
+  }
+
+  section {
+    display: grid;
+    gap: 0.5rem;
+  }
+
+  h3 {
+    margin: 0;
+    font-size: 1rem;
+    line-height: 1.3;
   }
 }
 
