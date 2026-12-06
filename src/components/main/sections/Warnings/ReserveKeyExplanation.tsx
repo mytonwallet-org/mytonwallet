@@ -32,24 +32,7 @@ function ReserveKeyExplanation() {
             ),
           })}
         </p>
-        <figure>
-          <img src={diagramUrl} alt={lang('$qday_diagram_alt')} width={300} height={436} />
-          <figcaption>{lang('$qday_diagram_caption')}</figcaption>
-        </figure>
-        <section>
-          <h3>{lang('$qday_risk_title')}</h3>
-          <p>{lang('$qday_risk')}</p>
-        </section>
-        <section>
-          <h3>{lang('$qday_seeds_title')}</h3>
-          <p>{lang('$qday_seeds')}</p>
-          <p>{lang('$qday_phrase_risk')}</p>
-        </section>
-        <section>
-          <h3>{lang('$qday_record_title')}</h3>
-          <p>{lang('$qday_record')}</p>
-          <p>{lang('$qday_shared')}</p>
-        </section>
+        <img src={diagramUrl} alt={lang('$qday_diagram_alt')} width={300} height={436} />
         <section>
           <h3>{lang('$qday_migration_title')}</h3>
           <p>{lang('$qday_migration')}</p>
