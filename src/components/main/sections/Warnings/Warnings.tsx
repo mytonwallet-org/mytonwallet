@@ -5,12 +5,12 @@ import type { AccountSettings } from '../../../../global/types';
 
 import { IS_EXPLORER, IS_EXTENSION, IS_TELEGRAM_APP } from '../../../../config';
 import {
-  selectCurrentAccount,
   selectCurrentAccountId,
   selectCurrentAccountSettings,
   selectCurrentAccountState,
   selectIsCurrentAccountViewMode,
   selectIsMnemonicAccount,
+  selectReserveKeyWarningAddress,
 } from '../../../../global/selectors';
 import { IS_ANDROID, IS_ELECTRON, IS_IOS, IS_LEGACY_APP_HOST } from '../../../../util/windowEnvironment';
 
@@ -82,19 +82,14 @@ function Warnings({
 
 export default memo(
   withGlobal<OwnProps>(
-    (global): StateProps => {
-      const account = selectCurrentAccount(global);
-      const ton = account?.byChain.ton;
-      return {
-        reserveAccountId: account?.type === 'mnemonic' && !account.isPrivateKeyBased && !account.isRecoveryRequired
-          && ton?.version && ton.version !== 'telegram' ? selectCurrentAccountId(global) : undefined,
-        reserveAddress: ton?.address,
-        publication: selectCurrentAccountSettings(global)?.reserveKeyRegistration,
-        isBackupRequired: Boolean(selectCurrentAccountState(global)?.isBackupRequired),
-        isViewMode: selectIsCurrentAccountViewMode(global),
-        isMnemonicAccount: selectIsMnemonicAccount(global),
-      };
-    },
+    (global): StateProps => ({
+      reserveAccountId: selectCurrentAccountId(global),
+      reserveAddress: selectReserveKeyWarningAddress(global),
+      publication: selectCurrentAccountSettings(global)?.reserveKeyRegistration,
+      isBackupRequired: Boolean(selectCurrentAccountState(global)?.isBackupRequired),
+      isViewMode: selectIsCurrentAccountViewMode(global),
+      isMnemonicAccount: selectIsMnemonicAccount(global),
+    }),
     (global, _, stickToFirst) => stickToFirst(selectCurrentAccountId(global)),
   )(Warnings),
 );

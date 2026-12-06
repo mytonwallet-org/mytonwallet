@@ -762,6 +762,8 @@ export interface AccountChain {
   ledgerIndex?: number;
   /** Is set only in TON wallets */
   version?: ApiTonWalletVersion;
+  /** Whether the TON wallet contract is active on-chain. */
+  isInitialized?: boolean;
   mfa?: {
     address: string;
     user?: {

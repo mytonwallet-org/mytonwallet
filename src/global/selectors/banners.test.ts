@@ -2,13 +2,31 @@ import type { ApiForeignStakingPromotion, ApiInfoBannerPromotion } from '../../a
 import type { Account, AccountSettings, AccountState, GlobalState } from '../types';
 
 import { INITIAL_STATE } from '../initialState';
-import { selectCurrentAccountHomeBanners, selectCurrentAccountStakingBanners } from './banners';
+import {
+  selectCurrentAccountHomeBanners, selectCurrentAccountStakingBanners, selectReserveKeyWarningAddress,
+} from './banners';
 
 const ACCOUNT_ID = '0-mainnet';
 
 const RESTAKE = buildHomeBanner('foreign-staking:ton');
 const SERVER = buildHomeBanner('server-earn');
 const FOREIGN = buildStakingBanner('foreign-staking:ton:tonstakers', RESTAKE.id);
+
+describe('selectReserveKeyWarningAddress', () => {
+  it.each([
+    { isInitialized: undefined, balance: 0n, expected: undefined },
+    { isInitialized: false, balance: 9_999_999n, expected: undefined },
+    { isInitialized: false, balance: 10_000_000n, expected: 'wallet' },
+    { isInitialized: true, balance: 0n, expected: 'wallet' },
+  ])('checks on-chain activity or the native balance: $isInitialized, $balance', ({
+    isInitialized, balance, expected,
+  }) => {
+    const global = buildGlobal({ accountState: { balances: { bySlug: { toncoin: balance } } } });
+    global.accounts!.byId[ACCOUNT_ID].byChain.ton = { version: 'W5', address: 'wallet', isInitialized };
+
+    expect(selectReserveKeyWarningAddress(global)).toBe(expected);
+  });
+});
 
 describe('selectCurrentAccountHomeBanners', () => {
   it('keeps the SDK order and leaves out the dismissed banners', () => {

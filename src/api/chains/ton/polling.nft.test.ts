@@ -496,6 +496,20 @@ describe('TON domain polling', () => {
     expectPolls(4);
   });
 
+  it('reports wallet activation even when the domain stays the same', async () => {
+    const walletInfo = { address: ADDRESS, balance: 0n, seqno: 0, isInitialized: false };
+    jest.mocked(getWalletInfo)
+      .mockResolvedValueOnce(walletInfo)
+      .mockResolvedValue({ ...walletInfo, isInitialized: true });
+    start(true);
+    await jest.advanceTimersByTimeAsync(MINUTE);
+    expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ type: 'updateAccount', isInitialized: false }));
+
+    emitWalletUpdate();
+    await jest.advanceTimersByTimeAsync(3 * SEC);
+    expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ type: 'updateAccount', isInitialized: true }));
+  });
+
   it('limits TON DNS to once a minute while refreshing the domain for every wallet event', async () => {
     const dnsPollTimes: number[] = [];
     jest.mocked(fetchDomains).mockImplementation(() => {
@@ -554,7 +568,7 @@ describe('TON domain polling', () => {
 
     await jest.advanceTimersByTimeAsync(5 * MINUTE);
     expectPolls(2);
-    expect(logDebugError).toHaveBeenCalledWith('setupDomainPolling', error);
+    expect(logDebugError).toHaveBeenCalledWith('setupWalletInfoPolling', error);
     expect(logDebugError).toHaveBeenCalledWith('setupTonDnsPolling', error);
     expect(domainUpdates()).toHaveLength(2);
     await jest.advanceTimersByTimeAsync(5 * MINUTE);
