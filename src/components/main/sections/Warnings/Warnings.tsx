@@ -36,8 +36,7 @@ interface StateProps {
   isMnemonicAccount: boolean;
   reserveAccountId?: string;
   reserveAddress?: string;
-  publication?: AccountSettings['reserveKeyPublicationV2'];
-  legacyTxHash?: string;
+  publication?: AccountSettings['reserveKeyRegistration'];
 }
 
 const IS_UNSAFE_WEB = !IS_ELECTRON && !IS_EXTENSION && !IS_IOS && !IS_ANDROID && !IS_TELEGRAM_APP;
@@ -49,7 +48,6 @@ function Warnings({
   reserveAccountId,
   reserveAddress,
   publication,
-  legacyTxHash,
   onOpenBackupWallet,
   onHeightChange,
 }: OwnProps & StateProps) {
@@ -72,7 +70,6 @@ function Warnings({
               key={`${reserveAccountId}:${reserveAddress}`}
               accountId={reserveAccountId}
               publication={publication?.address === reserveAddress ? publication : undefined}
-              legacyTxHash={legacyTxHash}
             />
           )}
         </>
@@ -88,14 +85,11 @@ export default memo(
     (global): StateProps => {
       const account = selectCurrentAccount(global);
       const ton = account?.byChain.ton;
-      const settings = selectCurrentAccountSettings(global);
-      const legacy = settings?.reserveKeyPublication;
       return {
         reserveAccountId: account?.type === 'mnemonic' && !account.isPrivateKeyBased && !account.isRecoveryRequired
           && ton?.version && ton.version !== 'telegram' ? selectCurrentAccountId(global) : undefined,
         reserveAddress: ton?.address,
-        publication: settings?.reserveKeyPublicationV2,
-        legacyTxHash: legacy && legacy.address === ton?.address ? legacy.txHash : undefined,
+        publication: selectCurrentAccountSettings(global)?.reserveKeyRegistration,
         isBackupRequired: Boolean(selectCurrentAccountState(global)?.isBackupRequired),
         isViewMode: selectIsCurrentAccountViewMode(global),
         isMnemonicAccount: selectIsMnemonicAccount(global),

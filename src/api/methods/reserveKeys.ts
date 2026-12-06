@@ -4,9 +4,7 @@ import type { TransactionMessage } from '../chains/ton/toncenter/types';
 
 import { parseAccountId } from '../../util/account';
 import isMnemonicPrivateKey from '../../util/isMnemonicPrivateKey';
-import {
-  buildReserveKeyBinding, getReserveKeyBindingVersion, RESERVE_KEY_OPCODE,
-} from '../chains/ton/reserveKeyBinding';
+import { buildReserveKeyBinding, isReserveKeyBinding, RESERVE_KEY_OPCODE } from '../chains/ton/reserveKeyBinding';
 import { callToncenterV3 } from '../chains/ton/toncenter/other';
 import { fetchStoredChainAccount } from '../common/accounts';
 import { getMnemonic } from '../common/mnemonic';
@@ -41,7 +39,6 @@ export async function findReserveKeyPublication(accountId: string) {
   const { byChain: { ton } } = await fetchStoredChainAccount(accountId, 'ton');
   const address = Address.parse(ton.address);
   const raw = address.toRawString();
-  let legacy: { address: string; bodyHash: string; txHash: string; version: 1 | 2 } | undefined;
   for (let offset = 0; ; offset += PUBLICATION_PAGE_SIZE) {
     const { messages } = await callToncenterV3<{ messages: IndexedMessage[] }>(network, '/messages', {
       source: raw, destination: raw, direction: 'out', opcode: RESERVE_KEY_OPCODE,
@@ -53,16 +50,13 @@ export async function findReserveKeyPublication(accountId: string) {
         if (!Address.parse(msg.source).equals(address) || !Address.parse(msg.destination).equals(address)) continue;
         const body = Cell.fromBase64(msg.message_content.body);
         const bodyHash = body.hash().toString('base64');
-        if (bodyHash !== msg.message_content.hash) continue;
-        const version = getReserveKeyBindingVersion(body, network, address);
-        if (!version) continue;
-        const publication = { address: ton.address, bodyHash, txHash: msg.out_msg_tx_hash, version };
-        if (version === 2) return publication;
-        legacy ??= publication;
+        if (bodyHash === msg.message_content.hash && isReserveKeyBinding(body, network, address)) {
+          return { address: ton.address, bodyHash, txHash: msg.out_msg_tx_hash };
+        }
       } catch {
         // An invalid message with the same opcode must not hide an older publication.
       }
     }
-    if (messages.length < PUBLICATION_PAGE_SIZE) return legacy ?? false as const;
+    if (messages.length < PUBLICATION_PAGE_SIZE) return false as const;
   }
 }

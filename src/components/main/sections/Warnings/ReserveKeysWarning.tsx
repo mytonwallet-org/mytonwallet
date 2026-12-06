@@ -28,13 +28,12 @@ import warningStyles from './Warnings.module.scss';
 
 interface OwnProps {
   accountId: string;
-  publication?: AccountSettings['reserveKeyPublicationV2'];
-  legacyTxHash?: string;
+  publication?: AccountSettings['reserveKeyRegistration'];
 }
 
 const SELF_TRANSFER_AMOUNT = 1_000_000n; // 0.001 TON in nanoton
 
-function ReserveKeysWarning({ accountId, publication, legacyTxHash }: OwnProps) {
+function ReserveKeysWarning({ accountId, publication }: OwnProps) {
   const lang = useLang();
   const [isOpen, setIsOpen] = useState(false);
   const [isUnlocking, setIsUnlocking] = useState(false);
@@ -47,8 +46,7 @@ function ReserveKeysWarning({ accountId, publication, legacyTxHash }: OwnProps) 
   const isCurrent = () => selectCurrentAccountId(getGlobal()) === accountId;
   const isTestnet = parseAccountId(accountId).network === 'testnet';
   const txUrl = publication?.txHash && getExplorerTransactionUrl('ton', { hash: publication.txHash }, isTestnet);
-  const legacyTxUrl = legacyTxHash && getExplorerTransactionUrl('ton', { hash: legacyTxHash }, isTestnet);
-  const title = lang(publication?.txHash ? '$qday_published' : legacyTxHash ? '$qday_legacy_title' : '$qday_title');
+  const title = lang(publication?.txHash ? '$qday_published' : '$qday_title');
 
   useEffect(() => {
     if (!record || !isOpen) return undefined;
@@ -74,9 +72,7 @@ function ReserveKeysWarning({ accountId, publication, legacyTxHash }: OwnProps) 
       if (isCancelled) return;
       if (found) {
         getActions().rememberReserveKeyPublication({ accountId, ...found });
-        if (found.version === 2) return;
-      }
-      if ((publication || found === undefined) && ++attempts < 12) {
+      } else if ((publication || found === undefined) && ++attempts < 12) {
         timer = setTimeout(checkPublication, 10000);
       }
     }
@@ -105,9 +101,7 @@ function ReserveKeysWarning({ accountId, publication, legacyTxHash }: OwnProps) 
       if (request !== generation.current || !isCurrent()) return;
       setRecord(result);
       setIsUnlocking(false);
-      getActions().rememberReserveKeyPublication({
-        accountId, version: 2, address: result.address, bodyHash: result.bodyHash,
-      });
+      getActions().rememberReserveKeyPublication({ accountId, address: result.address, bodyHash: result.bodyHash });
     } catch {
       if (request === generation.current) {
         setError('$qday_prepare_error');
@@ -157,12 +151,7 @@ function ReserveKeysWarning({ accountId, publication, legacyTxHash }: OwnProps) 
           />
         ) : (
           <div className={styles.content}>
-            {legacyTxUrl ? (
-              <>
-                <p>{lang('$qday_legacy_info')}</p>
-                <a href={legacyTxUrl} target="_blank" rel="noopener noreferrer">{lang('$qday_legacy_transaction')}</a>
-              </>
-            ) : <p>{lang('$qday_intro')}</p>}
+            <p>{lang('$qday_intro')}</p>
             {error ? <p role="alert">{lang(error)}</p> : undefined}
             <details>
               <summary>{lang('$qday_why')}</summary>

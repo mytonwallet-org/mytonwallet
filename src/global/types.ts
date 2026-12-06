@@ -1032,8 +1032,7 @@ export interface AccountSettings {
   areCollectiblesHidden?: boolean;
   overviewCellSize?: OverviewCellSize;
   dismissedHomeBannerIds?: string[];
-  reserveKeyPublication?: ReserveKeyPublication; // v1 (SHA-256), also used by older clients
-  reserveKeyPublicationV2?: ReserveKeyPublication;
+  reserveKeyRegistration?: ReserveKeyPublication;
 }
 
 export type OverviewCellSize = 'small' | 'medium' | 'big';
@@ -1718,7 +1717,7 @@ export interface ActionPayloads {
   setTransferToAddress: { toAddress?: string };
   setTransferComment: { comment?: string };
   setTransferShouldEncrypt: { shouldEncrypt?: boolean };
-  rememberReserveKeyPublication: ReserveKeyPublication & { accountId: string; version: 1 | 2 };
+  rememberReserveKeyPublication: ReserveKeyPublication & { accountId: string };
   reviewReserveKeyTransfer: {
     accountId: string;
     address: string;
