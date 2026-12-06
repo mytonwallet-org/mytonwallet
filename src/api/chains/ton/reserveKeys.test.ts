@@ -1,4 +1,5 @@
-import { buildReserveKeyBinding, deriveReserveKeyHashes } from './reserveKeys';
+import { buildReserveKeyBinding } from './reserveKeyBinding';
+import { deriveReserveKeyHashes } from './reserveKeys';
 
 // Public fixtures only. The native vector is also shared with the OpenSSL implementation.
 const NATIVE_WORDS = ('century property cereal retire proud umbrella combine pretty shop obscure tired once '

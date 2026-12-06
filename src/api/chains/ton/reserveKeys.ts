@@ -1,12 +1,7 @@
-import { Address, beginCell } from '@ton/core';
 import { mnemonicToMlDsa44Seed, mnemonicToSlhDsaSha2_192sSeed, pbkdf2_sha512, sha256_sync } from '@ton/crypto';
 import { mnemonicToSeed, validateMnemonic } from 'bip39';
 
-import type { ApiAccountWithMnemonic, ApiNetwork } from '../../types';
-
-import { NETWORK_CONFIG } from './constants';
-
-const REGISTRATION_OPCODE = 0x5253564b; // RSVK
+import type { ApiAccountWithMnemonic } from '../../types';
 
 export async function deriveReserveKeyHashes(type: ApiAccountWithMnemonic['type'], words: string[]) {
   let seeds: Buffer[];
@@ -42,13 +37,4 @@ export async function deriveReserveKeyHashes(type: ApiAccountWithMnemonic['type'
   } finally {
     seeds.forEach((seed) => seed.fill(0));
   }
-}
-
-export function buildReserveKeyBinding(network: ApiNetwork, address: string, hashes: { ml: Buffer; slh: Buffer }) {
-  return beginCell()
-    .storeUint(REGISTRATION_OPCODE, 32).storeUint(1, 8)
-    .storeInt(NETWORK_CONFIG[network].chainId, 32).storeAddress(Address.parse(address))
-    .storeUint(1, 8).storeBuffer(hashes.ml, 32)
-    .storeUint(2, 8).storeBuffer(hashes.slh, 32)
-    .endCell();
 }

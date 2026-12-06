@@ -10,12 +10,15 @@ import { callApi } from '../../../api';
 import { enclave } from '../../../enclave';
 import { addActionHandler, getGlobal, setGlobal } from '../..';
 import { resetHardware, updateAccountSettings, updateAuth, updateSettings } from '../../reducers';
-import { selectCurrentAccountId, selectEnclaveToken } from '../../selectors';
+import { selectAccount, selectAccountSettings, selectCurrentAccountId, selectEnclaveToken } from '../../selectors';
 import { selectNotificationAddressesSlow } from '../../selectors/notifications';
 
 let prevGlobal: GlobalState | undefined;
 
 addActionHandler('rememberReserveKeyPublication', (global, actions, { accountId, ...publication }) => {
+  if (selectAccount(global, accountId)?.byChain.ton?.address !== publication.address) return;
+  const previous = selectAccountSettings(global, accountId)?.reserveKeyPublication;
+  if (previous?.address === publication.address && previous.txHash && !publication.txHash) return;
   return updateAccountSettings(global, accountId, { reserveKeyPublication: publication });
 });
 

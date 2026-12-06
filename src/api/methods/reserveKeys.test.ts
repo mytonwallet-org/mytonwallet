@@ -1,7 +1,9 @@
-import { Address } from '@ton/core';
+import type { Cell } from '@ton/core';
+import { Address, beginCell } from '@ton/core';
 
 import type { fetchStoredChainAccount } from '../common/accounts';
 
+import { buildReserveKeyBinding, RESERVE_KEY_OPCODE } from '../chains/ton/reserveKeyBinding';
 import { callToncenterV3 } from '../chains/ton/toncenter/other';
 import * as accounts from '../common/accounts';
 import { getMnemonic } from '../common/mnemonic';
@@ -12,13 +14,21 @@ jest.mock('../common/mnemonic', () => ({ getMnemonic: jest.fn() }));
 jest.mock('../chains/ton/toncenter/other', () => ({ callToncenterV3: jest.fn() }));
 
 const WALLET = `0:${'ab'.repeat(32)}`;
-const BODY_HASH = Buffer.alloc(32, 42).toString('base64');
+const OTHER_WALLET = `0:${'cd'.repeat(32)}`;
+const HASHES = { ml: Buffer.alloc(32, 42), slh: Buffer.alloc(32, 43) };
+const BODY = buildReserveKeyBinding('testnet', WALLET, HASHES);
+const BODY_HASH = BODY.hash().toString('base64');
 const ACCOUNT_ID = '0-testnet';
+
+function messageContent(cell: Cell) {
+  return { hash: cell.hash().toString('base64'), body: cell.toBoc().toString('base64') };
+}
+
 const MESSAGE = {
   source: WALLET,
   destination: WALLET,
   out_msg_tx_hash: 'tx-hash',
-  message_content: { hash: BODY_HASH },
+  message_content: messageContent(BODY),
 };
 
 function mockAccount(type = 'bip39', version = 'W5') {
@@ -45,17 +55,44 @@ test('rejects a raw private key imported as a bip39 account', async () => {
   await expect(prepareReserveKeyRegistration(ACCOUNT_ID, 'token')).rejects.toThrow();
 });
 
-test('only a matching outbound self-message proves publication', async () => {
-  for (const different of [
-    { out_msg_tx_hash: undefined }, { source: undefined }, { destination: `0:${'cd'.repeat(32)}` },
-    { bounced: true }, { message_content: { hash: 'other' } },
-  ]) {
-    jest.mocked(callToncenterV3).mockResolvedValue({ messages: [{ ...MESSAGE, ...different }] });
-    expect(await findReserveKeyPublication(ACCOUNT_ID, BODY_HASH)).toBeUndefined();
-  }
+test('discovers published commitments without deriving or knowing their keys', async () => {
   jest.mocked(callToncenterV3).mockResolvedValue({ messages: [MESSAGE] });
-  expect(await findReserveKeyPublication(ACCOUNT_ID, BODY_HASH)).toBe(MESSAGE.out_msg_tx_hash);
-  expect(callToncenterV3).toHaveBeenCalledWith('testnet', '/messages', expect.objectContaining({
-    direction: 'out', source: WALLET, destination: WALLET, body_hash: BODY_HASH,
+  expect(await findReserveKeyPublication(ACCOUNT_ID)).toEqual({
+    address: Address.parse(WALLET).toString(), bodyHash: BODY_HASH, txHash: MESSAGE.out_msg_tx_hash,
+  });
+  expect(callToncenterV3).toHaveBeenCalledWith('testnet', '/messages', {
+    direction: 'out', source: WALLET, destination: WALLET, opcode: RESERVE_KEY_OPCODE,
+    offset: 0, limit: 32, sort: 'desc',
+  });
+  expect(getMnemonic).not.toHaveBeenCalled();
+});
+
+test('requires a valid RSVK v1 in an outgoing self-message for this wallet and network', async () => {
+  const malformed = beginCell().storeUint(RESERVE_KEY_OPCODE, 32).endCell();
+  const wrongTags = beginCell().storeBits(BODY.beginParse().loadBits(339))
+    .storeUint(2, 8).storeBuffer(HASHES.ml).storeUint(1, 8).storeBuffer(HASHES.slh).endCell();
+  const unknownVersion = beginCell().storeUint(RESERVE_KEY_OPCODE, 32).storeUint(2, 8)
+    .storeSlice(BODY.beginParse().skip(40)).endCell();
+  const withRef = beginCell().storeSlice(BODY.beginParse()).storeRef(malformed).endCell();
+  for (const override of [
+    { out_msg_tx_hash: undefined }, { source: undefined }, { source: OTHER_WALLET }, { destination: OTHER_WALLET },
+    { bounced: true }, { message_content: { ...MESSAGE.message_content, hash: 'other' } },
+    { message_content: { hash: BODY_HASH, body: 'invalid' } },
+    ...[malformed, wrongTags, unknownVersion, withRef,
+      buildReserveKeyBinding('mainnet', WALLET, HASHES), buildReserveKeyBinding('testnet', OTHER_WALLET, HASHES),
+    ].map((cell) => ({ message_content: messageContent(cell) })),
+  ]) {
+    jest.mocked(callToncenterV3).mockResolvedValue({ messages: [{ ...MESSAGE, ...override }] });
+    expect(await findReserveKeyPublication(ACCOUNT_ID)).toBe(false);
+  }
+});
+
+test('an entire page of invalid messages does not hide an older publication', async () => {
+  jest.mocked(callToncenterV3)
+    .mockResolvedValueOnce({ messages: Array(32).fill({ ...MESSAGE, bounced: true }) })
+    .mockResolvedValueOnce({ messages: [MESSAGE] });
+  expect(await findReserveKeyPublication(ACCOUNT_ID)).toMatchObject({ txHash: MESSAGE.out_msg_tx_hash });
+  expect(callToncenterV3).toHaveBeenLastCalledWith('testnet', '/messages', expect.objectContaining({
+    offset: 32,
   }));
 });

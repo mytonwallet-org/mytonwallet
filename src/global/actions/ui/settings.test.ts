@@ -65,3 +65,18 @@ describe('setIsAutoConfirmEnabled', () => {
     expect(result.enclaveSession).toBe(enclaveSession);
   });
 });
+
+it('keeps a discovered publication when a concurrent local preparation finishes', () => {
+  const accountId = '0-mainnet';
+  const address = 'wallet';
+  const global = {
+    accounts: { byId: { [accountId]: { byChain: { ton: { address } } } } },
+    settings: { byAccountId: { [accountId]: {
+      reserveKeyPublication: { address, bodyHash: 'published-hashes', txHash: 'tx' },
+    } } },
+  } as unknown as GlobalState;
+
+  expect(getHandler('rememberReserveKeyPublication')(global, {}, {
+    accountId, address, bodyHash: 'local-hashes',
+  })).toBeUndefined();
+});

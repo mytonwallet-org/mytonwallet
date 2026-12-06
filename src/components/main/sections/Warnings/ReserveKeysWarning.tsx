@@ -45,6 +45,7 @@ function ReserveKeysWarning({ accountId, publication }: OwnProps) {
   const isCurrent = () => selectCurrentAccountId(getGlobal()) === accountId;
   const isTestnet = parseAccountId(accountId).network === 'testnet';
   const txUrl = publication?.txHash && getExplorerTransactionUrl('ton', { hash: publication.txHash }, isTestnet);
+  const title = lang(publication?.txHash ? '$qday_published' : '$qday_title');
 
   useEffect(() => {
     if (!record || !isOpen) return undefined;
@@ -60,19 +61,17 @@ function ReserveKeysWarning({ accountId, publication }: OwnProps) {
     };
   }, [isOpen, accountId, record, quoteVersion]);
 
-  // A cancelled or failed transfer must not mark the wallet as published.
   useEffect(() => {
-    if (!publication || publication.txHash) return undefined;
-    const { address, bodyHash } = publication;
+    if (publication?.txHash) return undefined;
     let isCancelled = false;
     let timer: ReturnType<typeof setTimeout>;
     let attempts = 0;
     async function checkPublication() {
-      const hash = await callApi('findReserveKeyPublication', accountId, bodyHash);
+      const found = await callApi('findReserveKeyPublication', accountId);
       if (isCancelled) return;
-      if (hash) {
-        getActions().rememberReserveKeyPublication({ accountId, address, bodyHash, txHash: hash });
-      } else if (++attempts < 12) {
+      if (found) {
+        getActions().rememberReserveKeyPublication({ accountId, ...found });
+      } else if ((publication || found === undefined) && ++attempts < 12) {
         timer = setTimeout(checkPublication, 10000);
       }
     }
@@ -128,11 +127,16 @@ function ReserveKeysWarning({ accountId, publication }: OwnProps) {
   return (
     <>
       <button type="button" className={warningStyles.wrapper} onClick={() => setIsOpen(true)}>
-        {lang(publication?.txHash ? '$qday_published' : '$qday_title')}
+        {title}
         <i className={`${warningStyles.icon} icon-chevron-right`} aria-hidden />
       </button>
-      <Modal isOpen={isOpen} title={lang('$qday_title')} hasCloseButton onClose={close}>
-        {isUnlocking ? (
+      <Modal isOpen={isOpen} title={title} hasCloseButton onClose={close}>
+        {publication?.txHash ? (
+          <div className={styles.content}>
+            <p>{lang('$qday_published_info')}</p>
+            <a href={txUrl} target="_blank" rel="noopener noreferrer">{lang('$qday_view_transaction')}</a>
+          </div>
+        ) : isUnlocking ? (
           <PasswordForm
             isActive={isOpen}
             isLoading={isPreparing}
@@ -152,9 +156,7 @@ function ReserveKeysWarning({ accountId, publication }: OwnProps) {
               <p>{lang('$qday_explanation')}</p>
               <p>{lang('$qday_shared')}</p>
             </details>
-            {publication?.txHash ? (
-              <a href={txUrl} target="_blank" rel="noopener noreferrer">{lang('$qday_view_transaction')}</a>
-            ) : record ? (
+            {record ? (
               <>
                 <dl className={styles.hashes}>
                   <dt>{lang(isTestnet ? 'Testnet' : 'Mainnet')}</dt><dd>{record.address}</dd>

@@ -1,12 +1,16 @@
-import { Address } from '@ton/core';
+import { Address, Cell } from '@ton/core';
 
 import type { TransactionMessage } from '../chains/ton/toncenter/types';
 
 import { parseAccountId } from '../../util/account';
 import isMnemonicPrivateKey from '../../util/isMnemonicPrivateKey';
+import { buildReserveKeyBinding, isReserveKeyBinding, RESERVE_KEY_OPCODE } from '../chains/ton/reserveKeyBinding';
 import { callToncenterV3 } from '../chains/ton/toncenter/other';
 import { fetchStoredChainAccount } from '../common/accounts';
 import { getMnemonic } from '../common/mnemonic';
+
+const PUBLICATION_PAGE_SIZE = 32;
+type IndexedMessage = TransactionMessage & { out_msg_tx_hash?: string };
 
 export async function prepareReserveKeyRegistration(accountId: string, enclaveToken: string) {
   const account = await fetchStoredChainAccount(accountId, 'ton');
@@ -17,7 +21,7 @@ export async function prepareReserveKeyRegistration(accountId: string, enclaveTo
   const words = await getMnemonic(accountId, enclaveToken);
   if (!words || isMnemonicPrivateKey(words)) throw new Error('A recovery phrase is required');
   const { network } = parseAccountId(accountId);
-  const { buildReserveKeyBinding, deriveReserveKeyHashes } = await import('../chains/ton/reserveKeys');
+  const { deriveReserveKeyHashes } = await import('../chains/ton/reserveKeys');
   const hashes = await deriveReserveKeyHashes(account.type, words);
   const binding = buildReserveKeyBinding(network, wallet.address, hashes);
   // Only public material leaves the API worker. The wallet signs the self-transfer, not this cell.
@@ -30,17 +34,29 @@ export async function prepareReserveKeyRegistration(accountId: string, enclaveTo
   };
 }
 
-export async function findReserveKeyPublication(accountId: string, bodyHash: string) {
+export async function findReserveKeyPublication(accountId: string) {
   const { network } = parseAccountId(accountId);
   const { byChain: { ton } } = await fetchStoredChainAccount(accountId, 'ton');
   const address = Address.parse(ton.address);
   const raw = address.toRawString();
-  const { messages } = await callToncenterV3<{ messages: (TransactionMessage & { out_msg_tx_hash?: string })[] }>(
-    network, '/messages', { source: raw, destination: raw, direction: 'out', body_hash: bodyHash, limit: 1 },
-  );
-  const msg = messages[0];
-  if (!msg?.out_msg_tx_hash || msg.bounced || msg.message_content.hash !== bodyHash
-    || !msg.source || !msg.destination || !Address.parse(msg.source).equals(address)
-    || !Address.parse(msg.destination).equals(address)) return undefined;
-  return msg.out_msg_tx_hash;
+  for (let offset = 0; ; offset += PUBLICATION_PAGE_SIZE) {
+    const { messages } = await callToncenterV3<{ messages: IndexedMessage[] }>(network, '/messages', {
+      source: raw, destination: raw, direction: 'out', opcode: RESERVE_KEY_OPCODE,
+      limit: PUBLICATION_PAGE_SIZE, offset, sort: 'desc',
+    });
+    for (const msg of messages) {
+      if (!msg.out_msg_tx_hash || msg.bounced || !msg.source || !msg.destination) continue;
+      try {
+        if (!Address.parse(msg.source).equals(address) || !Address.parse(msg.destination).equals(address)) continue;
+        const body = Cell.fromBase64(msg.message_content.body);
+        const bodyHash = body.hash().toString('base64');
+        if (bodyHash === msg.message_content.hash && isReserveKeyBinding(body, network, address)) {
+          return { address: ton.address, bodyHash, txHash: msg.out_msg_tx_hash };
+        }
+      } catch {
+        // An invalid message with the same opcode must not hide an older publication.
+      }
+    }
+    if (messages.length < PUBLICATION_PAGE_SIZE) return false as const;
+  }
 }
