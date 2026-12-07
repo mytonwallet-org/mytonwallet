@@ -13,6 +13,13 @@ def env_value(name, fallback = nil)
   value.nil? || value.empty? ? fallback : value
 end
 
+# The wrapper around the lane hides fastlane's output, so the reason travels through this file.
+def report_listing_failure(error)
+  UI.error("Store listing was not applied: #{error.message}")
+  path = env_value('LISTING_FAILURE_FILE')
+  File.write(path, "#{error.class}: #{error.message}".gsub(/\s+/, ' ')[0, 300]) if path
+end
+
 # RC_NUMBER must be a bare integer; anything else (empty, or an API error body that slipped
 # through the workflow) is treated as absent so it can never reach the version name or notes.
 def rc_ordinal
@@ -683,10 +690,15 @@ platform :ios do
       changelog: changelog,
       platform: "ios"
     )
+    # A listing Apple refuses must not hold back the build: the version then ships with its live listing.
     if listing
-      require_relative 'store_listing'
-      app = Spaceship::ConnectAPI::App.find($app_identifier)
-      StoreListing.update(app, version, listing, 'all', changelog: changelog)
+      begin
+        require_relative 'store_listing'
+        app = Spaceship::ConnectAPI::App.find($app_identifier)
+        StoreListing.update(app, version, listing, 'all', changelog: changelog)
+      rescue StandardError => error
+        report_listing_failure(error)
+      end
     end
     append_review_notes!(version)
 
