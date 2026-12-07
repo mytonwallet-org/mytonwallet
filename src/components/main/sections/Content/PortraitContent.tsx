@@ -52,13 +52,13 @@ interface StateProps {
   currentCollection?: ApiNftCollection;
   selectedNfts?: ApiNft[];
   shownContentTab?: ContentTab;
-  currentTokenSlug?: string;
+  currentTokenId?: string;
   blacklistedNftAddresses?: string[];
   whitelistedNftAddresses?: string[];
   areUnverifiedNftsHidden?: boolean;
   states?: ApiStakingState[];
   hasVesting: boolean;
-  alwaysHiddenSlugs?: string[];
+  alwaysHiddenItemIds?: string[];
   activityReturnContentTab?: ContentTab;
   selectedNftsToHide?: {
     addresses: string[];
@@ -80,11 +80,11 @@ function PortraitContent({
   selectedNftsToHide,
   states,
   hasVesting,
-  alwaysHiddenSlugs,
+  alwaysHiddenItemIds,
   shownContentTab,
   activityReturnContentTab,
   collectionTabs,
-  currentTokenSlug,
+  currentTokenId,
   isContentListOpen,
   isListScreen,
 }: OwnProps & StateProps) {
@@ -125,10 +125,10 @@ function PortraitContent({
     activeContentTab: isListScreen ? lastList?.tab : shownContentTab,
     activityReturnContentTab,
     currentCollection: shownCollection,
-    currentTokenSlug,
+    currentTokenId,
     states,
     hasVesting,
-    alwaysHiddenSlugs,
+    alwaysHiddenItemIds,
     tokensCount,
   });
 
@@ -303,7 +303,7 @@ export default memo(
       const accountId = selectCurrentAccountId(global);
       const {
         activityReturnContentTab,
-        currentTokenSlug,
+        currentTokenId,
         blacklistedNftAddresses,
         whitelistedNftAddresses,
         selectedNftsToHide,
@@ -323,7 +323,7 @@ export default memo(
         vestingInfo?.length && calcVestingAmountByStatus(vestingInfo, ['frozen', 'ready']) !== '0',
       );
       const states = accountId ? selectAccountStakingStates(global, accountId) : undefined;
-      const alwaysHiddenSlugs = selectCurrentAccountSettings(global)?.alwaysHiddenSlugs;
+      const alwaysHiddenItemIds = selectCurrentAccountSettings(global)?.alwaysHiddenItemIds;
 
       return {
         byChain: selectCurrentAccount(global)?.byChain,
@@ -333,14 +333,14 @@ export default memo(
         tokensCount,
         shownContentTab: selectShownContentTab(global),
         activityReturnContentTab,
-        currentTokenSlug,
+        currentTokenId,
         blacklistedNftAddresses,
         whitelistedNftAddresses,
         areUnverifiedNftsHidden: global.settings.areUnverifiedNftsHidden,
         selectedNftsToHide,
         states,
         hasVesting,
-        alwaysHiddenSlugs,
+        alwaysHiddenItemIds,
         collectionTabs,
         isContentListOpen: selectIsContentListOpen(global),
       };

@@ -26,7 +26,12 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # A candidate is built from the tree the public repo gets, from which the store builds come
+      - name: Strip what the public repo does not get
+        if: startsWith(github.ref, 'refs/heads/release/')
+        run: bash dev/stripPublicTree.sh
 
       - name: Prepare the Node environment
         uses: mytonwallet-org/shared-actions/prepare_node@master
@@ -51,8 +56,9 @@ jobs:
           fi
 
       - name: Upload site artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
+          retention-days: ${{ vars.PUBLISH_REPO && 90 || 7 }}
           name: ${{ vars.PUBLISH_REPO && 'mytonwallet.app' || 'beta.mytonwallet.app' }}
           path: dist
 
@@ -60,7 +66,12 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # A candidate is built from the tree the public repo gets, from which the store builds come
+      - name: Strip what the public repo does not get
+        if: startsWith(github.ref, 'refs/heads/release/')
+        run: bash dev/stripPublicTree.sh
 
       - name: Prepare the Node environment
         uses: mytonwallet-org/shared-actions/prepare_node@master
@@ -76,8 +87,9 @@ jobs:
           fi
 
       - name: Upload site artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
+          retention-days: ${{ vars.PUBLISH_REPO && 90 || 7 }}
           name: ${{ vars.PUBLISH_REPO && 'tma.mytonwallet.io' || 'tma-beta.mytonwallet.io' }}
           path: dist
 
@@ -86,7 +98,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Prepare the Node environment
         uses: mytonwallet-org/shared-actions/prepare_node@master
@@ -97,7 +109,7 @@ jobs:
         run: npm run explorer:build:production
 
       - name: Upload site artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: my.tt
           path: dist

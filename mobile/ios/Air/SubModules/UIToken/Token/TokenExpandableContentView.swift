@@ -10,7 +10,7 @@ import Perception
 final class TokenExpandableContentView: WTouchPassView {
 
     private struct IconConfiguration: Equatable {
-        var slug: String
+        var tokenId: String
         var image: String?
         var displayName: String
         var symbol: String
@@ -80,7 +80,7 @@ final class TokenExpandableContentView: WTouchPassView {
     
     func configure(token: ApiToken) {
         let iconConfiguration = IconConfiguration(
-            slug: token.slug,
+            tokenId: token.tokenId,
             image: token.image,
             displayName: token.displayName(strippingLabelWhenShown: false),
             symbol: token.symbol,
@@ -92,7 +92,7 @@ final class TokenExpandableContentView: WTouchPassView {
             self.iconConfiguration = iconConfiguration
             iconView.configure(token: token)
         }
-        let balance = $account.balances[token.slug] ?? 0
+        let balance = $account.balances[token.tokenId] ?? 0
         let balanceAsDouble = balance.doubleAbsRepresentation(decimals: token.decimals)
         let baseCurrencyValue = balanceAsDouble * (token.price ?? 0)
         if balanceModel.token != token {
@@ -105,7 +105,7 @@ final class TokenExpandableContentView: WTouchPassView {
         if balanceModel.baseCurrencyAmount != baseCurrencyAmount {
             balanceModel.baseCurrencyAmount = baseCurrencyAmount
         }
-        let tokenBalance = MTokenBalance(tokenSlug: token.slug, balance: balance, isStaking: false)
+        let tokenBalance = MTokenBalance(tokenId: token.tokenId, balance: balance, isStaking: false)
         if let current = tokenBalance.toBaseCurrency,
            let previous = tokenBalance.toBaseCurrency24h,
            let percent = tokenBalance.tokenPriceChange,
@@ -228,9 +228,7 @@ private struct TokenHeaderBalanceView: View {
         if let amount = model.amount {
             let balance = amount.amount
             let token = amount.token
-            let decimalsCount = showsFullBalance
-                ? token.decimals
-                : tokenDecimals(for: balance, tokenDecimals: token.decimals)
+            let decimalsCount = showsFullBalance ? token.decimals : token.amountDecimals(for: balance)
             let fadeDecimals = integerPart(balance, tokenDecimals: token.decimals) >= 10
             AmountText(
                 amount: amount,

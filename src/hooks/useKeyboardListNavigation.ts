@@ -36,7 +36,8 @@ const useKeyboardListNavigation = (
     });
   }, [activeIndex, listRef, isOpen, itemSelector]);
 
-  const handleKeyDown = useLastCallback((e: React.KeyboardEvent<any>) => {
+  // Also takes a native event, for an input that is outside the component holding the list
+  const handleKeyDown = useLastCallback((e: KeyboardEvent | React.KeyboardEvent<any>) => {
     const listEl = listRef.current;
 
     if (!listEl || !isOpen) {
@@ -82,6 +83,7 @@ const useKeyboardListNavigation = (
     listRef,
     handleKeyDown,
     resetIndex,
+    setActiveIndex,
   };
 };
 

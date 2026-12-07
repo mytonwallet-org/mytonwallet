@@ -7,16 +7,17 @@ import type { StakingStateStatus } from '../../../../util/staking';
 
 import { ANIMATED_STICKER_TINY_ICON_PX } from '../../../../config';
 import { Big } from '../../../../lib/big.js';
-import { getAssetAmountPrecision } from '../../../../util/assetPrecision';
+import { getAssetAmountFractionDigits } from '../../../../util/assetPrecision';
 import buildClassName from '../../../../util/buildClassName';
 import { calcChangeValue } from '../../../../util/calcChangeValue';
 import { DAY, formatFullDay } from '../../../../util/dateFormat';
 import { toDecimal } from '../../../../util/decimals';
 import { formatCurrency, getShortCurrencySymbol } from '../../../../util/formatNumber';
+import getTestId from '../../../../util/getTestId';
 import { animateShift } from '../../../../util/layoutChangeAnimation';
 import { toNativeDigits } from '../../../../util/nativeDigits';
 import { round } from '../../../../util/round';
-import { getIsRwaStockToken, getTokenName } from '../../../../util/tokens';
+import { getIsRwaStockToken, getTokenItemId, getTokenName } from '../../../../util/tokens';
 import { REM } from '../../../../util/windowEnvironment';
 import { ANIMATED_STICKERS_PATHS } from '../../../ui/helpers/animatedAssets';
 
@@ -48,6 +49,7 @@ interface OwnProps {
   unfreezeEndDate?: number;
   amount?: string;
   isInvestorView?: boolean;
+  changeThreshold: number;
   classNames?: string;
   tokenClassName?: string;
   style?: string;
@@ -65,7 +67,7 @@ interface OwnProps {
   isViewMode?: boolean;
   isPinned?: boolean;
   withPinTransition?: boolean;
-  onClick: (slug: string) => void;
+  onClick: (tokenId: string) => void;
 }
 
 const UNFREEZE_DANGER_DURATION = 7 * DAY;
@@ -85,6 +87,7 @@ function Token({
   unfreezeEndDate,
   annualYield,
   isInvestorView,
+  changeThreshold,
   classNames,
   tokenClassName,
   style,
@@ -105,14 +108,13 @@ function Token({
 }: OwnProps) {
   const {
     symbol,
-    slug,
     amount: tokenAmount,
     price,
     change24h: change,
+    percentChange24h,
     decimals,
     label,
   } = token;
-  const amountPrecision = getAssetAmountPrecision(token);
 
   const lang = useLang();
   const { isPortrait } = useDeviceScreen();
@@ -121,10 +123,12 @@ function Token({
   const menuRef = useRef<HTMLDivElement>();
   const isVesting = Boolean(vestingStatus?.length);
   const renderedAmount = amount ?? toDecimal(tokenAmount, decimals, true);
+  const amountPrecision = getAssetAmountFractionDigits(token, renderedAmount);
   const value = Big(renderedAmount).mul(price).toString();
   const changeClassName = change > 0 ? styles.change_up : change < 0 ? styles.change_down : undefined;
   const changeValue = Math.abs(round(calcChangeValue(Number(value), change), 4));
   const changePercent = Math.abs(round(change * 100, 2));
+  const isChangeShown = Math.abs(percentChange24h) >= changeThreshold;
   const withYield = annualYield !== undefined && annualYield > 0;
   const shortBaseSymbol = getShortCurrencySymbol(baseCurrency);
   const withLabel = Boolean(!isVesting && label);
@@ -165,7 +169,7 @@ function Token({
   }, [isPinned, withPinTransition, lang.isRtl, pinRef]);
 
   const handleClick = useLastCallback(() => {
-    onClick(slug);
+    onClick(getTokenItemId(token));
   });
 
   const getTriggerElement = useLastCallback(() => buttonRef.current);
@@ -229,11 +233,16 @@ function Token({
   }
 
   function renderStakingIcon() {
+    const statusTestId = getTestId('earn_staked_row_status');
+    const statusTestValue = statusTestId && stakingStatus;
+
     if (stakingStatus === 'active') {
       return (
         <i
           className={buildClassName('icon-percent', styles.percent)}
           aria-hidden
+          data-testid={statusTestId}
+          data-status={statusTestValue}
         />
       );
     }
@@ -243,6 +252,8 @@ function Token({
         <i
           className={buildClassName('icon-check-alt', styles.readyToClaim)}
           aria-hidden
+          data-testid={statusTestId}
+          data-status={statusTestValue}
         />
       );
     }
@@ -256,6 +267,8 @@ function Token({
         noLoop={false}
         tgsUrl={ANIMATED_STICKERS_PATHS[appTheme].iconClockPurple}
         previewUrl={ANIMATED_STICKERS_PATHS[appTheme].preview.iconClockPurple}
+        testId={statusTestId}
+        testStatus={statusTestValue}
       />
     );
   }
@@ -343,7 +356,7 @@ function Token({
               {' '}
               {lang('until %date%', { date: `${formatFullDay(lang.code!, unfreezeEndDate)}` })}
             </div>
-          ) : (
+          ) : isChangeShown ? (
             <SensitiveData
               isActive={isSensitiveDataHidden}
               min={5}
@@ -358,6 +371,8 @@ function Token({
               <i className={styles.dot} aria-hidden />
               <AnimatedCounter text={formatCurrency(changeValue, shortBaseSymbol, undefined, true)} />
             </SensitiveData>
+          ) : (
+            <div className={styles.change}>&nbsp;</div>
           )}
         </div>
       </Button>
@@ -411,7 +426,7 @@ function Token({
           </div>
           <div className={buildClassName(styles.subtitle, lang.isRtl && styles.subtitleRtl)}>
             <AnimatedCounter text={formatCurrency(price, shortBaseSymbol, undefined, true)} />
-            {!stakingStatus && (
+            {!stakingStatus && (Boolean(unfreezeEndDate) || isChangeShown) && (
               <>
                 <i className={styles.dot} aria-hidden />
                 {unfreezeEndDate ? (

@@ -158,6 +158,7 @@ final class AgentTestChat {
         private(set) var stopCount = 0
         /// The Agent thinks on each question that goes, its typing row coming once the chat has brought the question up
         var isThinkingOnSend = false
+        var supportState: AgentSupportState = .none
 
         func attach(to context: AgentBackendContext) { self.context = context }
         func detach() { context = nil }

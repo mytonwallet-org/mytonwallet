@@ -1,6 +1,6 @@
 //
 //  OpenButtonStyle.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by nikstar on 20.07.2025.
 //

@@ -138,6 +138,6 @@ struct ChartView: View {
     }
 
     private var tintColor: Color {
-        colorForSlug(token.slug, tokenColor: token.color)
+        colorForTokenId(token.tokenId, tokenColor: token.color)
     }
 }

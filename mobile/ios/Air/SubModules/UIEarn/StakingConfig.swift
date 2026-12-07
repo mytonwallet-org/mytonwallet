@@ -1,6 +1,6 @@
 //
 //  StakingConfig.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by nikstar on 18.07.2025.
 //
@@ -30,13 +30,13 @@ public struct StakingConfig: Identifiable, Equatable, Hashable, Sendable {
 
 public extension StakingConfig {
 
-    static func config(forTokenSlug tokenSlug: String?) -> StakingConfig? {
-        return switch tokenSlug {
-        case TONCOIN_SLUG, STAKED_TON_SLUG:
+    static func config(forTokenId tokenId: String?) -> StakingConfig? {
+        return switch tokenId {
+        case TONCOIN_TOKEN_ID, STAKED_TON_TOKEN_ID:
             .ton
-        case MYCOIN_SLUG, STAKED_MYCOIN_SLUG:
+        case MYCOIN_TOKEN_ID, STAKED_MYCOIN_TOKEN_ID:
             .mycoin
-        case TON_USDE_SLUG, TON_TSUSDE_SLUG:
+        case TON_USDE_TOKEN_ID, TON_TSUSDE_TOKEN_ID:
             .ethena
         default:
             nil
@@ -83,14 +83,14 @@ public extension StakingConfig {
 }
 
 public extension StakingConfig {
-    var baseTokenSlug: String { _baseToken.slug }
-    var stakedTokenSlug: String { _stakedToken.slug }
-    var nativeTokenSlug: String { TONCOIN_SLUG }
+    var baseTokenId: String { _baseToken.tokenId }
+    var stakedTokenId: String { _stakedToken.tokenId }
+    var nativeTokenId: String { TONCOIN_TOKEN_ID }
     
-    var baseToken: ApiToken { TokenStore.tokens[baseTokenSlug] ?? _baseToken }
-    var stakedToken: ApiToken { TokenStore.tokens[stakedTokenSlug] ?? _stakedToken }
-    var nativeToken: ApiToken { TokenStore.tokens[nativeTokenSlug] ?? .TONCOIN }
-    var canAddStake: Bool { baseTokenSlug != MYCOIN_SLUG }
+    var baseToken: ApiToken { TokenStore.tokens[baseTokenId] ?? _baseToken }
+    var stakedToken: ApiToken { TokenStore.tokens[stakedTokenId] ?? _stakedToken }
+    var nativeToken: ApiToken { TokenStore.tokens[nativeTokenId] ?? .TONCOIN }
+    var canAddStake: Bool { baseTokenId != MYCOIN_TOKEN_ID }
     
     func stakingState(stakingData: MStakingData?) -> ApiStakingState? {
         switch self {

@@ -761,8 +761,6 @@ final class AgentReactionTests: XCTestCase {
         for feedback in ApiAgentV2AnswerFeedback.reactionOrder {
             let toast = AgentReactionToasts.makeToast(for: feedback)
             let copyToast = AgentClipboard.copiedToast
-            XCTAssertEqual(toast.style, copyToast.style)
-            XCTAssertEqual(toast.transition, copyToast.transition)
             XCTAssertEqual(toast.duration, copyToast.duration)
             XCTAssertEqual(toast.icon, .animation(name: AgentReactionAnimations.getName(.center, of: feedback), size: 48))
         }
@@ -833,8 +831,14 @@ final class AgentReactionTests: XCTestCase {
             "Where the copy icon stands"
         )
 
-        // Telegram's overlay colour in the dark theme, a little lighter than a black screen, and the toasts' dark glass
-        // in the light one
+        // Where the system has Liquid Glass, the toasts are its dark glass. Otherwise Telegram's overlay colour in the
+        // dark theme, a little lighter than a black screen, and the toasts' dark blur in the light one.
+        if IOS_26_MODE_ENABLED, #available(iOS 26, *) {
+            let glass = try XCTUnwrap(findDescendants(of: toastView).compactMap { $0 as? UIVisualEffectView }.first)
+            XCTAssertTrue(glass.effect is UIGlassEffect)
+            XCTAssertEqual(glass.overrideUserInterfaceStyle, .dark)
+            return
+        }
         let background = try XCTUnwrap(findDescendants(of: toastView).first { $0 is WBlurView }?.backgroundColor)
         func getComponents(_ color: UIColor, _ style: UIUserInterfaceStyle) -> [CGFloat] {
             var (red, green, blue, alpha): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
@@ -848,8 +852,8 @@ final class AgentReactionTests: XCTestCase {
         XCTAssertEqual(getComponents(background, .light), getComponents(.air.toastBackground, .light))
     }
 
-    /// In the chat a toast stands above the composer, as Telegram's chat keeps its overlays above its input panel: 12 pt
-    /// over the messages' bottom inset, which ends 11 pt above the field
+    /// In the chat a toast stands above the composer, as Telegram's chat keeps its overlays above its input panel, as far
+    /// above the field as toasts stand above the main screens' toolbar
     func testToastStandsAboveTheComposer() async throws {
         let chat = AgentTestChat(messages: [
             AgentMessage(role: .user, text: "Rate this", isStreaming: false),
@@ -866,7 +870,7 @@ final class AgentReactionTests: XCTestCase {
         let composer = controller.composerView
         XCTAssertEqual(composer.bounds.height, composer.intrinsicContentSize.height, accuracy: 0.5, "The toast squeezes nothing")
         let fieldTop = composer.convert(composer.inputBackgroundFrame, to: view).minY
-        XCTAssertEqual(toastView.frame.maxY, fieldTop - 23, accuracy: 0.5)
+        XCTAssertEqual(toastView.frame.maxY, fieldTop - ToastController.spacingAboveBar, accuracy: 0.5)
     }
 
     /// Each reaction's toast shows, with its own text, the first time a reaction of its kind lands, and never again on

@@ -1,6 +1,6 @@
 import type { ApiChain, ApiLedgerAccountInfo, ApiNetwork } from '../../api/types';
 import type { LegacyAuthConfig } from '../../enclave';
-import type { Account, AccountSettings, AccountState, GlobalState, UserToken } from '../types';
+import type { Account, AccountSettings, AccountState, GlobalState, OpenableSection, UserToken } from '../types';
 import { ContentTab } from '../types';
 
 import { parseAccountId } from '../../util/account';
@@ -13,7 +13,7 @@ export function selectAccounts(global: GlobalState) {
   return global.accounts?.byId;
 }
 
-export const selectNetworkAccountsMemoized = memoize((network: ApiNetwork, accountsById?: Record<string, Account>) => {
+export function filterAccountsByNetwork(network: ApiNetwork, accountsById?: Record<string, Account>) {
   if (!accountsById) {
     return undefined;
   }
@@ -21,7 +21,9 @@ export const selectNetworkAccountsMemoized = memoize((network: ApiNetwork, accou
   return Object.fromEntries(
     Object.entries(accountsById).filter(([accountId]) => parseAccountId(accountId).network === network),
   );
-});
+}
+
+export const selectNetworkAccountsMemoized = memoize(filterAccountsByNetwork);
 
 export function selectNetworkAccounts(global: GlobalState) {
   return selectNetworkAccountsMemoized(selectCurrentNetwork(global), global.accounts?.byId);
@@ -83,25 +85,40 @@ export function selectCurrentAccountState(global: GlobalState) {
   return accountId ? selectAccountState(global, accountId) : undefined;
 }
 
+/** The wallet screen has nothing of the current wallet to show yet: it is still opening or its balances never came */
+export function selectIsCurrentWalletLoading(global: GlobalState) {
+  return Boolean(global.isTemporaryViewAccountOpening) || !selectCurrentAccountState(global)?.balances;
+}
+
 export function selectAccountState(global: GlobalState, accountId: string): AccountState | undefined {
   return global.byAccountId[accountId];
 }
 
-/** No other section (Agent, Explore, Market, Futures, Settings or Portfolio) covers the wallet */
+/** No other section (Agent, News, Explore, Market, Futures, the addon, Settings or Portfolio) covers the wallet */
 export function selectIsWalletTabActive(global: GlobalState) {
-  const {
-    areSettingsOpen, isAgentOpen, isExploreOpen, isMarketOpen, isFuturesOpen, isPortfolioOpen,
-  } = global;
+  return !selectOpenSection(global);
+}
 
-  return !isAgentOpen && !isExploreOpen && !isMarketOpen && !isFuturesOpen && !areSettingsOpen && !isPortfolioOpen;
+/** The section that covers the wallet, none when the wallet tab is active */
+export function selectOpenSection(global: GlobalState): OpenableSection | undefined {
+  if (global.areSettingsOpen) return 'settings';
+  if (global.isAgentOpen) return 'agent';
+  if (global.isNewsOpen) return 'news';
+  if (global.isExploreOpen) return 'explore';
+  if (global.isMarketOpen) return 'market';
+  if (global.isFuturesOpen) return 'futures';
+  if (global.isAddonOpen) return 'addon';
+  if (global.isPortfolioOpen) return 'portfolio';
+
+  return undefined;
 }
 
 /** The selected token belongs to the open Market, not to the wallet */
 export function selectIsMarketTokenOpen(global: GlobalState) {
-  const { isMarketOpen, marketTokenSlug } = global;
+  const { isMarketOpen, marketTokenId } = global;
 
-  return Boolean(isMarketOpen && marketTokenSlug)
-    && selectCurrentAccountState(global)?.currentTokenSlug === marketTokenSlug;
+  return Boolean(isMarketOpen && marketTokenId)
+    && selectCurrentAccountState(global)?.currentTokenId === marketTokenId;
 }
 
 /** A full list opened from the wallet home: Assets, Activity, Collectibles or one collection */
@@ -115,10 +132,10 @@ export function selectIsContentListOpen(global: GlobalState): boolean {
 
 /** The wallet tab shown in portrait */
 export function selectShownContentTab(global: GlobalState) {
-  const { activeContentTab, activityReturnContentTab, currentTokenSlug } = selectCurrentAccountState(global) ?? {};
+  const { activeContentTab, activityReturnContentTab, currentTokenId } = selectCurrentAccountState(global) ?? {};
 
   // A token screen slides over the wallet in portrait, so what stays underneath is the tab it was opened from
-  return currentTokenSlug ? activityReturnContentTab : activeContentTab;
+  return currentTokenId ? activityReturnContentTab : activeContentTab;
 }
 
 export function selectAccountSettings(global: GlobalState, accountId: string): AccountSettings | undefined {
@@ -316,6 +333,11 @@ export function selectIsCurrentAccountViewMode(global: GlobalState) {
   const account = selectCurrentAccount(global);
 
   return account ? getIsViewAccountDisabled(account) : isViewAccount();
+}
+
+export function selectIsCurrentAccountReadOnly(global: GlobalState) {
+  const phase = selectCurrentAccountState(global)?.mfaRecovery?.phase;
+  return selectIsCurrentAccountViewMode(global) || phase === 'inProgress' || phase === 'readyToFinish';
 }
 
 export function selectSelectedHardwareAccountsSlow(global: GlobalState): ApiLedgerAccountInfo[] {

@@ -2,53 +2,39 @@ import React, { memo } from '../../lib/teact/teact';
 
 import type { AgentMessage } from '../../global/types';
 
-import { APP_NAME } from '../../config';
 import buildClassName from '../../util/buildClassName';
+import buildStyle from '../../util/buildStyle';
+import { AGENT_NAME_COLOR, getAgentChatPersonNameColor } from '../ui/helpers/getAvatarGradientColor';
 
 import useLang from '../../hooks/useLang';
-
-import AgentMark from '../agent/AgentMark';
 
 import styles from './AgentSupport.module.scss';
 
 interface OwnProps {
   /** The operator who wrote the answer; without one, the answer is the agent's */
   operator?: AgentMessage['operator'];
+  /** Names an answer that has no bubble, over its buttons or its failure, in line with the text of the bubbles */
+  isWithoutBubble?: boolean;
 }
 
 /**
- * The author over an answer once an operator has joined the chat: the operator's photo, name and support badge, or
- * the agent's mark and name, so that the user tells the two apart, as in the design
+ * The head of an answer's bubble, or of an answer without one, once an operator has joined the chat, as Telegram names
+ * a member at the start of their messages in a group: the operator's name in their avatar's color, or the agent's in
+ * its blue, so that the user tells the two apart. The operator's avatar stands beside their messages instead, as
+ * `AgentOperatorRunAvatar` places it.
  */
-function AgentMessageAuthor({ operator }: OwnProps) {
+function AgentMessageAuthor({ operator, isWithoutBubble = false }: OwnProps) {
   const lang = useLang();
-
-  if (!operator) {
-    return (
-      <div className={styles.author}>
-        <span className={buildClassName(styles.avatar, styles.avatarAgent)} aria-hidden>
-          <AgentMark className={styles.agentMark} />
-        </span>
-        <span className={styles.authorName}>{lang('Agent')}</span>
-      </div>
-    );
-  }
+  const nameColor = operator ? getAgentChatPersonNameColor(operator.name) : AGENT_NAME_COLOR;
 
   return (
-    <div className={styles.author}>
-      <span className={buildClassName(styles.avatar, styles.avatarOperator)} aria-hidden>
-        {operator.avatarUrl
-          ? <img className={styles.avatarImage} src={operator.avatarUrl} alt="" draggable={false} />
-          : getInitial(operator.name)}
-      </span>
-      <span className={styles.authorName}>{operator.name}</span>
-      <span className={styles.badge}>{lang('$agent_support_badge', { app_name: APP_NAME })}</span>
+    <div
+      className={buildClassName(styles.author, isWithoutBubble && styles.authorWithoutBubble)}
+      style={buildStyle(`--author-name-color: ${nameColor}`)}
+    >
+      <span className={styles.authorName}>{operator ? operator.name : lang('Agent')}</span>
     </div>
   );
 }
 
 export default memo(AgentMessageAuthor);
-
-function getInitial(name: string) {
-  return Array.from(name.trim())[0]?.toUpperCase() ?? '';
-}

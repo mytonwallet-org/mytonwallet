@@ -9,6 +9,7 @@ import { parseAccountId } from '../../../util/account';
 import { bigintMultiplyToNumber } from '../../../util/bigint';
 import { fetchJson } from '../../../util/fetch';
 import { logDebugError } from '../../../util/logs';
+import { buildTokenId } from '../../../util/tokenId';
 import { isUnlimitedEvmAllowance } from './util/allowance';
 import { collectZerionApprovals, resolveZerionActMetadata } from './util/approvals';
 import { getEvmProvider } from './util/client';
@@ -16,7 +17,7 @@ import { updateTokensMetadataByAddress } from './util/metadata';
 import { collectZerionTxTokenAddresses, getZerionFungibleImplementation } from './util/tokens';
 import { fetchStoredChainAccount } from '../../common/accounts';
 import { getKnownAddressInfo } from '../../common/addresses';
-import { buildTokenSlug, getTokenBySlug } from '../../common/tokens';
+import { getTokenById } from '../../common/tokens';
 import { normalizeAddress } from './address';
 import { fetchPrivateKeyString, getSignerFromPrivateKey } from './auth';
 import {
@@ -432,8 +433,8 @@ async function buildApprovalPermissions(
       const isUnlimited = isUnlimitedEvmAllowance(allowance);
       const knownName = getKnownAddressInfo(spenderAddress)?.name;
 
-      const tokenSlug = buildTokenSlug(chain, tokenAddress);
-      const cachedToken = getTokenBySlug(tokenSlug);
+      const tokenId = buildTokenId(chain, tokenAddress);
+      const cachedToken = getTokenById(tokenId);
       const onchainToken = cachedToken || fungibleInfo
         ? undefined
         : await readErc20Metadata(chain, network, tokenAddress);
@@ -443,7 +444,7 @@ async function buildApprovalPermissions(
         kind: 'approval',
         chain,
         tokenAddress,
-        tokenSlug,
+        tokenId,
         tokenName: cachedToken?.name ?? fungibleInfo?.name ?? onchainToken!.name,
         tokenSymbol: cachedToken?.symbol ?? fungibleInfo?.symbol ?? onchainToken!.symbol,
         tokenDecimals: impl?.decimals ?? cachedToken?.decimals ?? onchainToken!.decimals,

@@ -2,7 +2,9 @@ import React, { memo, useEffect, useMemo } from '../../lib/teact/teact';
 import { getActions, withGlobal } from '../../global';
 
 import type { ApiPerpsMarketSection } from '../../api/types';
+import type { PerpsCurrency } from '../../global/types';
 
+import { selectPerpsCurrency } from '../../global/selectors';
 import { buildPerpsSections, POSITIONS_SECTION_ID } from './helpers/buildPerpsSections';
 
 import { useDeviceScreen } from '../../hooks/useDeviceScreen';
@@ -25,11 +27,12 @@ interface OwnProps {
 
 interface StateProps {
   marketSections?: ApiPerpsMarketSection[];
+  currency: PerpsCurrency;
   isMarketLoadFailed?: true;
 }
 
 function SectionList({
-  sectionId, isActive, marketSections, isMarketLoadFailed, onBackClick,
+  sectionId, isActive, marketSections, currency, isMarketLoadFailed, onBackClick,
 }: OwnProps & StateProps) {
   const { openFuturesMarket, closeFuturesScreen, loadPerpsMarket } = getActions();
 
@@ -40,8 +43,8 @@ function SectionList({
   const section = useMemo(() => {
     if (isPositionsSection || !marketSections) return undefined;
 
-    return buildPerpsSections(lang, marketSections, isPortrait).find(({ id }) => id === sectionId);
-  }, [isPortrait, isPositionsSection, lang, marketSections, sectionId]);
+    return buildPerpsSections(lang, marketSections, currency, isPortrait).find(({ id }) => id === sectionId);
+  }, [currency, isPortrait, isPositionsSection, lang, marketSections, sectionId]);
 
   const isSectionGone = Boolean(marketSections) && !isPositionsSection && !section;
 
@@ -61,7 +64,7 @@ function SectionList({
 
   if (isPositionsSection) {
     return (
-      <Screen title={lang('Open Positions')} onBackClick={onBackClick}>
+      <Screen screen="section" title={lang('Open Positions')} onBackClick={onBackClick}>
         <div className={styles.card}>
           <PositionList />
         </div>
@@ -74,7 +77,7 @@ function SectionList({
       return (
         <div className={styles.card}>
           {section.tokens.map((token) => (
-            <TokenRow key={token.slug} token={token} onClick={handleMarketClick} />
+            <TokenRow key={token.tokenId} token={token} onClick={handleMarketClick} />
           ))}
         </div>
       );
@@ -88,7 +91,12 @@ function SectionList({
   }
 
   return (
-    <Screen title={section?.title ?? ''} onBackClick={onBackClick}>
+    <Screen
+      screen="section"
+      title={section?.title ?? ''}
+      bodyClassName={section ? styles.fullWidthBody : undefined}
+      onBackClick={onBackClick}
+    >
       {renderContent()}
     </Screen>
   );
@@ -97,6 +105,7 @@ function SectionList({
 export default memo(withGlobal<OwnProps>((global): StateProps => {
   return {
     marketSections: global.perps.market?.marketSections,
+    currency: selectPerpsCurrency(global),
     isMarketLoadFailed: global.perps.isMarketLoadFailed,
   };
 })(SectionList));

@@ -9,7 +9,15 @@ import Foundation
 import WalletContext
 import WalletCoreTypes
 
+public struct ApiEnvironmentVariables: Decodable, Sendable {
+    public let appVersion: String?
+}
+
 extension Api {
+
+    public static func getEnvironmentVariables() async throws -> ApiEnvironmentVariables {
+        try await bridge.callApi("getEnvironmentVariables", decoding: ApiEnvironmentVariables.self)
+    }
 
     public static func setIsAppFocused(_ isFocused: Bool) async throws {
         try await bridge.callApiVoid("setIsAppFocused", isFocused)
@@ -61,8 +69,8 @@ public struct Moonpay: Sendable {
             }
         }
 
-        public static let limitsBySlug: [String: Double] = [
-            TONCOIN_SLUG: 2000
+        public static let limitsByTokenId: [String: Double] = [
+            TONCOIN_TOKEN_ID: 2000
         ]
         
         public struct UrlRequestParams: Encodable, Sendable {
@@ -101,6 +109,13 @@ public struct Moonpay: Sendable {
                 return components.url?.absoluteString ?? url
             }
         }
+    }
+}
+
+extension Api {
+    /// Whether text that is about to leave the app may hold a private key or a part of a recovery phrase
+    @concurrent static func getHasSentSecret(_ text: String) async throws -> Bool {
+        try await bridge.callApi("getHasSentSecret", text, decoding: Bool.self)
     }
 }
 

@@ -6,7 +6,6 @@ import type { AnswerTableProps } from '../agent/AnswerMessageContent';
 import type { TextRevealPresentation } from '../agent/hooks/textRevealPresentation';
 
 import { APP_NAME, APP_PRIVACY_POLICY_URL } from '../../config';
-import buildClassName from '../../util/buildClassName';
 
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
@@ -14,17 +13,16 @@ import useLastCallback from '../../hooks/useLastCallback';
 import AgentSpinningTop from '../agent/AgentSpinningTop';
 import StaticText from '../agent/StaticText';
 import StreamingText from '../agent/StreamingText';
-import Button from '../ui/Button';
-import Modal from '../ui/Modal';
+import ConsentSheet, {
+  ConsentDisclosure, ConsentDisclosureParagraph, ConsentFeature, ConsentFeatures,
+} from '../common/ConsentSheet';
 
 import styles from './AgentV2Conversation.module.scss';
 
 /**
- * The consent the Agent asks for at the first thing the user does that would send something to it: the app's bottom
- * sheet on mobile and its centred modal on desktop, under the app's sheet header with the Agent's name beside its
- * spinning top, the small one of the typing row. A hold grows the top threefold over the header, as everywhere, while
- * the title stays in place. The sheet sizes to its content up to the screen, past which the text scrolls above the
- * Allow button. Swiping it down, a tap outside it, the close button, Back or Escape closes it.
+ * The consent the Agent asks for at the first thing the user does that would send something to it. The title has the
+ * Agent's name beside the small spinning top of the typing row; a hold grows the top threefold over the header, while
+ * the title stays in place.
  */
 export const AgentV2ConsentSheet = memo(({
   isOpen, isAllowing, onAllow, onClose,
@@ -36,7 +34,7 @@ export const AgentV2ConsentSheet = memo(({
 }) => {
   const lang = useLang();
   return (
-    <Modal
+    <ConsentSheet
       isOpen={isOpen}
       title={(
         <span className={styles.consentTitle}>
@@ -48,57 +46,31 @@ export const AgentV2ConsentSheet = memo(({
           {lang('Agent')}
         </span>
       )}
-      hasCloseButton
-      forceBottomSheet
       dialogClassName={styles.consentDialog}
-      contentClassName={styles.consent}
+      buttonText={lang('$agent_consent_allow_button')}
+      isButtonLoading={isAllowing}
+      onConfirm={onAllow}
       onClose={onClose}
     >
-      <div className={buildClassName(styles.consentScroll, 'custom-scroll')}>
-        <div className={styles.consentContent}>
-          <ul className={styles.consentList}>
-            <li className={styles.consentFeature}>
-              <span className={styles.consentFeatureIcon} aria-hidden>
-                <i className="icon-question" />
-              </span>
-              <span className={styles.consentFeatureText}>
-                {lang('$agent_consent_feature_answers', { app_name: APP_NAME })}
-              </span>
-            </li>
-            <li className={styles.consentFeature}>
-              <span className={styles.consentFeatureIcon} aria-hidden>
-                <i className="icon-magic-wand" />
-              </span>
-              <span className={styles.consentFeatureText}>{lang('$agent_consent_feature_actions')}</span>
-            </li>
-            <li className={styles.consentFeature}>
-              <span className={styles.consentFeatureIcon} aria-hidden>
-                <i className="icon-wallet" />
-              </span>
-              <span className={styles.consentFeatureText}>{lang('$agent_consent_feature_context')}</span>
-            </li>
-          </ul>
-
-          <div className={styles.disclosure}>
-            <p className={styles.disclosureText}>
-              {lang('$agent_consent_disclosure_text', { app_name: APP_NAME })}
-            </p>
-            <p className={styles.disclosureText}>
-              {lang('$agent_consent_search_disclosure_text')}{' '}
-              <a href={APP_PRIVACY_POLICY_URL} target="_blank" rel="noopener noreferrer">
-                {lang('Learn more')}
-              </a>
-            </p>
-          </div>
-        </div>
-      </div>
-
-      <div className={styles.consentFooter}>
-        <Button className={styles.consentButton} isPrimary isLoading={isAllowing} onClick={onAllow}>
-          {lang('$agent_consent_allow_button')}
-        </Button>
-      </div>
-    </Modal>
+      <ConsentFeatures>
+        <ConsentFeature icon="question">
+          {lang('$agent_consent_feature_answers', { app_name: APP_NAME })}
+        </ConsentFeature>
+        <ConsentFeature icon="magic-wand">{lang('$agent_consent_feature_actions')}</ConsentFeature>
+        <ConsentFeature icon="wallet">{lang('$agent_consent_feature_context')}</ConsentFeature>
+      </ConsentFeatures>
+      <ConsentDisclosure>
+        <ConsentDisclosureParagraph>
+          {lang('$agent_consent_disclosure_text', { app_name: APP_NAME })}
+        </ConsentDisclosureParagraph>
+        <ConsentDisclosureParagraph>
+          {lang('$agent_consent_search_disclosure_text')}{' '}
+          <a href={APP_PRIVACY_POLICY_URL} target="_blank" rel="noopener noreferrer">
+            {lang('Learn more')}
+          </a>
+        </ConsentDisclosureParagraph>
+      </ConsentDisclosure>
+    </ConsentSheet>
   );
 });
 

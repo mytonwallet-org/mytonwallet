@@ -3,8 +3,8 @@ import type {
   AgentDeviceTokenIssueResponseV2,
   AgentErrorCodeV2,
   AgentFeatureCapabilitiesResponseV2,
-  AgentProblemReportCapabilityV1,
   AgentRunCancelResponseV2,
+  AgentSupportReplyTimeV1,
   AgentThreadSummaryV2,
   AgentUserQuotaResponseV2,
   AgentUserQuotaV2,
@@ -34,7 +34,7 @@ import {
 import { walletQueryCapability } from './wallet';
 
 export interface AgentV2DecodedApiError {
-  protocolVersion: 3;
+  protocolVersion: 4;
   error: {
     code: AgentErrorCodeV2;
     retryable: boolean;
@@ -73,7 +73,7 @@ export function decodeAgentV2ApiError(value: unknown): AgentV2DecodedApiError {
   // code, while the timing binding below comes from run errors
   if (code !== 'transcription_unavailable') validateErrorTiming(code, error, '$.error');
   return {
-    protocolVersion: 3,
+    protocolVersion: 4,
     error: {
       code,
       retryable,
@@ -98,21 +98,21 @@ export function decodeAgentV2Availability(value: unknown): AgentAvailabilityResp
   if (state === 'available' && result.resetAt !== undefined) fail('$.resetAt');
   const resetAt = result.resetAt === undefined ? undefined : timestamp(result.resetAt, '$.resetAt');
   return state === 'available'
-    ? { protocolVersion: 3, state }
-    : { protocolVersion: 3, state, ...(resetAt !== undefined && { resetAt }) };
+    ? { protocolVersion: 4, state }
+    : { protocolVersion: 4, state, ...(resetAt !== undefined && { resetAt }) };
 }
 
 export function decodeAgentV2UserQuota(value: unknown): AgentUserQuotaResponseV2 {
   const result = object(value, '$');
   protocol(result, '$');
-  return { protocolVersion: 3, quota: userQuota(result.quota, '$.quota') };
+  return { protocolVersion: 4, quota: userQuota(result.quota, '$.quota') };
 }
 
 export function decodeAgentV2DeviceToken(value: unknown): AgentDeviceTokenIssueResponseV2 {
   const result = object(value, '$');
   protocol(result, '$');
   return {
-    protocolVersion: 3,
+    protocolVersion: 4,
     deviceId: uuid(result.deviceId, '$.deviceId'),
     deviceToken: string(result.deviceToken, '$.deviceToken'),
     expiresAt: timestamp(result.expiresAt, '$.expiresAt'),
@@ -122,17 +122,39 @@ export function decodeAgentV2DeviceToken(value: unknown): AgentDeviceTokenIssueR
 export function decodeAgentV2FeatureCapabilities(value: unknown): AgentFeatureCapabilitiesResponseV2 {
   const result = object(value, '$');
   protocol(result, '$');
+  const supportHandoffStatus = readFeatureStatus(result.supportHandoff);
+  const supportReplyTime = readSupportReplyTime(result.supportHandoff);
+  const supportAttachmentsStatus = readFeatureStatus(result.supportAttachments);
   return {
-    protocolVersion: 3,
+    protocolVersion: 4,
     walletQuery: walletQueryCapability(result.walletQuery, '$.walletQuery'),
-    problemReport: { status: problemReportStatus(result.problemReport) },
+    problemReport: { status: readFeatureStatus(result.problemReport) ?? 'disabled' },
+    ...(supportHandoffStatus && {
+      supportHandoff: { status: supportHandoffStatus, ...(supportReplyTime && { replyTime: supportReplyTime }) },
+    }),
+    ...(supportAttachmentsStatus && { supportAttachments: { status: supportAttachmentsStatus } }),
   };
 }
 
-// A server that does not state problem reports leaves them off without taking wallet reads down with them
-function problemReportStatus(value: unknown): AgentProblemReportCapabilityV1['status'] {
+// A reply time that cannot be read leaves the sheet without it, rather than the capabilities unread
+function readSupportReplyTime(value: unknown): AgentSupportReplyTimeV1 | undefined {
+  const replyTime = value && typeof value === 'object' ? (value as { replyTime?: unknown }).replyTime : undefined;
+  if (!replyTime || typeof replyTime !== 'object') return undefined;
+  const { isOnShift, typicalFirstReplySeconds, nextShiftStartsAt } = replyTime as Record<string, unknown>;
+  if (typeof isOnShift !== 'boolean') return undefined;
+  return {
+    isOnShift,
+    typicalFirstReplySeconds: typeof typicalFirstReplySeconds === 'number' && typicalFirstReplySeconds >= 0
+      // eslint-disable-next-line no-null/no-null -- The wire's value for a reply time too few tickets tell
+      ? typicalFirstReplySeconds : null,
+    // eslint-disable-next-line no-null/no-null -- The wire's value for no shift scheduled
+    nextShiftStartsAt: typeof nextShiftStartsAt === 'string' ? nextShiftStartsAt : null,
+  };
+}
+
+function readFeatureStatus(value: unknown) {
   const status = value && typeof value === 'object' ? (value as { status?: unknown }).status : undefined;
-  return status === 'available' ? 'available' : 'disabled';
+  return status === 'available' || status === 'disabled' ? status : undefined;
 }
 
 export function decodeAgentV2RunCancel(value: unknown): AgentRunCancelResponseV2 {
@@ -148,7 +170,7 @@ export function decodeAgentV2RunCancel(value: unknown): AgentRunCancelResponseV2
   const thread = threadSummary(result.thread, '$.thread');
   const duplicate = result.duplicate === undefined ? undefined : boolean(result.duplicate, '$.duplicate');
   return {
-    protocolVersion: 3,
+    protocolVersion: 4,
     runId,
     state,
     lastSequence,

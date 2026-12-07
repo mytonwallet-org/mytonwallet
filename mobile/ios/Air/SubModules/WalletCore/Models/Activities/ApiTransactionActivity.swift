@@ -29,7 +29,7 @@ public struct ApiTransactionActivity: BaseActivity, Codable, Equatable, Hashable
       * transactions. It means that there was a hidden outgoing transaction with the given fee.
       */
     public let fee: BigInt
-    public let slug: String
+    public let tokenId: String
     public let isIncoming: Bool
     public let normalizedAddress: String?
     public let type: ApiTransactionType?
@@ -50,7 +50,7 @@ public struct ApiTransactionActivity: BaseActivity, Codable, Equatable, Hashable
     /** Backend-provided approximate seconds until UTXO finality when available. */
     public var etaSeconds: Int?
     
-    public init(id: String, kind: String, shouldHide: Bool? = nil, externalMsgHashNorm: String?, traceId: String? = nil, shouldReload: Bool? = nil, shouldLoadDetails: Bool? = nil, extra: BaseActivityExtra? = nil, timestamp: Int64, amount: BigInt, fromAddress: String, toAddress: String?, comment: String?, encryptedComment: String?, fee: BigInt, slug: String, isIncoming: Bool, normalizedAddress: String?, type: ApiTransactionType?, isApprovalUnlimited: Bool? = nil, metadata: ApiAddressInfo?, nft: ApiNft?, status: ApiTransactionStatus, confirmations: Int? = nil, maxConfirmations: Int? = nil, etaSeconds: Int? = nil) {
+    public init(id: String, kind: String, shouldHide: Bool? = nil, externalMsgHashNorm: String?, traceId: String? = nil, shouldReload: Bool? = nil, shouldLoadDetails: Bool? = nil, extra: BaseActivityExtra? = nil, timestamp: Int64, amount: BigInt, fromAddress: String, toAddress: String?, comment: String?, encryptedComment: String?, fee: BigInt, tokenId: String, isIncoming: Bool, normalizedAddress: String?, type: ApiTransactionType?, isApprovalUnlimited: Bool? = nil, metadata: ApiAddressInfo?, nft: ApiNft?, status: ApiTransactionStatus, confirmations: Int? = nil, maxConfirmations: Int? = nil, etaSeconds: Int? = nil) {
         self.id = id
         self.kind = kind
         self.shouldHide = shouldHide
@@ -66,7 +66,7 @@ public struct ApiTransactionActivity: BaseActivity, Codable, Equatable, Hashable
         self.comment = comment
         self.encryptedComment = encryptedComment
         self.fee = fee
-        self.slug = slug
+        self.tokenId = tokenId
         self.isIncoming = isIncoming
         self.normalizedAddress = normalizedAddress
         self.type = type
@@ -80,7 +80,7 @@ public struct ApiTransactionActivity: BaseActivity, Codable, Equatable, Hashable
     }
     
     public var isPendingUtxo: Bool {
-        guard let chain = getChainBySlug(slug), isUtxoChain(chain) else { return false }
+        guard let chain = getChainByTokenId(tokenId), isUtxoChain(chain) else { return false }
         return status == .pending || status == .pendingTrusted
     }
 

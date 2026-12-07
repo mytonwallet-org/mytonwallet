@@ -25,10 +25,10 @@ export interface BrowserSolanaConnectBridgeMethods {
   ): Promise<{ accounts: StandardWalletAddress[] }>;
 
   signTransaction(
-    input: {
+    ...inputs: {
       account: { address: string; chains: string[]; features: string[] };
       transaction: Record<number, number>;
-    }): Promise<{ signedTransaction: Uint8Array }[]>;
+    }[]): Promise<{ signedTransaction: Uint8Array }[]>;
 
   signMessage(
     input: {
@@ -171,15 +171,17 @@ export function buildSolanaConnectBridgeApi(pageUrl: string): BrowserSolanaConne
       );
     },
 
-    signTransaction: async (input) => {
+    signTransaction: async (...inputs) => {
+      const transactions = inputs.map(({ transaction }) => base64FromBuffer(Buffer.from(Object.values(transaction))));
       const unifiedPayload: DappTransactionRequest<DappProtocolType.WalletConnect> = {
         id: String(requestId),
         chain: 'solana',
         payload: {
           isSignOnly: true,
           url,
-          address: input.account.address,
-          data: base64FromBuffer(Buffer.from(Object.values(input.transaction))),
+          address: inputs[0].account.address,
+          // An array is signed as a batch under one confirmation
+          data: transactions.length === 1 ? transactions[0] : transactions,
         },
       };
 
@@ -193,9 +195,11 @@ export function buildSolanaConnectBridgeApi(pageUrl: string): BrowserSolanaConne
         return [];
       }
 
-      return [{
-        signedTransaction: new Uint8Array(uint8ArrayFromBase58(response.result.result)),
-      }];
+      const { result, results = [result] } = response.result;
+
+      return results.map((signedTransaction) => ({
+        signedTransaction: new Uint8Array(uint8ArrayFromBase58(signedTransaction)),
+      }));
     },
 
     signMessage: async (input) => {

@@ -36,7 +36,14 @@ public struct TransactionAddressDisplayOptions: OptionSet, Sendable {
 
 public extension ApiActivity {
     var displayTitle: ApiTransactionTypeTitles {
-        let base: ApiTransactionTypeTitles = switch type {
+        WalletCoreAddons.hooks.first { $0.displayTitle(for: self) } ?? coreDisplayTitle
+    }
+
+    /// The title the activity's type gives it, whatever an add-on calls it
+    var coreDisplayTitle: ApiTransactionTypeTitles {
+        let isPerpsTransfer = type == .perpsDeposit || type == .perpsWithdraw
+        let displayType = isPerpsTransfer && ConfigStore.shared.config?.isFuturesEnabled != true ? nil : type
+        let base: ApiTransactionTypeTitles = switch displayType {
         case .approval: ["Token Approval", "Token Approval", "Token Approval"]
         case .stake: ["Staked", "Staking", "$stake_action"]
         case .unstake: ["Unstaked", "Unstaking", "$unstake_action"]
@@ -58,8 +65,8 @@ public extension ApiActivity {
         case .dnsRenew: ["Renewed Domain", "Renewing Domain", "$renew_domain_action"]
         case .liquidityDeposit: ["Provided Liquidity", "Providing Liquidity", "$provide_liquidity_action"]
         case .liquidityWithdraw: ["Withdrawn Liquidity", "Withdrawing Liquidity", "$withdraw_liquidity_action"]
-        case .perpsDeposit: ["Perps Deposit", "Perps Deposit", "$perps_deposit_action"]
-        case .perpsWithdraw: ["Perps Withdrawal", "Perps Withdrawal", "$perps_withdraw_action"]
+        case .perpsDeposit: ["Futures Deposit", "Futures Deposit", "$futures_deposit_action"]
+        case .perpsWithdraw: ["Futures Withdrawal", "Futures Withdrawal", "$futures_withdraw_action"]
         
         case .nftTrade: ["NFT Bought", "Buying NFT", "Buy NFT"]
         case .nftPurchase: ["NFT Bought", "Buying NFT", "Buy NFT"]
@@ -147,7 +154,9 @@ public func activityAccessoryStatus(for activity: ApiActivity) -> ActivityAccess
         case .failed:
             return .failed
         case .completed, .confirmed:
-            return nil
+            // A Futures deposit is waited for until the exchange credits the Futures balance, after the chain has
+            // confirmed its transfer
+            return tx.extra?.perpsDeposit?.isPending == true ? .pendingTrusted : nil
         }
     case .swap(let swap):
         switch swap.displayStatus() {
@@ -189,6 +198,7 @@ public extension ApiActivity {
 
 public extension ApiActivity {
     var avatarContent: AvatarContent {
+        if let content = WalletCoreAddons.hooks.first({ $0.avatarContent(for: self) }) { return content }
         let icon: String = switch self.type {
         case .stake, .unstake, .unstakeRequest:
             "ActionStake"
@@ -300,13 +310,13 @@ public extension ApiActivity {
 
 
 public extension ApiActivity {
-    func shouldIncludeForSlug(_ tokenSlug: String?) -> Bool {
-        if let tokenSlug {
+    func shouldIncludeForTokenId(_ tokenId: String?) -> Bool {
+        if let tokenId {
             return switch self {
             case .transaction(let tx):
-                tx.slug == tokenSlug
+                tx.tokenId == tokenId
             case .swap(let swap):
-                swap.toTokenSlug == tokenSlug || swap.fromTokenSlug == tokenSlug
+                swap.toTokenId == tokenId || swap.fromTokenId == tokenId
             }
         } else {
             return true
@@ -339,7 +349,7 @@ public extension ApiActivity {
                 return false
             }
 
-            guard let token = TokenStore.tokens[slug] else {
+            guard let token = TokenStore.tokens[tokenId] else {
                 return false
             }
             return abs(bigIntToDouble(amount: transaction.amount, decimals: token.decimals)) * (token.priceUsd ?? 0) < TINY_TRANSFER_MAX_COST
@@ -407,7 +417,7 @@ public extension ApiActivity {
         transactionAddressDisplayOptions.contains(options)
     }
     
-    /** "Our" is staking that can be controlled with MyTonWallet app */
+    /** "Our" is staking that can be controlled with My Wallet app */
     var isOurStakingTransaction: Bool {
         if case .transaction(let tx) = self {
             return isStakingTransaction && ALL_STAKING_POOLS.contains(tx.isIncoming ? tx.fromAddress ?? "" : tx.toAddress ?? "")
@@ -429,6 +439,6 @@ public extension ApiTransactionActivity {
         if isApprovalUnlimited == true {
             return "∞ \(token.symbol)"
         }
-        return TokenAmount(amount, token).formatted(.none, showMinus: false)
+        return TokenAmount(amount, token).formatted(.defaultAdaptive, showMinus: false, roundHalfUp: false)
     }
 }

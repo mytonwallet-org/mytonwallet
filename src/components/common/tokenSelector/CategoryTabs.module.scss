@@ -1,0 +1,22 @@
+// The tabs scroll away with the list, under the sticky search. The top margin collapses with the search's bottom one.
+// The overlay repeats the row's padding and alignment so that its clip-path lands on the same tab
+.categoryTabs {
+  justify-content: safe center !important;
+  margin: 1rem 0 1.5rem;
+  padding: 0 1.25rem;
+}
+
+.categoryTabsOverlay {
+  top: 0;
+
+  justify-content: safe center !important;
+
+  min-width: 100%;
+  padding: 0 1.25rem;
+
+  background-color: var(--color-accent-10o) !important;
+}
+
+.categoryTab {
+  flex-grow: 0 !important;
+}

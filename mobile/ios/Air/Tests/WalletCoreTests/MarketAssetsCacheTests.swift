@@ -10,7 +10,7 @@ struct MarketAssetsCacheTests {
         let cacheUrl = directory.appending(component: "market.json")
         let response = try JSONDecoder().decode(ApiMarketAssetsResponse.self, from: Data(#"""
         {"sections":[{"id":"popular","title":"Popular Tokens","layout":"grid","hasMore":false,"assets":[
-        {"newBackendId":"ton:native","slug":"toncoin","name":"Toncoin","symbol":"TON","chain":"ton","image":"","price":1,"percentChange24h":0}
+        {"newBackendId":"ton:native","tokenId":"ton:native","name":"Toncoin","symbol":"TON","chain":"ton","image":"","price":1,"percentChange24h":0}
         ]}]}
         """#.utf8))
         await MarketAssetsCache(cacheURL: cacheUrl).save(response, langCode: "en")

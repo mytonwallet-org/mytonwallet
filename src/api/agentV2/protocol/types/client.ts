@@ -14,8 +14,11 @@ export type AgentDecodedSemanticContentV1 = WireSemanticContent | AgentClientUns
 
 export type AgentAccountType = 'regular' | 'ledger' | 'viewOnly' | 'multisig' | 'unknown';
 
-/** Error codes the client reports; it also reports `client_update_required` itself for a server it cannot read */
-export type AgentV2ErrorCode = AgentErrorCodeV2;
+/**
+ * Error codes the client reports; it also reports `client_update_required` itself for a server it cannot read, and
+ * `consent_required` for what needs the user's consent to the Agent
+ */
+export type AgentV2ErrorCode = AgentErrorCodeV2 | 'consent_required';
 
 /** A message error as the client shows it */
 export type AgentV2MessageError = Omit<AgentMessageErrorV2, 'code'> & { code: AgentV2ErrorCode };

@@ -28,7 +28,7 @@ function showTokenActivity(accountState: AnyLiteral, returnTab?: ContentTab, glo
   };
 
   (setGlobal as jest.Mock).mockClear();
-  (call![1] as ActionHandler)(global as unknown as GlobalState, actions, { slug: 'toncoin', returnTab });
+  (call![1] as ActionHandler)(global as unknown as GlobalState, actions, { tokenId: 'ton:native', returnTab });
 
   const [savedGlobal] = (setGlobal as jest.Mock).mock.calls[0] ?? [];
 
@@ -36,22 +36,22 @@ function showTokenActivity(accountState: AnyLiteral, returnTab?: ContentTab, glo
 }
 
 // Market is open, and its token is the selected one
-const MARKET_TOKEN_OPEN = { isMarketOpen: true, marketTokenSlug: 'other' };
+const MARKET_TOKEN_OPEN = { isMarketOpen: true, marketTokenId: 'other' };
 
 function runTokenAction(name: string, globalPart: AnyLiteral, accountState: AnyLiteral) {
   const call = (addActionHandler as jest.Mock).mock.calls.find(([actionName]) => actionName === name);
   const actions = { selectToken: jest.fn(), setActiveContentTab: jest.fn() };
-  const currentTokenSlug = globalPart.marketTokenSlug ?? accountState.currentTokenSlug;
+  const currentTokenId = globalPart.marketTokenId ?? accountState.currentTokenId;
   const global = {
     auth: {},
     accounts: { byId: { [ACCOUNT_ID]: {} } },
     currentAccountId: ACCOUNT_ID,
     ...globalPart,
-    byAccountId: { [ACCOUNT_ID]: { ...accountState, currentTokenSlug } },
+    byAccountId: { [ACCOUNT_ID]: { ...accountState, currentTokenId } },
   };
 
   (setGlobal as jest.Mock).mockClear();
-  (call![1] as ActionHandler)(global as unknown as GlobalState, actions, { slug: 'toncoin' });
+  (call![1] as ActionHandler)(global as unknown as GlobalState, actions, { tokenId: 'ton:native' });
 
   return { actions };
 }
@@ -70,7 +70,7 @@ describe('showTokenActivity', () => {
   it('leaves the wallet tab alone when a token opens over a market token', () => {
     const { actions } = runTokenAction('showTokenActivity', MARKET_TOKEN_OPEN, { activeContentTab: ContentTab.Assets });
 
-    expect(actions.selectToken).toHaveBeenCalledWith({ slug: 'toncoin' }, { forceOnHeavyAnimation: true });
+    expect(actions.selectToken).toHaveBeenCalledWith({ tokenId: 'ton:native' }, { forceOnHeavyAnimation: true });
     expect(actions.setActiveContentTab).not.toHaveBeenCalled();
     expect(setGlobal).not.toHaveBeenCalled();
   });
@@ -86,16 +86,16 @@ describe('showTokenActivity', () => {
   });
 
   it('stores the wallet place over the token of a closed market', () => {
-    const state = { activeContentTab: ContentTab.Assets, currentTokenSlug: 'other' };
+    const state = { activeContentTab: ContentTab.Assets, currentTokenId: 'other' };
 
-    expect(showTokenActivity(state, undefined, { marketTokenSlug: 'other' })).toBe(ContentTab.Assets);
+    expect(showTokenActivity(state, undefined, { marketTokenId: 'other' })).toBe(ContentTab.Assets);
   });
 
   it('keeps the return tab when a token opens from another token', () => {
     const state = {
       activeContentTab: ContentTab.Activity,
       activityReturnContentTab: ContentTab.Assets,
-      currentTokenSlug: 'other',
+      currentTokenId: 'other',
     };
 
     expect(showTokenActivity(state)).toBeUndefined();
@@ -107,7 +107,7 @@ describe('closeTokenActivity', () => {
     const { actions } = runTokenAction('closeTokenActivity', {}, {
       activeContentTab: ContentTab.Activity,
       activityReturnContentTab: ContentTab.Assets,
-      currentTokenSlug: 'toncoin',
+      currentTokenId: 'ton:native',
     });
 
     expect(actions.setActiveContentTab).toHaveBeenCalledWith({ tab: ContentTab.Assets });
@@ -120,7 +120,7 @@ describe('closeTokenActivity', () => {
       { activeContentTab: ContentTab.Activity },
     );
 
-    expect(actions.selectToken).toHaveBeenCalledWith({ slug: undefined }, { forceOnHeavyAnimation: true });
+    expect(actions.selectToken).toHaveBeenCalledWith({ tokenId: undefined }, { forceOnHeavyAnimation: true });
     expect(actions.setActiveContentTab).not.toHaveBeenCalled();
   });
 });

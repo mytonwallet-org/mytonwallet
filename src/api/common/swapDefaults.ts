@@ -3,7 +3,7 @@ import type { ApiSwapDefaults, ApiSwapDefaultsRequest, ApiToken } from '../types
 import { getChainConfig } from '../../util/chain';
 
 export function resolveSwapDefaults(request: ApiSwapDefaultsRequest): ApiSwapDefaults {
-  const { tokenOut, accountChains, network, balancesUsdBySlug } = request;
+  const { tokenOut, accountChains, network, balancesUsdByTokenId } = request;
   let tokenIn = request.tokenIn;
   if (tokenIn && tokenOut) return { tokenIn, tokenOut };
 
@@ -12,16 +12,18 @@ export function resolveSwapDefaults(request: ApiSwapDefaultsRequest): ApiSwapDef
 
   const chains = [...new Set([...accountChains, defaultChain])];
   const configs = chains.map(getChainConfig);
-  const stableSlugs = new Set(configs.flatMap((config) => [config.usdtSlug[network], config.usdcSlug?.[network]])
+  const stableTokenIds = new Set(configs.flatMap(
+    (config) => [config.usdtTokenId[network], config.usdcTokenId?.[network]],
+  )
     .filter(Boolean));
-  const isNative = (token: ApiToken) => token.slug === getChainConfig(token.chain).nativeToken.slug;
-  const isStable = (token: ApiToken) => stableSlugs.has(token.slug);
+  const isNative = (token: ApiToken) => token.tokenId === getChainConfig(token.chain).nativeToken.tokenId;
+  const isStable = (token: ApiToken) => stableTokenIds.has(token.tokenId);
 
   const ranked = configs.flatMap((config) => config.tokenInfo)
     .filter((token) => isNative(token) || isStable(token))
     .map((token) => ({
       token,
-      balanceUsd: accountChains.includes(token.chain) ? balancesUsdBySlug[token.slug] ?? 0 : 0,
+      balanceUsd: accountChains.includes(token.chain) ? balancesUsdByTokenId[token.tokenId] ?? 0 : 0,
     }))
     .sort((a, b) => b.balanceUsd - a.balanceUsd);
 

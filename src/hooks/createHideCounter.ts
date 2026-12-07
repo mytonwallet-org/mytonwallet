@@ -53,5 +53,5 @@ export default function createHideCounter() {
     return isHidden;
   }
 
-  return { useHide, useIsHidden };
+  return { useHide, useIsHidden, getIsHidden };
 }

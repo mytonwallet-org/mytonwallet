@@ -11,11 +11,6 @@ import WalletContext
 @MainActor
 final class AgentNewsPinnedDigestBar: UIView {
     static let height: CGFloat = 50
-    /// The bar's distance from the column's sides
-    static let sideInset: CGFloat = 16
-    /// As Telegram's header panels: 4 pt under its 60 pt navigation bar, whose 44 pt controls end 8 pt above its foot, so
-    /// 12 pt under the controls. Ours end about 10 pt above the safe area's top.
-    static let topSpacing: CGFloat = 2
     /// Telegram's list starts 4 pt under its header panels, and a day's capsule sticks 6 pt under the list's top
     static let bottomSpacing: CGFloat = 4
 
@@ -47,10 +42,31 @@ final class AgentNewsPinnedDigestBar: UIView {
         static let slideCurve = (CGPoint(x: 0.25, y: 1), CGPoint(x: 0.5, y: 1))
         static let highlightDuration: TimeInterval = 0.2
         static let highlightedAlpha: CGFloat = 0.4
+        /// The skeleton's bars: the title's as long as a day's, the text's most of the line
+        static let skeletonBarHeight: CGFloat = 8
+        static let skeletonTitleWidth: CGFloat = 72
+        static let skeletonTextFraction: CGFloat = 0.7
+        /// As a chat's messages come out of their skeleton: it fades out over 0.15 s, and the text fades in under
+        /// 0.22 s as it goes
+        static let textRevealDelay: TimeInterval = 0.14
+        static let textRevealDuration: TimeInterval = 0.22
     }
 
     var onTap: (() -> Void)?
     private(set) var content: Content?
+    /// Room at the bar's end for a button laid over it, which the text stops short of and a tap there leaves to
+    var trailingAccessorySpace: CGFloat = 0 {
+        didSet { setNeedsLayout() }
+    }
+
+    /// While the feed loads its first digests, or older pages may still bring one, the bar stands in their place with
+    /// skeletons of the stripe, the title and the text, which fade out as the digest's own come in, and takes no taps
+    var isPlaceholder = false {
+        didSet {
+            guard isPlaceholder != oldValue else { return }
+            updatePlaceholder(animated: window != nil)
+        }
+    }
 
     private let glassView = WGlassView(cornerRadius: AgentNewsPinnedDigestBar.height / 2)
     private let contentContainer = UIView()
@@ -61,6 +77,7 @@ final class AgentNewsPinnedDigestBar: UIView {
     private let textLineView = UIView()
     private let textLabel = UILabel()
     private let tapButton = HighlightButton()
+    private let skeletonView = AgentPinnedDigestSkeletonView()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -82,6 +99,9 @@ final class AgentNewsPinnedDigestBar: UIView {
         textLineView.clipsToBounds = true
         textLineView.addSubview(textLabel)
         textContainer.addSubview(textLineView)
+        skeletonView.setVisible(false, animated: false)
+        // Under the digest's own, which come in as it goes
+        contentContainer.insertSubview(skeletonView, at: 0)
         tapButton.isAccessibilityElement = false
         tapButton.addTarget(self, action: #selector(handleTap), for: .touchUpInside)
         tapButton.onHighlight = { [weak self] isHighlighted in self?.setContentHighlighted(isHighlighted) }
@@ -119,18 +139,75 @@ final class AgentNewsPinnedDigestBar: UIView {
         super.layoutSubviews()
         glassView.frame = bounds
         contentContainer.frame = bounds
-        tapButton.frame = bounds
         let isRightToLeft = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        tapButton.frame = CGRect(
+            x: isRightToLeft ? trailingAccessorySpace : 0,
+            y: 0,
+            width: max(0, bounds.width - trailingAccessorySpace),
+            height: bounds.height
+        )
+        let trailingInset = max(Metrics.trailingInset, trailingAccessorySpace)
         let textX = Metrics.stripeInset + AgentPinnedStripeView.width + Metrics.textSpacing
-        let textWidth = max(0, bounds.width - textX - Metrics.trailingInset)
+        let textWidth = max(0, bounds.width - textX - trailingInset)
         stripeView.frame = CGRect(
             x: isRightToLeft ? bounds.width - Metrics.stripeInset - AgentPinnedStripeView.width : Metrics.stripeInset,
             y: (bounds.height - AgentPinnedStripeView.height) / 2,
             width: AgentPinnedStripeView.width,
             height: AgentPinnedStripeView.height
         )
-        textContainer.frame = CGRect(x: isRightToLeft ? Metrics.trailingInset : textX, y: 0, width: textWidth, height: bounds.height)
+        textContainer.frame = CGRect(x: isRightToLeft ? trailingInset : textX, y: 0, width: textWidth, height: bounds.height)
         layoutLabels()
+        layoutSkeleton()
+    }
+
+    /// The skeleton's bars stand on the middle of the lines they stand for, and its stripe where the stripe does
+    private func layoutSkeleton() {
+        skeletonView.frame = bounds
+        let barHeight = Metrics.skeletonBarHeight
+        func getBar(lineFrame: CGRect, width: CGFloat) -> CGRect {
+            let frame = CGRect(
+                x: textContainer.frame.minX,
+                y: (lineFrame.midY - barHeight / 2).rounded(),
+                width: min(width, textContainer.bounds.width),
+                height: barHeight
+            )
+            guard effectiveUserInterfaceLayoutDirection == .rightToLeft else { return frame }
+            return frame.offsetBy(dx: textContainer.frame.maxX - frame.width - frame.minX, dy: 0)
+        }
+        skeletonView.shapes = [
+            (stripeView.frame, AgentPinnedStripeView.width / 2),
+            (getBar(lineFrame: titleView.frame, width: Metrics.skeletonTitleWidth), barHeight / 2),
+            (
+                getBar(lineFrame: textLineView.frame, width: textContainer.bounds.width * Metrics.skeletonTextFraction),
+                barHeight / 2
+            ),
+        ]
+    }
+
+    private func updatePlaceholder(animated: Bool) {
+        let isAnimated = animated && !UIAccessibility.isReduceMotionEnabled
+        skeletonView.setVisible(isPlaceholder, animated: isAnimated)
+        tapButton.isEnabled = !isPlaceholder
+        isAccessibilityElement = !isPlaceholder
+        accessibilityElementsHidden = isPlaceholder
+        guard isAnimated, !isPlaceholder else {
+            stripeView.isHidden = isPlaceholder
+            textContainer.isHidden = isPlaceholder
+            return
+        }
+        // The digest's own fade in as its skeleton has nearly gone, as a chat's messages come out of theirs
+        stripeView.isHidden = false
+        textContainer.isHidden = false
+        stripeView.alpha = 0
+        textContainer.alpha = 0
+        UIView.animate(
+            withDuration: Metrics.textRevealDuration,
+            delay: Metrics.textRevealDelay,
+            options: [.curveEaseInOut, .allowUserInteraction]
+        ) {
+            self.stripeView.alpha = 1
+            self.textContainer.alpha = 1
+        }
     }
 
     private func layoutLabels() {
@@ -217,6 +294,7 @@ final class AgentNewsPinnedDigestBar: UIView {
     }
 
     override func accessibilityActivate() -> Bool {
+        guard !isPlaceholder else { return false }
         onTap?()
         return true
     }
@@ -333,5 +411,91 @@ final class AgentPinnedStripeView: UIView {
     private func updateColors() {
         barsLayer.fillColor = color.withAlphaComponent(Metrics.trackAlpha).cgColor
         markLayer.backgroundColor = color.cgColor
+    }
+}
+
+/// The skeleton of the pinned digest bar while the feed loads: rounded bars where the stripe, the title and the text
+/// go, swept from the leading to the trailing end by a soft highlight
+@MainActor
+final class AgentPinnedDigestSkeletonView: AgentSkeletonView {
+    /// The highlight: a 250 pt band that crosses the bar in 1.3 s, slowing down as it goes, as the chat list's does
+    private static let shimmerDuration: CFTimeInterval = 1.3
+    private static let bandWidth: CGFloat = 250
+    /// As a chat's skeleton fades out
+    private static let fadeDuration: TimeInterval = 0.15
+
+    /// The bars, each with its corner radius
+    var shapes: [(CGRect, CGFloat)] = [] {
+        didSet { setNeedsLayout() }
+    }
+
+    private let shapesLayer = CAShapeLayer()
+    private let shimmerLayer = CALayer()
+    private let bandLayer = CAGradientLayer()
+    private let shimmerMask = CAShapeLayer()
+
+    init() {
+        super.init(fadeDuration: Self.fadeDuration)
+        for layer in [shapesLayer, shimmerMask, shimmerLayer, bandLayer] as [CALayer] {
+            layer.actions = Self.noImplicitGeometry
+        }
+        bandLayer.startPoint = CGPoint(x: 0, y: 0.5)
+        bandLayer.endPoint = CGPoint(x: 1, y: 0.5)
+        bandLayer.locations = [0, 0.5, 1]
+        shimmerLayer.mask = shimmerMask
+        shimmerLayer.addSublayer(bandLayer)
+        layer.addSublayer(shapesLayer)
+        layer.addSublayer(shimmerLayer)
+        updateColors()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let path = UIBezierPath()
+        for (rect, radius) in shapes {
+            path.append(UIBezierPath(roundedRect: rect, cornerRadius: radius))
+        }
+        let isRightToLeft = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for layer in [shapesLayer, shimmerMask, shimmerLayer] as [CALayer] {
+            layer.frame = bounds
+        }
+        shapesLayer.path = path.cgPath
+        shimmerMask.path = path.cgPath
+        bandLayer.frame = CGRect(
+            x: isRightToLeft ? bounds.width : -Self.bandWidth,
+            y: 0,
+            width: Self.bandWidth,
+            height: bounds.height
+        )
+        CATransaction.commit()
+        startShimmer(isRestarting: true)
+    }
+
+    override func updateColors() {
+        let isDark = traitCollection.userInterfaceStyle == .dark
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        shapesLayer.fillColor = UIColor.air.agentBubbleFill.resolvedColor(with: traitCollection).cgColor
+        let peak = UIColor.white.withAlphaComponent(isDark ? 0.14 : 0.7)
+        bandLayer.colors = [peak.withAlphaComponent(0).cgColor, peak.cgColor, peak.withAlphaComponent(0).cgColor]
+        CATransaction.commit()
+    }
+
+    override func startShimmer(isRestarting: Bool = false) {
+        guard window != nil, !UIAccessibility.isReduceMotionEnabled, bounds.width > 0 else { return }
+        let travel = bounds.width + Self.bandWidth
+        startSweep(
+            of: bandLayer,
+            along: "position.x",
+            travel: effectiveUserInterfaceLayoutDirection == .rightToLeft ? -travel : travel,
+            duration: Self.shimmerDuration,
+            isRestarting: isRestarting
+        )
+    }
+
+    override func stopShimmer() {
+        bandLayer.removeAnimation(forKey: Self.shimmerKey)
     }
 }

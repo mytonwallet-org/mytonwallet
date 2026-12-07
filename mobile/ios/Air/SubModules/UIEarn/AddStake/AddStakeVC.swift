@@ -213,8 +213,8 @@ public class AddStakeVC: WViewController {
         let outcome = await ProtectedActionExecutor.execute(protectedAction, on: self)
         guard case .completed = outcome else { return }
         // from user perspective staked token is automatically pinned to be shown in UI at top of tokens list
-        AssetsAndActivityDataStore.update(accountId: account.id, update: { [slug = model.baseToken.slug] settings in
-            settings.saveTokenPinning(slug: slug, isStaking: true, isPinned: true)
+        AssetsAndActivityDataStore.update(accountId: account.id, update: { [tokenId = model.baseToken.tokenId] settings in
+            settings.saveTokenPinning(tokenId: tokenId, isStaking: true, isPinned: true)
         })
     }
 }

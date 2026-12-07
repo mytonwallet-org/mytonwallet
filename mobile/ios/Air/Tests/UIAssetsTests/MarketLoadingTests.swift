@@ -126,7 +126,7 @@ final class MarketLoadingTests: XCTestCase {
     private func makeResponse(id: String) throws -> ApiMarketAssetsResponse {
         let data = Data("""
         {"sections":[{"id":"\(id)","title":"Market","layout":"grid","hasMore":false,"assets":[
-        {"newBackendId":"ton:native","slug":"toncoin","name":"Toncoin","symbol":"TON","chain":"ton","image":"","price":1,"percentChange24h":0}
+        {"newBackendId":"ton:native","tokenId":"ton:native","name":"Toncoin","symbol":"TON","chain":"ton","image":"","price":1,"percentChange24h":0}
         ]}]}
         """.utf8)
         return try JSONDecoder().decode(ApiMarketAssetsResponse.self, from: data)

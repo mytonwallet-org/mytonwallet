@@ -29,6 +29,7 @@ function Toasts({ toasts }: StateProps) {
       }) => (
         <Toast
           key={message}
+          isOpen
           icon={icon}
           animatedIcon={animatedIcon}
           message={message}

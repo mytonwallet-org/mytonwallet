@@ -1,6 +1,17 @@
 import NativeEnclave
 
 enum EnclaveSecretReplication {
+    /// The SDK keeps an account as soon as it is added, so a grant that is already dead (revoked by
+    /// an app lock, or a lapsed one-shot) is refused before that write, not by the secret import after it.
+    /// Reading the grant here also restarts its deadline, so it cannot lapse between the two.
+    static func addAccounts<Result>(
+        ensureGrant: () async throws -> Void,
+        add: () async throws -> Result
+    ) async throws -> Result {
+        try await ensureGrant()
+        return try await add()
+    }
+
     static func importSecret(
         accountIds: [String],
         importPrimary: (String) async throws -> Void,

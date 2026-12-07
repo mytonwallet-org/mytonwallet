@@ -43,16 +43,6 @@ $imageGapSize: 0.75rem;
     }
   }
 
-  &:not(.embedded)[aria-selected="true"] {
-    --color-background-first: var(--color-interactive-item-hover);
-
-    background-color: var(--color-interactive-item-hover);
-
-    .imageWrapper {
-      transform: scale(1.05);
-    }
-  }
-
   &:not(.embedded) {
     &:first-child {
       border-radius: var(--border-radius-default) var(--border-radius-default) 0 0;

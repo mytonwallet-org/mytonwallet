@@ -36,12 +36,15 @@ public extension UIApplication {
 
 public extension UIViewController {
     func configureSheetWithOpaqueBackground(color: UIColor) {
-        if let sheet = sheetPresentationController {
-            if #available(iOS 26.1, *) {
-                sheet.backgroundEffect = UIColorEffect(color: color)
-            }
-        }
+        sheetPresentationController?.setOpaqueBackgroundEffect(color: color)
         view.backgroundColor = color
+    }
+}
+
+public extension UISheetPresentationController {
+    func setOpaqueBackgroundEffect(color: UIColor) {
+        guard #available(iOS 26.2, *) else { return }
+        backgroundEffect = UIColorEffect(color: color)
     }
 }
 

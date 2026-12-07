@@ -28,7 +28,7 @@ jest.mock('../../common/backend', () => ({
 jest.mock('./toncenter', () => ({ getAccountStates: jest.fn() }));
 
 const TOKEN: ApiTokenWithPrice = {
-  slug: 'ton-lp-delivery',
+  tokenId: 'ton-lp-delivery',
   tokenAddress: 'EQLpDelivery',
   chain: 'ton',
   name: 'Liquidity pool',
@@ -41,7 +41,7 @@ const [CODE_HASH] = PRICELESS_TOKEN_HASHES;
 
 describe('updateTokenHashes', () => {
   afterEach(() => {
-    delete getTokensCache().bySlug[TOKEN.slug];
+    delete getTokensCache().byTokenId[TOKEN.tokenId];
     pauseTokenUpdates();
     jest.clearAllMocks();
   });
@@ -70,24 +70,24 @@ describe('updateTokenHashes', () => {
     resumeTokenUpdates();
     await updateTokens([{ ...TOKEN, priceUsd }]);
     await updateTokensFromBackend(onUpdate);
-    const sentToken = getTokensCache().bySlug[TOKEN.slug];
-    expect(received[TOKEN.slug].codeHash).toBeUndefined();
+    const sentToken = getTokensCache().byTokenId[TOKEN.tokenId];
+    expect(received[TOKEN.tokenId].codeHash).toBeUndefined();
     onUpdate.mockClear();
 
-    await updateTokenHashes('mainnet', [TOKEN.slug], () => sendUpdateTokens(onUpdate));
+    await updateTokenHashes('mainnet', [TOKEN.tokenId], () => sendUpdateTokens(onUpdate));
 
     expect(onUpdate).toHaveBeenCalledWith({
       type: 'updateTokens',
       kind: 'partial',
-      tokens: { [TOKEN.slug]: { ...TOKEN, priceUsd: priceUsd ?? 0, codeHash: CODE_HASH } },
-      ...(priceUsd === undefined && { unpricedSlugs: [TOKEN.slug] }),
+      tokens: { [TOKEN.tokenId]: { ...TOKEN, priceUsd: priceUsd ?? 0, codeHash: CODE_HASH } },
+      ...(priceUsd === undefined && { unpricedTokenIds: [TOKEN.tokenId] }),
     });
-    expect(received[TOKEN.slug].codeHash).toBe(CODE_HASH);
+    expect(received[TOKEN.tokenId].codeHash).toBe(CODE_HASH);
     expect(sentToken.codeHash).toBeUndefined();
 
     onUpdate.mockClear();
     await updateTokensFromBackend(onUpdate);
-    await updateTokenHashes('mainnet', [TOKEN.slug], () => sendUpdateTokens(onUpdate));
+    await updateTokenHashes('mainnet', [TOKEN.tokenId], () => sendUpdateTokens(onUpdate));
 
     expect(onUpdate).not.toHaveBeenCalled();
     expect(getAccountStates).toHaveBeenCalledTimes(1);

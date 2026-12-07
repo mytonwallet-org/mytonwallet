@@ -64,14 +64,14 @@ function buildGlobal(balance: bigint | undefined, nfts = [NFT]): GlobalState {
     currentAccountId: ACCOUNT_ID,
     currentTransfer: {
       ...INITIAL_STATE.currentTransfer,
-      tokenSlug: SOLANA.slug,
+      tokenId: SOLANA.tokenId,
       toAddress: TO_ADDRESS,
       amount: AMOUNT,
       nfts,
     },
-    tokenInfo: { bySlug: { [SOLANA.slug]: { ...SOLANA, priceUsd: 0, percentChange24h: 0 } } },
+    tokenInfo: { byTokenId: { [SOLANA.tokenId]: { ...SOLANA, priceUsd: 0, percentChange24h: 0 } } },
     byAccountId: {
-      [ACCOUNT_ID]: { balances: { bySlug: balance === undefined ? {} : { [SOLANA.slug]: balance } } },
+      [ACCOUNT_ID]: { balances: { byTokenId: balance === undefined ? {} : { [SOLANA.tokenId]: balance } } },
     },
   };
 }
@@ -94,7 +94,7 @@ describe('actions/api/transfer', () => {
       ...NFT, chain: 'ton' as const, address: `nft-${index}`,
     }));
     store = buildGlobal(100_000_000_000n, nfts);
-    store.currentTransfer.tokenSlug = TONCOIN.slug;
+    store.currentTransfer.tokenId = TONCOIN.tokenId;
     store.currentTransfer.resolvedAddress = TO_ADDRESS;
     store.currentTransfer.explainedFee = EXPLAINED_FEE;
     const actions = {
@@ -118,7 +118,7 @@ describe('actions/api/transfer', () => {
     const nfts = Array.from({ length: 5 }, (_, index) => ({ ...NFT, chain: 'ton' as const, address: `nft-${index}` }));
     store = buildGlobal(100_000_000_000n, nfts);
     store.currentTransfer.state = TransferState.Password;
-    store.currentTransfer.tokenSlug = TONCOIN.slug;
+    store.currentTransfer.tokenId = TONCOIN.tokenId;
     store.currentTransfer.resolvedAddress = TO_ADDRESS;
     const actions = { releaseEnclaveSession: jest.fn() } as unknown as ReturnType<typeof getActions>;
     const error = acceptedCount
@@ -265,7 +265,7 @@ describe('actions/api/transfer', () => {
       store = buildGlobal(10_000_000n, []);
       const resolveCheck = mockPendingCheck();
       const check = fetchTransferFee(store, { showError }, {
-        tokenSlug: SOLANA.slug,
+        tokenId: SOLANA.tokenId,
         toAddress: TO_ADDRESS,
         amount: AMOUNT,
         // The form passes an empty comment when the transfer has none
@@ -286,7 +286,7 @@ describe('actions/api/transfer', () => {
 
     it.each<TransferChange>([
       { change: 'entered a new address', update: { toAddress: 'new-address' } },
-      { change: 'switched the token', update: { tokenSlug: 'other-token' } },
+      { change: 'switched the token', update: { tokenId: 'other-token' } },
       { change: 'changed the amount', update: { amount: AMOUNT + 1n } },
       { change: 'changed the comment', update: { comment: 'comment' } },
       { change: 'turned on comment encryption', update: { shouldEncrypt: true } },

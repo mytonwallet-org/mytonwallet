@@ -8,7 +8,7 @@ final class TokenTradeSlippageSlider: TradePresetSlider {
             formatBigIntText(BigInt(Int(($0 * 10).rounded())), tokenDecimals: SLIPPAGE_DECIMALS) + "%"
         }
         accessibilityLabel = lang("Slippage")
-        accessibilityIdentifier = "tokenTrade.slippage.slider"
+        accessibilityIdentifier = "token_trade_slippage_slider"
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }

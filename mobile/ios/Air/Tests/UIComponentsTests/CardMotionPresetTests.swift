@@ -21,12 +21,12 @@ struct CardMotionPresetTests {
     }
 
     @Test func customProfilesFollowNftMetadataInBothBrands() {
-        for (type, expected) in [(ApiMtwCardType.standard, CardMotionPreset.standard),
+        for (type, expected) in [(ApiMwCardType.standard, CardMotionPreset.standard),
                                  (.silver, .silver), (.gold, .gold),
                                  (.platinum, .platinum), (.black, .black)] {
             for artwork in [CardSurfaceConfiguration.DefaultArtwork.myWallet, .gramWallet] {
-                for textType in [ApiMtwCardTextType.light, .dark] {
-                    var nft = ApiNft.sampleMtwCard
+                for textType in [ApiMwCardTextType.light, .dark] {
+                    var nft = ApiNft.sampleMwCard
                     nft.metadata?.mtwCardType = type
                     nft.metadata?.mtwCardTextType = textType
                     let preset = CardMotionPreset.home(nft: nft, artwork: artwork)

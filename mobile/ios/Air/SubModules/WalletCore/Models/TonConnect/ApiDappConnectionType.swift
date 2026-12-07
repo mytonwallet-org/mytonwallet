@@ -1,6 +1,6 @@
 //
 //  ApiDappConnectionType.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by nikstar on 13.10.2025.
 //

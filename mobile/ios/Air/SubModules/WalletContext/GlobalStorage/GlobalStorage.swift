@@ -120,10 +120,10 @@ public final class GlobalStorage {
                     didClear = true
                     dict["byAccountId.\(accountId).activities.idsMain"] = []
                     dict["byAccountId.\(accountId).activities.isMainHistoryEndReached"] = false
-                    dict["byAccountId.\(accountId).activities.idsBySlug"] = [:]
-                    dict["byAccountId.\(accountId).activities.isHistoryEndReachedBySlug"] = [:]
+                    dict["byAccountId.\(accountId).activities.idsByTokenId"] = [:]
+                    dict["byAccountId.\(accountId).activities.isHistoryEndReachedByTokenId"] = [:]
                     dict["byAccountId.\(accountId).activities.byId"] = [:]
-                    dict["byAccountId.\(accountId).activities.newestActivitiesBySlug"] = [:]
+                    dict["byAccountId.\(accountId).activities.newestActivitiesByTokenId"] = [:]
                 }
             }
         }

@@ -1013,10 +1013,10 @@ final class ContextMenuOverlayView: UIView, ContextMenuNavigationViewDelegate, C
             )
         }
         self.blurView?.layer.addContextMenuAlphaAnimation(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false)
+        // The portal stays over the backdrop as it fades and goes with the overlay, where the source shows the same:
+        // fading the portal too would show the source through the backdrop for a moment, lighter or darker than both
         if self.relocation != nil {
             self.animateRelocationOut()
-        } else {
-            self.portalView?.layer.addContextMenuAlphaAnimation(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false)
         }
         self.dimmingView.layer.addContextMenuAlphaAnimation(
             from: self.targetBackdropAlpha(),

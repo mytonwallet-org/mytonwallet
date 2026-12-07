@@ -8,7 +8,9 @@ Is it all ok?: Все вірно?
 Connect Wallet: Підключити гаманець
 Confirm Connection: Підтвердити підключення
 Confirm Unlinking: Підтвердити відвʼязування
-Please switch to the Telegram account connected to your wallet.: Перемкніться на акаунт Telegram, підключений до вашого гаманця.
+Wrong Telegram Account: Неправильний акаунт Telegram
+Switch to the Telegram account connected to your wallet and try again.:
+  Перемкніться на акаунт Telegram, підключений до вашого гаманця, і спробуйте ще раз
 My Telegram Account: Мій акаунт Telegram
 Without username: Без username
 My Wallet: Мій гаманець

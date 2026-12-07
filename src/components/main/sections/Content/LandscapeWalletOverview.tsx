@@ -17,10 +17,12 @@ import {
   selectCurrentAccountSettings,
   selectIsPerpsWalletBlockVisible,
   selectPerpsMarketAssetsById,
+  selectPerpsPositionsTitle,
 } from '../../../../global/selectors';
 import buildClassName from '../../../../util/buildClassName';
 import getTestId from '../../../../util/getTestId';
 import { IS_TOUCH_ENV } from '../../../../util/windowEnvironment';
+import { getUiAddon } from '../../../../addons';
 import { POSITIONS_PREVIEW_LIMIT, POSITIONS_SECTION_ID } from '../../../futures/helpers/buildPerpsSections';
 
 import useLang from '../../../../hooks/useLang';
@@ -67,6 +69,9 @@ interface StateProps {
   perpsAssetsById?: Record<string, ApiPerpsMarketAsset>;
   isPerpsBlockVisible: boolean;
   isPerpsSnapshotLoadFailed?: true;
+  addonPositionCount: number;
+  positionsTitleKey: string;
+  addonCellCaption: string;
   noAnimation: boolean;
 }
 
@@ -84,10 +89,14 @@ function LandscapeWalletOverview({
   perpsAssetsById,
   isPerpsBlockVisible,
   isPerpsSnapshotLoadFailed,
+  addonPositionCount,
+  positionsTitleKey,
+  addonCellCaption,
   noAnimation,
   onStakedTokenClick,
 }: OwnProps & StateProps) {
   const { openFuturesSection } = getActions();
+  const { Header: AddonHeader, cell: addonCell } = getUiAddon()?.wallet ?? {};
 
   const lang = useLang();
   const rowRef = useRef<HTMLDivElement>();
@@ -111,9 +120,10 @@ function LandscapeWalletOverview({
     handleShowCollection,
   } = useWalletOverview();
 
-  // The cell shows only with positions, as on iOS, so the overview does not jump when the first snapshot arrives empty
+  // The cells show only with positions, as on iOS, so the overview does not jump when the first snapshot arrives empty
   const isPositionsCellVisible = Boolean(perpsPositionsCount);
-  const positionsCellCount = isPositionsCellVisible ? 1 : 0;
+  const isAddonCellVisible = addonPositionCount > 0;
+  const positionsCellCount = (isPositionsCellVisible ? 1 : 0) + (isAddonCellVisible ? 1 : 0);
   const totalVisibleCells = (isAssetCellVisible ? 1 : 0)
     + (isCollectibleCellVisible ? 1 : 0)
     + visibleCollectionTabs.length;
@@ -135,6 +145,10 @@ function LandscapeWalletOverview({
 
   const handleShowAllPositions = useLastCallback(() => {
     openFuturesSection({ sectionId: POSITIONS_SECTION_ID });
+  });
+
+  const handleShowAllAddonPositions = useLastCallback(() => {
+    addonCell?.showAll();
   });
 
   const {
@@ -180,6 +194,7 @@ function LandscapeWalletOverview({
   return (
     <div className={buildClassName(styles.wrapper, 'custom-scroll', SCROLL_CONTAINER_CLASS)}>
       <TopActions isActive={isActive} />
+      {AddonHeader && <AddonHeader className={styles.operations} />}
       <div ref={rowContainerRef} className={styles.rowContainer}>
         <div
           ref={rowRef}
@@ -208,7 +223,7 @@ function LandscapeWalletOverview({
           )}
           {isPositionsCellVisible && (
             <OverviewCell
-              caption={lang('Open Positions')}
+              caption={lang(positionsTitleKey)}
               showAllLabel={lang('Show All Positions')}
               showAllIcon="positions"
               showAllAmount={perpsPositionsCount}
@@ -217,6 +232,19 @@ function LandscapeWalletOverview({
               onShowAllClick={hasMorePositions ? handleShowAllPositions : undefined}
             >
               <PositionList limit={POSITIONS_PREVIEW_LIMIT} />
+            </OverviewCell>
+          )}
+          {isAddonCellVisible && addonCell && (
+            <OverviewCell
+              caption={lang(addonCellCaption)}
+              showAllLabel={lang('Show All Positions')}
+              showAllIcon="positions"
+              showAllAmount={addonPositionCount}
+              size={overviewCellSize}
+              isStretched={shouldStretchCell}
+              onShowAllClick={addonPositionCount > POSITIONS_PREVIEW_LIMIT ? handleShowAllAddonPositions : undefined}
+            >
+              <addonCell.Content />
             </OverviewCell>
           )}
           {isCollectibleCellVisible && (
@@ -297,7 +325,9 @@ function LandscapeWalletOverview({
 export default memo(
   withGlobal<OwnProps>(
     (global): StateProps => {
+      const accountId = selectCurrentAccountId(global);
       const accountSettings = selectCurrentAccountSettings(global);
+      const addonCell = getUiAddon()?.wallet?.cell;
       return {
         overviewCellSize: accountSettings?.overviewCellSize ?? 'small',
         isAssetCellVisible: !accountSettings?.areAssetsHidden,
@@ -306,6 +336,9 @@ export default memo(
         perpsAssetsById: selectPerpsMarketAssetsById(global),
         isPerpsBlockVisible: selectIsPerpsWalletBlockVisible(global),
         isPerpsSnapshotLoadFailed: selectCurrentAccountPerps(global)?.isSnapshotLoadFailed,
+        positionsTitleKey: selectPerpsPositionsTitle(global),
+        addonCellCaption: addonCell ? addonCell.selectCaption(global) : '',
+        addonPositionCount: accountId ? addonCell?.selectCount(global, accountId) ?? 0 : 0,
         noAnimation: global.settings.animationLevel === ANIMATION_LEVEL_MIN,
       };
     },

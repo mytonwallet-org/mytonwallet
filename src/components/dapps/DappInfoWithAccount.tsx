@@ -102,13 +102,8 @@ function DappInfoWithAccount({
               </span>
             </div>
           </SensitiveData>
-          <div className={styles.headerPillSubtitle}>
-            <span
-              ref={walletNameRef}
-              className={buildClassName(styles.headerPillSubtitleText, styles.headerPillWalletName)}
-            >
-              {accountTitle}
-            </span>
+          <div className={buildClassName(styles.headerPillSubtitle, styles.headerPillWalletName)}>
+            <span ref={walletNameRef} className={styles.headerPillSubtitleText}>{accountTitle}</span>
           </div>
         </div>
       </div>

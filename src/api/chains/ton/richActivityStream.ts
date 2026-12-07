@@ -176,7 +176,7 @@ async function enrichActivities(accountId: string, activities: ApiActivity[]) {
   const { address } = await fetchStoredWallet(accountId, 'ton');
 
   activities = await reloadIncompleteActivities(network, address, activities);
-  activities = await swapReplaceActivities(accountId, activities, undefined, true);
+  activities = await swapReplaceActivities(accountId, activities, undefined, true, undefined, 'live');
 
   return activities;
 }

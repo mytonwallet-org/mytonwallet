@@ -1,6 +1,6 @@
 import React, { memo } from '../../lib/teact/teact';
 
-export type AgentIconName = 'send' | 'microphone' | 'microphoneFilled';
+export type AgentIconName = 'send' | 'microphone' | 'microphoneFilled' | 'cross' | 'attach' | 'file' | 'play';
 
 // `Icons/20px/Microphone Icon`: its stand, then its capsule's outline
 const MICROPHONE_STAND = 'M3.75 10.5V9.5C3.75 9.086 4.086 8.75 4.5 8.75C4.914 8.75 5.25 9.086 5.25 9.5V10.5C5.25 11.76 '
@@ -34,6 +34,31 @@ const ICONS: Record<AgentIconName, { viewBox: string; paths: string[] }> = {
   microphoneFilled: {
     viewBox: '0 0 20 20',
     paths: [MICROPHONE_CAPSULE, MICROPHONE_STAND],
+  },
+  // Two strokes with nothing to fill, which the icon's class draws with `stroke`, as thick as it sets
+  cross: {
+    viewBox: '0 0 24 24',
+    paths: ['M6.5 6.5l11 11M17.5 6.5l-11 11'],
+  },
+  // The paperclip, the file and the play triangle of the mobile apps' support attachments
+  attach: {
+    viewBox: '0 0 24 24',
+    paths: [
+      'M16.5 6v11.5c0 2.21-1.79 4-4 4s-4-1.79-4-4V5c0-1.38 1.12-2.5 2.5-2.5s2.5 1.12 2.5 2.5v10.5c0 .55-.45 '
+      + '1-1 1s-1-.45-1-1V6H10v9.5c0 1.38 1.12 2.5 2.5 2.5s2.5-1.12 2.5-2.5V5c0-2.21-1.79-4-4-4S7 2.79 7 5v12.5c0 '
+      + '3.04 2.46 5.5 5.5 5.5s5.5-2.46 5.5-5.5V6h-1.5z',
+    ],
+  },
+  file: {
+    viewBox: '0 0 24 24',
+    paths: [
+      'M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zM16 18H8v-2h8v2zM16 '
+      + '14H8v-2h8v2zM13 9V3.5L18.5 9H13z',
+    ],
+  },
+  play: {
+    viewBox: '0 0 24 24',
+    paths: ['M8 5.14v13.72c0 .79.87 1.27 1.54.84l10.78-6.86c.62-.39.62-1.29 0-1.69L9.54 4.3C8.87 3.87 8 4.35 8 5.14z'],
   },
 };
 

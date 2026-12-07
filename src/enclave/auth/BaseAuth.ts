@@ -20,7 +20,7 @@ export default abstract class BaseAuth {
   readonly abstract type: AuthType;
 
   #session?: SessionWithKey;
-  #sessionTimeout?: number;
+  #sessionTimeout?: ReturnType<typeof setTimeout>;
 
   constructor(protected storage: SimpleStorage) {
   }
@@ -97,7 +97,7 @@ export default abstract class BaseAuth {
 
     // Start the lock timer now, so a long session still locks on time even if the key is never used
     if (validUntil !== undefined) {
-      this.#sessionTimeout = self.setTimeout(() => this.#clearSession(), validUntil - Date.now());
+      this.#sessionTimeout = setTimeout(() => this.#clearSession(), validUntil - Date.now());
     }
 
     return { token, validUntil };
@@ -117,7 +117,7 @@ export default abstract class BaseAuth {
     this.#session = undefined;
 
     if (this.#sessionTimeout) {
-      self.clearTimeout(this.#sessionTimeout);
+      clearTimeout(this.#sessionTimeout);
       this.#sessionTimeout = undefined;
     }
   }

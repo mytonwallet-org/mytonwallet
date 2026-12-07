@@ -39,21 +39,6 @@ extension DecimalAmount {
         return DecimalAmount(amount, type)
     }
 
-    public var roundedForDisplay: DecimalAmount {
-        let integer = amount / powI64(10, decimals)
-        var rounded = self
-        rounded.amount = if integer >= 100_000 {
-            roundDecimals(amount, decimals: decimals, roundTo: 2)
-        } else if integer >= 10_000 {
-            roundDecimals(amount, decimals: decimals, roundTo: 4)
-        } else if integer >= 100 {
-            roundDecimals(amount, decimals: decimals, roundTo: 6)
-        } else {
-            amount
-        }
-        return rounded
-    }
-    
     public var roundedForSwap: DecimalAmount {
         let doubleValue = self.doubleValue
         var rounded = self

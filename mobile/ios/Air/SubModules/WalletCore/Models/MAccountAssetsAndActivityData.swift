@@ -4,26 +4,26 @@ import WalletContext
 
 public struct MAccountAssetsAndActivityData: Equatable, Hashable, Codable, Sendable, FetchableRecord, PersistableRecord {
     public let accountId: String
-    public var alwaysHiddenSlugs: [String]
-    public var importedSlugs: [String]
-    public var pinnedSlugs: [String]?
+    public var alwaysHiddenItemIds: [String]
+    public var importedTokenIds: [String]
+    public var pinnedItemIds: [String]?
     public var didAutoPinStaking: Bool
     public var ownedMtwCardAddresses: [String]
     public var chainDisplayConfiguration: MChainDisplayConfiguration?
 
     public init(
         accountId: String,
-        alwaysHiddenSlugs: [String],
-        importedSlugs: [String],
-        pinnedSlugs: [String]?,
+        alwaysHiddenItemIds: [String],
+        importedTokenIds: [String],
+        pinnedItemIds: [String]?,
         didAutoPinStaking: Bool,
         ownedMtwCardAddresses: [String] = [],
         chainDisplayConfiguration: MChainDisplayConfiguration? = nil
     ) {
         self.accountId = accountId
-        self.alwaysHiddenSlugs = alwaysHiddenSlugs
-        self.importedSlugs = importedSlugs
-        self.pinnedSlugs = pinnedSlugs
+        self.alwaysHiddenItemIds = alwaysHiddenItemIds
+        self.importedTokenIds = importedTokenIds
+        self.pinnedItemIds = pinnedItemIds
         self.didAutoPinStaking = didAutoPinStaking
         self.ownedMtwCardAddresses = ownedMtwCardAddresses
         self.chainDisplayConfiguration = chainDisplayConfiguration
@@ -38,9 +38,9 @@ public struct MAccountAssetsAndActivityData: Equatable, Hashable, Codable, Senda
         let dict = data.toDictionary
         self.init(
             accountId: accountId,
-            alwaysHiddenSlugs: dict["alwaysHiddenSlugs"] as? [String] ?? [],
-            importedSlugs: dict["importedSlugs"] as? [String] ?? [],
-            pinnedSlugs: dict["pinnedSlugs"] as? [String],
+            alwaysHiddenItemIds: dict["alwaysHiddenItemIds"] as? [String] ?? [],
+            importedTokenIds: dict["importedTokenIds"] as? [String] ?? [],
+            pinnedItemIds: dict["pinnedItemIds"] as? [String],
             didAutoPinStaking: didAutoPinStaking,
             ownedMtwCardAddresses: ownedMtwCardAddresses,
             chainDisplayConfiguration: dict["chainDisplayConfiguration"] as? MChainDisplayConfiguration
@@ -53,11 +53,11 @@ public struct MAccountAssetsAndActivityData: Equatable, Hashable, Codable, Senda
 extension MAccountAssetsAndActivityData {
     public var data: MAssetsAndActivityData {
         var dict: [String: Any] = [
-            "alwaysHiddenSlugs": alwaysHiddenSlugs,
-            "importedSlugs": importedSlugs,
+            "alwaysHiddenItemIds": alwaysHiddenItemIds,
+            "importedTokenIds": importedTokenIds,
         ]
-        if let pinnedSlugs {
-            dict["pinnedSlugs"] = pinnedSlugs
+        if let pinnedItemIds {
+            dict["pinnedItemIds"] = pinnedItemIds
         }
         if let chainDisplayConfiguration {
             dict["chainDisplayConfiguration"] = chainDisplayConfiguration
@@ -66,9 +66,9 @@ extension MAccountAssetsAndActivityData {
     }
 
     public var hasData: Bool {
-        !alwaysHiddenSlugs.isEmpty
-            || !importedSlugs.isEmpty
-            || (pinnedSlugs?.isEmpty == false)
+        !alwaysHiddenItemIds.isEmpty
+            || !importedTokenIds.isEmpty
+            || (pinnedItemIds?.isEmpty == false)
             || !ownedMtwCardAddresses.isEmpty
             || chainDisplayConfiguration != nil
     }

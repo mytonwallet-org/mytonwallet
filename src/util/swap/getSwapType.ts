@@ -3,15 +3,15 @@ import type { Account, UserSwapToken } from '../../global/types';
 import { SwapType } from './types';
 
 import { getChainConfig } from '../chain';
-import { getChainBySlug } from '../tokens';
+import { getChainByTokenId } from '../tokens';
 
 export function getSwapType(
-  tokenInSlug: string,
-  tokenOutSlug: string,
+  tokenInId: string,
+  tokenOutId: string,
   accountChains: Partial<Record<ApiChain, unknown>>,
 ): SwapType {
-  const tokenInChain = getChainBySlug(tokenInSlug);
-  const tokenOutChain = getChainBySlug(tokenOutSlug);
+  const tokenInChain = getChainByTokenId(tokenInId);
+  const tokenOutChain = getChainByTokenId(tokenOutId);
 
   if (isOnChainSwap(tokenInChain, tokenOutChain)) {
     return SwapType.OnChain;

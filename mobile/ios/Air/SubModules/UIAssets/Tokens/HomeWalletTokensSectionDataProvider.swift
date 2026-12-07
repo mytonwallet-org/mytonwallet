@@ -6,8 +6,6 @@ import UIKit
 import WalletContext
 import WalletCore
 
-private let homeWalletTokenContextMenuCornerRadius: CGFloat = 26
-
 @MainActor
 public final class HomeWalletTokensSectionDataProvider: ActivityListViewController.CustomSectionDataProvider, WalletCoreData.EventsObserver {
     public var topSpacing: CGFloat?
@@ -19,7 +17,7 @@ public final class HomeWalletTokensSectionDataProvider: ActivityListViewControll
         static let showAllPrefix = "show-all:"
 
         static func token(accountId: String, tokenID: TokenID) -> String {
-            tokenPrefix + accountId + ":" + (tokenID.isStaking ? "staking:" : "wallet:") + tokenID.slug
+            tokenPrefix + accountId + ":" + (tokenID.isStaking ? "staking:" : "wallet:") + tokenID.tokenId
         }
 
         static func placeholder(accountId: String, index: Int) -> String {
@@ -148,7 +146,7 @@ public final class HomeWalletTokensSectionDataProvider: ActivityListViewControll
             cell.accessibilityIdentifier = "home_token_row"
             guard let self, let accountId = ItemIdentifier.tokenAccountId(identifier),
                   let item = tokenItem(for: identifier, accountId: accountId) else {
-                cell.setContextMenuInteraction(nil)
+                cell.setContextMenu(nil)
                 return
             }
             configureTokenCell(cell, item: item, identifier: identifier, accountId: accountId)
@@ -444,7 +442,7 @@ public final class HomeWalletTokensSectionDataProvider: ActivityListViewControll
         return visibleTokens.map { tokenBalance in
             let isPinned: Bool
             if case .pinned = assetsData.isTokenPinned(
-                slug: tokenBalance.tokenSlug,
+                tokenId: tokenBalance.tokenId,
                 isStaked: tokenBalance.isStaking
             ) {
                 isPinned = true
@@ -452,14 +450,14 @@ public final class HomeWalletTokensSectionDataProvider: ActivityListViewControll
                 isPinned = false
             }
             let stakingPresentation = accountContext.getStakingTokenPresentation(
-                tokenSlug: tokenBalance.tokenSlug,
+                tokenId: tokenBalance.tokenId,
                 isStaking: tokenBalance.isStaking
             )
             let presentation = WalletTokenPresentation(
                 tokenBalance: tokenBalance,
                 token: tokenBalance.token,
                 badgeContent: getBadgeContent(
-                    slug: tokenBalance.tokenSlug,
+                    tokenId: tokenBalance.tokenId,
                     stakingBadge: stakingPresentation?.badge
                 ),
                 stakingAccessory: stakingPresentation?.accessory,
@@ -509,21 +507,12 @@ public final class HomeWalletTokensSectionDataProvider: ActivityListViewControll
     }
 
     private func configureTokenCell(_ cell: WalletTokenCell, item: TokenItem, identifier: String, accountId: String) {
-        let token = item.tokenBalance
         cell.baseBackgroundColor = .air.groupedItem
         cell.host(content(for: item, identifier: identifier, accountId: accountId, host: cell.contentView,
                           existing: cell.tokenContent), releasesOnReuse: false)
-
-        let interaction = ContextMenuInteraction(
-            triggers: [.longPress],
-            sourcePortal: ContextMenuSourcePortal(
-                mask: .roundedAttachmentRect(cornerRadius: homeWalletTokenContextMenuCornerRadius)
-            ),
-            pressAnimation: .default(transformMode: .sublayerTransform)
-        ) { [weak self, walletToken = token] _ in
+        cell.setContextMenu { [weak self] walletToken in
             self?.tokenActions.makeContextMenuConfiguration(walletToken: walletToken)
         }
-        cell.setContextMenuInteraction(interaction)
         cell.configurationUpdateHandler = { tokenCell, state in
             tokenCell.isHighlighted = state.isHighlighted
         }

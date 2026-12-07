@@ -33,7 +33,7 @@ extension AgentVC {
         return AgentNewsPostArrival.Destination(
             hostView: view,
             cell: cell,
-            post: model.newsPostContent,
+            post: model.makeNewsPostContent(feedDigest: feedDigest),
             contentTop: collectionView.getContentTopInWindow(),
             contentBottom: view.convertAsShown(composerView.convert(composerView.inputBackgroundFrame, to: view), to: window).minY,
             headerBackground: navigationBarBackground

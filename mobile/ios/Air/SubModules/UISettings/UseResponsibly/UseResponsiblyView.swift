@@ -68,15 +68,25 @@ struct UseResponsiblyView: View {
                 onTap: onPrivacyPolicy
             )
             .accessibilityIdentifier("use_responsibly_privacy_policy")
+            Item(
+                icon: "ThirdPartyIcon",
+                text: lang("Third-Party Provider Terms"),
+                onTap: onThirdPartyProviders
+            )
+            .accessibilityIdentifier("use_responsibly_third_party_providers")
         }
     }
-    
+
     func onTerms() {
         open(APP_TERMS_OF_USE_URL)
     }
-    
+
     func onPrivacyPolicy() {
         open(APP_PRIVACY_POLICY_URL)
+    }
+
+    func onThirdPartyProviders() {
+        open(APP_THIRD_PARTY_PROVIDERS_URL)
     }
     
     func open(_ string: String) {

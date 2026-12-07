@@ -4,7 +4,7 @@ import { getActions, withGlobal } from '../../../../global';
 import type {
   ApiBaseCurrency, ApiCurrencyRates, ApiStakingState, ApiTokenWithPrice, ApiVestingInfo,
 } from '../../../../api/types';
-import type { LoadMoreDirection, Theme, UserSwapToken, UserToken } from '../../../../global/types';
+import type { GlobalState, LoadMoreDirection, Theme, UserToken } from '../../../../global/types';
 import { SettingsState } from '../../../../global/types';
 
 import { ANIMATED_STICKER_SMALL_SIZE_PX } from '../../../../config';
@@ -15,12 +15,11 @@ import {
   selectCurrentAccountState,
   selectCurrentAccountTokens,
   selectHasAccountAddresses,
-  selectIsCurrentAccountViewMode,
+  selectIsCurrentAccountReadOnly,
   selectIsMultichainAccount,
   selectIsStakingDisabled,
   selectIsSwapDisabled,
   selectMycoin,
-  selectSwapTokens,
 } from '../../../../global/selectors';
 import { getIsAccountContentTransitionActive } from '../../../../util/accountContentTransition';
 import buildStyle from '../../../../util/buildStyle';
@@ -28,6 +27,7 @@ import { toDecimal } from '../../../../util/decimals';
 import { buildCollectionByKey } from '../../../../util/iteratees';
 import { MEMO_EMPTY_ARRAY } from '../../../../util/memo';
 import { getIsActiveStakingState, getIsNewStakeAllowed, getStakingStateStatus } from '../../../../util/staking';
+import { getTokenItemId } from '../../../../util/tokens';
 import { getIsChainBadgeShown } from '../../../../util/tokens';
 import { REM } from '../../../../util/windowEnvironment';
 import { ANIMATED_STICKERS_PATHS } from '../../../ui/helpers/animatedAssets';
@@ -45,6 +45,7 @@ import useVesting from '../../../../hooks/useVesting';
 
 import InfiniteScroll from '../../../ui/InfiniteScroll';
 import Spinner from '../../../ui/Spinner';
+import { TokensSkeleton } from '../../MainSkeleton';
 import EmptyListPlaceholder from './EmptyListPlaceholder';
 import { OVERVIEW_CELL_BODY_CLASS } from './OverviewCell';
 import Token from './Token';
@@ -56,17 +57,18 @@ type OwnProps = {
   isActive?: boolean;
   isWidget?: boolean;
   limit?: number;
-  onTokenClick: (slug: string) => void;
+  onTokenClick: (tokenId: string) => void;
   onStakedTokenClick: (stakingId?: string) => void;
   onScroll?: (e: React.UIEvent<HTMLDivElement>) => void;
 };
 
 interface StateProps {
   tokens?: UserToken[];
-  swapTokens?: UserSwapToken[];
+  swapTokenInfoById: GlobalState['swapTokenInfo']['byTokenId'];
   vesting?: ApiVestingInfo[];
   isInvestorViewEnabled?: boolean;
-  currentTokenSlug?: string;
+  tokenChangeThreshold: number;
+  currentTokenId?: string;
   baseCurrency: ApiBaseCurrency;
   theme: Theme;
   mycoin?: ApiTokenWithPrice;
@@ -79,8 +81,8 @@ interface StateProps {
   hasAddresses: boolean;
   areChainBadgesShown?: boolean;
   isStakingDisabled?: boolean;
-  pinnedSlugs?: string[];
-  alwaysHiddenSlugs?: string[];
+  pinnedItemIds?: string[];
+  alwaysHiddenItemIds?: string[];
   currencyRates?: ApiCurrencyRates;
 }
 
@@ -89,12 +91,13 @@ const TOKEN_HEIGHT_REM = 4;
 function Assets({
   isActive,
   tokens,
-  swapTokens,
+  swapTokenInfoById,
   vesting,
   isInvestorViewEnabled,
+  tokenChangeThreshold,
   isWidget,
   limit,
-  currentTokenSlug,
+  currentTokenId,
   baseCurrency,
   mycoin,
   isSensitiveDataHidden,
@@ -107,8 +110,8 @@ function Assets({
   isViewMode,
   isSwapDisabled,
   isStakingDisabled,
-  pinnedSlugs = MEMO_EMPTY_ARRAY,
-  alwaysHiddenSlugs = MEMO_EMPTY_ARRAY,
+  pinnedItemIds = MEMO_EMPTY_ARRAY,
+  alwaysHiddenItemIds = MEMO_EMPTY_ARRAY,
   currencyRates,
   onTokenClick,
   onStakedTokenClick,
@@ -123,7 +126,7 @@ function Assets({
   const userMycoin = useMemo(() => {
     if (!renderedTokens || !renderedMycoin) return undefined;
 
-    return renderedTokens.find(({ slug }) => slug === renderedMycoin.slug);
+    return renderedTokens.find(({ tokenId }) => tokenId === renderedMycoin.tokenId);
   }, [renderedMycoin, renderedTokens]);
 
   const { isLandscape, isPortrait } = useDeviceScreen();
@@ -131,10 +134,10 @@ function Assets({
 
   const activeStates = useMemo(() => states?.filter(getIsActiveStakingState) ?? [], [states]);
 
-  // Set of BASE token slugs that have active staking.
+  // Set of BASE token tokenIds that have active staking.
   // Used to prevent showing staking info (APY, etc.) on base tokens when a separate staking token exists.
-  const stakedTokenSlugs = useMemo(() => {
-    return new Set(activeStates.map((state) => state.tokenSlug));
+  const stakedTokenIds = useMemo(() => {
+    return new Set(activeStates.map((state) => state.tokenId));
   }, [activeStates]);
 
   const allTokensWithStaked = useTokensWithStaking({
@@ -142,13 +145,9 @@ function Assets({
     states,
     baseCurrency,
     currencyRates,
-    pinnedSlugs,
-    alwaysHiddenSlugs,
+    pinnedItemIds,
+    alwaysHiddenItemIds,
   });
-
-  const swapTokensBySlug = useMemo(() => {
-    return buildCollectionByKey<UserSwapToken>(swapTokens ?? [], 'slug');
-  }, [swapTokens]);
 
   const {
     ref: vestingTokenRef,
@@ -159,31 +158,31 @@ function Assets({
     onVestingTokenClick,
   } = useVesting({ vesting, userMycoin });
 
-  const tokenSlugs = useMemo(() => {
-    const slugs = allTokensWithStaked
+  const tokenIds = useMemo(() => {
+    const itemIds = allTokensWithStaked
       ?.filter(({ isDisabled }) => !isDisabled)
-      .map(({ slug }) => slug);
+      .map(getTokenItemId);
 
-    return limit === undefined ? slugs : slugs?.slice(0, limit - (shouldRenderVestingToken ? 1 : 0));
+    return limit === undefined ? itemIds : itemIds?.slice(0, limit - (shouldRenderVestingToken ? 1 : 0));
   }, [allTokensWithStaked, limit, shouldRenderVestingToken]);
-  const [viewportSlugs, getMore] = useInfiniteScroll({
-    listIds: tokenSlugs,
+  const [viewportTokenIds, getMore] = useInfiniteScroll({
+    listIds: tokenIds,
     isActive,
     withResetOnInactive: isPortrait,
   });
 
   const viewportIndex = useMemo(() => {
-    if (!viewportSlugs) return -1;
-    const baseIndex = tokenSlugs!.indexOf(viewportSlugs[0]);
+    if (!viewportTokenIds) return -1;
+    const baseIndex = tokenIds!.indexOf(viewportTokenIds[0]);
     return shouldRenderVestingToken ? baseIndex + 1 : baseIndex;
-  }, [shouldRenderVestingToken, tokenSlugs, viewportSlugs]);
+  }, [shouldRenderVestingToken, tokenIds, viewportTokenIds]);
 
   // Smart jump for widget mode: when `InfiniteScroll` asks to load more after a fast scroll
   // that left the viewport far outside the rendered window, recenter the slice around the
   // current scroll position in a single hop instead of shifting by `listSlice` per cycle
   const widgetContainerRef = useRef<HTMLDivElement>();
   const handleWidgetGetMore = useLastCallback((args: { direction: LoadMoreDirection }) => {
-    if (!getMore || !tokenSlugs?.length) return;
+    if (!getMore || !tokenIds?.length) return;
 
     const scrollContainer = widgetContainerRef.current
       ?.closest<HTMLDivElement>(`.${OVERVIEW_CELL_BODY_CLASS}`);
@@ -197,12 +196,14 @@ function Assets({
     const visibleCenterPx = scrollContainer.scrollTop + scrollContainer.offsetHeight / 2;
     const targetIndex = Math.max(
       0,
-      Math.min(tokenSlugs.length - 1, Math.floor((visibleCenterPx - vestingOffsetPx) / itemHeightPx)),
+      Math.min(tokenIds.length - 1, Math.floor((visibleCenterPx - vestingOffsetPx) / itemHeightPx)),
     );
-    getMore({ direction: args.direction, offsetId: tokenSlugs[targetIndex] });
+    getMore({ direction: args.direction, offsetId: tokenIds[targetIndex] });
   });
-  const tokensBySlug = useMemo(() => (
-    allTokensWithStaked ? buildCollectionByKey(allTokensWithStaked, 'slug') : undefined
+  const tokensByTokenId = useMemo(() => (
+    allTokensWithStaked ? Object.fromEntries(
+      allTokensWithStaked.map((token) => [getTokenItemId(token), token]),
+    ) : undefined
   ), [allTokensWithStaked]);
 
   // The outgoing account already fades over this list. A second row-by-row fade
@@ -213,71 +214,71 @@ function Assets({
   // not the full token list. Avoids a ~8000rem spacer for wallets with thousands of tokens that
   // wrecks scrollbar precision; the height grows progressively as `useInfiniteScroll` advances.
   const currentContainerHeight = useMemo(() => {
-    const visibleCount = viewportSlugs?.length ?? 0;
+    const visibleCount = viewportTokenIds?.length ?? 0;
     const renderedRows = visibleCount > 0
       ? viewportIndex + visibleCount
       : (shouldRenderVestingToken ? 1 : 0);
     return renderedRows > 0 ? renderedRows * TOKEN_HEIGHT_REM : undefined;
-  }, [viewportIndex, viewportSlugs?.length, shouldRenderVestingToken]);
+  }, [viewportIndex, viewportTokenIds?.length, shouldRenderVestingToken]);
 
   const handleOpenTokenSettings = useLastCallback(() => {
     openSettingsWithState({ state: SettingsState.Assets });
   });
 
-  const handleTokenClick = useLastCallback((slug: string) => {
-    const token = tokensBySlug?.[slug];
+  const handleTokenClick = useLastCallback((tokenId: string) => {
+    const token = tokensByTokenId?.[tokenId];
     if (token?.isStaking) {
       onStakedTokenClick(token.stakingId);
     } else {
-      onTokenClick(slug);
+      onTokenClick(tokenId);
     }
   });
 
-  const stateByTokenSlug = useMemo(() => {
-    return buildCollectionByKey(states ?? [], 'tokenSlug');
+  const stateByTokenId = useMemo(() => {
+    return buildCollectionByKey(states ?? [], 'tokenId');
   }, [states]);
 
   const stakingStateById = useMemo(() => {
     return buildCollectionByKey(activeStates, 'id');
   }, [activeStates]);
 
-  const pinnedSlugsSet = useMemo(() => {
-    return new Set(pinnedSlugs);
-  }, [pinnedSlugs]);
+  const pinnedItemIdsSet = useMemo(() => {
+    return new Set(pinnedItemIds);
+  }, [pinnedItemIds]);
 
-  const prevPinnedSlugs = usePrevious2(pinnedSlugs);
-  const prevTokenSlugs = usePrevious2(tokenSlugs);
+  const prevPinnedItemIds = usePrevious2(pinnedItemIds);
+  const prevTokenIds = usePrevious2(tokenIds);
 
   // Detect which token was just pinned/unpinned
-  const pinToggledSlug = useMemo(() => {
-    if (!prevPinnedSlugs || prevPinnedSlugs === pinnedSlugs) return undefined;
+  const pinToggledTokenId = useMemo(() => {
+    if (!prevPinnedItemIds || prevPinnedItemIds === pinnedItemIds) return undefined;
 
-    const prevSet = new Set(prevPinnedSlugs);
-    const currentSet = new Set(pinnedSlugs);
+    const prevSet = new Set(prevPinnedItemIds);
+    const currentSet = new Set(pinnedItemIds);
 
-    // Find added slug (pinned)
-    for (const slug of currentSet) {
-      if (!prevSet.has(slug)) return slug;
+    // Find added tokenId (pinned)
+    for (const tokenId of currentSet) {
+      if (!prevSet.has(tokenId)) return tokenId;
     }
 
-    // Find removed slug (unpinned)
-    for (const slug of prevSet) {
-      if (!currentSet.has(slug)) return slug;
+    // Find removed tokenId (unpinned)
+    for (const tokenId of prevSet) {
+      if (!currentSet.has(tokenId)) return tokenId;
     }
 
     return undefined;
-  }, [prevPinnedSlugs, pinnedSlugs]);
+  }, [prevPinnedItemIds, pinnedItemIds]);
 
   // Check if pin-toggled token stayed in the same position. Positions are counted among the shown tokens,
   // since hidden ones sorted before the token take no place in the list.
   const isPinAnimatable = useMemo(() => {
-    if (!pinToggledSlug || !prevTokenSlugs || !tokenSlugs) return false;
+    if (!pinToggledTokenId || !prevTokenIds || !tokenIds) return false;
 
-    const prevIndex = prevTokenSlugs.indexOf(pinToggledSlug);
-    const currentIndex = tokenSlugs.indexOf(pinToggledSlug);
+    const prevIndex = prevTokenIds.indexOf(pinToggledTokenId);
+    const currentIndex = tokenIds.indexOf(pinToggledTokenId);
 
     return prevIndex === currentIndex && prevIndex !== -1;
-  }, [pinToggledSlug, prevTokenSlugs, tokenSlugs]);
+  }, [pinToggledTokenId, prevTokenIds, tokenIds]);
 
   function renderVestingToken() {
     return (
@@ -293,6 +294,7 @@ function Assets({
           unfreezeEndDate={unfreezeEndDate}
           amount={vestingAmount}
           isInvestorView={isInvestorViewEnabled}
+          changeThreshold={tokenChangeThreshold}
           baseCurrency={baseCurrency}
           appTheme={appTheme}
           isSensitiveDataHidden={isSensitiveDataHidden}
@@ -307,28 +309,28 @@ function Assets({
   function renderToken(token: UserToken, indexInViewport: number) {
     const topOffset = (viewportIndex + indexInViewport) * TOKEN_HEIGHT_REM;
 
-    const { stakingId, isStaking, slug, amount, decimals } = token;
+    const { stakingId, isStaking, tokenId, amount, decimals } = token;
     const stakingState = stakingId ? stakingStateById[stakingId] : undefined;
 
     // For staking tokens use their state, for base tokens use state only if not staked
-    const baseTokenState = !isStaking && !stakedTokenSlugs.has(slug)
-      ? stateByTokenSlug[slug]
+    const baseTokenState = !isStaking && !stakedTokenIds.has(tokenId)
+      ? stateByTokenId[tokenId]
       : undefined;
 
     const stakingStatus = stakingState ? getStakingStateStatus(stakingState) : undefined;
-    const isStakingAvailable = Boolean(baseTokenState && !isStakingDisabled && getIsNewStakeAllowed(slug));
+    const isStakingAvailable = Boolean(baseTokenState && !isStakingDisabled && getIsNewStakeAllowed(tokenId));
     const yieldSource = stakingState || (isStakingAvailable ? baseTokenState : undefined);
     const { annualYield, yieldType } = yieldSource || {};
     const withChainIcon = isMultichainAccount && getIsChainBadgeShown(token, areChainBadgesShown, Boolean(annualYield));
-    const isSwapAvailable = Boolean(swapTokensBySlug[slug]);
-    const isPinned = pinnedSlugsSet.has(slug);
+    const isSwapAvailable = Boolean(swapTokenInfoById[tokenId]);
+    const isPinned = pinnedItemIdsSet.has(getTokenItemId(token));
     const amountDecimal = isStaking ? toDecimal(amount, decimals) : undefined;
-    const isPinToggled = slug === pinToggledSlug;
+    const isPinToggled = getTokenItemId(token) === pinToggledTokenId;
     const withPinTransition = isPinToggled && isPinAnimatable;
 
     return (
       <TokenListItem
-        key={slug}
+        key={getTokenItemId(token)}
         topOffset={topOffset}
         withAnimation={shouldUseAnimations}
         shouldFadeInPlace={isPinToggled}
@@ -341,7 +343,8 @@ function Assets({
           yieldType={yieldType}
           amount={amountDecimal}
           isInvestorView={isInvestorViewEnabled}
-          isActive={token.slug === currentTokenSlug}
+          changeThreshold={tokenChangeThreshold}
+          isActive={token.tokenId === currentTokenId}
           baseCurrency={baseCurrency}
           withChainIcon={withChainIcon}
           appTheme={appTheme}
@@ -360,9 +363,11 @@ function Assets({
     );
   }
 
-  const isEmpty = !shouldRenderVestingToken && !tokenSlugs?.length;
+  const isEmpty = !shouldRenderVestingToken && !tokenIds?.length;
 
   if (isEmpty) {
+    if (!renderedTokens) return <TokensSkeleton />;
+
     return (
       <EmptyListPlaceholder
         stickerTgsUrl={isWidget ? undefined : ANIMATED_STICKERS_PATHS.noData}
@@ -385,7 +390,7 @@ function Assets({
         ref={widgetContainerRef}
         className={styles.compactWrapper}
         scrollContainerClosest={`.${OVERVIEW_CELL_BODY_CLASS}`}
-        items={viewportSlugs}
+        items={viewportTokenIds}
         itemSelector=".token-list-item"
         withAbsolutePositioning
         maxHeight={currentContainerHeight === undefined ? undefined : `${currentContainerHeight}rem`}
@@ -393,7 +398,7 @@ function Assets({
         onLoadMore={handleWidgetGetMore}
       >
         {shouldRenderVestingToken && renderVestingToken()}
-        {viewportSlugs?.map((tokenSlug, i) => renderToken(tokensBySlug![tokenSlug], i))}
+        {viewportTokenIds?.map((tokenId, i) => renderToken(tokensByTokenId![tokenId], i))}
       </InfiniteScroll>
     );
   }
@@ -406,9 +411,9 @@ function Assets({
     <InfiniteScroll
       className={styles.wrapper}
       scrollContainerClosest={getScrollContainerClosestSelector(isActive, isPortrait)}
-      items={viewportSlugs}
+      items={viewportTokenIds}
       itemSelector=".token-list-item"
-      withAbsolutePositioning={Boolean(viewportSlugs)}
+      withAbsolutePositioning={Boolean(viewportTokenIds)}
       maxHeight={currentContainerHeight === undefined ? undefined : `${currentContainerHeight}rem`}
       style={style}
       onLoadMore={getMore}
@@ -420,7 +425,7 @@ function Assets({
         </div>
       )}
       {shouldRenderVestingToken && renderVestingToken()}
-      {viewportSlugs?.map((tokenSlug, i) => renderToken(tokensBySlug![tokenSlug], i))}
+      {viewportTokenIds?.map((tokenId, i) => renderToken(tokensByTokenId![tokenId], i))}
     </InfiniteScroll>
   );
 }
@@ -430,20 +435,22 @@ export default memo(
     (global): StateProps => {
       const currentAccountId = selectCurrentAccountId(global)!;
       const tokens = selectCurrentAccountTokens(global);
-      const swapTokens = selectSwapTokens(global);
       const accountState = selectCurrentAccountState(global);
       const accountSettings = selectCurrentAccountSettings(global);
-      const { isInvestorViewEnabled, areTokenNamesLocalized, areChainBadgesShown } = global.settings;
+      const {
+        isInvestorViewEnabled, tokenChangeThreshold, areTokenNamesLocalized, areChainBadgesShown,
+      } = global.settings;
 
       const states = selectAccountStakingStates(global, currentAccountId);
-      const isViewMode = selectIsCurrentAccountViewMode(global);
+      const isViewMode = selectIsCurrentAccountReadOnly(global);
 
       return {
         tokens,
-        swapTokens,
+        swapTokenInfoById: global.swapTokenInfo.byTokenId,
         vesting: accountState?.vesting?.info,
         isInvestorViewEnabled,
-        currentTokenSlug: accountState?.currentTokenSlug,
+        tokenChangeThreshold,
+        currentTokenId: accountState?.currentTokenId,
         baseCurrency: global.settings.baseCurrency,
         mycoin: selectMycoin(global),
         isSensitiveDataHidden: global.settings.isSensitiveDataHidden,
@@ -456,8 +463,8 @@ export default memo(
         isViewMode,
         isSwapDisabled: selectIsSwapDisabled(global),
         isStakingDisabled: selectIsStakingDisabled(global),
-        pinnedSlugs: accountSettings?.pinnedSlugs,
-        alwaysHiddenSlugs: accountSettings?.alwaysHiddenSlugs,
+        pinnedItemIds: accountSettings?.pinnedItemIds,
+        alwaysHiddenItemIds: accountSettings?.alwaysHiddenItemIds,
         currencyRates: global.currencyRates,
       };
     },

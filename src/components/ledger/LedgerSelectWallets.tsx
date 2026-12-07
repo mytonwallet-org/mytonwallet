@@ -64,7 +64,7 @@ function LedgerSelectWallets({
   } = getActions();
   const lang = useLang();
   const balanceToken = getChainConfig(chain).nativeToken;
-  const balanceTokenFontIcon = TOKEN_CUSTOM_STYLES[balanceToken.slug]?.fontIcon;
+  const balanceTokenFontIcon = TOKEN_CUSTOM_STYLES[balanceToken.tokenId]?.fontIcon;
 
   const { renderedValue: renderedWallets, vtnStyle } = useViewTransitionedState(
     hardwareWallets,

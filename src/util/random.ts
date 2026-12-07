@@ -7,7 +7,7 @@ export function sample<T>(arr: T[]) {
 }
 
 export function randomBytes(size: number) {
-  return self.crypto.getRandomValues(new Uint8Array(size));
+  return globalThis.crypto.getRandomValues(new Uint8Array(size));
 }
 
 export function randomBase64(byteSize: number) {

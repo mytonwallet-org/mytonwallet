@@ -2,6 +2,13 @@ package org.mytonwallet.app
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.mywallet.app_air.walletbasecontext.utils.ApplicationContextHolder
+import io.mywallet.app_air.walletcontext.installationStorage.InstallationFile
+import io.mywallet.app_air.walletcontext.installationStorage.PlaySnapshot
+import io.mywallet.app_air.walletcontext.installationStorage.SourceSnapshot
+import io.mywallet.app_air.walletcontext.installationStorage.WalletAttributionMigration
+import io.mywallet.app_air.walletcontext.sdkStorage.WSdkStorage
+import io.mywallet.app_air.walletcontext.secureStorage.WSecureStorage
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -11,13 +18,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.mytonwallet.app_air.walletbasecontext.utils.ApplicationContextHolder
-import org.mytonwallet.app_air.walletcontext.installationStorage.InstallationFile
-import org.mytonwallet.app_air.walletcontext.installationStorage.PlaySnapshot
-import org.mytonwallet.app_air.walletcontext.installationStorage.SourceSnapshot
-import org.mytonwallet.app_air.walletcontext.installationStorage.WalletAttributionMigration
-import org.mytonwallet.app_air.walletcontext.sdkStorage.WSdkStorage
-import org.mytonwallet.app_air.walletcontext.secureStorage.WSecureStorage
 import java.io.File
 
 @RunWith(AndroidJUnit4::class)

@@ -9,7 +9,7 @@ import type { AgentV2HostAccount, AgentV2HostAsset } from './types';
 import type { WalletQueryMaterializationDependencies } from './walletQueryTypes';
 import type { AgentV2WalletSessionSnapshot } from './walletSession';
 
-import { shortenAddress } from '../../util/shortenAddress';
+import { maskIdentifier, safeHumanDisplay } from '../../util/untrustedText';
 import { invalid } from './walletQueryErrors';
 import { SOURCE_RETRY_ATTEMPTS } from './walletQueryLimits';
 
@@ -99,7 +99,7 @@ function freshness(asOf: string, source: 'cache' | 'network' | 'mixed', isStale:
 
 export function projectAsset(asset: AgentV2HostAsset): AgentAssetIdentityV2 {
   return {
-    slug: asset.slug,
+    tokenId: asset.tokenId,
     chain: asset.chain,
     symbol: safeWalletQueryAssetSymbol(asset),
     ...(asset.name ? {
@@ -131,41 +131,12 @@ export function normalizeSearch(value: string) {
   return value.normalize('NFKC').trim().toLocaleLowerCase('en-US').replace(/\s+/gu, ' ');
 }
 
-export function sanitizeText(value: string, maxLength: number) {
-  return value.normalize('NFC').replace(/[\p{Cc}\p{Cf}]/gu, '').replace(/\s+/gu, ' ')
-    .trim().slice(0, maxLength) || 'Unknown';
-}
-
-export function maskIdentifier(value: string) {
-  const sanitized = sanitizeText(value, 256);
-  const masked = shortenAddress(sanitized, 8, 8);
-  if (masked && masked !== sanitized) return masked.slice(0, 80);
-  if (sanitized.length > 8) return `${sanitized.slice(0, 4)}…${sanitized.slice(-4)}`.slice(0, 80);
-  return `${sanitized.slice(0, 2)}…${sanitized.slice(-2)}`.padEnd(5, '•').slice(0, 80);
-}
-
 export function safeWalletQueryIdentifierDisplay(
   value: string | undefined,
   fallbackIdentifier: string,
   maxLength: number,
 ) {
   return safeHumanDisplay(value, maskIdentifier(fallbackIdentifier), maxLength, [fallbackIdentifier]);
-}
-
-export function safeHumanDisplay(
-  value: string | undefined,
-  fallback: string,
-  maxLength: number,
-  sensitiveIdentifiers: string[] = [],
-) {
-  const display = sanitizeText(value || fallback, maxLength);
-  if (
-    sensitiveIdentifiers.some((identifier) => (
-      normalizeIdentifierDisplay(display).includes(normalizeIdentifierDisplay(identifier))
-    ))
-    || containsSensitiveIdentifier(display)
-  ) return sanitizeText(fallback, maxLength);
-  return display;
 }
 
 export function safeWalletQueryAccountLabel(account: AgentV2HostAccount, maxLength = 80) {
@@ -176,15 +147,6 @@ export function safeWalletQueryAccountLabel(account: AgentV2HostAccount, maxLeng
     maxLength,
     addresses.length ? addresses : [account.accountId],
   );
-}
-
-function containsSensitiveIdentifier(value: string) {
-  return /(?:0[xX][A-Fa-f0-9]{40}|[A-Fa-f0-9]{64}|[A-Za-z0-9+/_-]{43,126}={0,2}|[1-9A-HJ-NP-Za-km-z]{32,44})/u
-    .test(value);
-}
-
-function normalizeIdentifierDisplay(value: string) {
-  return value.normalize('NFKC').toLocaleLowerCase('en-US');
 }
 
 export function nftSensitiveIdentifiers(nft: ApiNft) {

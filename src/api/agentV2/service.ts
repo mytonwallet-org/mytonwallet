@@ -12,6 +12,10 @@ import type {
   AgentV2ProblemReport,
   AgentV2RunCommand,
   AgentV2RuntimeStatus,
+  AgentV2SupportAttachmentUpload,
+  AgentV2SupportUploadBegin,
+  AgentV2SupportUploadChunk,
+  AgentV2SupportUploadCompletion,
   AgentV2ThreadUpdate,
   AgentV2Transcription,
 } from './types';
@@ -20,7 +24,7 @@ import { AGENT_API_URL } from '../../config';
 import { parseAccountId } from '../../util/account';
 import { logDebug } from '../../util/logs';
 import { chains } from '../chains';
-import { getTokenBySlug } from '../common/tokens';
+import { getTokenById } from '../common/tokens';
 import { getEnvironment } from '../environment';
 import { fetchActivityDetails, fetchPastActivities } from '../methods/activities';
 import { storage } from '../storages';
@@ -28,6 +32,8 @@ import contractManifest from './generated/manifest.json';
 import { runSafeAgentV2Operation } from './mutation';
 import { clearAgentV2PersistentState } from './persistentState';
 import { AgentV2Runtime } from './runtime';
+import { getSecretPhraseWordList, hasPrivateKey, hasSecretPhrase } from './secretPhrase';
+import { type AgentV2SupportPushToken, saveAgentV2SupportPushToken } from './supportPush';
 import { isRetryableWalletSourceError } from './walletQueryErrors';
 import { createAgentV2WalletSession } from './walletSession';
 import { AgentV2WalletToolDispatcher } from './walletTools';
@@ -96,7 +102,7 @@ export async function initAgentV2(onUpdate: OnApiUpdate) {
         getConsent: () => instance.getConsent(),
         fetchPastActivities,
         fetchActivityDetails,
-        getTokenBySlug,
+        getTokenById,
         refreshWalletHoldings: refreshAgentWalletHoldings,
       }));
       const generation = latestRuntimeGeneration + 1;
@@ -173,6 +179,10 @@ export function getAgentV2Runtime() {
   return runtime;
 }
 
+export function resolveAgentV2FuturesAccount(session: string, account: string) {
+  return getAgentV2Runtime().resolveFuturesAccount(session, account);
+}
+
 export function getAgentV2Consent() {
   return getAgentV2Runtime().getConsent();
 }
@@ -181,11 +191,11 @@ export function acceptAgentV2Consent() {
   return getAgentV2Runtime().acceptConsent();
 }
 
-export function updateAgentV2HostContext(snapshot?: AgentV2HostContextSnapshot) {
+export function updateAgentV2HostContext(snapshot?: AgentV2HostContextSnapshot, isAuthorityOnly?: boolean) {
   const instance = getAgentV2Runtime();
   return runSafeAgentV2Operation(async () => {
     const runGeneration = instance.getRunLifecycleGeneration();
-    const authorityChanged = await instance.updateHostContext(snapshot);
+    const authorityChanged = await instance.updateHostContext(snapshot, isAuthorityOnly);
     if (!isActiveRuntime(instance)) {
       throw new Error('Agent V2 runtime changed during host-context delivery');
     }
@@ -202,8 +212,34 @@ export function getAgentV2Hints(langCode?: string) {
   return getAgentV2Runtime().getHints(langCode);
 }
 
-export function getAgentV2StarterHints(walletState?: AgentV2HintWalletState, host?: AgentV2HostContextSnapshot) {
-  return getAgentV2Runtime().getStarterHints(walletState, host);
+export function getAgentV2StarterHints(
+  walletState?: AgentV2HintWalletState,
+  host?: AgentV2HostContextSnapshot,
+  shouldListAll?: boolean,
+) {
+  return getAgentV2Runtime().getStarterHints(walletState, host, shouldListAll);
+}
+
+export function getAgentV2SupportHandoffStatus() {
+  return getAgentV2Runtime().getSupportHandoffStatus();
+}
+
+export function getAgentV2SupportReplyTime() {
+  return getAgentV2Runtime().getSupportReplyTime();
+}
+
+export function getAgentV2SupportAttachmentsStatus() {
+  return getAgentV2Runtime().getSupportAttachmentsStatus();
+}
+
+/** Whether the text holds a recovery phrase, which a message loses before it leaves the device */
+export function getHasAgentV2SecretPhrase(text: string) {
+  return hasSecretPhrase(text, getSecretPhraseWordList());
+}
+
+/** Whether the text holds a private key, which a message keeps, since a transaction hash is written the same way */
+export function getHasAgentV2PrivateKey(text: string) {
+  return hasPrivateKey(text);
 }
 
 export function getAgentV2Availability() {
@@ -282,8 +318,56 @@ export function clearAgentV2Thread(threadId: string, expectedRevision: number) {
   return runSafeAgentV2Operation(() => getAgentV2Runtime().clearThread(threadId, expectedRevision));
 }
 
+export function closeAgentV2Support(threadId: string) {
+  return runSafeAgentV2Operation(() => getAgentV2Runtime().closeSupport(threadId));
+}
+
+export function rateAgentV2Support(threadId: string, value: AgentAnswerFeedbackV2) {
+  return runSafeAgentV2Operation(() => getAgentV2Runtime().rateSupport(threadId, value));
+}
+
+/**
+ * The device's push token, the one the wallet backend's notifications have, to which support pushes its replies once a
+ * support request of the user is open; none removes it there
+ */
+export async function setAgentV2SupportPushToken(push?: AgentV2SupportPushToken) {
+  // A runtime a transition starts reads the saved token at once, so the token waits for the transitions to end and goes
+  // to the runtime then active, which has read the saved one already
+  while (lifecycleQueue) await lifecycleQueue;
+  if (runtime) {
+    runtime.setSupportPushToken(push ?? undefined);
+  } else {
+    await saveAgentV2SupportPushToken(storage, push ?? undefined);
+  }
+}
+
 export function reportAgentV2Problem(threadId: string, report: AgentV2ProblemReport) {
   return runSafeAgentV2Operation(() => getAgentV2Runtime().reportProblem(threadId, report));
+}
+
+/** The files of a message with new links, for one whose links have expired; throws on failure */
+export function getAgentV2MessageAttachments(threadId: string, messageId: string) {
+  return getAgentV2Runtime().getMessageAttachments(threadId, messageId);
+}
+
+/** Resolves with the file's id and throws on failure, since the message that names the file is sent only after it */
+export function uploadAgentV2SupportAttachment(upload: AgentV2SupportAttachmentUpload) {
+  return getAgentV2Runtime().uploadSupportAttachment(upload);
+}
+
+/** Resolves with the upload's id and chunk layout and throws on failure, like the single-shot upload */
+export function beginAgentV2SupportUpload(upload: AgentV2SupportUploadBegin) {
+  return getAgentV2Runtime().beginSupportUpload(upload);
+}
+
+/** Throws on failure, so the caller can send the same chunk again */
+export function uploadAgentV2SupportChunk(chunk: AgentV2SupportUploadChunk) {
+  return getAgentV2Runtime().uploadSupportChunk(chunk);
+}
+
+/** Resolves with the file's id once every chunk has arrived and throws on failure */
+export function completeAgentV2SupportUpload(completion: AgentV2SupportUploadCompletion) {
+  return getAgentV2Runtime().completeSupportUpload(completion);
 }
 
 export function transcribeAgentV2Audio(transcription: AgentV2Transcription) {
@@ -341,4 +425,8 @@ export function recordAgentV2Telemetry(events: ClientTimingEvent[]) {
 
 export function setAgentV2ChatActive(isActive: boolean) {
   return getAgentV2Runtime().setChatActive(isActive);
+}
+
+export function setAgentV2SupportEventsRequested(consumerId: string, isRequested: boolean) {
+  return getAgentV2Runtime().setSupportEventsRequested(consumerId, isRequested);
 }

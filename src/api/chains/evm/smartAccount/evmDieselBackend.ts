@@ -19,12 +19,18 @@ export type EvmGaslessSendUserOperation = UserOperationV07Data & {
   eip7702Auth?: PimlicoEip7702Auth | null;
 };
 
-export type EvmGaslessSendResult = {
+export type EvmGaslessBatchStatus = {
   userOpHash: string;
-  success: boolean;
+  /** Absent when the backend answered a send with the receipt itself, without this field */
+  status?: 'pending' | 'included' | 'rejected' | 'notFound';
+  /** Known once the operation is in a block: `false` when its calls reverted */
+  success?: boolean;
   txHash?: string;
   actualGasCost?: string;
 };
+
+// Longer than the bundler may take to answer the backend: cutting the request earlier hides a refusal on its way
+const SEND_TIMEOUT = 25_000;
 
 function serializeEvmMetaTransactions(calls: EvmMetaTransaction[]) {
   return calls.map(({ to, value = 0n, data = '0x' }) => ({
@@ -56,10 +62,19 @@ export function sendEvmGaslessBatch(
   chain: EVMChain,
   network: ApiNetwork,
   userOperation: EvmGaslessSendUserOperation,
-): Promise<EvmGaslessSendResult> {
+): Promise<EvmGaslessBatchStatus> {
   return callBackendPost('/diesel/evm/send', {
     chain,
     network,
     userOperation,
-  });
+    shouldWaitForReceipt: false,
+  }, { timeout: SEND_TIMEOUT });
+}
+
+export function getEvmGaslessBatchStatus(
+  chain: EVMChain,
+  network: ApiNetwork,
+  userOpHash: string,
+): Promise<EvmGaslessBatchStatus> {
+  return callBackendPost('/diesel/evm/status', { chain, network, userOpHash });
 }

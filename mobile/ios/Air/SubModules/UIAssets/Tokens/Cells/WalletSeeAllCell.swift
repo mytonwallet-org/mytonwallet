@@ -1,6 +1,6 @@
 //
 //  WalletSeeAllCell.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by Sina on 10/24/24.
 //
@@ -127,8 +127,8 @@ public final class WalletSeeAllCell: WHighlightCollectionViewCell {
 
     public func configurePositions(positionsCount: Int) {
         configure(title: lang("Show All Positions"), count: positionsCount,
-                  leadingIconSystemName: "circle.grid.2x2")
-        accessibilityIdentifier = "perps.positions.showAll"
+                  leadingIconSystemName: "infinity")
+        accessibilityIdentifier = "futures_positions_show_all"
     }
 
     public func configureActivities(menu: UIMenu? = nil) {

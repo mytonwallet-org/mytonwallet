@@ -2,7 +2,7 @@ import type { AgentV2HostContextSnapshot } from './types';
 
 interface AgentV2AssetRefBinding {
   accountId: string;
-  slug: string;
+  tokenId: string;
   chain: string;
 }
 
@@ -55,7 +55,7 @@ export class AgentV2WalletRefRegistry {
         if (address) indexAddress(walletAddressKey(account.accountId, chain), address);
       }
       for (const holding of account.holdings) {
-        this.getAssetRef(account.accountId, holding.asset.slug, holding.asset.chain);
+        this.getAssetRef(account.accountId, holding.asset.tokenId, holding.asset.chain);
       }
       for (const entry of account.savedAddresses ?? []) {
         indexAddress(accountSavedAddressKey(account.accountId, entry.id), entry.address);
@@ -124,15 +124,15 @@ export class AgentV2WalletRefRegistry {
     return ref;
   }
 
-  getAssetRef(accountId: string, slug: string, chain: string) {
+  getAssetRef(accountId: string, tokenId: string, chain: string) {
     if (!this.assetAccountIds.has(accountId)) throw new Error('Wallet reference account is unavailable');
-    const key = `${accountId}\0${chain}\0${slug}`;
+    const key = `${accountId}\0${chain}\0${tokenId}`;
     let ref = this.assetRefs.get(key);
     if (!ref) {
       ref = `asset_${crypto.randomUUID()}`;
       this.assetRefs.set(key, ref);
     }
-    this.assetBindings.set(ref, { accountId, slug, chain });
+    this.assetBindings.set(ref, { accountId, tokenId, chain });
     return ref;
   }
 

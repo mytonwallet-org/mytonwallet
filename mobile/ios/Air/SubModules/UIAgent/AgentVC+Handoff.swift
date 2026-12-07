@@ -53,11 +53,13 @@ extension AgentVC: AgentComposerHandoffTarget {
             case .unreadDivider:
                 return .line
             case .message(let itemID):
-                guard case .message(let message)? = self.model.item(for: itemID) else { return .bubble(isOutgoing: false) }
+                guard case .message(let message)? = self.model.item(for: itemID) else { return .fade }
                 if message.role == .system || message.isFailureCaption {
                     return .line
                 }
-                return .bubble(isOutgoing: message.role == .user)
+                // The Agent's answers stand without a bubble, fading in where their placeholders' lines stood. The
+                // placeholders have no operator's bubbles, so an operator's messages fade in where they stand.
+                return message.role == .user ? .bubble : .fade
             }
         }
     }

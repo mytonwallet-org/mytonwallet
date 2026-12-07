@@ -54,8 +54,9 @@ interface OwnProps {
 }
 
 interface StateProps {
-  tokensBySlug: Record<string, ApiTokenWithPrice>;
-  swapTokensBySlug?: Record<string, ApiSwapAsset>;
+  isFuturesEnabled?: boolean;
+  tokensByTokenId: Record<string, ApiTokenWithPrice>;
+  swapTokensByTokenId?: Record<string, ApiSwapAsset>;
   theme: Theme;
   baseCurrency: ApiBaseCurrency;
   currencyRates: ApiCurrencyRates;
@@ -85,8 +86,8 @@ function Confirmation({
   requestId,
   isLoading,
   isActive,
-  tokensBySlug,
-  swapTokensBySlug,
+  tokensByTokenId,
+  swapTokensByTokenId,
   theme,
   baseCurrency,
   currencyRates,
@@ -96,6 +97,7 @@ function Confirmation({
   savedAddresses,
   accounts,
   onConfirm,
+  isFuturesEnabled,
 }: OwnProps & StateProps) {
   const [currentState, setState] = useState<States>(States.LOADING);
   const [extensionAddress, setExtensionAddress] = useState<Address | undefined>(undefined);
@@ -107,11 +109,14 @@ function Confirmation({
   const [error, setError] = useState<string | undefined>(undefined);
   const lang = useLang();
   const appTheme = useAppTheme(theme);
-  const title = transaction
-    ? getPayloadOpCode(transaction.payload) === OpCode.REMOVE_EXTENSION
-      ? lang('Confirm Unlinking')
-      : lang('Is it all ok?')
-    : undefined;
+  const errorText = error || (transactionError && lang(transactionError));
+  const title = transactionError
+    ? lang('Wrong Telegram Account')
+    : transaction
+      ? getPayloadOpCode(transaction.payload) === OpCode.REMOVE_EXTENSION
+        ? lang('Confirm Unlinking')
+        : lang('Is it all ok?')
+      : undefined;
 
   useEffect(() => {
     if (isLoading || !transaction) return;
@@ -158,10 +163,10 @@ function Confirmation({
         if (isCanceled) return;
         setExtensionAddress(result);
         setState(shouldCheckActions ? States.CHECKING : States.READY);
-      }).catch(() => {
+      }).catch((err) => {
         if (!isCanceled) {
           setState(States.UNINSTALLED);
-          setError(lang('Please switch to the Telegram account connected to your wallet.'));
+          setError(String(err));
         }
       });
     };
@@ -251,7 +256,7 @@ function Confirmation({
 
       <div className={styles.title}>{title ?? '\u00A0'}</div>
 
-      {(error || transactionError) && <div className={styles.error}>{error || transactionError}</div>}
+      {errorText && <div className={styles.error}>{errorText}</div>}
 
       <div className={styles.preview}>
         {areActionsLoading ? (
@@ -264,9 +269,10 @@ function Confirmation({
             activities={emulation?.activities}
             realFee={emulation?.realFee}
             feeToken={TONCOIN}
-            tokensBySlug={tokensBySlug}
-            swapTokensBySlug={swapTokensBySlug}
+            tokensByTokenId={tokensByTokenId}
+            swapTokensByTokenId={swapTokensByTokenId}
             appTheme={appTheme}
+            isFuturesEnabled={isFuturesEnabled}
             nftsByAddress={nftsByAddress}
             currentAccountId={currentAccountId ?? ''}
             stakingStateByPool={stakingStateByPool}
@@ -302,9 +308,10 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
   const accounts = selectNetworkAccounts(global);
 
   return {
-    tokensBySlug: global.tokenInfo.bySlug,
-    swapTokensBySlug: global.swapTokenInfo?.bySlug,
+    tokensByTokenId: global.tokenInfo.byTokenId,
+    swapTokensByTokenId: global.swapTokenInfo?.byTokenId,
     theme: global.settings.theme,
+    isFuturesEnabled: global.isFuturesEnabled,
     baseCurrency: global.settings.baseCurrency,
     currencyRates: global.currencyRates,
     nftsByAddress: accountState?.nfts?.byAddress,

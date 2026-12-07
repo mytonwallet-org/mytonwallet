@@ -81,7 +81,7 @@ struct MarketSectionLayoutTests {
     @Test func futuresIconsOmitChainAccessoriesWithoutChangingMarketDefaults() throws {
         for layout in [MarketSectionDisplayData.Layout.rows, .largeHorizontal] {
             var data = section(layout, count: 1)
-            data.tokens[0].token = .init(slug: "test-token", name: "Token", symbol: "TOKEN", decimals: 6, chain: .ton)
+            data.tokens[0].token = .init(tokenId: "test-token", name: "Token", symbol: "TOKEN", decimals: 6, chain: .ton)
             let view = makeView(data)
             let cell = try #require(view.collection.cellForItem(at: .init(item: 0, section: 0)))
             func accessories(in view: UIView) -> [IconAccessoryView] {

@@ -1,9 +1,13 @@
 import '../../global/actions/ui/initial';
 import '../../global/actions/ui/misc';
+import '../../global/actions/ui/search';
 
+import type { FC } from '../../lib/teact/teact';
 import React, { memo, useEffect, useState } from '../../lib/teact/teact';
 import TeactDOM from '../../lib/teact/teact-dom';
-import { addActionHandler, getActions, getGlobal, setGlobal } from '../../global';
+import {
+  addActionHandler, getActions, getGlobal, getPromiseActions, setGlobal,
+} from '../../global';
 
 import type { AgentThreadListItemV2 } from '../../api/agentV2/protocol/types';
 import type { AgentV2RunResult, AgentV2StarterHints } from '../../api/agentV2/types';
@@ -12,16 +16,22 @@ import type { AgentV2ChatTarget, UseAgentV2MessagesResult } from '../agent/hooks
 import type { AgentNewsFeedEntry } from './agentNewsFeedItems';
 import type { AgentNewsFeedView } from './agentNewsFeedView';
 
-import { DEFAULT_STAKING_STATE } from '../../config';
-import { getAgentV2LocalState } from '../../util/agent/agentV2LocalState';
+import { DEFAULT_STAKING_STATE, SUPPORT_USERNAME } from '../../config';
+import { switchAccountAndClearGlobal } from '../../global/reducers/wallet';
+import { announceAgentV2ThreadDeletion, getAgentV2LocalState } from '../../util/agent/agentV2LocalState';
+import * as agentV2Updates from '../../util/agentV2Updates';
 import Deferred from '../../util/Deferred';
+import { openUrl } from '../../util/openUrl';
 import { pause, rafPromise, waitFor } from '../../util/schedulers';
+import { captureControlledSwipe } from '../../util/swipeController';
+import * as windowEnvironment from '../../util/windowEnvironment';
 import { callApi } from '../../api';
 import { getSnapEffectLayer } from '../agent/helpers/snapEffect';
-import { setAgentNewsFeedView } from './agentNewsFeedView';
+import { startOpeningSuggestionMorph } from './agentOpeningQuestion';
 import useAgentSuggestions from './useAgentSuggestions';
 
 import { PORTRAIT_SCREEN_QUERY } from '../../hooks/useDeviceScreen';
+import { useRequestedHomeToolbarLook } from '../../hooks/useHomeToolbarLook';
 import useLang from '../../hooks/useLang';
 import useAgentLayoutSwitch from '../agent/hooks/useAgentLayoutSwitch';
 import useAgentV2Dictation from '../agent/hooks/useAgentV2Dictation';
@@ -30,9 +40,8 @@ import useAgentV2Messages from '../agent/hooks/useAgentV2Messages';
 import * as AgentConversationShellModule from '../agent/AgentConversationShell';
 import AgentHints from '../agent/AgentHints';
 import AgentInputBar from '../agent/AgentInputBar';
+import AgentSupportRequestModal from '../agent/AgentSupportRequestModal';
 import AgentNewsFeed from './AgentNewsFeed';
-import AgentNewsRow from './AgentNewsRow';
-import AgentSupportRequestModal from './AgentSupportRequestModal';
 import AgentThreadList from './AgentThreadList';
 import AgentThreadListItem from './AgentThreadListItem';
 import AgentV2Chats from './AgentV2Chats';
@@ -51,15 +60,28 @@ const SWAP_HINT_ENTRY_POINT = {
   kind: 'emptyState', surface: 'agentTab', hintId: 'action.swap', catalogVersion: 'agent-starter-hints-v2',
 } as const;
 
+// Back on News after this long away, the feed opens as a new visit
+const NEWS_NEW_VISIT_AWAY_MS = 15 * 60 * 1000;
+
 const mockScheduleRefresh = jest.fn();
 const mockSetThreadPinned = jest.fn();
 const mockRemoveThread = jest.fn();
 const mockShowError = jest.fn();
+const mockShowDialog = jest.fn();
 const mockMarkDiscussion = jest.fn();
 const mockMarkDigestDiscussion = jest.fn();
-let mockThreadListItems: AgentThreadListItemV2[] = [];
+const mockRefreshNews = jest.fn();
+// Whether each render's feed counted its news on screen as read
+const mockNewsFeedVisibility: boolean[] = [];
+// What each render asked News's feed for
+const mockNewsFeedRequests: { view: AgentNewsFeedView; visit?: object; isActive: boolean }[] = [];
+let mockThreadListItems: AgentThreadListItemV2[] | undefined = [];
 const mockThreadListUpdates = new Set<NoneToVoidFunction>();
 let mockIsCacheShown = false;
+let mockHasLoadFailed = false;
+let mockIsThreadListEnabled: boolean | undefined;
+let mockIsRetrying = false;
+const mockRetry = jest.fn();
 let mockFeedItems: AgentNewsFeedEntry[] = [];
 let mockFeedLocale: string | undefined = 'en';
 
@@ -67,8 +89,18 @@ function runAtOnce(action: NoneToVoidFunction) {
   action();
 }
 
-jest.mock('../../api', () => ({ callApi: jest.fn() }));
+jest.mock('../../api', () => {
+  const callApi = jest.fn();
+  // The SDK's refusals reach the caller, as the transport's failures do through `callApi`
+  return { callApi, callApiWithThrow: jest.fn((...args: unknown[]) => callApi(...args)) };
+});
+jest.mock('../agent/hooks/useAgentSupportReplyTime', () => ({ __esModule: true, default: jest.fn() }));
 jest.mock('../../enclave', () => ({ enclave: { reset: jest.fn() } }));
+jest.mock('../../util/swipeController', () => ({
+  ...jest.requireActual('../../util/swipeController'),
+  captureControlledSwipe: jest.fn(() => () => undefined),
+}));
+jest.mock('../../util/openUrl', () => ({ openUrl: jest.fn(() => Promise.resolve()) }));
 jest.mock('../../util/agent/clearLegacyAgentStorage', () => ({ __esModule: true, default: jest.fn() }));
 jest.mock('../../util/notificationSound', () => ({ initializeSounds: jest.fn() }));
 jest.mock('../../hooks/useLang', () => ({
@@ -86,7 +118,8 @@ jest.mock('./useAgentV2ThreadList', () => {
   return {
     ...jest.requireActual('./useAgentV2ThreadList'),
     __esModule: true,
-    default: () => {
+    default: ({ isEnabled }: { isEnabled: boolean }) => {
+      mockIsThreadListEnabled = isEnabled;
       // The chats render again as a load ends
       const [, setRevision] = useState(0);
       useEffect(() => {
@@ -99,6 +132,9 @@ jest.mock('./useAgentV2ThreadList', () => {
       return {
         items: mockThreadListItems,
         isCacheShown: mockIsCacheShown,
+        hasLoadFailed: mockHasLoadFailed,
+        isRetrying: mockIsRetrying,
+        retry: mockRetry,
         activityLangKeys: {},
         hasMore: false,
         releaseLoadedChat: jest.fn(),
@@ -112,30 +148,37 @@ jest.mock('./useAgentV2ThreadList', () => {
 });
 jest.mock('./useAgentNewsFeed', () => ({
   __esModule: true,
-  default: ({ view }: { view: AgentNewsFeedView }) => ({
-    items: view === 'digests' ? mockFeedItems.filter((entry) => entry.kind === 'digest') : mockFeedItems,
-    allItems: mockFeedItems, locale: mockFeedLocale,
-    unreadCount: 2,
-    startReading: jest.fn(), refresh: jest.fn(), removeDiscussion: jest.fn(), markDiscussion: mockMarkDiscussion,
-    markDigestDiscussion: mockMarkDigestDiscussion,
-  }),
+  default: ({ view, visit, isActive, isFeedVisible }: {
+    view: AgentNewsFeedView; visit?: object; isActive: boolean; isFeedVisible: boolean;
+  }) => {
+    mockNewsFeedVisibility.push(isFeedVisible);
+    mockNewsFeedRequests.push({ view, visit, isActive });
+    return {
+      items: view === 'digests' ? mockFeedItems.filter((entry) => entry.kind === 'digest') : mockFeedItems,
+      allItems: mockFeedItems, locale: mockFeedLocale,
+      refresh: mockRefreshNews, removeDiscussion: jest.fn(),
+      markDiscussion: mockMarkDiscussion, markDigestDiscussion: mockMarkDigestDiscussion,
+    };
+  },
 }));
 jest.mock('./useAgentSuggestions', () => ({
   ...jest.requireActual('./useAgentSuggestions'), __esModule: true, default: jest.fn(),
 }));
 jest.mock('./useAgentThreadListMotion', () => ({ __esModule: true, default: jest.fn() }));
+jest.mock('./agentOpeningQuestion', () => ({
+  ...jest.requireActual('./agentOpeningQuestion'), startOpeningSuggestionMorph: jest.fn(),
+}));
 jest.mock('../agent/AgentInputBar', () => ({ __esModule: true, default: jest.fn(() => undefined) }));
 jest.mock('../agent/AgentHints', () => ({ __esModule: true, default: jest.fn(() => undefined) }));
 jest.mock('./AgentV2Classic', () => ({ __esModule: true, default: jest.fn(() => undefined) }));
 jest.mock('./AgentNewsFeed', () => ({ __esModule: true, default: jest.fn(() => undefined) }));
-jest.mock('./AgentNewsRow', () => ({ __esModule: true, default: jest.fn(() => undefined) }));
 jest.mock('./AgentThreadListItem', () => ({ __esModule: true, default: jest.fn(() => undefined) }));
 jest.mock('./AgentV2Conversation', () => ({ AgentV2ConsentSheet: jest.fn(() => undefined) }));
 jest.mock('./RenameAgentChatModal', () => ({ __esModule: true, default: jest.fn(() => undefined) }));
 jest.mock('./DeleteAgentChatModal', () => ({ __esModule: true, default: jest.fn(() => undefined) }));
-jest.mock('./AgentSupportRequestModal', () => ({
+jest.mock('../agent/AgentSupportRequestModal', () => ({
   __esModule: true,
-  default: jest.fn(jest.requireActual('./AgentSupportRequestModal').default),
+  default: jest.fn(jest.requireActual('../agent/AgentSupportRequestModal').default),
 }));
 
 const InputBarMock = jest.mocked(AgentInputBar);
@@ -147,11 +190,14 @@ const callApiMock = jest.mocked(callApi);
 const INPUT_BAR_IMPLEMENTATION = InputBarMock.getMockImplementation()!;
 const HINTS_IMPLEMENTATION = jest.mocked(AgentHints).getMockImplementation()!;
 const THREAD_LIST_ITEM_IMPLEMENTATION = jest.mocked(AgentThreadListItem).getMockImplementation()!;
-const NEWS_ROW_IMPLEMENTATION = jest.mocked(AgentNewsRow).getMockImplementation()!;
+const FEED_IMPLEMENTATION = FeedMock.getMockImplementation()!;
 
 addActionHandler('resetApiSettings', () => {});
 addActionHandler('showError', (_global, _actions, payload) => {
   mockShowError(payload);
+});
+addActionHandler('showDialog', (_global, _actions, payload) => {
+  mockShowDialog(payload);
 });
 
 describe('Agent chat state across mounts', () => {
@@ -168,10 +214,13 @@ describe('Agent chat state across mounts', () => {
   });
 
   beforeEach(() => {
-    setAgentNewsFeedView('all');
     mockThreadListItems = [];
     mockIsCacheShown = false;
+    mockHasLoadFailed = false;
+    mockIsRetrying = false;
     mockFeedItems = [];
+    mockNewsFeedVisibility.length = 0;
+    mockNewsFeedRequests.length = 0;
     mockFeedLocale = 'en';
     getActions().afterSignOut({ shouldReset: true });
     callApiMock.mockResolvedValue(true);
@@ -182,32 +231,35 @@ describe('Agent chat state across mounts', () => {
 
   afterEach(async () => {
     await unmount();
-    setAgentNewsFeedView('all');
     root.remove();
+    getActions().clearAgentOpenRequest();
     getActions().afterSignOut({ shouldReset: true });
     getBoundingClientRectMock?.mockRestore();
     getBoundingClientRectMock = undefined;
     InputBarMock.mockImplementation(INPUT_BAR_IMPLEMENTATION);
     jest.mocked(AgentHints).mockImplementation(HINTS_IMPLEMENTATION);
     jest.mocked(AgentThreadListItem).mockImplementation(THREAD_LIST_ITEM_IMPLEMENTATION);
-    jest.mocked(AgentNewsRow).mockImplementation(NEWS_ROW_IMPLEMENTATION);
-    FeedMock.mockImplementation(() => undefined);
+    FeedMock.mockImplementation(FEED_IMPLEMENTATION);
     jest.mocked(useAgentLayoutSwitch).mockReset();
     mockMarkDiscussion.mockReset();
     mockMarkDigestDiscussion.mockReset();
     jest.clearAllMocks();
   });
 
-  async function mountChats() {
+  async function mountChats(isNewsTab = false) {
     const inputRenderCount = InputBarMock.mock.calls.length;
     const chatRenderCount = ChatMock.mock.calls.length;
     const feedRenderCount = FeedMock.mock.calls.length;
-    TeactDOM.render(<AgentV2Chats isActive />, root);
+    TeactDOM.render(<AgentV2Chats isActive isNewsTab={isNewsTab} />, root);
     expect(await waitFor(() => (
       InputBarMock.mock.calls.length > inputRenderCount
       || ChatMock.mock.calls.length > chatRenderCount
       || FeedMock.mock.calls.length > feedRenderCount
     ), 10, 300)).toBe(true);
+  }
+
+  async function mountNews() {
+    await mountChats(true);
   }
 
   async function unmount() {
@@ -220,41 +272,356 @@ describe('Agent chat state across mounts', () => {
     await mountChats();
   }
 
-  it('keeps the News row count and each view\'s place in the feed while it is open', async () => {
-    await mountChats();
-    expect(jest.mocked(AgentNewsRow).mock.calls.at(-1)![0].unreadCount).toBe(2);
-    jest.mocked(AgentNewsRow).mock.calls.at(-1)![0].onClick();
-    expect(await waitFor(() => FeedMock.mock.calls.length > 0, 10, 300)).toBe(true);
-    const allSession = { draft: '', scrollAnchor: { indexFromEnd: 1, offset: 25 }, isPlaced: true };
-    expect(await waitFor(() => Boolean(getAgentV2LocalState().openFeedOnMount), 10, 300)).toBe(true);
-    FeedMock.mock.calls.at(-1)![0].session!.save(allSession);
-    await remountChats();
-    expect(FeedMock.mock.calls.at(-1)![0].session!.initial).toEqual(allSession);
+  async function remountNews() {
+    await unmount();
+    await mountNews();
+  }
 
-    // A view not shown yet opens as the feed does
-    const allProps = FeedMock.mock.calls.at(-1)![0];
-    const onLeave = jest.fn();
-    const unsubscribe = allProps.session!.subscribeToLeave!(onLeave);
-    allProps.onViewChange('digests');
-    expect(onLeave).toHaveBeenCalledTimes(1);
-    unsubscribe();
-    expect(await waitFor(() => FeedMock.mock.calls.at(-1)?.[0].view === 'digests', 10, 300)).toBe(true);
-    expect(FeedMock.mock.calls.at(-1)![0].session!.initial).toBeUndefined();
-    expect(jest.mocked(AgentNewsRow).mock.calls.at(-1)![0].unreadCount).toBe(2);
-    const digestsSession = { draft: '', isPlaced: true };
-    FeedMock.mock.calls.at(-1)![0].session!.save(digestsSession);
-    await remountChats();
-    expect(FeedMock.mock.calls.at(-1)![0].view).toBe('digests');
-    expect(FeedMock.mock.calls.at(-1)![0].session!.initial).toEqual(digestsSession);
+  it('shows News\'s feed at its root, in the view last picked, and the chat list in the Agent alone', async () => {
+    await mountNews();
+    expect(FeedMock.mock.calls.at(-1)![0].view).toBe('all');
+    expect(InputBarMock).not.toHaveBeenCalled();
 
-    // A view switched back to returns where it was
-    FeedMock.mock.calls.at(-1)![0].onViewChange('all');
-    expect(await waitFor(() => FeedMock.mock.calls.at(-1)?.[0].view === 'all', 10, 300)).toBe(true);
-    expect(FeedMock.mock.calls.at(-1)![0].session!.initial).toEqual(allSession);
     FeedMock.mock.calls.at(-1)![0].onViewChange('digests');
     expect(await waitFor(() => FeedMock.mock.calls.at(-1)?.[0].view === 'digests', 10, 300)).toBe(true);
-    expect(FeedMock.mock.calls.at(-1)![0].session!.initial).toEqual(digestsSession);
+    await unmount();
+    await mountNews();
+    expect(FeedMock.mock.calls.at(-1)![0].view).toBe('digests');
+
+    await unmount();
+    const feedRenderCount = FeedMock.mock.calls.length;
+    await mountChats();
+    expect(FeedMock.mock.calls.length).toBe(feedRenderCount);
   });
+
+  it('keeps the Agent\'s background on the Agent or News, whichever shows, as the other stays mounted', async () => {
+    const hasAgentBackground = () => document.documentElement.classList.contains('is-agent-active');
+    const renderBoth = (isNewsActive: boolean) => TeactDOM.render(
+      <div>
+        <AgentV2Chats isActive={!isNewsActive} />
+        <AgentV2Chats isActive={isNewsActive} isNewsTab />
+      </div>,
+      root,
+    );
+    await mountChats();
+    expect(hasAgentBackground()).toBe(true);
+
+    renderBoth(true);
+    await rafPromise();
+    expect(hasAgentBackground()).toBe(true);
+
+    renderBoth(false);
+    await rafPromise();
+    expect(hasAgentBackground()).toBe(true);
+
+    await unmount();
+    expect(hasAgentBackground()).toBe(false);
+  });
+
+  it('starts reading the news as News shows, not again as the layouts switch, and never in the Agent', async () => {
+    await mountNews();
+    await pause(20);
+    expect(getNewsVisitCount()).toBe(1);
+
+    // The visit goes on in the other layout
+    jest.mocked(useAgentLayoutSwitch).mock.calls.at(-1)![0]();
+    await remountNews();
+    await pause(20);
+    expect(getNewsVisitCount()).toBe(1);
+
+    // And after a short look away, as when another tab of the landscape layout takes News's place
+    await remountNews();
+    await pause(20);
+    expect(getNewsVisitCount()).toBe(1);
+
+    await unmount();
+    await mountAfterLongAway(mountNews);
+    expect(getNewsVisitCount()).toBe(2);
+
+    await unmount();
+    mockNewsFeedVisibility.length = 0;
+    await mountChats();
+    await pause(20);
+    expect(mockNewsFeedVisibility.length).toBeGreaterThan(0);
+    expect(mockNewsFeedVisibility.every((isVisible) => !isVisible)).toBe(true);
+    expect(getNewsVisitCount()).toBe(2);
+  });
+
+  it('starts a new visit to News after a long while away, though layouts switched just as News went', async () => {
+    await mountNews();
+    await pause(20);
+    expect(getNewsVisitCount()).toBe(1);
+
+    TeactDOM.render(<AgentV2Chats isActive={false} isNewsTab />, root);
+    await pause(20);
+    jest.mocked(useAgentLayoutSwitch).mock.calls.at(-1)![0]();
+    await unmount();
+    callApiMock.mockClear();
+    await mountAfterLongAway(mountNews);
+    expect(getNewsVisitCount()).toBe(2);
+    // The consent known then isn't carried over either, so the new mount asks for it
+    expect(callApiMock.mock.calls.some(([method]) => method === 'getAgentV2Consent')).toBe(true);
+  });
+
+  it('keeps News\'s visit over a short look at another tab, and starts all news over after a long one', async () => {
+    await mountNews();
+    await pause(20);
+    FeedMock.mock.calls.at(-1)![0].onViewChange('digests');
+    FeedMock.mock.calls.at(-1)![0].onExpand('news-1');
+    expect(await waitFor(() => {
+      const props = FeedMock.mock.calls.at(-1)?.[0];
+      return props?.view === 'digests' && props.expandedKeys.has('news-1');
+    }, 10, 300)).toBe(true);
+    getAgentV2LocalState().newsFeedAnchorOnMount.digests = { key: 'news-1', offset: -40 };
+
+    renderNews(false);
+    await pause(20);
+    renderNews(true);
+    await pause(20);
+    expect(getNewsVisitCount()).toBe(1);
+    expect(FeedMock.mock.calls.at(-1)![0].view).toBe('digests');
+    expect(FeedMock.mock.calls.at(-1)![0].expandedKeys.has('news-1')).toBe(true);
+    expect(getAgentV2LocalState().newsFeedAnchorOnMount.digests).toEqual({ key: 'news-1', offset: -40 });
+
+    renderNews(false);
+    await pause(20);
+    await mountAfterLongAway(() => renderNews(true));
+    expect(getNewsVisitCount()).toBe(2);
+    expect(await waitFor(() => FeedMock.mock.calls.at(-1)?.[0].view === 'all', 10, 300)).toBe(true);
+    expect(FeedMock.mock.calls.at(-1)![0].expandedKeys.size).toBe(0);
+    expect(getAgentV2LocalState().newsFeedAnchorOnMount).toEqual({});
+  });
+
+  it('opens a new visit to News on all news from its first render, reading neither the digests nor the visit left',
+    async () => {
+      await mountNews();
+      await pause(20);
+      FeedMock.mock.calls.at(-1)![0].onViewChange('digests');
+      expect(await waitFor(() => FeedMock.mock.calls.at(-1)?.[0].view === 'digests', 10, 300)).toBe(true);
+      renderNews(false);
+      await pause(20);
+      const feedRenderCount = FeedMock.mock.calls.length;
+      const requestCount = mockNewsFeedRequests.length;
+
+      await mountAfterLongAway(() => renderNews(true));
+      expect(getNewsVisitCount()).toBe(2);
+      const activeRequests = mockNewsFeedRequests.slice(requestCount).filter(({ isActive }) => isActive);
+      expect(activeRequests.length).toBeGreaterThan(0);
+      expect(activeRequests.every(({ view, visit }) => view === 'all' && visit === activeRequests[0].visit)).toBe(true);
+      expect(FeedMock.mock.calls.length).toBeGreaterThan(feedRenderCount);
+      expect(FeedMock.mock.calls.slice(feedRenderCount).every(([props]) => props.view === 'all')).toBe(true);
+    });
+
+  it('starts the feed over on a new visit to News from all news, and keeps it over a short look away', async () => {
+    let feedMounts = 0;
+    FeedMock.mockImplementation((() => {
+      useEffect(() => {
+        feedMounts++;
+      }, []);
+      return undefined;
+    }) as never);
+    await mountNews();
+    await pause(20);
+    expect(feedMounts).toBe(1);
+
+    renderNews(false);
+    await pause(20);
+    renderNews(true);
+    await pause(20);
+    expect(feedMounts).toBe(1);
+
+    renderNews(false);
+    await pause(20);
+    await mountAfterLongAway(() => renderNews(true));
+    expect(feedMounts).toBe(2);
+    expect(FeedMock.mock.calls.at(-1)![0].view).toBe('all');
+  });
+
+  it('keeps the visit to News that the user left for a discussion over the feed, however long away', async () => {
+    await mountNews();
+    await pause(20);
+    FeedMock.mock.calls.at(-1)![0].onOpenDiscussion({
+      eventId: 7, deliveredAt: '2026-10-21T09:00:00.000Z', headline: 'News', body: 'Body', sources: [],
+    });
+    expect(await waitFor(() => ChatMock.mock.calls.length > 0, 10, 300)).toBe(true);
+
+    renderNews(false);
+    await pause(20);
+    await mountAfterLongAway(() => renderNews(true));
+    expect(getNewsVisitCount()).toBe(1);
+  });
+
+  it('keeps News\'s visit as the other layout\'s News mounts before the one it takes over from goes', async () => {
+    // The layouts have screens of their own, which the app changes one after the other
+    const landscapeRoot = document.createElement('div');
+    document.body.appendChild(landscapeRoot);
+    try {
+      TeactDOM.render(<AgentV2Chats isActive isNewsTab />, landscapeRoot);
+      await pause(20);
+      jest.mocked(useAgentLayoutSwitch).mock.calls.at(-1)![0]();
+      renderNews(true);
+      await pause(20);
+      TeactDOM.render(undefined, landscapeRoot);
+      await pause(20);
+    } finally {
+      landscapeRoot.remove();
+    }
+    expect(getAgentV2LocalState().screens.news.newsVisit?.leftAt).toBeUndefined();
+
+    // A later leave from a discussion over the feed keeps the visit, however long away
+    FeedMock.mock.calls.at(-1)![0].onOpenDiscussion({
+      eventId: 7, deliveredAt: '2026-10-21T09:00:00.000Z', headline: 'News', body: 'Body', sources: [],
+    });
+    expect(await waitFor(() => ChatMock.mock.calls.length > 0, 10, 300)).toBe(true);
+    renderNews(false);
+    await pause(20);
+    await mountAfterLongAway(() => renderNews(true));
+    expect(getNewsVisitCount()).toBe(1);
+  });
+
+  it('reads the feed\'s first page again as the user comes back to it from a discussion', async () => {
+    await mountNews();
+    await pause(20);
+    mockRefreshNews.mockClear();
+    FeedMock.mock.calls.at(-1)![0].onOpenDiscussion({
+      eventId: 7, deliveredAt: '2026-10-21T09:00:00.000Z', headline: 'News', body: 'Body', sources: [],
+    });
+    expect(await waitFor(() => ChatMock.mock.calls.length > 0, 10, 300)).toBe(true);
+    await pause(20);
+    expect(mockRefreshNews).not.toHaveBeenCalled();
+
+    ChatMock.mock.calls.at(-1)![0].onBack!();
+    expect(await waitFor(() => mockRefreshNews.mock.calls.length === 1, 10, 300)).toBe(true);
+  });
+
+  it('keeps the posts expanded on News as its feed switches views and layouts', async () => {
+    await mountNews();
+    await pause(20);
+    // Two posts expanded before the feed renders again
+    FeedMock.mock.calls.at(-1)![0].onExpand('news-1');
+    FeedMock.mock.calls.at(-1)![0].onExpand('news-2');
+    FeedMock.mock.calls.at(-1)![0].onViewChange('digests');
+    expect(await waitFor(() => {
+      const props = FeedMock.mock.calls.at(-1)?.[0];
+      return props?.view === 'digests' && props.expandedKeys.has('news-1') && props.expandedKeys.has('news-2');
+    }, 10, 300)).toBe(true);
+
+    jest.mocked(useAgentLayoutSwitch).mock.calls.at(-1)![0]();
+    await remountNews();
+    expect([...FeedMock.mock.calls.at(-1)![0].expandedKeys]).toEqual(['news-1', 'news-2']);
+  });
+
+  it('reads News\'s feed again as the app comes back, and starts a new visit after a long while away', async () => {
+    let isHidden = false;
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => isHidden });
+    const setHidden = (value: boolean) => {
+      isHidden = value;
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
+
+    let feedMounts = 0;
+    FeedMock.mockImplementation((() => {
+      useEffect(() => {
+        feedMounts++;
+      }, []);
+      return undefined;
+    }) as never);
+
+    try {
+      await mountNews();
+      await pause(20);
+      mockRefreshNews.mockClear();
+      FeedMock.mock.calls.at(-1)![0].onExpand('news-1');
+      // After a short look away the visit goes on, and the feed reads its first page again, as on iOS and Android
+      setHidden(true);
+      setHidden(false);
+      await pause(20);
+      expect(getNewsVisitCount()).toBe(1);
+      expect(mockRefreshNews).toHaveBeenCalledTimes(1);
+      expect(FeedMock.mock.calls.at(-1)![0].expandedKeys.has('news-1')).toBe(true);
+      expect(feedMounts).toBe(1);
+
+      // A new visit starts all news over, at the newest posts, with the posts folded
+      setHidden(true);
+      await mountAfterLongAway(() => setHidden(false));
+      expect(getNewsVisitCount()).toBe(2);
+      expect(mockRefreshNews).toHaveBeenCalledTimes(2);
+      expect(FeedMock.mock.calls.at(-1)![0].expandedKeys.size).toBe(0);
+      expect(await waitFor(() => feedMounts === 2, 10, 300)).toBe(true);
+
+      // The digests are read again after a short look away
+      FeedMock.mock.calls.at(-1)![0].onViewChange('digests');
+      expect(await waitFor(() => FeedMock.mock.calls.at(-1)?.[0].view === 'digests', 10, 300)).toBe(true);
+      setHidden(true);
+      setHidden(false);
+      await pause(20);
+      expect(mockRefreshNews).toHaveBeenCalledTimes(3);
+
+      // From the digests, the switch to all news reads them, and the digests are not read again
+      setHidden(true);
+      await mountAfterLongAway(() => setHidden(false));
+      expect(getNewsVisitCount()).toBe(3);
+      expect(mockRefreshNews).toHaveBeenCalledTimes(3);
+      expect(await waitFor(() => FeedMock.mock.calls.at(-1)?.[0].view === 'all', 10, 300)).toBe(true);
+
+      // With a discussion over the feed, the app going away leaves the visit as it is, and reads nothing as it comes back
+      FeedMock.mock.calls.at(-1)![0].onOpenDiscussion({
+        eventId: 7, deliveredAt: '2026-10-21T09:00:00.000Z', headline: 'News', body: 'Body', sources: [],
+      });
+      expect(await waitFor(() => ChatMock.mock.calls.length > 0, 10, 300)).toBe(true);
+      await pause(20);
+      setHidden(true);
+      expect(getAgentV2LocalState().screens.news.newsVisit?.leftAt).toBeUndefined();
+      await mountAfterLongAway(() => setHidden(false));
+      expect(mockRefreshNews).toHaveBeenCalledTimes(3);
+      expect(getNewsVisitCount()).toBe(3);
+    } finally {
+      Reflect.deleteProperty(document, 'hidden');
+    }
+  });
+
+  it('reads nothing as the app comes back to News before the consent is known', async () => {
+    let isHidden = false;
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => isHidden });
+    callApiMock.mockImplementation(((method: string) => (
+      method === 'getAgentV2Consent' ? new Promise(() => {}) : Promise.resolve(true)
+    )) as never);
+
+    try {
+      renderNews(true);
+      await pause(20);
+      mockRefreshNews.mockClear();
+      isHidden = true;
+      document.dispatchEvent(new Event('visibilitychange'));
+      isHidden = false;
+      document.dispatchEvent(new Event('visibilitychange'));
+      await pause(20);
+      expect(mockRefreshNews).not.toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(document, 'hidden');
+    }
+  });
+
+  /** The visits to News its feed was asked for */
+  function getNewsVisitCount() {
+    return new Set(mockNewsFeedRequests.map(({ visit }) => visit).filter(Boolean)).size;
+  }
+
+  function renderNews(isActive: boolean) {
+    TeactDOM.render(<AgentV2Chats isActive={isActive} isNewsTab />, root);
+  }
+
+  /** Runs `show` once the time since News was left has passed a new visit's */
+  async function mountAfterLongAway(show: () => Promise<void> | void) {
+    const now = Date.now();
+    const dateNowMock = jest.spyOn(Date, 'now').mockReturnValue(now + NEWS_NEW_VISIT_AWAY_MS);
+    try {
+      await show();
+      await pause(20);
+    } finally {
+      dateNowMock.mockRestore();
+    }
+  }
 
   describe('suggestions under the list', () => {
     const marketStarterHints: AgentV2StarterHints = {
@@ -283,7 +650,7 @@ describe('Agent chat state across mounts', () => {
         : true)) as never);
       await mountChats();
       expect(await waitFor(() => getShownHintIds()?.[0] === 'action.swap', 10, 300)).toBe(true);
-      expect(getStarterHintsCalls()).toEqual([['getAgentV2StarterHints']]);
+      expect(getStarterHintsCalls()).toEqual([['getAgentV2StarterHints', undefined, expect.any(Object), false]]);
 
       // Typing and a reload of the chats render the list again with the same pick
       InputBarMock.mock.calls.at(-1)![0].onInput('Wh');
@@ -338,8 +705,34 @@ describe('Agent chat state across mounts', () => {
       await pause(20);
       const hints = jest.mocked(AgentHints).mock.calls.at(-1)![0];
       expect(hints.isOpen).toBe(true);
-      expect(hints.hints).toBeUndefined();
+      // An empty pick rather than none, which would keep Contact Support waiting for the hints
+      expect(hints.hints).toEqual([]);
       expect(hints.onSupportClick).toBeDefined();
+    });
+
+    it.each([
+      [['agentChatListHint'], true],
+      [['settings', 'agentChatListHeadset'], false],
+    ] as const)('offers Contact Support among the suggestions where the config lists it: %s', async (
+      agentSupportEntryPoints, isOffered,
+    ) => {
+      const global = getGlobal();
+      setGlobal({
+        ...global,
+        restrictions: { ...global.restrictions, agentSupportEntryPoints: [...agentSupportEntryPoints] },
+      });
+      jest.mocked(useAgentSuggestions).mockReturnValue({ hints: [] });
+      callApiMock.mockImplementation(((method: string) => Promise.resolve(
+        method === 'getAgentV2SupportHandoffStatus' ? 'available' : true,
+      )) as never);
+      try {
+        await mountChats();
+        await pause(20);
+
+        expect(Boolean(jest.mocked(AgentHints).mock.calls.at(-1)![0].onSupportClick)).toBe(isOffered);
+      } finally {
+        setGlobal(global);
+      }
     });
 
     it.each([undefined, false])('hides Contact Support and its empty hints block when the flag is %s', async (
@@ -347,6 +740,8 @@ describe('Agent chat state across mounts', () => {
     ) => {
       const global = getGlobal();
       setGlobal({ ...global, restrictions: { ...global.restrictions, isAgentSupportEnabled } });
+      // A loaded pick without suggestions, as Contact Support waits for the pick
+      jest.mocked(useAgentSuggestions).mockReturnValue({ hints: [] });
       jest.mocked(AgentHints).mockImplementation(
         jest.requireActual<{ default: typeof AgentHints }>('../agent/AgentHints').default,
       );
@@ -379,7 +774,7 @@ describe('Agent chat state across mounts', () => {
         byAccountId: {
           ...global.byAccountId,
           'account-1': amount === undefined ? {} : {
-            balances: { bySlug: { toncoin: amount } },
+            balances: { byTokenId: { 'ton:native': amount } },
             staking: { stateById: { liquid: { ...DEFAULT_STAKING_STATE, balance: stakedAmount } } },
           },
         },
@@ -393,7 +788,7 @@ describe('Agent chat state across mounts', () => {
       await mountChats();
       expect(await waitFor(() => getShownHintIds()?.[0] === 'action.swap', 10, 300)).toBe(true);
       expect(getStarterHintsCalls()).toEqual([
-        walletState ? ['getAgentV2StarterHints', walletState] : ['getAgentV2StarterHints'],
+        ['getAgentV2StarterHints', walletState, expect.any(Object), false],
       ]);
     });
   });
@@ -426,8 +821,8 @@ describe('Agent chat state across mounts', () => {
       return [...portals.querySelectorAll('button')].find(({ textContent }) => textContent === text);
     }
 
-    async function openSheet() {
-      getHints().onSupportClick!();
+    async function openSheet(button = document.createElement('button')) {
+      getHints().onSupportClick!(button);
       expect(await waitFor(() => Boolean(findSheetButton('Cancel')), 10, 300)).toBe(true);
       return portals.querySelector('p')!.textContent;
     }
@@ -466,15 +861,18 @@ describe('Agent chat state across mounts', () => {
       await remountChats();
       expect(getHints().isSupportDisabled).toBe(false);
 
-      expect(await openSheet()).toBe('$agent_support_confirm_text');
+      expect(await openSheet()).toBe('$agent_support_confirm_separate_chat_text');
       findSheetButton('Cancel')!.click();
       expect(await waitFor(() => !findSheetButton('Cancel'), 10, 500)).toBe(true);
       expect(ChatMock).not.toHaveBeenCalled();
 
-      await openSheet();
+      const supportHint = root.appendChild(document.createElement('button'));
+      await openSheet(supportHint);
       findSheetButton('$agent_support_confirm_action')!.click();
       expect(await waitFor(() => ChatMock.mock.calls.length > 0, 10, 300)).toBe(true);
       expect(ChatMock.mock.calls.at(-1)![0]).toMatchObject({ target: { kind: 'new' }, shouldRequestSupport: true });
+      // The request grows out of Contact Support into the new chat's first bubble
+      expect(startOpeningSuggestionMorph).toHaveBeenCalledWith(supportHint, '$agent_support_contact_message');
     });
 
     it('keeps the support sheet closed when the backend flag turns off and on again', async () => {
@@ -494,6 +892,28 @@ describe('Agent chat state across mounts', () => {
       expect(portals.querySelector('[role="dialog"]')).toBeNull();
     });
 
+    it('closes the support sheet and calls no one once the config takes its own entry point away', async () => {
+      mockThreadListItems = [buildListItem('plain')];
+      await mountChats();
+      await openSheet();
+
+      const global = getGlobal();
+      setGlobal({
+        ...global,
+        restrictions: { ...global.restrictions, agentSupportEntryPoints: ['settings', 'agentChatListHeadset'] },
+      });
+      try {
+        expect(await waitFor(() => !getHints().onSupportClick, 10, 1000)).toBe(true);
+        // Call, while the sheet still shows as it closes
+        findSheetButton('$agent_support_confirm_action')?.click();
+        expect(await waitFor(() => !findSheetButton('Cancel'), 10, 1000)).toBe(true);
+        await pause(50);
+        expect(ChatMock).not.toHaveBeenCalled();
+      } finally {
+        setGlobal(global);
+      }
+    });
+
     it('opens the chat support already has', async () => {
       setWallet();
       const supportItem = buildListItem('support');
@@ -506,6 +926,218 @@ describe('Agent chat state across mounts', () => {
       expect(await waitFor(() => ChatMock.mock.calls.length > 0, 10, 300)).toBe(true);
       expect(ChatMock.mock.calls.at(-1)![0].target).toEqual({ kind: 'thread', threadId: 'support' });
       expect(ChatMock.mock.calls.at(-1)![0].shouldRequestSupport).toBeUndefined();
+      expect(startOpeningSuggestionMorph).not.toHaveBeenCalled();
+    });
+
+    it.each(['disabled', undefined] as const)(
+      'checks MyAgent before handling a Settings support request to a populated chat list: %s',
+      async (outcome) => {
+        const runtimeGeneration = jest.spyOn(agentV2Updates, 'getLatestAgentV2RuntimeGeneration').mockReturnValue(1);
+        let respond!: (status: typeof outcome) => void;
+        const status = new Promise<typeof outcome>((resolve) => {
+          respond = resolve;
+        });
+        callApiMock.mockImplementation(((method: string) => (
+          method === 'getAgentV2SupportHandoffStatus' ? status : Promise.resolve(true)
+        )) as never);
+        mockThreadListItems = [buildListItem('plain')];
+        setGlobal({ ...getGlobal(), agentOpenRequest: { isSupportRequest: true } });
+        try {
+          await mountChats();
+          expect(await waitFor(() => mockIsThreadListEnabled === true, 10, 300)).toBe(true);
+          expect(callApiMock).toHaveBeenCalledWith('getAgentV2SupportHandoffStatus');
+          expect(getGlobal().agentOpenRequest).toEqual({ isSupportRequest: true });
+          expect(ChatMock).not.toHaveBeenCalled();
+
+          respond(outcome);
+          expect(await waitFor(() => getGlobal().agentOpenRequest === undefined, 10, 300)).toBe(true);
+          expect(await waitFor(() => ChatMock.mock.calls.length > 0, 10, 300)).toBe(false);
+          expect(mockShowError).toHaveBeenCalledTimes(outcome === undefined ? 1 : 0);
+          // A server that hands no chats to support leaves the request to Telegram support
+          if (outcome === 'disabled') {
+            expect(openUrl).toHaveBeenCalledWith(`https://t.me/${SUPPORT_USERNAME}`, { isExternal: true });
+          } else {
+            expect(openUrl).not.toHaveBeenCalled();
+          }
+        } finally {
+          runtimeGeneration.mockRestore();
+        }
+      },
+    );
+
+    it('offers Telegram support as a link when the server turns support off after the tap stops counting', async () => {
+      const runtimeGeneration = jest.spyOn(agentV2Updates, 'getLatestAgentV2RuntimeGeneration').mockReturnValue(1);
+      Object.defineProperty(navigator, 'userActivation', { value: { isActive: false }, configurable: true });
+      callApiMock.mockImplementation(((method: string) => (
+        method === 'getAgentV2SupportHandoffStatus' ? Promise.resolve('disabled') : Promise.resolve(true)
+      )) as never);
+      mockThreadListItems = [buildListItem('plain')];
+      setGlobal({ ...getGlobal(), agentOpenRequest: { isSupportRequest: true } });
+      try {
+        await mountChats();
+
+        expect(await waitFor(() => mockShowDialog.mock.calls.length > 0, 10, 300)).toBe(true);
+        expect(openUrl).not.toHaveBeenCalled();
+        const link = document.createElement('div');
+        TeactDOM.render(mockShowDialog.mock.calls[0][0].message, link);
+        expect(link.querySelector('a')!.getAttribute('href')).toBe(`https://t.me/${SUPPORT_USERNAME}`);
+      } finally {
+        Reflect.deleteProperty(navigator, 'userActivation');
+        runtimeGeneration.mockRestore();
+      }
+    });
+
+    it('opens existing support from the chat header through the chat-list selection', async () => {
+      const plain = buildListItem('plain');
+      const support = buildListItem('support');
+      support.thread.support = { state: 'waiting' };
+      mockThreadListItems = [plain, support];
+      const { default: Classic } = jest.requireActual<typeof import('./AgentV2Classic')>('./AgentV2Classic');
+      const shellSpy = jest.spyOn(AgentConversationShellModule, 'default').mockImplementation(({ actions }) => (
+        <button type="button" data-call-support onClick={() => actions.onRequestSupport?.('header')}>
+          Call support
+        </button>
+      ));
+      ChatMock.mockImplementation((props) => props.isActive ? <Classic {...props} /> : undefined);
+      callApiMock.mockImplementation(((method: string, threadId?: string) => {
+        if (method === 'getAgentV2SupportHandoffStatus') return Promise.resolve('available');
+        if (method === 'getAgentV2Consent') return Promise.resolve(true);
+        if (method === 'listAgentV2Threads') {
+          return Promise.resolve({ ok: true, value: { protocolVersion: 4, threads: mockThreadListItems } });
+        }
+        if (method === 'getAgentV2Messages') {
+          return Promise.resolve({ ok: true, value: {
+            thread: mockThreadListItems!.find(({ thread }) => thread.id === threadId)!.thread,
+            messages: [],
+          } });
+        }
+        return Promise.resolve(undefined);
+      }) as never);
+
+      try {
+        await mountChats();
+        jest.mocked(AgentThreadListItem).mock.calls.at(-1)![0].onSelect(plain.thread.id);
+        expect(await waitFor(() => Boolean(root.querySelector('[data-call-support]')), 10, 300)).toBe(true);
+        expect(ChatMock.mock.calls.at(-1)![0].target).toEqual({ kind: 'thread', threadId: plain.thread.id });
+        root.querySelector<HTMLButtonElement>('[data-call-support]')!.click();
+        expect(await waitFor(() => findSheetButton('$agent_support_confirm_action')?.disabled === false, 10, 300))
+          .toBe(true);
+        findSheetButton('$agent_support_confirm_action')!.click();
+        expect(await waitFor(() => callApiMock.mock.calls.some(([method]) => method === 'listAgentV2Threads'), 10, 300))
+          .toBe(true);
+
+        expect(await waitFor(() => (
+          ChatMock.mock.calls.at(-1)?.[0].initialThread?.id === support.thread.id
+        ), 10, 300)).toBe(true);
+        expect(ChatMock.mock.calls.at(-1)![0].target).toEqual({ kind: 'thread', threadId: support.thread.id });
+        expect(callApiMock).not.toHaveBeenCalledWith('startAgentV2Run', expect.anything());
+      } finally {
+        await unmount();
+        shellSpy.mockRestore();
+      }
+    });
+
+    it.each([false, true])('reports a failed Settings support request without replaying it: cached=%s', async (
+      isCacheShown,
+    ) => {
+      setWallet();
+      mockIsCacheShown = isCacheShown;
+      mockThreadListItems = isCacheShown ? [buildListItem('cached')] : undefined;
+      setGlobal({ ...getGlobal(), agentOpenRequest: { isSupportRequest: true } });
+      await mountChats();
+      await pause(50);
+
+      mockHasLoadFailed = true;
+      mockThreadListUpdates.forEach((update) => update());
+      expect(await waitFor(() => mockShowError.mock.calls.length > 0, 10, 300)).toBe(true);
+      expect(mockShowError).toHaveBeenCalledWith({ error: 'An error occurred' });
+      expect(mockRetry).not.toHaveBeenCalled();
+      expect(getGlobal().agentOpenRequest).toBeUndefined();
+
+      mockHasLoadFailed = false;
+      mockIsCacheShown = false;
+      mockThreadListItems = [buildListItem('loaded')];
+      mockThreadListUpdates.forEach((update) => update());
+      expect(await waitFor(() => getHints().isSupportDisabled === false, 10, 300)).toBe(true);
+      await pause(50);
+      expect(ChatMock).not.toHaveBeenCalled();
+    });
+
+    it.each([false, true])('drops a Settings support request when the account switches: cached=%s', async (
+      isCacheShown,
+    ) => {
+      setWallet();
+      mockIsCacheShown = isCacheShown;
+      mockThreadListItems = isCacheShown ? [buildListItem('cached')] : undefined;
+      setGlobal({ ...getGlobal(), agentOpenRequest: { isSupportRequest: true } });
+      await mountChats();
+      await pause(50);
+      expect(getGlobal().agentOpenRequest).toEqual({ isSupportRequest: true });
+
+      setGlobal(switchAccountAndClearGlobal(getGlobal(), 'account-2'));
+      mockIsCacheShown = false;
+      mockThreadListItems = [buildListItem('loaded')];
+      mockThreadListUpdates.forEach((update) => update());
+      expect(await waitFor(() => getHints().isSupportDisabled === false, 10, 300)).toBe(true);
+      await pause(50);
+      expect(ChatMock).not.toHaveBeenCalled();
+      expect(mockShowError).not.toHaveBeenCalled();
+    });
+
+    it('keeps a Settings support request whose consent is read before the SDK is ready', async () => {
+      setWallet();
+      const runtimeGeneration = jest.spyOn(agentV2Updates, 'getLatestAgentV2RuntimeGeneration')
+        .mockReturnValue(undefined);
+      callApiMock.mockImplementation(((method: string) => Promise.resolve(
+        method === 'getAgentV2Consent' ? undefined : true,
+      )) as never);
+      setGlobal({ ...getGlobal(), agentOpenRequest: { isSupportRequest: true } });
+      TeactDOM.render(<AgentV2Chats isActive />, root);
+
+      expect(await waitFor(() => mockShowError.mock.calls.length > 0, 10, 300)).toBe(false);
+      expect(getGlobal().agentOpenRequest).toEqual({ isSupportRequest: true });
+      runtimeGeneration.mockRestore();
+    });
+
+    it('reports a Settings support request whose consent fails to load', async () => {
+      setWallet();
+      const runtimeGeneration = jest.spyOn(agentV2Updates, 'getLatestAgentV2RuntimeGeneration')
+        .mockReturnValue(1);
+      callApiMock.mockImplementation(((method: string) => Promise.resolve(
+        method === 'getAgentV2Consent' ? undefined : true,
+      )) as never);
+      setGlobal({ ...getGlobal(), agentOpenRequest: { isSupportRequest: true } });
+      TeactDOM.render(<AgentV2Chats isActive />, root);
+
+      expect(await waitFor(() => mockShowError.mock.calls.length > 0, 10, 300)).toBe(true);
+      expect(mockShowError).toHaveBeenCalledWith({ error: 'An error occurred' });
+      expect(getGlobal().agentOpenRequest).toBeUndefined();
+      runtimeGeneration.mockRestore();
+    });
+
+    it('loads the chats again for a Settings support request after an earlier failure', async () => {
+      setWallet();
+      mockThreadListItems = undefined;
+      mockHasLoadFailed = true;
+      mockRetry.mockImplementationOnce(() => {
+        mockIsRetrying = true;
+        mockThreadListUpdates.forEach((update) => update());
+      });
+      await mountChats();
+      setGlobal({ ...getGlobal(), agentOpenRequest: { isSupportRequest: true } });
+      expect(await waitFor(() => mockRetry.mock.calls.length > 0, 10, 300)).toBe(true);
+      await pause(50);
+      expect(mockShowError).not.toHaveBeenCalled();
+      expect(getGlobal().agentOpenRequest).toEqual({ isSupportRequest: true });
+
+      mockIsRetrying = false;
+      mockHasLoadFailed = false;
+      mockThreadListItems = [buildListItem('loaded')];
+      mockThreadListUpdates.forEach((update) => update());
+      expect(await waitFor(() => ChatMock.mock.calls.length > 0, 10, 300)).toBe(true);
+      expect(ChatMock.mock.calls.at(-1)![0]).toMatchObject({ target: { kind: 'new' }, shouldRequestSupport: true });
+      expect(mockRetry).toHaveBeenCalledTimes(1);
+      expect(mockShowError).not.toHaveBeenCalled();
     });
 
     it('waits for the fresh chats behind cached ones and opens the one an operator has', async () => {
@@ -533,7 +1165,7 @@ describe('Agent chat state across mounts', () => {
       mockThreadListItems = [buildListItem('plain')];
       await mountChats();
 
-      expect(await openSheet()).toBe('$agent_support_confirm_text_no_wallet');
+      expect(await openSheet()).toBe('$agent_support_confirm_separate_chat_text_no_wallet');
     });
 
     it('offers nothing to send while the consent is being read', async () => {
@@ -555,55 +1187,108 @@ describe('Agent chat state across mounts', () => {
       expect(ChatMock).not.toHaveBeenCalled();
     });
 
+    it('folds the search field into a circle while the consent is being read', async () => {
+      setWallet();
+      callApiMock.mockImplementation(((method: string) => (
+        method === 'getAgentV2Consent' ? new Promise(() => undefined) : Promise.resolve(true)
+      )) as never);
+      let look: string | undefined;
+      function LookProbe() {
+        look = useRequestedHomeToolbarLook();
+        return undefined;
+      }
+      const probeRoot = document.createElement('div');
+      document.body.append(probeRoot);
+      TeactDOM.render(<LookProbe />, probeRoot);
+      TeactDOM.render(<AgentV2Chats isActive />, root);
+      expect(await waitFor(() => callApiMock.mock.calls.some(([method]) => method === 'getAgentV2Consent'), 10, 300))
+        .toBe(true);
+      await pause(50);
+
+      expect(look).toBe('circle');
+
+      TeactDOM.render(undefined, probeRoot);
+      probeRoot.remove();
+    });
+
     describe('before consent', () => {
       beforeEach(() => {
         callApiMock.mockImplementation(((method: string) => Promise.resolve(method !== 'getAgentV2Consent')) as never);
       });
 
-      async function callAndAllow() {
+      async function call() {
         expect(getHints().isSupportDisabled).toBe(false);
-        expect(await openSheet()).toBe('$agent_support_confirm_text_no_wallet');
+        expect(await openSheet()).toBe('$agent_support_confirm_separate_chat_text_no_wallet');
         findSheetButton('$agent_support_confirm_action')!.click();
-        expect(await waitFor(() => ConsentSheetMock.mock.calls.at(-1)![0].isOpen, 10, 300)).toBe(true);
-        expect(ChatMock).not.toHaveBeenCalled();
-        ConsentSheetMock.mock.calls.at(-1)![0].onAllow();
       }
 
-      it('tells that the operator gets no addresses, and asks for consent on Call', async () => {
-        setWallet();
+      it('loads and shows the chats, and opens one with its history', async () => {
+        mockThreadListItems = [buildListItem('plain')];
         await mountChats();
 
-        await callAndAllow();
+        expect(await waitFor(() => (
+          jest.mocked(AgentThreadListItem).mock.calls.at(-1)?.[0].item.thread.id === 'plain'
+        ), 10, 300)).toBe(true);
+        expect(mockIsThreadListEnabled).toBe(true);
+        // The SDK renames, pins and deletes a chat only once the user has allowed the Agent
+        expect(jest.mocked(AgentThreadListItem).mock.calls.at(-1)![0].isReadOnly).toBe(true);
+        jest.mocked(AgentThreadListItem).mock.calls.at(-1)![0].onSelect('plain');
         expect(await waitFor(() => ChatMock.mock.calls.length > 0, 10, 300)).toBe(true);
-        expect(ChatMock.mock.calls.at(-1)![0]).toMatchObject({ target: { kind: 'new' }, shouldRequestSupport: true });
+        expect(ChatMock.mock.calls.at(-1)![0]).toMatchObject({
+          target: { kind: 'thread', threadId: 'plain' }, hasConsent: false,
+        });
+        await pause(50);
+        expect(ConsentSheetMock.mock.calls.every(([props]) => !props.isOpen)).toBe(true);
       });
 
-      it('waits for the chats after consent and opens the one an operator has', async () => {
+      it('tells that the operator gets no addresses, and calls one without asking for consent', async () => {
         setWallet();
-        mockThreadListItems = undefined as unknown as AgentThreadListItemV2[];
         await mountChats();
 
-        await callAndAllow();
-        expect(await waitFor(() => !ConsentSheetMock.mock.calls.at(-1)![0].isOpen, 10, 300)).toBe(true);
+        await call();
+        expect(await waitFor(() => ChatMock.mock.calls.length > 0, 10, 300)).toBe(true);
+        expect(ChatMock.mock.calls.at(-1)![0]).toMatchObject({ target: { kind: 'new' }, shouldRequestSupport: true });
+        expect(ConsentSheetMock.mock.calls.every(([props]) => !props.isOpen)).toBe(true);
+      });
+
+      it('calls the operator from Settings without asking for consent', async () => {
+        setWallet();
+        mockThreadListItems = [buildListItem('plain')];
+        setGlobal({ ...getGlobal(), agentOpenRequest: { isSupportRequest: true } });
+        await mountChats();
+
+        expect(await waitFor(() => ChatMock.mock.calls.length > 0, 10, 300)).toBe(true);
+        expect(ChatMock.mock.calls.at(-1)![0]).toMatchObject({ target: { kind: 'new' }, shouldRequestSupport: true });
+        expect(ConsentSheetMock.mock.calls.every(([props]) => !props.isOpen)).toBe(true);
+      });
+
+      it('waits for the fresh chats behind cached ones and opens the one an operator has', async () => {
+        setWallet();
+        mockIsCacheShown = true;
+        mockThreadListItems = [buildListItem('plain')];
+        await mountChats();
+
+        await call();
         await pause(50);
         expect(ChatMock).not.toHaveBeenCalled();
 
         const operatorItem = buildListItem('operator');
         operatorItem.thread.support = { state: 'operator' };
+        mockIsCacheShown = false;
         mockThreadListItems = [buildListItem('plain'), operatorItem];
         mockThreadListUpdates.forEach((update) => update());
         expect(await waitFor(() => ChatMock.mock.calls.length > 0, 10, 300)).toBe(true);
         expect(ChatMock.mock.calls.at(-1)![0].target).toEqual({ kind: 'thread', threadId: 'operator' });
         expect(ChatMock.mock.calls.at(-1)![0].shouldRequestSupport).toBeUndefined();
+        expect(ConsentSheetMock.mock.calls.every(([props]) => !props.isOpen)).toBe(true);
       });
     });
   });
 
-  it('shows starter suggestions with News in an empty list without focusing the input', async () => {
-    const onOpenNews = jest.fn();
+  it('shows starter suggestions in an empty list without focusing the input', async () => {
     const props = {
-      isActive: true, isAgentActive: true, hasMore: false, activityLangKeys: {}, newsUnreadCount: 0,
-      onSelect: jest.fn(), onOpenNews, onStartChat: jest.fn(),
+      isActive: true, isAgentActive: true, hasMore: false, activityLangKeys: {},
+      onSelect: jest.fn(), onStartChat: jest.fn(),
       onRequestConsent: runAtOnce, onLoadMore: jest.fn(), onRetry: jest.fn(),
       onRename: jest.fn(), onTogglePin: jest.fn(), onDelete: jest.fn(),
     };
@@ -614,23 +1299,20 @@ describe('Agent chat state across mounts', () => {
     expect(await waitFor(() => jest.mocked(AgentHints).mock.calls.at(-1)?.[0].isOpen === true, 10, 300)).toBe(true);
     expect(jest.mocked(AgentHints).mock.calls.at(-1)![0].isOpen).toBe(true);
     expect(root.textContent).not.toContain('Ask a question to start a new chat.');
-    jest.mocked(AgentNewsRow).mock.calls.at(-1)![0].onClick();
-    expect(onOpenNews).toHaveBeenCalledTimes(1);
   });
 
-  it('shows the failure with Retry under News in place of the suggestions when the chats failed to load', async () => {
+  it('shows the failure with Retry in place of the suggestions when the chats failed to load', async () => {
     const onRetry = jest.fn();
     const props = {
-      isActive: true, isAgentActive: true, hasMore: false, activityLangKeys: {}, newsUnreadCount: 0,
+      isActive: true, isAgentActive: true, hasMore: false, activityLangKeys: {},
       hasLoadFailed: true,
-      onSelect: jest.fn(), onOpenNews: jest.fn(), onStartChat: jest.fn(),
+      onSelect: jest.fn(), onStartChat: jest.fn(),
       onRequestConsent: runAtOnce, onLoadMore: jest.fn(), onRetry,
       onRename: jest.fn(), onTogglePin: jest.fn(), onDelete: jest.fn(),
     };
     TeactDOM.render(<AgentThreadList {...props} />, root);
     expect(await waitFor(() => Boolean(root.querySelector('[role="alert"]')), 10, 300)).toBe(true);
 
-    expect(jest.mocked(AgentNewsRow)).toHaveBeenCalled();
     expect(jest.mocked(AgentHints).mock.calls.at(-1)![0].isOpen).toBe(false);
     const failure = root.querySelector('[role="alert"]')!;
     expect(failure.textContent).toContain('$agent_chats_unavailable');
@@ -656,8 +1338,7 @@ describe('Agent chat state across mounts', () => {
     const onRetry = jest.fn();
     const props = {
       isActive: true, isAgentActive: true, items: [buildListItem('shown')], hasMore: true, activityLangKeys: {},
-      newsUnreadCount: 0,
-      onSelect: jest.fn(), onOpenNews: jest.fn(), onStartChat: jest.fn(),
+      onSelect: jest.fn(), onStartChat: jest.fn(),
       onRequestConsent: runAtOnce, onLoadMore: jest.fn(), onRetry,
       onRename: jest.fn(), onTogglePin: jest.fn(), onDelete: jest.fn(),
     };
@@ -694,7 +1375,6 @@ describe('Agent chat state across mounts', () => {
     const confirmation = jest.mocked(DeleteAgentChatModal).mock.calls.at(-1)![0];
     expect(confirmation.isOpen).toBe(true);
     confirmation.onConfirm();
-    confirmation.onClose();
     expect(cancelPendingRequests).toHaveBeenCalledTimes(1);
     if (mode === 'unmount') {
       await unmount();
@@ -703,6 +1383,7 @@ describe('Agent chat state across mounts', () => {
       expect(ChatMock).not.toHaveBeenCalled();
       await unmount();
     } else {
+      confirmation.onCloseAnimationEnd();
       expect(await waitFor(() => ChatMock.mock.calls.at(-1)?.[0].isActive === false, 10, 300)).toBe(true);
       expect(ChatMock.mock.calls.at(-1)![0].isActive).toBe(false);
     }
@@ -749,7 +1430,9 @@ describe('Agent chat state across mounts', () => {
     chatProps.onDelete!(undefined, () => Promise.resolve(undefined));
     expect(await waitFor(() => jest.mocked(DeleteAgentChatModal).mock.calls.at(-1)?.[0].isOpen === true, 10, 300))
       .toBe(true);
-    jest.mocked(DeleteAgentChatModal).mock.calls.at(-1)![0].onConfirm();
+    const confirmation = jest.mocked(DeleteAgentChatModal).mock.calls.at(-1)![0];
+    confirmation.onConfirm();
+    confirmation.onCloseAnimationEnd();
     expect(await waitFor(() => ChatMock.mock.calls.at(-1)?.[0].isActive === false, 10, 300)).toBe(true);
 
     expect(ChatMock.mock.calls.at(-1)![0].isActive).toBe(false);
@@ -761,12 +1444,13 @@ describe('Agent chat state across mounts', () => {
   });
 
   it.each(['success', 'failure', 'rejection'] as const)(
-    'closes and cancels a resolved chat before its delete request settles: %s', async (outcome) => {
+    'hides a deleted row before returning from its chat after the confirmation closes: %s', async (outcome) => {
       const thread = {
         id: 'delete-thread', revision: 1, messageCount: 2,
         createdAt: TIMESTAMP, updatedAt: TIMESTAMP, lastActivityAt: TIMESTAMP,
       };
       mockThreadListItems = [{ thread }];
+      jest.mocked(AgentThreadListItem).mockImplementation(({ item }) => <div data-agent-row-key={item.thread.id} />);
       await mountChats();
       jest.mocked(AgentThreadListItem).mock.calls.at(-1)![0].onSelect(thread.id);
       expect(await waitFor(() => ChatMock.mock.calls.at(-1)?.[0].isActive === true, 10, 300)).toBe(true);
@@ -781,25 +1465,42 @@ describe('Agent chat state across mounts', () => {
         return deletion.promise as never;
       });
 
-      jest.mocked(DeleteAgentChatModal).mock.calls.at(-1)![0].onConfirm(thread);
+      const confirmation = jest.mocked(DeleteAgentChatModal).mock.calls.at(-1)![0];
+      const rowSelector = `[data-agent-row-key="${thread.id}"]`;
+      expect(root.querySelector(rowSelector)).not.toBeNull();
+      confirmation.onConfirm(thread);
       expect(cancelPendingRequests).toHaveBeenCalledTimes(1);
+      expect(await waitFor(() => jest.mocked(DeleteAgentChatModal).mock.calls.at(-1)?.[0].isOpen === false, 10, 300))
+        .toBe(true);
+      expect(ChatMock.mock.calls.at(-1)![0].isActive).toBe(true);
+
+      if (outcome === 'success') {
+        mockRemoveThread.mockImplementationOnce(() => {
+          mockThreadListItems = [];
+        });
+        deletion.resolve({ ok: true });
+        expect(await waitFor(() => mockRemoveThread.mock.calls.length === 1, 10, 300)).toBe(true);
+        expect(ChatMock.mock.calls.at(-1)![0].isActive).toBe(true);
+      } else if (outcome === 'failure') {
+        deletion.resolve(undefined);
+        await rafPromise();
+        expect(mockShowError).not.toHaveBeenCalled();
+      }
+
+      confirmation.onCloseAnimationEnd();
       expect(await waitFor(() => ChatMock.mock.calls.at(-1)?.[0].isActive === false, 10, 300)).toBe(true);
-      expect(ChatMock.mock.calls.at(-1)![0].isActive).toBe(false);
-      expect(mockRemoveThread).not.toHaveBeenCalled();
-      expect(mockShowError).not.toHaveBeenCalled();
+      if (outcome !== 'failure') expect(root.querySelector(rowSelector)).toBeNull();
 
       if (outcome === 'rejection') deletion.reject(new Error('Offline'));
-      else deletion.resolve(outcome === 'success' ? { ok: true } : undefined);
-      await deletion.promise.catch(() => undefined);
 
       expect(callApiMock.mock.calls.filter(([method]) => method === 'deleteAgentV2Thread')).toHaveLength(1);
       if (outcome === 'success') {
-        // The chat leaves the list once its dust has mostly drifted off
-        expect(await waitFor(() => mockRemoveThread.mock.calls.length > 0, 10, 1000)).toBe(true);
         expect(mockRemoveThread).toHaveBeenCalledWith(thread.id);
         expect(mockShowError).not.toHaveBeenCalled();
       } else {
+        expect(await waitFor(() => Boolean(root.querySelector(rowSelector)), 10, 300)).toBe(true);
         expect(mockRemoveThread).not.toHaveBeenCalled();
+        expect(await waitFor(() => mockShowError.mock.calls.length === 1, 10, 300)).toBe(true);
         expect(mockShowError).toHaveBeenCalledWith({ error: 'An error occurred' });
       }
       await rafPromise();
@@ -815,7 +1516,9 @@ describe('Agent chat state across mounts', () => {
     InputBarMock.mock.calls.at(-1)![0].onSend();
     expect(await waitFor(() => ChatMock.mock.calls.length > 0, 10, 300)).toBe(true);
     const chatProps = ChatMock.mock.calls.at(-1)![0];
-    expect(await waitFor(() => getAgentV2LocalState().openChatOnMount?.key === chatProps.chatKey, 10, 300)).toBe(true);
+    expect(await waitFor(() => (
+      getAgentV2LocalState().screens.agent.openChatOnMount?.key === chatProps.chatKey
+    ), 10, 300)).toBe(true);
     const session = { draft: 'Private draft', scrollAnchor: { indexFromEnd: 1, offset: 25 } };
     chatProps.session!.save(session);
 
@@ -848,8 +1551,8 @@ describe('Agent chat state across mounts', () => {
 
   it.each([false, true])('clears the list draft only on full sign-out (%s)', async (shouldReset) => {
     const props = {
-      isActive: true, isAgentActive: true, items: [], hasMore: false, activityLangKeys: {}, newsUnreadCount: 0,
-      onSelect: jest.fn(), onOpenNews: jest.fn(), onStartChat: jest.fn(),
+      isActive: true, isAgentActive: true, items: [], hasMore: false, activityLangKeys: {},
+      onSelect: jest.fn(), onStartChat: jest.fn(),
       onRequestConsent: runAtOnce, onLoadMore: jest.fn(), onRetry: jest.fn(),
       onRename: jest.fn(), onTogglePin: jest.fn(), onDelete: jest.fn(),
     };
@@ -858,7 +1561,7 @@ describe('Agent chat state across mounts', () => {
     InputBarMock.mock.calls.at(-1)![0].onInput('Private list draft');
     expect(await waitFor(() => getAgentV2LocalState().draftOnMount === 'Private list draft', 10, 300)).toBe(true);
     await unmount();
-    getActions().afterSignOut(shouldReset ? { shouldReset: true } : undefined);
+    await getPromiseActions().afterSignOut(shouldReset ? { shouldReset: true } : undefined);
     TeactDOM.render(<AgentThreadList {...props} />, root);
     expect(await waitFor(() => (
       InputBarMock.mock.calls.at(-1)?.[0].inputValue === (shouldReset ? '' : 'Private list draft')
@@ -869,8 +1572,8 @@ describe('Agent chat state across mounts', () => {
 
   it('keeps the list draft typed as the layouts switch while the save of an earlier draft is still due', async () => {
     const props = {
-      isActive: true, isAgentActive: true, items: [], hasMore: false, activityLangKeys: {}, newsUnreadCount: 0,
-      onSelect: jest.fn(), onOpenNews: jest.fn(), onStartChat: jest.fn(),
+      isActive: true, isAgentActive: true, items: [], hasMore: false, activityLangKeys: {},
+      onSelect: jest.fn(), onStartChat: jest.fn(),
       onRequestConsent: runAtOnce, onLoadMore: jest.fn(), onRetry: jest.fn(),
       onRename: jest.fn(), onTogglePin: jest.fn(), onDelete: jest.fn(),
     };
@@ -913,8 +1616,8 @@ describe('Agent chat state across mounts', () => {
       jest.requireActual('../agent/hooks/useAgentLayoutSwitch').default,
     );
     const props = {
-      isActive: true, isAgentActive: true, items: [], hasMore: false, activityLangKeys: {}, newsUnreadCount: 0,
-      onSelect: jest.fn(), onOpenNews: jest.fn(), onStartChat: jest.fn(),
+      isActive: true, isAgentActive: true, items: [], hasMore: false, activityLangKeys: {},
+      onSelect: jest.fn(), onStartChat: jest.fn(),
       onRequestConsent: runAtOnce, onLoadMore: jest.fn(), onRetry: jest.fn(),
       onRename: jest.fn(), onTogglePin: jest.fn(), onDelete: jest.fn(),
     };
@@ -940,9 +1643,7 @@ describe('Agent chat state across mounts', () => {
     if (kind !== 'thread') {
       // Before consent a news discussion opens from the feed and resolves its thread there
       callApiMock.mockImplementation((...args) => Promise.resolve(args[0] !== 'getAgentV2Consent') as never);
-      await mountChats();
-      jest.mocked(AgentNewsRow).mock.calls.at(-1)![0].onClick();
-      expect(await waitFor(() => FeedMock.mock.calls.length > 0, 10, 300)).toBe(true);
+      await mountNews();
       if (kind === 'news') {
         FeedMock.mock.calls.at(-1)![0].onOpenDiscussion({
           eventId: 7, deliveredAt: TIMESTAMP, headline: 'News', body: 'Body', sources: [],
@@ -958,12 +1659,15 @@ describe('Agent chat state across mounts', () => {
     expect(await waitFor(() => ChatMock.mock.calls.length > 0, 10, 300)).toBe(true);
     const chatProps = ChatMock.mock.calls.at(-1)![0];
     chatProps.onThreadResolved!(chatProps.chatKey!, thread.id);
-    expect(await waitFor(() => getAgentV2LocalState().openChatOnMount?.threadId === thread.id, 10, 300)).toBe(true);
+    const screen = kind === 'thread' ? 'agent' : 'news';
+    expect(await waitFor(() => (
+      getAgentV2LocalState().screens[screen].openChatOnMount?.threadId === thread.id
+    ), 10, 300)).toBe(true);
 
     jest.mocked(useAgentLayoutSwitch).mock.calls.at(-1)![0]();
     await unmount();
     ChatMock.mockClear();
-    await mountChats();
+    await mountChats(kind !== 'thread');
 
     expect(await waitFor(() => ChatMock.mock.calls.length > 0, 10, 300)).toBe(true);
     const remountedProps = ChatMock.mock.calls.at(-1)![0];
@@ -983,9 +1687,7 @@ describe('Agent chat state across mounts', () => {
     FeedMock.mockImplementation(() => (
       <div data-agent-news-digest-id="digest-1"><button type="button" data-agent-news-digest-headline="7" /></div>
     ));
-    await mountChats();
-    jest.mocked(AgentNewsRow).mock.calls.at(-1)![0].onClick();
-    expect(await waitFor(() => FeedMock.mock.calls.length > 0, 10, 300)).toBe(true);
+    await mountNews();
     FeedMock.mock.calls.at(-1)![0].onOpenNewsDiscussion(7, 'digest-1');
     expect(await waitFor(() => ChatMock.mock.calls.length > 0, 10, 300)).toBe(true);
     expect(ChatMock.mock.calls.at(-1)![0]).toMatchObject({
@@ -1001,7 +1703,6 @@ describe('Agent chat state across mounts', () => {
   });
 
   it.each(['all', 'digests'] as const)('opens headline threads with previews in the %s view', async (view) => {
-    setAgentNewsFeedView(view);
     // The thread keeps the feed's language, apart from the app's, which its shared links name
     mockFeedLocale = 'ru';
     const newsItem = {
@@ -1016,9 +1717,10 @@ describe('Agent chat state across mounts', () => {
       ...buildListItem('news-thread').thread, messageCount: 1,
       news: { eventId: newsItem.eventId, headline: newsItem.headline, publishedAt: newsItem.deliveredAt },
     } }];
-    await mountChats();
-    jest.mocked(AgentNewsRow).mock.calls.at(-1)![0].onClick();
-    expect(await waitFor(() => FeedMock.mock.calls.length > 0, 10, 300)).toBe(true);
+    await mountNews();
+    // The visit starts on all news, and the view picked on it goes on
+    FeedMock.mock.calls.at(-1)![0].onViewChange(view);
+    expect(await waitFor(() => FeedMock.mock.calls.at(-1)?.[0].view === view, 10, 300)).toBe(true);
     expect(FeedMock.mock.calls.at(-1)![0].items?.map((entry) => entry.kind))
       .toEqual(view === 'digests' ? ['digest'] : ['news', 'digest']);
     FeedMock.mock.calls.at(-1)![0].onOpenNewsDiscussion(7, 'digest-1');
@@ -1058,9 +1760,7 @@ describe('Agent chat state across mounts', () => {
       }];
     }
     if (threadId && isListed) mockThreadListItems = [buildListItem(threadId)];
-    await mountChats();
-    jest.mocked(AgentNewsRow).mock.calls.at(-1)![0].onClick();
-    expect(await waitFor(() => FeedMock.mock.calls.length > 0, 10, 300)).toBe(true);
+    await mountNews();
     if (kind === 'digest') FeedMock.mock.calls.at(-1)![0].onOpenDigestDiscussion('digest-1');
     else FeedMock.mock.calls.at(-1)![0].onOpenDiscussion(item);
     expect(await waitFor(() => ChatMock.mock.calls.at(-1)?.[0].isActive === true, 10, 300)).toBe(true);
@@ -1112,7 +1812,7 @@ describe('Agent chat state across mounts', () => {
       switch (method) {
         case 'getAgentV2Consent': return Promise.resolve(true);
         case 'createAgentV2Thread':
-          return creation.promise.then(() => ({ ok: true, value: { protocolVersion: 3, thread, created: true } }));
+          return creation.promise.then(() => ({ ok: true, value: { protocolVersion: 4, thread, created: true } }));
         case 'getAgentV2Messages': return Promise.resolve({ ok: true, value: { thread, messages: [] } });
         case 'updateAgentV2HostContext':
           return Promise.resolve({ ok: true, value: { authorityChanged: false, generation: 1 } });
@@ -1134,9 +1834,7 @@ describe('Agent chat state across mounts', () => {
       return callApiMock.mock.calls.filter(([method]) => method === 'createAgentV2Thread').length;
     }
 
-    await mountChats();
-    jest.mocked(AgentNewsRow).mock.calls.at(-1)![0].onClick();
-    expect(await waitFor(() => FeedMock.mock.calls.length > 0, 10, 300)).toBe(true);
+    await mountNews();
     openDiscussion();
     expect(await waitFor(() => messages?.isSendDisabled === false, 10, 300)).toBe(true);
     const firstTarget = ChatMock.mock.calls.at(-1)![0].target;
@@ -1150,7 +1848,7 @@ describe('Agent chat state across mounts', () => {
     await rafPromise();
     messages = undefined;
     openDiscussion();
-    expect(await waitFor(() => messages?.isConsentAccepted === true, 10, 300)).toBe(true);
+    expect(await waitFor(() => messages?.isConsentKnown === true, 10, 300)).toBe(true);
     await pause(50);
     expect(ChatMock.mock.calls.at(-1)![0].target).not.toBe(firstTarget);
     expect(messages!.messages.filter(({ isOutgoing }) => isOutgoing)).toEqual([
@@ -1200,7 +1898,7 @@ describe('Agent chat state across mounts', () => {
       switch (method) {
         case 'getAgentV2Consent': return Promise.resolve(true);
         case 'createAgentV2Thread':
-          return creation.promise.then(() => ({ ok: true, value: { protocolVersion: 3, thread, created: true } }));
+          return creation.promise.then(() => ({ ok: true, value: { protocolVersion: 4, thread, created: true } }));
         case 'getAgentV2Messages': {
           const history = { ok: true, value: { thread, messages: [] } };
           return ++historyReads === 1 ? senderHistory.promise.then(() => history) : Promise.resolve(history);
@@ -1230,9 +1928,7 @@ describe('Agent chat state across mounts', () => {
       return callApiMock.mock.calls.filter(([method]) => method === 'createAgentV2Thread').length;
     }
 
-    await mountChats();
-    jest.mocked(AgentNewsRow).mock.calls.at(-1)![0].onClick();
-    expect(await waitFor(() => FeedMock.mock.calls.length > 0, 10, 300)).toBe(true);
+    await mountNews();
     openDiscussion();
     expect(await waitFor(() => messages?.isSendDisabled === false, 10, 300)).toBe(true);
     messages!.sendMessage('Question before the history');
@@ -1247,7 +1943,7 @@ describe('Agent chat state across mounts', () => {
     expect(await waitFor(() => historyReads === 1 && Boolean(mockFeedItems[0].discussion), 10, 300)).toBe(true);
     await rafPromise();
     openDiscussion();
-    expect(await waitFor(() => messages?.isConsentAccepted === true, 10, 300)).toBe(true);
+    expect(await waitFor(() => messages?.isConsentKnown === true, 10, 300)).toBe(true);
     await pause(50);
     expect(ChatMock.mock.calls.at(-1)![0].target).not.toHaveProperty('shouldDeferCreation');
     expect(messages!.messages.filter(({ isOutgoing }) => isOutgoing)).toEqual([
@@ -1289,9 +1985,7 @@ describe('Agent chat state across mounts', () => {
       } }];
     }
     callApiMock.mockResolvedValue(isListed);
-    await mountChats();
-    jest.mocked(AgentNewsRow).mock.calls.at(-1)![0].onClick();
-    expect(await waitFor(() => FeedMock.mock.calls.length > 0, 10, 300)).toBe(true);
+    await mountNews();
     FeedMock.mock.calls.at(-1)![0].onOpenDigestDiscussion('digest-1');
     expect(await waitFor(() => ChatMock.mock.calls.length > 0, 10, 300)).toBe(true);
     expect(ChatMock.mock.calls.at(-1)![0]).toMatchObject({
@@ -1309,9 +2003,7 @@ describe('Agent chat state across mounts', () => {
       kind: 'digest', id: 'digest-1', deliveredAt: TIMESTAMP, total: 1, top: [{ eventId: 7, headline: 'News' }],
     }];
     callApiMock.mockResolvedValue(false);
-    await mountChats();
-    jest.mocked(AgentNewsRow).mock.calls.at(-1)![0].onClick();
-    expect(await waitFor(() => FeedMock.mock.calls.length > 0, 10, 300)).toBe(true);
+    await mountNews();
     const feedProps = FeedMock.mock.calls.at(-1)![0];
 
     feedProps.onOpenDigestDiscussion('digest-1');
@@ -1357,15 +2049,13 @@ describe('Agent chat state across mounts', () => {
       kind: 'digest', id: 'digest-1', deliveredAt: TIMESTAMP, total: 1, top: [{ eventId: 7, headline: 'News' }],
     }];
     try {
-      await mountChats();
-      jest.mocked(AgentNewsRow).mock.calls.at(-1)![0].onClick();
-      expect(await waitFor(() => FeedMock.mock.calls.length > 0, 10, 300)).toBe(true);
+      await mountNews();
       FeedMock.mock.calls.at(-1)![0].onOpenDigestDiscussion('digest-1');
       expect(await waitFor(() => Boolean(root.querySelector('[data-agent-news-digest-headline="7"]')), 10, 300))
         .toBe(true);
       await pause(50);
       expect(callApiMock).not.toHaveBeenCalledWith('createAgentV2Thread', expect.anything());
-      expect(getAgentV2LocalState().openChatOnMount?.threadId).toBeUndefined();
+      expect(getAgentV2LocalState().screens.agent.openChatOnMount?.threadId).toBeUndefined();
 
       root.querySelector<HTMLButtonElement>('[data-agent-news-digest-headline="7"]')!.click();
       expect(await waitFor(() => ChatMock.mock.calls.at(-1)![0].target?.kind === 'news', 10, 300)).toBe(true);
@@ -1378,7 +2068,7 @@ describe('Agent chat state across mounts', () => {
     }
   });
 
-  it.each([false, true])('returns from a digest headline to its discussion, remount: %s', async (shouldRemount) => {
+  it.each(['back', 'remount', 'delete and remount'] as const)('returns to the digest discussion: %s', async (mode) => {
     mockFeedLocale = 'ru';
     mockFeedItems = [{
       kind: 'digest', id: 'digest-1', deliveredAt: TIMESTAMP, total: 1, top: [{ eventId: 7, headline: 'News' }],
@@ -1387,9 +2077,7 @@ describe('Agent chat state across mounts', () => {
     ChatMock.mockImplementation(({ target }) => (
       target?.kind === 'digest' ? <button type="button" data-agent-news-digest-headline="7" /> : undefined
     ));
-    await mountChats();
-    jest.mocked(AgentNewsRow).mock.calls.at(-1)![0].onClick();
-    expect(await waitFor(() => FeedMock.mock.calls.length > 0, 10, 300)).toBe(true);
+    await mountNews();
     FeedMock.mock.calls.at(-1)![0].onOpenDigestDiscussion('digest-1');
     expect(await waitFor(() => ChatMock.mock.calls.length > 0, 10, 300)).toBe(true);
     const digestChat = ChatMock.mock.calls.at(-1)![0];
@@ -1401,18 +2089,32 @@ describe('Agent chat state across mounts', () => {
     // The digest's discussion stays under it
     expect(ChatMock.mock.calls.slice(-2).some(([props]) => props.chatKey === digestChat.chatKey)).toBe(true);
 
-    if (shouldRemount) {
+    if (mode !== 'back') {
       expect(await waitFor(() => (
-        getAgentV2LocalState().openChatOnMount?.key === newsChat.chatKey
-        && getAgentV2LocalState().openParentChatOnMount?.key === digestChat.chatKey
+        getAgentV2LocalState().screens.news.openChatOnMount?.key === newsChat.chatKey
+        && getAgentV2LocalState().screens.news.openParentChatOnMount?.key === digestChat.chatKey
       ), 10, 300)).toBe(true);
+      if (mode === 'delete and remount') {
+        newsChat.onDelete!(undefined, () => Promise.resolve(undefined));
+        expect(await waitFor(() => jest.mocked(DeleteAgentChatModal).mock.calls.at(-1)?.[0].isOpen === true, 10, 300))
+          .toBe(true);
+        jest.mocked(DeleteAgentChatModal).mock.calls.at(-1)![0].onConfirm();
+      }
       await unmount();
       ChatMock.mockClear();
-      await mountChats();
+      await mountNews();
+      if (mode === 'delete and remount') {
+        const activeDigest = ChatMock.mock.calls.filter(([props]) => props.isActive).at(-1)?.[0];
+        expect(activeDigest?.chatKey).toBe(digestChat.chatKey);
+        expect(getAgentV2LocalState().screens.news.openParentChatOnMount).toBeUndefined();
+        activeDigest!.onBack!();
+        expect(await waitFor(() => FeedMock.mock.calls.at(-1)?.[0].isActive === true, 10, 300)).toBe(true);
+        return;
+      }
       expect(await waitFor(() => (
         ChatMock.mock.calls.some(([props]) => props.isActive && props.chatKey === newsChat.chatKey)
       ), 10, 300)).toBe(true);
-      expect(getAgentV2LocalState().openParentChatOnMount?.key).toBe(digestChat.chatKey);
+      expect(getAgentV2LocalState().screens.news.openParentChatOnMount?.key).toBe(digestChat.chatKey);
     }
     (document.activeElement as HTMLElement | null)?.blur();
     const activeNewsChat = ChatMock.mock.calls.filter(([props]) => props.isActive).at(-1)![0];
@@ -1436,9 +2138,7 @@ describe('Agent chat state across mounts', () => {
       kind: 'digest', id: 'digest-1', deliveredAt: TIMESTAMP, total: 1, top: [{ eventId: 7, headline: 'News' }],
     }];
     callApiMock.mockResolvedValue(false);
-    await mountChats();
-    jest.mocked(AgentNewsRow).mock.calls.at(-1)![0].onClick();
-    expect(await waitFor(() => FeedMock.mock.calls.length > 0, 10, 300)).toBe(true);
+    await mountNews();
     FeedMock.mock.calls.at(-1)![0].onOpenDigestDiscussion('digest-1');
     expect(await waitFor(() => ChatMock.mock.calls.length > 0, 10, 300)).toBe(true);
 
@@ -1447,10 +2147,15 @@ describe('Agent chat state across mounts', () => {
     expect(ChatMock.mock.calls.at(-1)![0].target).toMatchObject({ kind: 'news', news: { eventId: 7, locale: 'en' } });
   });
 
-  it('opens the discussion a news link asks for as it shows, in place of a discussion, and over the feed', async () => {
+  it('opens the discussion a news link asks for as News shows, in place of a discussion, over the feed', async () => {
     mockFeedLocale = undefined;
     setGlobal({ ...getGlobal(), agentNewsDiscussionRequest: { eventId: 7 } });
     await mountChats();
+    // The Agent leaves the request to News
+    await pause(50);
+    expect(getGlobal().agentNewsDiscussionRequest).toEqual({ eventId: 7 });
+    await unmount();
+    await mountNews();
     expect(await waitFor(() => ChatMock.mock.calls.at(-1)?.[0].target?.kind === 'news', 10, 300)).toBe(true);
     expect(ChatMock.mock.calls.at(-1)![0].target).toMatchObject({ kind: 'news', news: { eventId: 7, locale: 'en' } });
     expect(getGlobal().agentNewsDiscussionRequest).toBeUndefined();
@@ -1464,11 +2169,9 @@ describe('Agent chat state across mounts', () => {
 
     // The feed shows its news in its own language, apart from the app's, and a link opens a discussion over it in that
     // language
-    ChatMock.mock.calls.at(-1)![0].onBack!();
     mockFeedLocale = 'ru';
-    expect(await waitFor(() => jest.mocked(AgentNewsRow).mock.calls.length > 0, 10, 300)).toBe(true);
-    jest.mocked(AgentNewsRow).mock.calls.at(-1)![0].onClick();
-    expect(await waitFor(() => FeedMock.mock.calls.length > 0, 10, 300)).toBe(true);
+    ChatMock.mock.calls.at(-1)![0].onBack!();
+    expect(await waitFor(() => FeedMock.mock.calls.at(-1)?.[0].isActive === true, 10, 300)).toBe(true);
     expect(FeedMock.mock.calls.at(-1)![0].locale).toBe('ru');
     const feedRenderCount = FeedMock.mock.calls.length;
     setGlobal({ ...getGlobal(), agentNewsDiscussionRequest: { eventId: 9 } });
@@ -1481,27 +2184,24 @@ describe('Agent chat state across mounts', () => {
     expect(FeedMock.mock.calls.slice(feedRenderCount).some(([props]) => !props.isActive)).toBe(true);
   });
 
-  it('clears the open feed on full sign-out', async () => {
-    await mountChats();
-    jest.mocked(AgentNewsRow).mock.calls.at(-1)![0].onClick();
-    expect(await waitFor(() => FeedMock.mock.calls.length > 0, 10, 300)).toBe(true);
-    expect(FeedMock).toHaveBeenCalled();
+  it('clears an open discussion over the feed on full sign-out', async () => {
+    await mountNews();
+    FeedMock.mock.calls.at(-1)![0].onOpenDigestDiscussion('digest-1');
+    expect(await waitFor(() => ChatMock.mock.calls.length > 0, 10, 300)).toBe(true);
+    expect(await waitFor(() => Boolean(getAgentV2LocalState().screens.news.openChatOnMount), 10, 300)).toBe(true);
     getActions().afterSignOut({ shouldReset: true });
-    FeedMock.mockClear();
-    await remountChats();
-    expect(FeedMock).not.toHaveBeenCalled();
+    await unmount();
+    ChatMock.mockClear();
+    await mountNews();
+    await pause(50);
+    expect(ChatMock).not.toHaveBeenCalled();
   });
 
-  it('gives the focus back to the News row and to the card of the news whose discussion the user leaves', async () => {
-    jest.mocked(AgentNewsRow).mockImplementation(({ onClick }) => (
-      <div role="button" tabIndex={0} data-agent-news-row onClick={onClick} />
-    ));
+  it('gives the focus back to the post of the news whose discussion the user leaves', async () => {
     FeedMock.mockImplementation(() => (
       <div data-agent-news-event-id="7"><button type="button" data-agent-news-discuss /></div>
     ));
-    await mountChats();
-    jest.mocked(AgentNewsRow).mock.calls.at(-1)![0].onClick();
-    expect(await waitFor(() => FeedMock.mock.calls.length > 0, 10, 300)).toBe(true);
+    await mountNews();
 
     FeedMock.mock.calls.at(-1)![0].onOpenDiscussion({
       eventId: 7, deliveredAt: '2026-10-21T09:00:00.000Z', headline: 'News', body: 'Body', sources: [],
@@ -1510,11 +2210,6 @@ describe('Agent chat state across mounts', () => {
     (document.activeElement as HTMLElement | null)?.blur();
     ChatMock.mock.calls.at(-1)![0].onBack!();
     expect(await waitFor(() => Boolean(document.activeElement?.hasAttribute('data-agent-news-discuss')), 10, 300))
-      .toBe(true);
-
-    (document.activeElement as HTMLElement).blur();
-    FeedMock.mock.calls.at(-1)![0].onBack!();
-    expect(await waitFor(() => Boolean(document.activeElement?.hasAttribute('data-agent-news-row')), 10, 300))
       .toBe(true);
   });
 
@@ -1538,6 +2233,192 @@ describe('Agent chat state across mounts', () => {
       .toBeLessThan(mockScheduleRefresh.mock.invocationCallOrder[0]);
   });
 
+  describe('a chat deleted on the other screen', () => {
+    const NEWS_ITEM = {
+      eventId: 7, deliveredAt: '2026-10-21T09:00:00.000Z', headline: 'News', body: 'Body', sources: [],
+    };
+    const thread = {
+      ...buildListItem('news-thread').thread,
+      news: { eventId: NEWS_ITEM.eventId, headline: NEWS_ITEM.headline, publishedAt: TIMESTAMP },
+    };
+    let otherRoot: HTMLDivElement;
+
+    beforeEach(() => {
+      mockThreadListItems = [{ thread }];
+      jest.mocked(AgentThreadListItem).mockImplementation(({ item }) => <div data-agent-row-key={item.thread.id} />);
+      callApiMock.mockImplementation(((method: string) => (
+        Promise.resolve(method === 'deleteAgentV2Thread' ? { ok: true } : true)
+      )) as never);
+      otherRoot = document.createElement('div');
+      document.body.appendChild(otherRoot);
+    });
+
+    afterEach(() => {
+      TeactDOM.render(undefined, otherRoot);
+      otherRoot.remove();
+    });
+
+    function renderOther(isActive: boolean, isNewsTab: boolean) {
+      TeactDOM.render(<AgentV2Chats isActive={isActive} isNewsTab={isNewsTab} />, otherRoot);
+    }
+
+    // Opens the news's discussion on News mounted in the other root, resolved to its thread or still by its news
+    async function openNewsDiscussion(isResolved: boolean) {
+      renderOther(true, true);
+      expect(await waitFor(() => FeedMock.mock.calls.length > 0, 10, 300)).toBe(true);
+      FeedMock.mock.calls.at(-1)![0].onOpenDiscussion(NEWS_ITEM);
+      expect(await waitFor(() => ChatMock.mock.calls.at(-1)?.[0].isActive === true, 10, 300)).toBe(true);
+      const newsChat = ChatMock.mock.calls.at(-1)![0];
+      if (isResolved) newsChat.onThreadResolved!(newsChat.chatKey!, thread.id);
+      expect(await waitFor(() => {
+        const saved = getAgentV2LocalState().screens.news.openChatOnMount;
+        return isResolved ? saved?.threadId === thread.id : saved?.target.kind === 'news';
+      }, 10, 300)).toBe(true);
+    }
+
+    async function deleteInAgentList() {
+      await mountChats();
+      const ItemMock = jest.mocked(AgentThreadListItem);
+      expect(await waitFor(() => ItemMock.mock.calls.length > 0, 10, 300)).toBe(true);
+      ItemMock.mock.calls.at(-1)![0].onDelete(thread);
+      expect(await waitFor(() => jest.mocked(DeleteAgentChatModal).mock.calls.at(-1)?.[0].isOpen === true, 10, 300))
+        .toBe(true);
+      jest.mocked(DeleteAgentChatModal).mock.calls.at(-1)![0].onConfirm(thread);
+      expect(await waitFor(() => mockRemoveThread.mock.calls.length === 1, 10, 300)).toBe(true);
+      await unmount();
+    }
+
+    async function expectNewsFeed() {
+      ChatMock.mockClear();
+      FeedMock.mockClear();
+      renderOther(true, true);
+      // News shows its feed, with the news, and the deleted discussion nowhere
+      expect(await waitFor(() => FeedMock.mock.calls.at(-1)?.[0].isActive === true, 10, 300)).toBe(true);
+      await pause(20);
+      expect(ChatMock.mock.calls.some(([props]) => props.isActive)).toBe(false);
+      expect(getAgentV2LocalState().screens.news.openChatOnMount).toBeUndefined();
+    }
+
+    it.each([
+      ['remounted', true], ['mounted', true], ['remounted', false], ['mounted', false],
+    ] as const)('returns News to its feed as its discussion is deleted in the Agent\'s list: %s, resolved=%s', async (
+      mode, isResolved,
+    ) => {
+      await openNewsDiscussion(isResolved);
+      // The user goes to the Agent through the bottom bar, the discussion still open on News
+      if (mode === 'remounted') TeactDOM.render(undefined, otherRoot);
+      else renderOther(false, true);
+      await pause(20);
+
+      await deleteInAgentList();
+      await expectNewsFeed();
+    });
+
+    it('keeps News on its feed as a swipe back from a discussion deleted in the Agent is cancelled', async () => {
+      const touchEnv = jest.replaceProperty(windowEnvironment, 'IS_TOUCH_ENV', true);
+      try {
+        await openNewsDiscussion(true);
+        const SwipeMock = jest.mocked(captureControlledSwipe);
+        expect(await waitFor(() => SwipeMock.mock.calls.length > 0, 10, 300)).toBe(true);
+        const swipe = SwipeMock.mock.calls.at(-1)![1];
+        swipe.onSwipeRightStart!();
+        expect(await waitFor(() => FeedMock.mock.calls.at(-1)?.[0].isActive === true, 10, 300)).toBe(true);
+
+        // The deletion lands while the user's finger still holds the discussion half way back
+        await deleteInAgentList();
+        swipe.onCancel();
+        await pause(20);
+        // News stays on its feed, and the deleted discussion does not come back
+        expect(FeedMock.mock.calls.at(-1)![0].isActive).toBe(true);
+        expect(ChatMock.mock.calls.at(-1)![0].isActive).toBe(false);
+        expect(getAgentV2LocalState().screens.news.openChatOnMount).toBeUndefined();
+      } finally {
+        touchEnv.restore();
+      }
+    });
+
+    it.each([true, false])('returns News to its feed as its discussion is deleted while it mounts: resolved=%s', async (
+      isResolved,
+    ) => {
+      await openNewsDiscussion(isResolved);
+      TeactDOM.render(undefined, otherRoot);
+      await pause(20);
+      ChatMock.mockClear();
+      FeedMock.mockClear();
+      renderOther(true, true);
+      // The deletion lands after News took its saved discussion and before it listens
+      announceAgentV2ThreadDeletion({ id: thread.id, newsEventId: NEWS_ITEM.eventId }, 'agent');
+
+      expect(await waitFor(() => FeedMock.mock.calls.at(-1)?.[0].isActive === true, 10, 300)).toBe(true);
+      await pause(20);
+      expect(ChatMock.mock.calls.at(-1)?.[0].isActive).toBeFalsy();
+      expect(getAgentV2LocalState().screens.news.openChatOnMount).toBeUndefined();
+    });
+
+    it('keeps a discussion of the news opened again after its discussion was deleted', async () => {
+      await deleteInAgentList();
+      await openNewsDiscussion(false);
+      TeactDOM.render(undefined, otherRoot);
+      await pause(20);
+      ChatMock.mockClear();
+      renderOther(true, true);
+
+      expect(await waitFor(() => ChatMock.mock.calls.at(-1)?.[0].isActive === true, 10, 300)).toBe(true);
+      await pause(20);
+      expect(ChatMock.mock.calls.at(-1)![0].isActive).toBe(true);
+      expect(getAgentV2LocalState().screens.news.openChatOnMount?.target).toMatchObject({ kind: 'news' });
+    });
+
+    it.each([
+      ['deleted', 'remounted'], ['deleted', 'mounted'], ['not found', 'remounted'], ['not found', 'mounted'],
+    ] as const)(
+      'returns the Agent to its list as its open chat is %s on News: %s', async (way, mode) => {
+        renderOther(true, false);
+        const ItemMock = jest.mocked(AgentThreadListItem);
+        expect(await waitFor(() => ItemMock.mock.calls.length > 0, 10, 300)).toBe(true);
+        ItemMock.mock.calls.at(-1)![0].onSelect(thread.id);
+        expect(await waitFor(() => (
+          getAgentV2LocalState().screens.agent.openChatOnMount?.threadId === thread.id
+        ), 10, 300)).toBe(true);
+        if (mode === 'remounted') TeactDOM.render(undefined, otherRoot);
+        else renderOther(false, false);
+        await pause(20);
+
+        ChatMock.mockClear();
+        await mountNews();
+        expect(await waitFor(() => FeedMock.mock.calls.length > 0, 10, 300)).toBe(true);
+        FeedMock.mock.calls.at(-1)![0].onOpenDiscussion(NEWS_ITEM);
+        expect(await waitFor(() => ChatMock.mock.calls.at(-1)?.[0].isActive === true, 10, 300)).toBe(true);
+        const newsChat = ChatMock.mock.calls.at(-1)![0];
+        newsChat.onThreadResolved!(newsChat.chatKey!, thread.id);
+        expect(await waitFor(() => (
+          getAgentV2LocalState().screens.news.openChatOnMount?.threadId === thread.id
+        ), 10, 300)).toBe(true);
+        if (way === 'deleted') {
+          newsChat.onDelete!(undefined, () => Promise.resolve(undefined));
+          expect(await waitFor(() => (
+            jest.mocked(DeleteAgentChatModal).mock.calls.at(-1)?.[0].isOpen === true
+          ), 10, 300)).toBe(true);
+          jest.mocked(DeleteAgentChatModal).mock.calls.at(-1)![0].onConfirm();
+        } else {
+          // The thread is gone from the server, as when another device deleted it
+          ChatMock.mock.calls.at(-1)![0].onThreadNotFound!();
+        }
+        expect(await waitFor(() => mockRemoveThread.mock.calls.length === 1, 10, 300)).toBe(true);
+        await unmount();
+
+        ChatMock.mockClear();
+        ItemMock.mockClear();
+        renderOther(true, false);
+        // The Agent shows its list, and the deleted chat nowhere
+        expect(await waitFor(() => ItemMock.mock.calls.length > 0, 10, 300)).toBe(true);
+        await pause(20);
+        expect(ChatMock.mock.calls.some(([props]) => props.isActive)).toBe(false);
+        expect(getAgentV2LocalState().screens.agent.openChatOnMount).toBeUndefined();
+      },
+    );
+  });
+
   it('turns a deleted chat\'s row to dust while it is deleted, and shows it again if the deletion fails', async () => {
     const thread = {
       id: 'delete-thread', revision: 1, messageCount: 2,
@@ -1555,13 +2436,16 @@ describe('Agent chat state across mounts', () => {
       .toBe(true);
     const deletion = new Deferred<undefined>();
     callApiMock.mockReturnValueOnce(deletion.promise);
-    jest.mocked(DeleteAgentChatModal).mock.calls.at(-1)![0].onConfirm(thread);
+    const confirmation = jest.mocked(DeleteAgentChatModal).mock.calls.at(-1)![0];
+    confirmation.onConfirm(thread);
     expect(await waitFor(() => ItemMock.mock.calls.at(-1)![0].isDissolved === true, 10, 300)).toBe(true);
 
     deletion.resolve(undefined);
     expect(await waitFor(() => ItemMock.mock.calls.at(-1)![0].isDissolved === false, 10, 300)).toBe(true);
     expect(mockRemoveThread).not.toHaveBeenCalled();
-    expect(mockShowError).toHaveBeenCalled();
+    expect(mockShowError).not.toHaveBeenCalled();
+    confirmation.onCloseAnimationEnd();
+    expect(await waitFor(() => mockShowError.mock.calls.length === 1, 10, 300)).toBe(true);
   });
 
   it.each([
@@ -1613,7 +2497,9 @@ describe('Agent chat state across mounts', () => {
     }
     expect(await waitFor(() => jest.mocked(DeleteAgentChatModal).mock.calls.at(-1)?.[0].isOpen === true, 10, 300))
       .toBe(true);
-    jest.mocked(DeleteAgentChatModal).mock.calls.at(-1)![0].onConfirm(thread);
+    const confirmation = jest.mocked(DeleteAgentChatModal).mock.calls.at(-1)![0];
+    confirmation.onConfirm(thread);
+    confirmation.onCloseAnimationEnd();
     expect(await waitFor(() => getAgentV2LocalState().backgroundQueues.has(thread.id), 10, 100)).toBe(true);
 
     firstRun.resolve({ clientRunId: 'first-run', state: 'completed' });
@@ -1661,9 +2547,11 @@ describe('Agent chat state across mounts', () => {
     ItemMock.mock.calls.at(-1)![0].onDelete(first);
     expect(await waitFor(() => jest.mocked(DeleteAgentChatModal).mock.calls.at(-1)?.[0].isOpen === true, 10, 300))
       .toBe(true);
-    jest.mocked(DeleteAgentChatModal).mock.calls.at(-1)![0].onConfirm(first);
+    const confirmation = jest.mocked(DeleteAgentChatModal).mock.calls.at(-1)![0];
+    confirmation.onConfirm(first);
     expect(await waitFor(() => layer.childElementCount === 1, 10, 300)).toBe(true);
     expect(layer.textContent).not.toContain(dayTitle);
+    confirmation.onCloseAnimationEnd();
 
     ItemMock.mock.calls.at(-1)![0].onDelete(pinned);
     expect(await waitFor(() => jest.mocked(DeleteAgentChatModal).mock.calls.at(-1)?.[0].isOpen === true, 10, 300))
@@ -1692,7 +2580,9 @@ describe('Agent chat state across mounts', () => {
     chatProps.onUnreadStartResolved!(chatProps.chatKey!, 3);
     expect(await waitFor(() => ChatMock.mock.calls.at(-1)?.[0].unreadStart === 3, 10, 300)).toBe(true);
     expect(ChatMock.mock.calls.at(-1)![0].unreadStart).toBe(3);
-    expect(await waitFor(() => getAgentV2LocalState().openChatOnMount?.unreadStart === 3, 10, 300)).toBe(true);
+    expect(await waitFor(() => (
+      getAgentV2LocalState().screens.agent.openChatOnMount?.unreadStart === 3
+    ), 10, 300)).toBe(true);
 
     await remountChats();
     expect(ChatMock.mock.calls.at(-1)![0]).toMatchObject({
@@ -1734,14 +2624,15 @@ describe('Agent chat state across mounts', () => {
 
   it('keeps the chat memoized when only its parent state changes', async () => {
     const renderChat = jest.fn(() => undefined);
-    ChatMock.mockImplementation(memo(renderChat));
+    const MemoChat = memo(renderChat as FC);
+    ChatMock.mockImplementation((props) => <MemoChat {...props} />);
     await mountChats();
     InputBarMock.mock.calls.at(-1)![0].onInput('Question');
     expect(await waitFor(() => InputBarMock.mock.calls.at(-1)?.[0].inputValue === 'Question', 10, 300)).toBe(true);
     InputBarMock.mock.calls.at(-1)![0].onSend();
     expect(await waitFor(() => renderChat.mock.calls.length > 0, 10, 100)).toBe(true);
     expect(await waitFor(() => (
-      getAgentV2LocalState().openChatOnMount?.key === ChatMock.mock.calls.at(-1)?.[0].chatKey
+      getAgentV2LocalState().screens.agent.openChatOnMount?.key === ChatMock.mock.calls.at(-1)?.[0].chatKey
     ), 10, 300)).toBe(true);
     const renderCount = renderChat.mock.calls.length;
     const parentRenderCount = ChatMock.mock.calls.length;
@@ -1770,7 +2661,9 @@ describe('Agent chat state across mounts', () => {
     shouldRequestSupport,
   ) => {
     if (shouldRequestSupport) {
-      getAgentV2LocalState().openChatOnMount = { key: 1, target: { kind: 'new' }, shouldRequestSupport: true };
+      getAgentV2LocalState().screens.agent.openChatOnMount = {
+        key: 1, target: { kind: 'new' }, shouldRequestSupport: true,
+      };
     }
     await mountChats();
     if (!shouldRequestSupport) {
@@ -1782,7 +2675,9 @@ describe('Agent chat state across mounts', () => {
     expect(await waitFor(() => ChatMock.mock.calls.length > 0, 10, 300)).toBe(true);
     const chatProps = ChatMock.mock.calls.at(-1)![0];
     chatProps.onThreadResolved!(chatProps.chatKey!, 'new-thread');
-    expect(await waitFor(() => getAgentV2LocalState().openChatOnMount?.threadId === 'new-thread', 10, 300)).toBe(true);
+    expect(await waitFor(() => (
+      getAgentV2LocalState().screens.agent.openChatOnMount?.threadId === 'new-thread'
+    ), 10, 300)).toBe(true);
     ChatMock.mockClear();
     await remountChats();
 
@@ -1796,16 +2691,16 @@ describe('Agent chat state across mounts', () => {
     ChatMock.mockImplementation(function Chat({ initialMessage, shouldRequestSupport, onInitialMessageSent, chatKey }) {
       useEffect(() => {
         if (!initialMessage && !shouldRequestSupport) return;
-        sendMessage(shouldRequestSupport ? '$agent_support_request_message' : initialMessage);
+        sendMessage(shouldRequestSupport ? '$agent_support_contact_message' : initialMessage);
         onInitialMessageSent?.(chatKey!);
       }, [chatKey, initialMessage, onInitialMessageSent, shouldRequestSupport]);
       return undefined;
     });
     await remountChats();
     expect(await waitFor(() => sendMessage.mock.calls.length === 1, 10, 100)).toBe(true);
-    expect(sendMessage).toHaveBeenCalledWith(shouldRequestSupport ? '$agent_support_request_message' : 'What is TON?');
+    expect(sendMessage).toHaveBeenCalledWith(shouldRequestSupport ? '$agent_support_contact_message' : 'What is TON?');
     expect(sendMessage).toHaveBeenCalledTimes(1);
-    expect(getAgentV2LocalState().openChatOnMount?.shouldRequestSupport).toBeUndefined();
+    expect(getAgentV2LocalState().screens.agent.openChatOnMount?.shouldRequestSupport).toBeUndefined();
     ChatMock.mockClear();
     await remountChats();
     expect(await waitFor(() => ChatMock.mock.calls.length > 0, 10, 300)).toBe(true);
@@ -1814,6 +2709,93 @@ describe('Agent chat state across mounts', () => {
     expect(ChatMock.mock.calls.at(-1)![0].initialMessage).toBeUndefined();
     expect(ChatMock.mock.calls.at(-1)![0].shouldRequestSupport).toBeUndefined();
     expect(sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens a chat requested from outside the Agent once, and not again as the chats mount again', async () => {
+    getActions().openAgent({ message: 'What is TON?' });
+    await mountChats();
+    expect(await waitFor(() => ChatMock.mock.calls.at(-1)?.[0].initialMessage === 'What is TON?', 10, 300)).toBe(true);
+    expect(ChatMock.mock.calls.at(-1)![0].target).toEqual({ kind: 'new' });
+    expect(getGlobal().agentOpenRequest).toBeUndefined();
+    const { chatKey } = ChatMock.mock.calls.at(-1)![0];
+
+    await remountChats();
+    await rafPromise();
+    await rafPromise();
+    expect(new Set(ChatMock.mock.calls.map(([props]) => props.chatKey))).toEqual(new Set([chatKey]));
+
+    getActions().openAgent({ threadId: 'thread-1' });
+    expect(await waitFor(() => ChatMock.mock.calls.at(-1)?.[0].target?.kind === 'thread', 10, 300)).toBe(true);
+    expect(ChatMock.mock.calls.at(-1)![0].target).toEqual({ kind: 'thread', threadId: 'thread-1' });
+    expect(getGlobal().agentOpenRequest).toBeUndefined();
+  });
+
+  it.each([
+    { request: { threadId: 'thread-1' }, target: { kind: 'thread', threadId: 'thread-1' } },
+    { request: { isSupportRequest: true }, target: { kind: 'new' } },
+  ] as const)('opens a chat requested from outside the Agent over the list, so Back leaves a digest: %o', async ({
+    request, target,
+  }) => {
+    const global = getGlobal();
+    setGlobal({ ...global, restrictions: { ...global.restrictions, isAgentSupportEnabled: true } });
+    mockThreadListItems = [{
+      thread: {
+        ...buildListItem('digest-thread').thread,
+        digest: { id: 'digest-1', windowEnd: TIMESTAMP, total: 1, top: [{ eventId: 7, headline: 'News' }] },
+      },
+    }];
+    await mountChats();
+    jest.mocked(AgentThreadListItem).mock.calls.at(-1)![0].onSelect('digest-thread');
+    expect(await waitFor(() => ChatMock.mock.calls.length > 0, 10, 300)).toBe(true);
+    ChatMock.mock.calls.at(-1)![0].onOpenDigestNews!(7, 'digest-1');
+    expect(await waitFor(() => (
+      Boolean(getAgentV2LocalState().screens.agent.openParentChatOnMount)
+    ), 10, 300)).toBe(true);
+    const headlineChatKey = getAgentV2LocalState().screens.agent.openChatOnMount!.key;
+
+    getActions().openAgent(request);
+    // The chats it covers render once more as they leave
+    expect(await waitFor(() => (
+      ChatMock.mock.calls.some(([props]) => (
+        props.isActive && props.target?.kind === target.kind && props.chatKey! > headlineChatKey
+      ))
+    ), 10, 300)).toBe(true);
+    const requestedChat = ChatMock.mock.calls.filter(([props]) => props.isActive).at(-1)![0];
+    expect(requestedChat.target).toEqual(target);
+    expect(await waitFor(() => (
+      getAgentV2LocalState().screens.agent.openChatOnMount?.key === requestedChat.chatKey
+    ), 10, 300)).toBe(true);
+
+    requestedChat.onBack!();
+    expect(await waitFor(() => (
+      getAgentV2LocalState().screens.agent.openChatOnMount?.key !== requestedChat.chatKey
+    ), 10, 300)).toBe(true);
+    expect(getAgentV2LocalState().screens.agent.openChatOnMount).toBeUndefined();
+    expect(getAgentV2LocalState().screens.agent.openParentChatOnMount).toBeUndefined();
+  });
+
+  it('starts a suggestion requested from outside the Agent with its hint entry point, as the list does', async () => {
+    getActions().openAgent({ message: 'Swap tokens', hintEntryPoint: SWAP_HINT_ENTRY_POINT });
+    await mountChats();
+
+    expect(await waitFor(() => ChatMock.mock.calls.at(-1)?.[0].initialMessage === 'Swap tokens', 10, 300)).toBe(true);
+    expect(ChatMock.mock.calls.at(-1)![0].initialHintEntryPoint).toEqual(SWAP_HINT_ENTRY_POINT);
+  });
+
+  it('drops a chat requested before the Agent closes or another section opens', async () => {
+    getActions().openAgent({ message: 'What is TON?' });
+    await getPromiseActions().closeAgent();
+    expect(getGlobal().agentOpenRequest).toBeUndefined();
+    getActions().openAgent({ message: 'What is TON?' });
+    await getPromiseActions().openExplore();
+    expect(getGlobal().agentOpenRequest).toBeUndefined();
+
+    getActions().openAgent();
+    await mountChats();
+    await rafPromise();
+    await rafPromise();
+
+    expect(ChatMock).not.toHaveBeenCalled();
   });
 
   describe('before the Agent is allowed', () => {
@@ -1838,10 +2820,9 @@ describe('Agent chat state across mounts', () => {
 
     it('asks in a sheet at the first question, keeps the draft when closed and sends it once on Allow', async () => {
       await mountChats();
-      // The list shows at once, with News, nothing sent and no sheet
+      // The list shows at once, nothing sent and no sheet
       expect(getSheet().isOpen).toBe(false);
       expect(getInputBar().isDictationHeld).toBe(true);
-      expect(jest.mocked(AgentNewsRow)).toHaveBeenCalled();
 
       getInputBar().onInput('What is TON?');
       expect(await waitFor(() => InputBarMock.mock.calls.at(-1)?.[0].inputValue === 'What is TON?', 10, 300))
@@ -1926,10 +2907,56 @@ describe('Agent chat state across mounts', () => {
       expect(getOpenedQuestions()).toEqual(['Swap tokens']);
     });
 
-    it('opens News and a discussion, which asks before it sends, goes on once allowed and hears a close', async () => {
+    it('asks before a question requested from outside the Agent and sends it once on Allow', async () => {
+      getActions().openAgent({ message: 'What is TON?' });
       await mountChats();
-      jest.mocked(AgentNewsRow).mock.calls.at(-1)![0].onClick();
-      expect(await waitFor(() => FeedMock.mock.calls.length > 0, 10, 300)).toBe(true);
+      expect(await waitFor(() => getSheet().isOpen, 10, 300)).toBe(true);
+      expect(ChatMock).not.toHaveBeenCalled();
+
+      getSheet().onAllow();
+      expect(await waitFor(() => ChatMock.mock.calls.at(-1)?.[0].initialMessage === 'What is TON?', 10, 300))
+        .toBe(true);
+      await rafPromise();
+      expect(getOpenedQuestions()).toEqual(['What is TON?']);
+    });
+
+    it('returns to the search a question came from when the sheet closes without consent', async () => {
+      const suspendedAt = Date.now();
+      setGlobal({
+        ...getGlobal(),
+        search: {
+          isOpen: false, query: 'What is TON?', suspendedAt, resultScreen: 'agentChat', section: 'agent',
+        },
+      });
+      getActions().openAgent({ message: 'What is TON?' });
+      await mountChats();
+      expect(await waitFor(() => getSheet().isOpen, 10, 300)).toBe(true);
+
+      getSheet().onClose();
+
+      expect(await waitFor(() => Boolean(getGlobal().search?.isOpen), 10, 300)).toBe(true);
+      expect(getGlobal().search?.query).toBe('What is TON?');
+      expect(ChatMock).not.toHaveBeenCalled();
+    });
+
+    it('declines a request the consent sheet still asks for when the Agent goes', async () => {
+      await mountNews();
+      FeedMock.mock.calls.at(-1)![0].onOpenDiscussion({
+        eventId: 7, deliveredAt: '2026-10-21T09:00:00.000Z', headline: 'News', body: 'Body', sources: [],
+      });
+      expect(await waitFor(() => ChatMock.mock.calls.at(-1)?.[0].target?.kind === 'news', 10, 300)).toBe(true);
+      const send = jest.fn();
+      const decline = jest.fn();
+      ChatMock.mock.calls.at(-1)![0].onRequestConsent!(send, undefined, decline);
+      expect(await waitFor(() => getSheet().isOpen, 10, 300)).toBe(true);
+
+      TeactDOM.render(undefined, root);
+      expect(decline).toHaveBeenCalledTimes(1);
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it('opens News and a discussion, which asks before it sends, goes on once allowed and hears a close', async () => {
+      await mountNews();
       expect(FeedMock).toHaveBeenCalled();
 
       FeedMock.mock.calls.at(-1)![0].onOpenDiscussion({
@@ -1963,9 +2990,7 @@ describe('Agent chat state across mounts', () => {
     });
 
     it('hides the keyboard for the sheet and gives the field its focus back only after a send from it', async () => {
-      await mountChats();
-      jest.mocked(AgentNewsRow).mock.calls.at(-1)![0].onClick();
-      expect(await waitFor(() => FeedMock.mock.calls.length > 0, 10, 300)).toBe(true);
+      await mountNews();
       FeedMock.mock.calls.at(-1)![0].onOpenDiscussion({
         eventId: 7, deliveredAt: '2026-10-21T09:00:00.000Z', headline: 'News', body: 'Body', sources: [],
       });

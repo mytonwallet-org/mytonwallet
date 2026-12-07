@@ -20,12 +20,17 @@ private let minimumValueLabelWidth: CGFloat = 70
 private final class ChartDetailsRowView: UIView {
     let prefixLabel = UILabel()
     let titleLabel = UILabel()
+    let subtitleLabel = UILabel()
     let valueLabel = UILabel()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
 
         isUserInteractionEnabled = false
+
+        subtitleLabel.font = GraphTypography.captionFont
+        subtitleLabel.textAlignment = .left
+        subtitleLabel.numberOfLines = 1
 
         prefixLabel.font = GraphTypography.technicalCaptionBoldFont
         prefixLabel.textAlignment = .right
@@ -43,6 +48,7 @@ private final class ChartDetailsRowView: UIView {
 
         addSubview(prefixLabel)
         addSubview(titleLabel)
+        addSubview(subtitleLabel)
         addSubview(valueLabel)
     }
 
@@ -268,8 +274,14 @@ class ChartDetailsView: UIControl {
             labelHeight,
             ceil(rowView.titleLabel.sizeThatFits(CGSize(width: layoutMetrics.contentWidth, height: CGFloat.greatestFiniteMagnitude)).height)
         )
-        let rowHeight = max(labelHeight, titleHeight + labelSpacing * 2.0)
+        rowView.subtitleLabel.setTextColor(theme.chartDetailsTextColor.withAlphaComponent(0.5), animated: false)
+        rowView.subtitleLabel.setText(value.subtitle, animated: false)
+        let subtitleHeight = value.subtitle == nil ? 0 : labelHeight
+        let rowHeight = max(labelHeight, titleHeight + subtitleHeight + labelSpacing * 2.0)
         rowView.titleLabel.frame = CGRect(x: x, y: topOffset, width: layoutMetrics.contentWidth, height: titleHeight)
+        rowView.subtitleLabel.frame = CGRect(
+            x: x, y: topOffset + titleHeight, width: layoutMetrics.contentWidth, height: subtitleHeight
+        )
         x += layoutMetrics.contentWidth
 
         rowView.valueLabel.frame = CGRect(x: x, y: topOffset, width: layoutMetrics.valueLabelWidth, height: labelHeight)

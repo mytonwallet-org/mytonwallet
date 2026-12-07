@@ -32,10 +32,10 @@ describe('AgentV2IdentityService', () => {
 
     expect(calls.filter(({ url }) => url.endsWith('/device-token'))).toHaveLength(1);
     const issuanceBody = JSON.parse(calls[0].init?.body as string);
-    expect(issuanceBody).toEqual({ protocolVersion: 3, deviceId: DEVICE_ID });
+    expect(issuanceBody).toEqual({ protocolVersion: 4, deviceId: DEVICE_ID });
     expect(JSON.stringify(issuanceBody)).not.toContain(TOKEN_1);
     expect(calls.map(({ init }) => new Headers(init?.headers).get('Accept')))
-      .toEqual(Array(3).fill('application/json; agent-protocol=3'));
+      .toEqual(Array(3).fill('application/json; agent-protocol=4'));
   });
 
   it('performs one shared reissue after concurrent 401 responses', async () => {
@@ -136,7 +136,7 @@ describe('AgentV2IdentityService', () => {
       now: () => Date.parse('2026-07-16T00:00:00.000Z'),
     });
     const body = JSON.stringify({
-      protocolVersion: 3,
+      protocolVersion: 4,
       clientOperationId: '33333333-3333-4333-8333-333333333333',
     });
 
@@ -178,7 +178,7 @@ describe('AgentV2IdentityService', () => {
       now: () => Date.parse('2026-07-16T00:00:00.000Z'),
     });
     const body = JSON.stringify({
-      protocolVersion: 3,
+      protocolVersion: 4,
       clientOperationId: '22222222-2222-4222-8222-222222222222',
     });
 
@@ -202,13 +202,13 @@ describe('AgentV2IdentityService', () => {
 
   it('reads a server request to update the app as the non-retryable update code', async () => {
     await expect(decodeHttpError(jsonResponse({
-      protocolVersion: 3,
+      protocolVersion: 4,
       error: { code: 'client_update_required', retryable: false },
     }, 426))).resolves.toMatchObject({ status: 426, code: 'client_update_required', retryable: false });
   });
 
   it('preserves invalid HTTP response decoding instead of inventing service unavailability', async () => {
-    await expect(decodeHttpError(jsonResponse({ protocolVersion: 3, error: { code: 123 } }, 400)))
+    await expect(decodeHttpError(jsonResponse({ protocolVersion: 4, error: { code: 123 } }, 400)))
       .rejects.toThrow('Invalid Agent V2 contract');
     const invalidJson = new SyntaxError('Invalid JSON');
     await expect(decodeHttpError({ status: 400, json: () => Promise.reject(invalidJson) } as Response))
@@ -303,22 +303,21 @@ describe('AgentV2IdentityService', () => {
       .rejects.toThrow('Agent V2 identity is destroyed');
   });
 
-  it('keeps HTTP error metadata separate from the safe error message', async () => {
+  it.each([
+    { status: 503, error: { code: 'agent_capacity_exhausted', retryable: true, retryAfterMs: 2_500 } },
+    { status: 409, error: { code: 'support_ticket_open_elsewhere', retryable: false, threadId: DEVICE_ID } },
+  ] as const)('keeps HTTP $status error metadata separate from the safe error message', async (
+    { status, error: wireError },
+  ) => {
     const error = await decodeHttpError(jsonResponse({
-      protocolVersion: 3,
-      error: {
-        code: 'agent_capacity_exhausted',
-        retryable: true,
-        retryAfterMs: 2_500,
-      },
-    }, 503));
+      protocolVersion: 4,
+      error: wireError,
+    }, status));
 
     expect(error).toMatchObject({
-      status: 503,
-      code: 'agent_capacity_exhausted',
+      status,
+      ...wireError,
       message: 'Agent request failed.',
-      retryable: true,
-      retryAfterMs: 2_500,
     });
     expect(error.message).not.toContain(error.code);
   });
@@ -351,7 +350,7 @@ describe('AgentV2IdentityService', () => {
 
 function tokenResponse(deviceToken: string) {
   return {
-    protocolVersion: 3,
+    protocolVersion: 4,
     deviceId: DEVICE_ID,
     deviceToken,
     expiresAt: '2026-10-14T00:00:00.000Z',

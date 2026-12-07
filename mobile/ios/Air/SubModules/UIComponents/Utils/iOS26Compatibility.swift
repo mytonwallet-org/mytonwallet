@@ -1,6 +1,6 @@
 //
 //  iOS26Compatibility.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by nikstar on 24.10.2025.
 //

@@ -13,6 +13,7 @@ import WalletResources
 
 @MainActor
 final class TopTabsRestorationTests: XCTestCase {
+    private var previousConfig: ApiUpdate.UpdateConfig?
     private var previousTabIds: [AppTabId] = []
 
     override func invokeTest() {
@@ -31,7 +32,11 @@ final class TopTabsRestorationTests: XCTestCase {
             try makeMigrator().migrate(db)
             SettingsStore.liveValue.use(db: db)
             UIView.setAnimationsEnabled(false)
-            previousTabIds = AppTabManager.shared.orderedTabIds
+            previousConfig = ConfigStore.shared.config
+            ConfigStore.shared.config = try JSONDecoder().decode(ApiUpdate.UpdateConfig.self, from: Data(#"{"isFuturesEnabled":true}"#.utf8))
+            AppTabManager.shared.updateFuturesAvailability()
+            AppTabManager.shared.updateAddonAvailability()
+            previousTabIds = AppTabManager.shared.configuredTabIds
             AppTabManager.shared.resetToDefault()
         }
     }
@@ -39,14 +44,65 @@ final class TopTabsRestorationTests: XCTestCase {
     override func tearDown() {
         MainActor.assumeIsolated {
             AppTabManager.shared.setTabIds(previousTabIds)
+            ConfigStore.shared.config = previousConfig
+            AppTabManager.shared.updateFuturesAvailability()
+            AppTabManager.shared.updateAddonAvailability()
             SettingsStore.liveValue.clean()
             UIView.setAnimationsEnabled(true)
         }
         super.tearDown()
     }
 
+    func testConfigRemovalHidesSelectedFuturesAndRestoresItsTabOrderWhenEnabled() {
+        let enabledConfig = ConfigStore.shared.config
+        let tabs = AppTabManager.shared
+        tabs.setTabIds([.futures, .wallet, .market, .agent, .explore, .settings])
+        let root = TopTabsRootViewController()
+        root.loadViewIfNeeded()
+        XCTAssertEqual(root.currentTabId, .futures)
+
+        ConfigStore.shared.config = nil
+        AppTabManager.shared.updateFuturesAvailability()
+        root.applyTabConfiguration(tabs.orderedTabIds)
+        XCTAssertEqual(root.currentTabId, .wallet)
+        XCTAssertFalse(root.selectTab(.futures, animated: false))
+        XCTAssertFalse(tabs.orderedTabIds.contains(.futures))
+
+        ConfigStore.shared.config = enabledConfig
+        AppTabManager.shared.updateFuturesAvailability()
+        root.applyTabConfiguration(tabs.orderedTabIds)
+        XCTAssertEqual(tabs.orderedTabIds.first, .futures)
+        XCTAssertTrue(root.selectTab(.futures, animated: false))
+    }
+
+    func testWithdrawingFuturesDismissesTheModalForAHiddenTab() async throws {
+        AppTabManager.shared.setTabIds(AppTabManager.shared.orderedTabIds.filter { $0 != .futures })
+        final class Presenter: UIViewController {
+            var modal: UIViewController?
+            var finishPresentation: (() -> Void)?
+            override var presentedViewController: UIViewController? { modal }
+            override func present(_ controller: UIViewController, animated: Bool, completion: (() -> Void)? = nil) {
+                modal = controller
+                finishPresentation = completion
+            }
+            override func dismiss(animated: Bool, completion: (() -> Void)? = nil) {
+                modal = nil
+                completion?()
+            }
+        }
+        let presenter = Presenter()
+        for _ in 0..<50 where !PerpsStore.shared.isSupported { try await Task.sleep(for: .milliseconds(10)) }
+        presentTabModally(.futures, from: presenter, makePath: { _ in [] })
+        XCTAssertNotNil(presenter.presentedViewController)
+        ConfigStore.shared.config = nil
+        for _ in 0..<50 where PerpsStore.shared.isSupported { try await Task.sleep(for: .milliseconds(10)) }
+        presenter.finishPresentation?()
+        XCTAssertFalse(PerpsStore.shared.isSupported)
+        XCTAssertNil(presenter.presentedViewController)
+    }
+
     func testSelectingTabBeforeFirstViewLoad() {
-        for id in [AppTabId.wallet, .market, .agent, .explore] {
+        for id in [AppTabId.wallet, .market, .news, .futures, .agent, .explore] {
             let root = TopTabsRootViewController()
             XCTAssertFalse(root.isViewLoaded)
 
@@ -187,19 +243,22 @@ final class TopTabsRestorationTests: XCTestCase {
         }
     }
 
-    func testDigestFeedOpensBeforeNavigationIsInAWindow() {
+    /// A digest's notification opens the News tab at the digest, with nothing pushed over it
+    func testDigestFeedOpensBeforeNavigationIsInAWindow() throws {
         let root = TopTabsRootViewController()
         let navigation = WNavigationController(rootViewController: root)
         navigation.loadViewIfNeeded()
         defer { navigation.setViewControllers([], animated: false) }
         XCTAssertNil(navigation.viewIfLoaded?.window)
         root.showAgentNewsFeed(digestId: "en:2026-11-08T18:00:00.000Z")
-        XCTAssertEqual(root.currentTabId, .agent)
-        XCTAssertEqual(navigation.viewControllers.count, 2)
-        XCTAssertTrue(navigation.topViewController is AgentNewsFeedVC)
+        XCTAssertEqual(root.currentTabId, .news)
+        XCTAssertEqual(navigation.viewControllers.count, 1)
+        XCTAssertTrue(root.visibleContentProviderViewController is AgentNewsTabVC)
     }
 
-    func testTabMenuTracksAvailableTabsAndTheirOrder() throws {
+    func testTabMenuTracksTheShownTabsAndTheirOrder() throws {
+        // `tearDown` restores the tabs this test changes
+        let tabs = AppTabManager.shared
         let root = TopTabsRootViewController()
         root.loadViewIfNeeded()
         let header = try XCTUnwrap(root.navigationItem.titleView)
@@ -209,8 +268,6 @@ final class TopTabsRestorationTests: XCTestCase {
         }
         let control = try XCTUnwrap(findControl(in: header))
         let provider = try XCTUnwrap(control.longPressContextMenuProvider)
-        let originalItems = control.model.items
-        defer { control.model.setItems(originalItems) }
 
         func getMenuActions() -> [ContextMenuAction] {
             provider.makeConfiguration().rootPage.items.compactMap {
@@ -218,20 +275,25 @@ final class TopTabsRestorationTests: XCTestCase {
                 return action
             }
         }
+        func assertMenu(shows ids: [AppTabId], line: UInt = #line) {
+            XCTAssertEqual(getMenuActions().map(\.id), ids.map { "tab_menu_\($0.rawValue)" }, line: line)
+            XCTAssertEqual(getMenuActions().map(\.title), control.model.items.map(\.title), line: line)
+        }
 
-        XCTAssertFalse(getMenuActions().contains { $0.id == "tab_menu_futures" })
-        XCTAssertTrue(getMenuActions().contains { $0.id == "tab_menu_agent" })
-        let withoutAgent = originalItems.filter { $0.id != AppTabId.agent.rawValue }
-        control.model.setItems(withoutAgent)
-        XCTAssertEqual(getMenuActions().map(\.id), withoutAgent.map { "tab_menu_\($0.id)" })
-        XCTAssertEqual(getMenuActions().map(\.title), withoutAgent.map(\.title))
-        XCTAssertFalse(getMenuActions().contains { $0.id == "tab_menu_agent" })
+        let shownIds = tabs.toolbarTabIds
+        XCTAssertTrue(shownIds.contains(.futures))
+        assertMenu(shows: shownIds)
 
-        let reorderedItems = Array(originalItems.reversed())
-        control.model.setItems(reorderedItems)
-        XCTAssertEqual(getMenuActions().map(\.id), reorderedItems.map { "tab_menu_\($0.id)" })
-        XCTAssertEqual(getMenuActions().map(\.title), reorderedItems.map(\.title))
-        XCTAssertTrue(getMenuActions().contains { $0.id == "tab_menu_agent" })
+        let withoutFutures = shownIds.filter { $0 != .futures }
+        // The adaptive root passes each change on to the top tabs, which this bare root has to be given
+        tabs.setTabIds(withoutFutures + [.settings])
+        root.applyTabConfiguration(tabs.orderedTabIds)
+        assertMenu(shows: withoutFutures)
+
+        let reversedIds = Array(shownIds.reversed())
+        tabs.setTabIds(reversedIds + [.settings])
+        root.applyTabConfiguration(tabs.orderedTabIds)
+        assertMenu(shows: reversedIds)
     }
 
     func testFuturesRootReplacesItsAccountScopedContentWhenWalletChanges() async throws {
@@ -386,10 +448,16 @@ final class TopTabsRestorationTests: XCTestCase {
         XCTAssertTrue(root.selectTab(.agent, animated: false))
 
         // Wallet is dragged past Agent
-        menuPage.onReorder?(0, 2)
+        menuPage.onReorder?(0, 4)
 
-        XCTAssertEqual(AppTabManager.shared.orderedTabIds, [.market, .agent, .wallet, .explore, .settings])
-        XCTAssertEqual(control.model.items.map(\.id), [AppTabId.market, .agent, .wallet, .explore].map(\.rawValue))
+        XCTAssertEqual(
+            AppTabManager.shared.orderedTabIds,
+            [.market, .news, .futures, .agent, .wallet, .explore, .settings]
+        )
+        XCTAssertEqual(
+            control.model.items.map(\.id),
+            [AppTabId.market, .news, .futures, .agent, .wallet, .explore].map(\.rawValue)
+        )
         XCTAssertEqual(root.currentTabId, .agent)
         XCTAssertTrue(root.visibleContentProviderViewController is AgentThreadListVC)
 
@@ -400,8 +468,8 @@ final class TopTabsRestorationTests: XCTestCase {
 
     /// Top Tabs shows a page left out of the user's order after the others, and the menu's drags still reorder the rest
     @available(iOS 17.0, *)
-    func testTabMenuReordersTheTabsWhileAPageIsLeftOutOfTheOrder() throws {
-        AppTabManager.shared.setTabIds([.wallet, .market, .explore, .settings])
+    func testTabMenuReordersTheShownTabs() throws {
+        AppTabManager.shared.setTabIds([.wallet, .market, .futures, .explore, .settings])
         let adaptive = AdaptiveRootViewController()
         adaptive.traitOverrides.horizontalSizeClass = .compact
         adaptive.loadViewIfNeeded()
@@ -415,15 +483,15 @@ final class TopTabsRestorationTests: XCTestCase {
         let control = try XCTUnwrap(findControl(in: try XCTUnwrap(root.navigationItem.titleView)))
         let menuPage = try XCTUnwrap(control.longPressContextMenuProvider).makeConfiguration().rootPage
 
-        // Explore is dragged to the first place, over the Agent page shown after it
-        menuPage.onReorder?(2, 0)
+        // Explore is dragged to the first place, and News and Agent, which the order leaves out, stay hidden
+        menuPage.onReorder?(3, 0)
 
-        XCTAssertEqual(AppTabManager.shared.orderedTabIds, [.explore, .wallet, .market, .settings])
-        XCTAssertEqual(control.model.items.map(\.id), [AppTabId.explore, .wallet, .market, .agent].map(\.rawValue))
+        XCTAssertEqual(AppTabManager.shared.orderedTabIds, [.explore, .wallet, .market, .futures, .settings])
+        XCTAssertEqual(control.model.items.map(\.id), [AppTabId.explore, .wallet, .market, .futures].map(\.rawValue))
     }
 
     @available(iOS 17.0, *)
-    func testAgentRemainsSelectableWhenExcludedFromSidebarOrder() throws {
+    func testHiddenAgentIsNotSelectable() throws {
         AppTabManager.shared.setTabIds([.wallet, .market, .explore, .settings])
         let adaptive = AdaptiveRootViewController()
         adaptive.traitOverrides.horizontalSizeClass = .compact
@@ -431,10 +499,9 @@ final class TopTabsRestorationTests: XCTestCase {
         let navigation = try XCTUnwrap(adaptive.children.first as? WNavigationController)
         let root = try XCTUnwrap(navigation.viewControllers.first as? TopTabsRootViewController)
 
-        XCTAssertTrue(root.selectTab(.agent))
+        XCTAssertFalse(root.selectTab(.agent))
 
-        XCTAssertEqual(root.currentTabId, .agent)
-        XCTAssertTrue(root.visibleContentProviderViewController is AgentThreadListVC)
+        XCTAssertEqual(root.currentTabId, .wallet)
     }
 
     func testSelectingSettingsBeforeFirstViewLoad() {
@@ -481,6 +548,7 @@ final class TopTabsRestorationTests: XCTestCase {
         let state = try XCTUnwrap(AdaptiveRootNavigationState(viewController: navigation))
 
         XCTAssertNil(state.navigationStacks[.market])
+        XCTAssertNil(state.navigationStacks[.futures])
         XCTAssertNil(state.navigationStacks[.agent])
         XCTAssertNil(state.navigationStacks[.explore])
         XCTAssertNil(state.navigationStacks[.settings])
@@ -514,14 +582,12 @@ final class TopTabsRestorationTests: XCTestCase {
         window.layoutIfNeeded()
         // Even prepared pages must not force new roots in the destination layout.
         let pager = try XCTUnwrap(root.children.first as? WPagerViewController)
-        pager.prepareNextPage()
-        pager.prepareNextPage()
-        pager.prepareNextPage()
-        pager.prepareNextPage()
+        for _ in 1..<AppTabManager.shared.toolbarTabIds.count { pager.prepareNextPage() }
         let destination = UIViewController()
         root.setNavigationPath([destination], for: .wallet)
         let state = try XCTUnwrap(AdaptiveRootNavigationState(viewController: navigation))
         XCTAssertNotNil(state.navigationStacks[.market])
+        XCTAssertNotNil(state.navigationStacks[.futures])
         XCTAssertNotNil(state.navigationStacks[.agent])
         XCTAssertNotNil(state.navigationStacks[.explore])
 
@@ -535,6 +601,7 @@ final class TopTabsRestorationTests: XCTestCase {
         XCTAssertTrue(stack.first === home)
         XCTAssertTrue(stack.last === destination)
         XCTAssertNil(split.takeNavigationStack(for: .market, keepingRoot: true))
+        XCTAssertNil(split.takeNavigationStack(for: .futures, keepingRoot: true))
         XCTAssertNil(split.takeNavigationStack(for: .agent, keepingRoot: true))
         XCTAssertNil(split.takeNavigationStack(for: .explore, keepingRoot: true))
         XCTAssertNil(split.takeNavigationStack(for: .settings, keepingRoot: true))
@@ -558,13 +625,45 @@ final class TopTabsRestorationTests: XCTestCase {
     }
 
     @available(iOS 17.0, *)
+    func testMigrationPreservesOpenNewsDiscussionColumn() throws {
+        let split = SplitRootViewController()
+        split.loadViewIfNeeded()
+        split.applyTabConfiguration(AppTabManager.shared.orderedTabIds)
+        split.select(tab: .news)
+        let news = try XCTUnwrap(split.searchNavigationController?.viewControllers.first as? AgentNewsTabVC)
+        news.traitOverrides.horizontalSizeClass = .regular
+        news.view.frame = CGRect(x: 0, y: 0, width: 1000, height: 800)
+        let discussion = UIViewController()
+        XCTAssertTrue(news.showDiscussion(discussion))
+        let detail = UIViewController()
+        try XCTUnwrap(discussion.navigationController).pushViewController(detail, animated: false)
+
+        let state = try XCTUnwrap(AdaptiveRootNavigationState(viewController: split))
+        let root = TopTabsRootViewController()
+        let navigation = WNavigationController(rootViewController: root)
+        state.apply(to: navigation, layout: .tab)
+
+        XCTAssertEqual(root.currentTabId, .news)
+        XCTAssertTrue(navigation.topViewController === detail)
+        XCTAssertTrue(navigation.popViewController(animated: false) === detail)
+        XCTAssertTrue(navigation.topViewController === discussion)
+        XCTAssertNil(discussion.navigationItem.leftBarButtonItem)
+    }
+
+    @available(iOS 17.0, *)
     func testLayoutRoundTripPreservesSelectedTabAndNavigationPaths() throws {
-        for selectedTab in [AppTabId.wallet, .market, .agent, .explore, .settings] {
+        try assertLayoutRoundTripPreservesSelectedTabAndNavigationPaths(tabs: [.wallet, .market, .news, .futures, .agent, .explore, .settings])
+    }
+
+    /// Every tab of `tabs`, selected in turn, keeps its selection and every tab's path through compact and regular layouts
+    @available(iOS 17.0, *)
+    func assertLayoutRoundTripPreservesSelectedTabAndNavigationPaths(tabs: [AppTabId]) throws {
+        for selectedTab in tabs {
             let adaptive = AdaptiveRootViewController()
             adaptive.traitOverrides.horizontalSizeClass = .regular
             adaptive.loadViewIfNeeded()
             let split = try XCTUnwrap(adaptive.children.first as? SplitRootViewController)
-            let paths = Dictionary(uniqueKeysWithValues: [AppTabId.wallet, .market, .agent, .explore, .settings].map {
+            let paths = Dictionary(uniqueKeysWithValues: tabs.map {
                 ($0, [UIViewController(), UIViewController()])
             })
             for (id, path) in paths {
@@ -607,10 +706,8 @@ final class TopTabsRestorationTests: XCTestCase {
         let navigation = try XCTUnwrap(adaptive.children.first as? WNavigationController)
         let root = try XCTUnwrap(navigation.viewControllers.first as? TopTabsRootViewController)
         let pager = try XCTUnwrap(root.children.first as? WPagerViewController)
-        pager.prepareNextPage()
-        pager.prepareNextPage()
-        pager.prepareNextPage()
-        XCTAssertEqual(pager.children.count, 4)
+        for _ in 1..<AppTabManager.shared.toolbarTabIds.count { pager.prepareNextPage() }
+        XCTAssertEqual(pager.children.count, AppTabManager.shared.toolbarTabIds.count)
         let destination = UIViewController()
         root.setNavigationPath([destination], for: .explore)
         root.selectTab(.explore)
@@ -675,7 +772,7 @@ final class TopTabsRestorationTests: XCTestCase {
         for (left, right) in [(0.0, 0.0), (84, 0), (0, 84), (0, 0)] {
             root.additionalSafeAreaInsets.left = left
             root.additionalSafeAreaInsets.right = right
-            for tab in [AppTabId.wallet, .agent, .explore, .wallet, .market] {
+            for tab in [AppTabId.wallet, .agent, .futures, .explore, .wallet, .market] {
                 root.selectTab(tab)
                 window.layoutIfNeeded()
                 try await Task.sleep(for: .milliseconds(100))

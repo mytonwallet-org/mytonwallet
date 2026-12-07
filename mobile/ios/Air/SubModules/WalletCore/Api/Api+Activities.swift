@@ -6,8 +6,8 @@ import WalletCoreTypes
 
 extension Api {
     
-    public static func fetchPastActivities(accountId: String, limit: Int, tokenSlug: String?, toTimestamp: Int64?) async throws -> ApiActivitySliceResult {
-        try await bridge.callApi("fetchPastActivities", accountId, limit, tokenSlug, toTimestamp, decoding: ApiActivitySliceResult.self)
+    public static func fetchPastActivities(accountId: String, limit: Int, tokenId: String?, toTimestamp: Int64?) async throws -> ApiActivitySliceResult {
+        try await bridge.callApi("fetchPastActivities", accountId, limit, tokenId, toTimestamp, decoding: ApiActivitySliceResult.self)
     }
     
     public static func decryptComment(accountId: String, activity: ApiTransactionActivity, enclaveToken: EnclaveToken?) async throws -> String {

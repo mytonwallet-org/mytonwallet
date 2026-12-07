@@ -33,25 +33,24 @@ private let log = Log("OnchainSwapEstimateEngine")
             guard let fromAddress = account.getAddress(chain: selling.token.chain) else {
                 throw SdkError.unexpected(message: "Missing account address")
             }
-            let toncoinBalance = account.balances[TONCOIN_SLUG].flatMap { MDouble.forBigInt($0, decimals: 9) }
+            let toncoinBalance = account.balances[TONCOIN_TOKEN_ID].flatMap { MDouble.forBigInt($0, decimals: 9) }
             let isFromAmountMax = changedFrom == .selling && input.isMaxAmount
-            let shouldTryDiesel: Bool = if let currentNetworkFee = input.previousNetworkFee,
-                                           let nativeBalance = account.balances[selling.token.nativeTokenSlug],
-                                           let nativeToken = TokenStore.tokens[selling.token.nativeTokenSlug] {
-                nativeBalance < currentNetworkFee.bigintAmount(decimals: nativeToken.decimals)
-            } else {
-                false
-            }
+            let balance = account.balances[selling.token.tokenId]
+            let nativeToken = selling.token.chain.nativeToken
+            let nativeBalance = account.balances[nativeToken.tokenId] ?? 0
+            let shouldTryDiesel = input.previousNetworkFee.map {
+                nativeBalance < $0.bigintAmount(decimals: nativeToken.decimals)
+            } ?? false
             let requestFromAmount: MDouble? = if isFromAmountMax {
-                account.balances[selling.token.slug].flatMap { MDouble.forBigInt($0, decimals: selling.token.decimals) }
+                balance.flatMap { MDouble.forBigInt($0, decimals: selling.token.decimals) }
             } else if changedFrom == .selling {
                 MDouble.forBigInt(selling.amount, decimals: selling.token.decimals)
             } else {
                 nil
             }
             let request = ApiSwapEstimateRequest(
-                from: selling.token.swapIdentifier,
-                to: buying.token.swapIdentifier,
+                from: selling.token.tokenId,
+                to: buying.token.tokenId,
                 slippage: input.slippage,
                 fromAmount: requestFromAmount,
                 toAmount: changedFrom == .buying ? MDouble.forBigInt(buying.amount, decimals: buying.token.decimals) : nil,
@@ -65,13 +64,13 @@ private let log = Log("OnchainSwapEstimateEngine")
                 nativeBalance: account.getNativeBalanceForEstimate(chain: selling.token.chain)
             )
 
-            let response = try await SwapQuoteDiagnostics.step("quote") {
-                try await fetchEstimate(account.id, request)
+            let response: ApiSwapEstimateResponse
+            if isFromAmountMax, selling.token.chain.isEvm, !selling.token.isNative, let balance {
+                response = try await fetchTokenMaxEstimate(request, input: input, balance: balance, nativeBalance: nativeBalance)
+            } else {
+                response = try await fetchQuote(request, accountId: account.id)
             }
-            SwapQuoteDiagnostics.received(response)
-            try Task.checkCancellation()
-            if case .error(let error) = response {
-                if isSwapEstimateRateLimited(error) { throw error }
+            if case .error = response {
                 return SwapEstimateResult(changedFrom: input.inputSource, response: response)
             }
             if case .cex(let swapEstimate) = response {
@@ -161,5 +160,62 @@ private let log = Log("OnchainSwapEstimateEngine")
                 estimateIssue: swapEstimateIssue(from: error)
             )
         }
+    }
+
+    private func fetchTokenMaxEstimate(
+        _ request: ApiSwapEstimateRequest, input: SwapEstimateInput, balance: BigInt, nativeBalance: BigInt
+    ) async throws -> ApiSwapEstimateResponse {
+        let decimals = input.selling.token.decimals
+        let previousFee = request.shouldTryDiesel == true ? input.previousDieselFee?.bigintAmount(decimals: decimals) ?? 0 : 0
+        var budget = previousFee < balance ? balance - previousFee : balance
+        var request = request
+        var needsSmallerQuote = false
+
+        // A changed reserve needs a fresh quote for the adjusted input
+        for attempt in 1...2 {
+            request.fromAmount = MDouble.forBigInt(budget, decimals: decimals)
+            let response: ApiSwapEstimateResponse
+            do {
+                response = try await fetchQuote(request, accountId: input.accountId)
+            } catch where needsSmallerQuote && isSwapEstimateRateLimited(error) {
+                // A rate limit usually preserves the last quote, but its input can no longer cover the fee
+                throw ApiAnyDisplayError.insufficientBalance
+            }
+            let quotedAmount: BigInt
+            let fee: BigInt
+            switch response {
+            case .dex(let quote):
+                quotedAmount = quote.fromAmount.bigintAmount(decimals: decimals)
+                let networkFee = quote.networkFee.bigintAmount(decimals: input.selling.token.chain.nativeToken.decimals)
+                if quote.dieselStatus == .available, nativeBalance < networkFee {
+                    guard let diesel = quote.dieselFee else { throw ApiAnyDisplayError.serverError }
+                    fee = diesel.bigintAmount(decimals: decimals)
+                } else {
+                    fee = 0
+                }
+            case .cex(let quote):
+                quotedAmount = quote.fromAmount.bigintAmount(decimals: decimals)
+                fee = 0
+            case .error:
+                return response
+            }
+            let spendable = balance - fee
+            guard spendable > 0 else { throw ApiAnyDisplayError.insufficientBalance }
+            needsSmallerQuote = quotedAmount > spendable
+            let canIncreaseInput = quotedAmount == budget && budget < spendable
+            if !needsSmallerQuote, !canIncreaseInput || attempt == 2 {
+                return response
+            }
+            budget = spendable
+        }
+        throw ApiAnyDisplayError.insufficientBalance
+    }
+
+    private func fetchQuote(_ request: ApiSwapEstimateRequest, accountId: String) async throws -> ApiSwapEstimateResponse {
+        let response = try await SwapQuoteDiagnostics.step("quote") { try await fetchEstimate(accountId, request) }
+        SwapQuoteDiagnostics.received(response)
+        try Task.checkCancellation()
+        if case .error(let error) = response, isSwapEstimateRateLimited(error) { throw error }
+        return response
     }
 }

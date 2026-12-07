@@ -42,6 +42,8 @@ export type TransitionProps = {
   className?: string;
   slideClassName?: string;
   withSwipeControl?: boolean;
+  /** Takes the slides out of the focus order and the accessibility tree, e.g. while another layer covers them */
+  isInert?: boolean;
   onStart?: NoneToVoidFunction;
   onStop?: NoneToVoidFunction;
   onContainerClick?: NoneToVoidFunction;
@@ -60,7 +62,9 @@ const CLASSES = {
 };
 
 export const ACTIVE_SLIDE_CLASS_NAME = CLASSES.active;
+export const FROM_SLIDE_CLASS_NAME = CLASSES.from;
 export const TO_SLIDE_CLASS_NAME = CLASSES.to;
+export const INACTIVE_SLIDE_CLASS_NAME = CLASSES.inactive;
 
 function Transition({
   ref,
@@ -81,6 +85,7 @@ function Transition({
   className,
   slideClassName,
   withSwipeControl,
+  isInert,
   onStart,
   onStop,
   onContainerClick,
@@ -102,6 +107,7 @@ function Transition({
   const forceUpdate = useForceUpdate();
   const isAnimatingRef = useRef(false);
   const isSwipeJustCancelledRef = useRef(false);
+  const inertSlideRef = useRef<HTMLElement>();
 
   const hasActiveKeyChanged = prevActiveKey !== undefined && activeKey !== prevActiveKey;
 
@@ -147,16 +153,19 @@ function Transition({
       return;
     }
 
-    const childElements = Array.from(container.children) as HTMLElement[];
-    childElements.forEach((el) => {
-      addExtraClass(el, CLASSES.slide);
+    childNodes.forEach((node, key) => {
+      if (!(node instanceof HTMLElement) || getIsWrapped(key, renderCount, shouldWrap, wrapExceptionKey)) return;
+
+      addExtraClass(node, CLASSES.slide);
 
       if (slideClassName) {
         slideClassName.split(/\s+/).forEach((token) => {
-          addExtraClass(el, token);
+          addExtraClass(node, token);
         });
       }
     });
+
+    const childElements = Array.from(container.children) as HTMLElement[];
 
     if (!hasActiveKeyChanged) {
       if (isAnimatingRef.current) {
@@ -221,6 +230,7 @@ function Transition({
         }
       });
 
+      setInertSlide(inertSlideRef);
       cleanup();
 
       return;
@@ -234,6 +244,8 @@ function Transition({
         toggleExtraClass(node, CLASSES.inactive, i !== prevActiveIndex && i !== activeIndex);
       }
     });
+
+    setInertSlide(inertSlideRef, childNodes[prevActiveIndex]);
 
     isAnimatingRef.current = true;
     const endHeavyAnimation = beginHeavyAnimation();
@@ -263,6 +275,8 @@ function Transition({
             toggleExtraClass(node, CLASSES.inactive, i !== activeIndex);
           }
         });
+
+        setInertSlide(inertSlideRef);
 
         if (shouldRestoreHeight) {
           if (activeElement) {
@@ -314,6 +328,8 @@ function Transition({
     onStart,
     onStop,
     renderCount,
+    shouldWrap,
+    wrapExceptionKey,
     shouldRestoreHeight,
     shouldCleanup,
     slideClassName,
@@ -362,8 +378,18 @@ function Transition({
       ? render(key === activeKey, key === prevActiveKey, key, activeKey)
       : render;
 
-    return (shouldWrap && key !== wrapExceptionKey) || asFastList
-      ? <div key={key} teactOrderKey={key} onScroll={isScrollOnWrap ? onScroll : undefined}>{rendered}</div>
+    // The content runs its layout effects before this component and may look for the slide classes
+    return getIsWrapped(key, renderCount, shouldWrap, wrapExceptionKey)
+      ? (
+        <div
+          key={key}
+          teactOrderKey={key}
+          className={buildClassName(CLASSES.slide, slideClassName)}
+          onScroll={isScrollOnWrap ? onScroll : undefined}
+        >
+          {rendered}
+        </div>
+      )
       : rendered;
   });
 
@@ -375,6 +401,7 @@ function Transition({
       id={id}
       data-testid={testId}
       className={buildClassName('Transition', className)}
+      inert={isInert}
       teactFastList={asFastList}
     >
       {contents}
@@ -383,6 +410,27 @@ function Transition({
 }
 
 export default Transition;
+
+function getIsWrapped(key: number, renderCount?: number, shouldWrap = false, wrapExceptionKey?: number) {
+  return !renderCount || (shouldWrap && key !== wrapExceptionKey);
+}
+
+/** Makes `slide` inert in place of the slide made inert before; a slide already inert by its own props is left alone */
+function setInertSlide(inertSlideRef: { current: HTMLElement | undefined }, slide?: ChildNode) {
+  const prevSlide = inertSlideRef.current;
+  if (slide === prevSlide) {
+    return;
+  }
+
+  if (prevSlide) {
+    prevSlide.inert = false;
+  }
+
+  inertSlideRef.current = slide instanceof HTMLElement && !slide.inert ? slide : undefined;
+  if (inertSlideRef.current) {
+    inertSlideRef.current.inert = true;
+  }
+}
 
 function performSlideOptimized(
   shouldDisableAnimation: boolean,

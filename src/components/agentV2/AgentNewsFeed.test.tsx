@@ -1,21 +1,19 @@
-import React, { requestAfterRender, type VirtualElementComponent } from '../../lib/teact/teact';
+import React, { requestAfterRender } from '../../lib/teact/teact';
 import TeactDOM from '../../lib/teact/teact-dom';
 
 import type {
   AgentNewsFeedDigestV2, AgentNewsFeedItemV2, AgentNewsFeedLocaleV2, AgentNewsFeedPageV2,
 } from '../../api/agentV2/protocol/types';
-import type { AgentConversationMessageContext } from '../agent/AgentConversationShell';
 import type { AgentNewsFeedEntry } from './agentNewsFeedItems';
 import type { AgentNewsFeedView } from './agentNewsFeedView';
 
+import { getAgentV2LocalState } from '../../util/agent/agentV2LocalState';
 import { publishAgentV2Update } from '../../util/agentV2Updates';
-import { formatTime } from '../../util/dateFormat';
+import * as animateScrollModule from '../../util/animateScroll';
 import Deferred from '../../util/Deferred';
 import { pause, waitFor } from '../../util/schedulers';
 import { callApi } from '../../api';
-import { getAgentDigestTime, setAgentDigestTime, subscribeToAgentDigestTime } from './agentDigestTime';
 import { mergeAgentNewsFeedEntries } from './agentNewsFeedItems';
-import { getAgentNewsFeedView, setAgentNewsFeedView, subscribeToAgentNewsFeedView } from './agentNewsFeedView';
 import {
   getAgentNewsDigestsReadThrough,
   getAgentNewsReadThrough,
@@ -24,7 +22,6 @@ import {
 } from './agentNewsReadState';
 import useAgentNewsFeed from './useAgentNewsFeed';
 
-import AgentConversationShell from '../agent/AgentConversationShell';
 import AgentNewsFeed from './AgentNewsFeed';
 
 const mockOpenMediaViewer = jest.fn();
@@ -47,20 +44,6 @@ jest.mock('../../hooks/useLang', () => ({
     value ? `${key} ${Object.values(value).join(' ')}` : key
   ), { code: 'en' }),
 }));
-jest.mock('../agent/AgentConversationShell', () => ({
-  __esModule: true,
-  default: jest.fn(() => undefined),
-}));
-// The sheet's content shows in place, without the modal's portal and gestures
-jest.mock('../ui/Modal', () => {
-  const { createElement } = jest.requireActual('../../lib/teact/teact');
-  return {
-    __esModule: true,
-    default: ({ isOpen, title, children }: { isOpen?: boolean; title?: string; children: unknown }) => (
-      isOpen ? createElement('div', { 'data-modal': true }, createElement('h2', undefined, title), children) : undefined
-    ),
-  };
-});
 
 const ITEMS: AgentNewsFeedItemV2[] = [2, 3].map((eventId) => ({
   eventId,
@@ -74,370 +57,761 @@ const DIGEST: AgentNewsFeedDigestV2 = {
   id: 'digest', deliveredAt: '2026-10-22T21:00:00.000Z', total: 5,
   top: [{ eventId: 2, headline: 'News 2' }, { eventId: 3, headline: 'News 3' }],
 };
-const MESSAGE_CONTEXT: AgentConversationMessageContext = {
-  shouldAnimateTextStreaming: false,
-  isJustAdded: false,
-  onEditMessage: jest.fn(),
-  onReportMessage: jest.fn(),
-  onTextRevealProgress: jest.fn(),
-  onRequestLiveTail: jest.fn(),
+const POST_SELECTOR = '[data-agent-news-stream-post]';
+// Delivered at noon, on the same day in any time zone of the test
+const DIGEST_2: AgentNewsFeedDigestV2 = {
+  id: 'digest-2', deliveredAt: '2026-10-23T12:00:00.000Z', total: 1, top: [{ eventId: 3, headline: 'News 3' }],
 };
-
-const shellMock = jest.mocked(AgentConversationShell);
+const NOON_DIGEST: AgentNewsFeedDigestV2 = { ...DIGEST, deliveredAt: '2026-10-22T12:00:00.000Z' };
 
 describe('AgentNewsFeed', () => {
   let root: HTMLDivElement;
-  let cardRoot: HTMLDivElement;
   let portals: HTMLDivElement;
+  let observers: { callback: IntersectionObserverCallback; targets: Element[] }[];
+  const OriginalIntersectionObserver = global.IntersectionObserver;
+
+  // A post measures its lines to fold its text, which jsdom lays out none of
+  beforeAll(() => {
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      value: () => [],
+    });
+  });
+
+  afterAll(() => {
+    delete (Range.prototype as Partial<Range>).getClientRects;
+  });
 
   beforeEach(() => {
-    shellMock.mockClear();
+    observers = [];
+    global.IntersectionObserver = class {
+      targets: Element[] = [];
+
+      constructor(callback: IntersectionObserverCallback) {
+        observers.push({ callback, targets: this.targets });
+      }
+
+      observe(target: Element) {
+        this.targets.push(target);
+      }
+
+      unobserve() {}
+
+      disconnect() {
+        this.targets.length = 0;
+      }
+    } as unknown as typeof IntersectionObserver;
     root = document.createElement('div');
-    cardRoot = document.createElement('div');
     portals = document.createElement('div');
     portals.id = 'portals';
-    document.body.append(root, cardRoot, portals);
+    document.body.append(root, portals);
   });
 
   afterEach(() => {
-    TeactDOM.render(undefined, cardRoot);
     TeactDOM.render(undefined, root);
     root.remove();
-    cardRoot.remove();
     portals.remove();
-    setAgentDigestTime({ hour: 21, minute: 0 });
+    global.IntersectionObserver = OriginalIntersectionObserver;
     localStorage.clear();
+    getAgentV2LocalState().newsFeedAnchorOnMount = {};
+    mockOpenMediaViewer.mockClear();
   });
 
-  it('shows the news as the messages of a chat without a field, a date line for each day', () => {
-    const onLoadMore = jest.fn();
+  it('shows the news newest first, as posts, each day under its line', async () => {
+    // Just after noon, on the same day in any time zone of the test
+    const items = ITEMS.map((item) => ({ ...item, deliveredAt: item.deliveredAt.replace('T09:00', 'T12:00') }));
+    const digest = { ...NOON_DIGEST, deliveredAt: '2026-10-22T12:01:00.000Z' };
+    renderFeed({ items: mergeAgentNewsFeedEntries(items, [digest]) });
+    await pause(20);
+
+    expect(getPostKeys()).toEqual(['news-3', 'digest-digest', 'news-2']);
+    const days = Array.from(root.querySelectorAll('[data-agent-news-day]'));
+    expect(days.map((day) => day.querySelectorAll(POST_SELECTOR).length)).toEqual([1, 2]);
+    // The time alone stands under the avatar, the line over the day's posts telling the day
+    const time = root.querySelector('[data-agent-news-stream-post="news-3"] time')!;
+    expect(time.getAttribute('datetime')).toBe(items[1].deliveredAt);
+    expect(time.textContent).toMatch(/^\d{1,2}:\d{2}\s[AP]M$/);
+  });
+
+  it('marks the posts that came since the visit started and ends them with a line', async () => {
+    const items = [1, 2, 3, 4].map((eventId) => ({
+      ...ITEMS[0], eventId, deliveredAt: `2026-10-22T1${eventId}:00:00.000Z`,
+    }));
+    renderFeed({ items: mergeAgentNewsFeedEntries(items), unreadEventId: 3 });
+    await pause(20);
+
+    const unreadKeys = Array.from(root.querySelectorAll(POST_SELECTOR))
+      .filter((post) => post.querySelector('[aria-label="Unread"]'))
+      .map((post) => post.getAttribute('data-agent-news-stream-post'));
+    expect(unreadKeys).toEqual(['news-4', 'news-3']);
+    const caughtUp = root.querySelector('[data-agent-news-caught-up]')!;
+    expect(caughtUp.textContent).toBe('$agent_news_all_caught_up');
+    expect(caughtUp.previousElementSibling!.getAttribute('data-agent-news-stream-post')).toBe('news-3');
+
+    // With nothing read below them, the new posts end with no line
+    renderFeed({ items: mergeAgentNewsFeedEntries(items), unreadEventId: 1 });
+    await pause(20);
+    expect(root.querySelector('[data-agent-news-caught-up]')).toBeNull();
+  });
+
+  it('opens a post\'s discussion from Discuss, and a digest\'s headline or discussion from its post', async () => {
+    const onOpenDiscussion = jest.fn();
+    const onOpenNewsDiscussion = jest.fn();
+    const onOpenDigestDiscussion = jest.fn();
     renderFeed({
-      items: mergeAgentNewsFeedEntries(ITEMS), unreadEventId: 3, hasMore: true, onLoadMore,
+      items: mergeAgentNewsFeedEntries(ITEMS, [NOON_DIGEST]),
+      onOpenDiscussion,
+      onOpenNewsDiscussion,
+      onOpenDigestDiscussion,
     });
+    await pause(20);
 
-    const props = getShellProps();
-    expect(props.composer).toBeUndefined();
-    expect(props.conversation).toMatchObject({
-      messages: [
-        { id: 2, text: 'News 2', isOutgoing: false, timestamp: Date.parse(ITEMS[0].deliveredAt) },
-        { id: 3, text: 'News 3', isOutgoing: false, timestamp: Date.parse(ITEMS[1].deliveredAt) },
-      ],
-      isInitialLoadComplete: true,
-      hasDailyDateLines: true,
-      unreadMessageId: 3,
-    });
-    expect(props.header).toMatchObject({ hasBackButton: true });
-    expect(props.header!.titleContent).toBeTruthy();
-    expect(props.history).toEqual({
-      hasOlderMessages: true,
-      isLoading: false,
-      noLoadingIndicator: true,
-      mode: 'continuous',
-      loadOlderMessages: onLoadMore,
-      thresholdRowCount: 5,
-    });
-    expect(props.conversation.loadFailure).toBeUndefined();
-    expect(props.conversation.emptyText).toBeUndefined();
+    const newsPost = root.querySelector<HTMLElement>('[data-agent-news-stream-post="news-3"]')!;
+    newsPost.querySelector<HTMLButtonElement>('[data-agent-news-discuss]')!.click();
+    expect(onOpenDiscussion).toHaveBeenCalledWith(expect.objectContaining({ eventId: 3 }), newsPost);
+
+    const digestPost = root.querySelector<HTMLElement>('[data-agent-news-stream-post="digest-digest"]')!;
+    expect(digestPost.querySelector('h3')!.textContent).toBe('$agent_digest_title');
+    expect(digestPost.textContent).toContain('$agent_digest_meta 5');
+    // The news the digest leaves out are below in the feed
+    expect(digestPost.textContent).toContain('$agent_digest_more_below 3');
+    digestPost.querySelectorAll<HTMLButtonElement>('[data-agent-news-digest-headline]')[1].click();
+    expect(onOpenNewsDiscussion).toHaveBeenCalledWith(3, 'digest');
+    digestPost.querySelector<HTMLButtonElement>('[data-agent-news-discuss]')!.click();
+    expect(onOpenDigestDiscussion).toHaveBeenCalledWith('digest', digestPost);
   });
 
-  it('stands its placeholder in for news it has yet to read, and shows news it has at once', () => {
-    renderFeed({ isLoading: true });
-    expect(getShellProps().conversation).toMatchObject({ hasHistoryPlaceholder: true, isNewsPlaceholder: true });
-
-    renderFeed({ items: mergeAgentNewsFeedEntries(ITEMS) });
-    expect(getShellProps().conversation.hasHistoryPlaceholder).toBe(true);
-
-    TeactDOM.render(undefined, root);
-    renderFeed({ items: mergeAgentNewsFeedEntries(ITEMS) });
-    expect(getShellProps().conversation.hasHistoryPlaceholder).toBe(false);
-  });
-
-  it('puts the "New" line above the first new digest in the Digests view alone', () => {
-    const items = mergeAgentNewsFeedEntries(ITEMS, [DIGEST]);
-    renderFeed({ view: 'digests', items, unreadDigestId: DIGEST.id });
-    const { messages, unreadMessageId } = getShellProps().conversation;
-    expect(unreadMessageId).toBe(messages[0].id);
-    expect(unreadMessageId).toBeLessThan(0);
-
-    renderFeed({ view: 'all', items, unreadEventId: 3, unreadDigestId: DIGEST.id });
-    expect(getShellProps().conversation.unreadMessageId).toBe(3);
-  });
-
-  it('shares its news and their pictures in the language of its pages, apart from the app\'s', () => {
+  it('shares its news and their pictures in the language of its pages, in the stream\'s order', async () => {
     const items = ITEMS.map((item) => ({
       ...item, imageUrl: `https://pulse.mytonwallet.org/images/${item.eventId}.jpg`,
     }));
     renderFeed({ items: mergeAgentNewsFeedEntries(items), locale: 'ru' });
+    await pause(20);
 
-    const { messages, renderMessage } = getShellProps().conversation;
-    const card = renderMessage(messages[0], MESSAGE_CONTEXT) as unknown as VirtualElementComponent;
-    expect(card.props.locale).toBe('ru');
-
-    card.props.onOpenPicture(card.props.item.eventId);
-    const { pictures } = mockOpenMediaViewer.mock.calls[0][0];
-    expect(pictures.ids).toHaveLength(2);
+    // A picture opens once it shows
+    const picture = root.querySelector<HTMLImageElement>('[data-agent-news-stream-post="news-2"] img')!;
+    picture.dispatchEvent(new Event('load'));
+    await pause(20);
+    picture.click();
+    const { mediaId, pictures } = mockOpenMediaViewer.mock.calls[0][0];
+    expect(pictures.ids).toEqual(['agent-news-feed-3', 'agent-news-feed-2']);
+    expect(mediaId).toBe('agent-news-feed-2');
     pictures.ids.forEach((id: string) => expect(pictures.byId[id].news.locale).toBe('ru'));
   });
 
-  it.each(['all', 'digests'] as const)('opens digest and headline discussions in the %s view', async (view) => {
-    const onOpenNewsDiscussion = jest.fn();
-    const onOpenDigestDiscussion = jest.fn();
-    const onDigestReached = jest.fn();
-    renderFeed({
-      view, items: mergeAgentNewsFeedEntries(ITEMS, [DIGEST]), unreadEventId: 3,
-      onOpenNewsDiscussion, onOpenDigestDiscussion, onDigestReached,
-    });
-
-    const { messages, renderMessage, emptyText } = getShellProps().conversation;
-    expect(emptyText).toBeUndefined();
-    // The digest stands where it was delivered, under an ID no news has
-    expect(messages).toMatchObject(view === 'all' ? [
-      { id: 2 }, { isOutgoing: false, timestamp: Date.parse(DIGEST.deliveredAt) }, { id: 3 },
-    ] : [{ isOutgoing: false, timestamp: Date.parse(DIGEST.deliveredAt) }]);
-    expect(getShellProps().conversation.unreadMessageId).toBe(view === 'all' ? 3 : undefined);
-    // The pinned digest stands under the header in the view of all news
-    expect(getShellProps().slots?.headerAccessory?.height).toBe(view === 'all' ? 3.125 : undefined);
-    const digestMessage = messages[view === 'all' ? 1 : 0];
-    expect(digestMessage.id).toBeLessThan(0);
-    if (view === 'all') getShellProps().actions.onMessageVisible!(messages[0].id);
-    getShellProps().actions.onMessageVisible!(digestMessage.id);
-    expect(onDigestReached.mock.calls).toEqual([[DIGEST.id]]);
-    TeactDOM.render(<div>{renderMessage(digestMessage, MESSAGE_CONTEXT)}</div>, cardRoot);
+  it('pins the digests as Telegram pins messages, a click going to the shown one and on to the next', async () => {
+    renderFeed({ items: mergeAgentNewsFeedEntries(ITEMS, [NOON_DIGEST, DIGEST_2]) });
     await pause(20);
 
-    const card = cardRoot.querySelector(`[data-agent-v2-message-id="${digestMessage.id}"]`)!;
-    expect(card.getAttribute('data-agent-v2-message-role')).toBe('assistant');
-    expect(card.querySelector('h3')!.textContent).toBe('$agent_digest_title');
-    expect(card.querySelector('h3')!.nextElementSibling!.textContent).toBe('$agent_digest_meta 5');
-    // The time stands in the bubble's trailing corner, over "Discuss", as a news card's
-    const time = card.querySelector('time')!;
-    expect(time.textContent).toBe(formatTime(DIGEST.deliveredAt));
-    expect(time.getAttribute('dateTime')).toBe(DIGEST.deliveredAt);
-    const headlines = Array.from(card.querySelectorAll<HTMLButtonElement>('[data-agent-news-digest-headline]'));
-    expect(headlines.map(({ textContent }) => textContent)).toEqual(['News 2', 'News 3']);
-    // The news the digest leaves out are above in the feed, and the digests view lists no news to point at
-    expect(card.textContent).toContain(view === 'all' ? '$agent_digest_more 3' : '$agent_digest_more_count 3');
-
-    headlines[1].click();
-    expect(onOpenNewsDiscussion).toHaveBeenCalledWith(3, 'digest');
-    card.querySelector<HTMLButtonElement>('[aria-label="$agent_news_discuss, $agent_digest_title"]')!.click();
-    // The card's bubble flies into the discussion
-    expect(onOpenDigestDiscussion).toHaveBeenCalledWith('digest', card.querySelector('[data-agent-news-digest-id]'));
-
-    // A digest of its headlines alone says nothing more, and a feed of digests alone is not empty
-    renderFeed({ view, items: mergeAgentNewsFeedEntries([], [{ ...DIGEST, total: 2 }]) });
-    const feed = getShellProps().conversation;
-    expect(feed.emptyText).toBeUndefined();
-    expect(feed.messages.map(({ id }) => id)).toEqual([digestMessage.id]);
-    TeactDOM.render(<div>{feed.renderMessage(feed.messages[0], MESSAGE_CONTEXT)}</div>, cardRoot);
-    await pause(20);
-    expect(cardRoot.textContent).not.toContain('$agent_digest_more');
-    renderFeed({ view, items: [] });
-    expect(getShellProps().conversation.emptyText)
-      .toBe(view === 'all' ? '$agent_news_empty' : '$agent_news_digests_empty');
-  });
-
-  it('pins the digests as Telegram pins messages, a tap going to the shown one and on to the one before', async () => {
-    const older: AgentNewsFeedDigestV2 = {
-      ...DIGEST, id: 'older', deliveredAt: '2026-10-21T21:00:00.000Z', top: [{ eventId: 2, headline: 'Older' }],
-    };
-    renderFeed({ items: mergeAgentNewsFeedEntries(ITEMS, [older, DIGEST]) });
-    async function renderPanel() {
-      TeactDOM.render(<div>{getShellProps().slots!.headerAccessory!.content}</div>, cardRoot);
-      await pause(20);
-      return cardRoot.querySelector<HTMLButtonElement>('[data-agent-news-pinned-digest]')!;
-    }
-
-    // Until the list scrolls, the newest digest shows, its bar lit the lower of two
-    let panel = await renderPanel();
-    expect(panel.getAttribute('aria-label')).toContain('News 2 · News 3');
-    expect(panel.querySelector('[style*="height: 1.0625rem; transform: translateY(1.1875rem)"]')).not.toBeNull();
-    const { messages } = getShellProps().conversation;
-    const newestMessageId = messages.find(({ timestamp }) => timestamp === Date.parse(DIGEST.deliveredAt))!.id;
-
-    panel.click();
-    await pause(20);
-    expect(getShellProps().conversation.scrollRequest).toMatchObject({ messageId: newestMessageId });
-    panel = await renderPanel();
-    expect(panel.getAttribute('aria-label')).toContain('Older');
-
-    // From the oldest, a tap goes back to the newest
-    panel.click();
-    await pause(20);
-    panel = await renderPanel();
-    expect(panel.getAttribute('aria-label')).toContain('News 2 · News 3');
-
-    // The scroll button shows the digest of the feed's end at once, the newest while the end is not rendered
-    panel.click();
-    await pause(20);
-    expect((await renderPanel()).getAttribute('aria-label')).toContain('Older');
-    getShellProps().actions.onScrollToBottom!(document.createElement('div'));
-    await pause(20);
-    expect((await renderPanel()).getAttribute('aria-label')).toContain('News 2 · News 3');
-
-    // Without digests, nothing is pinned under the header
-    renderFeed({ items: mergeAgentNewsFeedEntries(ITEMS) });
-    expect(getShellProps().slots?.headerAccessory).toBeUndefined();
-  });
-
-  it('switches between all news and the digests in the header\'s title place, the current view marked', async () => {
-    const onViewChange = jest.fn();
-    async function renderSwitch(view: AgentNewsFeedView, items: AgentNewsFeedEntry[]) {
-      renderFeed({ view, items, onViewChange });
-      TeactDOM.render(<div>{getShellProps().header!.titleContent}</div>, cardRoot);
-      await pause(20);
-      const viewSwitch = cardRoot.querySelector('[data-agent-news-view-switch]')!;
-      return {
-        // The tabs to click, before the copies that draw the current one over them
-        tabs: Array.from(viewSwitch.firstElementChild!.children as HTMLCollectionOf<HTMLElement>)
-          .filter((element) => !element.hasAttribute('aria-hidden')),
-        current: viewSwitch.querySelector('.current-tab')!.textContent,
-      };
-    }
-
-    let { tabs, current } = await renderSwitch('all', mergeAgentNewsFeedEntries(ITEMS));
-    expect(tabs.map(({ textContent }) => textContent)).toEqual(['$agent_news_view_all', '$agent_news_view_digests']);
-    expect(current).toBe('$agent_news_view_all');
-    tabs[0].click();
-    expect(onViewChange).not.toHaveBeenCalled();
-    tabs[1].click();
-    expect(onViewChange.mock.calls).toEqual([['digests']]);
-
-    // The view without digests to show keeps the switch, so the other view can be chosen
-    ({ tabs, current } = await renderSwitch('digests', []));
-    expect(getShellProps().conversation.emptyText).toBe('$agent_news_digests_empty');
-    expect(current).toBe('$agent_news_view_digests');
-    tabs[1].click();
-    tabs[0].click();
-    expect(onViewChange.mock.calls).toEqual([['digests'], ['all']]);
-  });
-
-  it('opens the digest\'s time from the settings button, whose wheel takes the time picked on it', async () => {
-    renderFeed({ items: [] });
-    expect(root.querySelector('[data-modal]')).toBeNull();
-
-    getShellProps().actions.onOpenDigestSettings!();
-    expect(await waitFor(() => Boolean(root.querySelector('[data-modal]')), 10, 300)).toBe(true);
-    const sheet = root.querySelector('[data-modal]')!;
-    expect(sheet.querySelector('h2')!.textContent).toBe('$agent_digest_sheet_title');
-    expect(sheet.textContent).toContain('$agent_digest_settings_text');
-    const timeRow = Array.from(sheet.querySelectorAll('button'))
-      .find(({ textContent }) => textContent?.startsWith('$agent_digest_time'))!;
-    expect(timeRow.textContent).toBe('$agent_digest_time21:00');
-
-    // The row opens a wheel of the day's hours and the hour's quarters under it, which a tap on a row sets. The test
-    // DOM has no scrolling.
-    const scrollTo = jest.fn();
-    Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: scrollTo });
-    const [wheel, minuteWheel] = Array.from(sheet.querySelectorAll<HTMLElement>('[role="spinbutton"]'));
-    // A screen reader tells the columns apart
-    expect(wheel.getAttribute('aria-label')).toBe('$agent_digest_hours');
-    expect(minuteWheel.getAttribute('aria-label')).toBe('$agent_digest_minutes');
-    expect(wheel.getAttribute('tabindex')).toBe('-1');
-    expect(minuteWheel.getAttribute('tabindex')).toBe('-1');
-    // The empty band after both lists draws their focus ring, which a list's own mask would cut
-    expect(minuteWheel.nextElementSibling!.textContent).toBe('');
-    timeRow.click();
-    expect(await waitFor(() => timeRow.getAttribute('aria-expanded') === 'true', 10, 300)).toBe(true);
-    expect(wheel.getAttribute('tabindex')).toBe('0');
-    expect(wheel.getAttribute('aria-valuetext')).toBe('21:00');
-    const hours = Array.from(wheel.querySelectorAll<HTMLElement>('[data-index]'));
-    expect(hours.map(({ textContent }) => textContent)).toHaveLength(24);
-    expect(hours[0].textContent).toBe('00');
-    hours[9].click();
-    expect(getAgentDigestTime().hour).toBe(9);
-    expect(await waitFor(() => timeRow.textContent === '$agent_digest_time09:00', 10, 300)).toBe(true);
-    expect(wheel.getAttribute('aria-valuetext')).toBe('09:00');
-    expect(await waitFor(() => scrollTo.mock.calls.some(([options]) => options.top === 9 * 2.25 * 20), 10, 300))
+    const getPinnedDigest = () => root.querySelector<HTMLButtonElement>('[data-agent-news-pinned-digest]')!;
+    // The newest digest shows first, its headlines as the text
+    expect(getPinnedDigest().getAttribute('aria-label')).toContain('News 3');
+    expect(getPinnedDigest().getAttribute('aria-label')).not.toContain('News 2');
+    getPinnedDigest().click();
+    expect(await waitFor(() => getPinnedDigest().getAttribute('aria-label')!.includes('News 2'), 10, 300))
+      .toBe(true);
+    // From the oldest back to the newest
+    getPinnedDigest().click();
+    expect(await waitFor(() => !getPinnedDigest().getAttribute('aria-label')!.includes('News 2'), 10, 300))
       .toBe(true);
 
-    // The arrow keys move it an hour at a time
-    wheel.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
-    expect(getAgentDigestTime().hour).toBe(10);
-    expect(await waitFor(() => wheel.getAttribute('aria-valuenow') === '10', 10, 300)).toBe(true);
-    wheel.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
-    expect(getAgentDigestTime().hour).toBe(9);
-    wheel.scrollTop = 6 * 2.25 * 20;
-    wheel.dispatchEvent(new Event('scroll'));
-    expect(await waitFor(() => getAgentDigestTime().hour === 6, 10, 300)).toBe(true);
-
-    // The minutes turn a quarter of an hour at a time and keep the hour
-    expect(minuteWheel.getAttribute('tabindex')).toBe('0');
-    const minutes = Array.from(minuteWheel.querySelectorAll<HTMLElement>('[data-index]'));
-    expect(minutes.map(({ textContent }) => textContent)).toEqual(['00', '15', '30', '45']);
-    minutes[3].click();
-    expect(getAgentDigestTime()).toEqual({ hour: 6, minute: 45 });
-    expect(await waitFor(() => timeRow.textContent === '$agent_digest_time06:45', 10, 300)).toBe(true);
-    expect(wheel.getAttribute('aria-valuetext')).toBe('06:45');
-    expect(minuteWheel.getAttribute('aria-valuetext')).toBe('06:45');
-    expect(minuteWheel.getAttribute('aria-valuenow')).toBe('45');
-    minuteWheel.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
-    expect(getAgentDigestTime()).toEqual({ hour: 6, minute: 45 });
-    minuteWheel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
-    expect(getAgentDigestTime()).toEqual({ hour: 6, minute: 0 });
-
-    // Both columns settling in one frame set both
-    await pause(300);
-    wheel.scrollTop = 7 * 2.25 * 20;
-    minuteWheel.scrollTop = 2 * 2.25 * 20;
-    wheel.dispatchEvent(new Event('scroll'));
-    minuteWheel.dispatchEvent(new Event('scroll'));
-    expect(await waitFor(() => getAgentDigestTime().minute === 30, 10, 300)).toBe(true);
-    expect(getAgentDigestTime()).toEqual({ hour: 7, minute: 30 });
-    delete (HTMLElement.prototype as Partial<HTMLElement>).scrollTo;
-
-    Array.from(sheet.querySelectorAll('button')).find(({ textContent }) => textContent === 'Done')!.click();
-    expect(await waitFor(() => !root.querySelector('[data-modal]'), 10, 300)).toBe(true);
+    // Without digests the header holds nothing
+    renderFeed({ items: mergeAgentNewsFeedEntries(ITEMS) });
+    await pause(20);
+    expect(root.querySelector('[data-agent-news-pinned-digest]')).toBeNull();
+    expect(root.querySelector('[data-agent-news-digests-toggle]')).toBeNull();
   });
 
-  it('waits for the first page before asking for older news', () => {
-    renderFeed({ items: mergeAgentNewsFeedEntries(ITEMS), hasMore: true, isLoading: true });
+  it('switches to the digests alone, where the bar keeps the pinned digest\'s day and text', async () => {
+    const onViewChange = jest.fn();
+    renderFeed({ items: mergeAgentNewsFeedEntries(ITEMS, [NOON_DIGEST, DIGEST_2]), onViewChange });
+    await pause(20);
+    const pinnedText = root.querySelector('[data-agent-news-pinned-digest]')!.textContent;
 
-    expect(getShellProps().history?.hasOlderMessages).toBe(false);
+    const toggle = root.querySelector<HTMLButtonElement>('[data-agent-news-digests-toggle]')!;
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+    toggle.click();
+    expect(onViewChange).toHaveBeenCalledWith('digests');
+
+    renderFeed({ view: 'digests', items: mergeAgentNewsFeedEntries(ITEMS, [NOON_DIGEST, DIGEST_2]), onViewChange });
+    await pause(20);
+    expect(getPostKeys()).toEqual(['digest-digest-2', 'digest-digest']);
+    expect(root.querySelector('[data-agent-news-pinned-digest]')!.textContent).toBe(pinnedText);
+    const digestsToggle = root.querySelector<HTMLButtonElement>('[data-agent-news-digests-toggle]')!;
+    expect(digestsToggle.getAttribute('aria-pressed')).toBe('true');
+    digestsToggle.click();
+    expect(onViewChange).toHaveBeenLastCalledWith('all');
+
+    // Without digests, the bar keeps the switch back to all news
+    renderFeed({ view: 'digests', items: [], onViewChange });
+    await pause(20);
+    expect(root.querySelector('[data-agent-news-pinned-digest]')).toBeNull();
+    expect(root.querySelector('[data-agent-news-digests-toggle]')).not.toBeNull();
   });
 
-  it('keeps the placeholder until the first page and says there is no news yet when it is empty', () => {
-    renderFeed({ isLoading: true });
-    expect(getShellProps().conversation.isInitialLoadComplete).toBe(false);
-    expect(getShellProps().conversation.loadFailure).toBeUndefined();
-    expect(getShellProps().conversation.emptyText).toBeUndefined();
+  it('loads older news as the user nears the oldest posts, once the first page is in', async () => {
+    const onLoadMore = jest.fn();
+    // At noon, on the same day in any time zone of the test
+    const items = Array.from({ length: 8 }, (_, index) => ({
+      ...ITEMS[0], eventId: index + 1, deliveredAt: `2026-10-22T12:0${index + 1}:00.000Z`,
+    }));
+    renderFeed({ items: mergeAgentNewsFeedEntries(items), hasMore: true, isLoading: true, onLoadMore });
+    await pause(20);
+    expect(getLoadTriggers()).toEqual([]);
 
+    renderFeed({ items: mergeAgentNewsFeedEntries(items), hasMore: true, onLoadMore });
+    await pause(20);
+    // As on Android and iOS, at the row with five rows under it, of the day's line and news 8 to 1, or a row under it
+    expect(getLoadTriggers()).toEqual(['news-6', 'news-5', 'news-4', 'news-3', 'news-2', 'news-1']);
+    const observer = observers.find(({ targets }) => targets.length === 6)!;
+    const getEntry = (target: Element, isIntersecting: boolean) => (
+      { isIntersecting, target } as IntersectionObserverEntry
+    );
+    observer.callback(observer.targets.map((target) => getEntry(target, false)), {} as IntersectionObserver);
+    expect(onLoadMore).not.toHaveBeenCalled();
+    // The oldest post comes into view past the row, as when a page that brought few rows came in at the bottom
+    observer.callback([getEntry(observer.targets[5], true)], {} as IntersectionObserver);
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks for an older page that failed again once for each scroll of the user\'s, not at once', async () => {
+    const onLoadMore = jest.fn();
+    const items = mergeAgentNewsFeedEntries(Array.from({ length: 8 }, (_, index) => ({
+      ...ITEMS[0], eventId: index + 1, deliveredAt: `2026-10-22T12:0${index + 1}:00.000Z`,
+    })));
+    const getLoadObserver = () => observers.filter(({ targets }) => targets.length).at(-1);
+    const reachOldest = () => {
+      const { callback, targets } = getLoadObserver()!;
+      callback([{ isIntersecting: true, target: targets[5] } as IntersectionObserverEntry], {} as IntersectionObserver);
+    };
+    const wheel = (deltaY: number, timeStamp: number) => {
+      const event = new WheelEvent('wheel', { deltaY });
+      Object.defineProperty(event, 'timeStamp', { value: timeStamp });
+      root.querySelector('.custom-scroll')!.dispatchEvent(event);
+    };
+
+    // A page failed faster than a frame
+    renderFeed({ items, hasMore: true, hasOlderPageFailed: true, onLoadMore });
+    await pause(20);
+    expect(getLoadTriggers()).toEqual([]);
+
+    // A scroll the stream makes to keep its post in place, or a click on a post, asks for nothing
+    const scroll = root.querySelector('.custom-scroll')!;
+    scroll.dispatchEvent(new Event('scroll'));
+    root.querySelector(POST_SELECTOR)!.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    // Long enough for a render that a gesture would bring
+    await pause(400);
+    expect(getLoadTriggers()).toEqual([]);
+
+    wheel(40, 1000);
+    expect(await waitFor(() => getLoadTriggers().length === 6, 10, 300)).toBe(true);
+    reachOldest();
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+
+    // It fails again, and the inertia of the same wheel gesture asks for nothing
+    reachOldest();
+    wheel(30, 1100);
+    await pause(400);
+    reachOldest();
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+
+    // A held key's repeats ask for nothing, but a new press of it does, and so does a new drag, once
+    scroll.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', repeat: true }));
+    await pause(400);
+    reachOldest();
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+    scroll.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }));
+    await pause(400);
+    reachOldest();
+    expect(onLoadMore).toHaveBeenCalledTimes(2);
+    scroll.dispatchEvent(new Event('touchstart'));
+    scroll.dispatchEvent(new Event('touchmove'));
+    await pause(400);
+    reachOldest();
+    scroll.dispatchEvent(new Event('touchmove'));
+    await pause(400);
+    reachOldest();
+    expect(onLoadMore).toHaveBeenCalledTimes(3);
+  });
+
+  it('asks for a failed older page at a wheel flick, a scroll key, a scrollbar click, a drag from a post', async () => {
+    const onLoadMore = jest.fn();
+    const items = mergeAgentNewsFeedEntries(Array.from({ length: 8 }, (_, index) => ({
+      ...ITEMS[0], eventId: index + 1, deliveredAt: `2026-10-22T12:0${index + 1}:00.000Z`,
+    })));
+    const reachOldest = () => {
+      const observer = observers.filter(({ targets }) => targets.length).at(-1);
+      const entry = { isIntersecting: true, target: observer?.targets[5] } as IntersectionObserverEntry;
+      observer?.callback([entry], {} as IntersectionObserver);
+    };
+    // Waits for a render that the gesture would bring, and reaches the oldest posts as the user scrolls on
+    const scrollOn = async () => {
+      await pause(400);
+      reachOldest();
+    };
+    let now = 0;
+    const clientWidthMock = jest.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(400);
+    const press = (target: Element, offsetX: number, pointerType: string) => {
+      const event = new Event('pointerdown', { bubbles: true });
+      Object.defineProperties(event, { offsetX: { value: offsetX }, pointerType: { value: pointerType } });
+      target.dispatchEvent(event);
+    };
+
+    try {
+      renderFeed({ items, hasMore: true, hasOlderPageFailed: true, onLoadMore });
+      await pause(20);
+      const scroll = root.querySelector('.custom-scroll')!;
+      // The wheel's events come 50 ms apart, as its gesture's do
+      const wheel = (deltaY: number) => {
+        now += 50;
+        const event = new WheelEvent('wheel', { deltaY });
+        Object.defineProperty(event, 'timeStamp', { value: now });
+        scroll.dispatchEvent(event);
+      };
+
+      // A wheel gesture asks once, and its steps growing as it speeds up and falling in its inertia ask for nothing
+      wheel(4);
+      await scrollOn();
+      expect(onLoadMore).toHaveBeenCalledTimes(1);
+      [12, 30, 60, 40, 20, 10].forEach(wheel);
+      await scrollOn();
+      expect(onLoadMore).toHaveBeenCalledTimes(1);
+      // Steps growing again after they fell are a new flick, and so is a step the other way
+      wheel(40);
+      await scrollOn();
+      expect(onLoadMore).toHaveBeenCalledTimes(2);
+      wheel(-40);
+      await scrollOn();
+      expect(onLoadMore).toHaveBeenCalledTimes(3);
+
+      // Other keys ask for nothing
+      scroll.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }));
+      scroll.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+      await scrollOn();
+      expect(onLoadMore).toHaveBeenCalledTimes(3);
+      scroll.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown' }));
+      await scrollOn();
+      expect(onLoadMore).toHaveBeenCalledTimes(4);
+
+      // A press in the stream past the posts, and a touch on the scrollbar, ask for nothing; a click on it does
+      press(scroll, 200, 'mouse');
+      press(scroll, 404, 'touch');
+      await scrollOn();
+      expect(onLoadMore).toHaveBeenCalledTimes(4);
+      press(scroll, 404, 'mouse');
+      await scrollOn();
+      expect(onLoadMore).toHaveBeenCalledTimes(5);
+
+      // A drag counts at its first move, and a drag that starts on a post, which keeps its `touchstart` for its long
+      // press, is a new one
+      scroll.dispatchEvent(new Event('touchstart'));
+      scroll.dispatchEvent(new Event('touchmove'));
+      await scrollOn();
+      expect(onLoadMore).toHaveBeenCalledTimes(6);
+      const post = root.querySelector(POST_SELECTOR)!;
+      post.addEventListener('touchstart', (event) => event.stopPropagation());
+      post.dispatchEvent(new Event('touchstart', { bubbles: true }));
+      post.dispatchEvent(new Event('touchmove', { bubbles: true }));
+      await scrollOn();
+      expect(onLoadMore).toHaveBeenCalledTimes(7);
+    } finally {
+      clientWidthMock.mockRestore();
+    }
+  });
+
+  it('holds older pages again at the next failure once a page came after the user scrolled', async () => {
+    const onLoadMore = jest.fn();
+    const items = mergeAgentNewsFeedEntries(Array.from({ length: 8 }, (_, index) => ({
+      ...ITEMS[0], eventId: index + 1, deliveredAt: `2026-10-22T12:0${index + 1}:00.000Z`,
+    })));
+    renderFeed({ items, hasMore: true, hasOlderPageFailed: true, onLoadMore });
+    await pause(20);
+    root.querySelector('.custom-scroll')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown' }));
+    expect(await waitFor(() => getLoadTriggers().length === 6, 10, 300)).toBe(true);
+
+    // The page comes by another way before the stream reaches the oldest posts, and the next one fails
+    renderFeed({ items, hasMore: true, onLoadMore });
+    await pause(20);
+    renderFeed({ items, hasMore: true, hasOlderPageFailed: true, onLoadMore });
+    await pause(20);
+    expect(getLoadTriggers()).toEqual([]);
+  });
+
+  it('keeps placeholders until the first page and says there is no news yet when it is empty', async () => {
+    renderFeed({});
+    await pause(20);
+    expect(root.querySelectorAll(POST_SELECTOR)).toHaveLength(0);
+    expect(root.querySelector('[aria-hidden="true"]')).not.toBeNull();
+    // The pinned bar stands in the header with skeletons in place of its lines, keeping the room of the switch to
+    // digests it has yet to find
+    expect(root.querySelector('[data-agent-news-digests-toggle]')?.getAttribute('aria-hidden')).toBe('true');
+    expect(root.querySelector('[data-agent-news-pinned-digest]')).toBeNull();
+
+    // Without digests the header collapses
     renderFeed({ items: [] });
-    expect(getShellProps().conversation.emptyText).toBe('$agent_news_empty');
-    expect(getShellProps().conversation.loadFailure).toBeUndefined();
-
-    renderFeed({ items: [], isLoading: true });
-    expect(getShellProps().conversation.emptyText).toBe('$agent_news_empty');
-    expect(getShellProps().conversation.loadFailure).toBeUndefined();
+    await pause(20);
+    expect(root.textContent).toContain('$agent_news_empty');
+    expect(root.querySelector('[data-agent-news-digests-toggle]')).toBeNull();
+    // The digests view keeps the switch back to all news alone
+    renderFeed({ view: 'digests', items: [] });
+    await pause(20);
+    expect(root.textContent).toContain('$agent_news_digests_empty');
+    expect(root.querySelector('[data-agent-news-digests-toggle]')?.getAttribute('aria-pressed')).toBe('true');
   });
 
-  it('says the news are unavailable, with Retry, when their reading fails', () => {
+  it('says the news are unavailable, with Retry, and keeps the news shown under a failed refresh', async () => {
     const onRetry = jest.fn();
     renderFeed({ errorCode: 'news_unavailable', onRetry });
+    await pause(20);
+    expect(root.textContent).toContain('$agent_news_unavailable');
+    expect(root.querySelectorAll(POST_SELECTOR)).toHaveLength(0);
 
-    const { loadFailure, emptyText } = getShellProps().conversation;
-    expect(emptyText).toBeUndefined();
-    expect(loadFailure).toMatchObject({ text: '$agent_news_unavailable', isRetrying: false });
-    loadFailure!.onRetry();
-    expect(onRetry).toHaveBeenCalledTimes(1);
-
-    renderFeed({ items: [], errorCode: 'news_unavailable', isLoading: true });
-    expect(getShellProps().conversation.loadFailure).toMatchObject({
-      text: '$agent_news_unavailable', isRetrying: true,
-    });
-  });
-
-  it('hands a failed reading of the news to the list, which tells it under the news already shown', () => {
-    const onRetry = jest.fn();
     renderFeed({ items: mergeAgentNewsFeedEntries(ITEMS), errorCode: 'network_error', onRetry });
-
-    const { loadFailure } = getShellProps().conversation;
-    expect(loadFailure).toMatchObject({
-      text: 'No internet connection. Please check your connection and try again.', isRetrying: false,
-    });
-    loadFailure!.onRetry();
+    await pause(20);
+    expect(root.textContent).toContain('No internet connection. Please check your connection and try again.');
+    expect(getPostKeys()).toEqual(['news-3', 'news-2']);
+    Array.from(root.querySelectorAll('button')).find(({ textContent }) => textContent === 'Retry')!.click();
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
+
+  it('counts the day lines and the line under the new posts among the rows it loads older news at', async () => {
+    // Two news a day, at noon, on the same day in any time zone of the test
+    const items = Array.from({ length: 6 }, (_, index) => ({
+      ...ITEMS[0],
+      eventId: index + 1,
+      deliveredAt: `2026-10-${20 + Math.floor(index / 2)}T12:0${index % 2}:00.000Z`,
+    }));
+    const entries = mergeAgentNewsFeedEntries(items);
+    const onLoadMore = jest.fn();
+    renderFeed({ items: entries, hasMore: true, onLoadMore });
+    await pause(20);
+    expect(getPostKeys()).toEqual(['news-6', 'news-5', 'news-4', 'news-3', 'news-2', 'news-1']);
+    // From the row with five rows under it, the line of the middle day, to the oldest
+    expect(getLoadTriggers()).toEqual(['day line', 'news-4', 'news-3', 'day line', 'news-2', 'news-1']);
+
+    // The same posts, now with the line under the new ones after news 2, which counts too
+    renderFeed({ items: entries, unreadEventId: 2, hasMore: true, onLoadMore });
+    await pause(20);
+    expect(root.querySelector('[data-agent-news-caught-up]')).not.toBeNull();
+    expect(getLoadTriggers()).toEqual(['news-4', 'news-3', 'day line', 'news-2', 'caught up line', 'news-1']);
+  });
+
+  it('keeps the posts on screen in place as a reload brings newer posts, but not while at the newest', async () => {
+    const [items, newerItems] = [[1, 2, 3], [4, 5]].map((eventIds) => eventIds.map((eventId) => ({
+      ...ITEMS[0], eventId, deliveredAt: `2026-10-22T12:0${eventId}:00.000Z`,
+    })));
+    const layout = mockStreamLayout();
+
+    try {
+      renderFeed({ items: mergeAgentNewsFeedEntries(items) });
+      await pause(20);
+      layout.scrollTop = 150;
+      await layout.scroll();
+
+      // A long newer post comes in whole, and folds to its tenth line a frame later
+      layout.heights.set('news-4', 300);
+      renderFeed({ items: mergeAgentNewsFeedEntries([...items, newerItems[0]]) });
+      await pause(20);
+      expect(getPostKeys()).toEqual(['news-4', 'news-3', 'news-2', 'news-1']);
+      // News 2 stood 50 px above the container's top, and stays there under the newer post, at once
+      expect(layout.scrollTop).toBe(450);
+      expect(layout.smoothScrollCount).toBe(0);
+      layout.heights.set('news-4', 100);
+      layout.resizeStream(500);
+      expect(layout.scrollTop).toBe(250);
+
+      // An animated scroll aims at its target in each of its frames itself, and the stream doesn't scroll it back
+      const animatingScrollMock = jest.spyOn(animateScrollModule, 'isAnimatingScroll').mockReturnValue(true);
+      const restartScrollMock = jest.spyOn(animateScrollModule, 'restartScrollAnimation').mockImplementation();
+      try {
+        layout.heights.set('news-4', 200);
+        layout.resizeStream(600);
+        expect(layout.scrollTop).toBe(250);
+        expect(restartScrollMock).toHaveBeenCalled();
+      } finally {
+        animatingScrollMock.mockRestore();
+        restartScrollMock.mockRestore();
+      }
+      layout.heights.set('news-4', 100);
+      layout.resizeStream(500);
+
+      layout.scrollTop = 0;
+      await layout.scroll();
+      renderFeed({ items: mergeAgentNewsFeedEntries([...items, ...newerItems]) });
+      await pause(20);
+      expect(getPostKeys()[0]).toBe('news-5');
+      expect(layout.scrollTop).toBe(0);
+    } finally {
+      layout.restore();
+    }
+  });
+
+  it('opens again with the post that was on top where it stood, as the posts above it fold', async () => {
+    const items = [1, 2, 3, 4, 5].map((eventId) => ({
+      ...ITEMS[0], eventId, deliveredAt: `2026-10-22T12:0${eventId}:00.000Z`,
+    }));
+    const entries = mergeAgentNewsFeedEntries(items);
+    const layout = mockStreamLayout();
+
+    try {
+      renderFeed({ items: entries });
+      await pause(20);
+      // News 3 stands 50 px above the container's top
+      layout.scrollTop = 250;
+      await layout.scroll();
+      TeactDOM.render(undefined, root);
+
+      // As the layouts switch, the newest post comes in whole, and folds to its tenth line a frame later
+      layout.scrollTop = 0;
+      layout.heights.set('news-5', 400);
+      renderFeed({ items: entries });
+      expect(layout.scrollTop).toBe(550);
+      // The scroll that placed the post is measured after the post folded, before the stream hears it
+      layout.heights.set('news-5', 100);
+      await layout.scroll();
+      layout.resizeStream(500);
+      expect(layout.scrollTop).toBe(250);
+      expect(layout.smoothScrollCount).toBe(0);
+
+      // The header takes its height after the feed opened
+      layout.headerHeight = 68;
+      layout.resizeHeader(68);
+      expect(layout.scrollTop).toBe(318);
+
+      // The posts come after the feed opened
+      layout.headerHeight = 0;
+      layout.scrollTop = 250;
+      await layout.scroll();
+      TeactDOM.render(undefined, root);
+      layout.scrollTop = 0;
+      renderFeed({});
+      renderFeed({ items: entries });
+      expect(layout.scrollTop).toBe(250);
+
+      // At the newest, the feed opens at the newest
+      layout.scrollTop = 0;
+      await layout.scroll();
+      TeactDOM.render(undefined, root);
+      renderFeed({ items: entries });
+      expect(layout.scrollTop).toBe(0);
+    } finally {
+      layout.restore();
+    }
+  });
+
+  it('keeps the post on top in place as the posts above it fold before a reload renders', async () => {
+    const items = [1, 2, 3].map((eventId) => ({
+      ...ITEMS[0], eventId, deliveredAt: `2026-10-22T12:0${eventId}:00.000Z`,
+    }));
+    const layout = mockStreamLayout();
+
+    try {
+      layout.heights.set('news-3', 300);
+      renderFeed({ items: mergeAgentNewsFeedEntries(items) });
+      await pause(20);
+      // News 2 stands 50 px above the container's top
+      layout.scrollTop = 350;
+      await layout.scroll();
+
+      // News 3 folds, and a reload renders before the stream hears its new height
+      layout.heights.set('news-3', 100);
+      renderFeed({ items: mergeAgentNewsFeedEntries(items) });
+      expect(layout.scrollTop).toBe(150);
+      await pause(20);
+      layout.resizeStream(300);
+      expect(layout.scrollTop).toBe(150);
+    } finally {
+      layout.restore();
+    }
+  });
+
+  it('keeps the post on top in place as the browser pulls the position in, but not against the user', async () => {
+    const items = [1, 2, 3, 4, 5].map((eventId) => ({
+      ...ITEMS[0], eventId, deliveredAt: `2026-10-22T12:0${eventId}:00.000Z`,
+    }));
+    const entries = mergeAgentNewsFeedEntries(items);
+    const layout = mockStreamLayout();
+
+    try {
+      renderFeed({ items: entries });
+      await pause(20);
+      // News 3 stands 50 px above the container's top
+      layout.scrollTop = 250;
+      await layout.scroll();
+      TeactDOM.render(undefined, root);
+
+      // As the layouts switch, the newest post comes in whole. It folds, and the browser pulls the position in to the
+      // stream's new end, which the stream hears of first.
+      layout.scrollTop = 0;
+      layout.heights.set('news-5', 400);
+      renderFeed({ items: entries });
+      expect(layout.scrollTop).toBe(550);
+      layout.heights.set('news-5', 100);
+      layout.scrollTop = 300;
+      await layout.scroll();
+      expect(layout.scrollTop).toBe(250);
+      layout.resizeStream(500);
+      expect(layout.scrollTop).toBe(250);
+
+      // At the end, the user scrolls up a pixel, and stays there
+      layout.scrollTop = 300;
+      await layout.scroll();
+      layout.scrollTop = 299;
+      await layout.scroll();
+      expect(layout.scrollTop).toBe(299);
+
+      // The user scrolls on before the stream hears of a fold, and keeps where they scrolled to
+      layout.scrollTop = 150;
+      await layout.scroll();
+      layout.scrollTop = 170;
+      layout.heights.set('news-5', 80);
+      layout.resizeStream(480);
+      expect(layout.scrollTop).toBe(170);
+    } finally {
+      layout.restore();
+    }
+  });
+
+  it('opens at the newest when the post that was on top is gone from the posts the feed opens with', async () => {
+    const items = [1, 2, 3, 4, 5].map((eventId) => ({
+      ...ITEMS[0], eventId, deliveredAt: `2026-10-22T12:0${eventId}:00.000Z`,
+    }));
+    const layout = mockStreamLayout();
+
+    try {
+      renderFeed({ items: mergeAgentNewsFeedEntries(items) });
+      await pause(20);
+      layout.scrollTop = 250;
+      await layout.scroll();
+      TeactDOM.render(undefined, root);
+
+      // News 3 isn't among the posts, and comes later
+      layout.scrollTop = 0;
+      renderFeed({ items: mergeAgentNewsFeedEntries(items.slice(3)) });
+      await pause(20);
+      renderFeed({ items: mergeAgentNewsFeedEntries(items) });
+      await pause(20);
+      expect(layout.scrollTop).toBe(0);
+    } finally {
+      layout.restore();
+    }
+  });
+
+  /**
+   * Lays the posts out one under another from the scroll container's top, under the header, of no height unless given
+   * one, 100 px tall unless given another height
+   */
+  function mockStreamLayout() {
+    const heights = new Map<string, number>();
+    const resizeObservers: { callback: ResizeObserverCallback; targets: Element[] }[] = [];
+    const OriginalResizeObserver = global.ResizeObserver;
+    global.ResizeObserver = class {
+      targets: Element[] = [];
+
+      constructor(callback: ResizeObserverCallback) {
+        resizeObservers.push({ callback, targets: this.targets });
+      }
+
+      observe(target: Element) {
+        this.targets.push(target);
+      }
+
+      unobserve() {}
+
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+    const resize = (getTarget: (scroll: Element) => Element, height: number) => {
+      const target = getTarget(root.querySelector('.custom-scroll')!);
+      const { callback } = resizeObservers.filter(({ targets }) => targets.includes(target)).at(-1)!;
+      const entries = [{ target, contentRect: { width: 400, height } }] as unknown as ResizeObserverEntry[];
+      callback(entries, {} as ResizeObserver);
+    };
+    const getBoundingClientRectMock = jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function measure(this: HTMLElement) {
+        const posts = Array.from(root.querySelectorAll<HTMLElement>(POST_SELECTOR));
+        const index = posts.indexOf(this);
+        if (index < 0) return { top: 0, bottom: 0, height: 0 } as DOMRect;
+
+        const getHeight = (post: HTMLElement) => heights.get(post.dataset.agentNewsStreamPost!) ?? 100;
+        const top = layout.headerHeight + posts.slice(0, index).reduce((sum, post) => sum + getHeight(post), 0)
+          - layout.scrollTop;
+        return { top, bottom: top + getHeight(this), height: getHeight(this) } as DOMRect;
+      });
+    const isScroll = (element: HTMLElement) => element.classList.contains('custom-scroll');
+    // The container shows 200 px of the header and the posts
+    const scrollHeightMock = jest.spyOn(HTMLElement.prototype, 'scrollHeight', 'get')
+      .mockImplementation(function measure(this: HTMLElement) {
+        return isScroll(this) ? Array.from(root.querySelectorAll<HTMLElement>(POST_SELECTOR)).reduce(
+          (sum, post) => sum + (heights.get(post.dataset.agentNewsStreamPost!) ?? 100), layout.headerHeight,
+        ) : 0;
+      });
+    const clientHeightMock = jest.spyOn(HTMLElement.prototype, 'clientHeight', 'get')
+      .mockImplementation(function measure(this: HTMLElement) {
+        return isScroll(this) ? 200 : 0;
+      });
+    Object.defineProperty(HTMLElement.prototype, 'scrollTop', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return isScroll(this) ? layout.scrollTop : 0;
+      },
+      set(this: HTMLElement, value: number) {
+        if (!isScroll(this)) return;
+        layout.smoothScrollCount++;
+        layout.scrollTop = value;
+      },
+    });
+    const originalScrollTo = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTo');
+    Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
+      configurable: true,
+      value(this: HTMLElement, { top, behavior }: ScrollToOptions) {
+        if (!isScroll(this)) return;
+        if (behavior !== 'instant') layout.smoothScrollCount++;
+        layout.scrollTop = top!;
+      },
+    });
+
+    const layout = {
+      heights,
+      headerHeight: 0,
+      scrollTop: 0,
+      // The scrolls that would slide, as `.custom-scroll` scrolls smoothly
+      smoothScrollCount: 0,
+      resizeHeader(height: number) {
+        resize((scroll) => scroll.children[0], height);
+      },
+      resizeStream(height: number) {
+        resize((scroll) => scroll.children[1], height);
+      },
+      async scroll() {
+        root.querySelector('.custom-scroll')!.dispatchEvent(new Event('scroll'));
+        await pause(20);
+      },
+      restore() {
+        getBoundingClientRectMock.mockRestore();
+        scrollHeightMock.mockRestore();
+        clientHeightMock.mockRestore();
+        global.ResizeObserver = OriginalResizeObserver;
+        delete (HTMLElement.prototype as Partial<HTMLElement>).scrollTop;
+        if (originalScrollTo) {
+          Object.defineProperty(HTMLElement.prototype, 'scrollTo', originalScrollTo);
+        } else {
+          delete (HTMLElement.prototype as Partial<HTMLElement>).scrollTo;
+        }
+      },
+    };
+    return layout;
+  }
+
+  function getPostKeys() {
+    return Array.from(root.querySelectorAll(POST_SELECTOR), (post) => post.getAttribute('data-agent-news-stream-post'));
+  }
+
+  function getLoadTriggers() {
+    return observers.flatMap(({ targets }) => targets)
+      .filter((target) => !(target as HTMLElement).dataset.agentNewsDigestId)
+      .map((target) => target.getAttribute('data-agent-news-stream-post')
+        ?? (target.hasAttribute('data-agent-news-day-line') ? 'day line' : 'caught up line'));
+  }
 
   function renderFeed({
     view = 'all',
@@ -447,13 +821,18 @@ describe('AgentNewsFeed', () => {
     unreadDigestId,
     hasMore = false,
     isLoading = false,
+    isLoadingMore = false,
+    hasOlderPageFailed = false,
     errorCode,
     onRetry = jest.fn(),
     onLoadMore = jest.fn(),
     onDigestReached = jest.fn(),
+    onOpenDiscussion = jest.fn(),
     onOpenNewsDiscussion = jest.fn(),
     onOpenDigestDiscussion = jest.fn(),
-    onViewChange = setAgentNewsFeedView,
+    onViewChange = jest.fn(),
+    expandedKeys = new Set<string>(),
+    onExpand = jest.fn(),
   }: Partial<{
     view: AgentNewsFeedView;
     items: AgentNewsFeedEntry[];
@@ -462,13 +841,18 @@ describe('AgentNewsFeed', () => {
     unreadDigestId: string;
     hasMore: boolean;
     isLoading: boolean;
+    isLoadingMore: boolean;
+    hasOlderPageFailed: boolean;
     errorCode: 'network_error' | 'news_unavailable';
     onRetry: NoneToVoidFunction;
     onLoadMore: NoneToVoidFunction;
     onDigestReached: (id: string) => void;
+    onOpenDiscussion: (item: AgentNewsFeedItemV2, postElement?: HTMLElement) => void;
     onOpenNewsDiscussion: (eventId: number, digestId: string) => void;
-    onOpenDigestDiscussion: (id: string, cardElement?: HTMLElement) => void;
+    onOpenDigestDiscussion: (id: string, postElement?: HTMLElement) => void;
     onViewChange: (view: AgentNewsFeedView) => void;
+    expandedKeys: ReadonlySet<string>;
+    onExpand: (key: string) => void;
   }>) {
     TeactDOM.render(
       <AgentNewsFeed
@@ -481,15 +865,17 @@ describe('AgentNewsFeed', () => {
         unreadDigestId={unreadDigestId}
         hasMore={hasMore}
         isLoading={isLoading}
-        isLoadingMore={false}
+        isLoadingMore={isLoadingMore}
+        hasOlderPageFailed={hasOlderPageFailed}
         errorCode={errorCode}
-        onBack={jest.fn()}
         onRetry={onRetry}
         onLoadMore={onLoadMore}
         onDigestReached={onDigestReached}
-        onOpenDiscussion={jest.fn()}
+        onOpenDiscussion={onOpenDiscussion}
         onOpenNewsDiscussion={onOpenNewsDiscussion}
         onOpenDigestDiscussion={onOpenDigestDiscussion}
+        expandedKeys={expandedKeys}
+        onExpand={onExpand}
       />,
       root,
     );
@@ -510,153 +896,31 @@ describe('useAgentNewsFeed digest hour', () => {
     TeactDOM.render(undefined, root);
     root.remove();
     jest.restoreAllMocks();
-    setAgentDigestTime({ hour: 0, minute: 0 });
-    setAgentDigestTime({ hour: 21, minute: 0 });
     localStorage.clear();
   });
 
-  it('defaults to 21:00, persists valid times and notifies subscribers only of changes', () => {
-    expect(getAgentDigestTime()).toEqual({ hour: 21, minute: 0 });
-    const onChange = jest.fn();
-    const unsubscribe = subscribeToAgentDigestTime(onChange);
-    setAgentDigestTime({ hour: 0, minute: 0 });
-    expect(getAgentDigestTime().hour).toBe(0);
-    expect(localStorage.getItem('mytonwallet-agent-mypulse-digest-time')).toBe('{"hour":0,"minute":0}');
-    setAgentDigestTime({ hour: 0, minute: 0 });
-    expect(onChange.mock.calls).toEqual([[{ hour: 0, minute: 0 }]]);
-    // A change is one write, so another tab never sees the new hour with the old minute
-    const setItem = jest.spyOn(Storage.prototype, 'setItem');
-    setAgentDigestTime({ hour: 0, minute: 15 });
-    expect(setItem.mock.calls).toEqual([['mytonwallet-agent-mypulse-digest-time', '{"hour":0,"minute":15}']]);
-    setItem.mockRestore();
-    // The same time is the same object, which state can keep
-    expect(getAgentDigestTime()).toBe(getAgentDigestTime());
-    expect(onChange.mock.calls).toEqual([[{ hour: 0, minute: 0 }], [{ hour: 0, minute: 15 }]]);
-    expect(() => setAgentDigestTime({ hour: 24, minute: 0 })).toThrow(RangeError);
-    expect(() => setAgentDigestTime({ hour: 9.5, minute: 0 })).toThrow(RangeError);
-    expect(() => setAgentDigestTime({ hour: 9, minute: 10 as never })).toThrow(RangeError);
-    expect(() => setAgentDigestTime({ hour: 9, minute: 60 as never })).toThrow(RangeError);
-    unsubscribe();
-    setAgentDigestTime({ hour: 23, minute: 0 });
-    expect(onChange).toHaveBeenCalledTimes(2);
-    expect(getAgentDigestTime().hour).toBe(23);
-    localStorage.clear();
-    expect(getAgentDigestTime().hour).toBe(23);
-  });
-
-  it('writes a time again after a failed write and takes another tab\'s time after one', () => {
-    const onChange = jest.fn();
-    const unsubscribe = subscribeToAgentDigestTime(onChange);
-    const setItem = jest.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
-      throw new Error('Storage unavailable');
-    });
-    setAgentDigestTime({ hour: 7, minute: 15 });
-    expect(localStorage.getItem('mytonwallet-agent-mypulse-digest-time')).toBeNull();
-    // Picked again once storage works, the time is written without a second notice
-    setAgentDigestTime({ hour: 7, minute: 15 });
-    expect(localStorage.getItem('mytonwallet-agent-mypulse-digest-time')).toBe('{"hour":7,"minute":15}');
-    expect(onChange.mock.calls).toEqual([[{ hour: 7, minute: 15 }]]);
-
-    setItem.mockImplementationOnce(() => {
-      throw new Error('Storage unavailable');
-    });
-    setAgentDigestTime({ hour: 8, minute: 30 });
-    localStorage.setItem('mytonwallet-agent-mypulse-digest-time', '{"hour":10,"minute":45}');
-    window.dispatchEvent(new StorageEvent('storage', {
-      key: 'mytonwallet-agent-mypulse-digest-time', storageArea: localStorage,
-    }));
-    expect(getAgentDigestTime()).toEqual({ hour: 10, minute: 45 });
-    expect(onChange.mock.calls.at(-1)).toEqual([{ hour: 10, minute: 45 }]);
-    setItem.mockRestore();
-    unsubscribe();
-  });
-
-  it('reads an hour stored without a time on the hour and rejects bad stored times', () => {
-    setAgentDigestTime({ hour: 6, minute: 45 });
-    localStorage.clear();
-    localStorage.setItem('mytonwallet-agent-mypulse-digest-hour', '8');
-    expect(getAgentDigestTime()).toEqual({ hour: 8, minute: 0 });
-    // Another tab's time arrives whole
-    const onChange = jest.fn();
-    const unsubscribe = subscribeToAgentDigestTime(onChange);
-    localStorage.setItem('mytonwallet-agent-mypulse-digest-time', '{"hour":9,"minute":30}');
-    window.dispatchEvent(new StorageEvent('storage', {
-      key: 'mytonwallet-agent-mypulse-digest-time', storageArea: localStorage,
-    }));
-    expect(onChange.mock.calls).toEqual([[{ hour: 9, minute: 30 }]]);
-    unsubscribe();
-    localStorage.setItem('mytonwallet-agent-mypulse-digest-time', '{"hour":9,"minute":10}');
-    expect(getAgentDigestTime()).toEqual({ hour: 21, minute: 0 });
-    localStorage.setItem('mytonwallet-agent-mypulse-digest-time', '9');
-    expect(getAgentDigestTime()).toEqual({ hour: 21, minute: 0 });
-  });
-
-  it('persists the news view across reloads, rejects bad stored values and synchronizes tabs', () => {
-    expect(getAgentNewsFeedView()).toBe('all');
-    const onChange = jest.fn();
-    const unsubscribe = subscribeToAgentNewsFeedView(onChange);
-    setAgentNewsFeedView('digests');
-    setAgentNewsFeedView('digests');
-    expect(onChange.mock.calls).toEqual([['digests']]);
-    jest.isolateModules(() => {
-      const reloaded = jest.requireActual<typeof import('./agentNewsFeedView')>('./agentNewsFeedView');
-      expect(reloaded.getAgentNewsFeedView()).toBe('digests');
-    });
-    localStorage.setItem('mytonwallet-agent-mypulse-news-view', 'invalid');
-    window.dispatchEvent(new StorageEvent('storage', {
-      key: 'mytonwallet-agent-mypulse-news-view', storageArea: localStorage,
-    }));
-    expect(getAgentNewsFeedView()).toBe('all');
-    expect(onChange.mock.calls).toEqual([['digests'], ['all']]);
-    unsubscribe();
-  });
-
-  it('keeps the selected news view in memory when storage is unavailable', () => {
-    const onChange = jest.fn();
-    const unsubscribe = subscribeToAgentNewsFeedView(onChange);
-    const write = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-      throw new Error('Storage unavailable');
-    });
-    setAgentNewsFeedView('digests');
-    expect(getAgentNewsFeedView()).toBe('digests');
-    const read = jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
-      throw new Error('Storage unavailable');
-    });
-    expect(getAgentNewsFeedView()).toBe('digests');
-    read.mockRestore();
-    write.mockRestore();
-    setAgentNewsFeedView('all');
-    expect(onChange.mock.calls).toEqual([['digests'], ['all']]);
-    unsubscribe();
-  });
-
-  it('sends the hour and current time zone on each page and reloads after an hour change', async () => {
+  it('sends the digests\' 21:00 and the current time zone on each page', async () => {
     let result: ReturnType<typeof useAgentNewsFeed>;
     let timeZone = 'America/New_York';
     const options = Intl.DateTimeFormat().resolvedOptions();
     jest.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')
       .mockImplementation(() => ({ ...options, timeZone }));
-    const oldPage = new Deferred<void>();
     const digest = {
       id: 'digest', deliveredAt: '2026-10-22T21:00:00.000Z', total: 2,
       top: [{ eventId: 2, headline: 'News 2' }],
     };
-    jest.mocked(callApi).mockImplementation(async (...args) => {
-      if (args[0] !== 'getAgentV2NewsFeed') return undefined;
+    jest.mocked(callApi).mockImplementation((...args) => {
+      if (args[0] !== 'getAgentV2NewsFeed') return Promise.resolve(undefined) as never;
       const params = args[1];
       if (typeof params === 'object' && 'cursor' in params && params.cursor) {
-        const isStale = 'digestHour' in params && params.digestHour === 21;
-        if (isStale) await oldPage.promise;
-        return { ok: true, value: {
-          protocolVersion: 3, locale: 'en', items: [],
-          digests: [{ ...digest, id: isStale ? 'stale-digest' : 'older-digest', deliveredAt: ITEMS[0].deliveredAt }],
-        } } as never;
+        return Promise.resolve({ ok: true, value: {
+          protocolVersion: 4, locale: 'en', items: [],
+          digests: [{ ...digest, id: 'older-digest', deliveredAt: ITEMS[0].deliveredAt }],
+        } }) as never;
       }
-      const isEarlyDigest = typeof params === 'object' && 'digestHour' in params && params.digestHour === 9;
-      return { ok: true, value: {
-        protocolVersion: 3, locale: 'en', items: isEarlyDigest ? ITEMS.slice(1) : ITEMS,
-        digests: [{ ...digest, id: isEarlyDigest ? 'digest-9' : digest.id }], nextCursor: 'older',
-      } } as never;
+      return Promise.resolve({ ok: true, value: {
+        protocolVersion: 4, locale: 'en', items: ITEMS, digests: [digest], nextCursor: 'older',
+      } }) as never;
     });
     function Harness() {
       result = useAgentNewsFeed({ isEnabled: true, isActive: true, langCode: 'en', isFeedVisible: false });
@@ -667,27 +931,6 @@ describe('useAgentNewsFeed digest hour', () => {
     expect(jest.mocked(callApi)).toHaveBeenLastCalledWith('getAgentV2NewsFeed', {
       lang: 'en', digestHour: 21, digestMinute: 0, timeZone: 'America/New_York',
     });
-    expect(result!.items).toMatchObject([
-      { kind: 'news', eventId: 2 }, { kind: 'digest', id: 'digest' }, { kind: 'news', eventId: 3 },
-    ]);
-
-    result!.loadMore();
-    expect(jest.mocked(callApi)).toHaveBeenLastCalledWith('getAgentV2NewsFeed', {
-      lang: 'en', cursor: 'older', digestHour: 21, digestMinute: 0, timeZone: 'America/New_York',
-    });
-    setAgentDigestTime({ hour: 9, minute: 0 });
-    expect(await waitFor(() => result!.items?.some((item) => item.kind === 'digest' && item.id === 'digest-9') === true
-      && !result!.isLoading, 10, 300)).toBe(true);
-    expect(jest.mocked(callApi)).toHaveBeenLastCalledWith('getAgentV2NewsFeed', {
-      lang: 'en', digestHour: 9, digestMinute: 0, timeZone: 'America/New_York',
-    });
-    expect(result!.items).toMatchObject([
-      { kind: 'news', eventId: 2 }, { kind: 'digest', id: 'digest-9' }, { kind: 'news', eventId: 3 },
-    ]);
-    oldPage.resolve();
-    await oldPage.promise;
-    await pause(50);
-    expect(result!.items?.filter(({ kind }) => kind === 'digest')).toHaveLength(1);
 
     timeZone = 'Europe/Moscow';
     result!.loadMore();
@@ -695,43 +938,23 @@ describe('useAgentNewsFeed digest hour', () => {
       result!.items?.some((item) => item.kind === 'digest' && item.id === 'older-digest') === true
       && !result!.isLoadingMore
     ), 10, 300)).toBe(true);
-    expect(result!.items).toMatchObject([
-      { kind: 'news', eventId: 2 }, { kind: 'digest', id: 'older-digest' },
-      { kind: 'news', eventId: 3 },
-    ]);
     expect(jest.mocked(callApi)).toHaveBeenLastCalledWith('getAgentV2NewsFeed', {
-      lang: 'en', cursor: 'older', digestHour: 9, digestMinute: 0, timeZone: 'Europe/Moscow',
-    });
-
-    TeactDOM.render(undefined, root);
-    TeactDOM.render(<Harness />, root);
-    expect(await waitFor(() => jest.mocked(callApi).mock.calls.length === 5 && !result!.isLoading, 10, 300)).toBe(true);
-    expect(jest.mocked(callApi)).toHaveBeenLastCalledWith('getAgentV2NewsFeed', {
-      lang: 'en', digestHour: 9, digestMinute: 0, timeZone: 'Europe/Moscow',
-    });
-
-    // A new minute is another schedule too
-    setAgentDigestTime({ hour: 9, minute: 45 });
-    expect(await waitFor(() => jest.mocked(callApi).mock.calls.length === 6 && !result!.isLoading, 10, 300)).toBe(true);
-    expect(jest.mocked(callApi)).toHaveBeenLastCalledWith('getAgentV2NewsFeed', {
-      lang: 'en', digestHour: 9, digestMinute: 45, timeZone: 'Europe/Moscow',
+      lang: 'en', cursor: 'older', digestHour: 21, digestMinute: 0, timeZone: 'Europe/Moscow',
     });
   });
 
-  it.each(['hour', 'minute', 'timeZone'] as const)('drops cached digests on a new %s, keeping news discussions', async (
-    setting,
-  ) => {
+  it('drops cached digests on a new time zone, keeping news discussions', async () => {
     let result: ReturnType<typeof useAgentNewsFeed> | undefined;
     let timeZone = 'America/New_York';
     const options = Intl.DateTimeFormat().resolvedOptions();
     jest.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')
       .mockImplementation(() => ({ ...options, timeZone }));
     jest.mocked(callApi).mockResolvedValue({ ok: true, value: {
-      protocolVersion: 3, locale: 'en', items: ITEMS,
+      protocolVersion: 4, locale: 'en', items: ITEMS,
       digests: [{ id: 'cached-digest', deliveredAt: ITEMS[0].deliveredAt, total: 1, top: [] }],
     } } as never);
     function Harness({ isEnabled = false }: { isEnabled?: boolean }) {
-      result = useAgentNewsFeed({ isEnabled, isActive: isEnabled, langCode: 'en', isFeedVisible: false });
+      result = useAgentNewsFeed({ isEnabled, isActive: isEnabled, langCode: 'en', isFeedVisible: isEnabled });
       return undefined;
     }
     TeactDOM.render(<Harness isEnabled />, root);
@@ -747,9 +970,7 @@ describe('useAgentNewsFeed digest hour', () => {
     await pause(50);
     TeactDOM.render(undefined, root);
 
-    if (setting === 'hour') setAgentDigestTime({ hour: 9, minute: 0 });
-    else if (setting === 'minute') setAgentDigestTime({ hour: 21, minute: 15 });
-    else timeZone = 'Europe/Moscow';
+    timeZone = 'Europe/Moscow';
     result = undefined;
     TeactDOM.render(<Harness />, root);
     expect(await waitFor(() => result?.items !== undefined, 10, 300)).toBe(true);
@@ -759,8 +980,7 @@ describe('useAgentNewsFeed digest hour', () => {
     ]);
     expect(jest.mocked(callApi)).toHaveBeenCalledTimes(1);
 
-    if (setting !== 'timeZone') setAgentDigestTime({ hour: 21, minute: 0 });
-    else timeZone = 'America/New_York';
+    timeZone = 'America/New_York';
     TeactDOM.render(<Harness isEnabled />, root);
     expect(await waitFor(() => (
       jest.mocked(callApi).mock.calls.length === 2 && !result?.isLoading
@@ -770,57 +990,24 @@ describe('useAgentNewsFeed digest hour', () => {
     expect(result!.items?.find((item) => item.kind === 'news' && item.eventId === 2)?.discussion)
       .toEqual({ threadId: 'news-thread' });
   });
-
-  it.each([false, true])('keeps the hour across remounts when writes fail, with failing reads: %s', async (
-    shouldFailReads,
-  ) => {
-    expect(getAgentDigestTime().hour).toBe(21);
-    localStorage.setItem('mytonwallet-agent-mypulse-digest-hour', '21');
-    if (shouldFailReads) {
-      jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
-        throw new Error('Storage unavailable');
-      });
-    }
-    jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-      throw new Error('Storage unavailable');
-    });
-    jest.mocked(callApi).mockResolvedValue({ ok: true, value: {
-      protocolVersion: 3, locale: 'en', items: [],
-    } } as never);
-    const onChange = jest.fn();
-    const unsubscribe = subscribeToAgentDigestTime(onChange);
-    setAgentDigestTime({ hour: 9, minute: 0 });
-    expect(getAgentDigestTime().hour).toBe(9);
-    let result: ReturnType<typeof useAgentNewsFeed> | undefined;
-    function Harness() {
-      result = useAgentNewsFeed({ isEnabled: true, isActive: true, langCode: 'en', isFeedVisible: false });
-      return undefined;
-    }
-    TeactDOM.render(<Harness />, root);
-    expect(await waitFor(() => jest.mocked(callApi).mock.calls.length === 1 && !result?.isLoading, 10, 300)).toBe(true);
-    TeactDOM.render(undefined, root);
-    TeactDOM.render(<Harness />, root);
-    expect(await waitFor(() => jest.mocked(callApi).mock.calls.length === 2 && !result?.isLoading, 10, 300)).toBe(true);
-    expect(jest.mocked(callApi)).toHaveBeenLastCalledWith('getAgentV2NewsFeed',
-      expect.objectContaining({ digestHour: 9 }));
-    setAgentDigestTime({ hour: 21, minute: 0 });
-    expect(await waitFor(() => jest.mocked(callApi).mock.calls.length === 3 && !result?.isLoading, 10, 300)).toBe(true);
-    expect(getAgentDigestTime().hour).toBe(21);
-    expect(onChange.mock.calls).toEqual([[{ hour: 9, minute: 0 }], [{ hour: 21, minute: 0 }]]);
-    expect(jest.mocked(callApi)).toHaveBeenLastCalledWith('getAgentV2NewsFeed',
-      expect.objectContaining({ digestHour: 21 }));
-    unsubscribe();
-  });
 });
 
 describe('useAgentNewsFeed prefetch', () => {
   let root: HTMLDivElement;
   let result: ReturnType<typeof useAgentNewsFeed>;
+  let disabledResult: ReturnType<typeof useAgentNewsFeed>;
   const apiMock = jest.mocked(callApi);
+
+  function DisabledHarness({ langCode }: { langCode: string }) {
+    disabledResult = useAgentNewsFeed({
+      isEnabled: false, isActive: true, langCode, view: 'all', isFeedVisible: false,
+    });
+    return undefined;
+  }
 
   beforeEach(async () => {
     // Teact can have a real frame queued by the previous test
-    jest.useFakeTimers({ doNotFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
+    jest.useFakeTimers({ doNotFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'queueMicrotask'] });
     apiMock.mockReset();
     root = document.createElement('div');
     document.body.appendChild(root);
@@ -832,7 +1019,6 @@ describe('useAgentNewsFeed prefetch', () => {
 
   afterEach(async () => {
     TeactDOM.render(undefined, root);
-    setAgentDigestTime({ hour: 21, minute: 0 });
     await flushFeed();
     root.remove();
     localStorage.clear();
@@ -854,14 +1040,12 @@ describe('useAgentNewsFeed prefetch', () => {
     await flushFeed();
     expect(result.items).toMatchObject([{ kind: 'digest', id: 'digest-0' }]);
     expect(result.allItems).toMatchObject([{ kind: 'news', eventId: 1000 }]);
-    expect(result.unreadCount).toBe(0);
     expect(getAgentNewsReadThrough()).toBeUndefined();
 
     TeactDOM.render(<Harness view="all" langCode="first-launch" isFeedHidden />, root);
     await flushFeed();
     expect(getRequestedCursors()).toHaveLength(3);
     expect(getAgentNewsReadThrough()).toBe(allPage.value.items[0].deliveredAt);
-    expect(result.unreadCount).toBe(0);
   });
 
   it('pages digests to the history end, keeps a failed refresh and reloads the digest schedule', async () => {
@@ -881,7 +1065,7 @@ describe('useAgentNewsFeed prefetch', () => {
       const params = args[1];
       return Promise.resolve(
         params && typeof params === 'object' && 'view' in params && params.view === 'digests'
-          ? responses.shift() : { ok: true, value: { protocolVersion: 3, locale: 'en', items: ITEMS } },
+          ? responses.shift() : { ok: true, value: { protocolVersion: 4, locale: 'en', items: ITEMS } },
       ) as never;
     });
     TeactDOM.render(undefined, root);
@@ -893,10 +1077,8 @@ describe('useAgentNewsFeed prefetch', () => {
     expect(result.items).toMatchObject([{ kind: 'digest', id: 'digest-0' }]);
     expect(result.hasMore).toBe(true);
     expect(result.unreadEventId).toBeUndefined();
-    // In the Digests view the News row counts the new digests and shows the latest; the digests on screen are read
-    expect(result.unreadCount).toBe(0);
-    expect(result.latestDigest).toMatchObject({ id: 'digest-0' });
-    expect(result.latestItem).toEqual({ ...ITEMS[1], kind: 'news' });
+    // The digests on screen are read, and the news the Digests view doesn't show are not
+    expect(getAgentNewsDigestsReadThrough()).toBe(result.items![0].deliveredAt);
     expect(getAgentNewsReadThrough()).toBe(readThrough);
     expect(getDigestRequests()).toEqual([{
       lang: 'digests-lifecycle', view: 'digests', digestHour: 21, digestMinute: 0, timeZone: 'UTC',
@@ -931,21 +1113,105 @@ describe('useAgentNewsFeed prefetch', () => {
     await flushFeed();
     expect(result.items?.at(-1)?.discussion).toBeUndefined();
 
-    setAgentDigestTime({ hour: 9, minute: 0 });
-    await flushFeed();
-    expect(getDigestRequests().at(-1)).toEqual({
-      lang: 'digests-lifecycle', view: 'digests', digestHour: 9, digestMinute: 0, timeZone: 'UTC',
-    });
-    expect(result.errorCode).toBeUndefined();
-    expect(result.items).toMatchObject([{ id: 'digest--1' }]);
     timeZone = 'Europe/Moscow';
     window.dispatchEvent(new Event('focus'));
     await flushFeed();
     expect(getDigestRequests().at(-1)).toEqual({
-      lang: 'digests-lifecycle', view: 'digests', digestHour: 9, digestMinute: 0, timeZone: 'Europe/Moscow',
+      lang: 'digests-lifecycle', view: 'digests', digestHour: 21, digestMinute: 0, timeZone: 'Europe/Moscow',
     });
-    expect(result.unreadCount).toBe(0);
     expect(getAgentNewsReadThrough()).toBe(readThrough);
+  });
+
+  it('reads no digests for a new time zone as the app comes back on a new visit, which opens on all news', async () => {
+    let timeZone = 'UTC';
+    const createFormatter = Intl.DateTimeFormat;
+    jest.spyOn(Intl, 'DateTimeFormat').mockImplementation((...args) => {
+      const formatter = createFormatter(...args);
+      const options = formatter.resolvedOptions();
+      formatter.resolvedOptions = () => ({ ...options, timeZone });
+      return formatter;
+    });
+    apiMock.mockImplementation(() => Promise.resolve(buildFeedPage([0], [0])) as never);
+    TeactDOM.render(<Harness view="digests" langCode="focus-new-visit" />, root);
+    await flushFeed();
+    apiMock.mockClear();
+
+    timeZone = 'Asia/Tokyo';
+    window.dispatchEvent(new Event('focus'));
+    // The render of the new visit that the app coming back starts
+    TeactDOM.render(<Harness langCode="focus-new-visit" />, root);
+    await flushFeed();
+    expect(getDigestRequests()).toEqual([]);
+  });
+
+  it('reads a loaded feed again as News shows it, not under a discussion, as iOS and Android read it as it appears',
+    async () => {
+      let timeZone = 'UTC';
+      const createFormatter = Intl.DateTimeFormat;
+      jest.spyOn(Intl, 'DateTimeFormat').mockImplementation((...args) => {
+        const formatter = createFormatter(...args);
+        const options = formatter.resolvedOptions();
+        formatter.resolvedOptions = () => ({ ...options, timeZone });
+        return formatter;
+      });
+      apiMock.mockImplementation(() => Promise.resolve(buildFeedPage([0], [0])) as never);
+      TeactDOM.render(<Harness view="digests" langCode="hidden-feed" />, root);
+      await flushFeed();
+      TeactDOM.render(<Harness view="digests" langCode="hidden-feed" isInactive />, root);
+      await flushFeed();
+      apiMock.mockClear();
+
+      // News comes back with a discussion over the feed, and the time zone changes
+      TeactDOM.render(<Harness view="digests" langCode="hidden-feed" isFeedHidden />, root);
+      await flushFeed();
+      timeZone = 'Asia/Tokyo';
+      window.dispatchEvent(new Event('focus'));
+      await flushFeed();
+      expect(apiMock).not.toHaveBeenCalled();
+
+      // News comes back on the feed
+      TeactDOM.render(<Harness view="digests" langCode="hidden-feed" isInactive />, root);
+      await flushFeed();
+      TeactDOM.render(<Harness view="digests" langCode="hidden-feed" />, root);
+      await flushFeed();
+      expect(getDigestRequests()).toHaveLength(1);
+    });
+
+  it('reads a feed under a discussion again in a new language, and all news as News shows the digests', async () => {
+    apiMock.mockImplementation(() => Promise.resolve(buildFeedPage([0], [0])) as never);
+    const getReads = () => apiMock.mock.calls.map(([, params]) => {
+      const { lang, view } = params as { lang: string; view?: string };
+      return `${view ?? 'all'}:${lang}`;
+    });
+    TeactDOM.render(<Harness langCode="lang-a" />, root);
+    await flushFeed();
+    // The language changes while News is away, and News comes back with a discussion over the feed
+    TeactDOM.render(<Harness langCode="lang-b" isInactive />, root);
+    await flushFeed();
+    apiMock.mockClear();
+    TeactDOM.render(<Harness langCode="lang-b" isFeedHidden />, root);
+    await flushFeed();
+    expect(getReads()).toEqual(['all:lang-b']);
+
+    // What News keeps for a later mount stays in the language it was read in
+    TeactDOM.render(<Harness langCode="lang-a" />, root);
+    await flushFeed();
+    TeactDOM.render(<Harness langCode="lang-c" isInactive />, root);
+    await flushFeed();
+    TeactDOM.render(undefined, root);
+    await flushFeed();
+    apiMock.mockClear();
+    TeactDOM.render(<Harness langCode="lang-c" isFeedHidden />, root);
+    await flushFeed();
+    expect(getReads()).toEqual(['all:lang-c']);
+
+    // News comes back on the digests, whose headlines all news shows too
+    TeactDOM.render(<Harness view="digests" langCode="lang-b" isInactive />, root);
+    await flushFeed();
+    apiMock.mockClear();
+    TeactDOM.render(<Harness view="digests" langCode="lang-b" />, root);
+    await flushFeed();
+    expect(getReads().sort()).toEqual(['all:lang-b', 'digests:lang-b']);
   });
 
   it('counts the new digests in the Digests view and keeps the first one new while the feed is open', async () => {
@@ -962,31 +1228,29 @@ describe('useAgentNewsFeed prefetch', () => {
     markAgentNewsDigestsReadThrough(digestTime(-48));
     TeactDOM.render(<Harness view="digests" langCode="digests-unread" isFeedHidden />, root);
     await flushFeed();
-    expect(result.unreadCount).toBe(2);
-    expect(result.latestDigest).toMatchObject({ id: 'digest-0' });
+    // A hidden feed reads none of its digests
+    expect(getAgentNewsDigestsReadThrough()).toBe(digestTime(-48));
     expect(result.unreadDigestId).toBeUndefined();
 
     // The feed opened from the chat list reads the digests on screen and keeps the line above the first new one, from
     // the first render, which positions the list
     const renderedUnreadDigestIds: (string | undefined)[] = [];
+    const visit = {};
     function OpenedDigests() {
       result = useAgentNewsFeed({
-        isEnabled: true, isActive: true, langCode: 'digests-unread', view: 'digests', isFeedVisible: true,
+        isEnabled: true, isActive: true, langCode: 'digests-unread', view: 'digests', isFeedVisible: true, visit,
       });
       renderedUnreadDigestIds.push(result.unreadDigestId);
       return undefined;
     }
-    result.startReading();
     TeactDOM.render(<OpenedDigests />, root);
     await flushFeed();
     expect(renderedUnreadDigestIds[0]).toBe('digest--24');
     expect(result.unreadDigestId).toBe('digest--24');
-    expect(result.unreadCount).toBe(0);
     expect(getAgentNewsDigestsReadThrough()).toBe(digestTime(0));
     TeactDOM.render(<Harness langCode="digests-unread" />, root);
     await flushFeed();
     expect(result.unreadDigestId).toBeUndefined();
-    expect(result.latestDigest).toBeUndefined();
   });
 
   it('takes no digest that All News showed as new when the Digests view is shown later', async () => {
@@ -998,15 +1262,13 @@ describe('useAgentNewsFeed prefetch', () => {
     TeactDOM.render(<Harness langCode="digests-seen-in-all" isFeedHidden />, root);
     await flushFeed();
 
-    result.startReading();
-    TeactDOM.render(<Harness langCode="digests-seen-in-all" />, root);
+    TeactDOM.render(<Harness langCode="digests-seen-in-all" visit={{}} />, root);
     await flushFeed();
     expect(getAgentNewsDigestsReadThrough()).toBe(digestTime(0));
 
     TeactDOM.render(<Harness view="digests" langCode="digests-seen-in-all" />, root);
     await flushFeed();
     expect(result.unreadDigestId).toBeUndefined();
-    expect(result.unreadCount).toBe(0);
   });
 
   it('shows each cached view immediately and rereads digests on activation and remount', async () => {
@@ -1044,16 +1306,204 @@ describe('useAgentNewsFeed prefetch', () => {
     await flushFeed();
   });
 
-  it('loads one page at a time until two digests are available after the first page', async () => {
+  it('reads all news once as News opens on them after the Digests view, and again on a switch to them', async () => {
+    apiMock.mockImplementation(() => Promise.resolve(buildFeedPage([0], [-1])) as never);
+    const getReads = () => apiMock.mock.calls.map(([, params]) => (
+      params && typeof params === 'object' && 'view' in params ? params.view : 'all'
+    ));
+    TeactDOM.render(<Harness view="digests" langCode="view-on-open" />, root);
+    await flushFeed();
+    TeactDOM.render(<Harness view="digests" langCode="view-on-open" isInactive />, root);
+    await flushFeed();
+    apiMock.mockClear();
+
+    // A new visit opens on all news
+    TeactDOM.render(<Harness langCode="view-on-open" />, root);
+    await flushFeed();
+    expect(getReads()).toEqual(['all']);
+
+    TeactDOM.render(<Harness view="digests" langCode="view-on-open" />, root);
+    await flushFeed();
+    TeactDOM.render(<Harness langCode="view-on-open" />, root);
+    await flushFeed();
+    expect(getReads()).toEqual(['all', 'digests', 'all']);
+  });
+
+  it('keeps the feed the enabled mount loaded for a later mount, whatever a disabled one changes', async () => {
+    const refreshedPage = new Deferred<ReturnType<typeof buildFeedPage>>();
+    const laterPage = new Deferred<ReturnType<typeof buildFeedPage>>();
+    let reads = 0;
+    apiMock.mockImplementation(() => {
+      reads++;
+      if (reads === 1) return Promise.resolve(buildFeedPage([0])) as never;
+      return (reads === 2 ? refreshedPage.promise : laterPage.promise) as never;
+    });
+    TeactDOM.render(<Harness langCode="cache-owner" />, root);
+    await flushFeed();
+    expect(result.items).toMatchObject([{ eventId: 1000 }]);
+
+    // The Agent's chats mount with the feed as it is now and load none of their own
+    const otherRoot = document.createElement('div');
+    document.body.appendChild(otherRoot);
+    TeactDOM.render(<DisabledHarness langCode="cache-owner" />, otherRoot);
+    await flushFeed();
+
+    TeactDOM.render(<Harness langCode="cache-owner" isInactive />, root);
+    await flushFeed();
+    TeactDOM.render(<Harness langCode="cache-owner" />, root);
+    await flushFeed();
+    refreshedPage.resolve(buildFeedPage([1, 0]));
+    await flushFeed();
+    expect(result.items).toMatchObject([{ eventId: 1000 }, { eventId: 1001 }]);
+
+    disabledResult.markDiscussion(1000, { threadId: 'a-chat-of-the-agent' });
+    await flushFeed();
+    TeactDOM.render(undefined, root);
+    await flushFeed();
+    TeactDOM.render(<Harness langCode="cache-owner" />, root);
+    await flushFeed();
+    expect(result.items).toMatchObject([{ eventId: 1000 }, { eventId: 1001 }]);
+    expect(result.items![0].discussion).toBeUndefined();
+    TeactDOM.render(undefined, otherRoot);
+    otherRoot.remove();
+    laterPage.resolve(buildFeedPage([1, 0]));
+    await flushFeed();
+  });
+
+  it('drops a chat deleted in the Agent from News, mounted and in what a later mount opens with', async () => {
+    const laterPage = new Deferred<ReturnType<typeof buildFeedPage>>();
+    let reads = 0;
+    apiMock.mockImplementation(() => {
+      reads++;
+      return (reads === 1 ? Promise.resolve(addDiscussion(buildFeedPage([0]))) : laterPage.promise) as never;
+    });
+    TeactDOM.render(<Harness langCode="deleted-discussion" />, root);
+    await flushFeed();
+    expect(result.items![0].discussion).toEqual({ threadId: 'deleted-chat' });
+
+    const otherRoot = document.createElement('div');
+    document.body.appendChild(otherRoot);
+    TeactDOM.render(<DisabledHarness langCode="deleted-discussion" />, otherRoot);
+    await flushFeed();
+    disabledResult.removeDiscussion('deleted-chat');
+    await flushFeed();
+    expect(result.items![0].discussion).toBeUndefined();
+
+    TeactDOM.render(undefined, root);
+    await flushFeed();
+    TeactDOM.render(<Harness langCode="deleted-discussion" />, root);
+    await flushFeed();
+    expect(result.items).toMatchObject([{ eventId: 1000 }]);
+    expect(result.items![0].discussion).toBeUndefined();
+    TeactDOM.render(undefined, otherRoot);
+    otherRoot.remove();
+    laterPage.resolve(buildFeedPage([0]));
+    await flushFeed();
+  });
+
+  it('drops a chat deleted in the Agent from what News opens with while News is not mounted', async () => {
+    const laterPage = new Deferred<ReturnType<typeof buildFeedPage>>();
+    let reads = 0;
+    apiMock.mockImplementation(() => {
+      reads++;
+      return (reads === 1 ? Promise.resolve(addDiscussion(buildFeedPage([0]))) : laterPage.promise) as never;
+    });
+    TeactDOM.render(<Harness langCode="deleted-unmounted" />, root);
+    await flushFeed();
+    expect(result.items![0].discussion).toEqual({ threadId: 'deleted-chat' });
+    TeactDOM.render(undefined, root);
+    await flushFeed();
+
+    // The Agent's chats, with News gone, delete the chat
+    TeactDOM.render(<Harness langCode="deleted-unmounted" isDisabled />, root);
+    await flushFeed();
+    result.removeDiscussion('deleted-chat');
+    await flushFeed();
+    TeactDOM.render(undefined, root);
+    await flushFeed();
+
+    TeactDOM.render(<Harness langCode="deleted-unmounted" />, root);
+    await flushFeed();
+    expect(result.items).toMatchObject([{ eventId: 1000 }]);
+    expect(result.items![0].discussion).toBeUndefined();
+    laterPage.resolve(buildFeedPage([0]));
+    await flushFeed();
+  });
+
+  it('keeps a visit\'s start for a later mount also while the feed waits for the consent', async () => {
+    const laterPage = new Deferred<ReturnType<typeof buildFeedPage>>();
+    let reads = 0;
+    apiMock.mockImplementation(() => {
+      reads++;
+      return (reads === 1 ? Promise.resolve(buildFeedPage([0, 1])) : laterPage.promise) as never;
+    });
+    const firstPage = buildFeedPage([0, 1]);
+    // A mount of its own, which reads the mark set here
+    TeactDOM.render(undefined, root);
+    await flushFeed();
+    markAgentNewsReadThrough(firstPage.value.items[0].deliveredAt);
+    TeactDOM.render(<Harness langCode="visit-before-consent" isFeedHidden visit={{}} />, root);
+    await flushFeed();
+    expect(result.unreadEventId).toBe(1001);
+    // The feed on screen reads the newest news
+    TeactDOM.render(<Harness langCode="visit-before-consent" />, root);
+    await flushFeed();
+    expect(getAgentNewsReadThrough()).toBe(firstPage.value.items[1].deliveredAt);
+
+    // The next visit starts before the consent is known, then the layouts switch
+    TeactDOM.render(undefined, root);
+    await flushFeed();
+    TeactDOM.render(<Harness langCode="visit-before-consent" isDisabled visit={{}} />, root);
+    await flushFeed();
+    TeactDOM.render(undefined, root);
+    await flushFeed();
+    TeactDOM.render(<Harness langCode="visit-before-consent" />, root);
+    await flushFeed();
+    expect(result.items).toMatchObject([{ eventId: 1000 }, { eventId: 1001 }]);
+    expect(result.unreadEventId).toBeUndefined();
+    laterPage.resolve(buildFeedPage([0, 1]));
+    await flushFeed();
+  });
+
+  it('keeps a visit\'s start for the other layout also when it began before any page loaded', async () => {
+    const page = buildFeedPage([0, 1]);
+    apiMock.mockImplementation(() => Promise.resolve(page) as never);
+    TeactDOM.render(undefined, root);
+    await flushFeed();
+    markAgentNewsReadThrough(page.value.items[0].deliveredAt);
+    TeactDOM.render(<Harness langCode="visit-without-feed" isDisabled visit={{}} />, root);
+    await flushFeed();
+    TeactDOM.render(undefined, root);
+    await flushFeed();
+
+    // The mount in the other layout goes on with the visit, without starting one
+    TeactDOM.render(<Harness langCode="visit-without-feed" isFeedHidden />, root);
+    await flushFeed();
+    expect(result.items).toMatchObject([{ eventId: 1000 }, { eventId: 1001 }]);
+    expect(result.unreadEventId).toBe(1001);
+  });
+
+  it('resumes looking for digests after retrying the first page and loads one page at a time', async () => {
+    const olderPage = new Deferred<ReturnType<typeof buildFeedPage>>();
     apiMock
+      .mockResolvedValueOnce(undefined)
       .mockResolvedValueOnce(buildFeedPage([0], [], 'one') as never)
-      .mockResolvedValueOnce(buildFeedPage([-12], [-11], 'two') as never)
+      .mockReturnValueOnce(olderPage.promise as never)
       .mockResolvedValueOnce(buildFeedPage([-36], [-35], 'beyond') as never)
       .mockResolvedValue(buildFeedPage([-72]) as never);
     TeactDOM.render(<Harness />, root);
     await flushFeed();
+    expect(result.errorCode).toBe('network_error');
+    result.refresh();
+    await flushFeed();
+    // Without a digest yet, the feed looks for one in the older pages
+    expect(result.isLookingForDigests).toBe(true);
 
-    expect(getRequestedCursors()).toEqual([undefined, 'one', 'two']);
+    olderPage.resolve(buildFeedPage([-12], [-11], 'two'));
+    await flushFeed();
+    expect(result.isLookingForDigests).toBe(false);
+
+    expect(getRequestedCursors()).toEqual([undefined, undefined, 'one', 'two']);
     expect(result.items?.filter(({ kind }) => kind === 'digest')).toHaveLength(2);
     expect(result.hasMore).toBe(true);
     expect(result.isLoadingMore).toBe(false);
@@ -1071,6 +1521,8 @@ describe('useAgentNewsFeed prefetch', () => {
     expect(getRequestedCursors()).toEqual([undefined, 'one', 'two']);
     expect(result.items).toHaveLength(3);
     expect(result.hasMore).toBe(true);
+    // Two days of news without a digest end the search for one
+    expect(result.isLookingForDigests).toBe(false);
   });
 
   it('keeps the end of history across refreshes and remounts without blocking scroll loading', async () => {
@@ -1108,10 +1560,6 @@ describe('useAgentNewsFeed prefetch', () => {
     TeactDOM.render(<Harness langCode="ru" />, root);
     await flushFeed();
     expect(getRequestedCursors().filter((cursor) => cursor === 'p2')).toHaveLength(3);
-
-    setAgentDigestTime({ hour: 9, minute: 0 });
-    await flushFeed();
-    expect(getRequestedCursors().filter((cursor) => cursor === 'p2')).toHaveLength(4);
   });
 
   it('fills a refreshed feed gap without counting disconnected cached entries', async () => {
@@ -1175,11 +1623,48 @@ describe('useAgentNewsFeed prefetch', () => {
     expect(result.errorCode).toBeUndefined();
     expect(result.isLoadingMore).toBe(false);
     expect(result.hasMore).toBe(true);
+    expect(result.hasOlderPageFailed).toBe(true);
+    // The failed page stops the search for a digest, so the header collapses
+    expect(result.isLookingForDigests).toBe(false);
 
     result.loadMore();
     await flushFeed();
     expect(getRequestedCursors()).toEqual([undefined, 'older', 'older']);
     expect(result.items?.filter(({ kind }) => kind === 'digest')).toHaveLength(2);
+    expect(result.hasOlderPageFailed).toBe(false);
+  });
+
+  it('holds older pages after an older page fails, not after a first page does, until a first page comes', async () => {
+    const retriedPage = new Deferred<ReturnType<typeof buildFeedPage>>();
+    apiMock
+      .mockResolvedValueOnce(buildFeedPage([0], [], 'older') as never)
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(undefined)
+      .mockImplementationOnce(() => retriedPage.promise as never)
+      .mockResolvedValueOnce(buildFeedPage([0], [], 'older') as never)
+      .mockResolvedValue(buildFeedPage([-100]) as never);
+    TeactDOM.render(<Harness />, root);
+    await flushFeed();
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(getRequestedCursors()).toEqual([undefined, 'older']);
+    expect(result.hasOlderPageFailed).toBe(true);
+
+    // A failed first page keeps the older page's cursor, which still waits for a scroll; the search for a digest asks
+    // for it again meanwhile
+    result.refresh();
+    await flushFeed();
+    expect(getRequestedCursors()).toEqual([undefined, 'older', undefined, 'older']);
+    expect(result.errorCode).toBe('network_error');
+    expect(result.hasOlderPageFailed).toBe(true);
+
+    // The first page that comes starts the pages over from its cursor
+    result.refresh();
+    await flushFeed();
+    expect(result.errorCode).toBeUndefined();
+    expect(result.hasOlderPageFailed).toBe(false);
+    retriedPage.resolve(undefined as never);
+    await flushFeed();
+    expect(result.hasOlderPageFailed).toBe(false);
   });
 
   it('prefetches after reaching an older digest when a first-page refresh fails', async () => {
@@ -1198,6 +1683,7 @@ describe('useAgentNewsFeed prefetch', () => {
     expect(getRequestedCursors()).toEqual([undefined, undefined]);
     expect(result.items).toBe(initialItems);
     expect(result.errorCode).toBe('network_error');
+    expect(result.hasOlderPageFailed).toBe(false);
 
     result.markDigestReached('digest--25');
     await flushFeed();
@@ -1205,7 +1691,7 @@ describe('useAgentNewsFeed prefetch', () => {
     expect(result.items?.filter(({ kind }) => kind === 'digest')).toHaveLength(4);
   });
 
-  it.each(['hour', 'language', 'timeZone'] as const)(
+  it.each(['language', 'timeZone'] as const)(
     'discards an older page and resets the reached digest after a %s change', async (setting) => {
       const oldPage = new Deferred<ReturnType<typeof buildFeedPage>>();
       let timeZone = 'UTC';
@@ -1229,8 +1715,7 @@ describe('useAgentNewsFeed prefetch', () => {
       expect(getRequestedCursors()).toEqual([undefined, 'old']);
       expect(apiMock).toHaveBeenNthCalledWith(1, 'getAgentV2NewsFeed', expect.objectContaining({ timeZone: 'UTC' }));
 
-      if (setting === 'hour') setAgentDigestTime({ hour: 9, minute: 0 });
-      else if (setting === 'language') TeactDOM.render(<Harness langCode="ru" />, root);
+      if (setting === 'language') TeactDOM.render(<Harness langCode="ru" />, root);
       else {
         timeZone = 'Europe/Moscow';
         result.refresh();
@@ -1322,16 +1807,19 @@ describe('useAgentNewsFeed prefetch', () => {
     expect(getRequestedCursors()).toEqual([undefined, 'one', undefined, 'fresh']);
   });
 
-  function Harness({ isDisabled = false, isInactive = false, isFeedHidden = false, langCode = 'en', view = 'all' }: {
+  function Harness({
+    isDisabled = false, isInactive = false, isFeedHidden = false, langCode = 'en', view = 'all', visit,
+  }: {
     isDisabled?: boolean;
     isInactive?: boolean;
     isFeedHidden?: boolean;
     langCode?: string;
     view?: AgentNewsFeedView;
+    visit?: object;
   }) {
     const isActive = !isInactive;
     result = useAgentNewsFeed({
-      isEnabled: !isDisabled, isActive, langCode, view, isFeedVisible: isActive && !isFeedHidden,
+      isEnabled: !isDisabled, isActive, langCode, view, isFeedVisible: isActive && !isFeedHidden, visit,
     });
     return undefined;
   }
@@ -1363,9 +1851,14 @@ describe('useAgentNewsFeed prefetch', () => {
   }
 });
 
+function addDiscussion(page: ReturnType<typeof buildFeedPage>) {
+  page.value.items[0].discussion = { threadId: 'deleted-chat' };
+  return page;
+}
+
 function buildFeedPage(newsHours: number[], digestHours: number[] = [], nextCursor?: string) {
   return { ok: true, value: {
-    protocolVersion: 3,
+    protocolVersion: 4,
     locale: 'en',
     items: newsHours.map((hour) => ({
       ...ITEMS[0], eventId: 1000 + hour, deliveredAt: new Date(Date.UTC(2026, 9, 30, 12 + hour)).toISOString(),
@@ -1377,8 +1870,4 @@ function buildFeedPage(newsHours: number[], digestHours: number[] = [], nextCurs
     })),
     nextCursor,
   } satisfies AgentNewsFeedPageV2 };
-}
-
-function getShellProps() {
-  return shellMock.mock.calls.at(-1)![0];
 }

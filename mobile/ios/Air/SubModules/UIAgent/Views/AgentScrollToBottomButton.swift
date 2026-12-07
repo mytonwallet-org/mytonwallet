@@ -5,7 +5,7 @@ import WalletContext
 /// The glass "scroll to latest" button, built like Telegram's chat navigation button: the button as a whole fades and
 /// scales between 0.2 and 1 on Telegram's spring as it appears and disappears, while its interactive glass inside
 /// stretches under the finger on its own. Glass ignores alpha, so it materializes and dematerializes with the fade.
-final class AgentScrollToBottomButton: UIControl {
+public final class AgentScrollToBottomButton: UIControl {
     /// As large as the composer's microphone circle, with the design's 40 pt button scaled up to it
     nonisolated static let size: CGFloat = AgentComposerMetrics.actionCircleSize
     /// The chevron is drawn at 80% of the design's chevron scaled with the button
@@ -28,9 +28,68 @@ final class AgentScrollToBottomButton: UIControl {
     private let containerView = UIView()
     private let glassView: WGlassView?
     private let plainBackgroundView: UIView?
+    /// Holds the chevron as it comes in at a place it shares with a host's glyph, apart from the button's own fade
+    private let chevronRevealView = UIView()
     let chevronView = UIImageView(image: AgentScrollToBottomButton.chevronImage)
+    /// The content view of a glass container the button's glass lives in, such as a toolbar's, whose glass it merges
+    /// with
+    private weak var glassHost: UIView?
+    private var hostedGlassConstraints: [NSLayoutConstraint] = []
     private var visibilityGeneration = 0
     private(set) var isButtonVisible = false
+    /// The list shows the button or hides it, with or without animation, as `setButtonVisible` was told
+    var onVisibilityChange: ((_ isVisible: Bool, _ animated: Bool) -> Void)?
+    /// Another button stands in for this one, as a host's outside the list's screen, which `onVisibilityChange` shows
+    /// and hides: this one stays hidden
+    var isShownElsewhere = false {
+        didSet {
+            guard isShownElsewhere, !isHidden else { return }
+            isHidden = true
+            isUserInteractionEnabled = false
+            accessibilityElementsHidden = true
+        }
+    }
+    /// How far the chevron has come in at a place it shares with a host's glyph, as that glyph shrinks away there: 0
+    /// keeps it out of sight, 1 shows it as the button does
+    public var contentReveal: CGFloat = 1 {
+        didSet {
+            if contentReveal != oldValue { applyContentReveal() }
+        }
+    }
+    /// The host hides the row the button stands in, and with it the glass the button placed in the host's container
+    public var isHostHidden = false {
+        didSet {
+            if isHostHidden != oldValue { updateHostedGlassVisibility() }
+        }
+    }
+    /// The host's own glass stands at the button's place, as the Agent's bar's trailing circle does while the bar
+    /// shows: the button's glass in the host's container hides under it, rather than flowing into it while their
+    /// shapes differ, and comes back as the host's glass goes, in the same frame, the two alike there
+    public var isCoveredByHostGlass = false {
+        didSet {
+            if isCoveredByHostGlass != oldValue { updateHostedGlassVisibility() }
+        }
+    }
+    /// The glass the button placed in a host's container, which the host routes its touches to, once the chevron has
+    /// mostly come in
+    public var hostedGlassViews: [UIView] {
+        guard let glassView, glassHost != nil, !glassView.isHidden, isButtonVisible, contentReveal > 0.5 else {
+            return []
+        }
+        return [glassView]
+    }
+    public override var isHidden: Bool {
+        didSet { updateHostedGlassVisibility() }
+    }
+    /// The chevron points up, to the latest row of a list that starts with it, and is read so
+    var isPointingUp = false {
+        didSet {
+            guard isPointingUp != oldValue else { return }
+            chevronView.transform = isPointingUp ? CGAffineTransform(scaleX: 1, y: -1) : .identity
+            accessibilityLabel = Self.getAccessibilityLabel(isPointingUp: isPointingUp)
+            setNeedsLayout()
+        }
+    }
 
     override init(frame: CGRect) {
         glassView = Self.makeGlassView()
@@ -45,22 +104,81 @@ final class AgentScrollToBottomButton: UIControl {
         fatalError("init(coder:) has not been implemented")
     }
 
-    override var intrinsicContentSize: CGSize {
+    public override var intrinsicContentSize: CGSize {
         CGSize(width: Self.size, height: Self.size)
     }
 
-    override func layoutSubviews() {
+    public override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        // Glass in a host's container takes the touches there, and stretches under the finger
+        glassHost == nil && super.point(inside: point, with: event)
+    }
+
+    public override func layoutSubviews() {
         super.layoutSubviews()
         let transform = containerView.transform
         containerView.transform = .identity
         containerView.frame = bounds
         containerView.transform = transform
-        glassView?.frame = containerView.bounds
+        if glassHost == nil {
+            glassView?.frame = containerView.bounds
+        }
         plainBackgroundView?.frame = containerView.bounds
         plainBackgroundView?.layer.cornerRadius = containerView.bounds.height / 2
         let chevronSize = Self.chevronImageSize
-        chevronView.bounds = CGRect(origin: .zero, size: chevronSize)
-        chevronView.center = CGPoint(x: containerView.bounds.midX, y: containerView.bounds.midY + Self.chevronOffset)
+        let chevronOffset = isPointingUp ? -Self.chevronOffset : Self.chevronOffset
+        chevronRevealView.bounds = CGRect(origin: .zero, size: chevronSize)
+        chevronRevealView.center = CGPoint(x: containerView.bounds.midX, y: containerView.bounds.midY + chevronOffset)
+        chevronView.bounds = chevronRevealView.bounds
+        chevronView.center = CGPoint(x: chevronSize.width / 2, y: chevronSize.height / 2)
+    }
+
+    /// Places the glass in `host`, the content view of a glass container whose glass stands where the button does, so
+    /// the two are one piece of glass and look alike; the chevron stays on the button, above them both. The host routes
+    /// touches to `hostedGlassViews`. Nil brings the glass back to the button. Without Liquid Glass the button keeps
+    /// its plain circle.
+    public func setGlassHost(_ host: UIView?) {
+        guard let glassView, host !== glassHost else { return }
+        glassHost = host
+        NSLayoutConstraint.deactivate(hostedGlassConstraints)
+        hostedGlassConstraints = []
+        if let host {
+            glassView.translatesAutoresizingMaskIntoConstraints = false
+            // Under the host's glass, whose content stays in sight while the two overlap
+            host.insertSubview(glassView, at: 0)
+            containerView.addSubview(chevronRevealView)
+            // Constraints keep the glass on the button through the layout passes that move either of them. The glass
+            // keeps its size as it materializes and dematerializes: glass in a host's container takes its shape from
+            // its bounds, whose animation its rounding wouldn't follow.
+            hostedGlassConstraints = [
+                glassView.centerXAnchor.constraint(equalTo: centerXAnchor),
+                glassView.centerYAnchor.constraint(equalTo: centerYAnchor),
+                glassView.widthAnchor.constraint(equalTo: widthAnchor),
+                glassView.heightAnchor.constraint(equalTo: heightAnchor),
+            ]
+            NSLayoutConstraint.activate(hostedGlassConstraints)
+        } else {
+            glassView.translatesAutoresizingMaskIntoConstraints = true
+            containerView.insertSubview(glassView, at: 0)
+            glassView.contentView.addSubview(chevronRevealView)
+        }
+        updateHostedGlassVisibility()
+        setNeedsLayout()
+    }
+
+    /// Glass in a host's container hides with the button and with the host's row
+    private func updateHostedGlassVisibility() {
+        guard let glassView, glassHost != nil else { return }
+        glassView.isHidden = isHidden || isHostHidden || isCoveredByHostGlass
+    }
+
+    private func applyContentReveal() {
+        let reveal = min(1, max(0, contentReveal))
+        let hidden = GlassMotion.matchScale
+        let scale = hidden + (1 - hidden) * reveal
+        chevronRevealView.alpha = reveal
+        chevronRevealView.transform = reveal == 1 ? .identity : CGAffineTransform(scaleX: scale, y: scale)
+        // Without glass to share, the plain circle comes in with the chevron
+        plainBackgroundView?.alpha = reveal
     }
 
     func applyTheme() {
@@ -90,6 +208,8 @@ final class AgentScrollToBottomButton: UIControl {
     func setButtonVisible(_ isVisible: Bool, animated: Bool) {
         guard isVisible != isButtonVisible else { return }
         isButtonVisible = isVisible
+        onVisibilityChange?(isVisible, animated)
+        guard !isShownElsewhere else { return }
         isUserInteractionEnabled = isVisible
         accessibilityElementsHidden = !isVisible
         visibilityGeneration += 1
@@ -159,7 +279,7 @@ final class AgentScrollToBottomButton: UIControl {
         isUserInteractionEnabled = false
         isAccessibilityElement = true
         accessibilityTraits = .button
-        accessibilityLabel = lang("Scroll To Bottom")
+        accessibilityLabel = Self.getAccessibilityLabel(isPointingUp: isPointingUp)
 
         containerView.isUserInteractionEnabled = true
         addSubview(containerView)
@@ -175,7 +295,9 @@ final class AgentScrollToBottomButton: UIControl {
         }
         chevronView.contentMode = .center
         chevronView.isUserInteractionEnabled = false
-        contentHost.addSubview(chevronView)
+        chevronRevealView.isUserInteractionEnabled = false
+        chevronRevealView.addSubview(chevronView)
+        contentHost.addSubview(chevronRevealView)
 
         // The tap goes to the glass itself, which stretches under the finger as Telegram's does
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
@@ -188,6 +310,10 @@ final class AgentScrollToBottomButton: UIControl {
             glassView?.setMaterialized(false)
             if glassView == nil { containerView.alpha = 0 }
         }
+    }
+
+    private static func getAccessibilityLabel(isPointingUp: Bool) -> String {
+        lang(isPointingUp ? "Scroll To Top" : "Scroll To Bottom")
     }
 
     @objc private func handleTap() {

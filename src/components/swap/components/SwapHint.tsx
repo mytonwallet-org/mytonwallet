@@ -5,6 +5,7 @@ import type { ApiSwapHint } from '../../../api/types';
 import type { TradeDirection, UserSwapToken } from '../../../global/types';
 
 import { Big } from '../../../lib/big.js';
+import { getAssetAmountFractionDigits } from '../../../util/assetPrecision';
 import buildClassName from '../../../util/buildClassName';
 import { findChainConfig } from '../../../util/chain';
 import { formatCurrency, formatCurrencySimple } from '../../../util/formatNumber';
@@ -27,7 +28,7 @@ interface OwnProps {
   tradeDirection?: TradeDirection;
   className?: string;
   /** The token to get first goes in place of the token being received */
-  onIntermediateClick: (tokenSlug: string) => void;
+  onIntermediateClick: (tokenId: string) => void;
 }
 
 /** The way around a pair the backend cannot swap directly */
@@ -43,14 +44,14 @@ function SwapHint({
   const lang = useLang();
 
   const intermediateToken = useMemo(() => (
-    hint.type === 'intermediate' ? tokens?.find(({ slug }) => slug === hint.token) : undefined
+    hint.type === 'intermediate' ? tokens?.find(({ tokenId }) => tokenId === hint.token) : undefined
   ), [hint, tokens]);
 
   const handleActionClick = useLastCallback(() => {
     if (hint.type === 'external') {
       void openUrl(hint.url, { isExternal: true, title: hint.providerName });
     } else if (intermediateToken) {
-      onIntermediateClick(intermediateToken.slug);
+      onIntermediateClick(intermediateToken.tokenId);
     }
   });
 
@@ -73,8 +74,9 @@ function SwapHint({
     let message: TeactNode;
     if (hint.type === 'oneToOne') {
       if (!tokenIn) return undefined;
-      const minimum = Big(hint.minimumAmount).round(2, Big.roundUp);
-      const value = toNativeDigits(formatCurrency(minimum, tokenIn.symbol));
+      const minimumPrecision = getAssetAmountFractionDigits(tokenIn, hint.minimumAmount);
+      const minimum = Big(hint.minimumAmount).round(minimumPrecision, Big.roundUp);
+      const value = toNativeDigits(formatCurrency(minimum, tokenIn.symbol, minimumPrecision));
       message = lang('$swap_one_to_one', { value });
     } else if (hint.type === 'betterRateMinimum') {
       const value = toNativeDigits(formatCurrencySimple(hint.minimumAmount, hint.symbol));

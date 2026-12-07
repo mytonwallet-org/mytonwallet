@@ -1,8 +1,13 @@
 import { getBytes, hexlify, verifyMessage, Wallet } from 'ethers';
 
-import { PIMLICO_SINGLETON_PAYMASTER_ADDRESS } from './constants';
+import {
+  getEvmChainId,
+  PIMLICO_GAS_TOKEN_BY_NETWORK_AND_CHAIN,
+  PIMLICO_SINGLETON_PAYMASTER_ADDRESS,
+} from './constants';
 import {
   decodeModularAccountNonceValidation,
+  isPaymasterDebitWithinTolerance,
   isPimlicoUserOperationBound,
   packModularAccountV2UserOpSignature,
   signPimlicoUserOperation,
@@ -169,6 +174,29 @@ function bindEstimate(paymasterData: string, maxTokenCost: bigint) {
     maxTokenCost,
   });
 }
+
+describe('isPaymasterDebitWithinTolerance', () => {
+  it('accepts a debit up to the Base tolerance and refuses one unit above it', () => {
+    expect(isPaymasterDebitWithinTolerance(CHAIN_ID, BASE_DEBIT_TOLERANCE)).toBe(true);
+    expect(isPaymasterDebitWithinTolerance(CHAIN_ID, BASE_DEBIT_TOLERANCE + 1n)).toBe(false);
+  });
+
+  it('refuses any debit on a chain without a tolerance', () => {
+    expect(isPaymasterDebitWithinTolerance(999_999n, 1n)).toBe(false);
+    expect(isPaymasterDebitWithinTolerance(undefined, 1n)).toBe(false);
+  });
+
+  it('has a tolerance for every chain that lists a Pimlico gas token', () => {
+    const chains = Object.entries(PIMLICO_GAS_TOKEN_BY_NETWORK_AND_CHAIN.mainnet!)
+      .filter(([, tokens]) => tokens.length > 0)
+      .map(([chain]) => chain as keyof typeof PIMLICO_GAS_TOKEN_BY_NETWORK_AND_CHAIN.mainnet);
+
+    expect(chains.length).toBeGreaterThan(0);
+    for (const chain of chains) {
+      expect([chain, isPaymasterDebitWithinTolerance(getEvmChainId('mainnet', chain), 1n)]).toEqual([chain, true]);
+    }
+  });
+});
 
 describe('isPimlicoUserOperationBound', () => {
   it('accepts an ERC-20 sponsorship when both the debit and the quote stay within the Base debit tolerance', () => {

@@ -22,21 +22,28 @@ import type {
   AgentV2IncompatibleHistoryMessage,
   AgentV2MutationResult,
   AgentV2ResolvedAction,
+  AgentV2StarterHintEntryPoint,
   AgentV2SupportRequestSource,
 } from '../../../api/agentV2/types';
-import type { AgentHint, AgentMessage } from '../../../global/types';
+import type { AgentHint, AgentMessage, AgentMessageAttachment } from '../../../global/types';
 import type { LangFn } from '../../../hooks/useLang';
+import type { ReservedTab } from '../../../util/openUrl';
+import type { AgentOutgoingAttachment } from '../../agentV2/agentSupportAttachments';
+import type { AgentSupportHandedUpload, AgentV2SupportUploads } from '../../agentV2/agentSupportUpload';
 import type { AgentProblemReportOutcome } from '../AgentConversationShell';
 import type { AgentRunActivityType } from '../AgentRunActivity';
 import type { AgentV2HydrationController } from './agentV2HydrationController';
-import type { AgentV2RunController, AgentV2StarterHintEntryPoint } from './agentV2RunController';
+import type { AgentV2RunController } from './agentV2RunController';
 import type { AgentV2SendAction, AgentV2StreamController } from './agentV2StreamController';
 import type { TextRevealPresentations } from './textRevealPresentation';
+import { ApiCommonError } from '../../../api/types';
 
-import { selectAgentV2HostContext } from '../../../global/agentV2/buildHostContext';
+import { selectAgentV2ActiveAccountId, selectAgentV2HostContext } from '../../../global/agentV2/buildHostContext';
 import { buildAgentBuiltinDapps } from '../../../global/agentV2/builtinDapps';
-import { getIsAgentV2SupportActive, getIsAgentV2SupportEntryVisible } from '../../../global/agentV2/uiCapabilities';
-import { selectCurrentAccountState } from '../../../global/selectors';
+import { getIsAgentV2SupportEntryVisible } from '../../../global/agentV2/uiCapabilities';
+import { reloadExploreCatalog } from '../../../global/helpers/exploreCatalog';
+import { initAgentV2HostContext } from '../../../global/initAgentV2HostContext';
+import { selectCurrentAccountId, selectCurrentAccountState } from '../../../global/selectors';
 import { isAgentLinkUrl } from '../../../util/agent/agentLinkUrl';
 import {
   agentThreadListListeners,
@@ -54,6 +61,8 @@ import {
 } from '../../../util/agent/agentV2LocalState';
 import {
   cancelAgentV2ActiveRunReplays,
+  retainAgentV2BackgroundContext,
+  setAgentV2ChatShown,
   subscribeToAgentV2RuntimeReady,
   subscribeToAgentV2Updates,
 } from '../../../util/agentV2Updates';
@@ -64,25 +73,38 @@ import {
 } from '../../../util/deeplink';
 import { SELF_PROTOCOL } from '../../../util/deeplink/constants';
 import { logDebugError } from '../../../util/logs';
-import { openUrl } from '../../../util/openUrl';
-import { callApi } from '../../../api';
+import { getIsInAppBrowserUrl, openUrl, reserveTab } from '../../../util/openUrl';
+import { findSiteByUrl, openSite } from '../../../util/sites';
+import { normalizeUrl } from '../../../util/url';
+import { IS_WEB } from '../../../util/windowEnvironment';
+import { callApi, callApiWithThrow } from '../../../api';
 import { getAgentV2ActionAvailability } from '../../../api/agentV2/actionAvailability';
 import { getSecretPhraseWordList, removeSecretPhrases } from '../../../api/agentV2/secretPhrase';
+import { getIsAgentV2SupportActive } from '../../../api/agentV2/supportActive';
 import { isAgentV2ComposerBlocked } from '../../agentV2/agentComposerStatus';
+import { prepareAgentSupportLogs, releaseAgentOutgoingAttachment } from '../../agentV2/agentSupportAttachments';
+import { createAgentV2SupportUploads, getCanRetryAgentSupportUpload } from '../../agentV2/agentSupportUpload';
 import { markAgentThreadSupportSeen } from '../../agentV2/agentThreadReadState';
-import { getAgentV2ErrorText, mapAgentV2StarterHints } from '../../agentV2/agentV2Copy';
+import {
+  getAgentV2ErrorText,
+  getAgentV2SupportRequestText,
+  mapAgentV2StarterHints,
+} from '../../agentV2/agentV2Copy';
 import { buildAgentV2HydrationError } from '../../agentV2/hydrationError';
 import { loadAgentV2StarterHints } from '../../agentV2/useAgentSuggestions';
-import { findSiteByUrl, openSite } from '../../explore/helpers/utils';
 import { buildAgentV2SendAuthorityKey } from '../helpers/sendActionAuthority';
+import subscribeToAgentV2Consent from '../helpers/subscribeToAgentV2Consent';
 import { createAgentV2HydrationController } from './agentV2HydrationController';
 import {
   type AgentV2MessagesState,
   type AgentV2MessagesStateAction,
+  type AgentV2SupportDeliveryEvent,
   ANALYZING_REQUEST_ACTIVITY,
   findAgentV2MessageId,
   INITIAL_AGENT_V2_MESSAGES_STATE,
+  INITIAL_AGENT_V2_SUPPORT_DELIVERY_STATE,
   reduceAgentV2MessagesState,
+  reduceAgentV2SupportDeliveryState,
   restoreAgentV2MessagesState,
   selectAgentV2Activity,
   selectAgentV2CachedChat,
@@ -91,16 +113,18 @@ import {
   selectIsAgentV2AdmissionFailureHeld,
   selectIsAgentV2InputDisabled,
   selectIsAgentV2RunActive,
+  selectIsAgentV2RunForSupport,
   selectIsAgentV2SendDisabled,
   selectIsAgentV2SendQueued,
+  selectIsAgentV2SupportRequestRun,
 } from './agentV2MessagesState';
-import { createAgentV2RunController } from './agentV2RunController';
+import { createAgentV2RunController, getIsAgentV2ConsentRequired } from './agentV2RunController';
 import { createAgentV2StreamController } from './agentV2StreamController';
 
 import useEffectWithPrevDeps from '../../../hooks/useEffectWithPrevDeps';
-import useInterval from '../../../hooks/useInterval';
 import useLastCallback from '../../../hooks/useLastCallback';
 import useSyncEffect from '../../../hooks/useSyncEffect';
+import useUniqueId from '../../../hooks/useUniqueId';
 
 /** The rating requests of one answer that have not all settled yet */
 interface AgentV2FeedbackRequests {
@@ -114,6 +138,7 @@ interface AgentV2Controllers {
   hydration: AgentV2HydrationController;
   run: AgentV2RunController;
   stream: AgentV2StreamController;
+  supportUploads: AgentV2SupportUploads;
 }
 
 /**
@@ -193,8 +218,14 @@ interface UseAgentV2MessagesProps {
   onInitialMessageSent?: NoneToVoidFunction;
   onThreadResolved?: (threadId: string) => void;
   onThreadNotFound?: NoneToVoidFunction;
+  onSupportTicketOpenElsewhere?: (threadId: string) => void;
   /** Problem reports need the user's consent, so a news discussion opened before it checks them once it comes */
   hasConsent?: boolean;
+  /**
+   * Asks the user to allow the Agent for a message the SDK refused without the consent, as one to support that closed
+   * while it went; resolves to whether they did, at once if they have
+   */
+  requestConsent?: () => Promise<boolean>;
   isUnreadStateUnknown?: boolean;
 }
 
@@ -229,6 +260,8 @@ export interface UseAgentV2MessagesResult {
   /** The failure of the questions a wallet switch failed, whose Retry works while an answer is being produced */
   failedQueueFailureId?: number;
   isRunActive: boolean;
+  /** The active run delivers a message to support. The Agent does not answer it, so the chat shows no Agent activity. */
+  isRunForSupport: boolean;
   /**
    * An answer is being produced in the chat, from the question's sending on, which `stopRun` stops at once. Stop stays
    * while a stop sends the next queued question, and stops it once its run has started.
@@ -252,18 +285,45 @@ export interface UseAgentV2MessagesResult {
   /** The chat's history did not load, which `retryHistory` reads again */
   historyFailure?: { text: string; isRetrying: boolean };
   retryHistory: NoneToVoidFunction;
-  isConsentAccepted?: boolean;
-  /** Reads the consent again, after a chat without it asked for it, and loads the chat once it is given */
-  checkConsentAgain: NoneToVoidFunction;
+  /** The chat has read whether the user allowed the Agent, and loads with the consent or without it */
+  isConsentKnown?: boolean;
+  /** The chat's thread is on the server or being created there, as for a support request from a new chat */
+  hasThreadId: boolean;
   composerStatus?: AgentV2ComposerStatus;
+  /** A message the user did not allow the Agent for, which left the chat; its text goes back to the field */
+  withdrawnMessage?: { text: string };
   prepareSend: () => Promise<boolean>;
-  sendMessage: (text: string, editMessageId?: number) => void;
+  /** A message with `attachments`, which only a chat that support has takes, may have no text */
+  /** Resolves to whether the message was sent or queued */
+  sendMessage: (text: string, editMessageId?: number, attachments?: AgentOutgoingAttachment[]) => boolean;
+  /** Support has the chat and takes files from the user */
+  canAttachToSupport: boolean;
+  /** The files of the messages to support on their way, whose changes their bubbles follow */
+  supportUploads: AgentV2SupportUploads;
+  discardAttachmentMessage: (messageId: number) => void;
+  retryAttachmentMessage: (messageId: number) => void;
+  /**
+   * Reads the history again for the files of `messageId` with new links, which the chat then shows; `undefined` when
+   * the read failed or found the message without them
+   */
+  refreshAttachments: (messageId: number) => Promise<AgentMessageAttachment[] | undefined>;
+  /** Sends the app's logs to support as a message of their archive alone; resolves to whether it went */
+  shareSupportLogs: () => Promise<boolean>;
   sendHint: (hint: AgentHint) => void;
   requestSupport: (source: AgentV2SupportRequestSource) => boolean;
   isSupportRequestVisible: boolean;
   canRequestSupport: boolean;
+  /** Closes the chat's open support request; the chat shows the closing once its history refreshes */
+  closeSupport: NoneToVoidFunction;
+  /**
+   * Rates the chat's latest closed support request, resolving to whether nothing is left to rate any more, as once the
+   * request reopened
+   */
+  rateSupport: (value: AgentAnswerFeedbackV2) => Promise<boolean>;
   sendFollowup: (messageId: number, followup: AgentPublicFollowUpV2) => void;
   retryMessage: (messageId: number) => void;
+  /** Retry of the message sends a question that did not go again, rather than answering one again */
+  isMessageResent: (messageId: number) => boolean;
   /** A finished answer the server stores, other than a news post, can be answered again with `retryMessage` */
   isMessageRegenerable: (messageId: number) => boolean;
   /**
@@ -282,11 +342,13 @@ export interface UseAgentV2MessagesResult {
 const ERROR_MESSAGE_ID = -1;
 const NEWS_POST_MESSAGE_ID = -2;
 const SUPPORT_ERROR_MESSAGE_ID = -3;
-const SUPPORT_POLLING_INTERVAL_MS = 15_000;
 
 // The chats on screen. Across the phone breakpoint the outgoing layout can unmount its chat after the incoming layout
 // has mounted its own, so the chat stays active until the last of them goes.
 let shownChatCount = 0;
+
+// Show the waiting state while the support request is sent, until the thread reports its support state
+const WAITING_SUPPORT: AgentThreadSummaryV2['support'] = { state: 'waiting' };
 
 export default function useAgentV2Messages({
   isActive,
@@ -299,7 +361,9 @@ export default function useAgentV2Messages({
   onInitialMessageSent,
   onThreadResolved,
   onThreadNotFound,
+  onSupportTicketOpenElsewhere,
   hasConsent,
+  requestConsent,
   isUnreadStateUnknown = false,
 }: UseAgentV2MessagesProps): UseAgentV2MessagesResult {
   const {
@@ -331,6 +395,9 @@ export default function useAgentV2Messages({
   const [sentQueuedMessage, setSentQueuedMessage] = useState<{ id: number }>();
   // What the controllers read lasts past unmount, for a chat left with questions queued that goes on sending them
   const stateRef = useLastingRef(state);
+  const supportConsumerId = useUniqueId('agent-chat-');
+  const supportDeliveryStateRef = useLastingRef(INITIAL_AGENT_V2_SUPPORT_DELIVERY_STATE);
+  const lastHistoryLoadedAtRef = useLastingRef<number | undefined>(undefined);
   const [localState] = useState(getAgentV2LocalState);
   const hasActualConsentRef = useLastingRef(Boolean(hasConsent));
   if (hasConsent) hasActualConsentRef.current = true;
@@ -363,6 +430,8 @@ export default function useAgentV2Messages({
   const newsPostRef = useRef<{ messageId: number; timestamp: number }>();
   const onThreadResolvedRef = useLastingRef(onThreadResolved);
   onThreadResolvedRef.current = onThreadResolved;
+  const onSupportTicketOpenElsewhereRef = useLastingRef(onSupportTicketOpenElsewhere);
+  onSupportTicketOpenElsewhereRef.current = onSupportTicketOpenElsewhere;
   const handleThreadNotFound = useLastCallback(() => {
     const threadId = stateRef.current.thread?.id ?? resolvedThreadIdRef.current;
     if (threadId) {
@@ -373,23 +442,33 @@ export default function useAgentV2Messages({
   });
   const onInitialMessageSentRef = useLastingRef(onInitialMessageSent);
   onInitialMessageSentRef.current = onInitialMessageSent;
+  const requestConsentRef = useLastingRef(requestConsent);
+  requestConsentRef.current = requestConsent;
+  const isActiveRef = useLastingRef(isActive);
+  isActiveRef.current = isActive;
+  const [withdrawnMessage, setWithdrawnMessage] = useState<{ text: string }>();
+  // The chat has started creating its thread, which is on the server once it is created
+  const [isCreatingThread, setIsCreatingThread] = useState(false);
   const [sendPendingQuestion] = useState(() => sendOpeningQuestion);
   const [failOpeningQuestion] = useState(() => failPendingOpeningQuestion);
   // The controllers go on dispatching after unmount, while a left chat's queue is sent
   const [dispatch] = useState(() => (action: AgentV2MessagesStateAction) => {
     if (deletionState.isRequested || disposalState.isDisposed) return;
     const wasRunActive = selectIsAgentV2RunActive(stateRef.current);
-    const hasPendingHeaderSupportRun = isHeaderSupportPendingRef.current && stateRef.current.run.phase !== 'idle'
-      && stateRef.current.run.operationKind === 'supportRequest';
+    const hasPendingSupportRequestRun = isSupportRequestPendingRef.current
+      && selectIsAgentV2SupportRequestRun(stateRef.current);
     const previousThread = stateRef.current.thread;
     stateRef.current = reduceAgentV2MessagesState(stateRef.current, action);
+    if (action.kind === 'hydrationSucceeded' || action.kind === 'latestMessagesReceived') {
+      lastHistoryLoadedAtRef.current = Date.now();
+    }
     // History carries the rating the server keeps; a rating still being saved shows over it
     if (action.kind === 'hydrationSucceeded' || action.kind === 'historyPageSucceeded') {
       stateRef.current = applyPendingFeedback(stateRef.current, feedbackRequestsRef.current);
     }
     if (action.kind === 'runStarted' || action.kind === 'runSettled') {
-      if (hasPendingHeaderSupportRun && !controllersRef.current?.run.hasPendingAdmission()) {
-        isHeaderSupportPendingRef.current = false;
+      if (hasPendingSupportRequestRun && !controllersRef.current?.run.hasPendingAdmission()) {
+        isSupportRequestPendingRef.current = false;
       }
       const target = targetRef.current;
       const question = pendingQuestionRef.current;
@@ -440,6 +519,14 @@ export default function useAgentV2Messages({
     isActive && !deletionState.isRequested && document.visibilityState === 'visible',
   ));
 
+  const stopChatActivityRef = useRef<NoneToVoidFunction>();
+  const showChat = useLastCallback(() => {
+    if (stopChatActivityRef.current) return;
+    shownChatCount += 1;
+    updateChatActivity();
+    stopChatActivityRef.current = subscribeToAgentV2RuntimeReady(() => updateChatActivity());
+  });
+
   if (!controllersRef.current) {
     const stream = createAgentV2StreamController({
       cancelFrame: (frameId) => window.cancelAnimationFrame(frameId),
@@ -469,14 +556,25 @@ export default function useAgentV2Messages({
           : loadAgentV2StarterHints()
       ),
       getHintsShowingId: () => hintsShowingIdRef.current,
-      getMessages: (threadId, cursor) => cursor
-        ? callApi('getAgentV2Messages', threadId, cursor)
-        : callApi('getAgentV2Messages', threadId),
+      getMessages: async (threadId, cursor) => {
+        if (isActiveRef.current && !isUnmountedRef.current && hasActualConsentRef.current) {
+          // Queue the first wallet context before a history read captures the SDK generation.
+          showChat();
+          try {
+            await initAgentV2HostContext();
+          } catch {
+            return undefined;
+          }
+          if (disposalState.isDisposed || deletionState.isRequested) return undefined;
+        }
+        return cursor ? callApi('getAgentV2Messages', threadId, cursor) : callApi('getAgentV2Messages', threadId);
+      },
       getState: () => stateRef.current,
-      isConsentAccepted: () => stateRef.current.isConsentAccepted === true,
+      isConsentKnown: () => stateRef.current.isConsentKnown === true,
       isChatVisible,
-      loadAvailability: () => callApi('getAgentV2Availability'),
-      loadUserQuota: () => callApi('getAgentV2UserQuota'),
+      // The limits are the Agent's, which the SDK tells only with the consent
+      loadAvailability: () => (hasActualConsentRef.current ? callApi('getAgentV2Availability') : Promise.resolve()),
+      loadUserQuota: () => (hasActualConsentRef.current ? callApi('getAgentV2UserQuota') : Promise.resolve()),
       now: Date.now,
       releaseStaleThreadClearOperation: (thread, shouldMatchRevision) => {
         run.releaseStaleThreadClearOperation(thread, shouldMatchRevision);
@@ -484,6 +582,12 @@ export default function useAgentV2Messages({
       reportIncompatibleMessages: reportIncompatibleHistoryMessages,
       stream,
     });
+    const supportUploads = createAgentV2SupportUploads({
+      uploadAttachment: (upload) => callApiWithThrow('uploadAgentV2SupportAttachment', upload),
+      beginUpload: (upload) => callApiWithThrow('beginAgentV2SupportUpload', upload),
+      uploadChunk: (chunk) => callApiWithThrow('uploadAgentV2SupportChunk', chunk),
+      completeUpload: (completion) => callApiWithThrow('completeAgentV2SupportUpload', completion),
+    }, () => selectAgentV2ActiveAccountId(getGlobal()));
     const run = createAgentV2RunController({
       buildConnectionError: () => langRef.current('Agent connection was interrupted.'),
       clearThread: (threadId, expectedRevision) => callApi(
@@ -495,32 +599,59 @@ export default function useAgentV2Messages({
       getErrorText: (code) => getAgentV2ErrorText(code, langRef.current),
       getSupportRequestText,
       getState: () => stateRef.current,
-      getActiveAccountId: () => selectAgentV2HostContext(getGlobal()).activeAccountId,
+      getActiveAccountId: () => selectAgentV2ActiveAccountId(getGlobal()),
       isQueueHeld: () => {
         const threadId = stateRef.current.thread?.id;
         return Boolean(threadId && isAgentV2QueueHeld(threadId));
       },
       hydrate: hydration.hydrate,
       now: Date.now,
-      retryRun: (clientRunId) => callApi('retryAgentV2Run', clientRunId),
+      retryRun: (clientRunId) => withRunContext(() => callApiWithThrow('retryAgentV2Run', clientRunId)
+        .catch(keepConsentRefusal)),
       resetHistory: hydration.resetHistory,
-      startRun: async (command, isStopped) => {
+      startRun: (command, isStopped) => withRunContext(async () => {
         // A chat being deleted never sends its opening question, nor does one whose thread another chat deletes
         if (deletionState.isRequested) return undefined;
+        const accountId = selectAgentV2ActiveAccountId(getGlobal());
+        await initAgentV2HostContext();
+        if (isStopped() || accountId !== selectAgentV2ActiveAccountId(getGlobal())) return undefined;
         const hostContext = selectAgentV2HostContext(getGlobal());
         const synchronized = await synchronizeHostContext(hostContext);
         if (synchronized === undefined || deletionState.isRequested || isStopped()
+          || hostContext.activeAccountId !== selectAgentV2ActiveAccountId(getGlobal())
           || isAgentV2QueueHeld(command.threadId!)) return undefined;
-        return callApi('startAgentV2Run', command);
-      },
+        return callApiWithThrow('startAgentV2Run', command).catch(keepConsentRefusal);
+      }),
       stopRun: (threadId) => callApi('stopAgentV2Run', threadId),
       onQueuedMessageSent: (id) => setSentQueuedMessage({ id }),
+      onSupportTicketOpenElsewhere: (threadId) => {
+        if (isUnmountedRef.current || !isActiveRef.current || !onSupportTicketOpenElsewhereRef.current) return false;
+        onSupportTicketOpenElsewhereRef.current(threadId);
+        return true;
+      },
+      // A chat left in the background, or hidden behind another, has no one to ask, as one the sheet closed on as it
+      // went: its message waits unsent, with Retry
+      requestConsent: () => (isUnmountedRef.current || !isActiveRef.current || !requestConsentRef.current
+        ? Promise.resolve(undefined)
+        : requestConsentRef.current().then((isAllowed) => (
+          isAllowed || !isUnmountedRef.current ? isAllowed : undefined
+        ))),
+      onMessageWithdrawn: (text) => {
+        if (!isUnmountedRef.current) setWithdrawnMessage({ text });
+      },
       stream,
+      supportUploads,
       hideSecretPhrases,
     });
-    controllersRef.current = { hydration, run, stream };
+    controllersRef.current = {
+      hydration, run, stream, supportUploads,
+    };
   }
   const controllers = controllersRef.current;
+  // A sent message's files stay in the browser until the history's copies of them take their place in its bubble
+  useEffect(() => {
+    controllers.supportUploads.releaseSent(state.messages);
+  }, [controllers, state.messages]);
   const cancelPendingRequests = useLastCallback(() => {
     const threadId = stateRef.current.thread?.id ?? resolvedThreadIdRef.current;
     if (threadId) {
@@ -530,6 +661,12 @@ export default function useAgentV2Messages({
       if (stateRef.current.queuedMessages.length || stateRef.current.failedQueue) return Promise.resolve(threadId);
     }
     deletionState.isRequested = true;
+    if (supportDeliveryStateRef.current.isRequested) {
+      supportDeliveryStateRef.current = reduceAgentV2SupportDeliveryState(supportDeliveryStateRef.current, {
+        kind: 'context', threadId, isVisible: false, hasSupport: false,
+      }, Date.now());
+      void callApi('setAgentV2SupportEventsRequested', supportConsumerId, false);
+    }
     // Deleting any chat of a discussion cancels the question its thread is being created for, which the chat that
     // asked it keeps, so the discussion opens afresh
     const chatTarget = targetRef.current;
@@ -557,7 +694,7 @@ export default function useAgentV2Messages({
   const openingQuestionAccountRef = useLastingRef<{
     accountId?: string; hasChanged: boolean;
   } | undefined>(undefined);
-  const isHeaderSupportPendingRef = useLastingRef(false);
+  const isSupportRequestPendingRef = useLastingRef(false);
   // The question is the sent message's placeholder, so the message that takes its place keeps its id and time
   const [pendingQuestion, setPendingQuestion] = useState<AgentMessage | undefined>(() => {
     const text = initialMessageRef.current;
@@ -610,7 +747,9 @@ export default function useAgentV2Messages({
   const digestPreview = chatTarget?.kind === 'digest' || chatTarget?.kind === 'thread'
     ? chatTarget.digestPreview
     : undefined;
-  const digest = news ? undefined : state.thread?.digest ?? digestPreview;
+  // A digest's discussion opened from the feed keeps the feed's copy of the digest, so its headlines stay as the user
+  // saw them, even when the thread lists them in another order or with others
+  const digest = news ? undefined : digestPreview ?? state.thread?.digest;
   if (!news && digest && !newsPostRef.current) {
     newsPostRef.current = {
       messageId: NEWS_POST_MESSAGE_ID, timestamp: Date.parse(digest.windowEnd),
@@ -618,19 +757,26 @@ export default function useAgentV2Messages({
   }
   const isOpeningNews = Boolean((preview || digestPreview) && (!state.thread || state.isLoading));
 
-  const isChatShown = Boolean(isActive && state.isConsentAccepted);
+  // A chat shown keeps the wallet's state on the server up to date, which it does only once the user allows the Agent
+  const isChatShown = Boolean(isActive && state.isConsentKnown && (hasConsent || hasActualConsentRef.current));
   useEffect(() => {
-    if (!isChatShown) return undefined;
+    if (isChatShown) showChat();
+  }, [isChatShown, showChat]);
 
-    shownChatCount += 1;
-    updateChatActivity();
-    const unsubscribe = subscribeToAgentV2RuntimeReady(updateChatActivity);
+  useEffect(() => {
+    if (!isActive) return undefined;
     return () => {
-      unsubscribe();
+      if (!stopChatActivityRef.current) return;
+      stopChatActivityRef.current();
+      stopChatActivityRef.current = undefined;
       shownChatCount -= 1;
-      updateChatActivity();
+      if (!shownChatCount) updateChatActivity();
     };
-  }, [isChatShown]);
+  }, [isActive]);
+
+  // A mounted chat can be hidden behind another screen before its opening question or queue has gone.
+  const isWaitingInBackground = !isActive && Boolean(pendingQuestion || selectIsAgentV2SendQueued(state));
+  useEffect(() => (isWaitingInBackground ? retainAgentV2BackgroundContext() : undefined), [isWaitingInBackground]);
 
   // The status keeps its object while it says the same, so that what shows it renders again only when it changes
   const composerStatusRef = useRef<AgentV2ComposerStatus>();
@@ -720,7 +866,7 @@ export default function useAgentV2Messages({
       if (controllers.run.isCancelledRunUpdate(update)) return;
       const openingAccount = openingQuestionAccountRef.current;
       if (update.kind === 'walletAuthorityChanged' && openingAccount
-        && openingAccount.accountId !== selectAgentV2HostContext(getGlobal()).activeAccountId) {
+        && openingAccount.accountId !== selectAgentV2ActiveAccountId(getGlobal())) {
         openingAccount.hasChanged = true;
       }
       controllers.stream.handleUpdate(update);
@@ -752,9 +898,14 @@ export default function useAgentV2Messages({
       } else if (leftThreadId) {
         forgetRecentAgentChat(leftThreadId);
       }
+      let releaseQueueContext: NoneToVoidFunction | undefined;
+      // What the chat leaves with files for the chat that opens again, kept once it has let go of its controllers
+      let leftUploads: ReturnType<typeof handOverLeftUploads> | undefined;
       const dispose = () => {
         if (disposalState.isDisposed) return;
+        releaseQueueContext?.();
         disposalState.isDisposed = true;
+        leftUploads = handOverLeftUploads();
         // A disposed chat sends its opening question no more, so its discussion opens afresh
         const ownResolution = ownThreadResolutionRef.current;
         if (ownResolution?.takeOpeningQuestion && getIsDiscussionTarget(chatTarget)) {
@@ -765,6 +916,7 @@ export default function useAgentV2Messages({
         controllers.hydration.dispose();
         controllers.run.dispose();
         controllers.stream.dispose();
+        controllers.supportUploads.dispose();
       };
       // A chat left with questions queued keeps sending them in the background, as on mobile, until they have been
       // answered or the chat opens again and takes them over. Questions a wallet switch failed wait for it, as on
@@ -774,9 +926,17 @@ export default function useAgentV2Messages({
       const { queuedMessages, failedQueue } = stateRef.current;
       // An opening request stays with the chat until admission, as other chats of the discussion follow it until then
       const hasPendingQuestion = isDeferredDiscussion
-        && Boolean(initialMessageRef.current || isHeaderSupportPendingRef.current
+        && Boolean(initialMessageRef.current || isSupportRequestPendingRef.current
           || (sentOpeningQuestionRef.current && controllers.run.hasPendingAdmission()));
-      if (!deletionState.isRequested && (queuedMessages.length || failedQueue || hasPendingQuestion)) {
+      // A message sent without the consent stays with the chat until the server takes it, as the SDK may refuse it
+      // once support closes, and it then waits unsent for the chat to open again
+      const hasMessageAwaitingConsent = !hasActualConsentRef.current && controllers.run.hasPendingAdmission();
+      // A message whose files upload stays with the chat until the server takes it, and one whose files failed to
+      // upload waits with them for the chat to open again
+      const hasMessageWithFiles = controllers.run.hasPendingUpload() || controllers.supportUploads.getHasFailures();
+      if (!deletionState.isRequested && (queuedMessages.length || failedQueue || hasPendingQuestion
+        || hasMessageAwaitingConsent || hasMessageWithFiles)) {
+        releaseQueueContext = retainAgentV2BackgroundContext();
         if (leftThreadId) {
           keepQueueInBackground(leftThreadId);
           return;
@@ -803,31 +963,50 @@ export default function useAgentV2Messages({
           },
           take: () => {
             // A pending admission has no run updates for the receiving chat to follow yet
-            if (initialMessageRef.current || isHeaderSupportPendingRef.current
+            if (initialMessageRef.current || isSupportRequestPendingRef.current
               || controllers.run.hasPendingAdmission()) return undefined;
             const left = {
               queuedMessages: stateRef.current.queuedMessages,
               failedQueue: stateRef.current.failedQueue,
               heldRun: controllers.run.getHeldLimitRun(),
+              ...(leftUploads ?? handOverLeftUploads()),
             };
+            leftUploads = undefined;
             dispatch({ kind: 'queuedMessagesTaken' });
             return left;
           },
-          isDone: () => !initialMessageRef.current && !isHeaderSupportPendingRef.current
+          isDone: () => !initialMessageRef.current && !isSupportRequestPendingRef.current
             && !selectIsAgentV2SendQueued(stateRef.current),
-          hasOpeningQuestion: () => isHeaderSupportPendingRef.current || (getIsDiscussionTarget(chatTarget)
+          hasOpeningQuestion: () => isSupportRequestPendingRef.current || (getIsDiscussionTarget(chatTarget)
             && Boolean(chatTarget.threadResolution?.takeOpeningQuestion)),
-          hasFailures: () => Boolean(stateRef.current.failedQueue),
+          hasFailures: () => Boolean(stateRef.current.failedQueue || leftUploads?.failedUploads.length)
+            || controllers.supportUploads.getHasFailures(),
           dispose,
         });
         agentV2BackgroundQueueListeners.forEach((listener) => listener());
         releaseDrainedAgentV2Queues();
       }
+
+      // The files of the messages the chat leaves, which go with them to the chat that opens again: those queued or
+      // failed in the queue, the one a limit held, and sent messages whose files failed to upload
+      function handOverLeftUploads() {
+        const { messages, queuedMessages: queued, failedQueue: failed } = stateRef.current;
+        const { supportUploads } = controllers;
+        const failedUploads = messages.filter(({ id }) => supportUploads.getUpload(id)?.failure);
+        const heldMessage = controllers.run.getHeldLimitRun()?.message;
+        const uploads = new Map<AgentMessage, AgentSupportHandedUpload>();
+        [...queued, ...(failed?.messages ?? []), ...failedUploads, ...(heldMessage ? [heldMessage] : [])]
+          .forEach((message) => {
+            const upload = supportUploads.handOver(message.id);
+            if (upload) uploads.set(message, upload);
+          });
+        return { failedUploads, uploads };
+      }
     };
   }, [
-    controllers, deletionState, disposalState, dispatch, failOpeningQuestion, isDeferredDiscussion, isUnmountedRef,
-    resolvedThreadIdRef,
-    initialMessageRef, isHeaderSupportPendingRef, isObservingPendingThreadRef, localState,
+    controllers, deletionState, disposalState, dispatch, failOpeningQuestion, hasActualConsentRef, isDeferredDiscussion,
+    isUnmountedRef, resolvedThreadIdRef,
+    initialMessageRef, isSupportRequestPendingRef, isObservingPendingThreadRef, localState,
     openingQuestionAccountRef, ownThreadResolutionRef,
     resolvingThreadIdRef, sendPendingQuestion, sentOpeningQuestionRef,
     stateRef, targetRef,
@@ -850,9 +1029,14 @@ export default function useAgentV2Messages({
         isObservingPendingThreadRef.current = false;
         void controllers.hydration.hydrate(true, true);
       }
-      if (left.heldRun) controllers.run.restoreHeldLimitRun(left.heldRun);
-      // The messages take ids of this chat's own
-      const adopt = (message: AgentMessage) => ({ ...message, id: controllers.stream.createLocalMessageId() });
+      const { heldRun, uploads } = left;
+      if (heldRun) controllers.run.restoreHeldLimitRun(heldRun, heldRun.message && uploads.get(heldRun.message));
+      // The messages take ids of this chat's own, and their files go with them
+      const adopt = (message: AgentMessage) => {
+        const id = controllers.stream.createLocalMessageId();
+        const upload = uploads.get(message);
+        return { ...message, id, ...(upload && { attachments: controllers.supportUploads.takeOver(id, upload) }) };
+      };
       dispatch({
         kind: 'leftQueueRestored',
         queuedMessages: left.queuedMessages.map(adopt),
@@ -860,6 +1044,7 @@ export default function useAgentV2Messages({
           messages: left.failedQueue.messages.map(adopt),
           failure: adopt(left.failedQueue.failure),
         },
+        messages: left.failedUploads.map(adopt),
       });
       controllers.run.sendQueuedMessage();
     }
@@ -882,21 +1067,19 @@ export default function useAgentV2Messages({
   }, [controllers, isActive, stateRef]);
 
   useEffect(() => {
-    if (!isActive || deletionState.isRequested || state.isConsentAccepted !== undefined) return undefined;
+    if (!isActive || deletionState.isRequested || state.isConsentKnown !== undefined) return undefined;
 
-    let isCurrent = true;
     const resolveConsent = (isAccepted: boolean) => {
-      // A news discussion reads its thread and post without consent, so it loads as an allowed chat does; what it
-      // would send asks for consent first
+      // A chat reads its thread and history without consent, as support needs none, so it loads as an allowed chat
+      // does; what it would send to the Agent asks for consent first
       hasActualConsentRef.current = isAccepted;
-      const canLoad = isAccepted || getIsNewsTarget(targetRef.current);
-      dispatch({ kind: 'consentResolved', isAccepted: canLoad });
+      dispatch({ kind: 'consentResolved' });
       // A bound chat that opens again during its thread's answer keeps the answer its updates replayed
       if (isDeferredDiscussion && !initialMessageRef.current && !resolvedThreadIdRef.current
         && !isObservingPendingThreadRef.current) {
         dispatch({ kind: 'hydrationFailed' });
         if (isAccepted) void prepareSend();
-      } else if (canLoad) {
+      } else {
         void controllers.hydration.hydrate(Boolean(targetRef.current));
       }
     };
@@ -906,31 +1089,17 @@ export default function useAgentV2Messages({
       return undefined;
     }
 
-    // Asked again once the SDK is ready: before that the question has no answer
-    const checkConsent = () => {
-      void callApi('getAgentV2Consent').then((isAccepted) => {
-        if (!isCurrent || deletionState.isRequested || typeof isAccepted !== 'boolean') return;
-        resolveConsent(isAccepted);
-      });
-    };
     dispatch({ kind: 'consentLoadingStarted' });
-    const unsubscribe = subscribeToAgentV2RuntimeReady(checkConsent);
-    checkConsent();
-    return () => {
-      isCurrent = false;
-      unsubscribe();
-    };
+    return subscribeToAgentV2Consent((isAccepted) => {
+      if (!deletionState.isRequested) resolveConsent(isAccepted);
+    });
   }, [controllers, deletionState, dispatch, hasActualConsentRef, hasConsent, initialMessageRef, isActive,
     isDeferredDiscussion,
-    isObservingPendingThreadRef, prepareSend, resolvedThreadIdRef, state.isConsentAccepted, targetRef]);
+    isObservingPendingThreadRef, prepareSend, resolvedThreadIdRef, state.isConsentKnown, targetRef]);
 
   useEffect(() => {
     if (isActive && hasConsent && isDeferredDiscussion && !resolvedThreadIdRef.current) void prepareSend();
   }, [hasConsent, isActive, isDeferredDiscussion, prepareSend, resolvedThreadIdRef]);
-
-  const checkConsentAgain = useLastCallback(() => {
-    dispatch({ kind: 'consentReset' });
-  });
 
   useEffect(() => {
     if (isActive) controllers.hydration.pickStarterHints();
@@ -939,9 +1108,9 @@ export default function useAgentV2Messages({
   useEffect(() => {
     const wasActive = wasActiveRef.current;
     wasActiveRef.current = isActive;
-    if (!isActive || wasActive || state.isConsentAccepted !== true || !state.error) return;
+    if (!isActive || wasActive || state.isConsentKnown !== true || !state.error) return;
     void controllers.hydration.hydrate();
-  }, [controllers, isActive, state.error, state.isConsentAccepted]);
+  }, [controllers, isActive, state.error, state.isConsentKnown]);
 
   const { loadedOperatorMessageAt } = state;
   const canEditMessages = !getIsAgentV2SupportActive(state.thread);
@@ -959,7 +1128,74 @@ export default function useAgentV2Messages({
       controllers.hydration.resumeLatestRefresh();
     }
   });
-  useInterval(refreshSupportHistory, isActive && !canEditMessages ? SUPPORT_POLLING_INTERVAL_MS : undefined, true);
+  useEffect(() => {
+    return subscribeToAgentV2RuntimeReady(restoreSupportRequest);
+
+    function restoreSupportRequest() {
+      const delivery = supportDeliveryStateRef.current;
+      if (!delivery.isRequested) return;
+      supportDeliveryStateRef.current = reduceAgentV2SupportDeliveryState(delivery, {
+        kind: 'streamState', isOpen: false,
+      }, Date.now());
+      void callApi('setAgentV2SupportEventsRequested', supportConsumerId, true);
+    }
+  }, [supportConsumerId, supportDeliveryStateRef]);
+  useSyncEffect(() => {
+    let refreshTimeout: number | undefined;
+    const unsubscribe = subscribeToAgentV2Updates((update) => {
+      if (update.kind === 'supportChanged') {
+        applySupportEvent({ kind: 'supportChanged', threadId: update.threadId });
+      } else if (update.kind === 'supportEventsState') {
+        applySupportEvent({ kind: 'streamState', isOpen: update.isOpen });
+      }
+    });
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    applySupportEvent();
+
+    return () => {
+      unsubscribe();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.clearTimeout(refreshTimeout);
+      const previous = supportDeliveryStateRef.current;
+      supportDeliveryStateRef.current = reduceAgentV2SupportDeliveryState(previous, {
+        kind: 'context', threadId, isVisible: false, hasSupport: false,
+      }, Date.now());
+      if (previous.isRequested) void callApi('setAgentV2SupportEventsRequested', supportConsumerId, false);
+    };
+
+    function handleVisibilityChange() {
+      applySupportEvent();
+    }
+
+    function applySupportEvent(event?: AgentV2SupportDeliveryEvent) {
+      const now = Date.now();
+      const previous = supportDeliveryStateRef.current;
+      let delivery = reduceAgentV2SupportDeliveryState(previous, {
+        kind: 'context',
+        threadId,
+        isVisible: isChatVisible() && state.isConsentKnown === true,
+        hasSupport: !canEditMessages,
+        lastHistoryLoadedAt: lastHistoryLoadedAtRef.current,
+      }, now);
+      if (event) delivery = reduceAgentV2SupportDeliveryState(delivery, event, now);
+      supportDeliveryStateRef.current = delivery;
+      if (previous.isRequested !== delivery.isRequested) {
+        void callApi('setAgentV2SupportEventsRequested', supportConsumerId, delivery.isRequested);
+      }
+      if (delivery.refreshKind === 'poll') void controllers.hydration.refreshLatestMessages();
+      else if (delivery.refreshKind) controllers.hydration.requestLatestRefresh();
+      window.clearTimeout(refreshTimeout);
+      const nextRefreshAt = Math.min(delivery.nextPollAt ?? Infinity, delivery.signalRefreshAt ?? Infinity);
+      if (Number.isFinite(nextRefreshAt)) {
+        refreshTimeout = window.setTimeout(
+          () => applySupportEvent({ kind: 'tick' }), Math.max(0, nextRefreshAt - now),
+        );
+      }
+    }
+  }, [
+    canEditMessages, controllers, isActive, isChatVisible, lastHistoryLoadedAtRef, state.isConsentKnown,
+    supportConsumerId, supportDeliveryStateRef, threadId,
+  ]);
   useEffect(() => {
     markSupportSeen();
   }, [isActive, loadedOperatorMessageAt, markSupportSeen, threadId]);
@@ -1016,7 +1252,12 @@ export default function useAgentV2Messages({
     }
     const authorityKey = buildAgentV2ActionAuthorityKey(selectAgentV2HostContext(getGlobal()));
     const generation = controllers.stream.getActionPresentationGeneration();
-    void callApi('resolveAgentV2Action', sourceId, action.id).then((resolved) => {
+    const presentation = stateRef.current.messages
+      .find((message) => message.id === messageId)
+      ?.actionPresentations?.[action.id];
+    const reservedTab = action.kind === 'openDapp' && presentation?.kind !== 'inactive'
+      && getShouldReserveDappTab(action.url) ? reserveTab() : undefined;
+    void callApi('resolveAgentV2Action', sourceId, action.id).then(async (resolved) => {
       if (!resolved || generation !== controllers.stream.getActionPresentationGeneration()) return;
       const currentAuthorityKey = buildAgentV2ActionAuthorityKey(selectAgentV2HostContext(getGlobal()));
       if (currentAuthorityKey !== authorityKey) return;
@@ -1024,8 +1265,8 @@ export default function useAgentV2Messages({
         showActionUnavailable(sourceId, action.id, resolved, generation);
         return;
       }
-      dispatchResolvedAction(resolved);
-    });
+      await dispatchResolvedAction(resolved, reservedTab);
+    }).finally(() => reservedTab?.release());
   });
 
   const reportProblem = useLastCallback(async (
@@ -1090,38 +1331,65 @@ export default function useAgentV2Messages({
     }
   });
 
+  const closeSupport = useLastCallback(async () => {
+    const threadId = stateRef.current.thread?.id;
+    if (!threadId) return;
+    const result = await callApi('closeAgentV2Support', threadId);
+    if (!result?.ok) showError({ error: '$agent_support_close_failed' });
+  });
+
+  const rateSupport = useLastCallback(async (value: AgentAnswerFeedbackV2) => {
+    const threadId = stateRef.current.thread?.id;
+    if (!threadId) return false;
+    const result = await callApi('rateAgentV2Support', threadId, value);
+    if (result?.ok) return false;
+    if (result?.error.code === 'support_rating_unavailable') {
+      controllers.hydration.requestLatestRefresh();
+      return true;
+    }
+    showError({ error: '$agent_feedback_failed' });
+    return false;
+  });
+
   const refreshExpiredComposerStatus = useLastCallback(() => {
     dispatch({ kind: 'composerStatusExpired' });
     // The queue waits while a limit holds, and goes on once it has reset
     controllers.run.sendQueuedMessage();
   });
 
-  const retryMessage = useLastCallback((messageId: number) => {
+  const isMessageResent = useLastCallback((messageId: number) => {
     const { admissionFailure, failedQueue } = stateRef.current;
-    if (messageId === failedQueue?.failure.id) {
+    return messageId === failedQueue?.failure.id || messageId === ERROR_MESSAGE_ID
+      || (messageId === admissionFailure?.retryMessageId && Boolean(admissionFailure.clientRunId));
+  });
+
+  const retryMessage = useLastCallback((messageId: number) => {
+    if (messageId === stateRef.current.failedQueue?.failure.id) {
       controllers.run.retryFailedQueue();
       return;
     }
-    if (messageId === ERROR_MESSAGE_ID
-      || (messageId === admissionFailure?.retryMessageId && admissionFailure.clientRunId)) {
+    if (isMessageResent(messageId)) {
       controllers.run.retryAdmission();
       return;
     }
     controllers.run.retryMessage(messageId);
   });
 
-  const sendMessage = useLastCallback((text: string, editMessageId?: number) => {
+  const sendMessage = useLastCallback((
+    text: string, editMessageId?: number, attachments?: AgentOutgoingAttachment[],
+  ) => {
     if (getIsObservingOpeningQuestion() || (isDeferredDiscussion && initialMessageRef.current)) return false;
     if (!isDeferredDiscussion || stateRef.current.hasHydratedHistory) {
-      return controllers.run.sendOrQueueMessage(text, editMessageId);
+      return controllers.run.sendOrQueueMessage(text, editMessageId, attachments);
     }
-    if (stateRef.current.isConsentAccepted !== true || !getCanSendDiscussion()) return false;
+    if (attachments?.length) return false;
+    if (stateRef.current.isConsentKnown !== true || !getCanSendDiscussion()) return false;
     const trimmed = text.trim();
     if (!trimmed || deletionState.isRequested) return false;
     initialMessageRef.current = trimmed;
     initialHintEntryPointRef.current = undefined;
     openingQuestionAccountRef.current = {
-      accountId: selectAgentV2HostContext(getGlobal()).activeAccountId, hasChanged: false,
+      accountId: selectAgentV2ActiveAccountId(getGlobal()), hasChanged: false,
     };
     const question: AgentMessage = {
       id: controllers.stream.createLocalMessageId(),
@@ -1135,19 +1403,100 @@ export default function useAgentV2Messages({
     return true;
   });
 
+  // The server's capabilities are cached by the SDK, so each showing of a chat that support has asks again cheaply
+  const isWithActiveSupport = getIsAgentV2SupportActive(state.thread);
+  const [supportAttachmentsStatus, setSupportAttachmentsStatus] = useState<string>();
+  useEffect(() => {
+    if (!isActive || !isWithActiveSupport) return undefined;
+    let isCurrent = true;
+    callApi('getAgentV2SupportAttachmentsStatus').then((status) => {
+      // A call that did not reach the SDK, which gives `undefined`, keeps the status and the files picked for it
+      if (isCurrent && status !== undefined) setSupportAttachmentsStatus(status ?? undefined);
+    }, () => undefined);
+    return () => {
+      isCurrent = false;
+    };
+  }, [isActive, isWithActiveSupport]);
+  const canAttachToSupport = isWithActiveSupport && supportAttachmentsStatus === 'available';
+
+  const refreshAttachments = useLastCallback(async (messageId: number) => {
+    const { thread, sourceIdByMessageId } = stateRef.current;
+    const sourceId = sourceIdByMessageId[messageId];
+    if (!thread || !sourceId) return undefined;
+    // The message's files alone, however far back it is
+    let attachments: AgentMessageAttachment[];
+    try {
+      attachments = await callApiWithThrow('getAgentV2MessageAttachments', thread.id, sourceId);
+    } catch {
+      return undefined;
+    }
+    const current = stateRef.current.messages.find(({ id }) => id === messageId);
+    if (disposalState.isDisposed || !current?.attachments || stateRef.current.thread?.id !== thread.id
+      || attachments.map(({ id }) => id).join() !== current.attachments.map(({ id }) => id).join()) {
+      return undefined;
+    }
+    dispatch({ kind: 'messageAttachmentsRefreshed', messageId, attachments });
+    return attachments;
+  });
+
+  const shareSupportLogs = useLastCallback(async () => {
+    const { supportUploads } = controllers;
+    if (supportUploads.getIsPreparingLogs()) return true;
+    if (resendUnsentLogs()) return true;
+    supportUploads.setIsPreparingLogs(true);
+    const global = getGlobal();
+    // The logs go for the wallet they were shared under only, as a queued message does
+    const accountId = selectAgentV2ActiveAccountId(global);
+    const archive = await prepareAgentSupportLogs({
+      currentAccountId: selectCurrentAccountId(global), accountsById: global.accounts?.byId,
+    }).catch((err: unknown) => {
+      logDebugError('Agent support logs', err);
+      return undefined;
+    });
+    supportUploads.setIsPreparingLogs(false);
+    if (!archive) return false;
+    // Support stopped taking files, or the wallet changed, while the logs were prepared, so nothing holds them
+    if (selectAgentV2ActiveAccountId(getGlobal()) !== accountId || !getIsAgentV2SupportActive(stateRef.current.thread)
+      || !sendMessage('', undefined, [archive])) {
+      releaseAgentOutgoingAttachment(archive);
+      return false;
+    }
+    return true;
+  });
+
+  // The latest logs whose message did not go are sent again with the archive that uploaded, as their failure allows
+  function resendUnsentLogs() {
+    const { supportUploads } = controllers;
+    const { messages: shownMessages, admissionFailure } = stateRef.current;
+    const unsentLogs = shownMessages.filter(({ id, isOutgoing, attachments }) => (
+      isOutgoing && attachments?.some(({ kind }) => kind === 'logs')
+      && !supportUploads.getIsSent(id) && !supportUploads.getIsSending(id)
+    )).pop();
+    if (!unsentLogs) return false;
+    const failure = supportUploads.getUpload(unsentLogs.id)?.failure;
+    if (failure) {
+      if (!getCanRetryAgentSupportUpload(failure)) return false;
+      controllers.run.retryAttachmentMessage(unsentLogs.id);
+      return true;
+    }
+    if (admissionFailure?.optimisticMessageId !== unsentLogs.id || !admissionFailure.clientRunId) return false;
+    controllers.run.retryAdmission();
+    return true;
+  }
+
   const requestSupport = useLastCallback((source: AgentV2SupportRequestSource) => {
     const current = stateRef.current;
-    if (source !== 'header' || !getIsDeferredDiscussion(targetRef.current) || current.hasHydratedHistory) {
+    if (source !== 'menu' || !getIsDeferredDiscussion(targetRef.current) || current.hasHydratedHistory) {
       return controllers.run.requestSupport(source);
     }
     if (!getCanCreateDiscussionThreadForSupport() || !selectCanRequestAgentV2Support(current, undefined, true)) {
       return false;
     }
     const openingAccount = {
-      accountId: selectAgentV2HostContext(getGlobal()).activeAccountId, hasChanged: false,
+      accountId: selectAgentV2ActiveAccountId(getGlobal()), hasChanged: false,
     };
     openingQuestionAccountRef.current = openingAccount;
-    isHeaderSupportPendingRef.current = true;
+    isSupportRequestPendingRef.current = true;
     void controllers.hydration.hydrate(true).then((isHydrated) => {
       const target = targetRef.current;
       const resolution = ownThreadResolutionRef.current;
@@ -1155,14 +1504,14 @@ export default function useAgentV2Messages({
         delete resolution.takeOpeningQuestion;
         forgetPendingDiscussionThread(target, resolution);
       }
-      if (!isHydrated || !isHeaderSupportPendingRef.current || openingAccount.hasChanged
-        || openingAccount.accountId !== selectAgentV2HostContext(getGlobal()).activeAccountId
+      if (!isHydrated || !isSupportRequestPendingRef.current || openingAccount.hasChanged
+        || openingAccount.accountId !== selectAgentV2ActiveAccountId(getGlobal())
         || deletionState.isRequested || disposalState.isDisposed
         || localState !== getAgentV2LocalState()) return;
       controllers.run.requestSupport(source);
     }).finally(() => {
       if (openingQuestionAccountRef.current === openingAccount) openingQuestionAccountRef.current = undefined;
-      if (!controllers.run.hasPendingAdmission()) isHeaderSupportPendingRef.current = false;
+      if (!controllers.run.hasPendingAdmission()) isSupportRequestPendingRef.current = false;
       releaseDrainedAgentV2Queues();
     });
     return true;
@@ -1171,7 +1520,7 @@ export default function useAgentV2Messages({
   const sendFollowup = useLastCallback((messageId: number, followup: AgentPublicFollowUpV2) => {
     if (getIsObservingOpeningQuestion() || (isDeferredDiscussion && initialMessageRef.current)) return;
     if (isDeferredDiscussion && !stateRef.current.hasHydratedHistory) {
-      if (stateRef.current.isConsentAccepted !== true || !getCanSendDiscussion()) return;
+      if (stateRef.current.isConsentKnown !== true || !getCanSendDiscussion()) return;
       pendingFollowupTextRef.current = followup.text;
       if (!sendMessage(followup.text)) pendingFollowupTextRef.current = undefined;
       return;
@@ -1203,7 +1552,7 @@ export default function useAgentV2Messages({
   });
 
   // A chat that shows its cached history is complete while that history loads again
-  const isInitialLoadComplete = state.isConsentAccepted === true
+  const isInitialLoadComplete = state.isConsentKnown === true
     && (!state.isLoading || Boolean(state.isShowingCachedHistory));
 
   // The failure stays, saying it is being retried, until the history loads or fails again
@@ -1214,7 +1563,7 @@ export default function useAgentV2Messages({
 
     if (isDeferredDiscussion && initialMessageRef.current) {
       openingQuestionAccountRef.current = {
-        accountId: selectAgentV2HostContext(getGlobal()).activeAccountId, hasChanged: false,
+        accountId: selectAgentV2ActiveAccountId(getGlobal()), hasChanged: false,
       };
     }
     setRetriedHistoryFailure(error.text);
@@ -1231,7 +1580,7 @@ export default function useAgentV2Messages({
   ), [retriedHistoryFailure, state.error, state.isLoading]);
   const isThreadRequired = (!state.thread && !isDeferredDiscussion)
     || getIsObservingOpeningQuestion()
-    || (isDeferredDiscussion && !state.hasHydratedHistory && (state.isConsentAccepted !== true || isSendStatusLoading
+    || (isDeferredDiscussion && !state.hasHydratedHistory && (state.isConsentKnown !== true || isSendStatusLoading
       || (hasActualConsentRef.current && !hasLoadedSendStatusRef.current)
       || (Boolean(pendingQuestion) && !state.hasHydratedHistory)));
   const isInputDisabled = isThreadRequired || selectIsAgentV2InputDisabled(state, isComposerBlocked);
@@ -1241,6 +1590,12 @@ export default function useAgentV2Messages({
     && selectCanRequestAgentV2Support(state, undefined, canCreateThreadForSupport);
   // The Agent is taken to be analyzing the question while the chat gets its thread ready
   const isQuestionWaiting = Boolean(pendingQuestion) && !isInitialLoadComplete;
+  // Contact Support's request waits for an operator, not for the Agent. From the chat's first frame, as on iOS and
+  // Android, the chat shows support waiting rather than the Agent thinking or analyzing. It does so until the thread
+  // tells how support stands.
+  const isSendingSupportRequest = (isInitialSupportRequest && Boolean(pendingQuestion))
+    || selectIsAgentV2SupportRequestRun(state);
+  const isRunForSupport = selectIsAgentV2RunForSupport(state) || (isInitialSupportRequest && Boolean(pendingQuestion));
 
   useEffect(() => {
     if (isActive) sendPendingQuestion();
@@ -1252,12 +1607,16 @@ export default function useAgentV2Messages({
   return {
     messages: visibleMessages,
     thread: state.thread,
-    support: state.thread?.support,
+    support: isSendingSupportRequest && !getIsAgentV2SupportActive(state.thread)
+      ? WAITING_SUPPORT
+      : state.thread?.support,
     news,
     digest,
     isOpeningNews,
     hints: isNewsThread ? undefined : hints,
-    activity: selectAgentV2Activity(state) ?? (isQuestionWaiting ? ANALYZING_REQUEST_ACTIVITY : undefined),
+    activity: isRunForSupport
+      ? undefined
+      : selectAgentV2Activity(state) ?? (isQuestionWaiting ? ANALYZING_REQUEST_ACTIVITY : undefined),
     isInitialLoadComplete,
     isHistoryCached: state.isHistoryCached,
     isOpenedWithCachedHistory,
@@ -1269,6 +1628,7 @@ export default function useAgentV2Messages({
     queuedMessageCount: state.queuedMessages.length + (state.failedQueue ? state.failedQueue.messages.length + 1 : 0),
     failedQueueFailureId: state.failedQueue?.failure.id,
     isRunActive: selectIsAgentV2RunActive(state) || isQuestionWaiting,
+    isRunForSupport,
     canStopRun: controllers.run.canStopRun(),
     stopRun: controllers.run.stopRun,
     textRevealPresentations,
@@ -1277,15 +1637,24 @@ export default function useAgentV2Messages({
     loadOlderMessages: controllers.hydration.loadOlderMessages,
     historyFailure,
     retryHistory,
-    isConsentAccepted: state.isConsentAccepted,
-    checkConsentAgain,
+    isConsentKnown: state.isConsentKnown,
+    hasThreadId: Boolean(state.thread || resolvedThreadIdRef.current || isCreatingThread),
     composerStatus,
+    withdrawnMessage,
     prepareSend,
     sendMessage,
+    canAttachToSupport,
+    supportUploads: controllers.supportUploads,
+    discardAttachmentMessage: controllers.run.discardAttachmentMessage,
+    retryAttachmentMessage: controllers.run.retryAttachmentMessage,
+    refreshAttachments,
+    shareSupportLogs,
     sendHint: controllers.run.sendHint,
     requestSupport,
     isSupportRequestVisible: getIsAgentV2SupportEntryVisible(state.thread ?? initialThread),
     canRequestSupport,
+    closeSupport,
+    rateSupport,
     sendFollowup,
     clearChat: controllers.run.clearChat,
     cancelPendingRequests,
@@ -1294,6 +1663,7 @@ export default function useAgentV2Messages({
       : undefined,
     rateMessage,
     retryMessage,
+    isMessageResent,
     isMessageRegenerable,
     isMessageEditable,
     retryAdmission: controllers.run.retryAdmission,
@@ -1335,9 +1705,10 @@ export default function useAgentV2Messages({
     hasLoadedSendStatusRef.current = true;
   }
 
+  // A request to support needs no consent, nor the Agent's limits, which are read only with it
   function getCanCreateDiscussionThreadForSupport() {
     return getIsDeferredDiscussion(targetRef.current) && !stateRef.current.thread && !stateRef.current.isLoading
-      && hasActualConsentRef.current && hasLoadedSendStatusRef.current && !sendStatusRequestRef.current
+      && (!hasActualConsentRef.current || (hasLoadedSendStatusRef.current && !sendStatusRequestRef.current))
       && !initialMessageRef.current && !getIsObservingOpeningQuestion()
       && !deletionState.isRequested && !disposalState.isDisposed && localState === getAgentV2LocalState();
   }
@@ -1367,13 +1738,13 @@ export default function useAgentV2Messages({
     const isDeferredDiscussion = getIsDeferredDiscussion(targetRef.current);
     const isComposerBlocked = isAgentV2ComposerBlocked(selectAgentV2ComposerStatusForState(current));
     if (deletionState.isRequested || disposalState.isDisposed || localState !== getAgentV2LocalState()
-      || !question || !text || !thread || current.isConsentAccepted !== true
+      || !question || !text || !thread || current.isConsentKnown !== true
       || (current.isLoading && !current.isShowingCachedHistory)
       || (isDeferredDiscussion && !current.hasHydratedHistory)
       || isAgentV2QueueHeld(thread.id)) return false;
     const openingAccount = openingQuestionAccountRef.current;
     if (openingAccount && (openingAccount.hasChanged
-      || openingAccount.accountId !== selectAgentV2HostContext(getGlobal()).activeAccountId)) {
+      || openingAccount.accountId !== selectAgentV2ActiveAccountId(getGlobal()))) {
       failOpeningQuestion(undefined);
       return false;
     }
@@ -1431,7 +1802,7 @@ export default function useAgentV2Messages({
   }
 
   function getSupportRequestText() {
-    return langRef.current('$agent_support_request_message');
+    return getAgentV2SupportRequestText(langRef.current);
   }
 
   function resolveThreadId(): Promise<AgentV2MutationResult<string> | undefined> {
@@ -1444,10 +1815,12 @@ export default function useAgentV2Messages({
       const chatTarget = targetRef.current;
       const observedResolution = observedThreadResolutionRef.current ?? findThreadResolution(chatTarget, localState);
       if (observedResolution) isObservingPendingThreadRef.current = true;
+      if (!observedResolution) setIsCreatingThread(true);
       const resolution: AgentV2ThreadResolution = (
         observedResolution ? observeThreadResolution(observedResolution) : requestThreadId()
       )
         .then((result) => {
+          if (!result?.ok && !isUnmountedRef.current) setIsCreatingThread(false);
           if (!result?.ok && getIsDiscussionTarget(chatTarget) && chatTarget.threadResolution?.promise === resolution) {
             forgetPendingDiscussionThread(chatTarget, chatTarget.threadResolution);
             delete chatTarget.threadResolution;
@@ -1490,8 +1863,8 @@ export default function useAgentV2Messages({
   }
 
   function takeOpeningQuestion() {
-    if (isHeaderSupportPendingRef.current) {
-      isHeaderSupportPendingRef.current = false;
+    if (isSupportRequestPendingRef.current) {
+      isSupportRequestPendingRef.current = false;
       releaseDrainedAgentV2Queues();
     }
     const text = initialMessageRef.current;
@@ -1625,7 +1998,7 @@ export default function useAgentV2Messages({
         return;
       }
 
-      dispatchResolvedAction(resolved);
+      void dispatchResolvedAction(resolved);
     } catch {
       controllers.stream.setActionPresentation(sourceId, action.id, { kind: 'inactive' }, presentationGeneration);
     }
@@ -1645,7 +2018,10 @@ export default function useAgentV2Messages({
     });
   }
 
-  function dispatchResolvedAction(resolved: AgentV2ResolvedAction) {
+  function dispatchResolvedAction(
+    resolved: AgentV2ResolvedAction,
+    reservedTab?: ReservedTab,
+  ): Promise<void> | undefined {
     switch (resolved.kind) {
       case 'openReceive':
         if (getIsSupportedChain(resolved.chain)) openReceiveModal({ chain: resolved.chain });
@@ -1658,15 +2034,15 @@ export default function useAgentV2Messages({
         if (isSelfDeeplink(resolved.url)) {
           const global = getGlobal();
           if (!getAgentV2ActionAvailability(selectAgentV2HostContext(global)).canPrepareSwap) return;
-          const tokensBySlug = global.swapTokenInfo?.bySlug;
-          if ((resolved.tokenInSlug && !tokensBySlug?.[resolved.tokenInSlug])
-            || (resolved.tokenOutSlug && !tokensBySlug?.[resolved.tokenOutSlug])) {
+          const tokensByTokenId = global.swapTokenInfo?.byTokenId;
+          if ((resolved.tokenInId && !tokensByTokenId?.[resolved.tokenInId])
+            || (resolved.tokenOutId && !tokensByTokenId?.[resolved.tokenOutId])) {
             showError({ error: '$unknown_swap_token' });
             return;
           }
           startSwap({
-            tokenInSlug: resolved.tokenInSlug,
-            tokenOutSlug: resolved.tokenOutSlug,
+            tokenInId: resolved.tokenInId,
+            tokenOutId: resolved.tokenOutId,
             amountIn: resolved.amountSide === 'source' ? resolved.amount : undefined,
           });
           if (resolved.amountSide === 'destination' && resolved.amount) {
@@ -1688,21 +2064,21 @@ export default function useAgentV2Messages({
         if (!params) return;
         const { error, ...transferParams } = params;
         // The runtime already matched the asset; the parser sees no held tokens until balances load
-        const requestedTokenSlug = error === '$dont_have_required_token' && !selectCurrentAccountState(global)?.balances
+        const requestedTokenId = error === '$dont_have_required_token' && !selectCurrentAccountState(global)?.balances
           ? url.searchParams.get('token') ?? undefined
           : undefined;
-        if (error && !requestedTokenSlug) {
+        if (error && !requestedTokenId) {
           showError({ error });
           return;
         }
-        const tokenSlug = requestedTokenSlug || transferParams.tokenSlug;
+        const tokenId = requestedTokenId || transferParams.tokenId;
         // As the Max button does before the fee is known: the form takes the fee off once it has it
-        const maxAmount = resolved.isMaxAmount && tokenSlug
-          ? selectCurrentAccountState(global)?.balances?.bySlug[tokenSlug]
+        const maxAmount = resolved.isMaxAmount && tokenId
+          ? selectCurrentAccountState(global)?.balances?.byTokenId[tokenId]
           : undefined;
         startTransfer({
           ...transferParams,
-          tokenSlug,
+          tokenId,
           ...(maxAmount ? { amount: maxAmount } : {}),
           shouldRequireFreshAuth: true,
         });
@@ -1716,16 +2092,35 @@ export default function useAgentV2Messages({
           void processDeeplink(resolved.url);
           return;
         }
-        const site = findSiteByUrl(global.exploreData?.sites, resolved.url);
-        if (!site || (global.restrictions.isLimitedRegion && site.canBeRestricted)) return;
-        openSite(site.url, site.isExternal, site.name);
-        return;
+        return openCatalogDapp(resolved.url, reservedTab);
       }
       case 'inactive':
         return;
       default:
         assertUnreachable(resolved);
     }
+  }
+
+  // A site the catalog lacks may have been added since it loaded, so it is looked up in a fresh copy
+  async function openCatalogDapp(url: string, reservedTab?: ReservedTab) {
+    let site = findSiteByUrl(getGlobal().exploreData?.sites, url);
+    if (!site) {
+      const generation = controllers.stream.getActionPresentationGeneration();
+      const authorityKey = buildAgentV2ActionAuthorityKey(selectAgentV2HostContext(getGlobal()));
+      const catalog = await reloadExploreCatalog();
+      if (generation !== controllers.stream.getActionPresentationGeneration()
+        || authorityKey !== buildAgentV2ActionAuthorityKey(selectAgentV2HostContext(getGlobal()))) return;
+      if (!catalog) {
+        showError({ error: ApiCommonError.ServerError });
+        return;
+      }
+      site = findSiteByUrl(catalog.sites, url);
+    }
+    if (!site || (getGlobal().restrictions.isLimitedRegion && site.canBeRestricted)) {
+      showError({ error: 'This action is no longer available.' });
+      return;
+    }
+    openSite(site.url, site.isExternal, site.name, reservedTab);
   }
 }
 
@@ -1788,12 +2183,12 @@ function buildAgentV2ActionAuthorityKey(host: AgentV2HostContextSnapshot) {
 
 function buildStakingDeeplink({
   productId,
-  tokenSlug,
+  tokenId,
   amount,
 }: Extract<AgentV2ResolvedAction, { kind: 'openStaking' }> | Omit<
   Extract<AgentV2ResolvedAction, { kind: 'openStaking' }>, 'kind'
 >) {
-  const searchParams = new URLSearchParams({ product: productId, asset: tokenSlug });
+  const searchParams = new URLSearchParams({ product: productId, asset: tokenId });
   if (amount) searchParams.set('amount', amount.kind === 'all' ? 'all' : amount.value);
   return `${SELF_PROTOCOL}stake?${searchParams}`;
 }
@@ -1822,6 +2217,16 @@ async function synchronizeHostContext(hostContext: AgentV2HostContextSnapshot) {
   if (!result?.ok) return undefined;
   if (result.value.authorityChanged && !result.value.preservesActiveRuns) cancelAgentV2ActiveRunReplays();
   return result.value.authorityChanged;
+}
+
+// A DApp missing from the catalog opens after the catalog loads, when the browser no longer lets it open a tab
+function getShouldReserveDappTab(url: string) {
+  const global = getGlobal();
+  return IS_WEB
+    && isSafeHttpsUrl(url)
+    && !getIsInAppBrowserUrl(normalizeUrl(url))
+    && !findSiteByUrl(global.exploreData?.sites, url)
+    && !buildAgentBuiltinDapps(global).some((dapp) => dapp.url === url);
 }
 
 function isSafeHttpsUrl(value: string) {
@@ -1916,7 +2321,33 @@ function useLastingRef<T>(initial: T): { current: T } {
   return useState(() => ({ current: initial }))[0];
 }
 
+// The SDK's refusal for want of consent reaches the run, which asks for it; any other failure is the transport's, as
+// `callApi` reports it
+function keepConsentRefusal(error: unknown): undefined {
+  if (getIsAgentV2ConsentRequired(error)) throw error;
+  logDebugError('Agent V2 run', error);
+  return undefined;
+}
+
 // While a chat is active, the runtime keeps the wallet's state on the server up to date for its answers
 function updateChatActivity() {
-  void callApi('setAgentV2ChatActive', shownChatCount > 0).catch(() => undefined);
+  const isShown = shownChatCount > 0;
+  setAgentV2ChatShown(isShown);
+  if (!isShown) {
+    void callApi('setAgentV2ChatActive', false).catch(() => undefined);
+    return;
+  }
+  void initAgentV2HostContext().then(() => {
+    if (shownChatCount) return callApi('setAgentV2ChatActive', true);
+    return undefined;
+  }).catch(() => undefined);
+}
+
+async function withRunContext<T>(operation: () => Promise<T>) {
+  const release = retainAgentV2BackgroundContext();
+  try {
+    return await operation();
+  } finally {
+    release();
+  }
 }

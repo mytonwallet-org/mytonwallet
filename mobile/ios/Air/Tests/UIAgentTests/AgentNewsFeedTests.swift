@@ -499,57 +499,6 @@ final class AgentNewsFeedTests: XCTestCase {
         }
     }
 
-    func testDigestsKeepAllNewsUnreadAndSwitchBackToTheCachedLists() async throws {
-        let client = NewsFeedTestClient()
-        let state = makeReadState()
-        let read = item(1, hour: 10)
-        let unread = item(2, hour: 12)
-        state.markRead(items: [read])
-        let digest = try makeDigest(day: 20)
-        let allPage = page([unread, read], digests: [digest])
-        client.pages = [.success(allPage), .success(page([], digests: [digest]))]
-        let threads = AgentThreadListModel(newsClient: client, readState: state)
-        await threads.refreshNews()
-        XCTAssertEqual(threads.newsUnreadCount, 1)
-        let settings = AgentNewsNotificationSettings(userDefaults: makeDefaults())
-        settings.setNewsFeedView(.digests)
-        let model = AgentNewsFeedModel(
-            client: client, readState: state,
-            cachedPage: .init(page: allPage, language: "en", schedule: .init(hour: 21, minute: 0, timeZone: "UTC")),
-            digestSettings: settings, timeZone: { "UTC" }
-        )
-        XCTAssertTrue(model.entries.isEmpty)
-        await model.refresh()
-        XCTAssertEqual(threads.newsUnreadCount, 1)
-        XCTAssertEqual(state.readThrough, read.deliveredAt)
-        XCTAssertNil(model.unreadEventId)
-        XCTAssertEqual(model.entries, [.digest(digest)])
-        model.setView(.all)
-        XCTAssertEqual(model.entries, [.news(read), .digest(digest), .news(unread)])
-        XCTAssertEqual(model.unreadEventId, unread.eventId)
-        XCTAssertEqual(threads.newsUnreadCount, 0)
-        let newlyDelivered = item(3, hour: 13)
-        let newAllPage = page([newlyDelivered, unread, read], digests: [digest])
-        client.shouldSuspendNext = true
-        let allRefresh = Task { await model.refresh() }
-        try await waitUntil { client.pendingResponse != nil }
-        model.setView(.digests)
-        XCTAssertEqual(model.entries, [.digest(digest)])
-        client.resume(with: newAllPage)
-        await allRefresh.value
-        client.pages = [.success(newAllPage)]
-        await threads.refreshNews()
-        XCTAssertEqual(threads.newsUnreadCount, 1)
-        XCTAssertEqual(state.readThrough, unread.deliveredAt)
-        client.pages = [.success(page([], digests: [digest]))]
-        await model.refresh()
-        model.setView(.all)
-        client.pages = [.success(newAllPage)]
-        await model.refresh()
-        XCTAssertEqual(model.unreadEventId, unread.eventId)
-        XCTAssertEqual(threads.newsUnreadCount, 0)
-    }
-
     /// The Digests view puts the "New" line before the first digest delivered after those read, keeps it while the
     /// feed is open and reads the digests it shows, as the All view does its news
     func testDigestsViewMarksTheFirstNewDigestAndReadsTheDigests() async throws {
@@ -651,33 +600,6 @@ final class AgentNewsFeedTests: XCTestCase {
         model.setView(.digests)
         await model.refresh()
         XCTAssertNil(model.unreadDigestId)
-    }
-
-    /// In the Digests view the News row loads the digests, shows the latest and counts those delivered after the read
-    /// ones, while the All view's row keeps its news
-    func testNewsRowFollowsTheDigestsView() async throws {
-        let client = NewsFeedTestClient()
-        let state = makeReadState()
-        var view = ApiAgentV2NewsFeedView.all
-        let threads = AgentThreadListModel(newsClient: client, readState: state, newsView: { view })
-        let news = item(1, hour: 10, day: 19)
-        let read = try makeDigest(day: 19)
-        client.pages = [.success(page([news], digests: [read]))]
-        await threads.refreshNews()
-        XCTAssertNil(client.requests.last?.view, "The All view's request names no view")
-        XCTAssertEqual(state.digestsReadThrough, read.deliveredAt, "The first digests are read")
-
-        view = .digests
-        let latest = try makeDigest(day: 21)
-        client.pages = [.success(page([], digests: [latest, try makeDigest(day: 20), read]))]
-        await threads.refreshNews()
-        XCTAssertEqual(client.requests.last?.view, .digests)
-        XCTAssertEqual(threads.newsView, .digests)
-        XCTAssertEqual(threads.latestDigest, latest)
-        XCTAssertEqual(threads.newsUnreadCount, 2)
-        XCTAssertEqual(threads.latestNews, news)
-        view = .all
-        XCTAssertEqual(threads.newsUnreadCount, 0)
     }
 
     func testDigestDiscussionsComeFromPagesAndAreRemovedInBothViews() async throws {
@@ -862,104 +784,92 @@ final class AgentNewsFeedTests: XCTestCase {
         }
     }
 
-    /// Each choice of the sheet and its time go to the settings and show at once; a choice turned down gives way to the
+    /// Each notification choice and its time go to the settings and show at once; a choice turned down gives way to the
     /// previous one, and the last choice or time picked while another is applied goes next
-    func testDigestSheetAppliesChoicesAndTimeAndKeepsThePreviousChoiceWhenOneFails() async throws {
+    func testDigestSettingsAppliesChoicesAndTimeAndKeepsThePreviousChoiceWhenOneFails() async throws {
         let settings = DigestSettingsStub()
         var errors = 0
-        let sheet = AgentDigestSettingsModel(settings: settings, pendingState: .init(), showError: { errors += 1 })
-        XCTAssertEqual(sheet.mode, .off)
-        XCTAssertEqual(sheet.hint(of: .digest), L10n.agentDigestNotificationsDailyHint(time: "21:00"))
+        let model = AgentDigestSettingsModel(settings: settings, pendingState: .init(), showError: { errors += 1 })
+        XCTAssertEqual(model.mode, .off)
+        XCTAssertEqual(model.hint(of: .digest), L10n.agentDigestNotificationsDailyHint(time: "21:00"))
 
-        await sheet.selectMode(.digest)
-        await sheet.selectMode(.news)
-        await sheet.selectMode(.off)
+        await model.selectMode(.digest)
+        await model.selectMode(.news)
+        await model.selectMode(.off)
         XCTAssertEqual(settings.modes, [.digest, .news, .off])
-        XCTAssertEqual(sheet.mode, .off)
-        await sheet.selectHour(7)
+        XCTAssertEqual(model.mode, .off)
+        await model.selectHour(7)
         XCTAssertEqual(settings.hours, [7])
-        XCTAssertEqual(sheet.digestHour, 7)
-        XCTAssertEqual(sheet.hint(of: .digest), L10n.agentDigestNotificationsDailyHint(time: "07:00"))
-        // The wheel's minutes turn in quarter hours, and the time's row tells the picked minute
-        let controller = AgentDigestSettingsSheetVC(model: sheet)
-        controller.loadViewIfNeeded()
-        let picker = try XCTUnwrap(descendants(controller.view).compactMap { $0 as? UIPickerView }.first {
-            $0.accessibilityIdentifier == "AgentDigestHourPicker"
-        })
-        XCTAssertEqual(controller.pickerView(picker, numberOfRowsInComponent: 1), 4)
-        XCTAssertEqual(controller.pickerView(picker, titleForRow: 3, forComponent: 1), "45")
-        controller.pickerView(picker, didSelectRow: 3, inComponent: 1)
-        try await waitUntil { settings.times.count == 2 && !sheet.isApplyingTime }
-        let timeRow = try XCTUnwrap(descendants(controller.view).first { $0.accessibilityIdentifier == "AgentDigestHour" })
-        XCTAssertEqual(timeRow.accessibilityValue, "07:45")
-        XCTAssertEqual(picker.selectedRow(inComponent: 1), 3)
+        XCTAssertEqual(model.digestHour, 7)
+        XCTAssertEqual(model.hint(of: .digest), L10n.agentDigestNotificationsDailyHint(time: "07:00"))
+        // The minutes turn in quarter hours
+        XCTAssertEqual(AgentDigestSettingsModel.minutes.count, 4)
+        await model.selectMinute(45)
         XCTAssertEqual(settings.times, [.init(hour: 7, minute: 0), .init(hour: 7, minute: 45)])
-        XCTAssertEqual(sheet.digestMinute, 45)
+        XCTAssertEqual(model.digestMinute, 45)
         XCTAssertEqual(AgentDigestSettingsModel.formatTime(.init(hour: 21, minute: 45)), "21:45")
-        XCTAssertEqual(sheet.hint(of: .digest), L10n.agentDigestNotificationsDailyHint(time: "07:45"))
+        XCTAssertEqual(model.hint(of: .digest), L10n.agentDigestNotificationsDailyHint(time: "07:45"))
 
         settings.outcome = .permissionDenied
-        await sheet.selectMode(.news)
-        XCTAssertEqual(sheet.mode, .off)
-        XCTAssertTrue(sheet.isPermissionDenied)
+        await model.selectMode(.news)
+        XCTAssertEqual(model.mode, .off)
         XCTAssertEqual(errors, 0)
 
         settings.outcome = .failed
-        await sheet.selectMode(.digest)
-        XCTAssertEqual(sheet.mode, .off)
-        XCTAssertFalse(sheet.isPermissionDenied)
+        await model.selectMode(.digest)
+        XCTAssertEqual(model.mode, .off)
         XCTAssertEqual(errors, 1)
 
         settings.outcome = .ok
         settings.isSuspended = true
-        let pending = Task { await sheet.selectMode(.digest) }
+        let pending = Task { await model.selectMode(.digest) }
         try await waitUntil { settings.pending != nil }
-        XCTAssertEqual(sheet.pendingMode, .digest)
+        XCTAssertEqual(model.pendingMode, .digest)
         // The mark moves to the choice at once, without waiting for the settings, and so does it to the next choices,
         // the last of which goes next
-        XCTAssertEqual(sheet.mode, .digest)
-        await sheet.selectMode(.off)
-        await sheet.selectMode(.news)
-        XCTAssertEqual(sheet.mode, .news)
-        XCTAssertEqual(sheet.pendingMode, .digest)
+        XCTAssertEqual(model.mode, .digest)
+        await model.selectMode(.off)
+        await model.selectMode(.news)
+        XCTAssertEqual(model.mode, .news)
+        XCTAssertEqual(model.pendingMode, .digest)
         settings.isSuspended = false
         settings.resume()
         await pending.value
         XCTAssertEqual(settings.modes, [.digest, .news, .off, .news, .digest, .digest, .news])
-        XCTAssertEqual(sheet.mode, .news)
-        XCTAssertNil(sheet.pendingMode)
+        XCTAssertEqual(model.mode, .news)
+        XCTAssertNil(model.pendingMode)
 
         // Hours picked while one is applied show at once and the last of them goes next; one that fails to apply stays,
         // as the settings keep it
         settings.outcome = .failed
         settings.isSuspended = true
-        let pendingHour = Task { await sheet.selectHour(8) }
+        let pendingHour = Task { await model.selectHour(8) }
         try await waitUntil { settings.pending != nil }
-        XCTAssertTrue(sheet.isApplyingTime)
-        await sheet.selectHour(9)
-        await sheet.selectHour(10)
-        XCTAssertEqual(sheet.digestHour, 10)
+        XCTAssertTrue(model.isApplyingTime)
+        await model.selectHour(9)
+        await model.selectHour(10)
+        XCTAssertEqual(model.digestHour, 10)
         settings.isSuspended = false
         settings.resume()
         await pendingHour.value
         XCTAssertEqual(settings.hours, [7, 7, 8, 10])
-        XCTAssertEqual(sheet.digestHour, 10)
-        XCTAssertFalse(sheet.isApplyingTime)
+        XCTAssertEqual(model.digestHour, 10)
+        XCTAssertFalse(model.isApplyingTime)
         XCTAssertEqual(errors, 2)
     }
 
     /// An hour and a minute picked while another time is applied go next together, as one time
-    func testDigestSheetReportsOnlyTheLastQueuedTimesOutcome() async throws {
+    func testDigestSettingsReportsOnlyTheLastQueuedTimesOutcome() async throws {
         let settings = DigestSettingsStub()
         settings.outcome = .failed
         settings.isSuspended = true
         var errors = 0
-        let sheet = AgentDigestSettingsModel(settings: settings, pendingState: .init(), showError: { errors += 1 })
-        let pendingHour = Task { await sheet.selectHour(8) }
+        let model = AgentDigestSettingsModel(settings: settings, pendingState: .init(), showError: { errors += 1 })
+        let pendingHour = Task { await model.selectHour(8) }
         try await waitUntil { settings.pending != nil }
-        await sheet.selectHour(10)
-        await sheet.selectMinute(15)
-        XCTAssertEqual(sheet.hint(of: .digest), L10n.agentDigestNotificationsDailyHint(time: "10:15"))
+        await model.selectHour(10)
+        await model.selectMinute(15)
+        XCTAssertEqual(model.hint(of: .digest), L10n.agentDigestNotificationsDailyHint(time: "10:15"))
         settings.resume()
         try await waitUntil { settings.times.count == 2 && settings.pending != nil }
         XCTAssertEqual(settings.times, [.init(hour: 8, minute: 0), .init(hour: 10, minute: 15)])
@@ -967,34 +877,28 @@ final class AgentNewsFeedTests: XCTestCase {
         settings.resume()
         await pendingHour.value
 
-        XCTAssertEqual(sheet.digestHour, 10)
-        XCTAssertEqual(sheet.digestMinute, 15)
-        XCTAssertFalse(sheet.isApplyingTime)
+        XCTAssertEqual(model.digestHour, 10)
+        XCTAssertEqual(model.digestMinute, 15)
+        XCTAssertFalse(model.isApplyingTime)
         XCTAssertEqual(errors, 0)
     }
 
-    func testDigestSheetKeepsTheLastModeAcrossPresentations() async throws {
+    func testDigestSettingsKeepsTheLastModeAcrossPresentations() async throws {
         let settings = DigestSettingsStub()
         settings.isSuspended = true
         let pendingState = AgentDigestSettingsModel.PendingState()
-        let sheet = AgentDigestSettingsModel(settings: settings, pendingState: pendingState)
-        var changes = 0
-        sheet.onChange = { changes += 1 }
-        let pending = Task { await sheet.selectMode(.digest) }
+        let model = AgentDigestSettingsModel(settings: settings, pendingState: pendingState)
+        let pending = Task { await model.selectMode(.digest) }
         try await waitUntil { settings.pending != nil }
-        await sheet.selectMode(.news)
-        sheet.clearCallbacks()
-        let changesAtDismissal = changes
+        await model.selectMode(.news)
+        model.clearCallbacks()
 
         let reopened = AgentDigestSettingsModel(settings: settings, pendingState: pendingState)
-        var reopenedChanges = 0
-        reopened.onChange = { reopenedChanges += 1 }
-        sheet.clearCallbacks()
+        model.clearCallbacks()
         settings.isSuspended = false
         await reopened.selectMode(.digest)
         XCTAssertEqual(settings.modes, [.digest])
         XCTAssertEqual(reopened.mode, .digest)
-        let changesBeforeCompletion = reopenedChanges
         settings.resume()
         await pending.value
 
@@ -1002,25 +906,23 @@ final class AgentNewsFeedTests: XCTestCase {
         XCTAssertEqual(settings.mode, .digest)
         XCTAssertEqual(reopened.mode, .digest)
         XCTAssertNil(reopened.pendingMode)
-        XCTAssertEqual(changes, changesAtDismissal)
-        XCTAssertGreaterThan(reopenedChanges, changesBeforeCompletion)
     }
 
-    func testDigestSheetKeepsTheLastHourAcrossPresentations() async throws {
+    func testDigestSettingsKeepsTheLastHourAcrossPresentations() async throws {
         let settings = DigestSettingsStub()
         settings.outcome = .failed
         settings.isSuspended = true
         let pendingState = AgentDigestSettingsModel.PendingState()
         var errors = 0
-        let sheet = AgentDigestSettingsModel(settings: settings, pendingState: pendingState, showError: { errors += 1 })
-        let pending = Task { await sheet.selectHour(8) }
+        let model = AgentDigestSettingsModel(settings: settings, pendingState: pendingState, showError: { errors += 1 })
+        let pending = Task { await model.selectHour(8) }
         try await waitUntil { settings.pending != nil }
-        await sheet.selectHour(9)
-        sheet.clearCallbacks()
+        await model.selectHour(9)
+        model.clearCallbacks()
 
         var reopenedErrors = 0
         let reopened = AgentDigestSettingsModel(settings: settings, pendingState: pendingState, showError: { reopenedErrors += 1 })
-        sheet.clearCallbacks()
+        model.clearCallbacks()
         settings.isSuspended = false
         await reopened.selectHour(10)
         XCTAssertEqual(settings.hours, [8])
@@ -1036,17 +938,17 @@ final class AgentNewsFeedTests: XCTestCase {
         XCTAssertEqual(reopenedErrors, 1)
     }
 
-    func testDigestSheetShowsPendingChoicesAcrossPresentations() async throws {
+    func testDigestSettingsShowsPendingChoicesAcrossPresentations() async throws {
         let settings = DigestSettingsStub()
         settings.isSuspended = true
         let pendingState = AgentDigestSettingsModel.PendingState()
-        let sheet = AgentDigestSettingsModel(settings: settings, pendingState: pendingState)
-        let pendingMode = Task { await sheet.selectMode(.digest) }
+        let model = AgentDigestSettingsModel(settings: settings, pendingState: pendingState)
+        let pendingMode = Task { await model.selectMode(.digest) }
         try await waitUntil { settings.pending != nil }
         let reopened = AgentDigestSettingsModel(settings: settings, pendingState: pendingState)
         XCTAssertEqual(reopened.mode, .digest)
         XCTAssertEqual(reopened.pendingMode, .digest)
-        await sheet.selectMode(.news)
+        await model.selectMode(.news)
         XCTAssertEqual(reopened.mode, .news)
         settings.isSuspended = false
         settings.resume()
@@ -1055,12 +957,12 @@ final class AgentNewsFeedTests: XCTestCase {
         settings.isSuspended = true
         let pendingHour = Task { await reopened.selectHour(8) }
         try await waitUntil { settings.pending != nil }
-        let nextSheet = AgentDigestSettingsModel(settings: settings, pendingState: pendingState)
-        XCTAssertEqual(nextSheet.digestHour, 8)
-        XCTAssertTrue(nextSheet.isApplyingTime)
+        let nextModel = AgentDigestSettingsModel(settings: settings, pendingState: pendingState)
+        XCTAssertEqual(nextModel.digestHour, 8)
+        XCTAssertTrue(nextModel.isApplyingTime)
         await reopened.selectHour(10)
-        let latestSheet = AgentDigestSettingsModel(settings: settings, pendingState: pendingState)
-        XCTAssertEqual(latestSheet.digestHour, 10)
+        let latestModel = AgentDigestSettingsModel(settings: settings, pendingState: pendingState)
+        XCTAssertEqual(latestModel.digestHour, 10)
         settings.isSuspended = false
         settings.resume()
         await pendingHour.value
@@ -1323,22 +1225,6 @@ final class AgentNewsFeedTests: XCTestCase {
         XCTAssertTrue(model.digests.contains { $0.id == requested.id })
         XCTAssertFalse(model.canLoadRequestedDigest)
         XCTAssertEqual(model.nextCursor, "unneeded")
-    }
-
-    /// The digest sheet's content fits only when it is no taller than the sheet can grow, which an iPad's form sheet never
-    /// tells, nor than what the sheet shows, which is left out while the sheet animates
-    func testDigestSheetContentFitsTheTallestAndTheVisibleHeight() {
-        let isFitting = AgentDigestSettingsSheetVC.isContentFitting
-        XCTAssertTrue(isFitting(400, nil, nil))
-        XCTAssertTrue(isFitting(400, 500, 400.4))
-        XCTAssertFalse(isFitting(400, nil, 380))
-        XCTAssertFalse(isFitting(400, 380, 500))
-        XCTAssertFalse(isFitting(600, 800, 500))
-        XCTAssertTrue(isFitting(600, 800, nil))
-    }
-
-    private func descendants(_ view: UIView) -> [UIView] {
-        view.subviews.flatMap { [$0] + descendants($0) }
     }
 
     private func waitUntil(_ condition: () -> Bool) async throws {

@@ -5,6 +5,7 @@ import type { Plugin } from 'vite';
 import type { EmittedFiles } from './emittedFiles';
 
 import { convertI18nYamlToJson } from '../dev/locales/convertI18nYamlToJson';
+import { readLangPackYaml } from '../dev/locales/langPackSources';
 
 /**
  * Keeps a generated lang pack in sync with its YAML sources: `generate` runs before the first module is
@@ -12,7 +13,7 @@ import { convertI18nYamlToJson } from '../dev/locales/convertI18nYamlToJson';
  */
 export function defaultLangPack(sourceDir: string, generate: NoneToVoidFunction): Plugin {
   return {
-    name: 'mtw:default-lang-pack',
+    name: 'mw:default-lang-pack',
 
     buildStart() {
       generate();
@@ -21,7 +22,8 @@ export function defaultLangPack(sourceDir: string, generate: NoneToVoidFunction)
     configureServer(server) {
       server.watcher.add(sourceDir);
       server.watcher.on('change', (changedPath) => {
-        if (path.dirname(changedPath) === sourceDir && changedPath.endsWith('.yaml')) {
+        const dir = path.dirname(changedPath);
+        if ((dir === sourceDir || path.dirname(dir) === sourceDir) && changedPath.endsWith('.yaml')) {
           generate();
         }
       });
@@ -31,7 +33,9 @@ export function defaultLangPack(sourceDir: string, generate: NoneToVoidFunction)
 
 // A production build fails on invalid YAML. Dev keeps the last valid JSON so a typo does not stop the server.
 export function writeJsonLangPack(yamlPath: string, jsonPath: string, isProductionMode: boolean) {
-  const json = convertI18nYamlToJson(fs.readFileSync(yamlPath, 'utf8'), isProductionMode);
+  const json = convertI18nYamlToJson(
+    readLangPackYaml(path.dirname(yamlPath), path.basename(yamlPath, '.yaml')), isProductionMode,
+  );
   if (json) {
     fs.writeFileSync(jsonPath, json, 'utf-8');
   }
@@ -43,6 +47,6 @@ export function getLangPackFiles(dir: string, isProductionMode: boolean): Emitte
     .filter((fileName) => fileName.endsWith('.yaml'))
     .map((fileName) => [
       `i18n/${path.basename(fileName, '.yaml')}.json`,
-      () => convertI18nYamlToJson(fs.readFileSync(path.join(dir, fileName), 'utf8'), isProductionMode)!,
+      () => convertI18nYamlToJson(readLangPackYaml(dir, path.basename(fileName, '.yaml')), isProductionMode)!,
     ]));
 }

@@ -13,9 +13,9 @@ struct AppearanceSettingsView: View {
             InsetList(topPadding: 16, spacing: 24) {
                 themeSection
                 PaletteAndCardSection()
+                ToolbarSettingsSection()
                 WalletCardSettingsSection()
                 WalletDisplaySettingsSection()
-                ToolbarSettingsSection()
                 OtherAppearanceSettingsSection()
                     .padding(.bottom, 48)
             }

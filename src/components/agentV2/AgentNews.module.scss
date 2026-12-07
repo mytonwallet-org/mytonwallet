@@ -2,11 +2,9 @@
 
 @use "../agent/agentBubble";
 
-@use "../agent/agentMark";
+@use "../agent/agentSurface";
 
-$feedMaxWidth: agentBubble.$maxWidth;
-// How far down a digest's card the Agent's gradient melts into its fill, as on mobile
-$digestGlowHeight: 9.375rem;
+$postMaxWidth: agentBubble.$maxWidth;
 
 // The News mark
 
@@ -35,308 +33,66 @@ $digestGlowHeight: 9.375rem;
   stroke-width: 2;
 }
 
-// A news card: the Agent's message with its tail, as wide as a News post and 16 px from both sides. The cards stand
-// 14 px apart, as in the design.
+// The digests' switch's target, half the avatar's size, as iOS's symbol stands in it
+.iconTarget {
+  width: 100%;
+  height: 100%;
 
-.cardColumn,
+  fill: none;
+  stroke: #FFFFFF;
+  stroke-linecap: round;
+  stroke-width: 2.4;
+}
+
+// A discussion's news post, as the feed's post, without a bubble, its text at the list's margins as an answer's
+
 .postColumn {
   width: 100%;
 }
 
-.cardColumn {
-  padding-top: 0.25rem;
-}
-
-// The news item pads its own parts, so it turns off the padding of `.bubble` through `--agent-bubble-padding`. A plain
-// `padding` here would have the same specificity as the one in `.bubble`, and the load order of the two stylesheets
-// would decide which one wins.
-.news {
-  --agent-bubble-padding: 0;
-
+.post {
   display: flex;
   flex-direction: column;
-  max-width: $feedMaxWidth;
-  margin-inline-end: 0.5rem;
-}
 
-// A news item looks the same as a feed's card and as a discussion's post, which differ in what heads and ends them
+  max-width: $postMaxWidth;
+  padding-inline: 0.5rem;
 
-// The picture grows with the bubble in a 16:9 frame, as the post's in the design. A picture of other proportions,
-// however tall or wide, fills the frame and loses its edges, so the bubble keeps its shape and does not move what is
-// around it once the picture loads. A click opens it whole in the media viewer.
-.newsPicture {
-  cursor: var(--custom-cursor, pointer);
-
-  display: block;
-
-  aspect-ratio: 16 / 9;
-  width: calc(100% - 0.125rem);
-  // A picture as light or as dark as the bubble keeps a 1 px edge of the bubble around it
-  margin: 0.0625rem 0.0625rem 0;
-  border-radius: calc(var(--border-radius-content) - 0.0625rem) calc(var(--border-radius-content) - 0.0625rem) 0 0;
-
-  object-fit: cover;
-  background-color: var(--color-separator);
-}
-
-.newsPictureUnderHeader {
-  margin-top: 0;
-  border-radius: 0;
-}
-
-.newsText {
-  display: flex;
-  flex-direction: column;
-  padding: 0.875rem 1rem 0.4375rem;
-}
-
-// The "News" line leaves the space above the headline when no picture comes between them
-.newsTextUnderHeader {
-  padding-top: 0;
-}
-
-.newsHeadline {
-  margin: 0;
-
-  font-size: inherit;
-  font-weight: 700;
-  line-height: inherit;
+  font-size: 0.9375rem;
+  line-height: 1.25rem;
   color: var(--color-black);
-}
-
-// A blank line under the headline, and none above the time, in place of the bubble's paragraph margins. The selector
-// outweighs `.incoming p` in `MessageBubble.module.scss`, which `.newsBody` alone does not.
-.newsText > .newsBody {
-  margin: 1.25rem 0 0;
   overflow-wrap: anywhere;
-  white-space: pre-line;
 }
 
-// The time at the bubble's foot, where a message's time is, on the app's trailing side rather than the news text's. It
-// ends 12 px from the bubble's edge, as on iOS and Android.
-.newsTime {
-  unicode-bidi: isolate;
-  display: block;
-
-  margin-top: 0.5rem;
-  margin-inline-end: -0.25rem;
-
-  font-size: 0.75rem;
-  font-weight: 500;
-  line-height: 1rem;
-  color: var(--color-gray-2);
-  text-align: end;
-  white-space: nowrap;
+// The post lifts on a card of its own while its menu shows
+.postWithMenu {
+  position: relative;
+  z-index: 1;
+  border-radius: var(--border-radius-default);
+  background-color: var(--agent-background);
 }
 
-// Telegram's comments strip under a channel post
-.cardDiscussion {
-  cursor: var(--custom-cursor, pointer);
+// The avatar and the time head the post, as Threads opens a post
+.postHeader {
   user-select: none;
 
   display: flex;
+  gap: 0.625rem;
   align-items: center;
 
-  min-height: 2.875rem;
-  padding: 0.4375rem 0.5625rem 0.4375rem 0.8125rem;
-  border: none;
-  border-top: 0.0625rem solid var(--color-separator);
-  border-end-end-radius: var(--border-radius-content);
-
-  font: inherit;
-  font-weight: 600;
-  color: var(--color-accent);
-  text-align: start;
-
-  background: none;
-  outline: none;
-
-  &:focus-visible {
-    box-shadow: inset 0 0 0 0.125rem var(--color-accent-10o);
-  }
+  margin-bottom: 0.625rem;
 }
 
-// It dims at once under the finger and comes back over 200 ms
-.cardDiscussionContent {
-  display: flex;
-  flex: 1;
-  align-items: center;
-
-  min-width: 0;
-  margin-top: -0.0625rem;
-
-  @include mixins.transition(opacity 200ms);
-
-  .cardDiscussion:active & {
-    opacity: 0.4;
-    transition: none;
-  }
-}
-
-.cardDiscussionIcon {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-
-  width: 1.875rem;
-  height: 1.875rem;
-  margin-inline-end: 0.6875rem;
-}
-
-.cardDiscussionMark {
-  width: 1.625rem;
-  height: 1.625rem;
-}
-
-.cardDiscussionAvatar {
-  border-radius: 50%;
-
-  font-size: 1.0625rem;
-  line-height: 1;
-  color: #FFFFFF;
-
-  background: linear-gradient(to bottom, var(--start-color) 0%, var(--end-color) 100%);
-}
-
-.cardDiscussionAvatarMark {
-  width: 1.125rem;
-  height: 1.125rem;
-}
-
-.cardDiscussionLabel {
-  flex: 1;
-  min-width: 0;
-}
-
-.cardDiscussionChevron {
-  flex-shrink: 0;
-
-  width: 1.5rem;
-  height: 1.5rem;
-  margin-inline-start: 0.0625rem;
-
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 2;
-
-  @include mixins.rtl-mirror();
-}
-
-// A daily digest in the look of the Agent's suggestions: over its top, a light sheen and the Agent's gradient melt into
-// the bubble's fill toward its headlines
-.news.digestCard {
-  --digest-sheen: rgba(255, 255, 255, 0.7);
-  --digest-glow: linear-gradient(
-    111deg,
-    rgba(0, 136, 255, 0.12) 0%,
-    rgba(0, 190, 255, 0.18) 48%,
-    rgba(182, 86, 255, 0.14) 100%
-  );
-  // The bubble's fill comes back over the gradient, eased where `color-mix()` is supported so that it leaves no edge
-  --digest-fade: linear-gradient(to bottom, transparent, var(--agent-bubble-background));
-
-  background-image:
-    var(--digest-fade),
-    var(--digest-glow),
-    linear-gradient(var(--digest-sheen), var(--digest-sheen));
-  background-repeat: no-repeat;
-  background-size: 100% $digestGlowHeight;
-
-  @supports (color: color-mix(in srgb, red 45%, transparent)) {
-    --digest-fade: linear-gradient(
-      to bottom,
-      transparent 0%,
-      color-mix(in srgb, var(--agent-bubble-background) 45%, transparent) 45%,
-      var(--agent-bubble-background) 100%
-    );
-  }
-
-  :global(html.theme-dark) & {
-    --digest-sheen: transparent;
-    --digest-glow: linear-gradient(
-      111deg,
-      rgba(0, 136, 255, 0.18) 0%,
-      rgba(0, 190, 255, 0.24) 48%,
-      rgba(182, 86, 255, 0.2) 100%
-    );
-  }
-}
-
-// The digest's title in the suggestions' gradient, across its text
-.digestTitle {
-  width: fit-content;
-
-  color: transparent;
-
-  background-image: linear-gradient(var(--agent-digest-gradient-angle, 90deg), #005DAF 0%, #007BA5 40%, #7D2EBA 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-
-  :global(html.theme-dark) & {
-    background-image: linear-gradient(var(--agent-digest-gradient-angle, 90deg), #6DADE6 0%, #5EB6D4 40%, #C48CEE 100%);
-  }
-}
-
-// A daily digest's card, in the bubble the news cards have: its title and meta line, its headlines, each a button with
-// a bullet by its first line and a gray arrow where the "Discuss" strip has its own, and the news it leaves out. The
-// digest's post lists them under its title, from the bubble's sides as on the card.
-
-// The title's and the count's gradients run from the start of the text, from the right in right-to-left languages
-.digestHeader {
-  --agent-digest-gradient-angle: 90deg;
-
-  display: flex;
-  flex-direction: column;
-  gap: 0.125rem;
-
-  // As wide as the title, which the count's line stretches across
-  width: fit-content;
-  padding: 0.875rem 1rem 0.375rem;
-
-  :global(html[dir="rtl"]) & {
-    --agent-digest-gradient-angle: 270deg;
-  }
-}
-
-// How many news the digest covers, in the title's gradient, muted to the grey's contrast. The gradient runs across the
-// title's width, so the count takes the title's colours where the two lines overlap.
-.digestMeta {
-  font-size: 0.8125rem;
-  font-weight: 500;
-  line-height: 1.125rem;
-  color: transparent;
-
-  background-image: linear-gradient(
-    var(--agent-digest-gradient-angle, 90deg),
-    rgba(0, 93, 175, 0.65) 0%,
-    rgba(0, 123, 165, 0.65) 40%,
-    rgba(125, 46, 186, 0.65) 100%
-  );
-  -webkit-background-clip: text;
-  background-clip: text;
-
-  :global(html.theme-dark) & {
-    background-image: linear-gradient(
-      var(--agent-digest-gradient-angle, 90deg),
-      rgba(109, 173, 230, 0.9) 0%,
-      rgba(94, 182, 212, 0.9) 40%,
-      rgba(196, 140, 238, 0.9) 100%
-    );
-  }
+.postTime {
+  font-size: 0.9375rem;
+  line-height: 1.25rem;
+  color: var(--color-gray-2);
+  white-space: nowrap;
 }
 
 .digestHeadlines {
   display: flex;
   flex-direction: column;
   padding-inline: 1rem 0.5625rem;
-}
-
-.digestHeadlinesInText {
-  margin-top: 0.125rem;
-  margin-inline: -1rem;
 }
 
 .digestHeadlineItem {
@@ -417,8 +173,9 @@ $digestGlowHeight: 9.375rem;
   background-color: var(--color-separator);
 }
 
-// The picture lies over its square in the button, so a click on it opens it and not the news item's discussion. It
-// dims with the row under the pointer and, as its own target, at once under the finger, coming back over 200 ms.
+// The picture lies over its square in the button, so a click on it, once it shows, opens it and not the news item's
+// discussion. It dims with the row under the pointer and, as its own target, at once under the finger, coming back over
+// 200 ms.
 .digestThumbnail {
   cursor: var(--custom-cursor, pointer);
   user-select: none;
@@ -498,64 +255,47 @@ $digestGlowHeight: 9.375rem;
   }
 }
 
-// The card's time, in the bubble's trailing corner as a news card's; the last headline's row already ends with its room
-.digestFooter {
-  padding: 0 1rem 0.4375rem;
-}
-
-.newsTimeInDigestFooter {
-  margin-top: 0;
-}
-
 // Under the headlines' text, past their pictures
 .digestRemainderWithPictures {
   padding-inline-start: 4.25rem;
 }
 
 // The post's time stands under it, as under a body
-.digestRemainderInText {
-  margin-inline: -1rem;
-  padding-bottom: 0;
-}
-
-// The news a chat discusses, posted at its start as the news card it was
-
-// The "News" line is a label of the post, which the pointer cannot select
-.postHeader {
-  user-select: none;
-
-  display: flex;
-  gap: 0.375rem;
-  align-items: center;
-
-  padding: 0.625rem 1rem 0.5rem;
-
-  font-size: 0.875rem;
-  font-weight: 600;
-  line-height: 1.25rem;
-  color: var(--color-accent);
-
-  @include mixins.is-mobile() {
-    font-size: 0.9375rem;
-  }
-}
-
 .postIcon {
   width: 1.25rem;
   height: 1.25rem;
 }
 
-// The card flying from the feed into its discussion (`agentNewsCardFlight.ts`)
+// A news item's picture (`AgentNewsPicture`) fades in over 200 ms once it loads, as on mobile; one the browser already
+// has shows at once. While it loads it is hidden, with the flying post's below.
+.pictureAppearing {
+  animation: picture-appear 200ms ease-in-out;
 
-// The card in the feed while its copy flies, and the post until the copy lands on it
+  :global(html.animation-level-0) & {
+    animation: none;
+  }
+}
+
+@keyframes picture-appear {
+  from {
+    opacity: 0;
+  }
+}
+
+// The post flying from the feed into its discussion (`agentNewsCardFlight.ts`)
+
+// Hidden in their places: the post in the feed while its copy flies, the discussion's post until the copy lands on it,
+// and a news item's picture while it loads, so that a click on its place goes on to what lies under it. A picture that
+// shows takes its visibility from its post, hidden with the rest while the post flies.
 .flightSource,
-.flightTarget {
+.flightTarget,
+.pictureLoading {
   visibility: hidden;
 }
 
-// The flight lies in the page's body, outside the Agent, so it sets the bubble's fill for itself
+// The flight lies in the page's body, outside the Agent, so it sets the Agent's colors for itself
 .flight {
-  @include agentBubble.variables;
+  @include agentSurface.variables;
 
   pointer-events: none;
 
@@ -566,21 +306,6 @@ $digestGlowHeight: 9.375rem;
   overflow: hidden;
 }
 
-// The frame's lift shadow, under it, with its strength set by its opacity
-.flightShadow {
-  will-change: transform, opacity;
-
-  position: absolute;
-  top: 0;
-  left: 0;
-
-  border-radius: var(--border-radius-content);
-
-  opacity: 0;
-  box-shadow: 0 0.625rem 1.125rem #000000;
-}
-
-// Square at the corner the bubble's tail grows from, as the card and the post are
 .flightFrame {
   will-change: transform;
 
@@ -590,77 +315,37 @@ $digestGlowHeight: 9.375rem;
 
   overflow: hidden;
 
-  border-radius: var(--flight-frame-radius, var(--border-radius-content));
-  border-end-start-radius: 0;
-
-  background-color: var(--agent-bubble-background);
-
   @include mixins.transition("opacity 250ms ease-in, scale 250ms ease-in");
 
-  // A post that never shows takes the card away, shrinking
+  // A post that never shows takes the copy away, shrinking
   .flightDissolving & {
     scale: 0.92;
     opacity: 0;
   }
 }
 
-// The bubble's tail at the frame's corner, which the card and the post both have, so that the bubble keeps it as it
-// flies and lands. The element follows the frame, and the tail is scaled back to keep its size.
-.flightTail {
-  will-change: transform;
-  position: absolute;
-  top: 0;
-  left: 0;
-
-  @include mixins.transition("opacity 250ms ease-in, scale 250ms ease-in");
-
-  &::after {
-    content: "";
-
-    position: absolute;
-    bottom: 0;
-    inset-inline-start: -#{agentBubble.$tailWidth};
-    transform-origin: 100% 100%;
-    scale: var(--flight-tail-scale);
-
-    width: agentBubble.$tailWidth;
-    height: agentBubble.$tailHeight;
-
-    background-color: var(--agent-bubble-background);
-
-    mask-image: agentBubble.$incomingTailMask;
-    mask-repeat: no-repeat;
-    mask-size: 100% 100%;
-  }
-}
-
-:global(html[dir="rtl"]) .flightTail::after {
-  transform-origin: 0 100%;
-
-  mask-image: agentBubble.$outgoingTailMask;
-}
-
-// A post that never shows takes the tail away with the card
-.flightDissolving .flightTail {
-  scale: 0.92;
-  opacity: 0;
-}
-
-// Laid out as the card or the post it copies, which take these from where they stand
+// Laid out as the post it copies, which takes these from where it stands
 .flightFrame > .flightLayer {
   position: absolute;
   top: 0;
   left: 0;
-  // The frame scales from the card's size to the post's, and the copy is scaled back from the frame's corner
+  // The frame scales from the feed's post's size to the discussion's, and the copy is scaled back from its corner
   transform-origin: 0 0;
 
   display: flex;
   flex-direction: column;
 
+  // No margin moves it off the frame's corner. Its padding stays, so its text stands where the post's does.
   margin: 0;
-  padding: 0;
 
+  // A feed post's full-width hover backdrop stays behind
+  &::before,
   &::after {
     content: none;
   }
+}
+
+// The copy's picture stands as the post's does, without fading in again
+.flightLayer .pictureAppearing {
+  animation: none;
 }

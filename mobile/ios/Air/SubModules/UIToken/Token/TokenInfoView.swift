@@ -103,6 +103,7 @@ final class TokenInfoModel: ObservableObject {
     private(set) var isConfiguringState = false
 
     var onToggleRequested: (() -> Void)?
+    var onTranslationRequested: (() -> Void)?
     private var presentationTask: Task<Void, Never>?
     private var preferredExpansion: Bool
 
@@ -182,6 +183,8 @@ final class TokenInfoModel: ObservableObject {
             if ownershipChanged {
                 showsFullDescription = false
             }
+            // Whoever asks for a translation means to read it all
+            if case .summary(let summary) = state, summary.translation?.state == .translated { showsFullDescription = true }
             showsOriginalDescription = false
             if !state.canExpand {
                 isExpanded = false
@@ -386,6 +389,13 @@ struct TokenInfoView: View {
                     .tracking(-0.154)
                     .foregroundStyle(Color.air.secondaryLabel)
                     .frame(height: 18, alignment: .leading)
+                if case .summary(let summary) = state, let note = summary.translation?.note {
+                    Text(verbatim: note)
+                        .textStyle(.footnote)
+                        .foregroundStyle(Color.air.secondaryLabel)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.vertical, 6)
+                }
                 if let text = displayedDescription(state, showsOriginalDescription: showsOriginalDescription) {
                     AssetInfoDescriptionView(
                         text: text,
@@ -414,8 +424,14 @@ struct TokenInfoView: View {
         case .details(let details):
             tokenDetailsContent(details, showsOriginalDescription: showsOriginalDescription)
         case .summary(let summary):
-            if !summary.fields.isEmpty {
-                VStack(spacing: 0) {
+            VStack(spacing: 0) {
+                if let translation = summary.translation {
+                    translationButton(translation)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if !summary.fields.isEmpty {
                     divider
                     fieldRows(summary.fields, isStale: summary.isStale)
                 }
@@ -603,6 +619,31 @@ struct TokenInfoView: View {
         expansionProgress: CGFloat
     ) -> some View {
         AssetInfoExpandableDescription(text: text, color: color, expansionProgress: expansionProgress)
+    }
+
+    private func translationButton(_ translation: AssetInfoTranslation) -> some View {
+        Button {
+            model.onTranslationRequested?()
+        } label: {
+            HStack(spacing: 6) {
+                Text(verbatim: translation.title)
+                    .textStyle(.callout)
+                    .tracking(-0.12)
+                if translation.state == .loading {
+                    ProgressView()
+                        .controlSize(.mini)
+                }
+            }
+            .frame(height: 22)
+            // A 44-point touch target that does not move the card's layout
+            .padding(.vertical, 11)
+            .contentShape(.rect)
+        }
+        .padding(.vertical, -11)
+        .buttonStyle(.plain)
+        .foregroundStyle(translation.state == .loading ? Color.air.secondaryLabel : Color(uiColor: .tintColor))
+        .disabled(translation.state == .loading)
+        .accessibilityIdentifier("token_info_translate")
     }
 
     private var translationAttribution: some View {
@@ -845,7 +886,7 @@ extension ApiTokenDetails {
         .padding(.vertical, 16)
         .background(Color.air.groupedBackground)
         .task {
-            if let details = try? await Api.fetchTokenDetails(asset: "mock", slug: "mock") {
+            if let details = try? await Api.fetchTokenDetails(tokenId: "mock") {
                 model.configure(state: .details(details))
             }
         }

@@ -1,6 +1,15 @@
+@use "sass:math";
+
 @use "../../styles/mixins";
 
+@use "../../styles/scssVariables" as v;
+
+@use "agentField";
+
 @use "agentSurface";
+
+// The recording's row keeps 8 px clear of the cross before it and of Send after it, as `VOICE_RIBBON_VIEW_ORIGIN`
+$dictationInset: agentField.$buttonStep + 0.5rem;
 
 .wrapper {
   position: relative;
@@ -10,7 +19,7 @@
   flex-direction: column;
   flex-shrink: 0;
 
-  padding: 0 1.25rem 1.25rem;
+  padding: 0 agentField.$barInset agentField.$barInset;
 
   :global(html.with-bottombar) & {
     padding-bottom: calc(0.75rem + var(--bottombar-height));
@@ -70,10 +79,14 @@
   // SemiBold 16/20 on every platform, as in the design
   --input-font-size: 1rem !important;
 
+  // A scroller nested in `custom-scroll` gets no thumb color from it. This field keeps its own without the smooth
+  // scrolling of `custom-scroll`, which would animate the scroll position restored after a resize.
+  scrollbar-color: rgba(90, 90, 90, 0) transparent;
+
   overflow-y: auto !important;
 
   height: auto;
-  min-height: 2.75rem !important;
+  min-height: agentField.$rowHeight !important;
   // The chat sets how tall the field can grow, up to near its header
   max-height: var(--agent-input-max-height, 7.5rem);
   padding-block: 0.75rem !important;
@@ -88,6 +101,11 @@
 
   &::placeholder {
     color: var(--color-gray-2);
+  }
+
+  &:hover,
+  &:focus {
+    scrollbar-color: rgba(90, 90, 90, 0.3) transparent;
   }
 
   &:focus {
@@ -125,43 +143,42 @@
 }
 
 .transcriptFade {
-  animation: agent-transcript-fade 300ms ease-out backwards;
+  animation: agent-dictation-fade-in 300ms ease-out backwards;
 }
 
-// The text keeps clear of the send button in the field
+// The text keeps clear of the microphone or the send button at the field's end, and of both side by side
+.inputWithMicrophone,
 .inputWithSend {
-  --agent-input-inline-end-padding: 2.75rem;
+  --agent-input-inline-end-padding: #{agentField.$buttonStep + agentField.$buttonInset};
 }
 
-// A 36 px circle 4 px inside the field's end, on its last line: grey until there is a question to send
-.pillSendButton {
+.inputWithMicrophoneAndSend {
+  --agent-input-inline-end-padding: #{2 * agentField.$buttonStep + agentField.$buttonInset};
+}
+
+// The field's round buttons, on its last line at its end or its start
+.fieldButton {
   cursor: var(--custom-cursor, pointer);
 
   position: absolute;
-  bottom: 0.25rem;
-  inset-inline-end: 0.25rem;
+  bottom: agentField.$buttonInset;
   transform-origin: center;
 
   display: flex;
   align-items: center;
   justify-content: center;
 
-  width: 2.25rem;
-  height: 2.25rem;
+  width: agentField.$buttonSize;
+  height: agentField.$buttonSize;
   border: none;
   border-radius: 50%;
 
-  font-size: 1.375rem;
-  color: var(--color-gray-4);
-
-  background-color: var(--color-activity-gray-background);
   outline: none;
 
   @include mixins.transition("transform 200ms ease, opacity 200ms ease, background-color 200ms, color 200ms");
 
   &:global(.not-open) {
     pointer-events: none;
-    transform: scale(0.01);
     opacity: 0;
   }
 
@@ -174,6 +191,40 @@
   }
 
   @include mixins.active-transition-optimization();
+}
+
+// The microphone inside the field at its end. For the send button or Stop, it steps aside by a button and the gap
+// between buttons
+.pillMicrophoneButton {
+  touch-action: none;
+  user-select: none;
+
+  inset-inline-end: agentField.$buttonInset;
+
+  // Gray as the placeholder, so the field's text leads
+  color: var(--color-gray-2);
+
+  background: none;
+}
+
+.pillMicrophoneButtonShifted {
+  transform: translateX(-(agentField.$buttonStep));
+
+  :global(html[dir="rtl"]) & {
+    transform: translateX(agentField.$buttonStep);
+  }
+}
+
+// At the field's end: grey until there is a question to send
+.pillSendButton {
+  inset-inline-end: agentField.$buttonInset;
+  font-size: 1.375rem;
+  color: var(--color-gray-4);
+  background-color: var(--color-activity-gray-background);
+
+  &:global(.not-open) {
+    transform: scale(0.01);
+  }
 }
 
 .pillSendButtonActive {
@@ -223,17 +274,42 @@
   @include mixins.active-transition-optimization();
 }
 
-.sendButton.microphoneButton {
+// Empty space for the search circle that `HomeToolbar` draws on top of it
+.searchCircleSlot {
+  flex-shrink: 0;
+  width: v.$homeToolbarHeight + 0.5rem;
+  height: v.$homeToolbarHeight;
+}
+
+.searchCircleSlotClosed {
+  margin-inline-end: -(v.$homeToolbarHeight + 0.5rem);
+}
+
+// The support button beside the field, a glass circle
+.sendButton.supportButton {
   color: var(--color-black);
 
   @include agentSurface.glass-capsule;
+
+  &:disabled:not(:global(.not-open)) {
+    color: var(--color-gray-3);
+  }
 }
 
-// It holds the microphone, or the square of Stop while an answer is being written
-.microphoneButton {
-  touch-action: none;
-  user-select: none;
-  position: relative;
+// The paperclip stands before the field, as the support button stands after it
+.sendButton.attachButton {
+  margin-inline: 0 0.5rem;
+}
+
+.attachIcon {
+  width: 1.375rem;
+  height: 1.375rem;
+}
+
+.supportIcon {
+  width: 1.375rem;
+  height: 1.375rem;
+  stroke-width: 1.75;
 }
 
 // `Icons/20px/Microphone Icon` at its own size
@@ -242,150 +318,134 @@
   height: 1.25rem;
 }
 
-// The microphone shrinks away as the square grows in its place, and back
-.microphoneIcon,
-.stopIcon {
-  @include mixins.transition("transform 200ms ease, opacity 200ms ease");
-}
-
 // Stop's filled square, as Telegram's and ChatGPT's
 .stopIcon {
-  position: absolute;
-  inset: 0;
-  transform: scale(0.5);
-
-  width: 0.875rem;
-  height: 0.875rem;
-  margin: auto;
-  border-radius: 0.1875rem;
-
-  opacity: 0;
+  width: agentField.$stopSize;
+  height: agentField.$stopSize;
+  border-radius: 0.125rem;
   background-color: currentColor;
 }
 
-.stopButton {
-  .microphoneIcon {
-    transform: scale(0.5);
-    opacity: 0;
-  }
-
-  .stopIcon {
-    transform: none;
-    opacity: 1;
-  }
-}
-
-// The strip takes the text's place, and the circle the finish button's while the finger holds the recording
-.pillDictating .input,
-.dictationActionHidden {
+// The strip takes the text's place while recording and recognizing
+.inputUnderDictation {
   visibility: hidden;
 }
 
-.pillHighlighted {
-  box-shadow: var(--shadow-glass-capsule), 0 0 0 0.25rem var(--color-accent-10o);
+// With a draft, the recording's row goes under it, as on iOS: the draft stays, and the field grows by the row
+.inputOverDictation {
+  padding-bottom: agentField.$rowHeight !important;
 }
 
-// Telegram's recording strip in place of the text, 16 px inside the field
-.dictation {
+.pillHighlighted::after {
+  pointer-events: none;
+  content: '';
+
   position: absolute;
   inset: 0;
 
+  border-radius: inherit;
+
+  box-shadow: 0 0 0 0.25rem var(--color-accent-10o);
+}
+
+// The glass on a layer of the field, whose edges play out a move of the field's start
+.pillLayered {
+  isolation: isolate;
+
+  &,
+  :global(html:not(.is-android)) &,
+  :global(html:not(.is-android).theme-dark) & {
+    background: none;
+    backdrop-filter: none;
+    box-shadow: none;
+  }
+
+  &::before {
+    content: '';
+
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+
+    border-radius: inherit;
+
+    @include agentSurface.glass-capsule;
+  }
+}
+
+// The recording's cross at the field's start, as Send stands at its end: grey, and red where letting go of the held
+// microphone cancels
+.pillCancelButton {
+  inset-inline-start: agentField.$buttonInset;
+  color: var(--color-black);
+  background-color: var(--color-activity-gray-background);
+
+  &:global(.not-open) {
+    transform: scale(0.01);
+  }
+}
+
+.pillCancelButtonHighlighted {
+  color: var(--color-white);
+  background-color: var(--color-red);
+}
+
+// Arms 9 px long and 2.2 px thick: the glyph's are 11 of its 24 units long
+.cancelIcon {
+  width: math.div(9, 11) * 1.5rem;
+  height: math.div(9, 11) * 1.5rem;
+
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-width: math.div(2.2 * 11, 9);
+}
+
+// The recording's row on the field's last line, in place of the text
+.dictationRow {
+  position: absolute;
+  bottom: 0;
+
   overflow: hidden;
   display: flex;
-  gap: 0.5rem;
   align-items: center;
 
-  padding-inline: 1rem 0.75rem;
+  height: agentField.$rowHeight;
 
   font-size: 0.9375rem;
   line-height: 1.25rem;
 }
 
-// The red dot grows in, then blinks as Telegram's does
-.recordingDot {
-  flex-shrink: 0;
+// From the cross's gap to the field's end: what letting go does while the finger holds the microphone, and the
+// hands-free recording's thread of light
+.dictation {
+  --agent-dictation-hint-end: 100%;
 
-  width: 0.625rem;
-  height: 0.625rem;
-  border-radius: 50%;
-
-  background-color: #FF2D55;
-
-  animation:
-    agent-dictation-dot-in 150ms ease-in-out,
-    agent-dictation-dot-blink 500ms ease-in-out 150ms infinite alternate;
-
-  :global(html.animation-level-0) & {
-    animation: none;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    animation: none;
-  }
+  inset-inline: $dictationInset 0;
 }
 
-// A held recording's dot stands still and grey, as the recording waits
-.recordingDotPaused {
-  background-color: var(--color-gray-3);
-  animation: none;
+// The row's one line of grey text
+.dictationText {
+  overflow: hidden;
+  color: var(--color-gray-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.dictationTimer {
-  flex-shrink: 0;
-
-  min-width: 4rem;
-
-  font-variant-numeric: tabular-nums;
-  color: var(--color-black);
-
-  animation: agent-dictation-fade-in 500ms ease-out;
-
-  :global(html.animation-level-0) & {
-    animation: none;
-  }
+// A recording that has ended leaves its row to the field while its thread fades out
+.dictationEnded {
+  pointer-events: none;
 }
 
-.dictationEnding {
-  color: var(--color-red) !important;
-}
-
-.dictationHintSlot {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  justify-content: center;
-
-  min-width: 0;
-  height: 100%;
-}
-
+// The hint stands at the start, short of the circle the finger holds, and comes in from behind it
 .dictationHint {
-  overflow: hidden;
-
-  min-width: 0;
-
-  color: var(--color-gray-2);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-// The hint comes in from past the field's end, follows the finger toward cancelling and fades out on the way
-.dictationSlideHint {
-  overflow: hidden;
-
-  min-width: 0;
-
-  color: var(--color-gray-2);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-
-  // It nudges 6 px toward cancelling and back every 1.5 s
+  max-width: var(--agent-dictation-hint-end);
   animation:
     agent-dictation-hint-in 400ms cubic-bezier(0.38, 0.7, 0.125, 1),
-    agent-dictation-hint-wobble 750ms ease-in-out infinite alternate;
+    agent-dictation-fade-in 100ms ease-out;
 
   :global(html[dir="rtl"]) & {
-    animation-name: agent-dictation-hint-in-rtl, agent-dictation-hint-wobble-rtl;
+    animation-name: agent-dictation-hint-in-rtl, agent-dictation-fade-in;
   }
 
   // The right-to-left rule above is as specific, so this one comes after it to win in both directions
@@ -396,79 +456,24 @@
   @media (prefers-reduced-motion: reduce) {
     animation: none;
   }
-
-  &:global(.closing) {
-    position: absolute;
-    transform: translateY(-1.375rem) scale(0.25) !important;
-    opacity: 0 !important;
-
-    @include mixins.transition('transform 200ms ease-out, opacity 250ms ease-out');
-  }
 }
 
-// Cancel comes up out of the hint's place once the recording goes hands-free
-.dictationCancel {
-  cursor: var(--custom-cursor, pointer);
+// "Recognizing…" stands in the recording's row where the field's text starts, with no cross before it, and comes in
+// where it stands with the field's glow, as on iOS and Android
+.dictationRecognizing {
+  pointer-events: none;
+  inset-inline: 0.75rem $dictationInset;
+}
 
-  flex-shrink: 0;
-
-  padding: 0.25rem 0.5rem;
-  border: none;
-  border-radius: 0.5rem;
-
-  font-size: 1.0625rem;
-  line-height: 1.375rem;
-  color: var(--color-accent);
-
-  background: none;
-  outline: none;
-
-  animation: agent-dictation-cancel-in 250ms cubic-bezier(0.38, 0.7, 0.125, 1);
+.dictationRecognizingText {
+  animation: agent-dictation-fade-in 200ms ease-out;
 
   :global(html.animation-level-0) & {
     animation: none;
   }
 
-  &:focus-visible {
-    background-color: var(--color-accent-10o);
-  }
-}
-
-.dictationCancelAtEnd {
-  margin-inline-start: auto;
-}
-
-.dictationRecognizing {
-  padding-inline-end: 0.5rem;
-}
-
-.dictationRecognizingText {
-  overflow: hidden;
-  flex: 1;
-
-  min-width: 0;
-
-  color: var(--color-gray-2);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-@keyframes agent-dictation-dot-in {
-  from {
-    transform: scale(0.3);
-    opacity: 0;
-  }
-}
-
-@keyframes agent-dictation-dot-blink {
-  0%,
-  45.46% {
-    opacity: 1;
-  }
-
-  90.91%,
-  100% {
-    opacity: 0;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
   }
 }
 
@@ -480,32 +485,13 @@
 
 @keyframes agent-dictation-hint-in {
   from {
-    transform: translateX(10rem);
+    transform: translateX(6.25rem);
   }
 }
 
 @keyframes agent-dictation-hint-in-rtl {
   from {
-    transform: translateX(-10rem);
-  }
-}
-
-@keyframes agent-dictation-hint-wobble {
-  to {
-    translate: -0.375rem 0;
-  }
-}
-
-@keyframes agent-dictation-hint-wobble-rtl {
-  to {
-    translate: 0.375rem 0;
-  }
-}
-
-@keyframes agent-dictation-cancel-in {
-  from {
-    transform: translateY(1.375rem) scale(0.25);
-    opacity: 0;
+    transform: translateX(-6.25rem);
   }
 }
 
@@ -518,11 +504,5 @@
   23.077% {
     color: var(--color-accent);
     filter: drop-shadow(0 0 0 transparent);
-  }
-}
-
-@keyframes agent-transcript-fade {
-  from {
-    opacity: 0;
   }
 }

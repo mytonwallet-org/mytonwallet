@@ -1,8 +1,10 @@
+import type { TeactNode } from '../../../lib/teact/teact';
 import React, { memo, useMemo } from '../../../lib/teact/teact';
 
 import type { ApiHistoryList, ApiPriceHistoryPeriod, ApiToken } from '../../../api/types';
 import type { TokenChartMode } from '../../../global/types';
 import type { TabWithProperties } from '../../ui/TabList';
+import type { PlotAnnotations } from './Plot';
 
 import buildClassName from '../../../util/buildClassName';
 import { formatChartDate, formatShortDay, SECOND } from '../../../util/dateFormat';
@@ -29,6 +31,8 @@ interface OwnProps {
   /** The leading points of `history` that belong to the underlying stock */
   backfillCount?: number;
   selectedIndex: number;
+  annotations?: PlotAnnotations;
+  renderMarkerDetails?: (keys: string[]) => TeactNode;
   /** The point the summary starts from */
   initialPoint?: ApiHistoryList[number];
   /** The price at the end of the summary */
@@ -61,6 +65,8 @@ function ChartCard({
   history,
   backfillCount,
   selectedIndex,
+  annotations,
+  renderMarkerDetails,
   initialPoint,
   price,
   changePercent,
@@ -126,6 +132,8 @@ function ChartCard({
           prices={history}
           backfillCount={backfillCount}
           selectedIndex={selectedIndex}
+          annotations={annotations}
+          renderMarkerDetails={renderMarkerDetails}
           className={buildClassName(styles.plot, plotClassName)}
           onSelectIndex={onSelectIndex}
         />

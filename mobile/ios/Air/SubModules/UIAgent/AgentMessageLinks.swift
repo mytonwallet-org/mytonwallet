@@ -11,7 +11,7 @@ enum AgentMessageLinks {
         _ url: URL,
         renderingPolicy: AgentMessageRenderingPolicy,
         handleDeeplink: (URL) -> Bool = { WalletContextManager.delegate?.handleDeeplink(url: $0) ?? false },
-        openTelegram: (URL) -> Void = { UIApplication.shared.open($0, options: [:], completionHandler: nil) },
+        openExternalUrl: (URL) -> Void = { UIApplication.shared.open($0, options: [:], completionHandler: nil) },
         openBrowser: (URL) -> Void = { AppActions.openInBrowser($0, title: nil, injectDappConnect: false) },
         showError: (DisplayError) -> Void = { AppActions.showError(error: $0) }
     ) {
@@ -26,8 +26,8 @@ enum AgentMessageLinks {
                     log.error("unhandled agent answer deeplink url=\(url.absoluteString, .public)")
                     showError(DisplayError(text: lang("Unsupported link")))
                 }
-            } else if url.isTelegramURL {
-                openTelegram(url)
+            } else if AgentTextLinks.opensExternally(url) {
+                openExternalUrl(url)
             } else {
                 openBrowser(url)
             }
@@ -35,8 +35,8 @@ enum AgentMessageLinks {
         }
 
         guard !handleDeeplink(url) else { return }
-        if url.isTelegramURL {
-            openTelegram(url)
+        if AgentTextLinks.opensExternally(url) {
+            openExternalUrl(url)
         } else if let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
             openBrowser(url)
         } else {

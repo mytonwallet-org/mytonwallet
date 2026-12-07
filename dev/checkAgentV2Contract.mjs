@@ -17,7 +17,7 @@ const staleArtifactPaths = [
 ];
 
 const manifest = readJson(manifestPath);
-if (manifest.schemaVersion !== 5 || manifest.protocolVersion !== 3) {
+if (manifest.schemaVersion !== 5 || manifest.protocolVersion !== 4) {
   throw new Error('Unsupported Agent V2 client contract manifest');
 }
 for (const filename of staleArtifactPaths) {

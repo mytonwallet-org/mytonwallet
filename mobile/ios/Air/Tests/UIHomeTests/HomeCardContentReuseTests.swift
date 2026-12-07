@@ -29,7 +29,7 @@ struct HomeCardContentReuseTests {
             let window = show(card, size: CGSize(width: metrics.itemWidth, height: metrics.itemHeight))
             defer { window.isHidden = true }
 
-            let content = try #require(collapsed.subviews.first as? MtwCardContentView)
+            let content = try #require(collapsed.subviews.first as? MwCardContentView)
             let icons = descendants(of: content).compactMap { $0 as? UIImageView }.filter { $0.image != nil }
             #expect(!icons.isEmpty)
             #expect(content.balance.displayedBalance == nil)
@@ -43,7 +43,7 @@ struct HomeCardContentReuseTests {
             let oldAccount = makeAccount("90102-mainnet")
             let incomingAccount = makeAccount("90103-mainnet")
             let collapsed = HomeCardContentView(mode: .collapsed)
-            let content = try #require(collapsed.subviews.first as? MtwCardContentView)
+            let content = try #require(collapsed.subviews.first as? MwCardContentView)
             let usesTopTabs = style.usesNavigationBarTopTabs
             content.configure(data(oldAccount, balance: 12345.67), cardWidth: 378,
                               usesTopTabs: usesTopTabs, animatesBalance: false)
@@ -80,7 +80,7 @@ struct HomeCardContentReuseTests {
     func hiddenBalanceReleasesCurrencyHoldButKeepsRevealTap() throws {
         try withDependencies { $0.context = .live } operation: {
             let view = HomeCardContentView(mode: .expanded)
-            let content = try #require(view.subviews.first as? MtwCardContentView)
+            let content = try #require(view.subviews.first as? MwCardContentView)
             for hidden in [false, true, true, false, false, true] {
                 view.updateBalanceMenu(isHidden: hidden)
                 let gestures = content.balance.gestureRecognizers ?? []
@@ -100,7 +100,7 @@ struct HomeCardContentReuseTests {
             view.configure(headerViewModel: model, accountContext: AccountContext(source: .constant(account)))
             let window = show(view, size: CGSize(width: 378, height: 238))
             defer { window.isHidden = true; view.prepareForReuse() }
-            let content = try #require(view.subviews.first as? MtwCardContentView)
+            let content = try #require(view.subviews.first as? MwCardContentView)
             try await Task.sleep(for: .milliseconds(30))
             window.layoutIfNeeded()
             let initialFrame = content.balance.frame
@@ -127,8 +127,8 @@ struct HomeCardContentReuseTests {
                  byChain: [.ton: AccountChain(address: "UQDQ7EXuEywyezyEWzfNkHZTSbe8qbPKETFYHr_KTZnnJ-xL")])
     }
 
-    private func data(_ account: MAccount, balance: Double) -> MtwCardContentData {
-        MtwCardContentData(account: account,
+    private func data(_ account: MAccount, balance: Double) -> MwCardContentData {
+        MwCardContentData(account: account,
                            addressLine: account.addressLine(orderedChains: account.orderedChains),
                            balance: .fromDouble(balance, .USD), previousBalance: .fromDouble(100, .USD),
                            balanceChange: 0.02, nft: nil)

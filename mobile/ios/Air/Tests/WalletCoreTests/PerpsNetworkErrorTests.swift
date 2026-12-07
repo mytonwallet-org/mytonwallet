@@ -26,6 +26,7 @@ struct PerpsNetworkErrorTests {
         ("PerpsUnavailable", "Error", "PerpsUnavailable"),
         ("PerpsTradingUnavailable", "Error", "PerpsTradingUnavailable"),
         ("PerpsInsufficientUsdc", "Error", "PerpsInsufficientUsdc"),
+        ("Insufficient liquidity", "Error", "Insufficient liquidity"),
         ("undefined is not an object", "TypeError", "PerpsUnavailable"),
         ("The operation was aborted", "AbortError", "PerpsUnavailable"),
         ("HTTP Error 503", "ApiServerError", "PerpsUnavailable"),

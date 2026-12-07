@@ -30,10 +30,7 @@ public func migrateLegacyAssetsAndActivityDataIfNeeded(global: GlobalStorage, db
         let missingAccountIds = Set(accountIds).subtracting(existingAccountIds)
 
         for accountId in missingAccountIds {
-            guard let dict = global.getDict(key: "settings.byAccountId.\(accountId)") else { continue }
-            let data = MAssetsAndActivityData(dictionary: dict)
-            let row = MAccountAssetsAndActivityData(accountId: accountId, data: data, didAutoPinStaking: false)
-            if row.hasData {
+            if let row = MAccountAssetsAndActivityData(accountId: accountId, legacyStorage: global) {
                 rowsToUpsert.append(row)
             }
         }

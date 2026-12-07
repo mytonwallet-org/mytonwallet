@@ -2,15 +2,17 @@ import React, { memo } from '../../../lib/teact/teact';
 import { getActions, withGlobal } from '../../../global';
 
 import type { ApiPerpsMarketAsset, ApiPerpsQuote } from '../../../api/types';
+import type { PerpsCurrency } from '../../../global/types';
 
 import {
   selectCurrentAccount,
   selectCurrentAccountId,
   selectHasMultipleAccounts,
   selectHasOtherPerpsAccount,
+  selectPerpsCurrency,
 } from '../../../global/selectors';
 import {
-  formatPerpsFeeEstimate,
+  formatPerpsFeeRounded,
   formatPerpsFundingPercent,
   formatPerpsMoney,
   formatPerpsNetworkFee,
@@ -21,8 +23,6 @@ import useLastCallback from '../../../hooks/useLastCallback';
 
 import TradeHeader from '../../swap/TradeHeader';
 import FeesMenu from './FeesMenu';
-
-import styles from './FormHeader.module.scss';
 
 interface OwnProps {
   title: string;
@@ -38,11 +38,12 @@ interface StateProps {
   accountTitle?: string;
   hasMultipleAccounts: boolean;
   hasOtherPerpsAccount: boolean;
+  currency: PerpsCurrency;
 }
 
 /** The header of the trade forms: the account, the title, the market price, the fees menu and the close button */
 function FormHeader({
-  title, asset, preview, isEdit, accountId, accountTitle, hasMultipleAccounts, hasOtherPerpsAccount,
+  title, asset, preview, isEdit, accountId, accountTitle, hasMultipleAccounts, hasOtherPerpsAccount, currency,
 }: OwnProps & StateProps) {
   const { cancelPerpsTrade, setPerpsTradeStep } = getActions();
   const lang = useLang();
@@ -59,29 +60,18 @@ function FormHeader({
       accountId={accountId}
       accountTitle={accountTitle}
       hasMultipleAccounts={hasMultipleAccounts}
-      title={(
-        <div className={styles.title}>
-          <span className={styles.titleText}>{title}</span>
-          {Number(markPrice) > 0 && (
-            <span className={styles.subtitle}>
-              {lang('$token_price_value', { value: formatPerpsMoney(markPrice) })}
-            </span>
-          )}
-        </div>
-      )}
+      title={title}
+      subtitle={Number(markPrice) > 0
+        ? lang('$token_price_value', { value: formatPerpsMoney(markPrice, currency) })
+        : undefined}
       menu={asset && (
         <FeesMenu
-          // An order paid from the Hyperliquid balance crosses no bridge
-          bridgeFee={preview && preview.funding !== 'balance'
-            ? formatPerpsFeeEstimate(preview.estimatedFees?.bridge ?? preview.bridgeFee)
-            : undefined}
-          tradingFee={preview?.estimatedFees && formatPerpsFeeEstimate(preview.estimatedFees.trading)}
+          fee={preview && formatPerpsFeeRounded(getOrderFee(preview), currency)}
           fundingRate={formatPerpsFundingPercent(asset)}
-          networkFee={preview && formatPerpsNetworkFee(preview)}
+          networkFee={preview && formatPerpsNetworkFee(preview, currency)}
           isEdit={isEdit}
         />
       )}
-      className={styles.root}
       onAccountClick={!isEdit && hasOtherPerpsAccount ? handleAccountClick : undefined}
       onClose={cancelPerpsTrade}
     />
@@ -94,5 +84,14 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
     accountTitle: selectCurrentAccount(global)?.title,
     hasMultipleAccounts: selectHasMultipleAccounts(global),
     hasOtherPerpsAccount: selectHasOtherPerpsAccount(global),
+    currency: selectPerpsCurrency(global),
   };
 })(FormHeader));
+
+function getOrderFee({ funding, estimatedFees, bridgeFee }: ApiPerpsQuote) {
+  // An order paid from the Hyperliquid balance or through Near Intents crosses no bridge
+  const isBridged = funding !== 'balance' && funding !== 'nearIntents';
+  if (estimatedFees) return isBridged ? estimatedFees.total : estimatedFees.trading;
+
+  return isBridged ? bridgeFee : undefined;
+}

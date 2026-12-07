@@ -1,9 +1,33 @@
 import Foundation
 import WalletCore
 
+/// Sends the user's files to the open support ticket of a thread; every call throws `ApiAgentV2SupportUploadError` with
+/// the server's code as it fails
 @MainActor
-protocol AgentV2Client: AnyObject, Sendable {
+protocol AgentSupportUploadClient: AnyObject {
+    /// Uploads `data`, at most 2 MiB, at once and gives the file's id
+    func uploadSupportAttachment(
+        threadId: String,
+        attachment: AgentSupportOutgoingAttachment,
+        data: Data
+    ) async throws -> String
+    /// Starts a chunked upload of `attachment`
+    func beginSupportUpload(
+        threadId: String,
+        attachment: AgentSupportOutgoingAttachment
+    ) async throws -> ApiAgentV2SupportUploadBeginResponse
+    /// Sends `data` as the chunk `index` of the upload, replacing one sent before
+    func uploadSupportChunk(threadId: String, uploadId: String, index: Int, data: Data) async throws
+    /// Ends the upload once each of its chunks has arrived, and gives the file's id
+    func completeSupportUpload(threadId: String, uploadId: String) async throws -> String
+}
+
+@MainActor
+protocol AgentV2Client: AgentSupportUploadClient, Sendable {
+    /// In-app support opens from one entry point at least
     var isAgentSupportEnabled: Bool { get }
+    /// In-app support opens from `entryPoint`; Telegram support opens there otherwise
+    func isAgentSupportEnabled(at entryPoint: AgentSupportEntryPoint) -> Bool
     func consent() async throws -> Bool
     /// The user's consent as the app last read or gave it, known at once: false until then
     var isConsentKnownGiven: Bool { get }
@@ -12,17 +36,25 @@ protocol AgentV2Client: AnyObject, Sendable {
     func acceptConsent() async throws
     func updateHostContext(_ context: ApiAgentV2HostContext?) async throws
     /// A new pick of starter hints on every call, for the actions `host` gives the active account; without it, for the
-    /// context the chat published
+    /// context the chat published. With `shouldListAll`, every eligible hint; without it, up to five.
     func starterHints(
         walletState: ApiAgentV2HintWalletState?,
-        host: ApiAgentV2HostContext?
+        host: ApiAgentV2HostContext?,
+        shouldListAll: Bool
     ) async throws -> ApiAgentV2StarterHints
+    func supportHandoffStatus() async throws -> ApiAgentV2SupportHandoffStatus?
+    /// When support replies, from the support team's shifts; nil when unknown
+    func supportReplyTime() async throws -> ApiAgentV2SupportReplyTime?
+    /// Whether a chat that support has takes the user's files; nil when unknown
+    /// Throws when the SDK could not be asked, which leaves the status as last known
+    func supportAttachmentsStatus() async throws -> ApiAgentV2SupportAttachmentsStatus?
     /// The state of the account's total balance, once it is known
     func hintWalletState(of account: MAccount) -> ApiAgentV2HintWalletState?
     func loadAvailability() async
     func loadUserQuota() async
     func problemReportAvailability() async -> Bool
     func setChatActive(_ isActive: Bool) async
+    func setSupportEventsRequested(consumerId: String, isRequested: Bool) async
     func defaultThread() async throws -> ApiAgentV2DefaultThreadResponse
     func listThreads(cursor: String?, limit: Int?, query: String?) async throws -> ApiAgentV2ThreadListResponse
     func createThread() async throws -> ApiAgentV2ThreadCreateResponse
@@ -31,6 +63,8 @@ protocol AgentV2Client: AnyObject, Sendable {
     func updateThread(id: String, update: ApiAgentV2ThreadUpdate) async throws -> ApiAgentV2ThreadUpdateResponse
     func deleteThread(id: String) async throws -> ApiAgentV2ThreadDeleteResponse
     func messages(threadId: String, cursor: String?, limit: Int) async throws -> ApiAgentV2ThreadHydration
+    /// The files of a message with new links, read alone
+    func messageAttachments(threadId: String, messageId: String) async throws -> [ApiAgentV2Attachment]
     /// The SDK's copy of the thread's latest messages; `nil` when it has none or cannot read it
     func cachedMessages(threadId: String) async -> ApiAgentV2CachedMessages?
     /// The id of a new run, chosen before it starts
@@ -40,8 +74,12 @@ protocol AgentV2Client: AnyObject, Sendable {
     /// Stops every run of the thread
     func stopRun(threadId: String) async
     func clearThread(id: String, revision: Int) async throws -> ApiAgentV2MutationResult<ApiAgentV2ThreadClearResponse>
+    /// Closes the thread's open support request and gives the thread as it is then
+    func closeSupport(threadId: String) async throws -> ApiAgentV2ThreadSummary
+    /// Rates the thread's latest closed support request and gives the thread with its rating; throws
+    /// `supportRatingUnavailable` once nothing is left to rate
+    func rateSupport(threadId: String, value: ApiAgentV2AnswerFeedback) async throws -> ApiAgentV2ThreadSummary
     func reportProblem(threadId: String, report: ApiAgentV2ProblemReport) async throws
-    func transcribeAgentV2Audio(_ request: ApiAgentV2TranscriptionRequest) async throws -> ApiAgentV2TranscriptionResponse
     /// Returns the rating the server keeps for the answer
     func setMessageFeedback(
         threadId: String,
@@ -54,17 +92,48 @@ protocol AgentV2Client: AnyObject, Sendable {
 
 extension AgentV2Client {
     var isAgentSupportEnabled: Bool { false }
+    func isAgentSupportEnabled(at entryPoint: AgentSupportEntryPoint) -> Bool { isAgentSupportEnabled }
     var isConsentKnownGiven: Bool { false }
     func forgetKnownConsent() {}
+    func supportHandoffStatus() async -> ApiAgentV2SupportHandoffStatus? { nil }
+    func supportReplyTime() async throws -> ApiAgentV2SupportReplyTime? { nil }
+    func supportAttachmentsStatus() async throws -> ApiAgentV2SupportAttachmentsStatus? { nil }
+    func messageAttachments(threadId: String, messageId: String) async throws -> [ApiAgentV2Attachment] { [] }
+
+    func uploadSupportAttachment(
+        threadId: String,
+        attachment: AgentSupportOutgoingAttachment,
+        data: Data
+    ) async throws -> String {
+        throw ApiAgentV2SupportUploadError(code: nil)
+    }
+
+    func beginSupportUpload(
+        threadId: String,
+        attachment: AgentSupportOutgoingAttachment
+    ) async throws -> ApiAgentV2SupportUploadBeginResponse {
+        throw ApiAgentV2SupportUploadError(code: nil)
+    }
+
+    func uploadSupportChunk(threadId: String, uploadId: String, index: Int, data: Data) async throws {
+        throw ApiAgentV2SupportUploadError(code: nil)
+    }
+
+    func completeSupportUpload(threadId: String, uploadId: String) async throws -> String {
+        throw ApiAgentV2SupportUploadError(code: nil)
+    }
 
     /// A new pick of starter hints for `account`, read with its host context, as the list, search and a chat that hasn't
     /// published its context yet need. The context goes with the call only: publishing it stays with the chat.
-    func loadStarterHints(for account: MAccount?) async throws -> ApiAgentV2StarterHints {
+    /// With `shouldListAll`, the search receives every eligible hint before it limits the visible suggestions.
+    func loadStarterHints(for account: MAccount?, shouldListAll: Bool = false) async throws -> ApiAgentV2StarterHints {
         // Without the wallet the user is in, there is no context to read its actions from
-        guard let account else { return try await starterHints(walletState: nil, host: nil) }
+        guard let account else {
+            return try await starterHints(walletState: nil, host: nil, shouldListAll: shouldListAll)
+        }
         let walletState = hintWalletState(of: account)
         let host = await AgentV2HostContextProvider.makeSnapshot(activeAccount: account)
-        return try await starterHints(walletState: walletState, host: host)
+        return try await starterHints(walletState: walletState, host: host, shouldListAll: shouldListAll)
     }
 
     func hintWalletState(of account: MAccount) -> ApiAgentV2HintWalletState? {
@@ -76,7 +145,11 @@ extension AgentV2Client {
 @MainActor
 final class LiveAgentV2Client: AgentV2Client {
     var isAgentSupportEnabled: Bool {
-        ConfigStore.shared.config?.isAgentSupportEnabled == true
+        ConfigStore.shared.config?.isAgentSupportAvailable == true
+    }
+
+    func isAgentSupportEnabled(at entryPoint: AgentSupportEntryPoint) -> Bool {
+        ConfigStore.shared.config?.isAgentSupportEnabled(at: entryPoint) == true
     }
 
     /// The consent as the app last read or gave it, shared by every chat and list
@@ -107,9 +180,70 @@ final class LiveAgentV2Client: AgentV2Client {
 
     func starterHints(
         walletState: ApiAgentV2HintWalletState?,
-        host: ApiAgentV2HostContext?
+        host: ApiAgentV2HostContext?,
+        shouldListAll: Bool
     ) async throws -> ApiAgentV2StarterHints {
-        try await Api.getAgentV2StarterHints(walletState: walletState, host: host)
+        try await Api.getAgentV2StarterHints(walletState: walletState, host: host, shouldListAll: shouldListAll)
+    }
+
+    func supportHandoffStatus() async throws -> ApiAgentV2SupportHandoffStatus? {
+        try await Api.getAgentV2SupportHandoffStatus()
+    }
+
+    func supportReplyTime() async throws -> ApiAgentV2SupportReplyTime? {
+        try await Api.getAgentV2SupportReplyTime()
+    }
+
+    func supportAttachmentsStatus() async throws -> ApiAgentV2SupportAttachmentsStatus? {
+        try await Api.getAgentV2SupportAttachmentsStatus()
+    }
+
+    func uploadSupportAttachment(
+        threadId: String,
+        attachment: AgentSupportOutgoingAttachment,
+        data: Data
+    ) async throws -> String {
+        try await Api.uploadAgentV2SupportAttachment(ApiAgentV2SupportAttachmentUpload(
+            threadId: threadId,
+            kind: attachment.kind,
+            mime: attachment.mime,
+            fileName: attachment.fileName,
+            dataBase64: await Self.encodeBase64(data)
+        ))
+    }
+
+    func beginSupportUpload(
+        threadId: String,
+        attachment: AgentSupportOutgoingAttachment
+    ) async throws -> ApiAgentV2SupportUploadBeginResponse {
+        try await Api.beginAgentV2SupportUpload(ApiAgentV2SupportUploadBegin(
+            threadId: threadId,
+            kind: attachment.kind,
+            mime: attachment.mime,
+            fileName: attachment.fileName,
+            byteSize: attachment.byteSize,
+            width: attachment.width,
+            height: attachment.height,
+            durationMs: attachment.durationMs
+        ))
+    }
+
+    func uploadSupportChunk(threadId: String, uploadId: String, index: Int, data: Data) async throws {
+        try await Api.uploadAgentV2SupportChunk(ApiAgentV2SupportUploadChunk(
+            threadId: threadId,
+            uploadId: uploadId,
+            index: index,
+            dataBase64: await Self.encodeBase64(data)
+        ))
+    }
+
+    func completeSupportUpload(threadId: String, uploadId: String) async throws -> String {
+        try await Api.completeAgentV2SupportUpload(ApiAgentV2SupportUploadCompletion(threadId: threadId, uploadId: uploadId))
+    }
+
+    // Megabytes take a moment to encode, which stays off the main thread
+    @concurrent nonisolated private static func encodeBase64(_ data: Data) async -> String {
+        data.base64EncodedString()
     }
 
     func loadAvailability() async {
@@ -126,6 +260,10 @@ final class LiveAgentV2Client: AgentV2Client {
 
     func setChatActive(_ isActive: Bool) async {
         try? await Api.setAgentV2ChatActive(isActive)
+    }
+
+    func setSupportEventsRequested(consumerId: String, isRequested: Bool) async {
+        try? await Api.setAgentV2SupportEventsRequested(consumerId: consumerId, isRequested: isRequested)
     }
 
     func defaultThread() async throws -> ApiAgentV2DefaultThreadResponse {
@@ -160,6 +298,10 @@ final class LiveAgentV2Client: AgentV2Client {
         try await Api.getAgentV2Messages(threadId: threadId, cursor: cursor, limit: limit)
     }
 
+    func messageAttachments(threadId: String, messageId: String) async throws -> [ApiAgentV2Attachment] {
+        try await Api.getAgentV2MessageAttachments(threadId: threadId, messageId: messageId)
+    }
+
     func cachedMessages(threadId: String) async -> ApiAgentV2CachedMessages? {
         await Api.getAgentV2CachedMessages(threadId: threadId)
     }
@@ -184,12 +326,16 @@ final class LiveAgentV2Client: AgentV2Client {
         try await Api.clearAgentV2Thread(threadId: id, expectedRevision: revision)
     }
 
-    func reportProblem(threadId: String, report: ApiAgentV2ProblemReport) async throws {
-        _ = try await Api.reportAgentV2Problem(threadId: threadId, report: report)
+    func closeSupport(threadId: String) async throws -> ApiAgentV2ThreadSummary {
+        try await Api.closeAgentV2Support(threadId: threadId).thread
     }
 
-    func transcribeAgentV2Audio(_ request: ApiAgentV2TranscriptionRequest) async throws -> ApiAgentV2TranscriptionResponse {
-        try await Api.transcribeAgentV2Audio(request)
+    func rateSupport(threadId: String, value: ApiAgentV2AnswerFeedback) async throws -> ApiAgentV2ThreadSummary {
+        try await Api.rateAgentV2Support(threadId: threadId, value: value).thread
+    }
+
+    func reportProblem(threadId: String, report: ApiAgentV2ProblemReport) async throws {
+        _ = try await Api.reportAgentV2Problem(threadId: threadId, report: report)
     }
 
     func setMessageFeedback(

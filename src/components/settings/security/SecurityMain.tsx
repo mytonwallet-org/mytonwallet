@@ -45,6 +45,8 @@ interface OwnProps {
   isAutoUpdateEnabled: boolean;
   shouldShowBackup: boolean;
   isMfaVisible?: boolean;
+  /** Set while a 2FA removal is running, and shown on the row so the wait is visible from the list. */
+  mfaRemovalLabel?: string;
   onBackClick: NoneToVoidFunction;
   onChangePasswordClick: NoneToVoidFunction;
   onOpenBackupWallet: NoneToVoidFunction;
@@ -67,6 +69,7 @@ function SecurityMain({
   isAutoUpdateEnabled,
   shouldShowBackup,
   isMfaVisible,
+  mfaRemovalLabel,
   onBackClick,
   onChangePasswordClick,
   onOpenBackupWallet,
@@ -192,6 +195,9 @@ function SecurityMain({
                 <span className={styles.textWithBadge}>
                   {lang('2FA with Telegram')}
                   <span className={styles.badge}>TON</span>
+                  {mfaRemovalLabel && (
+                    <span className={buildClassName(styles.badge, styles.badgeAlert)}>{mfaRemovalLabel}</span>
+                  )}
                 </span>
 
                 <i className={buildClassName(styles.iconChevronRight, 'icon-chevron-right')} aria-hidden />

@@ -4,7 +4,7 @@ import type { FetchDemand } from '../../../util/fetchDemand';
 import type { JettonMasterMetadata, MetadataMap } from './toncenter/types';
 import type { JettonMetadata, TonTransferParams } from './types';
 import {
-  type ApiBalanceBySlug,
+  type ApiBalanceByTokenId,
   type ApiNetwork,
   type ApiToken,
   type ApiTokenWithMaybePrice,
@@ -17,6 +17,7 @@ import { getToncoinAmountForTransfer } from '../../../util/fee/getTonOperationFe
 import { fetchJsonWithProxy } from '../../../util/fetch';
 import { compact } from '../../../util/iteratees';
 import { logDebugError } from '../../../util/logs';
+import { buildTokenId } from '../../../util/tokenId';
 import withCacheAsync from '../../../util/withCacheAsync';
 import { fetchJettonMetadata, fixBase64ImageData, parsePayloadBase64 } from './util/metadata';
 import {
@@ -29,13 +30,12 @@ import {
   resolveTokenWalletAddress,
   toBase64Address, toRawAddress,
 } from './util/tonCore';
-import {
-  buildTokenSlug, getTokenByAddress, updateTokens, updateTokensFetchedTogether,
-} from '../../common/tokens';
+import { getTokenByAddress, tokensPreload, updateFetchedTokens, updateTokens } from '../../common/tokens';
 import { extractMetadata, getProxiedImage } from './toncenter/metadata';
 import { callToncenterV3, fetchMetadata } from './toncenter/other';
 import { DEFAULT_DECIMALS, TOKEN_TRANSFER_FORWARD_AMOUNT } from './constants';
 import { updateTokenHashes } from './priceless';
+import { getKnownTransferAmount } from './transferFees';
 import { fetchIsAddressInitialized, isAddressInitialized } from './wallet';
 
 export type TokenBalanceParsed = {
@@ -68,6 +68,7 @@ async function getTokenBalances(network: ApiNetwork, address: string, signal?: A
 }
 
 const JETTON_WALLETS_LIMIT = 1000;
+const MAX_MEASURED_FORWARD_PAYLOAD_BITS = 288;
 
 export async function fetchJettonWallets(
   network: ApiNetwork,
@@ -279,6 +280,12 @@ export async function buildTokenTransfer(options: {
   // In ledger-app-ton v2.7.0 a queryId not equal to 0 is handled incorrectly.
   const queryId = isLedger ? 0n : undefined;
 
+  const canUseMeasuredBudget = !customPayload && !stateInit
+    && isTokenWalletDeployed && !mintlessTokenBalance
+    && forwardAmount <= TOKEN_TRANSFER_FORWARD_AMOUNT
+    && (!payload || (!payload.refs.length && payload.bits.length <= MAX_MEASURED_FORWARD_PAYLOAD_BITS))
+    && Address.parse(toAddress).workChain === 0;
+
   payload = buildTokenTransferBody({
     tokenAmount: amount,
     toAddress,
@@ -289,10 +296,15 @@ export async function buildTokenTransfer(options: {
     queryId,
   });
 
-  // eslint-disable-next-line prefer-const
   let { amount: toncoinAmount, realAmount } = getToncoinAmountForTransfer(
     token, Boolean(mintlessTokenBalance) && !isMintlessClaimed,
   );
+
+  if (canUseMeasuredBudget) {
+    toncoinAmount = await getKnownTransferAmount(network, tokenWalletAddress, 'jetton', toncoinAmount, signal);
+    // The legacy real-cost approximation must not exceed the entire attachment
+    realAmount = realAmount > toncoinAmount ? toncoinAmount : realAmount;
+  }
 
   if (forwardAmount > TOKEN_TRANSFER_FORWARD_AMOUNT) {
     toncoinAmount += forwardAmount;
@@ -316,14 +328,21 @@ export async function getTokenBalanceWithMintless(
   demand?: FetchDemand,
 ) {
   const tokenWalletAddress = await resolveTokenWalletAddress(network, accountAddress, tokenAddress, demand);
-  const token = getTokenByAddress(tokenAddress)!;
+  let token = getTokenByAddress(tokenAddress);
+  if (!token) {
+    await tokensPreload.promise;
+    token = getTokenByAddress(tokenAddress);
+  }
 
+  // Only the cached metadata marks a token as mintless, so a token missing there is read as a regular jetton
   const {
     isTokenWalletDeployed = !!(await isAddressInitialized(network, tokenWalletAddress, demand)),
     mintlessTokenBalance,
-  } = await getMintlessParams({
-    network, fromAddress: accountAddress, token, tokenWalletAddress, demand,
-  });
+  } = token
+    ? await getMintlessParams({
+      network, fromAddress: accountAddress, token, tokenWalletAddress, demand,
+    })
+    : {};
 
   return calculateTokenBalanceWithMintless(
     network, tokenWalletAddress, isTokenWalletDeployed, mintlessTokenBalance, undefined, demand,
@@ -468,7 +487,7 @@ function buildTokenByMetadata(address: string, metadata: JettonMetadata, imageUr
   } = metadata;
 
   return {
-    slug: buildTokenSlug('ton', address),
+    tokenId: buildTokenId('ton', address),
     name: name ?? UNKNOWN_TOKEN.symbol,
     symbol: symbol ?? name ?? UNKNOWN_TOKEN.symbol,
     decimals: decimals === undefined ? DEFAULT_DECIMALS : Number(decimals),
@@ -492,7 +511,7 @@ export async function importToken(network: ApiNetwork, address: string, sendUpda
     percentChange24h: undefined,
   };
   await updateTokens([token], sendUpdateTokens);
-  await updateTokenHashes(network, [token.slug], sendUpdateTokens);
+  await updateTokenHashes(network, [token.tokenId], sendUpdateTokens);
 }
 
 export async function importUnknownTokens(
@@ -513,17 +532,16 @@ export async function loadTokenBalances(
   address: string,
   sendUpdateTokens: NoneToVoidFunction,
   signal?: AbortSignal,
-): Promise<ApiBalanceBySlug> {
+): Promise<ApiBalanceByTokenId> {
   const parsedBalances = await getTokenBalances(network, address, signal);
   throwIfAborted(signal);
 
-  // The balances are parsed concurrently, so their slugs are assigned together, right before the cache gets the tokens
-  const tokens = await updateTokensFetchedTogether(parsedBalances.map(({ token }) => ({
+  const tokens = await updateFetchedTokens(parsedBalances.map(({ token }) => ({
     ...token,
     priceUsd: undefined,
     percentChange24h: undefined,
   })), { signal, sendUpdate: sendUpdateTokens });
-  await updateTokenHashes(network, tokens.map((token) => token.slug), sendUpdateTokens, signal);
+  await updateTokenHashes(network, tokens.map((token) => token.tokenId), sendUpdateTokens, signal);
 
-  return Object.fromEntries(tokens.map(({ slug }, i) => [slug, parsedBalances[i].balance]));
+  return Object.fromEntries(tokens.map(({ tokenId }, i) => [tokenId, parsedBalances[i].balance]));
 }

@@ -13,7 +13,7 @@ struct PerpsLeverageSheetTests {
         let root = UIViewController()
         let review = PerpsOrderReviewVC(data: .init(token: .ETH, direction: .long, leverage: 5,
             margin: .fromDouble(100, .USD), positionSize: "$500", price: "$2 000",
-            liquidationPrice: "$1 600", paymentAmount: "100 USDC", fee: "$0.05", paymentToken: .ETH), onConfirm: { _ in })
+            liquidationPrice: "$1 600", paymentAmount: "100 USDC", paymentToken: .ETH), onConfirm: { _ in })
         let navigation = ReviewNavigationController(rootViewController: root)
         navigation.pushViewController(review, animated: false)
         review.closeReview()
@@ -250,7 +250,7 @@ struct PerpsLeverageSheetTests {
     }
 
     private func done(in controller: UIViewController) throws -> WButton {
-        try #require(descendants(controller.view).first { $0.accessibilityIdentifier == "perps.leverage.done" } as? WButton)
+        try #require(descendants(controller.view).first { $0.accessibilityIdentifier == "futures_leverage_done" } as? WButton)
     }
 
     // AirTests is hostless, so UIApplication cannot dispatch UIControl target actions.

@@ -1,4 +1,4 @@
-import type { ApiBalanceBySlug, ApiChain, ApiSwapAsset, ApiToken, ApiTokenWithPrice } from '../api/types';
+import type { ApiBalanceByTokenId, ApiChain, ApiSwapAsset, ApiToken, ApiTokenWithPrice } from '../api/types';
 import type { TokenWithId } from '../components/ui/TokenDropdown';
 import type { AccountSettings, UserSwapToken, UserToken } from '../global/types';
 import type { LangFn } from './langProvider';
@@ -6,24 +6,22 @@ import type { LangFn } from './langProvider';
 import {
   PRICELESS_TOKEN_HASHES,
   PRIORITY_TOKENS,
-  STAKED_TOKEN_SLUGS,
-  STAKED_TON_SLUG,
-  STAKING_SLUG_PREFIX,
+  STAKED_TOKEN_IDS,
+  STAKED_TON_TOKEN_ID,
   TINY_TRANSFER_MAX_COST,
   TON_USDE,
 } from '../config';
 import { parseAccountId } from './account';
-import { findChainConfig, getChainConfig, getDefaultEnabledSlugs, getSupportedChains } from './chain';
+import { findChainConfig, getChainConfig, getDefaultEnabledTokenIds, getSupportedChains } from './chain';
 import { toBig } from './decimals';
 import { pick } from './iteratees';
 
-const ETHENA_STAKING_SLUG = `${STAKING_SLUG_PREFIX}${TON_USDE.slug}`;
 const RWA_STOCK_KEYWORD = 'rwa';
 const XSTOCKS_NAME_REGEX = /\s+xStock$/;
 const SHIFT_NAME_REGEX = /^Shift\s+/;
 
-const chainByNativeSlug = Object.fromEntries(
-  getSupportedChains().map((chain) => [getNativeToken(chain).slug, chain]),
+const chainByNativeTokenId = Object.fromEntries(
+  getSupportedChains().map((chain) => [getNativeToken(chain).tokenId, chain]),
 );
 
 /**
@@ -34,19 +32,16 @@ export interface TokenVisibilityOptions {
   accountSettings: AccountSettings;
   areTokensWithNoCostHidden: boolean;
   shouldShowOnlyDefaultTokens: boolean;
-  defaultEnabledSlugs: ReadonlySet<string>;
+  defaultEnabledTokenIds: ReadonlySet<string>;
 }
 
-export function getIsNativeToken(slug?: string) {
-  return slug ? slug in chainByNativeSlug : false;
+export function getIsNativeToken(tokenId?: string) {
+  return tokenId ? tokenId in chainByNativeTokenId : false;
 }
 
-export function getIsNativeStakedToken(slug?: string) {
-  if (!slug) return false;
-  if (slug === STAKED_TON_SLUG) return true;
-  if (slug.startsWith(STAKING_SLUG_PREFIX)) {
-    return getIsNativeToken(slug.slice(STAKING_SLUG_PREFIX.length));
-  }
+export function getIsNativeStakedToken(tokenId?: string) {
+  if (!tokenId) return false;
+  if (tokenId === STAKED_TON_TOKEN_ID) return true;
   return false;
 }
 
@@ -94,31 +89,30 @@ export function getTokenName(
     return tokenName;
   }
 
-  switch (token.slug) {
-    case ETHENA_STAKING_SLUG:
+  switch (token.tokenId) {
+    case TON_USDE.tokenId:
       return lang('%token% Staking', { token: 'Ethena' })[0] as string;
     default:
       return lang('%token% Staking', { token: tokenName })[0] as string;
   }
 }
 
-export function getChainBySlug(slug: string) {
-  const items = slug.split('-');
-  return items.length > 1 ? items[0] as ApiChain : chainByNativeSlug[slug];
+export function getChainByTokenId(tokenId: string) {
+  return tokenId.split(':', 1)[0] as ApiChain;
 }
 
 export function getIsServiceToken(token?: ApiToken) {
-  const { type, codeHash = '', slug = '' } = token ?? {};
+  const { type, codeHash = '', tokenId = '' } = token ?? {};
 
   return type === 'lp_token'
-    || STAKED_TOKEN_SLUGS.has(slug)
+    || STAKED_TOKEN_IDS.has(tokenId)
     || PRICELESS_TOKEN_HASHES.has(codeHash);
 }
 
 export function buildTokenVisibilityOptions(
   accountId: string,
-  balancesBySlug: ApiBalanceBySlug,
-  tokensBySlug: Record<string, ApiTokenWithPrice>,
+  balancesByTokenId: ApiBalanceByTokenId,
+  tokensByTokenId: Record<string, ApiTokenWithPrice>,
   accountSettings: AccountSettings = {},
   areTokensWithNoCostHidden = false,
   hasActivities = false,
@@ -128,8 +122,8 @@ export function buildTokenVisibilityOptions(
     areTokensWithNoCostHidden,
     // A wallet with no confirmed activity whose balances are all worth almost nothing shows the chain
     // default tokens instead
-    shouldShowOnlyDefaultTokens: !hasActivities && getAreAllBalancesNearZero(balancesBySlug, tokensBySlug),
-    defaultEnabledSlugs: getDefaultEnabledSlugs(parseAccountId(accountId).network),
+    shouldShowOnlyDefaultTokens: !hasActivities && getAreAllBalancesNearZero(balancesByTokenId, tokensByTokenId),
+    defaultEnabledTokenIds: getDefaultEnabledTokenIds(parseAccountId(accountId).network),
   };
 }
 
@@ -142,16 +136,16 @@ export function buildTokenVisibilityOptions(
  * An empty wallet without activity shows the chain default tokens instead.
  */
 export function getIsTokenDisabled(
-  slug: string,
+  tokenId: string,
   balance: bigint,
   token: ApiTokenWithPrice,
   options: TokenVisibilityOptions,
 ) {
-  const { accountSettings, areTokensWithNoCostHidden, shouldShowOnlyDefaultTokens, defaultEnabledSlugs } = options;
+  const { accountSettings, areTokensWithNoCostHidden, shouldShowOnlyDefaultTokens, defaultEnabledTokenIds } = options;
 
-  if (accountSettings.alwaysHiddenSlugs?.includes(slug)) return true;
-  if (accountSettings.alwaysShownSlugs?.includes(slug)) return false;
-  if (shouldShowOnlyDefaultTokens) return !defaultEnabledSlugs.has(slug);
+  if (accountSettings.alwaysHiddenItemIds?.includes(tokenId)) return true;
+  if (accountSettings.alwaysShownItemIds?.includes(tokenId)) return false;
+  if (shouldShowOnlyDefaultTokens) return !defaultEnabledTokenIds.has(tokenId);
 
   // Ordered cheapest first: with the default settings any funded token is shown, which skips the `Big.js`
   // math in `getHasCost`
@@ -170,9 +164,13 @@ function getHasCost(balance: bigint, { decimals, priceUsd }: ApiTokenWithPrice) 
   return Boolean(priceUsd) && balance > 0n && toBig(balance, decimals).mul(priceUsd).gte(TINY_TRANSFER_MAX_COST);
 }
 
-function getAreAllBalancesNearZero(balancesBySlug: ApiBalanceBySlug, tokensBySlug: Record<string, ApiTokenWithPrice>) {
-  return Object.entries(balancesBySlug).every(([slug, balance]) => {
-    const token = tokensBySlug[slug];
+function getAreAllBalancesNearZero(
+  balancesByTokenId: ApiBalanceByTokenId,
+  tokensByTokenId: Record<string,
+    ApiTokenWithPrice>,
+) {
+  return Object.entries(balancesByTokenId).every(([tokenId, balance]) => {
+    const token = tokensByTokenId[tokenId];
 
     // A token without info or price is zero-value
     if (!token?.priceUsd) return true;
@@ -182,31 +180,31 @@ function getAreAllBalancesNearZero(balancesBySlug: ApiBalanceBySlug, tokensBySlu
 }
 
 /**
- * Sorts user tokens by pinned status, priority slugs, and total value.
+ * Sorts user tokens by pinned status, priority tokenIds, and total value.
  * Sort order:
- * 1. Pinned tokens (by `pinnedSlugs` order)
+ * 1. Pinned tokens (by `pinnedItemIds` order)
  * 2. For an empty wallet (no balances) - priority tokens (in `PRIORITY_TOKENS` order)
  * 3. All others sorted by `totalValue` (descending), then alphabetically by `symbol`
  */
-export function sortTokens(tokens: UserToken[], pinnedSlugs: string[]) {
-  const pinnedIndexes = new Map(pinnedSlugs.map((slug, index) => [slug, index]));
+export function sortTokens(tokens: UserToken[], pinnedItemIds: string[]) {
+  const pinnedIndexes = new Map(pinnedItemIds.map((tokenId, index) => [tokenId, index]));
   const isEmptyWallet = tokens.every((token) => token.amount === 0n);
-  const priorityTokenSlugs = isEmptyWallet ? PRIORITY_TOKENS.map((token) => token.slug) : undefined;
+  const priorityTokenIds = isEmptyWallet ? PRIORITY_TOKENS.map((token) => token.tokenId) : undefined;
 
   return tokens.slice().sort((tokenA, tokenB) => {
-    const indexA = pinnedIndexes.get(tokenA.slug) ?? -1;
-    const indexB = pinnedIndexes.get(tokenB.slug) ?? -1;
+    const indexA = pinnedIndexes.get(getTokenItemId(tokenA)) ?? -1;
+    const indexB = pinnedIndexes.get(getTokenItemId(tokenB)) ?? -1;
 
-    // Both pinned - sort by pinnedSlugs order
+    // Both pinned - sort by pinnedItemIds order
     if (indexA !== -1 && indexB !== -1) return indexA - indexB;
 
     // One pinned - pinned goes first
     if (indexA !== -1) return -1;
     if (indexB !== -1) return 1;
 
-    if (priorityTokenSlugs) {
-      const priorityA = priorityTokenSlugs.indexOf(tokenA.slug);
-      const priorityB = priorityTokenSlugs.indexOf(tokenB.slug);
+    if (priorityTokenIds) {
+      const priorityA = priorityTokenIds.indexOf(tokenA.tokenId);
+      const priorityB = priorityTokenIds.indexOf(tokenB.tokenId);
 
       if (priorityA !== -1 && priorityB !== -1) return priorityA - priorityB;
       if (priorityA !== -1) return -1;
@@ -225,7 +223,7 @@ export function buildUserToken(token: ApiTokenWithPrice | ApiToken): UserToken {
   return {
     ...pick(token, [
       'symbol',
-      'slug',
+      'tokenId',
       'name',
       'localizedName',
       'image',
@@ -240,5 +238,10 @@ export function buildUserToken(token: ApiTokenWithPrice | ApiToken): UserToken {
     price: 0,
     priceUsd: 0,
     change24h: 0,
+    percentChange24h: 0,
   };
+}
+
+export function getTokenItemId(token: Pick<UserToken, 'tokenId' | 'positionId'>) {
+  return token.positionId ?? token.tokenId;
 }

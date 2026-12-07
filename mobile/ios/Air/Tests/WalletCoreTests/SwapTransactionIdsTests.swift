@@ -69,7 +69,7 @@ struct SwapTransactionIdsTests {
     private func makeSwap(_ overrides: [String: Any]) throws -> ApiSwapActivity {
         let payload: [String: Any] = [
             "kind": "swap", "id": "2551567::backend-swap", "timestamp": 1788942256279,
-            "from": "toncoin", "fromAmount": "1", "to": "toncoin", "toAmount": "1",
+            "from": "ton:native", "fromAmount": "1", "to": "ton:native", "toAmount": "1",
             "transactionIds": [:], "status": "completed",
         ].merging(overrides) { _, new in new }
         return try JSONDecoder().decode(ApiSwapActivity.self, from: JSONSerialization.data(withJSONObject: payload))

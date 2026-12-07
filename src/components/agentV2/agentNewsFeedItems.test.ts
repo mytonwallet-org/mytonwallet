@@ -3,8 +3,8 @@ import type { AgentNewsFeedItemV2 } from '../../api/agentV2/protocol/types';
 import { getDayStartAt } from '../../util/dateFormat';
 import { getAgentNewsCopyText, getAgentNewsMenuSources } from '../agent/helpers/agentNews';
 import {
-  buildAgentNewsFeedRows,
   buildAgentNewsPreviewCard,
+  buildAgentNewsStreamDays,
   formatAgentNewsPostTime,
   getAgentNewsUnreadItems,
   mergeAgentNewsFeedEntries,
@@ -38,7 +38,7 @@ describe('agentNewsFeedItems', () => {
     ]);
   });
 
-  it('heads each day and marks the first news delivered after the read mark as new', () => {
+  it('takes the news delivered after the read mark as new and groups the entries by day, newest first', () => {
     const items = mergeAgentNewsItems([
       newsItem(1, '2026-10-20T08:00:00.000Z'),
       newsItem(2, '2026-10-21T07:00:00.000Z'),
@@ -48,13 +48,12 @@ describe('agentNewsFeedItems', () => {
 
     expect(unread.map(({ eventId }) => eventId)).toEqual([3]);
     expect(getAgentNewsUnreadItems(items, undefined)).toEqual([]);
-    expect(buildAgentNewsFeedRows(items, unread[0].eventId).map(({ key }) => key)).toEqual([
-      `day-${getDayStartAt(Date.parse('2026-10-20T08:00:00.000Z'))}`,
-      'news-1',
-      `day-${getDayStartAt(Date.parse('2026-10-21T07:00:00.000Z'))}`,
-      'news-2',
-      'unread',
-      'news-3',
+    const days = buildAgentNewsStreamDays(mergeAgentNewsFeedEntries(items));
+    expect(days.map(({ dayStartAt, entries }) => [
+      dayStartAt, entries.map((entry) => entry.kind === 'news' && entry.eventId),
+    ])).toEqual([
+      [getDayStartAt(Date.parse('2026-10-21T07:00:00.000Z')), [3, 2]],
+      [getDayStartAt(Date.parse('2026-10-20T08:00:00.000Z')), [1]],
     ]);
   });
 

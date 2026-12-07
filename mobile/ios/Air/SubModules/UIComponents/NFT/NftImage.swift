@@ -15,6 +15,8 @@ public struct NftImage: View {
     public var animateIfPossible: Bool
     public var playOnce: Bool
     public var loadFullSize: Bool
+    /// How the picture takes its square: whole within it, or filling it for the caller to clip
+    public var contentMode: SwiftUI.ContentMode
     
     @State private var lottieAnimation: LottieAnimation?
     private var _modeIfPlaying: LottiePlaybackMode {
@@ -23,11 +25,13 @@ public struct NftImage: View {
     }
     private var playbackState: LottiePlaybackMode { animateIfPossible ? _modeIfPlaying : .paused }
     
-    public init(nft: ApiNft, animateIfPossible: Bool, playOnce: Bool = false, loadFullSize: Bool = false) {
+    public init(nft: ApiNft, animateIfPossible: Bool, playOnce: Bool = false, loadFullSize: Bool = false,
+                contentMode: SwiftUI.ContentMode = .fit) {
         self.nft = nft
         self.animateIfPossible = animateIfPossible
         self.playOnce = playOnce
         self.loadFullSize = loadFullSize
+        self.contentMode = contentMode
     }
     
     private var imageUrl: URL? {
@@ -67,11 +71,11 @@ public struct NftImage: View {
                     })
                     .onFailureImage(UIImage.airBundle("NoNftImage2"))
                     .resizable()
-                    .scaledToFit()
+                    .aspectRatio(contentMode: contentMode)
             } else {
                 Image(uiImage: UIImage.airBundle("NoNftImage2"))
                     .resizable()
-                    .scaledToFit()
+                    .aspectRatio(contentMode: contentMode)
             }
         }
         .aspectRatio(1, contentMode: .fit)

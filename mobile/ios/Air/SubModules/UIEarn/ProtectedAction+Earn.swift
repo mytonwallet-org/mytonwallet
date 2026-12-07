@@ -1,4 +1,6 @@
+import Foundation
 import ProtectedAction
+import UIKit
 import WalletContext
 import WalletCore
 
@@ -18,7 +20,8 @@ extension ProtectedAction where HeaderView == StakingConfirmHeaderView, Result =
                 header: StakingConfirmHeaderView(
                     mode: .unstake,
                     tokenAmount: TokenAmount(draft.amountNative, TokenStore.getNativeToken(chain: chain))
-                )
+                ),
+                successToast: SuccessToast(colors: UIColor.air.greenGradient, title: lang("Unstaked"))
             )
         )
     }
@@ -58,7 +61,8 @@ extension ProtectedAction where HeaderView == StakingConfirmHeaderView, Result =
                 header: StakingConfirmHeaderView(
                     mode: .stake,
                     tokenAmount: TokenAmount(amount, model.baseToken)
-                )
+                ),
+                successToast: SuccessToast(colors: UIColor.air.indigoGradient, title: ActivityDetailsContext.stakeConfirmation.displayTitle)
             ),
             completion: stakingActivityCompletion(context: .stakeConfirmation)
         )
@@ -79,6 +83,14 @@ extension ProtectedAction where HeaderView == StakingConfirmHeaderView, Result =
             try snapshot.draft.tokenAmount.orThrow()
         }
         let realFee = getStakeOperationFee(stakingType: stakingState.type, stakeOperation: .unstake).real
+        let estimatedPayoutAt: Date? = if (stakingState.type == .liquid || stakingState.type == .nominators),
+                                         getIsLongUnstake(state: stakingState, amount: displayedAmount) == true,
+                                         let payoutTime = getUnstakeTime(state: stakingState), payoutTime > .now {
+            payoutTime
+        } else {
+            nil
+        }
+        let context = ActivityDetailsContext.unstakeRequestConfirmation(estimatedPayoutAt: estimatedPayoutAt)
         return Self(
             account: account,
             software: .single { enclaveToken in
@@ -105,9 +117,11 @@ extension ProtectedAction where HeaderView == StakingConfirmHeaderView, Result =
                 header: StakingConfirmHeaderView(
                     mode: .unstake,
                     tokenAmount: TokenAmount(displayedAmount, model.baseToken)
-                )
+                ),
+                // As the request to unstake in Activity
+                successToast: SuccessToast(colors: UIColor.air.blueGradient, title: context.displayTitle)
             ),
-            completion: stakingActivityCompletion(context: .unstakeRequestConfirmation)
+            completion: stakingActivityCompletion(context: context)
         )
     }
 
@@ -117,7 +131,7 @@ extension ProtectedAction where HeaderView == StakingConfirmHeaderView, Result =
         amount: TokenAmount,
         onCommitted: @escaping @MainActor () -> Void
     ) -> Self {
-        let isUnlock = amount.token.slug == TON_USDE_SLUG
+        let isUnlock = amount.token.tokenId == TON_USDE_TOKEN_ID
         let title = isUnlock ? lang("Confirm Unstaking") : lang("Confirm Rewards Claim")
         let realFee = getFee(.claimJettons).real
         return Self(
@@ -141,7 +155,8 @@ extension ProtectedAction where HeaderView == StakingConfirmHeaderView, Result =
             },
             confirmation: .init(
                 title: title,
-                header: StakingConfirmHeaderView(mode: isUnlock ? .unstake : .claim, tokenAmount: amount)
+                header: StakingConfirmHeaderView(mode: isUnlock ? .unstake : .claim, tokenAmount: amount),
+                successToast: SuccessToast(colors: UIColor.air.greenGradient, title: isUnlock ? lang("Unstaked") : lang("Received"))
             ),
             completion: .finish { _ in
                 onCommitted()

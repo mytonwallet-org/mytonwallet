@@ -8,6 +8,7 @@ import { requestMutation } from '../../lib/fasterdom/fasterdom';
 import { animateInstantly } from '../../util/animation';
 import { getIsInBackground } from '../../util/backgroundMode';
 import buildClassName from '../../util/buildClassName';
+import { EARLY_FRAME_MARGIN_MS } from '../../util/card/surfaceLight';
 import { clamp } from '../../util/math';
 import { random } from '../../util/random';
 import { DPR } from '../../util/windowEnvironment';
@@ -64,6 +65,8 @@ const STEPS = [
 const FROM = 0.07;
 const TO = 0.25;
 const CHANGE_SPEED_INTERVAL = 3000;
+// At 60 fps, a cell's opacity changes by less than one of the 256 color levels per frame, so 20 fps looks the same
+const FRAME_INTERVAL_MS = 1000 / 20 - EARLY_FRAME_MARGIN_MS;
 const SKIN_COLORS: Record<SensitiveDataMaskSkin, string> = {
   lightTheme: '120, 121, 122',
   darkTheme: '240, 241, 242',
@@ -131,6 +134,8 @@ function SensitiveDataMask({
       if (shouldStop || (state.isRendered && !getShouldAnimate())) return false;
 
       const now = performance.now();
+      if (lastFrameAt && now - lastFrameAt < FRAME_INTERVAL_MS) return true;
+
       const frameDuration = lastFrameAt ? now - lastFrameAt : 0;
       renderFrame(renderOptions, state, frameDuration);
       lastFrameAt = now;
@@ -169,6 +174,7 @@ function renderFrame(
   }
 
   ctx.clearRect(0, 0, width, height);
+  ctx.fillStyle = `rgb(${color})`;
 
   for (let row = 0; row < rows; row++) {
     for (let col = 0; col < cols; col++) {
@@ -190,12 +196,14 @@ function renderFrame(
 
       state.opacityValues[row][col] = nextOpacity;
 
-      ctx.fillStyle = `rgba(${color}, ${nextOpacity})`;
+      ctx.globalAlpha = nextOpacity;
       ctx.fillRect(col * cellSizeDpr, row * cellSizeDpr, cellSizeDpr, cellSizeDpr);
 
       state.isRendered ||= true;
     }
   }
+
+  ctx.globalAlpha = 1;
 }
 
 // Returns a random element from the array

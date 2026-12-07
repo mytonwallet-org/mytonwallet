@@ -34,12 +34,18 @@
   scrollbar-gutter: stable;
   overflow-y: auto;
   height: 100%;
-  padding-bottom: 1.75rem;
+  padding-bottom: max(1.75rem, var(--home-toolbar-inset, 0rem));
 
   @include mixins.respond-below(xs) {
     padding-top: calc(0.5rem + var(--safe-area-top));
-    // Leaves room for the floating search capsule above the bottom bar
-    padding-bottom: calc(max(var(--safe-area-bottom), 1rem) + var(--bottombar-height) + 3.5rem);
+    padding-bottom: calc(max(var(--safe-area-bottom), 1rem) + var(--bottombar-height));
+  }
+}
+
+// Keeps the first section of the showcase off the top edge of its panel
+.showcaseSlide {
+  @include mixins.respond-above(xs) {
+    padding-top: 1.25rem;
   }
 }
 
@@ -96,7 +102,7 @@
 
   @include mixins.respond-above(xs) {
     border-radius: 1.5rem;
-    background-color: var(--color-background-second);
+    background-color: var(--color-background-first-disabled);
 
     :global(html.theme-dark) & {
       background-color: var(--color-background-first);
@@ -377,154 +383,6 @@
     // Clips the scrolling content and the movers rail at the rounded corners
     overflow: hidden;
   }
-}
-
-.searchWrapper {
-  position: sticky;
-  z-index: 3;
-  top: 0;
-
-  width: 100%;
-  margin-bottom: 0.5rem;
-  padding-top: 1.25rem;
-  padding-bottom: 1rem;
-
-  background: linear-gradient(180deg, color-mix(in srgb, var(--background-color) 90%, transparent) 0%, transparent 100%);
-
-  @include mixins.respond-below(xs) {
-    // The wrapper reaches under the bottom bar to hold the search above it, so only its children take clicks
-    pointer-events: none;
-
-    position: absolute;
-    top: auto;
-    right: 0;
-    bottom: 0;
-    left: 0;
-
-    margin-bottom: 0;
-    padding-top: 0;
-    padding-bottom: 0.75rem;
-
-    background: none;
-
-    :global(html.with-bottombar) & {
-      padding-bottom: calc(0.75rem + var(--bottombar-height));
-    }
-  }
-}
-
-.searchContainer {
-  position: relative;
-
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-
-  height: 2.75rem;
-  margin: 0 1.25rem;
-  border-radius: 2.75rem;
-
-  font-size: 1.25rem;
-  line-height: 1;
-  color: var(--color-gray-2);
-
-  background-color: var(--color-background-first-blur);
-  backdrop-filter: blur(2rem);
-  box-shadow: 0 0.25rem 1rem 0 #00000014, 0 0 0.25rem 0 #00000014;
-
-  @include mixins.adapt-margin-to-scrollbar(1.25rem);
-
-  @include mixins.respond-below(xs) {
-    pointer-events: auto;
-    background-color: var(--color-app-background);
-    box-shadow: var(--shadow-glass-capsule);
-
-    @supports (backdrop-filter: blur(16px)) {
-      background-color: var(--color-background-blurred);
-      backdrop-filter: blur(var(--blur-glass-capsule));
-    }
-  }
-}
-
-.searchIcon {
-  margin-inline-start: 0.75rem;
-}
-
-.searchInput {
-  width: 100%;
-  padding: 0 0.75rem;
-  border: none;
-
-  font-size: 1rem;
-  font-weight: 600;
-  color: var(--color-black);
-
-  appearance: none;
-  background: transparent;
-  outline: none;
-
-  &::placeholder {
-    font-weight: 600;
-    color: var(--color-gray-2);
-  }
-}
-
-.suggestions {
-  --offset-y-value: 0.5rem;
-
-  pointer-events: auto;
-  z-index: 3;
-}
-
-// The list lines up with `.searchContainer`, whose end margin gives way to the scrollbar
-.suggestionsMenu {
-  --offset-x-value: 1.25rem;
-
-  width: calc(100% - 1.25rem - max(0px, calc(1.25rem - var(--scrollbar-width))));
-
-  @include mixins.respond-below(xs) {
-    top: auto !important;
-    bottom: 3.25rem;
-    transform-origin: bottom center !important;
-
-    width: calc(100% - 2.5rem);
-    max-height: 15rem;
-  }
-}
-
-.suggestion {
-  --color-interactive-popup-menu-hover: var(--color-interactive-item-hover);
-
-  gap: 0.5rem;
-  align-items: center;
-  font-size: 1rem;
-}
-
-.suggestionIcon {
-  flex-shrink: 0;
-}
-
-.suggestionName {
-  overflow: hidden;
-
-  font-size: 0.9375rem;
-  font-weight: 600;
-  color: var(--color-black);
-  text-overflow: ellipsis;
-}
-
-.suggestionPrice {
-  display: flex;
-  gap: 0.25rem;
-  align-items: center;
-
-  margin-inline-start: auto;
-  padding-inline-start: 0.5rem;
-
-  font-size: 0.75rem;
-  font-weight: 500;
-  line-height: 1rem;
-  color: var(--color-gray-2);
 }
 
 // The screen scrolls on its own, so the header sticks to the very top instead of below the showcase padding

@@ -1,47 +1,32 @@
 import UIKit
 
-public final class EmptyWalletCell: UICollectionViewCell {
-    public enum Layout {
-        case standard
-        case compact
-    }
-
+final class EmptyWalletCell: UICollectionViewCell {
     private let containerView = UIView()
     private var walletCreatedView: WalletCreatedView?
-    private var heightConstraint: NSLayoutConstraint!
 
-    public override init(frame: CGRect) {
+    override init(frame: CGRect) {
         super.init(frame: frame)
         contentView.backgroundColor = .clear
         containerView.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(containerView)
-        heightConstraint = containerView.heightAnchor.constraint(equalToConstant: 300)
         NSLayoutConstraint.activate([
             containerView.topAnchor.constraint(equalTo: contentView.topAnchor),
             containerView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             containerView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             containerView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-            heightConstraint,
+            containerView.heightAnchor.constraint(equalToConstant: 300),
         ])
     }
 
     @available(*, unavailable)
-    public required init?(coder: NSCoder) { nil }
+    required init?(coder: NSCoder) { nil }
 
-    public override func prepareForReuse() {
+    override func prepareForReuse() {
         super.prepareForReuse()
         walletCreatedView?.alpha = 0
     }
 
-    public func set(animated: Bool, layout: Layout = .standard) {
-        heightConstraint.constant = switch layout {
-        case .standard: 300
-        case .compact: 120
-        }
-        showWalletCreatedView(animated: animated)
-    }
-
-    private func showWalletCreatedView(animated: Bool) {
+    func set(animated: Bool) {
         contentView.transform = .identity
         contentView.alpha = 1
 

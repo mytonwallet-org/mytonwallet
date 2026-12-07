@@ -1,4 +1,5 @@
 import { getAgentGlowColors } from './agentGlowPalette';
+import linkWebGlProgram from './linkWebGlProgram';
 
 // The iOS edge glow (`AgentEdgeGlow.metal`) as a WebGL fragment shader, drawn over four strips along the edges, the
 // bottom one tall enough for the lights that drift behind the composer
@@ -207,7 +208,7 @@ export function createAgentEdgeGlowRenderer(canvas: HTMLCanvasElement): AgentEdg
   });
   if (!gl) return undefined;
 
-  const program = createGlowProgram(gl, VERTEX_SHADER, FRAGMENT_SHADER);
+  const program = linkWebGlProgram(gl, VERTEX_SHADER, FRAGMENT_SHADER);
   if (!program) {
     gl.getExtension('WEBGL_lose_context')?.loseContext();
     return undefined;
@@ -293,35 +294,4 @@ function buildStripVertices(width: number, height: number, radius: number) {
     x, y, x + rectWidth, y, x, y + rectHeight,
     x, y + rectHeight, x + rectWidth, y, x + rectWidth, y + rectHeight,
   ]));
-}
-
-export function createGlowProgram(gl: WebGLRenderingContext, vertexSource: string, fragmentSource: string) {
-  const vertexShader = compileShader(gl, gl.VERTEX_SHADER, vertexSource);
-  const fragmentShader = compileShader(gl, gl.FRAGMENT_SHADER, fragmentSource);
-  if (!vertexShader || !fragmentShader) return undefined;
-
-  const program = gl.createProgram();
-  if (!program) return undefined;
-  gl.attachShader(program, vertexShader);
-  gl.attachShader(program, fragmentShader);
-  gl.linkProgram(program);
-  gl.deleteShader(vertexShader);
-  gl.deleteShader(fragmentShader);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    gl.deleteProgram(program);
-    return undefined;
-  }
-  return program;
-}
-
-function compileShader(gl: WebGLRenderingContext, type: number, source: string) {
-  const shader = gl.createShader(type);
-  if (!shader) return undefined;
-  gl.shaderSource(shader, source);
-  gl.compileShader(shader);
-  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-    gl.deleteShader(shader);
-    return undefined;
-  }
-  return shader;
 }

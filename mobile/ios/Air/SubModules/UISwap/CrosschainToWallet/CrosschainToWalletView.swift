@@ -20,13 +20,10 @@ struct CrosschainToWalletPayment: Equatable {
     let createdAt: Date
     let cexStatus: ApiSwapCexTransactionStatus?
     let isInternalSwap: Bool
+    var exactSellingAmount: BigInt?
 
     var sellingToken: ApiToken {
         sellingAmount.type
-    }
-
-    var amount: Double {
-        sellingAmount.amount.doubleAbsRepresentation(decimals: sellingAmount.decimals)
     }
 
     var expireDate: Date {
@@ -124,9 +121,13 @@ struct CrosschainToWalletView: View {
         }
     }
 
+    private var paymentAmount: TokenAmount {
+        TokenAmount(abs(payment.exactSellingAmount ?? payment.sellingAmount.amount), payment.sellingToken)
+    }
+
     private var paymentHeader: some View {
         Text(
-            L10n.swapCexToWalletDescription(value: DecimalAmount.fromDouble(payment.amount, payment.sellingToken).formatted(.none), blockchain: payment.sellingToken.chain.config.title, time: remainingText)
+            L10n.swapCexToWalletDescription(value: paymentAmount.formatted(.none), blockchain: payment.sellingToken.chain.config.title, time: remainingText)
         )
     }
 
@@ -215,7 +216,7 @@ struct CrosschainToWalletView: View {
                 .textStyle(.bodyStrong, content: .technical)
                 .foregroundColor(.air.secondaryLabel)
             AmountText(
-                amount: DecimalAmount.fromDouble(payment.amount, payment.sellingToken),
+                amount: paymentAmount,
                 format: .init(),
                 integerFont: WTypography.uiFont(.bodyStrong, content: .technical),
                 fractionFont: WTypography.uiFont(.bodyStrong, content: .technical),

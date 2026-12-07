@@ -18,17 +18,64 @@ private enum Constants {
 public func calculateVisiblityHeight(
     width: CGFloat,
     items: [ChartVisibilityItem],
-    bottomInset: CGFloat = 16
+    bottomInset: CGFloat = 16,
+    maximumRowCount: Int? = nil
 ) -> CGFloat {
-    let frames = generateItemsFrames(frame: CGRect(origin: CGPoint(), size: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)), items: items)
-    guard let lastFrame = frames.last else { return .zero }
-    return lastFrame.maxY + bottomInset
+    let frames = generateItemsFrames(
+        frame: CGRect(origin: CGPoint(), size: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)),
+        items: items,
+        maximumRowCount: maximumRowCount
+    )
+    guard let bottom = frames.map(\.maxY).max() else { return .zero }
+    return bottom + bottomInset
 }
 
-private func generateItemsFrames(
+/// Items wrap while they fit in `maximumRowCount` rows, and otherwise share that many rows and scroll sideways
+func generateItemsFrames(
     frame: CGRect,
     items: [ChartVisibilityItem],
-    layoutDirection: UIUserInterfaceLayoutDirection = .leftToRight
+    layoutDirection: UIUserInterfaceLayoutDirection = .leftToRight,
+    maximumRowCount: Int? = nil
+) -> [CGRect] {
+    let wrappedFrames = generateWrappedItemsFrames(frame: frame, items: items, layoutDirection: layoutDirection)
+    guard let maximumRowCount, maximumRowCount > 0, Set(wrappedFrames.map(\.minY)).count > maximumRowCount else {
+        return wrappedFrames
+    }
+    return generateScrollingItemsFrames(items: items, rowCount: maximumRowCount, layoutDirection: layoutDirection)
+}
+
+/// Each item takes the row that ends first, so the first items stay at the leading edge whatever their widths
+private func generateScrollingItemsFrames(
+    items: [ChartVisibilityItem],
+    rowCount: Int,
+    layoutDirection: UIUserInterfaceLayoutDirection
+) -> [CGRect] {
+    var rowEnds = [CGFloat](repeating: Constants.insets.left, count: rowCount)
+    let frames = items.map { item -> CGRect in
+        let row = rowEnds.indices.min { rowEnds[$0] < rowEnds[$1] } ?? 0
+        let frame = CGRect(
+            x: rowEnds[row],
+            y: Constants.insets.top + CGFloat(row) * (Constants.itemHeight + Constants.itemSpacing),
+            width: makeItemWidth(item),
+            height: Constants.itemHeight
+        )
+        rowEnds[row] = frame.maxX + Constants.itemSpacing
+        return frame
+    }
+    guard layoutDirection == .rightToLeft else { return frames }
+    let contentWidth = (frames.map(\.maxX).max() ?? 0) + Constants.insets.right
+    return frames.map { CGRect(x: contentWidth - $0.maxX, y: $0.minY, width: $0.width, height: $0.height) }
+}
+
+private func makeItemWidth(_ item: ChartVisibilityItem) -> CGFloat {
+    let labelSize = (item.title as NSString).size(withAttributes: [.font: ChartVisibilityItemView.textFont])
+    return (labelSize.width + Constants.labelTextApproxInsets).rounded(.up)
+}
+
+private func generateWrappedItemsFrames(
+    frame: CGRect,
+    items: [ChartVisibilityItem],
+    layoutDirection: UIUserInterfaceLayoutDirection
 ) -> [CGRect] {
     let minX = Constants.insets.left
     let maxX = frame.width - Constants.insets.right
@@ -38,10 +85,7 @@ private func generateItemsFrames(
 
     var frames: [CGRect] = []
     var y = Constants.insets.top
-    let itemWidth = { (item: ChartVisibilityItem) -> CGFloat in
-        let labelSize = (item.title as NSString).size(withAttributes: [.font: ChartVisibilityItemView.textFont])
-        return (labelSize.width + Constants.labelTextApproxInsets).rounded(.up)
-    }
+    let itemWidth = makeItemWidth
 
     if layoutDirection == .rightToLeft {
         var nextMaxX = maxX
@@ -73,9 +117,48 @@ private func generateItemsFrames(
     return frames
 }
 
+/// A drag that starts on an item scrolls the rows instead of staying on the item's button
+private final class ChartVisibilityScrollView: UIScrollView {
+    override func touchesShouldCancel(in view: UIView) -> Bool { true }
+}
+
 class ChartVisibilityView: UIView {
+    private let scrollView = ChartVisibilityScrollView()
+    private var needsLeadingEdgeScroll = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        scrollView.isScrollEnabled = false
+        scrollView.delaysContentTouches = false
+        scrollView.showsHorizontalScrollIndicator = false
+        scrollView.showsVerticalScrollIndicator = false
+        scrollView.contentInsetAdjustmentBehavior = .never
+        addSubview(scrollView)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    /// Nil wraps every item onto as many rows as it takes
+    var maximumRowCount: Int? {
+        didSet {
+            scrollView.isScrollEnabled = maximumRowCount != nil
+            invalidateIntrinsicContentSize()
+            setNeedsLayout()
+        }
+    }
+
+    var isScrollable: Bool {
+        scrollView.isScrollEnabled && scrollView.contentSize.width > bounds.width
+    }
+
     var items: [ChartVisibilityItem] = [] {
         didSet {
+            if items.map(\.title) != oldValue.map(\.title) {
+                needsLeadingEdgeScroll = true
+                setNeedsLayout()
+            }
             selectedItems = items.map { _ in true }
             while selectionViews.count > selectedItems.count {
                 selectionViews.last?.removeFromSuperview()
@@ -83,10 +166,10 @@ class ChartVisibilityView: UIView {
             }
             while selectionViews.count < selectedItems.count {
                 let view = ChartVisibilityItemView(frame: bounds)
-                addSubview(view)
+                scrollView.addSubview(view)
                 selectionViews.append(view)
             }
-            
+
             for (index, item) in items.enumerated() {
                 let view = selectionViews[index]
                 view.item = item
@@ -161,22 +244,33 @@ class ChartVisibilityView: UIView {
         let frames = generateItemsFrames(
             frame: bounds,
             items: items,
-            layoutDirection: effectiveUserInterfaceLayoutDirection
+            layoutDirection: effectiveUserInterfaceLayoutDirection,
+            maximumRowCount: maximumRowCount
         )
         for (index, view) in selectionViews.enumerated() {
             view.frame = index < frames.count ? frames[index] : .zero
         }
+        let contentWidth = max(bounds.width, (frames.map(\.maxX).max() ?? 0) + Constants.insets.right)
+        scrollView.frame = bounds
+        scrollView.contentSize = CGSize(width: contentWidth, height: bounds.height)
+        let maximumOffset = contentWidth - bounds.width
+        if needsLeadingEdgeScroll {
+            needsLeadingEdgeScroll = false
+            scrollView.contentOffset.x = effectiveUserInterfaceLayoutDirection == .rightToLeft ? maximumOffset : 0
+        } else if scrollView.contentOffset.x > maximumOffset {
+            scrollView.contentOffset.x = maximumOffset
+        }
     }
-    
+
     override var intrinsicContentSize: CGSize {
         guard isExpanded else {
             var size = self.bounds.size
             size.height = 0
             return size
         }
-        let frames = generateItemsFrames(frame: UIScreen.main.bounds, items: self.items)
-        guard let lastFrame = frames.last else { return .zero }
-        let size = CGSize(width: frame.width, height: lastFrame.maxY + Constants.insets.bottom)
+        let frames = generateItemsFrames(frame: UIScreen.main.bounds, items: self.items, maximumRowCount: maximumRowCount)
+        guard let bottom = frames.map(\.maxY).max() else { return .zero }
+        let size = CGSize(width: frame.width, height: bottom + Constants.insets.bottom)
         return size
     }
 }

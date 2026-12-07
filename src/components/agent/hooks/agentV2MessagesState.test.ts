@@ -4,13 +4,18 @@ import type { AgentMessage } from '../../../global/types';
 import {
   type AgentV2MessagesState,
   type AgentV2MessagesStateAction,
+  type AgentV2SupportDeliveryEvent,
+  type AgentV2SupportDeliveryState,
   INITIAL_AGENT_V2_MESSAGES_STATE,
+  INITIAL_AGENT_V2_SUPPORT_DELIVERY_STATE,
   reduceAgentV2MessagesState,
+  reduceAgentV2SupportDeliveryState,
   restoreAgentV2MessagesState,
   selectAgentV2Activity,
   selectAgentV2CachedChat,
   selectIsAgentV2InputDisabled,
   selectIsAgentV2RunActive,
+  selectIsAgentV2RunForSupport,
 } from './agentV2MessagesState';
 
 const THREAD_ID = '11111111-1111-4111-8111-111111111111';
@@ -62,7 +67,7 @@ describe('Agent V2 messages state', () => {
 
     const restored = restoreAgentV2MessagesState(cachedChat);
     expect(restored).toMatchObject({
-      isConsentAccepted: true, hasHydratedHistory: true, isShowingCachedHistory: true, messages: hydrated.messages,
+      isConsentKnown: true, hasHydratedHistory: true, isShowingCachedHistory: true, messages: hydrated.messages,
     });
     const refreshing = reduce(restored, { kind: 'hydrationStarted', shouldClearError: false });
     expect(refreshing.isShowingCachedHistory).toBe(true);
@@ -990,6 +995,32 @@ describe('Agent V2 messages state', () => {
     expect(invalidated.messages[0]).not.toHaveProperty('actionPresentations');
   });
 
+  it('takes a run to support, without the agent, while support has the chat or the run asks for it', () => {
+    const command = reduce(INITIAL_AGENT_V2_MESSAGES_STATE, {
+      kind: 'runRequested',
+      operationId: 1,
+      operationKind: 'command',
+    });
+    const supportRequest = reduce(INITIAL_AGENT_V2_MESSAGES_STATE, {
+      kind: 'runRequested',
+      operationId: 1,
+      operationKind: 'supportRequest',
+    });
+    function buildStateWithSupport(support: NonNullable<AgentThreadSummaryV2['support']>) {
+      return { ...command, thread: { ...threadSummary(1), support } };
+    }
+
+    expect(selectIsAgentV2RunForSupport(INITIAL_AGENT_V2_MESSAGES_STATE)).toBe(false);
+    expect(selectIsAgentV2RunForSupport(command)).toBe(false);
+    expect(selectIsAgentV2RunForSupport(supportRequest)).toBe(true);
+    expect(selectIsAgentV2RunForSupport(buildStateWithSupport({ state: 'waiting' }))).toBe(true);
+    expect(selectIsAgentV2RunForSupport(buildStateWithSupport({ state: 'operator' }))).toBe(true);
+    expect(selectIsAgentV2RunForSupport(buildStateWithSupport({ state: 'closed' }))).toBe(false);
+    expect(selectIsAgentV2RunForSupport({
+      ...INITIAL_AGENT_V2_MESSAGES_STATE, thread: { ...threadSummary(1), support: { state: 'operator' } },
+    })).toBe(false);
+  });
+
   it('derives activity and composer blocking from the lifecycle', () => {
     const admitting = reduce(INITIAL_AGENT_V2_MESSAGES_STATE, {
       kind: 'runRequested',
@@ -1086,13 +1117,170 @@ describe('Agent V2 messages state', () => {
   });
 });
 
+describe('Agent V2 support delivery state', () => {
+  it.each([[0], [0, 50, 100]])('debounces current-thread signals at %j', (...signalTimes: number[]) => {
+    let state = createSupportDeliveryState();
+    for (const now of signalTimes) {
+      state = applySupportDeliveryEvent(state, { kind: 'supportChanged', threadId: THREAD_ID }, now);
+      expect(state.refreshKind).toBeUndefined();
+    }
+    const refreshAt = signalTimes[signalTimes.length - 1] + 150;
+    state = applySupportDeliveryEvent(state, { kind: 'tick' }, refreshAt - 1);
+    expect(state.refreshKind).toBeUndefined();
+    state = applySupportDeliveryEvent(state, { kind: 'tick' }, refreshAt);
+    expect(state.refreshKind).toBe('signal');
+    state = applySupportDeliveryEvent(state, { kind: 'tick' }, refreshAt + 1000);
+    expect(state.refreshKind).toBeUndefined();
+  });
+
+  it('keeps the open-stream poll deadline after context and a signal for another thread', () => {
+    let state = applySupportDeliveryEvent(createSupportDeliveryState(), {
+      kind: 'streamState', isOpen: true,
+    }, 0);
+    state = applySupportDeliveryEvent(state, {
+      kind: 'supportChanged', threadId: CLIENT_RUN_ID,
+    }, 1000);
+    expect(state.refreshKind).toBeUndefined();
+    expect(state.signalRefreshAt).toBeUndefined();
+    expect(state.nextPollAt).toBe(15_000);
+    state = applySupportDeliveryEvent(state, { kind: 'tick' }, 14_999);
+    expect(state.refreshKind).toBeUndefined();
+    state = applySupportDeliveryEvent(state, { kind: 'tick' }, 15_000);
+    expect(state.refreshKind).toBe('poll');
+    state = applySupportDeliveryEvent(state, { kind: 'supportChanged', threadId: CLIENT_RUN_ID }, 16_000);
+    expect(state.nextPollAt).toBe(75_000);
+    state = applySupportDeliveryEvent(state, { kind: 'tick' }, 31_000);
+    expect(state.refreshKind).toBeUndefined();
+    state = applySupportDeliveryEvent(state, { kind: 'tick' }, 75_000);
+    expect(state.refreshKind).toBe('poll');
+  });
+
+  it.each([
+    { isOpen: false, interval: 15_000 },
+    { isOpen: true, interval: 60_000 },
+  ])('polls every $interval milliseconds after the initial poll with isOpen=$isOpen', ({ isOpen, interval }) => {
+    let state = createSupportDeliveryState();
+    state = applySupportDeliveryEvent(state, { kind: 'streamState', isOpen }, 5000);
+    expect(state.refreshKind).toBeUndefined();
+    const firstPollAt = 15_000;
+    state = applySupportDeliveryEvent(state, { kind: 'tick' }, firstPollAt - 1);
+    expect(state.refreshKind).toBeUndefined();
+    state = applySupportDeliveryEvent(state, { kind: 'tick' }, firstPollAt);
+    expect(state.refreshKind).toBe('poll');
+    state = applySupportDeliveryEvent(state, { kind: 'tick' }, firstPollAt + interval - 1);
+    expect(state.refreshKind).toBeUndefined();
+    state = applySupportDeliveryEvent(state, { kind: 'tick' }, firstPollAt + interval);
+    expect(state.refreshKind).toBe('poll');
+  });
+
+  it('keeps a pending signal when a poll fires before the debounce deadline', () => {
+    let state = applySupportDeliveryEvent(createSupportDeliveryState(), {
+      kind: 'streamState', isOpen: true,
+    }, 0);
+    state = applySupportDeliveryEvent(state, { kind: 'tick' }, 15_000);
+    state = applySupportDeliveryEvent(state, { kind: 'supportChanged', threadId: THREAD_ID }, 74_900);
+    state = applySupportDeliveryEvent(state, { kind: 'tick' }, 75_000);
+    expect(state.refreshKind).toBe('poll');
+    expect(state.signalRefreshAt).toBe(75_050);
+    state = applySupportDeliveryEvent(state, { kind: 'tick' }, 75_049);
+    expect(state.refreshKind).toBeUndefined();
+    state = applySupportDeliveryEvent(state, { kind: 'tick' }, 75_050);
+    expect(state.refreshKind).toBe('signal');
+    expect(state.signalRefreshAt).toBeUndefined();
+    state = applySupportDeliveryEvent(state, { kind: 'tick' }, 75_100);
+    expect(state.refreshKind).toBeUndefined();
+  });
+
+  it('refreshes once immediately on reconnect and skips the first open with fresh history', () => {
+    let state = applySupportDeliveryEvent(createSupportDeliveryState(), {
+      kind: 'streamState', isOpen: true,
+    }, 100);
+    expect(state.refreshKind).toBeUndefined();
+    state = applySupportDeliveryEvent(state, { kind: 'streamState', isOpen: false }, 200);
+    expect(state.nextPollAt).toBe(15_200);
+    state = applySupportDeliveryEvent(state, { kind: 'streamState', isOpen: true }, 1200);
+    expect(state.refreshKind).toBe('stream');
+    expect(state.nextPollAt).toBe(61_200);
+    state = applySupportDeliveryEvent(state, { kind: 'streamState', isOpen: true }, 1201);
+    expect(state.refreshKind).toBeUndefined();
+    state = applySupportDeliveryEvent(state, { kind: 'tick' }, 61_199);
+    expect(state.refreshKind).toBeUndefined();
+    state = applySupportDeliveryEvent(state, { kind: 'tick' }, 61_200);
+    expect(state.refreshKind).toBe('poll');
+    state = applySupportDeliveryEvent(createSupportDeliveryState(), {
+      kind: 'streamState', isOpen: true,
+    }, 16_000);
+    expect(state.refreshKind).toBeUndefined();
+    expect(state.nextPollAt).toBe(31_000);
+    state = applySupportDeliveryEvent(state, { kind: 'tick' }, 30_999);
+    expect(state.refreshKind).toBeUndefined();
+    state = applySupportDeliveryEvent(state, { kind: 'tick' }, 31_000);
+    expect(state.refreshKind).toBe('poll');
+  });
+
+  it('schedules the first catch-up from ready when history has not loaded', () => {
+    let state = reduceAgentV2SupportDeliveryState(createSupportDeliveryState(), {
+      kind: 'context', threadId: THREAD_ID, isVisible: true, hasSupport: true,
+    }, 0);
+    state = applySupportDeliveryEvent(state, { kind: 'streamState', isOpen: true }, 1000);
+    expect(state.refreshKind).toBeUndefined();
+    expect(state.nextPollAt).toBe(16_000);
+    state = applySupportDeliveryEvent(state, { kind: 'tick' }, 15_999);
+    expect(state.refreshKind).toBeUndefined();
+    state = applySupportDeliveryEvent(state, { kind: 'tick' }, 16_000);
+    expect(state.refreshKind).toBe('poll');
+    state = applySupportDeliveryEvent(state, { kind: 'tick' }, 75_999);
+    expect(state.refreshKind).toBeUndefined();
+    state = applySupportDeliveryEvent(state, { kind: 'tick' }, 76_000);
+    expect(state.refreshKind).toBe('poll');
+  });
+
+  it.each([
+    { isVisible: false, hasSupport: true },
+    { isVisible: true, hasSupport: false },
+  ])('releases the stream and timers for $isVisible/$hasSupport', (context) => {
+    let state = applySupportDeliveryEvent(createSupportDeliveryState(), {
+      kind: 'streamState', isOpen: true,
+    }, 0);
+    state = applySupportDeliveryEvent(state, {
+      kind: 'context', threadId: THREAD_ID, ...context,
+    }, 100);
+    expect(state).toMatchObject({ isRequested: false, isOpen: false, hasOpened: false });
+    expect(state.nextPollAt).toBeUndefined();
+    state = applySupportDeliveryEvent(state, { kind: 'tick' }, 60_100);
+    expect(state.refreshKind).toBeUndefined();
+  });
+});
+
+function applySupportDeliveryEvent(
+  state: AgentV2SupportDeliveryState,
+  event: AgentV2SupportDeliveryEvent,
+  now: number,
+): AgentV2SupportDeliveryState {
+  const withContext = reduceAgentV2SupportDeliveryState(state, {
+    kind: 'context', threadId: state.threadId, isVisible: state.isRequested, hasSupport: true,
+    lastHistoryLoadedAt: state.lastHistoryLoadedAt,
+  }, now);
+  return reduceAgentV2SupportDeliveryState(withContext, event, now);
+}
+
+function createSupportDeliveryState(): AgentV2SupportDeliveryState {
+  return reduceAgentV2SupportDeliveryState(INITIAL_AGENT_V2_SUPPORT_DELIVERY_STATE, {
+    kind: 'context',
+    threadId: THREAD_ID,
+    isVisible: true,
+    hasSupport: true,
+    lastHistoryLoadedAt: 0,
+  }, 0);
+}
+
 function runActivityEvent(
   code: AgentRunActivityCodeV1,
   status: 'active' | 'completed',
 ) {
   return {
     type: 'run_activity' as const,
-    protocolVersion: 3 as const,
+    protocolVersion: 4 as const,
     runId: THREAD_ID,
     sequence: 2,
     code,

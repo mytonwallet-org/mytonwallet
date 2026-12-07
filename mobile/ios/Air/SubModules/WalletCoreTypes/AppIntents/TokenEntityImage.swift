@@ -14,21 +14,21 @@ enum TokenEntityImage {
         return URLSession(configuration: configuration)
     }()
 
-    static func load(_ imageURL: String?, tokenSlug: String) async -> DisplayRepresentation.Image? {
-        guard let data = await loadData(imageURL, tokenSlug: tokenSlug) else { return fallback }
+    static func load(_ imageURL: String?, tokenId: String) async -> DisplayRepresentation.Image? {
+        guard let data = await loadData(imageURL, tokenId: tokenId) else { return fallback }
         return .init(data: data)
     }
 
-    static func bundledData(tokenSlug: String) -> Data? {
-        if let chain = ApiChain.allCases.first(where: { $0.nativeToken.slug == tokenSlug }),
+    static func bundledData(tokenId: String) -> Data? {
+        if let chain = ApiChain.allCases.first(where: { $0.nativeToken.tokenId == tokenId }),
            let data = UIImage(named: "chain_\(chain.rawValue)", in: AirBundle, compatibleWith: nil)?.pngData() {
             return thumbnail(data)
         }
         return nil
     }
 
-    static func loadData(_ imageURL: String?, tokenSlug: String) async -> Data? {
-        if let data = bundledData(tokenSlug: tokenSlug) { return data }
+    static func loadData(_ imageURL: String?, tokenId: String) async -> Data? {
+        if let data = bundledData(tokenId: tokenId) { return data }
         guard let imageURL, let url = URL(string: imageURL), url.scheme == "https" else { return nil }
         do {
             let (data, response) = try await session.data(from: url)

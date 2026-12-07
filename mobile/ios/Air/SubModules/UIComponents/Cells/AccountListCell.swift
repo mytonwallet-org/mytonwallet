@@ -1,6 +1,6 @@
 //
 //  AccountListCell.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by nikstar on 04.11.2025.
 //
@@ -175,9 +175,9 @@ private struct ListAddressLine: View {
     var suffix: String?
     
     var body: some View {
-        let style = MtwCardAddressLine.Style.list
+        let style = MwCardAddressLine.Style.list
         HStack(spacing: 4) {
-            MtwCardAddressLine(addressLine: addressLine, style: style, gradient: nil)
+            MwCardAddressLine(addressLine: addressLine, style: style, gradient: nil)
             if let suffix {
                 Text("·")
                 Text(suffix)

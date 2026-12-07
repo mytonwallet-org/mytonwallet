@@ -103,6 +103,8 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
     private var trackedValue: Double?
     private var timestampDisplayMode: ActivityTimestampDisplayMode = .timeOnly
     private var displayedTimestamp: String?
+    /// The status of the long operation the activity started, which its icon shows
+    private var operationStatus: ActivityAccessoryStatus?
 
     private var viewModel: ActivityCellViewModel?
 
@@ -201,6 +203,9 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
             scamBadge.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 4.333),
         ])
         scamBadge.isHidden = true
+        scamBadge.isAccessibilityElement = true
+        scamBadge.accessibilityIdentifier = "activity_row_scam_badge"
+        scamBadge.accessibilityLabel = lang("Scam")
 
         // MARK: type + time
         detailsLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -361,7 +366,8 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
 
         let viewModel = configureViewModel(accountId: accountContext.accountId, activity: activity, isEmulation: false)
 
-        iconView.config(with: activity)
+        operationStatus = OperationsStore.shared.activityStatus(activity, accountId: accountContext.accountId)
+        iconView.config(with: activity, operationStatus: operationStatus)
 
         configureWithoutAnimation {
             configureTitle(activity: activity, accountChains: accountContext.account.supportedChains)
@@ -389,6 +395,7 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
         setShowsRightChevron(false)
         configureViewModel(accountId: accountContext.accountId, activity: activity, tokenStore: tokenStore, isEmulation: true)
 
+        operationStatus = nil
         iconView.config(with: activity)
 
         configureWithoutAnimation {
@@ -428,15 +435,20 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
             observeAccountAndActivity = observe { [weak self] in
                 guard let self, let viewModel = self.viewModel else { return }
                 let activity = viewModel.activity
-                if let chain = getChainBySlug(activity.slug), let peerAddress = activity.peerAddress {
+                if let chain = getChainByTokenId(activity.tokenId), let peerAddress = activity.peerAddress {
                     _ = viewModel.$account.getLocalName(chain: chain, address: peerAddress)
                 }
-                configureDetails(.init(
+                let details = ConfigureDetailsOptions(
                     activity: activity,
                     accountContext: viewModel.$account,
                     isEmulation: viewModel.isEmulation,
                     timestampDisplayMode: timestampDisplayMode
-                ))
+                )
+                configureDetails(details)
+                if details.operationStatus != operationStatus {
+                    operationStatus = details.operationStatus
+                    iconView.configureActivityAccessory(details.operationStatus ?? activityAccessoryStatus(for: activity))
+                }
                 configureAmount(.init(activity: activity, tokenStore: viewModel.tokenStore))
                 configureAmount2(.init(activity: activity, tokenStore: viewModel.tokenStore))
             }
@@ -449,7 +461,7 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
         if amountIcons.hasUnloadedIcons {
             configureAmount(.init(activity: activity, tokenStore: viewModel.tokenStore))
         }
-        if !amount2Label.isHidden, case .transaction(let tx) = activity, let token = viewModel.tokenStore[tx.slug], token.price != self.trackedValue {
+        if !amount2Label.isHidden, case .transaction(let tx) = activity, let token = viewModel.tokenStore[tx.tokenId], token.price != self.trackedValue {
             configureAmount2(.init(activity: activity, tokenStore: viewModel.tokenStore))
         }
     }
@@ -500,6 +512,8 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
         var accountChains: Set<ApiChain> = []
         var isEmulation: Bool
         var timestampDisplayMode: ActivityTimestampDisplayMode
+        /// Read from `OperationsStore`, so an observation that builds the options follows the operation
+        var operationStatus: ActivityAccessoryStatus?
         var address: String = ""
         var addressLabel: AddressLabel = .to
         init(
@@ -512,11 +526,14 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
             self.isEmulation = isEmulation
             self.timestampDisplayMode = timestampDisplayMode
             self.accountChains = accountContext.account.supportedChains
+            if !isEmulation {
+                operationStatus = OperationsStore.shared.activityStatus(activity, accountId: accountContext.accountId)
+            }
             if  case .transaction(let transaction) = activity {
-                let chain = getChainBySlug(transaction.slug) ?? FALLBACK_CHAIN
+                let chain = getChainByTokenId(transaction.tokenId) ?? FALLBACK_CHAIN
                 isMultichain = accountContext.account.isMultichain
                 if activity.shouldShowTransactionAnnualYield {
-                    stakingState = accountContext.stakingData?.bySlug(activity.slug)
+                    stakingState = accountContext.stakingData?.byTokenId(activity.tokenId)
                 }
                 if let address = transaction.extra?.dex?.displayName ?? transaction.extra?.marketplace?.displayName {
                     self.address = address
@@ -557,7 +574,10 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
 
         switch activity {
         case .transaction(let transaction):
-            if transaction.status == .failed {
+            if let operationStatus = options.operationStatus {
+                let status = lang(operationStatus == .failed ? "Failed" : "In Progress")
+                attr.append(NSAttributedString(string: status, attributes: detailsAttributes))
+            } else if transaction.status == .failed {
                 attr.append(NSAttributedString(string: lang("Failed"), attributes: detailsAttributes))
             }
 
@@ -571,7 +591,7 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
                     .font: addressFont
                 ])
 
-                if let chain = getChainBySlug(activity.slug) {
+                if let chain = getChainByTokenId(activity.tokenId) {
                     address = ChainIcon(chain).prepended(to: options.address, font: addressFont, separator: .hairline)
                 }
 
@@ -645,7 +665,7 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
 
         init(activity: ApiActivity, tokenStore: _TokenStore) {
             if case .transaction(let transaction) = activity {
-                transactionToken = tokenStore[transaction.slug]
+                transactionToken = tokenStore[transaction.tokenId]
             }
             self.baseCurrency = tokenStore.baseCurrency
             self.activity = activity
@@ -698,7 +718,7 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
 
         case .swap(let swap):
             if let fromToken = swap.fromToken, let toToken = swap.toToken {
-                let fromDecimalAmount = DecimalAmount.fromDouble(-swap.fromAmount.value, fromToken)
+                let fromDecimalAmount = TokenAmount(-swap.fromAmount.exactBigintAmount(decimals: fromToken.decimals), fromToken)
                 let from = fromDecimalAmount.formatted(.defaultAdaptive, showMinus: true, roundHalfUp: false)
                 amountLabel.attributedText = swapAmountText(text: from, swap: swap, isFrom: true)
                 amountIcons.setSwapMode(fromToken: fromToken, toToken: toToken)
@@ -766,7 +786,7 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
             }
         case .swap(let swap):
             if let toToken = swap.toToken {
-                let toDecimalAmount = DecimalAmount.fromDouble(swap.toAmount.value, toToken)
+                let toDecimalAmount = TokenAmount(swap.toAmount.exactBigintAmount(decimals: toToken.decimals), toToken)
                 let to = toDecimalAmount.formatted(.defaultAdaptive, showPlus: true, showMinus: false, roundHalfUp: false)
                 amount2Label.attributedText = swapAmountText(text: to, swap: swap, isFrom: false)
             } else {

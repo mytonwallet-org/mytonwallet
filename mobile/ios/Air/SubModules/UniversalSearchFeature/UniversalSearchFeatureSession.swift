@@ -1,5 +1,6 @@
 import Foundation
 import SwiftNavigation
+import UIComponents
 import UIInAppBrowser
 import UIUniversalSearch
 import UniversalSearchCore
@@ -68,6 +69,7 @@ public final class UniversalSearchFeatureSession: @unchecked Sendable {
     private let interactionSource: WalletCoreSearchInteractionSource
     private let userDefaults: UserDefaults
     private let perpsStore: PerpsStore
+    private let secretCheck: @concurrent @Sendable (String) async -> Bool
 
     private var routesByItemID: [String: UniversalSearchFeatureRoute] = [:]
     private var queryTask: Task<Void, Never>?
@@ -93,6 +95,7 @@ public final class UniversalSearchFeatureSession: @unchecked Sendable {
     private var isStarted = false
     private var futuresRowsObservation: ObserveToken?
     private var shownFuturesRows: [String: FuturesRowValues] = [:]
+    private var trendingFutures: [SearchDocument] = []
 
     public init(
         screen: UniversalSearchScreenViewController,
@@ -103,7 +106,9 @@ public final class UniversalSearchFeatureSession: @unchecked Sendable {
         querySources: [any UniversalSearchQuerySource]? = nil,
         interactionStore: WalletCoreSearchInteractionStore = .shared,
         userDefaults: UserDefaults = .standard,
-        perpsStore: PerpsStore = .shared
+        perpsStore: PerpsStore = .shared,
+        // Without `@concurrent` in the type, Swift doesn't return to the main actor after the default check
+        secretCheck: @escaping @concurrent @Sendable (String) async -> Bool = SearchSecret.isContained(in:)
     ) {
         let indexService = indexService ?? (coordinator == nil
             ? UniversalSearchFeatureFactory.sharedIndexService
@@ -113,26 +118,32 @@ public final class UniversalSearchFeatureSession: @unchecked Sendable {
             ?? indexService?.coordinator
             ?? UniversalSearchFeatureFactory.sharedCoordinator
         self.indexService = indexService
-        self.presenter = presenter ?? UniversalSearchResultsPresenter(tokenResolver: { accountID, slug in
-            TokenStore.getToken(slug: slug)
-                ?? entityRegistry.token(accountID: accountID, slug: slug)
+        self.presenter = presenter ?? UniversalSearchResultsPresenter(tokenResolver: { accountID, tokenId in
+            TokenStore.getToken(tokenId: tokenId)
+                ?? entityRegistry.token(accountID: accountID, tokenId: tokenId)
         })
         self.querySources = querySources ?? [
             UniversalSearchAgentConversationQuerySource(),
             WalletCoreWalletAddressQuerySource(),
             WalletCoreTokenAddressQuerySource(registry: entityRegistry),
-        ]
+        ] + UniversalSearchSourceAddons.hooks.all.flatMap { $0.makeQuerySources() }
         self.interactionStore = interactionStore
         self.interactionSource = WalletCoreSearchInteractionSource(store: interactionStore)
         self.userDefaults = userDefaults
         self.perpsStore = perpsStore
+        self.secretCheck = secretCheck
 
         screen.onSelect = { [weak self] item in
             guard let self, let route = routesByItemID[item.id] else { return }
-            if shouldRecordSelection(of: item) {
-                recordSelection(of: SearchEntityID(item.id))
+            guard let text = route.sentText, SearchSecret.canBeContained(in: text) else {
+                open(item, route: route)
+                return
             }
-            onSelectRoute?(route)
+            // A search or a page saved by an older version may hold a secret, which then stays closed
+            Task { [weak self] in
+                guard let self, await !secretCheck(text) else { return }
+                open(item, route: route)
+            }
         }
         screen.onHeaderAccessoryTap = { [weak self] section in
             self?.toggleBrowseMode(for: section)
@@ -150,8 +161,8 @@ public final class UniversalSearchFeatureSession: @unchecked Sendable {
         isStarted = true
         indexService?.add(observer: self)
         currentContext = WalletCoreUniversalSearchFactory.currentContext()
-        observeFuturesRows()
         updateQuery(initialQuery)
+        observeFuturesRows()
     }
 
     public func stop() {
@@ -160,6 +171,7 @@ public final class UniversalSearchFeatureSession: @unchecked Sendable {
         indexService?.remove(observer: self)
         futuresRowsObservation = nil
         shownFuturesRows = [:]
+        trendingFutures = []
         queryTask?.cancel()
         renderTask?.cancel()
         querySourceTasks.forEach { $0.cancel() }
@@ -189,6 +201,7 @@ public final class UniversalSearchFeatureSession: @unchecked Sendable {
         shownFuturesRows = [:]
 
         let query = UniversalSearchQuery(text)
+        trendingFutures = query.isEmpty ? readTrendingFutures() : []
 
         let context = WalletCoreUniversalSearchFactory.currentContext()
         let inputStartedAt = CFAbsoluteTimeGetCurrent()
@@ -285,6 +298,7 @@ public final class UniversalSearchFeatureSession: @unchecked Sendable {
 
         let presentation = presenter.browsePresentation(
             for: snapshot,
+            trendingFutures: trendingFutures,
             selectedModes: browseSelectedModes,
             context: context
         )
@@ -333,6 +347,7 @@ public final class UniversalSearchFeatureSession: @unchecked Sendable {
         inputStartedAt: CFAbsoluteTime?
     ) async {
         guard await coordinator.currentContext() == context else { return }
+        let hasSecret = await secretCheck(text)
         let actorSearchStartedAt = CFAbsoluteTimeGetCurrent()
         let snapshot = await coordinator.search(text, limit: 64)
         let actorSearchMilliseconds = elapsedMilliseconds(since: actorSearchStartedAt)
@@ -345,7 +360,7 @@ public final class UniversalSearchFeatureSession: @unchecked Sendable {
         }
 
         let projectionStartedAt = CFAbsoluteTimeGetCurrent()
-        let presentation = presenter.presentation(for: snapshot, context: context)
+        let presentation = presenter.presentation(for: snapshot, context: context, hasSecret: hasSecret)
         let projectionMilliseconds = elapsedMilliseconds(since: projectionStartedAt)
         let transitionStartedAt = CFAbsoluteTimeGetCurrent()
         apply(
@@ -362,11 +377,14 @@ public final class UniversalSearchFeatureSession: @unchecked Sendable {
             )
 #endif
         }
-        startQuerySources(
-            query: snapshot.query,
-            context: context,
-            generation: expectedQueryGeneration
-        )
+        // The sources send the query out of the app
+        if !hasSecret {
+            startQuerySources(
+                query: snapshot.query,
+                context: context,
+                generation: expectedQueryGeneration
+            )
+        }
 #if DEBUG
         let inputToScheduleMilliseconds = inputStartedAt.map(elapsedMilliseconds(since:))
         log.info(
@@ -444,7 +462,7 @@ public final class UniversalSearchFeatureSession: @unchecked Sendable {
     }
 
     private func removeQuerySourceSnapshots() async {
-        for source in querySources {
+        for source in querySources where !source.keepsSnapshotUntilReplaced {
             await coordinator.remove(sourceID: source.sourceID)
         }
     }
@@ -465,6 +483,13 @@ public final class UniversalSearchFeatureSession: @unchecked Sendable {
                 trigger: .interaction
             )
         }
+    }
+
+    private func open(_ item: UniversalSearchItem, route: UniversalSearchFeatureRoute) {
+        if shouldRecordSelection(of: item) {
+            recordSelection(of: SearchEntityID(item.id))
+        }
+        onSelectRoute?(route)
     }
 
     private func shouldRecordSelection(of item: UniversalSearchItem) -> Bool {
@@ -492,20 +517,28 @@ public final class UniversalSearchFeatureSession: @unchecked Sendable {
         )
     }
 
-    /// Futures rows show prices and positions that the index leaves out, so a change to a shown one re-runs the query
+    /// Live row values and trending order are read from `PerpsStore` outside the index
     private func observeFuturesRows() {
         futuresRowsObservation = observe { [weak self] in
             guard let self else { return }
             let rows = readFuturesRows()
-            guard rows != shownFuturesRows, let context = currentContext else { return }
+            let trending = UniversalSearchQuery(currentQuery).isEmpty ? readTrendingFutures() : []
+            guard rows != shownFuturesRows || trending != trendingFutures,
+                  let context = currentContext else { return }
             shownFuturesRows = rows
+            trendingFutures = trending
             Task { [weak self] in
                 await self?.refreshVisibleResults(for: context)
             }
         }
     }
 
+    private func readTrendingFutures() -> [SearchDocument] {
+        UniversalSearchResultsPresenter.rankTrendingFutures(in: perpsStore.isSupported ? perpsStore.market : nil)
+    }
+
     private func readFuturesRows() -> [String: FuturesRowValues] {
+        guard perpsStore.isSupported else { return [:] }
         // Both are read even without futures rows, so the observation keeps tracking them
         _ = perpsStore.market
         let snapshots = perpsStore.snapshots
@@ -641,7 +674,7 @@ public final class UniversalSearchFeatureSession: @unchecked Sendable {
                 suggestion: domain,
                 actionTitle: result.title
             )
-        case .google, .prompt, .resolvingDomain:
+        case .google, .prompt, .resolvingDomain, .note:
             return nil
         }
     }

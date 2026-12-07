@@ -59,7 +59,7 @@ const HISTORY_ITEM = {
   id: 'swap-id',
   timestamp: 1,
   fromAddress: HISTORY_OWNER_ADDRESS,
-  from: 'sol',
+  from: 'solana:native',
   to: 'solana-usdc',
   fromAmount: '1',
   toAmount: '2',
@@ -94,7 +94,7 @@ describe('Solana on-chain swap history owner handling', () => {
       isSwap: true,
       swap: {
         fromAddress: SOLANA_WALLET_ADDRESS,
-        from: 'sol',
+        from: 'solana:native',
         to: 'solana-usdc',
         fromAmount: '1',
         toAmount: '2',

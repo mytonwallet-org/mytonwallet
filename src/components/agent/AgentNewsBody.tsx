@@ -12,3 +12,13 @@ function AgentNewsBody({ body }: OwnProps) {
 }
 
 export default memo(AgentNewsBody);
+
+export function AgentNewsParagraphs({ body, className }: OwnProps & { className: string }) {
+  return (
+    <>
+      {body.split(/\n\s*\n/).map((paragraph) => (
+        <p className={className}><AgentNewsBody body={paragraph} /></p>
+      ))}
+    </>
+  );
+}

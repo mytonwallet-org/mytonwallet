@@ -25,14 +25,21 @@ public enum InAppBrowserUrlRouting: Equatable {
     case consume
     case handleDeeplink(source: DeeplinkOpenSource)
     case openSystemUrl
+    /// A page asks to leave for the system browser, as X does for WebKit views it does not serve
+    case openSystemBrowser(URL)
+    /// The same, when the page may not leave on its own: the user can open the page in Safari with a tap
+    case offerSystemBrowser(URL)
     case openNewPage
     case ignore
 }
 
+/// - Parameter mayOpenSystemBrowser: whether an `x-safari-` link may switch the user to Safari. Only the first load of a
+///   tab the app opened may, so a page cannot send the user there on its own; other loads offer Safari instead.
 public func resolveInAppBrowserNavigationUrlRouting(
     _ url: URL,
     isMainFrame: Bool,
-    shouldOpenInNewPage: Bool
+    shouldOpenInNewPage: Bool,
+    mayOpenSystemBrowser: Bool
 ) -> InAppBrowserUrlRouting {
     if !isMainFrame {
         return (isWebUrl(url) || isAboutUrl(url)) && !shouldOpenInNewPage ? .allow : .consume
@@ -46,12 +53,34 @@ public func resolveInAppBrowserNavigationUrlRouting(
     if isExternalSystemUrl(url) {
         return .openSystemUrl
     }
+    if let browserUrl = systemBrowserUrl(url) {
+        return mayOpenSystemBrowser ? .openSystemBrowser(browserUrl) : .offerSystemBrowser(browserUrl)
+    }
     if shouldOpenInNewPage, isWebUrl(url) {
         return .openNewPage
     }
-    return .allow
+    return isWebUrl(url) || isWebViewDocumentUrl(url) ? .allow : .ignore
 }
 
+/// Whether a failed main-frame load leaves the page without content worth an error state: a load the user or a
+/// routing decision stopped is no failure
+public func isInAppBrowserLoadFailureShown(_ error: any Error) -> Bool {
+    let error = error as NSError
+    switch (error.domain, error.code) {
+    case (NSURLErrorDomain, NSURLErrorCancelled):
+        return false
+    // Frame load interrupted: a navigation policy cancelled the load, or another load replaced it
+    case ("WebKitErrorDomain", 102):
+        return false
+    // Plug-in handled load: a media document went to the system player
+    case ("WebKitErrorDomain", 204):
+        return false
+    default:
+        return true
+    }
+}
+
+/// A page's `window.open` carries no sign of a tap, so it never sends the user to Safari
 public func resolveInAppBrowserWindowOpenUrlRouting(_ url: URL) -> InAppBrowserUrlRouting {
     if isOfframpDeeplink(url) {
         return .consume
@@ -61,6 +90,9 @@ public func resolveInAppBrowserWindowOpenUrlRouting(_ url: URL) -> InAppBrowserU
     }
     if isExternalSystemUrl(url) {
         return .openSystemUrl
+    }
+    if systemBrowserUrl(url) != nil {
+        return .consume
     }
     if isWebUrl(url) {
         return .openNewPage
@@ -105,6 +137,25 @@ private func isExternalSystemUrl(_ url: URL) -> Bool {
         return false
     }
     return externalSystemUrlSchemes.contains(scheme)
+}
+
+private let systemBrowserSchemePrefix = "x-safari-"
+
+/// The web page of an `x-safari-https:` link, which asks to open that page in Safari
+private func systemBrowserUrl(_ url: URL) -> URL? {
+    let link = url.absoluteString
+    guard link.lowercased().hasPrefix(systemBrowserSchemePrefix),
+          let browserUrl = URL(string: String(link.dropFirst(systemBrowserSchemePrefix.count))),
+          isWebUrl(browserUrl), browserUrl.host?.isEmpty == false else {
+        return nil
+    }
+    return browserUrl
+}
+
+/// The documents a page may show without a server: its own data, blob and `about:` documents
+private func isWebViewDocumentUrl(_ url: URL) -> Bool {
+    let scheme = url.scheme?.lowercased()
+    return scheme == "about" || scheme == "data" || scheme == "blob"
 }
 
 private func isWebUrl(_ url: URL) -> Bool {

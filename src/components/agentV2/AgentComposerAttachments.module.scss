@@ -1,0 +1,106 @@
+// The picked files stand 8 px apart in 56 px squares over the field, and scroll sideways once they do not fit
+.root {
+  scrollbar-width: none;
+
+  overflow-x: auto;
+  display: flex;
+  flex-shrink: 0;
+  gap: 0.5rem;
+
+  margin-bottom: 0.5rem;
+  padding: 0 0.25rem;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+.thumbnail {
+  position: relative;
+
+  overflow: hidden;
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+
+  width: 3.5rem;
+  height: 3.5rem;
+  border-radius: 0.625rem;
+
+  background-color: var(--color-activity-gray-background);
+}
+
+.image,
+.videoPlaceholder {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.videoPlaceholder {
+  background-color: var(--color-gray-4);
+}
+
+.play {
+  pointer-events: none;
+
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+
+  color: #FFF;
+
+  background-color: rgba(0, 0, 0, 0.4);
+}
+
+.playIcon {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+
+.remove {
+  cursor: var(--custom-cursor, pointer);
+
+  position: absolute;
+  top: 0.125rem;
+  inset-inline-end: 0.125rem;
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  width: 1.375rem;
+  height: 1.375rem;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+
+  color: #FFF;
+
+  background-color: rgba(0, 0, 0, 0.6);
+}
+
+.removeIcon {
+  width: 1rem;
+  height: 1rem;
+
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-width: 2;
+}
+
+.spinner {
+  --spinner-size: 1.5rem;
+}

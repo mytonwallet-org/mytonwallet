@@ -25,10 +25,8 @@ final class AgentReactionToasts {
     /// The toast that explains `feedback` on an answer or, with `isOperatorReply`, on a support operator's reply
     static func makeToast(for feedback: ApiAgentV2AnswerFeedback, isOperatorReply: Bool = false) -> ToastConfig {
         ToastConfig(
-            style: .overlay,
             icon: .animation(name: AgentReactionAnimations.getName(.center, of: feedback), size: iconSize),
-            message: lang(getMessageKey(of: feedback, isOperatorReply: isOperatorReply)),
-            transition: .scale
+            message: lang(getMessageKey(of: feedback, isOperatorReply: isOperatorReply))
         )
     }
 

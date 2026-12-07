@@ -4,8 +4,6 @@ import WalletCoreTypes
 public struct ApiSwapCexBuildRequest: Codable, Sendable {
     public let from: String
     public let to: String
-    /// Swap asset ids may be a bare token contract shared across networks, so the source chain is named apart
-    public let fromChain: ApiChain
     public let cexLabel: ApiSwapCexLabel?
     public let fromAmount: MDouble
     public let toAmount: MDouble?
@@ -16,7 +14,6 @@ public struct ApiSwapCexBuildRequest: Codable, Sendable {
     public init(
         from: String,
         to: String,
-        fromChain: ApiChain,
         cexLabel: ApiSwapCexLabel?,
         fromAmount: MDouble,
         toAmount: MDouble? = nil,
@@ -26,7 +23,6 @@ public struct ApiSwapCexBuildRequest: Codable, Sendable {
     ) {
         self.from = from
         self.to = to
-        self.fromChain = fromChain
         self.cexLabel = cexLabel
         self.fromAmount = fromAmount
         self.toAmount = toAmount

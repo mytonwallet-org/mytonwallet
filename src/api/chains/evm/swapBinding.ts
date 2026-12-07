@@ -5,6 +5,7 @@ import type { EvmSwapTransactionPayload, EvmSwapTransactionRequest, UniswapPermi
 
 import { Big } from '../../../lib/big.js';
 import { fromDecimal } from '../../../util/decimals';
+import { parseTokenId } from '../../../util/tokenId';
 import { findNativeToken } from '../../../util/tokens';
 import { getTokenByAddress } from '../../common/tokens';
 import {
@@ -19,8 +20,10 @@ export type EvmSwapIntent = {
   owner: string;
   /** Absent when the native coin is sold */
   sellToken?: string;
-  /** Absent when the native coin is bought */
+  /** Absent when the native coin is bought, or when the swap buys on another chain */
   buyToken?: string;
+  /** The swap buys on another chain, or names its bought asset in a way this chain cannot place */
+  isCrossChain: boolean;
   maxSellAmount: bigint;
   maxNativeFee: bigint;
 };
@@ -88,8 +91,8 @@ export function buildEvmSwapIntent(
   const nativeToken = findNativeToken(chain);
   if (!nativeToken || chainId === undefined) refuse('Unknown chain');
 
-  const sellToken = isAddress(order.from) ? order.from : undefined;
-  if (!sellToken && order.from !== nativeToken.slug) refuse('Sold coin is not native to the swap chain');
+  const sellToken = resolveOrderAsset(order.from, chain);
+  const bought = resolveBoughtAsset(order.to, chain);
 
   const sellDecimals = sellToken ? getTokenByAddress(sellToken, chain)?.decimals : nativeToken.decimals;
   if (sellDecimals === undefined) refuse('Unknown sell token');
@@ -100,10 +103,29 @@ export function buildEvmSwapIntent(
     chainId,
     owner,
     sellToken,
-    buyToken: isAddress(order.to) ? order.to : undefined,
+    buyToken: bought?.address,
+    isCrossChain: !bought,
     maxSellAmount: toUnits(order.fromAmount, sellDecimals, 100 + slippagePercent),
     maxNativeFee: order.networkFee ? fromDecimal(order.networkFee, nativeToken.decimals) : 0n,
   };
+}
+
+function resolveOrderAsset(identifier: string, chain: EVMChain) {
+  // Raw contract addresses in chain-scoped SDK calls are already unambiguous.
+  if (isAddress(identifier)) return identifier;
+  const asset = parseTokenId(identifier);
+  if (!asset || asset.chain !== chain) refuse('Asset identity does not match the swap chain');
+  return asset.address;
+}
+
+/**
+ * Returns the bought asset when it is on the swap chain (with no address for the native coin). A cross-chain swap buys
+ * on another chain, so its asset says nothing about the calls signed on this one.
+ */
+function resolveBoughtAsset(identifier: string, chain: EVMChain): { address?: string } | undefined {
+  if (isAddress(identifier)) return { address: identifier };
+  const asset = parseTokenId(identifier);
+  return asset?.chain === chain ? { address: asset.address } : undefined;
 }
 
 function toBigInt(value: string | undefined) {
@@ -235,6 +257,7 @@ function bindWrappedNativeSwap(payload: EvmSwapTransactionPayload, intent: EvmSw
 }
 
 function bindUniswapPayload(chain: EVMChain, payload: EvmSwapTransactionPayload, intent: EvmSwapIntent, now: number) {
+  if (intent.isCrossChain) refuse('Uniswap does not swap across chains');
   if (!payload.swap) refuse('Swap call is missing');
 
   switch (payload.routing) {

@@ -6,6 +6,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { READ_FILES } from './jestForChanges.mjs';
+
 const SCRIPT = fileURLToPath(new URL('./simple-tests-untouched.sh', import.meta.url));
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 
@@ -19,21 +21,23 @@ const INITIAL_TREE = {
 
 // Paths from the pull requests and pushes the Simple tests job ran for nothing
 const SKIPPED_PATHS = [
-  'maestro/android/cases/send/ton_intercepted.yaml',
-  'maestro/android/scripts/guard_baseline.js',
+  'tests/maestro/android/cases/send/ton_intercepted.yaml',
+  'tests/maestro/android/scripts/guard_baseline.js',
   'mobile/android/app/src/main/java/App.kt',
   'mobile/ios/Air/SubModules/WalletCore/Bridge.ts',
   'docs/technical/agent.md',
   'changelogs/26.11.4.txt',
-  '.agents/skills/maestro-e2e/SKILL.md',
+  '.agents/skills/tdd/SKILL.md',
+  'tests/skills/maestro-e2e/SKILL.md',
+  'tests/skills/web-e2e/agents/openai.yaml',
   '.husky/pre-commit',
   '.milkignore',
   'netlify.toml',
   'AGENTS.md',
   '.github/workflows/android-e2e.yml',
   '.github/CODEOWNERS',
-  'dev/e2eQueue.mjs',
-  'dev/bugReport/core/render.mjs',
+  'tests/scripts/e2eQueue.mjs',
+  'autopilot/intake/core/render.mjs',
   'deploy/ios_sign/sign_ipa.sh',
   'deploy/gram-release.md',
   'docs/notes with spaces [draft].md',
@@ -50,33 +54,46 @@ const RUN_PATHS = [
   'package-lock.json',
   'eslint.config.mjs',
   'mobile/ios/Air/web/style.css',
-  'maestro/scripts/report.test.js',
-  'maestro/scripts/test.js',
+  'tests/maestro/scripts/report.test.js',
+  'tests/maestro/scripts/test.js',
   'dev/foo/spec.ts',
   'deploy/build_sdk.test.ts',
   'deploy/report_sdk_assets.mjs',
   'deploy/build_sdk.sh',
   'deploy/copy_to_dist.sh',
   '.agents/skills/x/run.mjs',
+  'tests/skills/x/run.mjs',
   'docs/example.ts',
   '.husky/check.js',
   'docs/a.mjsx',
   'mobile/__mocks__/axios.js',
-  'maestro/__mocks__/axios.js',
+  'tests/maestro/__mocks__/axios.js',
   'docs/__mocks__/axios.json',
   '.github/__mocks__/axios.js',
   'dev/mfa/mnemonic.ts',
   'dev/locales/buildDefault.js',
-  'dev/agentV2/e2e-untouched.sh',
+  'tests/scripts/agentV2/e2e-untouched.sh',
   'dev/gramReleaseDispatchTests.mjs',
+  'dev/headlessPackage.mjs',
+  'dev/electronWinSign.cjs',
+  'dev/electron-win-package/package.json',
+  'dev/electron-win-package/package-lock.json',
+  'dev/digicertSigningCertificateTests.mjs',
+  'dev/electronBundleEnvTests.mjs',
+  'tests/scripts/webE2eSelect.mjs',
   'dev/loadEnv.ts',
   'dev/fileNamingPlugin.mjs',
-  'dev/broadcastGuard.mjs',
+  'tests/scripts/broadcastGuard.mjs',
+  'tests/scripts/solanaPass.mjs',
+  'tests/scripts/evmPass.mjs',
+  'tests/scripts/passLimits.mjs',
+  'tests/scripts/playwrightReport.mjs',
   'dev/ciSettle.mjs',
   'dev/web-untouched.sh',
   'dev/simple-tests-untouched.sh',
   'dev/jestForChanges.mjs',
   '.github/workflows/test.yml',
+  '.github/workflows/web-e2e.yml',
   '.github/workflows/ios-signing-expiry-backstop.yml',
   '.github/ci-settle.json',
   'newRootFile.json',
@@ -96,6 +113,13 @@ for (const file of RUN_PATHS) {
     assert.equal(run(repo.root, repo.base, repo.commit({ [file]: 'x\n', 'docs/guide.md': 'x\n' })), 1);
   });
 }
+
+test('every file a Jest test reads as text runs Simple tests', (t) => {
+  for (const file of Object.keys(READ_FILES)) {
+    const repo = createRepo(t);
+    assert.equal(run(repo.root, repo.base, repo.commit({ [file]: 'x\n' })), 1, file);
+  }
+});
 
 test('a web source moved into a skipped directory runs Simple tests', (t) => {
   const repo = createRepo(t);

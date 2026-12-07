@@ -208,6 +208,7 @@ $seed_phrase_scam_warning: |-
   **لا تقم بإيداع** أموالك الخاصة، فقد تخسرها! تعرف على المزيد حول هذا الأمر وغيره من عمليات الاحتيال في %help_center_link% الخاص بنا.
 $help_center_prepositional: مركز المساعدة
 Optional: خياري
+What went wrong?: ما الخطأ الذي حدث؟
 $send_token_symbol: أرسل %symbol%
 Is it all ok?: هل كل شيء على ما يرام؟
 Receiving Address: عنوان الاستلام
@@ -606,6 +607,7 @@ Open %provider% to swap this pair in the browser.: افتح %provider% لتبد�
 Buy %token%: شراء %token%
 Open %provider%: فتح %provider%
 Cannot load widget: لا يمكن تحميل القطعة
+Cannot open this page in the app: لا يمكن فتح هذه الصفحة في التطبيق
 Error: خطأ
 Explore: يستكشف
 $lockdown_mode_enabled_title: تم تمكين وضع التأمين
@@ -862,6 +864,7 @@ $fee_details: |-
   يجب خصم %full_fee% على الفور من محفظتك لدفع الرسوم. سيتم إرجاع جزء من هذا **في** %excess_symbol% إليك كفائض في غضون بضع دقائق.
 
   هذه هي الطريقة التي يعمل بها %chain_name% Blockchain.
+$fee_details_reserve: "يجب أن يتوفر في محفظتك %full_fee% لإرسال هذه المعاملة. تُخصم الرسوم النهائية فقط، ويبقى الباقي في محفظتك."
 Got It: فهمتها
 Wallet: محفظة
 Trending: تتجه
@@ -899,10 +902,10 @@ $mint_action: نعناع
 Burning: حرق
 Burned: محترق
 $burn_action: يحرق
-Perps Deposit: إيداع في العقود الآجلة
-$perps_deposit_action: إيداع في العقود الآجلة
-Perps Withdrawal: سحب من العقود الآجلة
-$perps_withdraw_action: سحب من العقود الآجلة
+Futures Deposit: إيداع في العقود الآجلة
+$futures_deposit_action: إيداع في العقود الآجلة
+Futures Withdrawal: سحب من العقود الآجلة
+$futures_withdraw_action: سحب من العقود الآجلة
 Updating Address: تحديث العنوان
 Updated Address: العنوان المحدث
 $update_address_action: تحديث العنوان
@@ -1303,9 +1306,8 @@ Top Address: العنوان الرئيسي
 Highest-Balance Address: العنوان ذو الرصيد الأعلى
 3 Highest-Balance Addresses: أعلى 3 عناوين من حيث الرصيد
 3 Top Addresses: أعلى 3 عناوين
-Action Buttons: أزرار الإجراءات
 Collectibles Section: قسم المقتنيات
-$settings_wallet_card_description: خصّص ما يظهر على بطاقة محفظتك وما إذا كانت أزرار الإجراءات ستظهر.
+$settings_wallet_card_description: خصّص ما يظهر على بطاقة محفظتك.
 Retry: إعادة المحاولة
 $agent_chat_running: قيد التشغيل في الخلفية
 $agent_connection_interrupted: تم قطع اتصال الوكيل. حاول مرة أخرى.
@@ -1381,6 +1383,10 @@ $agent_hint_staking_options_title: خيارات التخزين
 $agent_hint_staking_options_prompt: ما خيارات التخزين المتاحة؟
 $agent_hint_multisend_title: الإرسال إلى عدة أشخاص
 $agent_hint_multisend_prompt: كيف أرسل إلى عدة أشخاص؟
+$agent_hint_tips_title: نصائح المحفظة
+$agent_hint_tips_prompt: أعطني بعض النصائح لاستخدام المحفظة
+$agent_hint_fun_fact_title: معلومة طريفة
+$agent_hint_fun_fact_prompt: أخبرني بمعلومة طريفة عن العملات المشفرة
 $agent_hint_action_swap_title: مبادلة الرموز
 $agent_hint_action_send_title: إرسال العملات المشفرة
 $agent_hint_action_stake_title: بدء التخزين
@@ -1406,7 +1412,6 @@ $agent_dictation_microphone_denied_browser: "اسمح بالوصول إلى ال
 $agent_dictation_microphone_denied_system: "اسمح بالوصول إلى الميكروفون من إعدادات النظام لتتمكن من الإملاء."
 $agent_dictation_hold_hint: "اضغط مطولًا للإملاء. اسحب لأعلى للتسجيل دون الاستمرار بالضغط."
 $agent_dictation_too_short: "التسجيل قصير جدًا. استمر بالضغط أثناء التحدث."
-$agent_dictation_slide_to_cancel: "اسحب إلى اليمين للإلغاء"
 $agent_dictation_deleted: "تم حذف التسجيل"
 $agent_error_invalid_response: تعذّرت قراءة رد الوكيل. يُرجى المحاولة مرة أخرى.
 $agent_error_update_required: قم بتحديث التطبيق للمتابعة.
@@ -1579,7 +1584,6 @@ App Icon: أيقونة التطبيق
 Rounded Toolbars: أشرطة الأدوات المستديرة
 Toolbar: شريط الأدوات
 Toolbars: أشرطة الأدوات
-Shared Background: خلفية مشتركة
 Side Gutters: المزاريب الجانبية
 Gradient Navigation Bar: شريط التنقل المتدرج
 Tokens on Home Screen: الرموز على الشاشة الرئيسية
@@ -1852,11 +1856,8 @@ $swap_activity_title: مبادلة
 Processing Payment: جارٍ معالجة الدفع
 It may take a few seconds: قد يستغرق ذلك بضع ثوانٍ
 $swap_cex_to_wallet_description: أرسل %value% إلى هذا العنوان في بلوكتشين %blockchain% خلال %time%
-Cross-chain exchange provided by %provider%: مبادلة عبر السلاسل مقدَّمة من %provider%
 $swap_cex_terms_of_use: شروط الاستخدام
 $swap_cex_privacy_policy: سياسة الخصوصية
-$swap_cex_aml_kyc_policy: AML/KYC
-AML/KYC Policy: سياسة AML/KYC
 $swap_cex_legal_message: بالمتابعة، أنت توافق على %terms% و%policy%.
 $swap_cex_legal_message_with_aml: بالمتابعة، أنت توافق على %terms% و%policy% وتدرك أن التحويل قد يستدعي التحقق وفقًا لسياسة %aml%.
 $swap_cex_from_wallet_description: "سيتم إرسال التوكنات إلى عنوانك في بلوكتشين %blockchain% قريبًا:"
@@ -2137,7 +2138,6 @@ $dapp_identity_not_confirmed: هوية التطبيق **غير مؤكدة**.
 "Fiat": "نقدية"
 "Stocks": "أسهم"
 "Popular Currencies": "العملات الشائعة"
-"Cross-chain Provider": "مزود التبادل عبر الشبكات"
 "Min": "الأدنى"
 Ruble: روبل
 $token_price_value: "سعر: %value%"
@@ -2226,6 +2226,10 @@ $perps_open_interest_hint: "القيمة الإجمالية للعقود الم�
 "$perps_closing_value_hint": "المبلغ المتبقي بعد تصفية مركزك. بحسب نتيجة التصفية، قد يكون هذا المبلغ أقل مما استثمرته أو صفرًا."
 "$perps_fees_hint": "إجمالي الرسوم المفروضة على هذه المعاملة. بحسب المعاملة، قد تشمل رسوم التداول والمبادلة والشبكة."
 "$perps_liquidation_price_hint": "السعر التقديري الذي قد يُغلق عنده مركزك تلقائيًا بسبب عدم كفاية الأموال لإبقائه مفتوحًا."
+"Max. Slippage": "الحد الأقصى للانزلاق"
+"$perps_max_slippage_hint": "مدى اختلاف سعر الصفقة المسموح به عن السعر أعلاه. إذا تحرك السعر أكثر من ذلك، فلن يُنفَّذ الأمر."
+"$perps_slippage_receipt_hint": "مدى اختلاف سعر الصفقة عن %price%، وهو السعر الذي أكدته. تعني علامة السالب أن السعر كان أسوأ بالنسبة لك."
+"$perps_near_liquidation": "سعر %asset% قريب من سعر التصفية %price%. إذا وصل إليه، فسيُغلق المركز تلقائيًا وقد تخسر المال الذي استثمرته."
 "$perps_leverage_disclaimer": "تزيد الرافعة المالية الأعلى من الأرباح والخسائر المحتملة. حتى التغير البسيط في السعر بعكس اتجاه مركزك قد يؤدي إلى إغلاقه تلقائيًا."
 
 "Open Position": "فتح مركز"
@@ -2252,7 +2256,6 @@ $perps_open_interest_hint: "القيمة الإجمالية للعقود الم�
 "$perps_edit_long": "تعديل لونغ %asset%"
 "$perps_edit_short": "تعديل شورت %asset%"
 "Current:": "الحالي:"
-"Liquidation": "التصفية"
 "You Pay or Receive": "تدفع أو تستلم"
 "Reset to Current Amount": "إعادة إلى المبلغ الحالي"
 "Network Fee": "رسوم الشبكة"
@@ -2264,6 +2267,7 @@ $perps_open_interest_hint: "القيمة الإجمالية للعقود الم�
 "Current Value": "القيمة الحالية"
 "Closing Value": "القيمة عند الإغلاق"
 "Entry / Exit Price": "سعر الدخول / الخروج"
+"Time in Position": "مدة الاحتفاظ"
 "Entry / Liquidation Price": "سعر الدخول / التصفية"
 "You Paid": "دفعت"
 "You Received": "استلمت"
@@ -2281,6 +2285,7 @@ $perps_open_interest_hint: "القيمة الإجمالية للعقود الم�
 "$perps_liquidated_message": "وصل سعر السوق إلى سعر التصفية، مما أدى إلى خسارة."
 
 "Open Positions": "المراكز المفتوحة"
+"My Positions": "مراكزي"
 "Show All Positions": "عرض جميع المراكز"
 "Futures": "العقود الآجلة"
 "Futures Market": "سوق العقود الآجلة"
@@ -2297,15 +2302,24 @@ $perps_open_interest_hint: "القيمة الإجمالية للعقود الم�
 "PerpsReviewChanged": "تغير الأمر. ارجع لمراجعته مجددًا."
 "PerpsInsufficientUsdc": "رصيد USDC على Arbitrum غير كافٍ، بما في ذلك رسوم الجسر."
 "EvmUserOperationMismatch": "دفعة الغاز لا تطابق هذه المعاملة."
-"PerpsInsufficientBalance": "رصيد USDC على Hyperliquid غير كافٍ، بما في ذلك رسوم التداول."
+"EvmUserOperationPending": "تم إرسال المعاملة، لكن نتيجتها غير معروفة بعد. لا ترسلها مرة أخرى: تحقق من السجل بعد بضع دقائق."
+"EvmGaslessFeeAboveLimit": "رسوم الشبكة مرتفعة جدًا حاليًا للدفع بهذا الرمز. حاول مرة أخرى لاحقًا."
+"PerpsInsufficientBalance": "رصيد USDC في حساب العقود الآجلة غير كافٍ بعد احتساب رسوم التداول."
+"PerpsInsufficientDeposit": "رصيد هذا الرمز غير كافٍ للإيداع."
 "PerpsMarketNeedsUnifiedAccount": "لا يمكن تمويل هذا السوق من محفظتك باستخدام نوع حساب Hyperliquid الحالي."
 "PerpsRequiresMultichainWallet": "انتقل إلى محفظة متعددة السلاسل أو أنشئ محفظة جديدة لبدء التداول."
+"$perps_wallet_multichain_needed": "يلزم وجود محفظة متعددة السلاسل"
+"$perps_wallet_multichain_message": "بدّل المحفظة أو أنشئ واحدة."
+"$perps_wallet_view_only": "محفظة للعرض فقط"
+"$perps_wallet_switch": "تبديل"
 "PerpsSwitchesToUnifiedAccount": "يحوّل هذا الأمر أيضًا حساب Hyperliquid الخاص بك إلى Unified، ليغطي رصيد USDC واحد جميع الأسواق."
 "PerpsAmountTooSmall": "هذا المبلغ أقل من الحد الأدنى للسوق."
-"$perps_minimum_amount": "الحد الأدنى للمبلغ: %amount% USDC."
+"$perps_minimum_amount": "الحد الأدنى للمبلغ: %amount% %symbol%."
 "$perps_minimum_reduction": "خفّض المبلغ بأكثر من %amount% USDC لتغطية رسوم الجسر."
-"$perps_required_balance": "المطلوب: %required% USDC بما في ذلك الرسوم. المتاح على Hyperliquid: %available% USDC."
-"$perps_available_balance": "المتاح على Hyperliquid: %available% USDC. خفّض المبلغ لتترك رصيدًا يكفي لرسوم التداول."
+"$perps_required_balance": "المطلوب: %required% USDC بما في ذلك الرسوم. المتاح في رصيد العقود الآجلة: %available% USDC."
+"$perps_available_balance": "المتاح في رصيد العقود الآجلة: %available% USDC. قلّل المبلغ لتغطية رسوم التداول."
+"$perps_required_deposit": "المطلوب: %required% %symbol%. المتاح: %available% %symbol%."
+"$perps_available_deposit": "المتاح: %available% %symbol%."
 "PerpsUnchanged": "أدخل مبلغًا مختلفًا لتحديث المركز."
 "PerpsPositionChanged": "تغير هذا المركز. حدّث وحاول مجددًا."
 "PerpsPositionExists": "لديك مركز بالفعل في هذا السوق. عدّل المركز الحالي."
@@ -2321,13 +2335,13 @@ $perps_open_interest_hint: "القيمة الإجمالية للعقود الم�
 "PerpsFeesAtExecution": "تُحدّد الرسوم النهائية عند التنفيذ"
 "PerpsWithdrawalPending": "تم تحديث المركز، لكن سحب USDC لم يكتمل. لا ترسل الأمر مجددًا."
 "PerpsOperationStatus": "حالة الأمر"
-"PerpsExecutionUnknown": "لم يتم تأكيد النتيجة بعد. حدّث وتحقق من مركزك والتحويل قبل اتخاذ إجراء آخر."
+"PerpsExecutionUnknown": "لم يتم تأكيد النتيجة بعد. تحقق من مركزك والتحويل قبل اتخاذ إجراء آخر."
 "PerpsProcessing": "جارٍ معالجة أمرك. قد يستغرق التحويل عبر الجسر والتسوية عدة دقائق."
 "PerpsCompleted": "اكتمل الأمر"
 "PerpsReconciled": "تم تحديث حسابك. ستظهر تفاصيل الصفقة عند توفر سجل التنفيذ."
 
 PerpsWithdrawReleased: "سحب الأموال المحررة"
-PerpsWithdrawDescription: "حوّل USDC المتاح من Hyperliquid إلى هذه المحفظة على Arbitrum. تُطبق رسوم إعادة إرسال قدرها 0.20 USDC."
+"PerpsWithdrawDescription": "حوّل USDC المتاحة من رصيد العقود الآجلة إلى هذه المحفظة على شبكة Arbitrum. تُطبق رسوم تحويل قدرها 0.20 USDC."
 PerpsPartialFill: "تم تنفيذ الأمر جزئيًا. المبلغ المنفذ موضح أدناه؛ راجع مركزك الحالي قبل تقديم أمر آخر."
 
 Receiver %blockchain% Address: عنوان %blockchain% للمتلقي
@@ -2350,7 +2364,7 @@ Could not save the image. Please try again.: تعذر حفظ الصورة. يُ�
 "$perps_funding_usdc": "تحتاج إلى ما لا يقل عن %minUSDC% USDC على Arbitrum لفتح مركز."
 "$perps_funding_usdc_increase": "تحتاج إلى ما لا يقل عن %minUSDC% USDC على Arbitrum لزيادة هذا المركز."
 "PerpsFundingGasTitle": "رصيد ETH غير كافٍ للرسوم"
-"$perps_funding_gas": "تُدفع الرسوم على Arbitrum بعملة ETH. استلم %feeETH% ETH (~%feeFiat%)."
+"$perps_funding_gas": "تُدفع الرسوم على Arbitrum بعملة ETH. استلم %feeETH% ETH (%feeFiat%)."
 "Not Enough Funds": "الرصيد غير كافٍ"
 "Unsupported Token": "رمز غير مدعوم"
 "PerpsReviewUpdated": "تم تحديث الأسعار. راجع الأمر مجددًا قبل التأكيد."
@@ -2371,8 +2385,10 @@ Could not save the image. Please try again.: تعذر حفظ الصورة. يُ�
 "PerpsBridgeFee": "رسوم الجسر"
 "PerpsFirstWithdrawalFee": "رسوم السحب الأول"
 "PerpsTotalFees": "إجمالي الرسوم بعملة USDC"
-"PerpsFeeEstimateHint": "الرسوم المميزة بعلامة ≈ تقديرية وقد تتغير عند التنفيذ. تُدفع رسوم شبكة Arbitrum بشكل منفصل بعملة ETH."
+"PerpsFeeEstimateHint": "الرسوم تقديرية وقد تتغير عند التنفيذ. تُدفع رسوم شبكة Arbitrum بشكل منفصل بعملة ETH."
 "PerpsUnallocatedCollateral": "ضمان غير مخصص"
+"PerpsReviewPositionSizeHint": "القيمة الإجمالية لمركزك مع احتساب الرافعة المالية.\n\nعلى سبيل المثال، إذا استثمرت %collateral% برافعة مالية %leverage%x، فإن حجم مركزك هو %position_size%.\n\nقد يختلف الحجم النهائي قليلًا: يقرّب السوق الحجم وينفّذ الأمر بالسعر الحالي."
+"PerpsPositionSizeEstimateHint": "حجم المركز تقديري. يقرّب السوق حجم الأمر، لذا قد يختلف حجم المركز النهائي."
 "PerpsUnallocatedCollateralHint": "قد يؤدي التقريب إلى حجم الصفقة المسموح في السوق إلى بقاء بعض USDC خارج المركز. تبقى هذه الأموال في حساب العقود الآجلة وليست رسومًا."
 "PerpsOnboardingTitle": "العقود الآجلة\nفي %app_name%!"
 "PerpsOnboardingDescription": "افتح مراكز شراء أو بيع ببضع نقرات."
@@ -2418,8 +2434,6 @@ Liked: أعجبك
 Disliked: لم يعجبك
 $agent_feedback_liked_toast: "سيجيب الوكيل بهذا الأسلوب أكثر."
 $agent_feedback_disliked_toast: "سنراجع هذا للمساعدة في تحسين الوكيل."
-$agent_voice_pause: "إيقاف التسجيل مؤقتًا"
-$agent_voice_resume: "استئناف التسجيل"
 $agent_message_copied: تم نسخ الرسالة.
 $agent_copied: "تم النسخ."
 $agent_news_empty: "لا توجد أخبار بعد"
@@ -2430,28 +2444,30 @@ $agent_chats_unavailable: "تعذر تحميل المحادثات"
 "PerpsBalanceWithdrawalTitle": "السحب إلى المحفظة"
 "PerpsWithdrawalFromHyperliquid": "من Hyperliquid"
 "PerpsWithdrawalToWallet": "إلى محفظة Arbitrum"
+"PerpsWithdrawalDestinationWallet": "إلى المحفظة"
+"PerpsWithdrawalComplete": "اكتمل السحب"
+"PerpsWithdrawalInWallet": "%amount% في محفظتك على Arbitrum."
 "PerpsBalanceWithdrawalNote": "يصل USDC إلى محفظتك على Arbitrum خلال بضع دقائق. يبقى 0.03 USDC على Hyperliquid لتغطية رسوم غاز السحب."
-"PerpsBalanceWithdrawalUpdated": "تغيّر رصيدك على Hyperliquid. راجع السحب مجددًا قبل التأكيد."
+"PerpsBalanceWithdrawalUpdated": "تغيّر رصيد العقود الآجلة. تحقّق من المبلغ قبل التأكيد."
 "PerpsWithdrawalStatus": "حالة السحب"
 "PerpsWithdrawalCompleted": "تم إرسال السحب"
 "PerpsWithdrawalOnItsWay": "USDC في طريقه إلى محفظتك على Arbitrum. قد يستغرق ذلك بضع دقائق."
 "PerpsWithdrawalProcessing": "جارٍ معالجة السحب. قد يستغرق التحويل عبر الجسر بضع دقائق."
-"PerpsWithdrawalUnknown": "لم يتم تأكيد النتيجة بعد. تحقق من رصيدك على Hyperliquid ومحفظتك قبل اتخاذ إجراء آخر."
-"PerpsAcknowledgeWithdrawalUnknown": "قد يكتمل السحب لاحقًا. تحقق أولًا من رصيدك على Hyperliquid ومحفظتك. السماح بأوامر جديدة لا يلغيه."
-"PerpsNothingToWithdraw": "لا يوجد ما يمكن سحبه من رصيدك على Hyperliquid حاليًا."
-"PerpsWithdrawalRejected": "رفضت Hyperliquid هذا السحب. يبقى USDC في رصيدك على Hyperliquid."
+"PerpsWithdrawalUnknown": "لم تُؤكَّد النتيجة بعد. تحقّق من رصيد العقود الآجلة ومحفظتك قبل المتابعة."
+"PerpsAcknowledgeWithdrawalUnknown": "قد يكتمل السحب لاحقًا. تحقّق أولًا من رصيد العقود الآجلة ومحفظتك. السماح بأوامر جديدة لا يلغي السحب."
+"PerpsNothingToWithdraw": "لا توجد حاليًا أموال قابلة للسحب من رصيد العقود الآجلة."
+"PerpsWithdrawalRejected": "رفضت Hyperliquid عملية السحب هذه. تبقى USDC في رصيد العقود الآجلة."
+"PerpsWithdrawalLeftOnBalance": "بقيت أموالك في رصيد العقود الآجلة."
 "View your assets and activity": "اعرض أصولك ونشاطك"
 "Ask AI and follow the news": "اسأل الذكاء الاصطناعي وتابع الأخبار"
 $underlying_stock: 'سهم %symbol%'
-$agent_support_requested: "طلبت المساعدة من الدعم. سيرد أحد الموظفين هنا، عادةً خلال بضع دقائق"
+$agent_support_requested: "سيرد أحد الموظفين خلال بضع دقائق"
 $agent_support_operator_joined: "انضم الدعم إلى المحادثة: %name%"
-$agent_support_closed_operator: "أغلق الدعم الطلب. سيتولى الوكيل الرد من الآن"
+$agent_support_closed_operator: "تم إغلاق طلبك"
 $agent_support_closed_inactivity: "أُغلق الطلب بعد 48 ساعة دون ردود. سيتولى الوكيل الرد من الآن"
-$agent_support_waiting: "الدعم · في انتظار أحد الموظفين"
-$agent_support_with_operator: "الدعم · %name%"
+$agent_support_waiting: "في انتظار أحد الموظفين"
 $agent_support_label: "الدعم"
-$agent_support_badge: "دعم %app_name%"
-$agent_support_placeholder: "رسالة إلى الدعم"
+$agent_support_placeholder: "رسالة"
 "PerpsStoryFinaleTitle": "هل أنت مستعد لتجربة العقود الآجلة؟"
 "PerpsStoryFinaleBody": "اختر سوقًا وافتح مراكز وتابعها مباشرةً في %app_name%!"
 "PerpsStoryViewMarkets": "عرض الأسواق"
@@ -2459,7 +2475,14 @@ Unlink Wallet: إلغاء ربط المحفظة
 Confirm Unlinking: تأكيد إلغاء الارتباط
 Domain Unlinked: تم إلغاء ربط المجال
 Drag here to add to the toolbar: اسحب هنا للإضافة إلى شريط الأدوات
-$toolbar_settings_hint: اضغط مطولًا على زر واسحبه لإعادة ترتيب الأشرطة. الزر المسحوب خارج شريط الأدوات يُزال، أما زر الحساب فينتقل إلى الشريط العلوي.
+Switch Wallet: تبديل المحفظة
+"Awaiting Resolution": "بانتظار النتيجة"
+"shares": "حصص"
+"Minimum": "الحد الأدنى"
+"End Date": "تاريخ الانتهاء"
+"Options": "الخيارات"
+"Closed": "مغلق"
+$toolbar_settings_hint: اضغط على زر لوضعه، أو على − لإزالته. اسحب زرًا لوضعه في أي مكان.
 $toolbar_full_title: شريط الأدوات ممتلئ
 $toolbar_full_hint: أزِل زرًا لإضافة زر آخر
 $send_only_chain_and_token: أرسل فقط %symbol%، %tokenSymbol% أو الأصول الأخرى المستندة إلى %chain% إلى هذا العنوان. إرسال الرموز الأخرى سيؤدي إلى الخسارة.
@@ -2500,13 +2523,12 @@ $agent_dictation_microphone_denied_device: "اسمح بالوصول إلى ال�
 "PerpsOrderNotPlaced": "لم يتم وضع الأمر. يبقى USDC المحوَّل له في رصيدك على Hyperliquid."
 $agent_feedback_support_liked_toast: "شكرًا! سيصل تقييمك إلى فريق الدعم."
 $agent_feedback_support_disliked_toast: "سيراجع فريق الدعم هذا الرد."
-$agent_support_request_message: "أريد التحدث مع شخص حقيقي"
 $agent_support_contact: "التواصل مع الدعم"
 $agent_support_confirm_title: "هل تريد استدعاء موظف الدعم؟"
-$agent_support_confirm_text: "سيطّلع موظف الدعم على هذه المحادثة وعناوين محفظتك وسيرد هنا."
-$agent_support_confirm_text_no_wallet: "سيطّلع موظف الدعم على هذه المحادثة وسيرد هنا."
+$agent_support_confirm_text: "سيطّلع موظف الدعم على هذه المحادثة وعناوين محفظتك ورموز أخطاء التطبيق الأخيرة وسيرد في هذه المحادثة."
+$agent_support_confirm_text_no_wallet: "سيطّلع موظف الدعم على هذه المحادثة ورموز أخطاء التطبيق الأخيرة وسيرد في هذه المحادثة."
 $agent_support_confirm_action: "استدعاء"
-$agent_support_rate_limited: "لقد تواصلت مع الدعم ثلاث مرات اليوم. حاول مجددًا غدًا أو راسل @mysupport على تيليجرام."
+$agent_support_rate_limited: "لقد تواصلت مع الدعم مرات كثيرة جدًا اليوم. حاول مجددًا غدًا أو راسل @mysupport على تيليجرام."
 $agent_news_digests_empty: "لا توجد ملخصات بعد"
 $agent_news_view_all: "كل الأخبار"
 $agent_news_view_digests: "الملخصات"
@@ -2523,6 +2545,252 @@ $biometric_recovery_failed: "تعذر إعداد المصادقة الحيوية
 "$perps_leverage_value": "الرافعة المالية %value%"
 "$perps_edit_action": "تعديل"
 "PerpsRequiresOwnWallet": "انتقل إلى محفظتك أو أنشئ محفظة جديدة لبدء التداول."
+$system_update_banner_title: "حان وقت تحديث %os%"
+$system_update_banner_description: "حدّث نظامك للمساعدة في حماية محفظتك"
+$system_update_title: "تحديث %os%"
+$system_update_description: "يعتمد أمان محفظتك على جهازك. تعالج Apple ثغرات النظام عبر التحديثات. وحتى تثبيتها، يبقى جهازك معرّضًا للثغرات المعروفة."
+$system_update_steps_description: "في الإعدادات، انتقل إلى عام ← تحديث البرامج."
+$system_update_macos_steps_description: "في إعدادات النظام، انتقل إلى عام ← تحديث البرامج."
+$system_update_how_update: "كيف أحدّث النظام؟"
+$system_update_wallet_safe: "كيف أحافظ على أمان محفظتي؟"
+$system_update_update_now: "التحديث الآن"
+$system_update_recent_attacks: "تعرّف على الهجمات الأخيرة على iPhone"
+$agent_support_contact_message: "التواصل مع الدعم."
+$agent_support_chat_title: "الدعم"
+"Lost access to Telegram?": "فقدت الوصول إلى Telegram؟"
+"Remove 2FA": "إزالة المصادقة الثنائية"
+"Your recovery phrase can remove Telegram confirmation. It takes 14 days.": "يمكن لعبارة الاسترداد إزالة تأكيدات Telegram. يستغرق ذلك 14 يومًا."
+"The 14-day wait is fixed by the blockchain.": "تحدد سلسلة الكتل فترة انتظار ثابتة مدتها 14 يومًا."
+"Sending is paused while you wait.": "يتوقف الإرسال مؤقتًا أثناء الانتظار."
+"Progress lives on the blockchain. Come back on any device.": "تُحفظ الحالة على سلسلة الكتل. يمكنك المتابعة من أي جهاز."
+"Start Removal": "بدء الإزالة"
+"Removal Started": "بدأت الإزالة"
+"Nothing is needed from you until the wait is over.": "لا يلزمك اتخاذ أي إجراء حتى انتهاء فترة الانتظار."
+"Ready": "جاهز"
+"Ready to Finish": "جاهز للإكمال"
+"The 14-day wait is over. Confirm once more and Telegram confirmation is gone.": "انتهت فترة الانتظار البالغة 14 يومًا. أكّد مرة أخرى لإزالة تأكيدات Telegram."
+"Request sent": "تم إرسال الطلب"
+"Funds stay locked for 14 days": "تبقى الأموال مقفلة لمدة 14 يومًا"
+"Unlocks %date%": "يُفتح القفل في %date%"
+"The wait is over": "انتهت فترة الانتظار"
+"%time% left": "الوقت المتبقي: %time%"
+"Less than a minute": "أقل من دقيقة"
+"Come back and confirm": "عُد وأكّد"
+"Removal is not automatic - you finish it here": "الإزالة ليست تلقائية — أكملها هنا"
+"Finish Removal": "إكمال الإزالة"
+"Stop Removal, Keep 2FA": "إيقاف الإزالة وإبقاء المصادقة الثنائية"
+"Removal Stopped": "تم إيقاف الإزالة"
+"Telegram confirmation stays on, and sending works again.": "تبقى تأكيدات Telegram مفعّلة ويصبح الإرسال متاحًا مجددًا."
+"You can start the removal over on %date%.": "يمكنك بدء الإزالة من جديد في %date%."
+"Did not start this removal? Someone else has your recovery phrase - move your funds to a wallet with a new one.": "لم تبدأ هذه الإزالة؟ شخص آخر يعرف عبارة الاسترداد الخاصة بك. انقل أموالك إلى محفظة بعبارة جديدة."
+"Create a New Wallet": "إنشاء محفظة جديدة"
+"2FA Removed": "تمت إزالة المصادقة الثنائية"
+"Your wallet works with the passcode and recovery phrase again.": "تعمل محفظتك مجددًا باستخدام رمز الدخول وعبارة الاسترداد."
+"Transfers, swaps and staking work as usual.": "تعمل التحويلات والمبادلات والتحصيص كالمعتاد."
+"You can connect Telegram again at any time from Security settings.": "يمكنك ربط Telegram مجددًا في أي وقت من إعدادات الأمان."
+"Continuing starts the 14-day wait.": "بالمتابعة، تبدأ فترة الانتظار البالغة 14 يومًا."
+"Continuing unlinks your Telegram account and ends the second factor.": "بالمتابعة، يُلغى ربط حسابك على Telegram ويُزال عامل المصادقة الثاني."
+"Continuing stops the countdown. Starting over becomes available in 24 hours.": "بالمتابعة، يتوقف العد التنازلي. يمكنك البدء من جديد بعد 24 ساعة."
+"Stop Removal": "إيقاف الإزالة"
+"More Info": "المزيد من المعلومات"
+"Back to Wallet": "العودة إلى المحفظة"
+"Someone started removing your 2FA": "بدأ شخص ما إزالة المصادقة الثنائية الخاصة بك"
+"2FA Removal in Progress": "إزالة المصادقة الثنائية قيد التنفيذ"
+"2FA Removal Almost Ready": "إزالة المصادقة الثنائية على وشك أن تصبح جاهزة"
+"Completes %date%. Nothing is needed from you until then.": "تنتهي في %date%. لا يلزمك اتخاذ أي إجراء حتى ذلك الحين."
+"The 14-day wait is over - finish it to unlink Telegram.": "انتهت فترة الانتظار البالغة 14 يومًا — أكمل الإزالة لإلغاء ربط Telegram."
+"Completes %date%. If this was not you, your recovery phrase is compromised - stop it now and move your funds to a new wallet.": "تنتهي في %date%. إذا لم تكن أنت من بدأها، فقد كُشفت عبارة الاسترداد الخاصة بك. أوقف الإزالة وانقل أموالك إلى محفظة جديدة."
+"The wait is over and it can be finished at any moment. If this was not you, stop it now and move your funds to a new wallet.": "انتهت فترة الانتظار ويمكن إكمال الإزالة في أي لحظة. إذا لم تكن أنت من بدأها، فأوقفها الآن وانقل أموالك إلى محفظة جديدة."
+"$mfa_recovery_not_confirmed": "تعذر تأكيد النتيجة. تحقق من حالة الاسترداد قبل المحاولة مجددًا."
+"State Unavailable": "الحالة غير متاحة"
+"The 2FA service did not answer. Check your connection and try again.": "لم تستجب خدمة المصادقة الثنائية. تحقق من اتصالك وحاول مجددًا."
+
+Service provided by %provider%: "الخدمة مقدّمة من %provider%"
+Don't show again: "عدم الإظهار مرة أخرى"
+$provider_terms_consent: "يتضمن الموافقة على %terms%."
+$provider_terms_extended: "الشروط والسياسات الموسّعة"
+Provider: "المزوّد"
+Third-Party Provider Terms: "شروط مزودي الخدمات الخارجيين"
+$swap_cex_legal_message_with_aml_screening: "بالمتابعة، أنت توافق على %terms% و%policy% وتدرك أن عناوين التحويل قد تُطابَق مع قوائم العناوين المشبوهة وفقًا لـ %aml%."
+$swap_cex_aml_screening_with_provider: "قواعد المخاطر والامتثال الخاصة بـ %provider%"
 $agent_dictation_release_to_stop: "أفلت للإيقاف"
 $agent_dictation_release_to_cancel: "أفلت للإلغاء"
 $agent_dictation_release_to_send: "أفلت للإرسال"
+$agent_support_confirm_separate_chat_text: "سيطّلع موظف الدعم على عناوين محفظتك ورموز أخطاء التطبيق الأخيرة وسيرد في محادثة منفصلة."
+$agent_support_confirm_separate_chat_text_no_wallet: "سيطّلع موظف الدعم على رموز أخطاء التطبيق الأخيرة وسيرد في محادثة منفصلة."
+Toolbars and Buttons: الأشرطة والأزرار
+Top Bar: الشريط العلوي
+Under the Card: أسفل البطاقة
+Bottom Bar: الشريط السفلي
+Not Added: غير مضافة
+$put_under_card: أسفل البطاقة
+To the Bottom Bar: إلى الشريط السفلي
+No Room: لا توجد مساحة
+On the Left: على اليسار
+On the Right: على اليمين
+$card_actions_full_title: لا توجد مساحة أسفل البطاقة
+$search_request_blocked_by_security_policy: "لا يمكن معالجة هذا الطلب بسبب سياسة الأمان"
+"Futures Balance": "رصيد العقود الآجلة"
+"$perps_funding_not_enough": "غير كافٍ"
+"PerpsBalanceHint": "رصيد USDC المتاح في حساب العقود الآجلة. لا يُستخدم في أي مركز، ويمكنك استخدامه لفتح صفقات جديدة أو سحبه."
+$agent_digest_more_below:
+  oneValue: "وخبر آخر — تجده أسفل في الموجز"
+  twoValue: "وخبران آخران — تجدهما أسفل في الموجز"
+  fewValue: "و%count% أخبار أخرى — تجدها أسفل في الموجز"
+  manyValue: "و%count% خبرًا آخر — تجدها أسفل في الموجز"
+  otherValue: "و%count% خبر آخر — تجدها أسفل في الموجز"
+$agent_news_all_caught_up: "🎉 لقد قرأت كل الجديد"
+$news_explore: "أخبار العملات المشفرة والملخصات"
+"PerpsAddingAmount": "جارٍ إضافة %amount%"
+"PerpsAddingToBalance": "إلى رصيد العقود الآجلة، عادةً خلال بضع دقائق."
+"PerpsRiskDisclosure": "Risk Disclosure"
+"PerpsRiskDisclosureDescription": "Trading futures with leverage involves risk. Your position may be liquidated, and you could lose the entire amount you put in."
+"PerpsRiskDisclosureUnderstand": "I understand the risks."
+"PerpsRiskDisclosureUSPerson": "I confirm that I am not a U.S. Person (as defined in Regulation S under the U.S. Securities Act of 1933), nor am I located in the United States, or acting on behalf of or for the account or benefit of a U.S. Person."
+"$perps_status_close_only": "العقود الآجلة محدودة في منطقتك"
+"$perps_status_restricted": "العقود الآجلة غير متاحة في منطقتك"
+"PerpsRegionCloseOnly": "فتح المراكز والإضافة إليها غير متاح في منطقتك. لا يزال بإمكانك إغلاق المراكز والسحب."
+"PerpsRegionRestricted": "تداول العقود الآجلة غير متاح في منطقتك. لا يزال بإمكانك سحب رصيد العقود الآجلة."
+"PerpsBalance": "رصيد العقود الآجلة"
+"PerpsBalanceHelp": "USDC المتاحة في حساب العقود الآجلة. لا تُستخدم في أي مركز ويمكنك استخدامها لفتح مراكز جديدة أو سحبها."
+"PerpsTooLittleToWithdraw": "الرصيد غير كافٍ للسحب"
+"PerpsTooLittleToWithdrawHelp": "يمكنك السحب إذا تجاوز الرصيد 0.25 USDC. تبلغ تكلفة السحب 0.23 USDC، منها 0.2 رسوم الجسر و0.03 رسوم الغاز. السحب الأول أعلى تكلفة، إذ تُضاف إليه رسوم لمرة واحدة."
+"PerpsPositionSizeApproximation": "قد يختلف الحجم النهائي قليلًا: يقرّب السوق الحجم وينفّذ الأمر بالسعر الحالي."
+"PerpsFromBalance": "من رصيد العقود الآجلة"
+"PerpsWithdrawalAuthorization": "السحب من رصيد العقود الآجلة إلى المحفظة"
+"PerpsWithdrawalBridgeHelp": "رسوم تحويل USDC إلى محفظتك على شبكة Arbitrum. يبقى 0.03 USDC إضافية في رصيد العقود الآجلة لتغطية رسوم الغاز."
+"PerpsReceiveToken": "استلام %token%"
+"PerpsViewOnlyTitle": "محفظة للعرض فقط"
+"PerpsViewOnlyDescription": "استورد هذه المحفظة أو انتقل إلى محفظتك لتتمكّن من التداول."
+"PerpsSwitchWalletTitle": "يلزم استخدام محفظة متعددة السلاسل"
+"PerpsSwitchWalletDescription": "انتقل إلى محفظة أخرى أو أنشئ واحدة جديدة."
+"PerpsDataOutdated": "تعذّر تحديث البيانات"
+"PerpsDataOutdatedDescription": "توقّف التداول والسحب مؤقتًا."
+"$perps_saved_at": "حُفظ %date%"
+"PerpsWithdrawalFailedTitle": "فشل السحب"
+"$perps_withdrawal_failed_status": "عاد مبلغ %amount% إلى رصيد العقود الآجلة."
+"PerpsWithdrawalNotConfirmedTitle": "لم يُؤكَّد السحب بعد"
+"PerpsWithdrawalNotConfirmedDescription": "حدّث الحالة قبل السحب مرة أخرى."
+"PerpsWithdrawalTakingLonger": "السحب يستغرق وقتًا أطول من المعتاد"
+"PerpsWithdrawalUsuallyArrives": "يصل عادةً خلال بضع دقائق."
+"$perps_withdrawing": "جارٍ سحب %amount%"
+"$perps_withdrawal_still_on_way": "ما زال مبلغ %amount% في طريقه إلى محفظتك."
+"PerpsPositionNotConfirmedTitle": "لم يُؤكَّد المركز بعد"
+"PerpsPositionNotConfirmedDescription": "حدّث الحالة قبل التداول مجددًا."
+"$perps_adding": "جارٍ إضافة %amount%"
+"PerpsAddingDescription": "إلى رصيد العقود الآجلة، عادةً خلال بضع دقائق."
+"$perps_opening_status": "جارٍ فتح %position%"
+"$perps_opening_description": "%amount% · قد يستغرق ذلك بضع دقائق."
+"$perps_open_failed_status": "تعذّر فتح %position%"
+"$perps_toast_opening": "جارٍ فتح %position%"
+"$perps_toast_opened": "تم فتح %position%"
+"$perps_toast_closing": "جارٍ إغلاق %position%"
+"$perps_toast_increasing": "جارٍ زيادة %position%"
+"$perps_toast_reducing": "جارٍ تقليص %position%"
+"PerpsToastOpenFailed": "تعذّر فتح المركز"
+"PerpsToastCloseFailed": "تعذّر إغلاق المركز"
+"PerpsToastIncreaseFailed": "تعذّرت زيادة المركز"
+"PerpsToastReduceFailed": "تعذّر تقليص المركز"
+"PerpsWithdrawalFailedNotice": "لم تكتمل عملية السحب."
+"$perps_open_failed_balance": "بقي مبلغ %amount% في رصيد العقود الآجلة."
+"$perps_feedback_position": "%leverage% %direction% %asset%"
+"$perps_toast_increased": "تمت زيادة %position%"
+"$perps_toast_reduced": "تم تقليص %position%"
+"$perps_toast_closed_pnl": "تم إغلاق المركز %pnl%"
+"PerpsTradeTakingLonger": "قد يستغرق ذلك بضع دقائق."
+"Import": "استيراد"
+"Switch": "تبديل"
+"Status": "الحالة"
+"$perps_review_updated": "**تم تحديث الأسعار**\nراجع الأمر مجددًا قبل التأكيد."
+"New to Futures?": "جديد على العقود الآجلة؟"
+"See how it works in under 1 minute.": "تعرّف على طريقة عملها في أقل من دقيقة."
+"How Futures Work": "كيف تعمل العقود الآجلة"
+"$perps_consent_feature_leverage": "تضاعف الرافعة المالية الأرباح والخسائر على حد سواء."
+"$perps_consent_feature_liquidation": "قد تتم تصفية مركزك."
+"$perps_consent_feature_availability": "تداول العقود الآجلة غير متاح في جميع المناطق."
+"Opening %leverage% %side% %asset%": "جارٍ فتح %leverage% %side% %asset%"
+"%leverage% %side% %asset% Opened": "تم فتح %leverage% %side% %asset%"
+"Position Didn't Open": "لم يُفتح المركز"
+"Closing %leverage% %side% %asset%": "جارٍ إغلاق %leverage% %side% %asset%"
+"Position Didn't Close": "لم يُغلق المركز"
+"Increasing %leverage% %side% %asset%": "جارٍ زيادة %leverage% %side% %asset%"
+"Position Didn't Increase": "لم تتم زيادة المركز"
+"Reducing %leverage% %side% %asset%": "جارٍ تقليل %leverage% %side% %asset%"
+"Position Didn't Reduce": "لم يتم تقليل المركز"
+"$perps_feedback_long": "لونغ"
+"$perps_feedback_short": "شورت"
+"$perps_review_updated_title": "تم تحديث الأسعار"
+"$perps_review_updated_message": "راجع الأمر مجددًا قبل التأكيد."
+Play: تشغيل
+Pause: إيقاف مؤقت
+"$agent_support_attach": "إرفاق صورة أو فيديو"
+"$agent_support_logs_requested": "طلب فريق الدعم سجلات التطبيق"
+"$agent_support_logs_explanation": "تحتوي السجلات على معلومات التطبيق والجهاز ومعرّفات الحسابات ونشاط التطبيق. ولا تحتوي أبدًا على عبارة الاسترداد أو المفاتيح."
+"$agent_support_logs_share": "مشاركة السجلات"
+"$agent_support_logs_shared": "تمت مشاركة السجلات"
+"$agent_support_logs_file": "ملف السجلات"
+"$agent_support_attachment_failed": "تعذّر إرفاق الملف"
+"$agent_support_logs_failed": "تعذّر تجهيز السجلات"
+"$agent_support_video": "فيديو"
+"$agent_support_video_too_large": "يمكن إرسال مقاطع فيديو حتى 25 ميغابايت"
+"$agent_support_video_failed": "تعذّر تشغيل الفيديو"
+"$agent_support_attachment_removed": "لم يعد متاحًا"
+"$agent_support_video_play": "تشغيل الفيديو"
+"$agent_support_upload_video_too_large": "حجم الفيديو أكبر من 25 ميغابايت"
+"$agent_support_upload_too_large": "الملف كبير جدًا"
+"$agent_support_upload_unsupported": "نوع الملف هذا غير مدعوم"
+"$agent_support_upload_closed": "أغلق الدعم هذه المحادثة"
+"$agent_support_upload_offline": "لا يوجد اتصال. اضغط لإعادة المحاولة"
+"$agent_support_upload_failed": "تعذّر الإرسال. اضغط لإعادة المحاولة"
+"$agent_support_upload_cancel": "إلغاء الرفع"
+No expiry: بلا انتهاء صلاحية
+Your address: عنوانك
+Scroll To Top: قم بالتمرير إلى الأعلى
+"$perps_operation_finish": "إكمال السحب"
+"$perps_operation_in_balance": "الأموال في رصيد العقود الآجلة"
+"$perps_operation_nothing_changed": "لم يتغير شيء"
+"$operation_step_deposit": "جارٍ إرسال الإيداع"
+"$operation_step_arrival": "في انتظار وصول الأموال"
+"$operation_step_authorize": "أكّد للإنهاء"
+"$operation_step_withdraw": "في الطريق"
+"$operation_step_order": "جارٍ تقديم الأمر"
+"$operation_nothing_spent": "لم يُنفق شيء"
+"$operation_check_activity": "تحقّق من نشاط المحفظة"
+"$operation_check_positions": "تحقّق من مراكزك"
+"$operation_withdrawing_title": "جارٍ سحب %amount%"
+"$operation_withdrawn_title": "تم سحب %amount%"
+"$operation_withdrawal_failed_title": "تعذّر سحب %amount%"
+"$operation_live_activity_needs_confirmation": "بحاجة إلى تأكيدك"
+"$operation_live_activity_stopped": "متوقف"
+"$operation_live_activity_open_app": "افتح التطبيق للمتابعة"
+"$perps_receive_estimate_hint": "المبلغ التقديري: %amount%. يعتمد المبلغ النهائي على السعر عند التنفيذ."
+$card_actions_full_kept_hint: بعض الأماكن تشغلها إجراءات لا يمكن لهذه المحفظة استخدامها
+"$perps_activity_partially_liquidated": "تصفية جزئية لـ %asset%"
+"Position Partially Liquidated": "تمت تصفية المركز جزئيًا"
+"$perps_partially_liquidated_title": "تم إغلاق جزء من المركز تلقائيًا."
+"$agent_support_media_warning_title": "إرسال إلى الدعم؟"
+"$agent_support_media_warning": "تأكد من أن صورك ومقاطع الفيديو لا تُظهر عبارة الاسترداد أو مفاتيحك الخاصة."
+"$agent_support_secret_phrase_warning_title": "عبارة استرداد في الرسالة"
+"$agent_support_secret_phrase_warning": "يبدو أن رسالتك تحتوي على عبارة استرداد. لن يطلبها الدعم أبدًا، وستُزال قبل الإرسال."
+"$agent_support_send_anyway": "إرسال على أي حال"
+"$agent_support_safety_notice": "لن يطلب منك الدعم أبدًا عبارة الاسترداد أو مفاتيحك الخاصة."
+"$agent_support_close": "إغلاق الطلب"
+"$agent_support_close_confirm_title": "هل تريد إغلاق الطلب؟"
+"$agent_support_close_confirm_text": "سيتوقف الدعم عن الرد في هذه الدردشة، وستذهب رسائلك التالية إلى الوكيل."
+"$agent_support_close_failed": "تعذّر إغلاق الطلب. يُرجى المحاولة مرة أخرى."
+"$agent_support_closed_user": "لقد أغلقت الطلب"
+"$agent_support_rating_title": "كيف كانت تجربتك مع الدعم؟"
+"$agent_support_rating_thanks": "شكرًا على تقييمك"
+"$shake_to_report": "هز الهاتف للإبلاغ عن مشكلة"
+"$shake_to_report_description": "هز هاتفك للإبلاغ عن مشكلة إلى الدعم مع لقطة للشاشة."
+"$agent_support_report_title": "هل تريد الإبلاغ عن مشكلة؟"
+"$agent_support_report_screenshot": "سيتم إرفاق لقطة لهذه الشاشة برسالتك. يمكنك إزالتها قبل الإرسال."
+"$agent_support_report_action": "إبلاغ"
+"$agent_support_reply_minutes": "يرد الدعم عادةً خلال %minutes% دقيقة"
+"$agent_support_back_at": "سيعود الدعم الساعة %time%"
+"$agent_support_private_key_warning_title": "مفتاح خاص في الرسالة"
+"$agent_support_private_key_warning": "يبدو أن رسالتك تحتوي على مفتاح خاص. لن يطلبه الدعم أبدًا، ومن يملكه يتحكم في محفظتك. أرسله فقط إذا كان تجزئة معاملة."
+"Current Price": "السعر الحالي"
+"$perps_current_price_hint": "سعر العلامة الحالي للأصل، الذي يُحسب منه ربح مركزك أو خسارته."
+"$perps_chart_entry": "الدخول"
+"$perps_chart_liquidation": "التصفية"

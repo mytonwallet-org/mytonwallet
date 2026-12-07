@@ -83,14 +83,14 @@ struct PerpsBalanceWithdrawalReviewView: View {
         WithPerceptionTracking {
             VStack(spacing: 20) {
                 PerpsWithdrawalSummaryView(amount: state.data.receiveAmount, caption: lang("You Receive"),
-                                           accessibilityPrefix: "perps.withdrawal")
+                                           accessibilityPrefix: "futures_withdrawal")
                 PerpsBalanceWithdrawalDetailsSection(data: state.data, note: lang("PerpsBalanceWithdrawalNote"))
                 if case .unavailable(let message) = state.data.status {
                     TradeNoticeView(title: "", message: message, isWarning: true)
-                        .accessibilityIdentifier("perps.withdrawal.unavailable")
+                        .accessibilityIdentifier("futures_withdrawal_unavailable")
                 } else if let notice = state.data.notice {
                     TradeNoticeView(title: "", message: notice, isWarning: false)
-                        .accessibilityIdentifier("perps.withdrawal.updated")
+                        .accessibilityIdentifier("futures_withdrawal_updated")
                 }
             }
             .padding(.bottom, 4)
@@ -105,7 +105,7 @@ struct PerpsBalanceWithdrawalReviewFooter: View {
         WithPerceptionTracking {
             TradeContinueButton(configuration: .init(title: .text(lang("Confirm")), isEnabled: state.canConfirm,
                                                       showLoading: state.data.status == .loading),
-                                tintColor: AirTintColor, accessibilityIdentifier: "perps.withdrawal.confirm") {
+                                tintColor: AirTintColor, accessibilityIdentifier: "futures_withdrawal_confirm") {
                 state.confirm()
             }
             .frame(height: 52)
@@ -131,7 +131,7 @@ struct PerpsBalanceWithdrawalDetailsSection: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 16)
-                .accessibilityIdentifier("perps.withdrawal.note")
+                .accessibilityIdentifier("futures_withdrawal_note")
         }
     }
 }

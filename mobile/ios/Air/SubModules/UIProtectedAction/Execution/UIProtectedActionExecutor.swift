@@ -6,6 +6,8 @@ import WalletContext
 import WalletCore
 
 private let executorLog = Log("ProtectedActionExecutor")
+/// How long a success toast's `matchesActivity` waits for the action's activity, which a chain can take seconds to report
+private let SUCCESS_TOAST_ACTIVITY_TIMEOUT: Duration = .seconds(30)
 
 @MainActor
 public enum UIProtectedActionExecutor: ProtectedActionExecuting {
@@ -55,6 +57,12 @@ public enum UIProtectedActionExecutor: ProtectedActionExecuting {
                 sources: completion.sources,
                 timeout: completion.timeout
             )
+        } else if action.confirmation.successToast?.matchesActivity != nil {
+            activityWaiter = ActivityWaiter(
+                accountId: action.account.id,
+                sources: [.local, .pendingOrConfirmed],
+                timeout: SUCCESS_TOAST_ACTIVITY_TIMEOUT
+            )
         } else {
             activityWaiter = nil
         }
@@ -67,7 +75,10 @@ public enum UIProtectedActionExecutor: ProtectedActionExecuting {
         let authorization = await AuthorizationCoordinator.authorize(
             action: action,
             on: viewController,
-            completionBehavior: action.completion.authorizationCompletionBehavior,
+            // A success toast draws from the confirmation, so it stays until the toast covers it
+            completionBehavior: action.confirmation.successToast == nil
+                ? action.completion.authorizationCompletionBehavior
+                : .keepAuthorizationForReplacement,
             authorizationUI: authorizationUI,
             isPresentationValid: { executionSession.canPresentAuthorization }
         )
@@ -150,12 +161,26 @@ public enum UIProtectedActionExecutor: ProtectedActionExecuting {
         if Task.isCancelled
             || !shouldPresentCompletion
             || didRequestCompletionCancellation
-            || !executionSession.isPresentationContextAlive {
+            || !executionSession.isPresentationContextAlive
+            // The success toast's window would stand above the lock screen
+            || (action.confirmation.successToast != nil && WalletContextManager.delegate?.isAppUnlocked == false) {
             executorLog.info("Protected action committed with completion suppressed")
             activityWaiter?.cancel()
             finishCommittedWithoutPresentation(
                 action.completion,
                 receipt: receipt,
+                authorizationUI: authorizationUI,
+                executionSession: executionSession
+            )
+            return .completed(receipt)
+        }
+
+        if let successToast = action.confirmation.successToast {
+            await finishWithSuccessToast(
+                successToast,
+                receipt: receipt,
+                action: action,
+                activityWaiter: activityWaiter,
                 authorizationUI: authorizationUI,
                 executionSession: executionSession
             )
@@ -263,6 +288,118 @@ public enum UIProtectedActionExecutor: ProtectedActionExecuting {
             }
         }
         return .completed(receipt)
+    }
+
+    /// The header goes into a toast in place of the completion's screen, and the flow closes under the toast. The toast
+    /// opens what that screen would have shown: the activity once it arrives, the replacement, the toast's own `open`, or
+    /// the activity the toast's `matchesActivity` finds once it arrives.
+    private static func finishWithSuccessToast<HeaderView: ConfirmationContent, Result: MfaProtectedActionResult>(
+        _ successToast: SuccessToast,
+        receipt: ActionSubmissionReceipt<Result>,
+        action: ProtectedAction<HeaderView, Result>,
+        activityWaiter: ActivityWaiter?,
+        authorizationUI: AuthorizationUI,
+        executionSession: ExecutionSession
+    ) async {
+        authorizationUI.beginCompletionPresentation()
+        let accountId = action.account.id
+        // The activity the action recorded, as a tap on its row in Activity opens it. It is in the store by the time of a
+        // tap as a rule, and a moment later at worst.
+        let recordedActivity: (() -> Void)? = receipt.activityIds.first.map { activityId in
+            {
+                _ = Task { @MainActor in
+                    for _ in 0..<20 {
+                        if let activity = await ActivityStore.getActivity(accountId: accountId, activityId: activityId) {
+                            AppActions.showActivityDetails(accountId: accountId, activity: activity, context: .normal)
+                            return
+                        }
+                        try? await Task.sleep(for: .milliseconds(250))
+                    }
+                }
+            }
+        }
+        let open: (() -> Void)?
+        switch action.completion {
+        case .activity(let completion):
+            open = makeActivityOpening(
+                activityWaiter,
+                receipt: receipt,
+                accountId: accountId,
+                context: completion.context.afterFlow,
+                matches: completion.matches,
+                fallbackMatches: completion.fallbackMatches
+            )
+        case .replace(let makeReplacement):
+            activityWaiter?.cancel()
+            open = recordedActivity ?? makeReplacement(receipt).map { replacement in
+                {
+                    guard let presenter = topViewController() else { return }
+                    let navigationController = WNavigationController(rootViewController: replacement.viewController)
+                    presenter.present(navigationController, animated: true, completion: replacement.animateAlongside)
+                }
+            } ?? successToast.open
+        case .dismissAuthorization, .finish, .handoff:
+            if let matchesActivity = successToast.matchesActivity {
+                open = makeActivityOpening(
+                    activityWaiter,
+                    receipt: receipt,
+                    accountId: accountId,
+                    matches: { activity, receipt in receipt.correlates(with: activity) },
+                    fallbackMatches: { activity, _ in matchesActivity(activity) }
+                )
+            } else {
+                activityWaiter?.cancel()
+                open = successToast.open ?? recordedActivity
+            }
+        }
+        let content = SuccessToastOverlay.Content(
+            header: authorizationUI.successSourceHeader,
+            headerContent: AnyView(action.confirmation.headerView),
+            // A remembered passcode or biometrics skip the passcode screen, and the flow's own screen is on top instead
+            screen: authorizationUI.successScreen ?? topViewController()?.view,
+            colors: successToast.colors,
+            title: successToast.title,
+            toast: AnyView(action.confirmation.headerView.toastRepresentation),
+            accessibilityLabel: successToast.title ?? action.confirmation.title
+        )
+        Haptics.play(.success)
+        await SuccessToastOverlay.play(content, onCovered: {
+            finishCommittedWithoutPresentation(
+                action.completion,
+                receipt: receipt,
+                authorizationUI: authorizationUI,
+                executionSession: executionSession
+            )
+        }, onTap: open)
+    }
+
+    /// What a tap on the toast does for an activity that comes after the toast: opens it as a tap on its row in Activity
+    /// does, once the waiter finds it, as the screen of details waited for it
+    private static func makeActivityOpening<Result: MfaProtectedActionResult>(
+        _ activityWaiter: ActivityWaiter?,
+        receipt: ActionSubmissionReceipt<Result>,
+        accountId: String,
+        context: ActivityDetailsContext = .normal,
+        matches: @escaping (ApiActivity, ActionSubmissionReceipt<Result>) -> Bool,
+        fallbackMatches: ((ApiActivity, ActionSubmissionReceipt<Result>) -> Bool)?
+    ) -> () -> Void {
+        let activity = Task { @MainActor () -> ApiActivity? in
+            guard let activityWaiter else { return nil }
+            if case .activity(let activity) = await activityWaiter.wait(
+                receipt: receipt,
+                matches: matches,
+                fallbackMatches: fallbackMatches
+            ) {
+                return activity
+            }
+            return nil
+        }
+        return {
+            Task { @MainActor in
+                guard let activity = await activity.value else { return }
+                AppActions.showActivityDetails(accountId: accountId, activity: activity, context: context)
+            }
+        }
     }
 
     private static func finishCommittedWithoutPresentation<Result: MfaProtectedActionResult>(

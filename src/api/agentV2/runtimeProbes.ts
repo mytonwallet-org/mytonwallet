@@ -3,9 +3,12 @@ import type {
   AgentAvailabilityResponseV2,
   AgentHintPoolResponseV2,
   AgentProblemReportCapabilityV1,
+  AgentSupportReplyTimeV1,
   AgentUserQuotaResponseV2,
 } from './protocol/types';
-import type { AgentV2ClientUpdate, AgentV2Hints } from './types';
+import type {
+  AgentV2ClientUpdate, AgentV2Hints, AgentV2SupportAttachmentsStatus, AgentV2SupportHandoffStatus,
+} from './types';
 import type { AgentV2WalletSession } from './walletSession';
 
 import { logDebugError } from '../../util/logs';
@@ -37,6 +40,10 @@ export class AgentV2RuntimeProbes {
   private hintPool?: { response: AgentHintPoolResponseV2; expiresAt: number };
   private hintPoolPromise?: Promise<AgentHintPoolResponseV2>;
   private problemReportStatus: AgentProblemReportCapabilityV1['status'] = 'disabled';
+  // An unsuccessful refresh preserves the last reported support handoff status
+  private supportHandoffStatus?: AgentV2SupportHandoffStatus;
+  private supportAttachmentsStatus?: AgentV2SupportAttachmentsStatus;
+  private supportReplyTime?: AgentSupportReplyTimeV1;
   private hasAvailability = false;
   private availabilityPromise?: Promise<void>;
   private availabilityTimer?: ReturnType<typeof setTimeout>;
@@ -54,6 +61,9 @@ export class AgentV2RuntimeProbes {
     this.hintPool = undefined;
     this.hintPoolPromise = undefined;
     this.problemReportStatus = 'disabled';
+    this.supportHandoffStatus = undefined;
+    this.supportAttachmentsStatus = undefined;
+    this.supportReplyTime = undefined;
     this.clearAvailability();
     this.clearUserQuota();
   }
@@ -71,7 +81,10 @@ export class AgentV2RuntimeProbes {
       await this.ensureFeatureCapabilities(trace);
       this.assertActive();
       if (this.dependencies.walletSession.snapshot().host !== host) continue;
-      const { capabilities, walletContext } = this.dependencies.walletSession.buildContext();
+      // The hints are picked here by what the wallet can do, and nothing of it is sent
+      const { capabilities, walletContext } = this.dependencies.walletSession.buildContext({
+        isAgentConsentAccepted: true,
+      });
       const supportsWalletRead = walletContext.mode === 'wallet'
         && this.dependencies.walletSession.isWalletQueryAvailable();
       const supportsReceiveAction = capabilities.supportedActions.includes('receive');
@@ -118,6 +131,9 @@ export class AgentV2RuntimeProbes {
       this.assertActive();
       this.dependencies.walletSession.updateFeatureCapabilities(result);
       this.problemReportStatus = result.problemReport.status;
+      this.supportHandoffStatus = result.supportHandoff?.status;
+      this.supportAttachmentsStatus = result.supportAttachments?.status;
+      this.supportReplyTime = result.supportHandoff?.replyTime;
       if (result.walletQuery.status === 'available' && !this.dependencies.walletSession.isWalletQueryAvailable()) {
         logDebugError('AgentV2 wallet filter catalog differs from the server; wallet reads are off');
       }
@@ -148,6 +164,18 @@ export class AgentV2RuntimeProbes {
 
   isProblemReportAvailable() {
     return this.problemReportStatus === 'available';
+  }
+
+  getSupportHandoffStatus() {
+    return this.supportHandoffStatus;
+  }
+
+  getSupportAttachmentsStatus() {
+    return this.supportAttachmentsStatus;
+  }
+
+  getSupportReplyTime() {
+    return this.supportReplyTime;
   }
 
   /** The next check asks the server again instead of answering from the cache */
@@ -233,7 +261,7 @@ export class AgentV2RuntimeProbes {
       if (this.lifecycleController.signal.aborted) return;
       this.userQuotaTimer = undefined;
       this.applyUserQuota({
-        protocolVersion: 3,
+        protocolVersion: 4,
         quota: {
           limit: quota.limit,
           used: 0,
@@ -293,7 +321,7 @@ export class AgentV2RuntimeProbes {
   applyLocalCapacityFailure(resetAt?: number) {
     this.availabilityGeneration += 1;
     this.applyAvailability({
-      protocolVersion: 3,
+      protocolVersion: 4,
       state: 'capacity_exhausted',
       ...(resetAt ? { resetAt: new Date(resetAt).toISOString() } : {}),
     });

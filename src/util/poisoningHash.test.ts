@@ -121,5 +121,34 @@ describe('Test poison address attack', () => {
       updatePoisoningCacheFromActivities([approval]);
       expect(getIsTransactionWithPoisoning(validActivity)).toBe(false);
     });
+
+    it('knows the address of a Futures deposit once the chain confirms it, while the exchange still works', () => {
+      const deposit = makeMockTransactionActivity({
+        timestamp: TIMESTAMP_1,
+        amount: LARGE_AMOUNT,
+        fromAddress: OWN_ADDRESS,
+        toAddress: VALID_ADDRESS_1,
+        isIncoming: false,
+        status: 'completed',
+        type: 'perps_deposit',
+        extra: {
+          perpsDeposit: {
+            swapId: 'a16d2003', depositAddress: VALID_ADDRESS_1, backendSwapId: '4242', status: 'pending',
+          },
+        },
+      });
+
+      updatePoisoningCacheFromActivities([deposit]);
+
+      const mimic = makeMockTransactionActivity({
+        timestamp: TIMESTAMP_2,
+        amount: MEDIUM_AMOUNT,
+        fromAddress: SCAM_ADDRESS_1,
+        toAddress: OWN_ADDRESS,
+        isIncoming: true,
+      });
+
+      expect(getIsTransactionWithPoisoning(mimic)).toBe(true);
+    });
   });
 });

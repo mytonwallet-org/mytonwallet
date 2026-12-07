@@ -369,9 +369,9 @@ function validateUniqueStringArray(value: unknown, path: string) {
 
 function validateAssetSelector(value: unknown, path: string) {
   const result = object(value, path);
-  strictKeys(result, path, ['slug', 'chain', 'tokenAddress', 'symbol']);
+  strictKeys(result, path, ['tokenId', 'chain', 'tokenAddress', 'symbol']);
   if (!Object.values(result).some((item) => item !== undefined)) fail(path);
-  if (result.slug !== undefined) boundedString(result.slug, `${path}.slug`, 1, 128);
+  if (result.tokenId !== undefined) boundedString(result.tokenId, `${path}.tokenId`, 1, 128);
   if (result.chain !== undefined) boundedString(result.chain, `${path}.chain`, 1, 32);
   if (result.tokenAddress !== undefined) {
     boundedString(result.tokenAddress, `${path}.tokenAddress`, 1, 256);
@@ -456,7 +456,7 @@ export function decodeAgentV2ToolResultAck(value: unknown): AgentToolResultAckV2
   literal(result.accepted, true, '$.accepted');
   const duplicate = result.duplicate === undefined ? undefined : boolean(result.duplicate, '$.duplicate');
   return {
-    protocolVersion: 3,
+    protocolVersion: 4,
     runId,
     toolCallId,
     clientToolResultId,

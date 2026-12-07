@@ -19,7 +19,7 @@ public enum WalletCoreUniversalSearchFactory {
             WalletCoreFuturesSearchSource(),
             WalletCoreFuturesPositionSearchSource(),
             WalletCoreSearchInteractionSource(),
-        ]
+        ] + UniversalSearchSourceAddons.hooks.all.flatMap { $0.makeSources() }
     }
 
     public static func makeCoordinator(

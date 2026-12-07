@@ -227,7 +227,7 @@ private func parseTonInvoiceUrl(_ url: URL) -> Deeplink? {
         amount: parsedWalletURL.amount,
         comment: parsedWalletURL.comment,
         binaryPayload: parsedWalletURL.bin,
-        token: parsedWalletURL.token ?? TONCOIN_SLUG,
+        token: parsedWalletURL.token.map(LegacyTokenReference.resolve) ?? TONCOIN_TOKEN_ID,
         jetton: parsedWalletURL.jetton,
         stateInit: parsedWalletURL.stateInit
     )
@@ -280,6 +280,40 @@ private func parseMtwUrl(_ url: URL) -> Deeplink? {
         return nil
         #endif
 
+    case "e2e-reset-provider-terms":
+        #if DEBUG
+        return isUniversalLink ? nil : .e2eResetProviderTerms
+        #else
+        return nil
+        #endif
+
+    case "e2e-scan-result":
+        #if DEBUG
+        guard !isUniversalLink else { return nil }
+        let data = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "data" })?.value
+        return data.flatMap { $0.isEmpty ? nil : .e2eScanResult(data: $0) }
+        #else
+        return nil
+        #endif
+
+    case "e2e-send-token":
+        #if DEBUG
+        guard !isUniversalLink else { return nil }
+        let queryItems = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func readQuery(_ name: String) -> String? {
+            queryItems.first(where: { $0.name == name })?.value?.nilIfEmpty
+        }
+        return .e2eSendToken(
+            account: readQuery("account"),
+            tokenId: readQuery("token"),
+            amount: readQuery("amount").flatMap { Double($0) },
+            recipient: readQuery("recipient"),
+            comment: readQuery("comment")
+        )
+        #else
+        return nil
+        #endif
+
     case "wc":
         return parseWalletConnectWrapperUrl(url)
         
@@ -293,19 +327,19 @@ private func parseMtwUrl(_ url: URL) -> Deeplink? {
                     if queryItem.name == "amountIn", !value.isEmpty, let amountValue = Double(value) {
                         amountIn = amountValue
                     } else if queryItem.name == "in", !value.isEmpty {
-                        from = value
+                        from = LegacyTokenReference.resolve(value)
                     } else if queryItem.name == "out", !value.isEmpty {
-                        to = value
+                        to = LegacyTokenReference.resolve(value)
                     }
                 }
             }
         }
         if url.host == "buy-with-crypto" {
-            if to == nil, from != "toncoin" {
-                to = "toncoin"
+            if to == nil, from != TONCOIN_TOKEN_ID {
+                to = TONCOIN_TOKEN_ID
             }
             if from == nil {
-                from = TRON_USDT_SLUG
+                from = TRON_USDT_TOKEN_ID
             }
         }
         return .swap(from: from, to: to, amountIn: amountIn)
@@ -396,8 +430,7 @@ private func parseMtwUrl(_ url: URL) -> Deeplink? {
             let tokenAddress = pathComponents[1]
             return .tokenAddress(chain: chain, tokenAddress: tokenAddress)
         } else if pathComponents.count == 1 {
-            let slug = pathComponents[0]
-            return .tokenSlug(slug: slug)
+            return .tokenId(tokenId: LegacyTokenReference.resolve(pathComponents[0]))
         } else {
             return nil
         }
@@ -456,7 +489,7 @@ private func parseSendUrl(_ url: URL) -> Deeplink? {
     var amount: BigInt?
     var comment: String?
     var binaryPayload: String?
-    var tokenSlug: String?
+    var tokenId: String?
     var stateInit: String?
 
     for item in queryItems {
@@ -469,7 +502,7 @@ private func parseSendUrl(_ url: URL) -> Deeplink? {
         case "bin":
             binaryPayload = value
         case "token":
-            tokenSlug = value
+            tokenId = LegacyTokenReference.resolve(value)
         case "init", "stateInit":
             stateInit = value
         default:
@@ -483,7 +516,7 @@ private func parseSendUrl(_ url: URL) -> Deeplink? {
         amount: amount,
         comment: comment,
         binaryPayload: binaryPayload,
-        tokenSlug: tokenSlug,
+        tokenId: tokenId,
         stateInit: stateInit
     )
 }

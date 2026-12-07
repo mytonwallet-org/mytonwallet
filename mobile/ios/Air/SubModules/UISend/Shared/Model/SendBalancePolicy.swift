@@ -20,7 +20,7 @@ struct TokenSendBalanceEvaluation: Equatable, Sendable {
 struct SendBalancePolicy {
     static func evaluate(
         tokenBalance: BigInt?,
-        tokenSlug: String,
+        tokenId: String,
         isNativeToken: Bool,
         nativeTokenBalance: BigInt?,
         transferAmount: BigInt?,
@@ -32,7 +32,7 @@ struct SendBalancePolicy {
     ) -> TokenSendBalanceEvaluation {
         let status = evaluate(
             tokenBalance: tokenBalance,
-            tokenSlug: tokenSlug,
+            tokenId: tokenId,
             isNativeToken: isNativeToken,
             nativeTokenBalance: nativeTokenBalance,
             transferAmount: transferAmount,
@@ -42,7 +42,7 @@ struct SendBalancePolicy {
         )
         let displayedStatus = evaluate(
             tokenBalance: tokenBalance,
-            tokenSlug: tokenSlug,
+            tokenId: tokenId,
             isNativeToken: isNativeToken,
             nativeTokenBalance: nativeTokenBalance,
             transferAmount: transferAmount,
@@ -58,7 +58,7 @@ struct SendBalancePolicy {
 
     static func evaluate(
         tokenBalance: BigInt?,
-        tokenSlug: String,
+        tokenId: String,
         nativeTokenBalance: BigInt?,
         transferAmount: BigInt?,
         fullFee: MFee.FeeTerms?,
@@ -73,7 +73,7 @@ struct SendBalancePolicy {
         }
         let maximumAmount = getMaxTransferAmount(.init(
             tokenBalance: tokenBalance,
-            tokenSlug: tokenSlug,
+            tokenId: tokenId,
             fullFee: fullFee,
             canTransferFullBalance: canTransferFullBalance
         ))
@@ -104,7 +104,7 @@ struct SendBalancePolicy {
 
     private static func evaluate(
         tokenBalance: BigInt?,
-        tokenSlug: String,
+        tokenId: String,
         isNativeToken: Bool,
         nativeTokenBalance: BigInt?,
         transferAmount: BigInt?,
@@ -121,7 +121,7 @@ struct SendBalancePolicy {
         let fullFee = explainedFee?.fullFee
         let maximumAmount = getMaxTransferAmount(.init(
             tokenBalance: tokenBalance,
-            tokenSlug: tokenSlug,
+            tokenId: tokenId,
             fullFee: fullFee?.terms,
             canTransferFullBalance:
                 explainedFee?.canTransferFullBalance ?? false

@@ -53,7 +53,7 @@ struct LifiSwapTests {
         try JSONDecoder().decode(ApiSwapDexEstimateResponse.self, from: Data("""
         {
           "route":"dex", "chain":"ethereum", "dexRouterLabel":"lifi",
-          "from":"eth", "to":"\(BASE_SLUG)", "fromAmount":"1", "toAmount":"0.99", "toMinAmount":"0.98",
+          "from":"ethereum:native", "to":"\(BASE_TOKEN_ID)", "fromAmount":"1", "toAmount":"0.99", "toMinAmount":"0.98",
           "impact":0.1, "dieselStatus":"not-available", "networkFee":"0.01", "realNetworkFee":"0.005",
           "swapFee":"0", "swapFeePercent":0, "ourFee":"0", "ourFeePercent":0, "needsApprove":true
         }
@@ -67,7 +67,7 @@ struct LifiSwapTests {
                 .ethereum: AccountChain(address: "0xsender"),
                 .base: AccountChain(address: "0xrecipient"),
             ]),
-            balances: [ETH_SLUG: TokenAmount.fromDouble(1, .ETH).amount]
+            balances: [ETH_TOKEN_ID: TokenAmount.fromDouble(1, .ETH).amount]
         )
     }
 }

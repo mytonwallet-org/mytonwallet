@@ -1,6 +1,6 @@
 //
 //  WalletBridge.swift
-//  MyTonWallet
+//  MyWallet
 //
 //  Created by Sina on 3/19/24.
 //

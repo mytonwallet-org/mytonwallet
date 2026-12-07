@@ -89,7 +89,7 @@
    "normalizedAddress": "EQCZWfDlsE0L_aO7HJKFdWW4nZqOM2bz7CPmmrWJOUJDK_2C",
    "amount": "bigint:30000000",
    "status": "completed",
-   "slug": "toncoin",
+   "tokenId": "toncoin",
    "metadata": {}
   },
   {
@@ -104,7 +104,7 @@
    "normalizedAddress": "EQCZWfDlsE0L_aO7HJKFdWW4nZqOM2bz7CPmmrWJOUJDK_2C",
    "amount": "bigint:-40000000",
    "status": "completed",
-   "slug": "toncoin",
+   "tokenId": "toncoin",
    "shouldLoadDetails": true,
    "metadata": {}
   },
@@ -120,7 +120,7 @@
    "normalizedAddress": "EQCZWfDlsE0L_aO7HJKFdWW4nZqOM2bz7CPmmrWJOUJDK_2C",
    "amount": "bigint:-100000000000",
    "status": "completed",
-   "slug": "ton-eqavlwfdxg",
+   "tokenId": "ton-eqavlwfdxg",
    "shouldHide": false,
    "extra": {
     "queryId": "5600396404825546385"
@@ -143,7 +143,7 @@
     "name": "Pavel Durov"
    },
    "status": "completed",
-   "slug": "toncoin",
+   "tokenId": "toncoin",
    "comment": "Hello!",
    "shouldLoadDetails": true
   },
@@ -159,7 +159,7 @@
    "normalizedAddress": "EQDblBmVhYA7El2pBcViUpRJvbtf4IoygDdSIMFrvQPoHgHt",
    "amount": "bigint:100000000",
    "status": "completed",
-   "slug": "toncoin",
+   "tokenId": "toncoin",
    "comment": "test",
    "metadata": {}
   },
@@ -211,7 +211,7 @@
    "normalizedAddress": "EQB3vcDjZAjOL9MOywkMInw25TKPkalVO7xS-BhjFYIssIOz",
    "amount": "bigint:230294883",
    "status": "completed",
-   "slug": "toncoin",
+   "tokenId": "toncoin",
    "shouldHide": false,
    "extra": {},
    "metadata": {}
@@ -228,7 +228,7 @@
    "normalizedAddress": "EQDblBmVhYA7El2pBcViUpRJvbtf4IoygDdSIMFrvQPoHgHt",
    "amount": "bigint:1000000",
    "status": "completed",
-   "slug": "ton-eqcxe6mutq",
+   "tokenId": "ton-eqcxe6mutq",
    "shouldHide": false,
    "extra": {
     "queryId": "10857665798865441743"
@@ -247,7 +247,7 @@
    "normalizedAddress": "EQDblBmVhYA7El2pBcViUpRJvbtf4IoygDdSIMFrvQPoHgHt",
    "amount": "bigint:-99387333",
    "status": "completed",
-   "slug": "toncoin",
+   "tokenId": "toncoin",
    "shouldLoadDetails": true,
    "metadata": {}
   },
@@ -266,7 +266,7 @@
     "name": "enenf.t.me"
    },
    "status": "completed",
-   "slug": "toncoin"
+   "tokenId": "toncoin"
   },
   {
    "kind": "transaction",
@@ -283,7 +283,7 @@
     "name": "enenf.t.me"
    },
    "status": "completed",
-   "slug": "toncoin",
+   "tokenId": "toncoin",
    "shouldLoadDetails": true
   },
   {
@@ -301,7 +301,7 @@
     "name": "enenf.t.me"
    },
    "status": "completed",
-   "slug": "toncoin"
+   "tokenId": "toncoin"
   }
  ]
 }

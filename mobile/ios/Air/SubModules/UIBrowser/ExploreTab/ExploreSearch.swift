@@ -1,6 +1,6 @@
 //
 //  ExploreSearch.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by nikstar on 27.10.2025.
 //

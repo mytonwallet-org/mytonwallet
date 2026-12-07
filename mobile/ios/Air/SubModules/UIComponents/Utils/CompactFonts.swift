@@ -58,7 +58,7 @@ private struct CompactSystemFont: @unchecked Sendable {
         self.fallbackDesign = fallbackDesign
         descriptor = Self.loadDescriptor(file: file, name: name, opticalSize: opticalSize)
         if descriptor == nil {
-            Logger(subsystem: "org.mytonwallet", category: "CompactFonts")
+            Logger(subsystem: "io.mywallet", category: "CompactFonts")
                 .error("System font \(name, privacy: .public) unavailable; using fallback")
         }
     }

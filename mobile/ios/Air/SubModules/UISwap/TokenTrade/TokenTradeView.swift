@@ -28,14 +28,14 @@ final class TokenTradeView: NativeTradeEntryView {
         self.model = model
         super.init(method: TokenTradeMethodButton(isBuying: model.isBuying),
                    controls: TokenTradeInputControls(model: model, continueAction: continueAction),
-                   keypadAccessibilityPrefix: "tokenTrade")
+                   keypadAccessibilityPrefix: "token_trade")
         [feePresence, impactPresence, hintPresence].forEach { amountCard.addSubview($0) }
         amountField.onChange = { [weak model] in model?.userEditedInput($0) }
         conversion.addAction(UIAction { [weak model] _ in model?.toggleUnit() }, for: .touchUpInside)
         method.addAction(UIAction { _ in selectMethod() }, for: .touchUpInside)
         fee.onSizeChange = { [weak self] in self?.updateLayout(animated: true) }
-        impact.accessibilityIdentifier = "tokenTrade.impactWarning"
-        hint.accessibilityIdentifier = "tokenTrade.hint"
+        impact.accessibilityIdentifier = "token_trade_impact_warning"
+        hint.accessibilityIdentifier = "token_trade_hint"
         observe { [weak self] in self?.refreshContent() }
         observe { [weak self] in self?.refreshCardMaximum() }
     }
@@ -58,13 +58,13 @@ final class TokenTradeView: NativeTradeEntryView {
         keypad.updateDelete(isEnabled: !model.input.text.isEmpty)
         let conversionText = isTokenAmount
             ? model.typedTokenAmount.convertTo(currency, exchangeRate: model.price).formatted(.baseCurrencyEquivalent)
-            : model.displayedTokenAmount.formatted(.defaultAdaptive)
+            : model.displayedTokenAmount.formatted(.none, maxDecimals: 2, roundHalfUp: false)
         conversion.update(text: conversionText, isTokenAmount: isTokenAmount, isStale: model.isConversionAmountStale,
                           isEnabled: model.price > 0, animated: animated)
         method.update(token: model.paymentToken, currency: model.cardCurrency, amountText: model.methodAmountText,
                       symbolText: model.methodSymbol, isStale: model.isMethodAmountStale, animated: animated)
         let sellingToken = model.swap.input.sellingToken
-        let nativeToken = sellingToken.flatMap { TokenStore.getToken(slug: $0.nativeTokenSlug) }
+        let nativeToken = sellingToken.flatMap { TokenStore.getToken(tokenId: $0.nativeTokenId) }
         let displayedFee = model.fee
         hasFee = displayedFee != nil && sellingToken != nil && nativeToken != nil
         fee.update(fee: displayedFee, sellingToken: sellingToken, nativeToken: nativeToken,
@@ -156,10 +156,10 @@ final class TokenTradeInputControls: UIView {
 
     init(model: TokenTradeModel, continueAction: @escaping () -> Void) {
         self.model = model
-        controls = NativeTradeInputControls(percentages: [25, 50, 100], accessibilityPrefix: "tokenTrade",
+        controls = NativeTradeInputControls(percentages: [25, 50, 100], accessibilityPrefix: "token_trade",
             onFraction: { [weak model] in model?.useFraction($0) }, onContinue: continueAction)
         super.init(frame: .zero)
-        controls.continueButton.button.accessibilityIdentifier = "tokenTrade.continue"
+        controls.continueButton.button.accessibilityIdentifier = "token_trade_continue"
         addSubview(controls)
         observe { [weak self] in self?.update() }
     }

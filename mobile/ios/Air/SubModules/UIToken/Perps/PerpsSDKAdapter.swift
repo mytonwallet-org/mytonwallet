@@ -39,31 +39,75 @@ import WalletContext
               canTrade: available, tradingUnavailableReason: available ? nil : unavailableReason)
     }
 
+    /// `canClose` is `canTrade` unless the region allows closing alone
     public static func position(_ position: ApiPerpsAccountPosition, asset: ApiPerpsAsset,
-                                fills: [ApiPerpsFill], canTrade: Bool, history: [[Double]]? = nil,
+                                fills: [ApiPerpsFill], canTrade: Bool, canClose: Bool? = nil, history: [[Double]]? = nil,
                                 tradingUnavailableReason: String? = nil) -> PerpsPositionDisplayData {
         let market = market(asset, canTrade: canTrade, history: history, tradingUnavailableReason: tradingUnavailableReason)
         let recent = fills.filter { $0.coin == asset.name }
-        let openedAt = recent.first.flatMap {
-            $0.positionSize != nil && $0.positionSize == position.size && $0.positionSide == position.side
-                ? $0.positionOpenedAt : nil
+        let openedAt = recent.first(where: { $0.status != "failed" }).flatMap { newest -> Int64? in
+            guard let newestSizeAfter = decimal(newest.resolvedSizeAfter), let positionSize = decimal(position.size),
+                  abs(newestSizeAfter) == abs(positionSize), newest.positionSide == position.side,
+                  newest.eventKind != .opened || isEntryPrice(newest.px, position.raw.entryPx) else { return nil }
+            return newest.positionOpenedAt
         }
         let historyFills = openedAt.map { start in recent.filter { $0.positionOpenedAt == start } } ?? recent
-        var profitLoss = PerpsFormatting.profitLoss(position.raw.unrealizedPnl)
-        let profitLossAmount = PerpsFormatting.usd(position.raw.unrealizedPnl)
-        if let ratio = position.returnOnEquity.flatMap(Double.init), ratio.isFinite, profitLossAmount.optionalAmount != nil {
-            profitLoss.text = formatPercent(ratio) + " · " + profitLossAmount.formatted(.baseCurrencyEquivalent, showMinus: false)
+        var profitLoss = PerpsFormatting.profitLoss(position.raw.unrealizedPnl, isRounded: true)
+        let profitLossAmount = PerpsFormatting.roundedUsd(position.raw.unrealizedPnl)
+        // The hero's arrow tells a profit from a loss, so its figures go without a sign, as on Classic
+        if profitLossAmount.optionalAmount != nil {
+            let amount = profitLossAmount.formatted(.baseCurrencyEquivalent, showMinus: false)
+            if let ratio = position.returnOnEquity.flatMap(Double.init), ratio.isFinite {
+                profitLoss.text = formatPercent(ratio, showPlus: false, showMinus: false) + " · " + amount
+            } else {
+                profitLoss.text = amount
+            }
         }
         var data = PerpsPositionDisplayData(id: position.id, market: market,
               direction: position.side, leverage: position.raw.leverage.value,
-              equity: PerpsFormatting.usd(position.equity), profitLoss: profitLoss,
-              invested: PerpsFormatting.money(position.collateral), entryPrice: PerpsFormatting.money(position.raw.entryPx),
+              equity: PerpsFormatting.roundedUsd(position.equity), profitLoss: profitLoss,
+              invested: PerpsFormatting.roundedMoney(position.collateral), entryPrice: PerpsFormatting.money(position.raw.entryPx),
+              currentPrice: PerpsFormatting.money(asset.context.markPx),
               liquidationPrice: position.raw.liquidationPx.map { PerpsFormatting.money($0) },
-              positionSize: PerpsFormatting.money(position.raw.positionValue) + " · " + PerpsFormatting.quantity(position.size, symbol: asset.symbol),
-              fundingPayments: PerpsFormatting.profitLoss(position.funding),
+              positionSize: PerpsFormatting.roundedMoney(position.raw.positionValue) + " · " + PerpsFormatting.quantity(position.size, symbol: asset.symbol),
+              fundingPayments: PerpsFormatting.profitLoss(position.funding, isRounded: true),
               activities: historyFills.map { PerpsTradeActivity(fill: $0, asset: asset) })
         if openedAt == nil { data.activityTitle = lang("Recent Market Activity") }
+        data.chartOverlay = PerpsPositionChartOverlay(
+            trades: openedAt == nil ? [] : historyFills.compactMap { fill -> PerpsPositionChartOverlay.Trade? in
+                guard fill.status != "failed", let price = fill.px.flatMap(Double.init) else { return nil }
+                return PerpsPositionChartOverlay.Trade(id: fill.id, timestamp: Double(fill.time) / 1000, price: price,
+                                                       direction: direction(of: fill))
+            },
+            entryPrice: position.raw.entryPx.flatMap(Double.init),
+            liquidationPrice: position.raw.liquidationPx.flatMap(Double.init)
+        )
+        data.canClose = (canClose ?? canTrade) && asset.tradingAvailability?.isAvailable == true
+        data.isNearLiquidation = position.isNearLiquidation == true
+        #if DEBUG
+        if PerpsDemo.shared.isLiquidationRiskForced { data.isNearLiquidation = true }
+        #endif
         return data
+    }
+
+    /// A history that lags behind may end with the opening of a closed position of the same size, at another price.
+    /// The history keeps prices to six decimals.
+    private static func isEntryPrice(_ price: String?, _ entryPrice: String?) -> Bool {
+        guard let price = decimal(price), let entryPrice = decimal(entryPrice) else { return false }
+        return abs(price - entryPrice) <= abs(entryPrice) * entryPriceTolerance + historyPriceStep
+    }
+
+    private static let entryPriceTolerance: Decimal = 0.0001
+    private static let historyPriceStep: Decimal = 0.000001
+
+    private static func direction(of fill: ApiPerpsFill) -> PerpsPositionChartOverlay.Trade.Direction {
+        guard fill.eventKind != .liquidated, fill.isPartialLiquidation != true else { return .liquidation }
+        let addsToPosition = fill.eventKind == .opened || fill.eventKind == .increased
+        return addsToPosition == (fill.positionSide == .long) ? .buy : .sell
+    }
+
+    private static func decimal(_ value: String?) -> Decimal? {
+        value.flatMap { Decimal(string: $0, locale: Locale(identifier: "en_US_POSIX")) }
     }
 
     public static func order(asset: ApiPerpsAsset, account: MAccount, side: PerpsTradeDirection,
@@ -101,7 +145,7 @@ import WalletContext
                                          },
                                          liquidationPrice: (quote?.liquidationPrice ?? position.raw.liquidationPx).map { PerpsFormatting.money($0) })
             if input.amount == current {
-                data.positionSize = PerpsFormatting.money(position.raw.positionValue)
+                data.positionSize = PerpsFormatting.roundedMoney(position.raw.positionValue)
                 data.conversion = PerpsFormatting.quantity(position.size, symbol: asset.symbol)
             }
         }
@@ -109,18 +153,28 @@ import WalletContext
             // A reduction releases its margin to the wallet; the selected funding stays for a later increase.
             if quote.kind == "reduce" { data.paymentToken = usdc }
             data.status = quote.kind == "unchanged" ? .idle : .ready
-            data.positionSize = PerpsFormatting.money(quote.notional)
-            data.paymentAmount = quote.kind == "unchanged" ? nil
-                : quote.receiveStatus == .pending ? quote.estimatedReceiveAmount.map { "≈ " + $0 } : quote.paymentAmount
+            data.positionSize = PerpsFormatting.roundedMoney(quote.notional)
+            if quote.kind != "unchanged" {
+                let format = DecimalAmountFormatStyle<ApiToken>(preset: .defaultAdaptive, showSymbol: false)
+                if quote.funding == .nearIntents, let origin = quote.nearIntents {
+                    data.paymentToken = payToken(input.deposit ?? depositAsset(origin))
+                    data.paymentAmount = PerpsFormatting.formatAmount(origin.amountIn, in: data.paymentToken, format: format)
+                } else {
+                    data.paymentAmount = quote.receiveStatus == .pending
+                        ? quote.estimatedReceiveAmount.map { PerpsFormatting.formatAmount($0, in: data.paymentToken, format: format, isRounded: true) }
+                        : PerpsFormatting.formatAmount(quote.chargedAmount, in: data.paymentToken, format: format)
+                }
+            }
             data.conversion = PerpsFormatting.quantity(quote.size, symbol: asset.symbol)
-            // A balance-funded order crosses no bridge.
-            data.bridgeFee = quote.funding == .balance ? nil : PerpsFormatting.money(quote.estimatedFees?.bridge ?? quote.bridgeFee)
-            data.tradingFee = quote.estimatedFees.map { estimatedMoney($0.trading) }
+            data.fee = orderFee(quote).map { PerpsFormatting.roundedMoney($0) }
             data.networkFee = networkFee(quote)
             data.leverageEstimate = leverageEstimate(quote)
             if quote.kind != "unchanged" {
-                data.editingPosition?.liquidationPrice = quote.estimatedLiquidationPrice.map(estimatedMoney)
+                data.editingPosition?.liquidationPrice = quote.estimatedLiquidationPrice.map { PerpsFormatting.money($0) }
             }
+        }
+        if let deposit = input.deposit, data.editingPosition?.change != .reduce, quote?.funding != .nearIntents {
+            data.paymentToken = payToken(deposit)
         }
         return data
     }
@@ -132,19 +186,74 @@ import WalletContext
 
     /// The SDK draft for the order screen's input. A percentage and the current collateral are sent as intents,
     /// which the SDK applies to the exact balance or collateral that the amount shows in cents.
-    public static func draft(assetId: String, side: PerpsTradeDirection, input: PerpsOrderInput, isEditing: Bool) -> ApiPerpsDraft {
-        ApiPerpsDraft(assetId: assetId, side: side, amount: input.amount.text, leverage: input.leverage, editing: isEditing,
-                      fraction: input.fraction, reset: isEditing && input.intent == .current,
-                      funding: input.funding == .balance ? .balance : nil)
+    public static func draft(assetId: String, side: PerpsTradeDirection, input: PerpsOrderInput, isEditing: Bool,
+                             currentCollateral: String? = nil) -> ApiPerpsDraft {
+        let deposit = nearDeposit(input, isEditing: isEditing, currentCollateral: currentCollateral)
+        return ApiPerpsDraft(assetId: assetId, side: side, amount: input.amount.text, leverage: input.leverage,
+                             editing: isEditing, fraction: input.fraction, reset: isEditing && input.intent == .current,
+                             funding: deposit == nil && input.funding == .balance ? .balance : nil, depositFrom: deposit)
+    }
+
+    /// An open always deposits. An edit deposits only when the typed collateral grows.
+    private static func nearDeposit(_ input: PerpsOrderInput, isEditing: Bool, currentCollateral: String?) -> ApiPerpsNearDeposit? {
+        guard let asset = input.deposit else { return nil }
+        if isEditing {
+            guard let current = Decimal(string: currentCollateral ?? "", locale: Locale(identifier: "en_US_POSIX")),
+                  let target = Decimal(string: input.amount.text, locale: Locale(identifier: "en_US_POSIX")),
+                  target > current else { return nil }
+        }
+        return asset.nearDeposit
+    }
+
+    /// The wallet token behind a deposit-asset id (`chain:native` or `chain:<address>`), when this wallet lists it.
+    public static func walletToken(_ asset: ApiPerpsDepositAsset) -> ApiToken? {
+        let parts = asset.tokenId.split(separator: ":", maxSplits: 1).map(String.init)
+        guard parts.count == 2, let chain = ApiChain(rawValue: parts[0]), !isUnsupported(chain) else { return nil }
+        if parts[1] == "native" { return TokenStore.tokens[chain.nativeToken.tokenId] }
+        return TokenStore.tokens.values.first { token in
+            token.chain == chain && token.tokenAddress?.caseInsensitiveCompare(parts[1]) == .orderedSame
+        } ?? TokenStore.swapAssets?.first { asset in
+            asset.chain == chain && asset.tokenAddress?.caseInsensitiveCompare(parts[1]) == .orderedSame
+        }
+    }
+
+    private static func isUnsupported(_ chain: ApiChain) -> Bool {
+        if case .other = chain { return true }
+        return false
+    }
+
+    /// An order that moves funds between the wallet and the Futures balance, which the SDK records as a long operation:
+    /// one paid by a deposit from the wallet, or a reduce or close whose proceeds go to the wallet
+    public static func movesFunds(_ quote: ApiPerpsQuote) -> Bool {
+        quote.kind == "close" || quote.kind == "reduce" || quote.funding == .nearIntents
+            || (quote.funding != .balance && (Decimal(string: quote.paymentAmount) ?? 0) > 0)
+    }
+
+    private static func nearPayment(_ quote: ApiPerpsQuote) -> String? {
+        guard quote.funding == .nearIntents, let origin = quote.nearIntents else { return nil }
+        return PerpsFormatting.quantity(origin.amountIn, symbol: origin.symbol)
+    }
+
+    private static func depositAsset(_ quote: ApiPerpsNearIntentsQuote?) -> ApiPerpsDepositAsset {
+        ApiPerpsDepositAsset(tokenId: quote?.tokenId ?? "", symbol: quote?.symbol ?? "", name: quote?.symbol ?? "",
+                             decimals: quote?.decimals ?? 0, blockchain: quote?.blockchain ?? "", contract: quote?.contract)
+    }
+
+    public static func payToken(_ asset: ApiPerpsDepositAsset) -> ApiToken {
+        if let token = walletToken(asset) { return token }
+        guard let chain = ApiChain(rawValue: asset.blockchain), !isUnsupported(chain) else {
+            return .unknown(tokenId: asset.tokenId)
+        }
+        var token = ApiToken(tokenId: asset.tokenId, name: asset.name, symbol: asset.symbol, decimals: asset.decimals, chain: chain)
+        token.image = asset.image
+        token.priceUsd = asset.priceUsd
+        return token
     }
 
     public static func fundingRequirement(_ requirements: ApiPerpsFundingRequirements?, isEditing: Bool = false) -> PerpsOrderDisplayData.FundingRequirement? {
         guard let requirements, requirements.needsUsdc || requirements.needsEth else { return nil }
-        let amount: (String) -> String = { value in
-            Decimal(string: value)?.formatted(.number.locale(.forNumberFormatters).precision(.fractionLength(0...6))) ?? value
-        }
         let usdc = fundingUsdc(requirements)
-        let eth = amount(requirements.requiredEth)
+        let eth = PerpsFormatting.formatAmount(requirements.requiredEth, in: ApiToken.ETH, format: .init(showSymbol: false))
         if requirements.needsUsdc && requirements.needsEth {
             return .init(title: lang("PerpsFundingMissingTitle"),
                          message: L10n.perpsFundingMissing(minUSDC: usdc, feeETH: eth),
@@ -164,23 +273,23 @@ import WalletContext
     private static func fundingUsdc(_ requirements: ApiPerpsFundingRequirements) -> String {
         let locale = Locale(identifier: "en_US_POSIX")
         guard let deposit = Decimal(string: requirements.requiredUsdc, locale: locale) else {
-            return requirements.requiredUsdc
+            return "—"
         }
         let gas = Decimal(string: requirements.requiredGasUsdc, locale: locale) ?? 0
         var total = deposit + gas
         var rounded = Decimal()
         NSDecimalRound(&rounded, &total, 1, .up)
-        return rounded.formatted(.number.locale(.forNumberFormatters).precision(.fractionLength(0...1)))
+        return PerpsFormatting.formatAmount(NSDecimalNumber(decimal: rounded).stringValue, in: usdc, format: .init(showSymbol: false))
     }
 
     public static func balanceWithdrawalReview(_ quote: ApiPerpsBalanceWithdrawalQuote) -> PerpsBalanceWithdrawalReviewDisplayData {
         let token = hyperliquidUsdc
         return .init(token: token,
-              receiveAmount: TokenAmount(normalizedAmountValue(quote.receiveAmount, digits: token.decimals), token),
-              amount: PerpsFormatting.quantity(quote.amount, symbol: "USDC"),
+              receiveAmount: PerpsFormatting.parseAmount(quote.receiveAmount, in: token),
+              amount: PerpsFormatting.formatAmount(quote.amount, in: usdc),
               fee: formatWithdrawalFee(quote),
-              bridgeFee: PerpsFormatting.quantity(quote.bridgeFee, symbol: "USDC"),
-              firstTransferFee: quote.firstTransferFee.map { PerpsFormatting.quantity($0, symbol: "USDC") },
+              bridgeFee: formatUsdcFee(quote.bridgeFee),
+              firstTransferFee: quote.firstTransferFee.map { formatUsdcFee($0) },
               destination: formatStartEndAddress(quote.destination))
     }
 
@@ -201,51 +310,51 @@ import WalletContext
 
     public static func review(_ quote: ApiPerpsQuote, asset: ApiPerpsAsset) -> PerpsOrderReviewDisplayData {
         var data = PerpsOrderReviewDisplayData(token: PerpsFormatting.token(asset), direction: quote.side,
-            leverage: quote.leverage, margin: PerpsFormatting.usd(quote.estimatedCollateral ?? quote.collateral),
-            positionSize: PerpsFormatting.money(quote.notional), price: PerpsFormatting.money(quote.markPrice),
-            liquidationPrice: quote.estimatedLiquidationPrice.map(estimatedMoney),
-            paymentAmount: PerpsFormatting.quantity(quote.paymentAmount, symbol: "USDC")
-                + (quote.funding == .balance ? " · " + ApiChain.hyperliquid.config.title : ""),
-            fee: quote.estimatedFees.map { estimatedFee($0.total) }, paymentToken: quote.funding == .balance ? hyperliquidUsdc : usdc)
-        data.isEstimated = quote.kind != "close"
-        data.feeRows = quote.estimatedFees.map {
-            feeRows($0, estimated: true, format: estimatedFee, bridges: quote.funding != .balance)
-        } ?? []
-        // The total covers USDC trading fees. Deposit gas follows it, in ETH or in USDC when the deposit is gasless.
-        if let network = networkFee(quote) {
-            data.feeRows.append(.init(id: "network", title: lang("Network Fee"), value: network))
-        }
-        data.remainingCollateral = positiveRemainder(quote.estimatedRemainingCollateral, estimated: true)
+            leverage: quote.leverage, margin: PerpsFormatting.roundedUsd(quote.estimatedCollateral ?? quote.collateral),
+            positionSize: PerpsFormatting.roundedMoney(quote.notional), price: PerpsFormatting.money(quote.markPrice),
+            liquidationPrice: quote.estimatedLiquidationPrice.map { PerpsFormatting.money($0) },
+            paymentAmount: nearPayment(quote) ?? PerpsFormatting.formatAmount(quote.chargedAmount, in: usdc)
+                // The USDC already on the Futures Balance, named as on Android and Classic
+                + (quote.funding == .balance ? " · " + lang("PerpsBalance") : ""),
+            paymentToken: quote.funding == .nearIntents ? payToken(depositAsset(quote.nearIntents))
+                : quote.funding == .balance ? hyperliquidUsdc : usdc)
+        data.slippage = quote.slippage
+        data.remainingCollateral = positiveRemainder(quote.estimatedRemainingCollateral)
         data.accountNotice = quote.switchesToUnified == true ? lang("PerpsSwitchesToUnifiedAccount") : nil
-        let previous = PerpsPositionChange(margin: PerpsFormatting.usd(quote.previousCollateral),
-                                          positionSize: PerpsFormatting.money(quote.previousNotional),
+        let previous = PerpsPositionChange(margin: PerpsFormatting.roundedUsd(quote.previousCollateral),
+                                          positionSize: PerpsFormatting.roundedMoney(quote.previousNotional),
                                           liquidationPrice: quote.liquidationPrice.map { PerpsFormatting.money($0) })
-        data.positionID = quote.kind == "open" ? nil : quote.accountId + "/" + quote.assetId
         switch quote.kind {
         case "increase": data.mode = .increase(previous)
         case "reduce": data.mode = .reduce(previous)
         case "leverage": data.status = .unavailable(lang("PerpsUnavailable"))
         case "close":
-            data.mode = .close(.init(invested: PerpsFormatting.money(quote.previousCollateral),
-                                     currentValue: PerpsFormatting.money(quote.equity), entryPrice: PerpsFormatting.money(quote.entryPrice)))
-            data.margin = PerpsFormatting.usd(quote.profitLoss)
-            data.positionSize = PerpsFormatting.money(quote.previousNotional)
+            data.mode = .close(.init(invested: PerpsFormatting.roundedMoney(quote.previousCollateral),
+                                     currentValue: PerpsFormatting.roundedMoney(quote.equity), entryPrice: PerpsFormatting.money(quote.entryPrice)))
+            data.margin = PerpsFormatting.roundedUsd(quote.profitLoss)
+            data.positionSize = PerpsFormatting.roundedMoney(quote.previousNotional)
         default: break
         }
         if quote.kind == "reduce" || quote.kind == "close" {
-            data.paymentAmount = quote.estimatedReceiveAmount.map { "≈ " + PerpsFormatting.quantity($0, symbol: "USDC") } ?? "—"
+            data.paymentAmount = PerpsFormatting.formatAmount(quote.estimatedReceiveAmount, in: usdc, isRounded: true)
+            data.paymentHint = quote.estimatedReceiveAmount.map {
+                L10n.perpsReceiveEstimateHint(amount: PerpsFormatting.formatAmount($0, in: usdc))
+            }
         }
         return data
     }
 
     public static func receipt(fill: ApiPerpsFill, asset: ApiPerpsAsset) -> PerpsPositionReceiptDisplayData {
-        let pnl = PerpsFormatting.profitLoss(fill.netPnl)
+        let pnl = PerpsFormatting.profitLoss(fill.netPnl, isRounded: true)
         let receivedAmount = fill.eventKind == .closed && fill.withdrawal?.status == "completed" ? fill.withdrawal?.receivedAmount : nil
-        let outcome = PerpsPositionOutcome(invested: PerpsFormatting.money(fill.collateralBefore),
-                                          closingValue: PerpsFormatting.money(receivedAmount), entryPrice: PerpsFormatting.money(fill.entryPrice),
+        let outcome = PerpsPositionOutcome(invested: PerpsFormatting.roundedMoney(fill.collateralBefore),
+                                          closingValue: PerpsFormatting.roundedMoney(receivedAmount), entryPrice: PerpsFormatting.money(fill.entryPrice),
                                           exitPrice: PerpsFormatting.money(fill.px), profitLoss: pnl, heldDuration: heldDuration(fill),
                                           closingValueAmount: PerpsFormatting.usd(receivedAmount))
-        let previous = PerpsPositionChange(margin: PerpsFormatting.usd(fill.collateralBefore), positionSize: PerpsFormatting.money(fill.previousNotional), liquidationPrice: nil)
+        let liquidation = Self.journalLiquidation(fill)
+        let previous = PerpsPositionChange(margin: PerpsFormatting.roundedUsd(fill.collateralBefore),
+                                          positionSize: PerpsFormatting.roundedMoney(fill.resolvedNotionalBefore),
+                                          liquidationPrice: liquidation.before.map { PerpsFormatting.money($0) })
         let event: PerpsPositionReceiptDisplayData.Event = switch fill.eventKind {
         case .liquidated: .liquidated(outcome)
         case .closed: .closed(outcome)
@@ -253,25 +362,30 @@ import WalletContext
         case .increased: .increased(previous)
         case .opened: .opened
         }
-        let positionSize = fill.eventKind.endsPosition ? fill.previousNotional : fill.positionNotional
+        let positionSize = fill.eventKind.endsPosition ? fill.resolvedNotionalBefore : fill.resolvedNotionalAfter
         var data = PerpsPositionReceiptDisplayData(token: PerpsFormatting.token(asset), direction: fill.positionSide,
-                     leverage: fill.leverage ?? 0, margin: PerpsFormatting.usd(fill.eventKind.endsPosition ? fill.netPnl : fill.collateralAfter),
-                     timestamp: fill.time, positionSize: PerpsFormatting.money(positionSize), price: PerpsFormatting.money(fill.px), liquidationPrice: nil,
-                     paymentAmount: fill.deposit.map { PerpsFormatting.quantity($0.grossAmount, symbol: "USDC") }
-                        ?? fill.withdrawal.map { $0.status == "completed" ? PerpsFormatting.quantity($0.receivedAmount, symbol: "USDC") : "—" } ?? "—",
-                     fee: PerpsFormatting.quantity(fill.receiptFees?.total ?? fill.fee, symbol: fill.feeToken),
+                     leverage: fill.leverage ?? 0, margin: PerpsFormatting.roundedUsd(fill.eventKind.endsPosition ? fill.netPnl : fill.collateralAfter),
+                     timestamp: fill.time, positionSize: PerpsFormatting.roundedMoney(positionSize), price: PerpsFormatting.money(fill.px),
+                     liquidationPrice: liquidation.after.map { PerpsFormatting.money($0) },
+                     paymentAmount: fill.deposit.map { PerpsFormatting.formatAmount($0.grossAmount, in: usdc) }
+                        ?? fill.withdrawal.map { $0.status == "completed" ? PerpsFormatting.formatAmount($0.receivedAmount, in: usdc) : "—" } ?? "—",
+                     fee: PerpsFormatting.quantity(fill.receiptFees?.total ?? fill.fee, symbol: fill.feeToken, preset: .fee, isRounded: true),
                      transferID: fill.deposit?.txHash ?? fill.withdrawal?.txHash, event: event)
-        let tradeSize = PerpsFormatting.usd(fill.notional)
+        data.isPartialLiquidation = fill.isPartialLiquidation == true
+        if fill.deposit?.txHash != nil, let chain = fill.deposit?.chain.flatMap(ApiChain.init(rawValue:)) {
+            data.transferChain = chain
+        }
+        let tradeSize = PerpsFormatting.roundedUsd(fill.notional)
         if tradeSize.optionalAmount != nil, tradeSize.amount >= 0 {
             if !fill.eventKind.endsPosition, data.margin.optionalAmount == nil {
                 data.summaryTradeSize = tradeSize
             }
             if PerpsFormatting.usd(positionSize).optionalAmount == nil {
-                data.positionSize = PerpsFormatting.money(fill.notional)
+                data.positionSize = PerpsFormatting.roundedMoney(fill.notional)
                 data.isTradeSize = true
             }
         }
-        if let fees = fill.receiptFees { data.feeRows = feeRows(fees, estimated: false) }
+        if let fees = fill.receiptFees { data.feeRows = feeRows(fees) }
         return data
     }
 
@@ -289,23 +403,22 @@ import WalletContext
         } else {
             operation.receiptDetails?.receiveAmount
         }
-        let price = (fill?.px ?? operation.averagePrice).map { PerpsFormatting.money($0) }
-            ?? (canUseEstimate ? estimatedMoney(quote.markPrice) : "—")
-        let previous = PerpsPositionChange(margin: PerpsFormatting.usd(fill?.collateralBefore ?? quote.previousCollateral),
-            positionSize: PerpsFormatting.money(fill?.previousNotional ?? quote.previousNotional),
-            liquidationPrice: quote.liquidationPrice.map { PerpsFormatting.money($0) })
-        var pnl = PerpsFormatting.profitLoss(fill?.netPnl)
+        let price = (fill?.px ?? operation.averagePrice).map { PerpsFormatting.money($0) } ?? "—"
+        let liquidation = fill.map { Self.journalLiquidation($0) }
+        let previous = PerpsPositionChange(margin: PerpsFormatting.roundedUsd(fill?.collateralBefore ?? quote.previousCollateral),
+            positionSize: PerpsFormatting.roundedMoney(fill?.resolvedNotionalBefore ?? quote.previousNotional),
+            liquidationPrice: (liquidation?.before ?? quote.liquidationPrice).map { PerpsFormatting.money($0) })
+        var pnl = PerpsFormatting.profitLoss(fill?.netPnl, isRounded: true)
         if isClose, fill == nil, canUseEstimate, let profitLoss = quote.profitLoss {
-            pnl = PerpsFormatting.profitLoss(profitLoss)
-            pnl.text = "≈ " + pnl.text
+            pnl = PerpsFormatting.profitLoss(profitLoss, isRounded: true)
         }
         let event: PerpsPositionReceiptDisplayData.Event
         switch operation.kind {
         case "increase": event = .increased(previous)
         case "reduce": event = .reduced(previous, profitLoss: pnl, entryPrice: PerpsFormatting.money(fill?.entryPrice ?? quote.entryPrice))
         case "leverage": event = .leverageChanged
-        case "close": event = .closed(.init(invested: PerpsFormatting.money(fill?.collateralBefore ?? quote.previousCollateral),
-            closingValue: PerpsFormatting.money(receivedAmount),
+        case "close": event = .closed(.init(invested: PerpsFormatting.roundedMoney(fill?.collateralBefore ?? quote.previousCollateral),
+            closingValue: PerpsFormatting.roundedMoney(receivedAmount),
             entryPrice: PerpsFormatting.money(fill?.entryPrice ?? quote.entryPrice),
             exitPrice: price, profitLoss: pnl,
             heldDuration: fill.flatMap { heldDuration($0) }, closingValueAmount: PerpsFormatting.usd(receivedAmount)))
@@ -313,34 +426,43 @@ import WalletContext
         }
         var data = PerpsPositionReceiptDisplayData(token: PerpsFormatting.token(asset),
             direction: fill?.positionSide ?? quote.side, leverage: fill?.leverage ?? quote.leverage,
-            margin: PerpsFormatting.usd(isClose ? (fill?.netPnl ?? (canUseEstimate ? quote.profitLoss : nil))
+            margin: PerpsFormatting.roundedUsd(isClose ? (fill?.netPnl ?? (canUseEstimate ? quote.profitLoss : nil))
                 : fill?.collateralAfter ?? position?.collateral ?? (canUseEstimate ? quote.estimatedCollateral ?? quote.collateral : nil)),
             timestamp: fill?.time ?? operation.createdAt,
-            positionSize: isClose ? PerpsFormatting.money(fill?.previousNotional ?? quote.previousNotional)
-                : (fill?.positionNotional ?? position?.raw.positionValue).map { PerpsFormatting.money($0) }
-                    ?? (canUseEstimate ? estimatedMoney(quote.notional) : "—"),
+            positionSize: isClose ? PerpsFormatting.roundedMoney(fill?.resolvedNotionalBefore ?? quote.previousNotional)
+                : (fill?.resolvedNotionalAfter ?? position?.raw.positionValue).map { PerpsFormatting.roundedMoney($0) }
+                    ?? (canUseEstimate ? PerpsFormatting.roundedMoney(quote.notional) : "—"),
             price: price,
-            liquidationPrice: position?.raw.liquidationPx.map { PerpsFormatting.money($0) }
-                ?? (canUseEstimate ? quote.estimatedLiquidationPrice.map(estimatedMoney) : nil),
+            liquidationPrice: isClose ? nil : (
+                liquidation?.after.map { PerpsFormatting.money($0) }
+                    ?? position?.raw.liquidationPx.map { PerpsFormatting.money($0) }
+                    ?? (canUseEstimate ? quote.estimatedLiquidationPrice.map { PerpsFormatting.money($0) } : nil)
+            ),
             paymentAmount: isClose || operation.kind == "reduce"
-                ? receivedAmount.map { PerpsFormatting.quantity($0, symbol: "USDC") } ?? "—"
-                : PerpsFormatting.quantity(fill?.deposit?.grossAmount ?? quote.paymentAmount, symbol: "USDC"),
-            fee: settledFees.map { PerpsFormatting.quantity($0.total, symbol: "USDC") }
-                ?? fill.map { PerpsFormatting.quantity($0.fee, symbol: $0.feeToken) }
-                ?? (canUseEstimate ? quote.estimatedFees.map { estimatedQuantity($0.total) } : nil) ?? lang("PerpsFeesAtExecution"),
+                ? receivedAmount.map { PerpsFormatting.formatAmount($0, in: usdc) } ?? "—"
+                : PerpsFormatting.formatAmount(fill?.deposit?.grossAmount ?? quote.chargedAmount, in: usdc),
+            fee: settledFees.map { formatReceiptFee($0.total) }
+                ?? fill.map { PerpsFormatting.quantity($0.fee, symbol: $0.feeToken, preset: .fee, isRounded: true) }
+                ?? (canUseEstimate ? quote.estimatedFees.map { formatReceiptFee($0.total) } : nil) ?? lang("PerpsFeesAtExecution"),
             transferID: fill?.deposit?.txHash ?? fill?.withdrawal?.txHash ?? operation.depositTxHash, event: event)
+        if fill?.withdrawal?.txHash == nil {
+            let chainName = fill?.deposit?.txHash != nil ? fill?.deposit?.chain : operation.depositChain
+            if let chainName, let chain = ApiChain(rawValue: chainName) { data.transferChain = chain }
+        }
         if let fees = settledFees {
-            data.feeRows = feeRows(fees, estimated: false)
+            data.feeRows = feeRows(fees)
         } else if canUseEstimate, let fees = quote.estimatedFees {
-            data.feeRows = feeRows(fees, estimated: true)
+            data.feeRows = feeRows(fees)
             data.feesAreEstimated = true
         }
         if let details = operation.receiptDetails {
-            data.remainingCollateral = positiveRemainder(details.remainingCollateral, estimated: false)
+            data.remainingCollateral = positiveRemainder(details.remainingCollateral)
+            if let slippage = details.slippage, let reviewedPrice = details.reviewedPrice {
+                data.slippage = .init(value: PerpsFormatting.fillSlippage(slippage), reviewedPrice: PerpsFormatting.money(reviewedPrice))
+            }
         } else if canUseEstimate {
-            data.remainingCollateral = positiveRemainder(quote.estimatedRemainingCollateral, estimated: true)
+            data.remainingCollateral = positiveRemainder(quote.estimatedRemainingCollateral)
         }
-        data.isEstimated = canUseEstimate && (isClose ? fill?.netPnl == nil : fill?.collateralAfter == nil && position == nil)
         switch operation.state {
         case "running":
             data.status = partialFill ? .attention(lang("PerpsPartialFill"))
@@ -356,42 +478,58 @@ import WalletContext
     }
 
     public static func leverageEstimate(_ estimate: ApiPerpsLeverageEstimate) -> PerpsOrderDisplayData.LeverageEstimate {
-        .init(leverage: estimate.leverage, liquidationPrice: estimate.liquidationPrice.map(estimatedMoney))
+        .init(leverage: estimate.leverage, liquidationPrice: estimate.liquidationPrice.map { PerpsFormatting.money($0) })
     }
 
     private static func leverageEstimate(_ quote: ApiPerpsQuote) -> PerpsOrderDisplayData.LeverageEstimate {
         .init(leverage: quote.leverage,
-              liquidationPrice: (quote.estimatedLiquidationPrice ?? (quote.kind == "unchanged" ? quote.liquidationPrice : nil)).map(estimatedMoney))
+              liquidationPrice: (quote.estimatedLiquidationPrice ?? (quote.kind == "unchanged" ? quote.liquidationPrice : nil))
+                .map { PerpsFormatting.money($0) })
     }
 
-    private static func estimatedMoney(_ amount: String) -> String { "≈ " + PerpsFormatting.money(amount) }
-    private static func estimatedQuantity(_ amount: String) -> String { "≈ " + PerpsFormatting.quantity(amount, symbol: "USDC") }
+    private static func orderFee(_ quote: ApiPerpsQuote) -> String? {
+        // An order paid from the Hyperliquid balance or through Near Intents crosses no bridge.
+        let isBridged = quote.funding != .balance && quote.funding != .nearIntents
+        if let fees = quote.estimatedFees { return isBridged ? fees.total : fees.trading }
+        return isBridged ? quote.bridgeFee : nil
+    }
 
-    private static func estimatedFee(_ amount: String) -> String {
-        let value = PerpsFormatting.usd(amount)
+    /// The Bridge Fee of a withdrawal of a reduce's or close's proceeds, which its passcode shows as no review comes
+    /// before it: the fee its order was reviewed with, or else the one a withdrawal of the balance costs now
+    public static func releasedWithdrawalFee(_ operation: ApiPerpsOperation?, preview: ApiPerpsBalanceWithdrawalPreview?) -> String? {
+        (operation?.reviewedQuote?.bridgeFee ?? preview?.bridgeFee).map(formatUsdcFee)
+    }
+
+    private static func formatUsdcFee(_ amount: String) -> String {
+        PerpsFormatting.formatAmount(amount, in: usdc, format: .init(preset: .fee))
+    }
+
+    private static func formatUsdFee(_ amount: String) -> String {
+        let value = PerpsFormatting.roundedUsd(amount)
         guard let fixedAmount = value.optionalAmount else { return "—" }
         if fixedAmount == 0, let decimal = Decimal(string: amount), decimal > 0 {
             return BaseCurrencyAmount(1, .USD).formatted(.baseCurrencyEquivalent, precision: .lessThan)
         }
-        return "≈ " + value.formatted(.baseCurrencyEquivalent)
+        return value.formatted(.baseCurrencyEquivalent)
     }
 
     /// Arbitrum gas of the deposit a quote makes; absent when the quote does not deposit.
     private static func networkFee(_ quote: ApiPerpsQuote) -> String? {
-        if let usdc = quote.estimatedNetworkFeeUsdc {
-            return "≈ " + PerpsFormatting.quantity(usdc, symbol: "USDC")
+        if let amount = quote.estimatedNetworkFeeUsdc {
+            return PerpsFormatting.formatAmount(amount, in: usdc, format: .init(preset: .fee), isRounded: true)
         }
-        if let usd = quote.estimatedNetworkFeeUsd { return estimatedFee(usd) }
-        if let eth = quote.estimatedNetworkFeeEth { return "≈ " + PerpsFormatting.quantity(eth, symbol: "ETH") }
+        if let usd = quote.estimatedNetworkFeeUsd { return formatUsdFee(usd) }
+        if let eth = quote.estimatedNetworkFeeEth { return PerpsFormatting.formatAmount(eth, in: ApiToken.ETH, format: .init(preset: .fee)) }
         // A deposit pays gas even when the SDK could not estimate it; the Hyperliquid balance pays none.
-        let deposits = quote.funding != .balance && quote.receiveStatus != .pending && (Decimal(string: quote.paymentAmount) ?? 0) > 0
+        let deposits = quote.funding != .balance && quote.funding != .nearIntents
+            && quote.receiveStatus != .pending && (Decimal(string: quote.paymentAmount) ?? 0) > 0
         return deposits ? "—" : nil
     }
 
     private static func formatWithdrawalFee(_ quote: ApiPerpsBalanceWithdrawalQuote) -> String {
         guard let bridgeFee = Decimal(string: quote.bridgeFee),
               let firstTransferFee = Decimal(string: quote.firstTransferFee ?? "0") else { return "—" }
-        return PerpsFormatting.quantity(NSDecimalNumber(decimal: bridgeFee + firstTransferFee).stringValue, symbol: "USDC")
+        return formatUsdcFee(NSDecimalNumber(decimal: bridgeFee + firstTransferFee).stringValue)
     }
 
     private static func fundingRate(_ asset: ApiPerpsAsset) -> String? {
@@ -400,30 +538,40 @@ import WalletContext
         }
     }
 
-    private static func positiveRemainder(_ amount: String?, estimated: Bool) -> String? {
+    private static func positiveRemainder(_ amount: String?) -> String? {
         guard let amount, let value = Decimal(string: amount), value > 0 else { return nil }
-        return (estimated ? "≈ " : "") + PerpsFormatting.quantity(amount, symbol: "USDC")
+        return PerpsFormatting.formatAmount(amount, in: usdc, isRounded: true)
     }
 
-    /// An order paid from the Hyperliquid balance crosses no bridge, so it has no bridge row.
-    private static func feeRows(_ fees: ApiPerpsFees, estimated: Bool, format: ((String) -> String)? = nil,
-                                bridges: Bool = true) -> [PerpsFeeRow] {
-        let format = format ?? { (estimated ? "≈ " : "") + PerpsFormatting.quantity($0, symbol: "USDC") }
+    private static func formatReceiptFee(_ amount: String) -> String {
+        PerpsFormatting.formatAmount(amount, in: usdc, format: .init(preset: .fee), isRounded: true)
+    }
+
+    private static func feeRows(_ fees: ApiPerpsFees) -> [PerpsFeeRow] {
         var rows: [PerpsFeeRow] = []
         if let exchange = fees.exchange, let service = fees.service {
-            rows += [.init(id: "exchange", title: lang("PerpsExchangeFee"), value: format(exchange)),
-                     .init(id: "service", title: lang("PerpsServiceFee"), value: format(service))]
+            rows += [.init(id: "exchange", title: lang("PerpsExchangeFee"), value: formatReceiptFee(exchange)),
+                     .init(id: "service", title: lang("PerpsServiceFee"), value: formatReceiptFee(service))]
         } else {
-            rows.append(.init(id: "trading", title: lang("Trading Fee"), value: format(fees.trading)))
+            rows.append(.init(id: "trading", title: lang("Trading Fee"), value: formatReceiptFee(fees.trading)))
         }
-        if bridges { rows.append(.init(id: "bridge", title: lang("PerpsBridgeFee"), value: fees.bridge.map(format) ?? "—")) }
+        rows.append(.init(id: "bridge", title: lang("PerpsBridgeFee"), value: fees.bridge.map(formatReceiptFee) ?? "—"))
         if let firstTransfer = fees.firstTransfer {
-            rows.append(.init(id: "firstTransfer", title: lang("PerpsFirstWithdrawalFee"), value: format(firstTransfer)))
+            rows.append(.init(id: "firstTransfer", title: lang("PerpsFirstWithdrawalFee"), value: formatReceiptFee(firstTransfer)))
         }
         if fees.bridge != nil {
-            rows.append(.init(id: "total", title: lang("PerpsTotalFees"), value: format(fees.total)))
+            rows.append(.init(id: "total", title: lang("PerpsTotalFees"), value: formatReceiptFee(fees.total)))
         }
         return rows
+    }
+
+    /// An open reports the resulting liquidation price. A resize reports the price before and after.
+    /// A close has no position left.
+    private static func journalLiquidation(_ fill: ApiPerpsFill) -> (before: String?, after: String?) {
+        if fill.eventKind.endsPosition { return (nil, nil) }
+        let after = fill.liquidationPriceAfter ?? (fill.liquidationPriceBefore == nil ? fill.liquidationPrice : nil)
+        let before = fill.eventKind == .opened ? nil : fill.liquidationPriceBefore
+        return (before, after)
     }
 
     private static func heldDuration(_ fill: ApiPerpsFill) -> String? {

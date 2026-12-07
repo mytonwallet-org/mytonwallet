@@ -1,0 +1,19 @@
+package io.mywallet.app_air.uisettings.viewControllers.connectedApps
+
+import io.mywallet.app_air.uicomponents.adapter.BaseListItem
+import io.mywallet.app_air.walletcore.moshi.ApiDapp
+
+sealed class Item(type: Int, key: String? = null) : BaseListItem(type, key) {
+    enum class Type {
+        HEADER,
+        DAPP;
+
+        val value: Int
+            get() = this.ordinal
+    }
+
+    data class DApp(val app: ApiDapp, val isLastItem: Boolean) :
+        Item(Type.DAPP.value, "${app.url}:${app.connectionUniqueId}")
+
+    data class Header(val walletName: String) : Item(Type.HEADER.value)
+}

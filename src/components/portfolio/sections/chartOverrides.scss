@@ -49,6 +49,14 @@
       color: #1F2933;
     }
 
+    // The library dims a toggle under the pointer, which a tap leaves behind on a touch screen
+
+    @media (hover: none) {
+      &:hover {
+        opacity: 1;
+      }
+    }
+
     .lovely-chart--button-label {
       padding: 0;
       font-weight: 600;

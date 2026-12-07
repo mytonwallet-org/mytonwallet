@@ -33,7 +33,7 @@ function makeActivity(id: string, timestamp: number): ApiTransactionActivity {
     fromAddress: 'from',
     toAddress: 'to',
     normalizedAddress: 'to',
-    slug: 'eth',
+    tokenId: 'ethereum:native',
     isIncoming: true,
     status: 'completed',
     timestamp,
@@ -91,8 +91,8 @@ describe('selectActivityPollingTimestamps', () => {
           activities: {
             byId: {},
             idsMain: [],
-            idsBySlug: {},
-            newestActivitiesBySlug: {
+            idsByTokenId: {},
+            newestActivitiesByTokenId: {
               zec: makeActivity('d0379a41', 1_790_778_446_000),
             },
             areInitialActivitiesLoaded: { zcash: true },

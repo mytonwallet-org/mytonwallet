@@ -13,8 +13,10 @@ export * from './portfolio';
 export {
   initPerps,
   perpsGetPositions,
+  perpsGetOpenOrders,
   perpsGetActivities,
   perpsGetAssets,
+  perpsGetDepositAssets,
   perpsGetAsset,
   perpsGetAssetChart,
 } from './perps';
@@ -24,3 +26,8 @@ export * from './walletConnectPay';
 
 export * from './perpsTrading';
 export { perpsRefreshPositions } from './perpsPositions';
+
+export * from './operations';
+
+/** The native apps ask it about the typed text, while the web checks the text itself */
+export { getHasSentSecret } from '../../util/secretPhrase';

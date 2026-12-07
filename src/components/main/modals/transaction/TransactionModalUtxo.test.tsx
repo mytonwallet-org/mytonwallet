@@ -63,7 +63,7 @@ describe('UTXO transaction modal confirmations', () => {
   it('shows the pending confirmation count in the modal header subtitle', async () => {
     const transaction = makeMockTransactionActivity({
       id: 'ltc-tx',
-      slug: LITECOIN_TOKEN.slug,
+      tokenId: LITECOIN_TOKEN.tokenId,
       confirmations: 0,
       maxConfirmations: 2,
       status: 'pending',
@@ -114,13 +114,13 @@ describe('UTXO transaction modal confirmations', () => {
       isIncoming: true,
       fromAddress: 'ltc1qsender0000000000000000000000000000000',
       toAddress: 'ltc1qvmw9dmensxtuxu5vw7mxtxqurad2u99m9cqgtp',
-      slug: LITECOIN_TOKEN.slug,
+      tokenId: LITECOIN_TOKEN.tokenId,
     });
 
     TeactDOM.render(
       <TransactionInfo
         transaction={transaction}
-        tokensBySlug={{ [LITECOIN_TOKEN.slug]: LITECOIN_TOKEN }}
+        tokensByTokenId={{ [LITECOIN_TOKEN.tokenId]: LITECOIN_TOKEN }}
         currentAccountId="0-mainnet"
         baseCurrency="USD"
         currencyRates={CURRENCY_RATES}

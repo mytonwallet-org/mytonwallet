@@ -34,7 +34,7 @@ struct SwapHintTests {
 
     @Test
     func `any positive selected selling balance suppresses Fund without a price or minimum`() {
-        let context = makeHintContext(balances: [ApiChain.solana.nativeToken.slug: 1])
+        let context = makeHintContext(balances: [ApiChain.solana.nativeToken.tokenId: 1])
         #expect(SwapHint.resolve(
             estimate: nil, accountContext: context,
             sellingToken: ApiChain.solana.nativeToken, buyingToken: ApiChain.ethereum.nativeToken
@@ -43,7 +43,7 @@ struct SwapHintTests {
 
     @Test
     func `the buying token alone cannot fund its own purchase`() {
-        let context = makeHintContext(balances: [ApiChain.ethereum.nativeToken.slug: 1])
+        let context = makeHintContext(balances: [ApiChain.ethereum.nativeToken.tokenId: 1])
         #expect(SwapHint.resolve(
             estimate: nil, accountContext: context,
             sellingToken: .TONCOIN, buyingToken: ApiChain.ethereum.nativeToken
@@ -52,8 +52,8 @@ struct SwapHintTests {
 
     @Test(arguments: [false, true])
     func `a zero or missing sell balance suggests another funded token`(hasSellBalanceEntry: Bool) {
-        var balances: [String: BigInt] = [SOLANA_SLUG: 1]
-        if hasSellBalanceEntry { balances[TONCOIN_SLUG] = 0 }
+        var balances: [String: BigInt] = [SOLANA_TOKEN_ID: 1]
+        if hasSellBalanceEntry { balances[TONCOIN_TOKEN_ID] = 0 }
         #expect(SwapHint.resolve(
             estimate: nil, accountContext: makeHintContext(balances: balances),
             sellingToken: .TONCOIN, buyingToken: ApiChain.ethereum.nativeToken
@@ -63,7 +63,7 @@ struct SwapHintTests {
     @Test
     func `an empty sell side can suggest another funded token`() {
         #expect(SwapHint.resolve(
-            estimate: nil, accountContext: makeHintContext(balances: [SOLANA_SLUG: 1]),
+            estimate: nil, accountContext: makeHintContext(balances: [SOLANA_TOKEN_ID: 1]),
             sellingToken: nil, buyingToken: ApiChain.ethereum.nativeToken
         ) == .receive(chain: .ethereum, hasAlternativeToken: true))
     }
@@ -76,7 +76,7 @@ struct SwapHintTests {
             sellingToken: .TONCOIN, buyingToken: ApiChain.ethereum.nativeToken
         ) == .receive(chain: .ethereum, hasAlternativeToken: false))
 
-        _BalancesStore.liveValue.for(accountId: context.accountId).replaceAll(byChain: [.solana: [SOLANA_SLUG: 1]])
+        _BalancesStore.liveValue.for(accountId: context.accountId).replaceAll(byChain: [.solana: [SOLANA_TOKEN_ID: 1]])
         #expect(SwapHint.resolve(
             estimate: nil, accountContext: context,
             sellingToken: .TONCOIN, buyingToken: ApiChain.ethereum.nativeToken
@@ -92,7 +92,7 @@ struct SwapHintTests {
         let hint = try JSONDecoder().decode(ApiSwapHint.self, from: Data(
             #"{"type":"external","providerName":"1inch","url":"https://example.com/swap"}"#.utf8
         ))
-        let context = makeHintContext(balances: hasAlternativeToken ? [SOLANA_SLUG: 1] : [:])
+        let context = makeHintContext(balances: hasAlternativeToken ? [SOLANA_TOKEN_ID: 1] : [:])
         #expect(SwapHint.resolve(
             estimate: .error(ApiSwapEstimateErrorResponse(error: "Pair not found", hint: hint)), accountContext: context,
             sellingToken: .TONCOIN, buyingToken: ApiChain.ethereum.nativeToken
@@ -110,7 +110,7 @@ struct SwapHintTests {
 
     @Test(arguments: [0, 500_000_000, 1_000_000_000, 2_000_000_000], ["0.1", "2"])
     func `minimum funding compares the wallet balance regardless of the entered amount`(balance: Int, enteredAmount: String) throws {
-        let context = makeHintContext(balances: [TONCOIN_SLUG: BigInt(balance)])
+        let context = makeHintContext(balances: [TONCOIN_TOKEN_ID: BigInt(balance)])
         let estimate = try makeMinimumEstimate(enteredAmount: enteredAmount)
         let hint = SwapHint.resolve(
             estimate: estimate, accountContext: context,
@@ -138,18 +138,18 @@ struct SwapHintTests {
         let minimum = try #require(BigInt("1000000000000000001"))
         let estimate = try makeMinimumEstimate(selling: selling, buying: .TONCOIN, minimum: "1.000000000000000001")
         #expect(SwapHint.resolve(
-            estimate: estimate, accountContext: makeHintContext(balances: [selling.slug: minimum - 1]),
+            estimate: estimate, accountContext: makeHintContext(balances: [selling.tokenId: minimum - 1]),
             sellingToken: selling, buyingToken: .TONCOIN
         ) == .belowMinimum(chain: .ton))
         #expect(SwapHint.resolve(
-            estimate: estimate, accountContext: makeHintContext(balances: [selling.slug: minimum]),
+            estimate: estimate, accountContext: makeHintContext(balances: [selling.tokenId: minimum]),
             sellingToken: selling, buyingToken: .TONCOIN
         ) == nil)
     }
 
     @Test
     func `a stale minimum or an error without a minimum does not show the small balance hint`() throws {
-        let context = makeHintContext(balances: [TONCOIN_SLUG: 1])
+        let context = makeHintContext(balances: [TONCOIN_TOKEN_ID: 1])
         let input = SwapEstimateInput(
             accountId: context.accountId, selling: TokenAmount(100_000_000, .TONCOIN),
             buying: TokenAmount(0, ApiChain.ethereum.nativeToken), inputSource: .selling,
@@ -185,7 +185,7 @@ struct SwapHintTests {
             "type": "external", "providerName": "1inch", "url": "https://example.com/swap"
         ])
         #expect(SwapHint.resolve(
-            estimate: estimate, accountContext: makeHintContext(balances: [TONCOIN_SLUG: 1]),
+            estimate: estimate, accountContext: makeHintContext(balances: [TONCOIN_TOKEN_ID: 1]),
             sellingToken: .TONCOIN, buyingToken: ApiChain.ethereum.nativeToken
         ) == .external(providerName: "1inch", url: URL(string: "https://example.com/swap")!))
     }
@@ -199,7 +199,7 @@ private func makeMinimumEstimate(
     hint: [String: String]? = nil
 ) throws -> ApiSwapEstimateResponse {
     var payload: [String: Any] = [
-        "route": "cex", "cexLabel": "changelly", "from": selling.swapIdentifier, "to": buying.swapIdentifier,
+        "route": "cex", "cexLabel": "changelly", "from": selling.tokenId, "to": buying.tokenId,
         "fromAmount": enteredAmount, "toAmount": "1", "swapFee": "0", "fromMin": minimum, "fromMax": "1000"
     ]
     if let hint { payload["hint"] = hint }
@@ -212,9 +212,9 @@ private func makeHintContext(balances: [String: BigInt] = [:], hasLoadedBalances
     let store = _BalancesStore.liveValue
     if hasLoadedBalances {
         var byChain: [ApiChain: [String: BigInt]] = [.ton: [:], .solana: [:], .ethereum: [:]]
-        for (slug, balance) in balances {
-            if let chain = getChainBySlug(slug) {
-                byChain[chain, default: [:]][slug] = balance
+        for (tokenId, balance) in balances {
+            if let chain = getChainByTokenId(tokenId) {
+                byChain[chain, default: [:]][tokenId] = balance
             }
         }
         store.for(accountId: accountId).replaceAll(byChain: byChain)

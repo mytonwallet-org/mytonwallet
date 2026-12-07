@@ -51,7 +51,7 @@ function makeGlobal(ids: string[] = [MAIN, OTHER, TEST]): GlobalState {
       title: id, type: 'mnemonic', byChain: { ton: { address: id === TEST ? 'kQtest' : 'EQmain' } },
     }])) },
     byAccountId: Object.fromEntries(ids.map((id) => [id, {}])),
-    settings: { isTestnet: false, byAccountId: Object.fromEntries(ids.map((id) => [id, { pinnedSlugs: [id] }])) },
+    settings: { isTestnet: false, byAccountId: Object.fromEntries(ids.map((id) => [id, { pinnedItemIds: [id] }])) },
     pushNotifications: { enabledAccounts: ids },
   } as unknown as GlobalState;
 }
@@ -103,7 +103,7 @@ it('preserves SDK-backed OTHER and its settings while repairing the original row
   });
   expect(getGlobal().currentAccountId).toBe(OTHER);
   expect(getGlobal().accounts!.byId[OTHER]).toBe(selected);
-  expect(getGlobal().settings.byAccountId[OTHER]?.pinnedSlugs).toEqual([OTHER]);
+  expect(getGlobal().settings.byAccountId[OTHER]?.pinnedItemIds).toEqual([OTHER]);
   await drain();
   expect(mockRequest).not.toHaveBeenCalled();
 });
@@ -114,7 +114,7 @@ it('preserves a UI-only row but selects the SDK-backed original synchronously', 
   run('apiUpdate', update);
   expect(getGlobal().currentAccountId).toBe(TEST);
   expect(getGlobal().accounts!.byId[OTHER]).toBe(selected);
-  expect(getGlobal().settings.byAccountId[OTHER]?.pinnedSlugs).toEqual([OTHER]);
+  expect(getGlobal().settings.byAccountId[OTHER]?.pinnedItemIds).toEqual([OTHER]);
   expect(getGlobal().settings.isTestnet).toBe(true);
 });
 

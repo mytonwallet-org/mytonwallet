@@ -26,6 +26,8 @@ struct LedgerAddAccountView: View {
                         LedgerStepsView(viewModel: viewModel)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                             .padding(.top, 20)
+                            .accessibilityElement(children: .contain)
+                            .accessibilityIdentifier("ledger_connect_steps")
                         buttons
                     }
                 }

@@ -11,16 +11,16 @@ import WalletContext
 import WalletCoreTypes
 
 public struct MTokenBalance: Equatable, Hashable, Sendable {
-    public let tokenSlug: String
+    public let tokenId: String
     public let balance: BigInt
     public let isStaking: Bool
 
     public var tokenID: TokenID {
-        TokenID(slug: tokenSlug, isStaking: isStaking)
+        TokenID(tokenId: tokenId, isStaking: isStaking)
     }
 
     // Improvement: token can not be nil if TokenBalance exists
-    public var token: ApiToken? { TokenStore.tokens[tokenSlug] }
+    public var token: ApiToken? { TokenStore.tokens[tokenId] }
 
     public var tokenPrice: Double?
     public let tokenPriceChange: Double?
@@ -28,11 +28,11 @@ public struct MTokenBalance: Equatable, Hashable, Sendable {
     public let toBaseCurrency24h: Double?
     public let toUsd: Double?
 
-    public init(tokenSlug: String, balance: BigInt, isStaking: Bool) {
-        self.tokenSlug = tokenSlug
+    public init(tokenId: String, balance: BigInt, isStaking: Bool) {
+        self.tokenId = tokenId
         self.balance = balance
         self.isStaking = isStaking
-        if let token = TokenStore.getToken(slug: tokenSlug), let price = token.price, let priceUsd = token.priceUsd {
+        if let token = TokenStore.getToken(tokenId: tokenId), let price = token.price, let priceUsd = token.priceUsd {
             tokenPrice = price
             tokenPriceChange = token.percentChange24h
             let amountDouble = balance.doubleAbsRepresentation(decimals: token.decimals)
@@ -50,14 +50,14 @@ public struct MTokenBalance: Equatable, Hashable, Sendable {
     }
 
     init(dictionary: [String: Any]) {
-        tokenSlug = (dictionary["token"] as? [String: Any])?["slug"] as? String ?? ""
+        tokenId = (dictionary["token"] as? [String: Any])?["tokenId"] as? String ?? ""
         isStaking = dictionary["isStaking"] as? Bool ?? false
         if let amountValue = (dictionary["balance"] as? String)?.components(separatedBy: "bigint:")[1] {
             balance = BigInt(amountValue) ?? 0
         } else {
             balance = 0
         }
-        if let token = TokenStore.tokens[tokenSlug == STAKED_TON_SLUG ? "toncoin" : tokenSlug], let price = token.price {
+        if let token = TokenStore.tokens[tokenId == STAKED_TON_TOKEN_ID ? "ton:native" : tokenId], let price = token.price {
             tokenPrice = price
             tokenPriceChange = token.percentChange24h
             let amountDouble = balance.doubleAbsRepresentation(decimals: token.decimals)
@@ -88,22 +88,22 @@ extension MTokenBalance {
 
     public static func sortedForBalanceData(tokenBalances: [MTokenBalance],
                                             balances: [String: BigInt],
-                                            defaultTokenSlugs: OrderedSet<String>,
-                                            importedTokenSlugs: Set<String>) -> [MTokenBalance] {
+                                            defaultTokenIds: OrderedSet<String>,
+                                            importedTokenIds: Set<String>) -> [MTokenBalance] {
         if let sortedForNewWallet = sortForNewWallet(tokens: tokenBalances,
-                                                     tokenName: { $0.displayName ?? $0.tokenSlug },
-                                                     tokenSlug: \.tokenSlug,
-                                                     defaultTokenSlugs: defaultTokenSlugs,
-                                                     importedTokenSlugs: importedTokenSlugs,
+                                                     tokenName: { $0.displayName ?? $0.tokenId },
+                                                     tokenId: \.tokenId,
+                                                     defaultTokenIds: defaultTokenIds,
+                                                     importedTokenIds: importedTokenIds,
                                                      balances: balances) {
             return sortedForNewWallet
         }
 
         var sortedTokens = tokenBalances
         sortUnpinned(tokens: &sortedTokens,
-                     tokenName: { $0.displayName ?? $0.tokenSlug },
-                     tokenSlug: \.tokenSlug,
-                     priorityTokenSlugs: defaultTokenSlugs,
+                     tokenName: { $0.displayName ?? $0.tokenId },
+                     tokenId: \.tokenId,
+                     priorityTokenIds: defaultTokenIds,
                      amountInBaseCurrency: \.toUsd)
         return sortedTokens
     }
@@ -114,57 +114,57 @@ extension MTokenBalance {
                                          assetsAndActivityData: MAssetsAndActivityData,
                                          hidesTokensWithNoCost: Bool) -> Presentation {
         let balances = Dictionary(
-            walletTokens.map { ($0.tokenSlug, $0.balance) },
+            walletTokens.map { ($0.tokenId, $0.balance) },
             uniquingKeysWith: { _, latest in latest }
         )
         let showsDefaultTokens = shouldShowDefaultTokens(walletTokens: walletTokens)
-        let defaultTokenSlugs = ApiToken.defaultSlugs(
+        let defaultTokenIds = ApiToken.defaultTokenIds(
             forNetwork: account.network,
             account: account
         )
         var walletTokens = walletTokens
-        for slug in assetsAndActivityData.importedSlugs where !walletTokens.contains(where: { $0.tokenSlug == slug }) {
-            if account.supports(chain: TokenStore.tokens[slug]?.chain) {
-                walletTokens.append(MTokenBalance(tokenSlug: slug, balance: 0, isStaking: false))
+        for tokenId in assetsAndActivityData.importedTokenIds where !walletTokens.contains(where: { $0.tokenId == tokenId }) {
+            if account.supports(chain: TokenStore.tokens[tokenId]?.chain) {
+                walletTokens.append(MTokenBalance(tokenId: tokenId, balance: 0, isStaking: false))
             }
         }
         if showsDefaultTokens {
-            let slugsInWallet = Set(walletTokens.map(\.tokenSlug))
-            for slug in defaultTokenSlugs.subtracting(slugsInWallet) {
-                if account.supports(chain: TokenStore.tokens[slug]?.chain) {
-                    walletTokens.append(MTokenBalance(tokenSlug: slug, balance: 0, isStaking: false))
+            let tokenIdsInWallet = Set(walletTokens.map(\.tokenId))
+            for tokenId in defaultTokenIds.subtracting(tokenIdsInWallet) {
+                if account.supports(chain: TokenStore.tokens[tokenId]?.chain) {
+                    walletTokens.append(MTokenBalance(tokenId: tokenId, balance: 0, isStaking: false))
                 }
             }
         }
 
         // Distinct pools (such as liquid and nominator TON staking) share one wallet token ID.
-        let stakingBalancesBySlug = OrderedDictionary(
-            walletStaked.map { ($0.tokenSlug, $0.balance) },
+        let stakingBalancesByTokenId = OrderedDictionary(
+            walletStaked.map { ($0.tokenId, $0.balance) },
             uniquingKeysWith: +
         )
-        let walletStaked = stakingBalancesBySlug.map { slug, balance in
-            MTokenBalance(tokenSlug: slug, balance: balance, isStaking: true)
+        let walletStaked = stakingBalancesByTokenId.map { tokenId, balance in
+            MTokenBalance(tokenId: tokenId, balance: balance, isStaking: true)
         }
 
         let orderedTokens = sortedForUI(
             tokenBalances: walletTokens + walletStaked,
             assetsAndActivityData: assetsAndActivityData,
             balances: balances,
-            defaultTokenSlugs: defaultTokenSlugs
+            defaultTokenIds: defaultTokenIds
         )
-        let automaticallyVisibleSlugs = assetsAndActivityData.importedSlugs
-            .union(showsDefaultTokens ? Set(defaultTokenSlugs) : [])
+        let automaticallyVisibleTokenIds = assetsAndActivityData.importedTokenIds
+            .union(showsDefaultTokens ? Set(defaultTokenIds) : [])
 
         let (visible, hidden) = orderedTokens.partition { token in
             if assetsAndActivityData.isTokenHidden(
-                slug: token.tokenSlug,
+                tokenId: token.tokenId,
                 isStaking: token.isStaking
             ) {
                 return false
             }
             if token.isStaking
-                || (!hidesTokensWithNoCost && (token.balance > 0 || !defaultTokenSlugs.contains(token.tokenSlug)))
-                || automaticallyVisibleSlugs.contains(token.tokenSlug)
+                || (!hidesTokensWithNoCost && (token.balance > 0 || !defaultTokenIds.contains(token.tokenId)))
+                || automaticallyVisibleTokenIds.contains(token.tokenId)
                 || token.token?.isPricelessToken == true {
                 return true
             }
@@ -175,9 +175,9 @@ extension MTokenBalance {
 
     private static func shouldShowDefaultTokens(walletTokens: [MTokenBalance]) -> Bool {
         !walletTokens.contains { token in
-            token.tokenSlug != STAKED_TON_SLUG
-                && token.tokenSlug != STAKED_MYCOIN_SLUG
-                && token.tokenSlug != TON_TSUSDE_SLUG
+            token.tokenId != STAKED_TON_TOKEN_ID
+                && token.tokenId != STAKED_MYCOIN_TOKEN_ID
+                && token.tokenId != TON_TSUSDE_TOKEN_ID
                 && (token.toUsd ?? 0) >= TINY_TRANSFER_MAX_COST
         }
     }
@@ -203,13 +203,13 @@ extension MTokenBalance {
     public static func sortedForUI(tokenBalances: [MTokenBalance],
                                    assetsAndActivityData: MAssetsAndActivityData,
                                    balances: [String: BigInt],
-                                   defaultTokenSlugs: OrderedSet<String>) -> [MTokenBalance] {
+                                   defaultTokenIds: OrderedSet<String>) -> [MTokenBalance] {
         pinnedFirst(
             tokens: sortedForBalanceData(
                 tokenBalances: tokenBalances,
                 balances: balances,
-                defaultTokenSlugs: defaultTokenSlugs,
-                importedTokenSlugs: assetsAndActivityData.importedSlugs
+                defaultTokenIds: defaultTokenIds,
+                importedTokenIds: assetsAndActivityData.importedTokenIds
             ),
             assetsAndActivityData: assetsAndActivityData
         )
@@ -218,23 +218,23 @@ extension MTokenBalance {
     /// (TokenID, ApiToken) can represent ApiToken and ephemeral staking MTokenBalance
     public static func sortForUI(apiTokens: inout [(TokenID, ApiToken)],
                                  balances: [String: BigInt],
-                                 defaultTokenSlugs: OrderedSet<String>,
-                                 importedTokenSlugs: Set<String>) {
+                                 defaultTokenIds: OrderedSet<String>,
+                                 importedTokenIds: Set<String>) {
         let sortedForNewWallet = sortForNewWallet(tokens: apiTokens,
                                                   tokenName: \.1.name,
-                                                  tokenSlug: \.1.slug,
-                                                  defaultTokenSlugs: defaultTokenSlugs,
-                                                  importedTokenSlugs: importedTokenSlugs,
+                                                  tokenId: \.1.tokenId,
+                                                  defaultTokenIds: defaultTokenIds,
+                                                  importedTokenIds: importedTokenIds,
                                                   balances: balances)
         if let sortedForNewWallet {
             apiTokens = sortedForNewWallet
         } else {
             sortUnpinned(tokens: &apiTokens,
                          tokenName: \.1.name,
-                         tokenSlug: \.1.slug,
-                         priorityTokenSlugs: defaultTokenSlugs,
+                         tokenId: \.1.tokenId,
+                         priorityTokenIds: defaultTokenIds,
                          amountInBaseCurrency: {
-                             guard let balance = balances[$1.slug] else { return nil }
+                             guard let balance = balances[$1.tokenId] else { return nil }
                              guard let price = $1.price else { return nil }
                              let balanceAsDouble = balance.doubleAbsRepresentation(decimals: $1.decimals)
                              return balanceAsDouble * price
@@ -245,32 +245,32 @@ extension MTokenBalance {
     /// For new wallet, default tokens order is hardcoded. Imported tokens are sorted by regular rules.
     private static func sortForNewWallet<T>(tokens: [T],
                                             tokenName: (T) -> String,
-                                            tokenSlug: (T) -> String,
-                                            defaultTokenSlugs: OrderedSet<String>,
-                                            importedTokenSlugs: Set<String>,
+                                            tokenId: (T) -> String,
+                                            defaultTokenIds: OrderedSet<String>,
+                                            importedTokenIds: Set<String>,
                                             balances: [String: BigInt]) -> [T]? {
         // For new wallet, there either no balance for key or balance is 0
         let totalBalance = balances.values.reduce(into: 0, +=)
         
         if totalBalance == 0 {
-            var (defaultTokens, otherTokens) = tokens.partition { token in defaultTokenSlugs.contains(tokenSlug(token)) }
+            var (defaultTokens, otherTokens) = tokens.partition { token in defaultTokenIds.contains(tokenId(token)) }
             guard !defaultTokens.isEmpty else { return nil }
             
-            let indexedDefaultTokenSlugs = defaultTokenSlugs.lazy.enumerated().map { index, slug in (slug, index) }
-            let defaultTokensOrder = Dictionary(uniqueKeysWithValues: indexedDefaultTokenSlugs)
+            let indexedDefaultTokenIds = defaultTokenIds.lazy.enumerated().map { index, tokenId in (tokenId, index) }
+            let defaultTokensOrder = Dictionary(uniqueKeysWithValues: indexedDefaultTokenIds)
             
-            // 1. Sort default tokens. Their order is hardcoded in defaultTokenSlugs set
+            // 1. Sort default tokens. Their order is hardcoded in defaultTokenIds set
             defaultTokens.sort(by: { tokenA, tokenB in
-                let orderA = defaultTokensOrder[tokenSlug(tokenA), default: 0]
-                let orderB = defaultTokensOrder[tokenSlug(tokenB), default: 0]
+                let orderA = defaultTokensOrder[tokenId(tokenA), default: 0]
+                let orderB = defaultTokensOrder[tokenId(tokenB), default: 0]
                 return orderA < orderB
             })
             
             // 2. Sort imported and other zero-balance tokens with regular rules
             sortUnpinned(tokens: &otherTokens,
                          tokenName: tokenName,
-                         tokenSlug: tokenSlug,
-                         priorityTokenSlugs: [],
+                         tokenId: tokenId,
+                         priorityTokenIds: [],
                          amountInBaseCurrency: { _ in nil })
             
             defaultTokens.append(contentsOf: otherTokens)
@@ -283,11 +283,11 @@ extension MTokenBalance {
     /// Generic sort by balance and name
     private static func sortUnpinned<T>(tokens: inout [T],
                                         tokenName: (T) -> String,
-                                        tokenSlug: (T) -> String,
-                                        priorityTokenSlugs: OrderedSet<String>,
+                                        tokenId: (T) -> String,
+                                        priorityTokenIds: OrderedSet<String>,
                                         amountInBaseCurrency: (T) -> Double?) {
-        let priorityOrder = Dictionary(uniqueKeysWithValues: priorityTokenSlugs.enumerated().map { idx, slug in
-            (slug, idx)
+        let priorityOrder = Dictionary(uniqueKeysWithValues: priorityTokenIds.enumerated().map { idx, tokenId in
+            (tokenId, idx)
         })
 
         // 3. Sort unpinned tokens
@@ -299,8 +299,8 @@ extension MTokenBalance {
                 // tokens with higher amount are shown closer to top of the list
                 return amountInBaseCurrencyA > amountInBaseCurrencyB
             } else {
-                let priorityA = priorityOrder[tokenSlug(tokenA)]
-                let priorityB = priorityOrder[tokenSlug(tokenB)]
+                let priorityA = priorityOrder[tokenId(tokenA)]
+                let priorityB = priorityOrder[tokenId(tokenB)]
                 if let priorityA, let priorityB, priorityA != priorityB {
                     return priorityA < priorityB
                 } else if priorityA != nil {
@@ -316,7 +316,7 @@ extension MTokenBalance {
                 if nameA != nameB {
                     return nameA < nameB
                 }
-                return tokenSlug(tokenA) < tokenSlug(tokenB)
+                return tokenId(tokenA) < tokenId(tokenB)
             }
         })
     }
@@ -336,7 +336,7 @@ extension MTokenBalance {
         var unpinnedTokens: [MTokenBalance] = []
 
         for token in tokens {
-            switch assetsAndActivityData.isTokenPinned(slug: token.tokenSlug, isStaked: token.isStaking) {
+            switch assetsAndActivityData.isTokenPinned(tokenId: token.tokenId, isStaked: token.isStaking) {
             case .pinned(let index):
                 pinnedTokens.append((token, index))
             case .notPinned:
@@ -351,7 +351,7 @@ extension MTokenBalance {
 
 extension MTokenBalance: CustomStringConvertible {
     public var description: String {
-        "MTokenBalance<\(tokenSlug) = \(balance) (price=\(tokenPrice ?? -1) curr=\(toBaseCurrency ?? -1))>"
+        "MTokenBalance<\(tokenId) = \(balance) (price=\(tokenPrice ?? -1) curr=\(toBaseCurrency ?? -1))>"
     }
 }
 
@@ -372,13 +372,13 @@ extension MTokenBalance {
 }
 
 public struct TokenID: Hashable, CustomDebugStringConvertible, Sendable {
-    public let slug: String
+    public let tokenId: String
     public let isStaking: Bool
     
-    public var debugDescription: String { "slug: \(slug), isStaking: \(isStaking)" }
+    public var debugDescription: String { "tokenId: \(tokenId), isStaking: \(isStaking)" }
     
-    public init(slug: String, isStaking: Bool) {
-        self.slug = slug
+    public init(tokenId: String, isStaking: Bool) {
+        self.tokenId = tokenId
         self.isStaking = isStaking
     }
 }

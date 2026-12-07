@@ -324,6 +324,10 @@ private final class RoutingStorageProbe: IKeychainStorageProvider, Sendable {
         return values.withLock { $0.keys.sorted() }
     }
 
+    func listKeys() throws -> [String] {
+        keys()
+    }
+
     func remove(key: String) -> Bool {
         try? removeOrThrow(key: key)
         return true

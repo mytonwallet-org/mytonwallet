@@ -19,7 +19,7 @@ public actor SharedCache {
         var rates: [String: MDouble]
     }
 
-    private let url = appGroupContainerUrl?.appending(component: "cache.json")
+    private let url = appGroupContainerUrl?.appending(component: "token-id-cache.json")
 
     public init() {
         Task { await loadFromDisk() }

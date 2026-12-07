@@ -7,17 +7,17 @@ import Dependencies
 import SwiftNavigation
 import WalletCoreTypes
 
-/// Provides token for `tokenSlug`. If token with that slug is deleted, falls back to native token.
+/// Provides token for `tokenId`. If token with that tokenId is deleted, falls back to native token.
 @propertyWrapper @Perceptible @MainActor
 public final class TokenProvider {
     
-    public var slug: String
+    public var tokenId: String
     public var token: ApiToken {
         get {
             _token
         }
         set {
-            slug = newValue.slug
+            tokenId = newValue.tokenId
             _token = newValue
         }
     }
@@ -29,21 +29,21 @@ public final class TokenProvider {
     @PerceptionIgnored
     private var observeToken: ObserveToken?
     
-    public init(tokenSlug: String) {
+    public init(tokenId initialTokenId: String) {
         
         @Dependency(\.tokenStore) var tokenStore
         self.tokenStore = tokenStore
 
-        self.slug = tokenSlug
+        self.tokenId = initialTokenId
         
         observeToken = observe { [weak self] in
             guard let self else { return }
-            if let token = tokenStore[slug] {
+            if let token = self.tokenStore[self.tokenId] {
                 self.token = token
             } else if self._token == nil {
-                let chain = getChainBySlug(slug) ?? FALLBACK_CHAIN
+                let chain = getChainByTokenId(self.tokenId) ?? FALLBACK_CHAIN
                 let nativeToken = chain.nativeToken
-                self.slug = nativeToken.slug
+                self.tokenId = nativeToken.tokenId
                 self.token = nativeToken
             }
         }

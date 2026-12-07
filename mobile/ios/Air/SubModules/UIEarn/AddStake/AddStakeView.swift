@@ -195,11 +195,11 @@ fileprivate struct StakeInfoSection: View {
         if model.switchedToBaseCurrencyInput {
             let cur = model.amountInBaseCurrency ?? 0
             let income = cur * BigInt(model.apy * 1000) / 1000 / 100
-            return Text(amount: DecimalAmount.baseCurrency(income)!, format: .init(preset: .defaultAdaptive, showPlus: true))
+            return Text(amount: DecimalAmount.baseCurrency(income)!, format: .init(preset: .baseCurrencyEquivalent, showPlus: true))
         } else {
             let amnt = (model.amount ?? 0)
             let income = amnt * BigInt(model.apy * 1000) / 1000 / 100
-            return Text(amount: TokenAmount(income, model.baseToken), format: .init(preset: .defaultAdaptive, showPlus: true))
+            return Text(amount: TokenAmount(income, model.baseToken), format: .init(preset: .none, maxDecimals: 2, showPlus: true, roundHalfUp: false))
         }
     }
 }

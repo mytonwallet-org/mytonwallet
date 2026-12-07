@@ -39,7 +39,7 @@ struct TokenWidgetView: View {
             }
         }
         .containerBackground(for: .widget) {
-            CardBackground(tokenSlug: entry.token.slug, tokenColor: entry.token.color)
+            CardBackground(tokenId: entry.token.tokenId, tokenColor: entry.token.color)
         }
         .widgetURL(entry.token.internalDeeplinkUrl)
     }

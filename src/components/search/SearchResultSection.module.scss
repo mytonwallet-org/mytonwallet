@@ -1,0 +1,118 @@
+@use "../../styles/mixins";
+
+@use "../agent/agentFollowupPill";
+
+@use "../agent/agentMark";
+
+.root {
+  display: flex;
+  flex-direction: column;
+}
+
+// The results card leaves its trailing edge open for the columns, so everything else keeps its own margin there
+.rootLandscape {
+  padding-inline-end: 0.75rem;
+}
+
+.separator {
+  position: relative;
+  height: 0.0625rem;
+  margin: 0 0.75rem 0.75rem;
+
+  &::after {
+    @include mixins.separator-list-base('bottom');
+  }
+}
+
+.header {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  justify-content: space-between;
+
+  height: 1.5rem;
+  padding: 0 0.75rem;
+}
+
+.title {
+  overflow: hidden;
+
+  font-size: 0.8125rem;
+  font-weight: 700;
+  line-height: 1.125rem;
+  color: var(--color-gray-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.carousel {
+  scroll-snap-type: x mandatory;
+  overflow-x: auto;
+  display: flex;
+}
+
+.carouselLandscape {
+  margin-inline-end: -0.75rem;
+}
+
+// The next column peeks out from the edge, as on iOS. Without the zero minimum width a long title would widen
+// the column to its own length instead of being cut with an ellipsis.
+.column {
+  scroll-snap-align: start;
+
+  display: flex;
+  flex: 0 0 calc(100% - 4rem);
+  flex-direction: column;
+
+  min-width: 0;
+}
+
+.columnLandscape {
+  flex-basis: 17.625rem;
+}
+
+// As tall as 3 rows of results, so switching to the suggestions does not move the sections below
+.hints {
+  overflow-x: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+
+  padding-block: 0.6875rem;
+  padding-inline-start: 0.75rem;
+}
+
+.hintRow {
+  display: flex;
+  gap: 0.75rem;
+  width: max-content;
+}
+
+// The label sets its own size, which wins over the size of the Agent's button on every platform
+.hintLabel {
+  font-size: 0.875rem;
+}
+
+// On the dark theme the search design draws a suggestion as the Ask Agent row: its glow, ring and label alone, over
+// the background of the results, rather than the black pill of the Agent's chat. The row's class raises the
+// specificity above the dark colors of that pill, so the load order of the two stylesheets does not decide.
+:global(html.theme-dark) .hintRow .hint {
+  @include agentFollowupPill.followup-pill-colors;
+
+  --followup-base: transparent;
+  --followup-sheen: none;
+  --followup-label: #{agentMark.$darkSearchLabelGradient};
+}
+
+// The two lists of a section of the empty query cross-fade over 250 ms, as on mobile.
+// Must match `MODE_SWITCH_DURATION_MS`.
+.modeTransition:global(.Transition-fade) > :global(.Transition_slide),
+.modeTransition:global(.Transition-fadeBackwards) > :global(.Transition_slide) {
+  animation-duration: 250ms;
+}
+
+// The incoming list stays in flow in place of the absolute position of an animated slide, so the section takes its
+// height when the cross-fade starts. The outgoing list fades out over it.
+.modeSlide:global(.Transition_slide-to) {
+  position: static;
+}

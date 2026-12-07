@@ -89,6 +89,8 @@ final class SegmentedControlReorderingVC: UIViewController {
             
             cell.configure(
                 title: item.title,
+                accessibilityIdentifier: item.accessibilityIdentifier,
+                isSelected: selectedItemID == item.id,
                 textColor: selectedItemID == item.id ? primaryColor : secondaryColor,
                 font: font,
                 backgroundColor: selectedItemID == item.id ? capsuleColor : .clear,
@@ -304,11 +306,13 @@ private final class _Cell: UICollectionViewCell, ReorderableCell {
         }
     }
     
-    func configure(title: String, textColor: UIColor, font: UIFont, backgroundColor: UIColor,
-                   deleteButtonColor: UIColor, isDeletable: Bool, constants: SegmentedControlConstants) {
+    func configure(title: String, accessibilityIdentifier: String?, isSelected: Bool, textColor: UIColor, font: UIFont,
+                   backgroundColor: UIColor, deleteButtonColor: UIColor, isDeletable: Bool, constants: SegmentedControlConstants) {
         mainView.backgroundColor = backgroundColor
         
         titleLabel.text = title
+        titleLabel.accessibilityIdentifier = accessibilityIdentifier
+        titleLabel.accessibilityTraits = isSelected ? [.staticText, .selected] : .staticText
         titleLabel.textColor = textColor
         titleLabel.font = font
         

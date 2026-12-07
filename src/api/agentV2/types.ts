@@ -5,6 +5,7 @@ import type {
   AgentApiChain,
   AgentCapabilities,
   AgentEntryPoint,
+  AgentFeatureCapabilitiesResponseV2,
   AgentHintPoolItemV2,
   AgentHintPoolResponseV2,
   AgentHintsResponseV2,
@@ -15,6 +16,8 @@ import type {
   AgentRunActivityEvent,
   AgentSemanticContentV1,
   AgentStakeAmountV2,
+  AgentSupportAttachmentV2,
+  AgentSupportUploadRequestV2,
   AgentSwapAmountV1,
   AgentThreadMessagesPageV2,
   AgentThreadSummaryV2,
@@ -28,7 +31,7 @@ import type {
 } from './protocol/types';
 
 export interface AgentV2HostAsset {
-  slug: string;
+  tokenId: string;
   chain: AgentApiChain;
   symbol: string;
   name?: string;
@@ -64,9 +67,12 @@ export interface AgentV2HostDomainState {
   updatedAt?: string;
 }
 
-/** An NFT is its own asset; every other position names the asset its quantity is denominated in */
+/**
+ * An NFT is its own asset; every other position names the asset its quantity is denominated in. A host gives an NFT
+ * its address, from which the SDK derives the token ID the agent accepts; a position ID is never one.
+ */
 export type AgentV2HostPosition = AgentV2HostPositionFields & (
-  | { kind: 'nft'; asset?: AgentV2HostAsset }
+  | { kind: 'nft'; nftAddress?: string; asset?: AgentV2HostAsset }
   | { kind: 'staking' | 'vesting' | 'vault'; asset: AgentV2HostAsset }
 );
 
@@ -114,12 +120,15 @@ export interface AgentV2HostSavedAddress {
 export interface AgentV2HostUiCapabilities {
   supportedActions: AgentCapabilities['supportedActions'];
   supportsFollowups: boolean;
+  supportsFuturesOpenLink?: boolean;
   supportsRunActivity: boolean;
   supportsWalletDirectory: boolean;
   supportsMessageEdit: boolean;
   supportsRegenerate: boolean;
   supportsSendRecipientWithoutAsset?: boolean;
   supportsSupportHandoff?: boolean;
+  supportsSupportTicketOpenElsewhere?: boolean;
+  supportsSupportAttachments?: boolean;
 }
 
 export interface AgentV2HostContextSnapshot {
@@ -156,6 +165,8 @@ type AgentV2RunCommandBase = {
 
 export type AgentV2SupportRequestSource = Extract<AgentEntryPoint, { kind: 'supportRequest' }>['source'];
 
+export type AgentV2StarterHintEntryPoint = Extract<AgentEntryPoint, { kind: 'emptyState' }>;
+
 type AgentV2RunCommandWithoutOrigin = {
   entryPoint?: never;
   followupOf?: never;
@@ -172,7 +183,8 @@ type AgentV2AppendOrigin = AgentV2RunCommandWithoutOrigin
   };
 
 export type AgentV2AppendRunCommand = AgentV2RunCommandBase
-  & { input: { kind: 'append'; text: string } }
+  /** `text` may be empty when `attachmentIds` names uploaded support attachments */
+  & { input: { kind: 'append'; text: string; attachmentIds?: string[] } }
   & AgentV2AppendOrigin;
 
 export type AgentV2EditRunCommand = AgentV2RunCommandBase
@@ -259,14 +271,14 @@ export type AgentV2ResolvedAction =
   | {
     kind: 'openStaking';
     productId: string;
-    tokenSlug: string;
+    tokenId: string;
     amount?: AgentStakeAmountV2;
   }
   | {
     kind: 'openSwap';
     url: string;
-    tokenInSlug?: string;
-    tokenOutSlug?: string;
+    tokenInId?: string;
+    tokenOutId?: string;
     amount?: AgentSwapAmountV1['value'];
     amountSide?: AgentSwapAmountV1['side'];
   }
@@ -306,6 +318,8 @@ type AgentV2RunFailure = {
   retryable: boolean;
   messageId?: string;
   resetAt?: number;
+  /** The support destination; `threadId` keeps routing the failure to the requesting chat */
+  supportThreadId?: string;
 };
 
 export type AgentV2AvailabilityState =
@@ -334,6 +348,19 @@ export type AgentV2ComposerStatus =
 export type AgentV2ClientUpdate = AgentV2ClientUpdateBody & { developmentTraceId?: string };
 
 type AgentV2ClientUpdateBody =
+  | {
+    kind: 'supportChanged';
+    threadId: string;
+    clientRunId?: never;
+    runId?: never;
+  }
+  | {
+    kind: 'supportEventsState';
+    isOpen: boolean;
+    threadId?: never;
+    clientRunId?: never;
+    runId?: never;
+  }
   | {
     kind: 'runtimeReady';
     generation: number;
@@ -452,6 +479,46 @@ export type AgentV2Hints = AgentHintsResponseV2;
 export type AgentV2HintWalletState = NonNullable<AgentHintPoolItemV2['walletState']>;
 
 export type AgentV2StarterHint = Pick<AgentHintPoolItemV2, 'id' | 'group'>;
+
+export type AgentV2SupportHandoffStatus = NonNullable<AgentFeatureCapabilitiesResponseV2['supportHandoff']>['status'];
+
+/**
+ * When support replies: within `replyMinutes`, whole five minutes, while someone is on shift, or from `backAt`, a time
+ * in milliseconds, otherwise
+ */
+export type AgentV2SupportReplyTime = { isOnShift: true; replyMinutes: number } | { isOnShift: false; backAt: number };
+
+export type AgentV2SupportAttachmentsStatus = NonNullable<
+  AgentFeatureCapabilitiesResponseV2['supportAttachments']
+>['status'];
+
+/** A file the user sends to an open support ticket; the bytes cross the native bridges as base64 */
+export interface AgentV2SupportAttachmentUpload {
+  threadId: string;
+  kind: AgentSupportAttachmentV2['kind'];
+  mime: AgentSupportAttachmentV2['mime'];
+  fileName?: string;
+  dataBase64: string;
+}
+
+/** Starts a file the user sends to an open support ticket in chunks; a video always goes this way */
+export type AgentV2SupportUploadBegin = AgentSupportUploadRequestV2 & { threadId: string };
+
+/**
+ * One chunk of a started upload, as base64 so a native bridge never carries the whole file. Every chunk but the last
+ * is exactly the `chunkSize` the upload started with; sending an index again replaces it.
+ */
+export interface AgentV2SupportUploadChunk {
+  threadId: string;
+  uploadId: string;
+  index: number;
+  dataBase64: string;
+}
+
+export interface AgentV2SupportUploadCompletion {
+  threadId: string;
+  uploadId: string;
+}
 
 export interface AgentV2StarterHints {
   catalogVersion: AgentHintPoolResponseV2['catalogVersion'];

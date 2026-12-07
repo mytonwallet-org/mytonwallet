@@ -10,11 +10,15 @@ enum AgentVCLayout {
     static let bottomMessageSpacing: CGFloat = 16
     /// The gap between two rows of the chat
     static let rowSpacing: CGFloat = 6
+    /// A message from support rises into place in about as long as Telegram brings a message in
+    static let supportMessageArrivalDuration: CFTimeInterval = 0.3
+    /// How far it rises on its own, the chat's scroll to it carrying it the rest of the way
+    static let supportMessageArrivalRise: CGFloat = 12
     static let hintsSpacingToMessages: CGFloat = 17
     static let hintsSpacingToComposer: CGFloat = 26
-    /// Toasts stand above the composer as Telegram's chat keeps its overlays: 12 pt above its messages' bottom inset,
-    /// which ends 11 pt above the input field
-    static let toastSpacingToComposer: CGFloat = 23
+    /// Toasts stand above the composer as Telegram's chat keeps its overlays: 8 pt above its messages' bottom inset,
+    /// which ends 11 pt above the input field, as above the toolbar of the app's main screens
+    static let toastSpacingToComposer = ToastController.spacingAboveBar
 
     static func calculateHintsContainerHeight(for hintCount: Int) -> CGFloat {
         let sectionHeight = AgentHintsSectionView.calculateContentHeight(for: hintCount)
@@ -36,7 +40,8 @@ enum AgentVCLayout {
     static let sentUserMessageFlyUpDuration: TimeInterval = 0.3
     static let typingIndicatorRevealGap: TimeInterval = 0.18
     /// As on Android and Classic, this long after a question just sent has appeared, the answer's typing row comes in,
-    /// and the chat brings up a question that appeared where it lands
+    /// and the chat brings up a question that appeared where it lands, unless it was a tapped suggestion, which comes up
+    /// at once
     static let sentUserMessagePinDelay: TimeInterval = 0.2
     /// How long Telegram's list takes to close the gap a message turning to dust leaves
     static let dissolvedGapCloseDuration: TimeInterval = 0.8
@@ -59,6 +64,8 @@ private final class AgentPassthroughContainerView: UIView {
 // Self-sizing can finish in a later UIKit layout pass, outside a model update.
 final class AgentCollectionView: UICollectionView {
     var preservePositionDuringLayout: ((() -> Void) -> Void)?
+    /// After each layout, as the list scrolls or its rows change
+    var onLayout: (() -> Void)?
     private(set) var isPreservingLayout = false
     var isScrollingToLatest = false
 
@@ -75,6 +82,7 @@ final class AgentCollectionView: UICollectionView {
     }
 
     override func layoutSubviews() {
+        defer { onLayout?() }
         guard !isPreservingLayout, let preservePositionDuringLayout else {
             super.layoutSubviews()
             return
@@ -85,7 +93,7 @@ final class AgentCollectionView: UICollectionView {
     }
 }
 
-public final class AgentVC: WViewController, WalletCoreData.EventsObserver {
+public final class AgentVC: WViewController, WalletCoreData.EventsObserver, AgentSupportReportReceiving {
     static let streamingReserveSpaceSlack: CGFloat = 80
 
     struct VisibleRowAnchor {
@@ -131,7 +139,7 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver {
         onUpdate: { [weak self] in self?.updateVisibleTypingIndicator() }
     )
     private let chatTitleView = NavigationTitleView()
-    private var isNavigationTitleVisible = false
+    private(set) var isNavigationTitleVisible = false
     private var displayedTitleThreadID: String?
     let collectionView: AgentCollectionView = {
         let itemSize = NSCollectionLayoutSize(
@@ -161,6 +169,19 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver {
     private let hintsContainerView = AgentPassthroughContainerView()
     private let hintsSectionView = AgentHintsSectionView()
     let composerView = AgentComposerView()
+    /// The pictures and videos the next message to support takes
+    var pendingSupportAttachments: [AgentSupportOutgoingAttachment] = []
+    /// A tapped picture or video waits for its message's new links, and other taps wait with it
+    var isRefreshingAttachmentLinks = false
+    /// A tapped file is on its way to the share sheet, and other taps on files wait for it
+    var isSharingAttachmentFile = false
+    /// The files picked together that are still being prepared, by batch: they go together, so sending waits for the last
+    /// of them, and a chat closed stops their preparation
+    var attachmentPreparationTasks: [UUID: Task<Void, Never>] = [:]
+    /// The files picked that are still being prepared, which hold their places so another pick offers only what is left
+    var preparingAttachmentCount = 0
+    /// The check of a message to support for a recovery phrase, while it runs
+    var supportMessageCheck: Task<Void, Never>?
     /// The consent sheet that an opening without consent asks with, while it is up
     private var isOpeningConsentAsked = false
     /// How many times the chat has gone from the screen, so a recording asked for before it went doesn't start after
@@ -214,11 +235,16 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver {
     private lazy var scrollToBottomButtonBottomToHintsConstraint = scrollToBottomButton.bottomAnchor.constraint(equalTo: hintsContainerView.topAnchor, constant: -AgentVCLayout.scrollToBottomButtonSpacing)
 
     var hasPerformedInitialScroll = false
+    /// A discussion holding only its post keeps it at its top through every layout, as the header settles over it and
+    /// the follow-ups come under it, until the user scrolls
+    var isHoldingNewsPostAtTop = false
     let initialOpeningInputItemID: AgentItemID?
     var lastKnownNearBottom = true
     var wasNearBottomBeforeRowResize = false
     private var editingMessageID: AgentItemID?
     var isRevealingSentUserMessage = false
+    /// A discussion's first question that came up before its thread existed, whose typing row comes once it does
+    var questionUpBeforeThreadID: AgentItemID?
     var revealsSentMessageFromBottom = false
     var isResizingStreamingRow = false
     var isStreamingRowResizeScheduled = false
@@ -230,9 +256,7 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver {
     var reserveSpacerHeight: CGFloat = 0
     // A sent question owns the scroll position until it is replaced or removed, including after the reply finishes.
     var pinnedUserMessageID: AgentItemID?
-    /// Support had the chat at the last change the chat saw
-    var wasSupportActive = false
-    /// The last row as support took the chat over a pinned question. The question keeps its place until a row comes
+    /// The last row as support had the chat with a pinned question. The question keeps its place until a row comes
     /// after this one.
     var supportFollowResumeItemID: AgentItemID?
     /// What the question being sent came from, for its bubble to grow out of
@@ -246,11 +270,15 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver {
     /// Where the question this chat opens with was asked on the screen before, the chat list's field or suggestion, in
     /// the window: its bubble grows out of it as the chat comes in
     var openingSentSource: AgentSentMessageSource?
+    /// The screenshot of the problem report that opened this chat, for its field
+    var supportReportScreenshot: UIImage?
     private var isOpeningMorphRetryScheduled = false
     /// The typing row turning into the answer that took its place
     var typingAnswerMorph: AgentTypingAnswerMorph?
     /// The suggestion tapped turning into its question's bubble
     var suggestionMorph: AgentSuggestionMorph?
+    /// The avatars beside the operators' runs on screen, by each run's last message
+    var operatorAvatarViews: [AgentItemID: AgentOperatorAvatarView] = [:]
     private var pinnedOffsetBeforeResize: (offsetFromPin: CGFloat, maxOffsetFromPin: CGFloat)?
     var lastPinnedPosition: (messageID: AgentItemID, offsetFromPin: CGFloat, maxOffsetFromPin: CGFloat)?
     var lastLayoutViewSize: CGSize = .zero
@@ -266,10 +294,13 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver {
     private var lastAccessibilityStatus: String?
     private var isThreadDeleted = false
     var newsPostArrival: AgentNewsPostArrival?
+    let feedDigest: ApiAgentV2ThreadDigestCard?
     /// A digest headline's news item is loading to open over the chat
     private var isOpeningDigestHeadline = false
     /// The placeholder bubbles of a discussion whose post is loading
     private var postSkeletonView: AgentMessagesSkeletonView?
+    /// The post's placeholders hold its place until it comes
+    var isShowingPostSkeleton: Bool { postSkeletonView != nil }
     /// Rows leaving the chat dissolve in it, over the messages
     var messageDissolveView: DustDissolveView?
     var dissolvingItemIDs: Set<AgentItemID> = []
@@ -287,16 +318,17 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver {
 
     init(
         model: AgentModel,
+        feedDigest: ApiAgentV2ThreadDigestCard? = nil,
         dictationController: AgentDictationController = AgentDictationController(),
         reactionToasts: AgentReactionToasts = .shared
     ) {
         self.model = model
+        self.feedDigest = feedDigest
         self.reactionToasts = reactionToasts
         let openingModel = model as? AgentV2Model
         let initialOpeningInputItemID = openingModel?.isOpening == true ? openingModel?.openingInputItemID : nil
         self.initialOpeningInputItemID = initialOpeningInputItemID
         pinnedUserMessageID = initialOpeningInputItemID
-        wasSupportActive = model.isSupportActive
         // A chat with an answer the list marks unread opens at the first message the user hasn't seen
         unreadSeenMessageCount = initialOpeningInputItemID == nil
             ? (model as? AgentV2Model)?.thread.flatMap { AgentThreadReadState.shared.getSeenMessageCount(ifUnread: $0) }
@@ -318,6 +350,7 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver {
 
     deinit {
         paginationTask?.cancel()
+        attachmentPreparationTasks.values.forEach { $0.cancel() }
         let owner = ObjectIdentifier(self)
         Task { @MainActor [model] in
             if let model = model as? AgentV2Model {
@@ -368,7 +401,11 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver {
               let navigationController,
               let index = navigationController.viewControllers.firstIndex(of: self) else { return }
         var viewControllers = navigationController.viewControllers
-        viewControllers[index] = AgentVC(model: openingModel.presentationModel)
+        let replacement = AgentVC(model: openingModel.presentationModel, feedDigest: feedDigest)
+        if index == 0, let column = navigationController.parent as? AgentNewsDiscussionColumn {
+            column.installCloseButton(on: replacement)
+        }
+        viewControllers[index] = replacement
         navigationController.setViewControllers(viewControllers, animated: false)
     }
 
@@ -451,6 +488,8 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver {
         updateAccessibilityStatus()
         backSwipe.install(for: self)
         markLoadedHistorySeenIfVisible()
+        placeSupportSafetyNoticeIfVisible()
+        updateSupportReport()
     }
 
     public override func viewWillDisappear(_ animated: Bool) {
@@ -466,6 +505,7 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver {
         backSwipe.restore()
         thinkingGlowView.setGlowing(false)
         isNavigationTitleVisible = false
+        updateSupportReport()
         chatTitleView.cancelAnimation()
         dictationController.cancel()
         setModelActive(false)
@@ -478,6 +518,12 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver {
         hasLeftScreen = true
         // Rows that were dissolving as the chat went are gone when it shows again
         removeMessageDissolveView()
+        // A chat closed with a draft drops its files with it, and those still being prepared
+        if isMovingFromParent || isBeingDismissed || navigationController?.isBeingDismissed == true {
+            attachmentPreparationTasks.values.forEach { $0.cancel() }
+            pendingSupportAttachments.forEach(AgentSupportAttachmentFiles.delete)
+            pendingSupportAttachments = []
+        }
     }
 
     func markLoadedHistorySeenIfVisible() {
@@ -596,12 +642,7 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver {
             return
         }
         // The morph waits where the question was asked until the chat shows its bubble, then goes to it
-        let getCell: () -> AgentMessageCell? = { [weak self] in
-            guard let self, let indexPath = self.messageIndexPath(for: itemID),
-                  let cell = self.collectionView.cellForItem(at: indexPath) as? AgentMessageCell,
-                  cell.messageID == itemID else { return nil }
-            return cell
-        }
+        let getCell: () -> AgentMessageCell? = { [weak self] in self?.getMessageCell(for: itemID) }
         collectionView.layoutIfNeeded()
         openingSentSource = nil
         suggestionMorph?.cancel()
@@ -611,6 +652,13 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver {
             duration: max(AgentSuggestionMorph.duration, transitionCoordinator?.transitionDuration ?? 0),
             getCell: getCell
         )
+    }
+
+    private func getMessageCell(for itemID: AgentItemID) -> AgentMessageCell? {
+        guard let indexPath = messageIndexPath(for: itemID),
+              let cell = collectionView.cellForItem(at: indexPath) as? AgentMessageCell,
+              cell.messageID == itemID else { return nil }
+        return cell
     }
 
     private func updateTheme() {
@@ -666,6 +714,7 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver {
     }
 
     public override func scrollToTop(animated: Bool) {
+        isHoldingNewsPostAtTop = false
         scrollToLatest(animated: animated)
     }
 
@@ -681,12 +730,18 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver {
         collectionView.contentInsetAdjustmentBehavior = .automatic
         collectionView.delegate = self
         collectionView.preservePositionDuringLayout = { [weak self] layout in
+            if let self, self.isHoldingNewsPostAtTop, self.isShowingOnlyNewsPost {
+                layout()
+                self.keepNewsPostAtTop()
+                return
+            }
             guard let self, self.pinnedUserMessageID != nil, !self.collectionView.isScrollingToLatest else {
                 layout()
                 return
             }
             self.preservingTopVisibleRow(anchor: self.lastVisibleRowAnchor, fittingReserveSpacer: true, layout)
         }
+        collectionView.onLayout = { [weak self] in self?.layoutOperatorAvatars() }
         if #available(iOS 26.0, *) {
             collectionView.topEdgeEffect.isHidden = true
             collectionView.bottomEdgeEffect.isHidden = true
@@ -709,8 +764,7 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver {
             self?.clearEmptyUnfocusedEdit()
         }
         composerView.onDraftTextChanged = { [weak self] in
-            guard let self else { return }
-            self.updateSendButtonState()
+            self?.updateSendButtonState()
         }
         composerView.onBeginEditing = { [weak self] in
             guard let self else { return }
@@ -732,6 +786,12 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver {
         }
         composerView.onStop = { [weak self] in
             self?.stopComposerAnswer()
+        }
+        composerView.onAttach = { [weak self] in
+            self?.presentAttachmentPicker()
+        }
+        composerView.onRemovePendingAttachment = { [weak self] id in
+            self?.removePendingAttachment(id: id)
         }
         composerView.onLayoutHeightChanged = { [weak self] in
             self?.view.setNeedsLayout()
@@ -924,7 +984,14 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver {
             onCancel: { [weak self] in
                 guard let self else { return }
                 isOpeningConsentAsked = false
-                AgentEntryPoint.removeDeletedChat(self, animated: true)
+                if model.hasPendingConsentRun {
+                    // What the user typed while the message was away stays, after the message's text, as on the web
+                    let typed = composerView.draftText ?? ""
+                    let text = model.cancelPendingConsentRun().map { typed.isEmpty ? $0 : "\($0)\n\(typed)" }
+                    if let text { composerView.setDraftText(text, focus: true) }
+                } else {
+                    AgentEntryPoint.removeDeletedChat(self, animated: true)
+                }
             },
             onAllow: { [weak self, weak model] in
                 self?.isOpeningConsentAsked = false
@@ -998,40 +1065,24 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver {
 
     /// The "…" button shows once the chat has something in it, or is about to: a question being answered shows it from
     /// the start. A news discussion the user hasn't written in shows it only while its menu has an item, such as Report
-    /// a Problem once the user has allowed the Agent. It stays in place while deletion closes the chat. The headset
-    /// before it shows while the chat offers Contact Support.
+    /// a Problem once the user has allowed the Agent. It stays in place while deletion closes the chat. Its menu opens
+    /// with Contact Support while the chat offers it.
     func updateNavigationMenuAvailability() {
         guard !isThreadDeleted else { return }
-        let isSupportVisible = model.isSupportRequestVisible
-        let canUseMenu = chatActions.canDeleteChat || model.canReportProblem
+        let canUseMenu = model.isMenuSupportRequestVisible || model.canCloseSupport || chatActions.canDeleteChat
+            || model.canReportProblem
         let hasMenu = canUseMenu || chatActions.willHaveMenu
-        let items = navigationItem.rightBarButtonItems ?? []
-        var menuItem = items.first { AgentChatNavigation.findButton(in: $0)?.accessibilityIdentifier == AgentChatNavigation.menuButtonIdentifier }
-        var supportItem = items.first {
-            AgentChatNavigation.findButton(in: $0)?.accessibilityIdentifier == AgentChatNavigation.supportButtonIdentifier
+        let menuItem = navigationItem.rightBarButtonItems?.first {
+            AgentChatNavigation.findButton(in: $0)?.accessibilityIdentifier == AgentChatNavigation.menuButtonIdentifier
         }
-        if hasMenu != (menuItem != nil) || isSupportVisible != (supportItem != nil) {
+        if hasMenu != (menuItem != nil) {
             let animated = viewIfLoaded?.window != nil && navigationController?.transitionCoordinator == nil
-            if !hasMenu {
-                menuItem = nil
-            } else if menuItem == nil {
-                menuItem = AgentChatNavigation.makeMenuItem(menu: chatActions.makeNavigationOverflowMenu())
-            }
-            if !isSupportVisible {
-                supportItem = nil
-            } else if supportItem == nil {
-                supportItem = AgentChatNavigation.makeSupportItem(primaryAction: UIAction { [weak self] _ in
-                    self?.chatActions.confirmHeaderSupportRequest()
-                })
-            }
-            // The first item stands at the trailing edge, where the root's header morphs into the "…" button
-            navigationItem.setRightBarButtonItems([menuItem, supportItem].compactMap { $0 }, animated: animated)
+            let items = hasMenu ? [AgentChatNavigation.makeMenuItem(menu: chatActions.makeNavigationOverflowMenu())] : []
+            navigationItem.setRightBarButtonItems(items, animated: animated)
         }
-        if let menuButton = AgentChatNavigation.findButton(in: menuItem), menuButton.isEnabled != canUseMenu {
+        if let menuButton = AgentChatNavigation.findButton(in: navigationItem.rightBarButtonItem),
+           menuButton.isEnabled != canUseMenu {
             menuButton.isEnabled = canUseMenu
-        }
-        if let supportButton = AgentChatNavigation.findButton(in: supportItem) {
-            AgentChatNavigation.setGlyphButtonEnabled(supportButton, isEnabled: model.canRequestSupport)
         }
         chatActions.updateSupportConfirmation()
     }
@@ -1102,6 +1153,20 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver {
             cell.contextMenuConfigurationProvider = { [weak self] in
                 self?.makeContextMenuConfiguration(for: itemID)
             }
+            cell.onOpenAttachment = { [weak self] attachment, imageView in
+                guard let self, let message = self.model.message(for: itemID) else { return }
+                self.openAttachment(attachment, of: message, from: imageView)
+            }
+            cell.onOpenFile = { [weak self] attachment, rowView in
+                guard let self, let message = self.model.message(for: itemID) else { return }
+                self.shareAttachmentFile(attachment, of: message, from: rowView)
+            }
+            cell.onCancelUpload = { [weak self] in
+                (self?.model as? AgentV2Model)?.discardAttachmentMessage(itemID)
+            }
+            cell.onRetryUpload = { [weak self] in
+                (self?.model as? AgentV2Model)?.retryAttachmentMessage(itemID)
+            }
             cell.configure(
                 with: message,
                 onURLTap: { [weak self] url in
@@ -1120,18 +1185,22 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver {
             cell.contextMenuConfigurationProvider = { [weak self] in
                 self?.makeContextMenuConfiguration(for: itemID)
             }
-            cell.configure(with: message) { [weak self] controlID in
+            cell.configure(with: message, onControlTap: { [weak self] controlID in
                 guard let self else { return }
                 self.dictationController.cancel()
                 self.model.performControl(messageID: message.id, controlID: controlID)
-            }
+            }, onShareLogs: { [weak self] in
+                self?.shareSupportLogs()
+            }, onRateSupport: { [weak self] value in
+                self?.chatActions.rateSupport(value)
+            })
         }
 
         let newsPostRegistration = UICollectionView.CellRegistration<AgentNewsPostCell, AgentItemID> { [weak self] cell, _, itemID in
             guard let self,
                   case .message(let message)? = self.model.item(for: itemID),
                   let model = self.model as? AgentV2Model,
-                  let post = model.newsPostContent(for: message) else { return }
+                  let post = model.newsPostContent(for: message, feedDigest: self.feedDigest) else { return }
             self.newsPostArrival?.hidePost(in: cell)
             cell.configure(with: post)
             cell.configureFollowups(message.controls, isLoading: model.isLoadingPostFollowups(for: message))
@@ -1348,14 +1417,27 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver {
     }
 
     var totalOcclusionBottomInset: CGFloat {
-        let composerInputFrame = collectionView.convert(composerView.inputBackgroundFrame, from: composerView)
-        let overlayTop = coveredBottomOverlayTop(using: composerInputFrame)
+        let composerCoveredFrame = collectionView.convert(composerView.coveredFrame, from: composerView)
+        let overlayTop = coveredBottomOverlayTop(using: composerCoveredFrame)
         return max(0, collectionView.bounds.maxY - overlayTop) + AgentVCLayout.bottomMessageSpacing
     }
 
-    private func sendCurrentMessage() {
+    private func sendCurrentMessage(isSupportMessageConfirmed: Bool = false) {
         if (model as? AgentV2Model)?.needsConsentToSend == true, model.canSendMessage(draftText: composerView.draftText) {
             performAfterConsent(refocusesField: true) { [weak self] in self?.sendCurrentMessage() }
+            return
+        }
+        // The draft stays while the user confirms what may give the wallet away
+        if !isSupportMessageConfirmed, editingMessageID == nil, model.supportState.isActive, model.canSendMessage(
+            draftText: composerView.draftText,
+            hasAttachments: !pendingSupportAttachments.isEmpty
+        ) {
+            let checkedText = composerView.draftText
+            confirmSupportMessage(text: checkedText) { [weak self] in
+                guard let self else { return }
+                // A draft edited while it was checked is checked again
+                sendCurrentMessage(isSupportMessageConfirmed: composerView.draftText == checkedText)
+            }
             return
         }
         // A question of more than ten lines shows without the flight, as on Android and the web
@@ -1457,7 +1539,11 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver {
     }
 
     func updateSendButtonState() {
-        composerView.setSendEnabled(model.canSendMessage(draftText: composerView.draftText, isEditing: editingMessageID != nil))
+        composerView.setSendEnabled(attachmentPreparationTasks.isEmpty && model.canSendMessage(
+            draftText: composerView.draftText,
+            isEditing: editingMessageID != nil,
+            hasAttachments: !pendingSupportAttachments.isEmpty
+        ))
         // Stop shows while the Agent thinks on screen, also before the chat has heard of the run its row is for, as
         // when a chat that is answering opens: a tap then waits for the run. As the chat goes, Stop stays as it was.
         if !isDisappearing {
@@ -1533,11 +1619,17 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver {
         editingMessageID: AgentItemID?,
         source: AgentBackendSendSource = .composer
     ) {
-        guard model.canSendMessage(draftText: text, isEditing: editingMessageID != nil) else { return }
+        let hasAttachments = clearsComposerDraft && editingMessageID == nil && !pendingSupportAttachments.isEmpty
+        guard model.canSendMessage(
+            draftText: text,
+            isEditing: editingMessageID != nil,
+            hasAttachments: hasAttachments
+        ) else { return }
 
         self.editingMessageID = nil
         closeKeyboardIfQuestionSent {
-            model.send(text: text, editingMessageID: editingMessageID, source: source)
+            let attachments = hasAttachments ? takePendingSupportAttachments() : []
+            model.send(text: text, editingMessageID: editingMessageID, source: source, attachments: attachments)
             if clearsComposerDraft {
                 composerView.clearDraft()
                 updateSendButtonState()
@@ -1589,8 +1681,8 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver {
         }
     }
 
-    /// A news discussion opened before the user allowed the Agent asks for consent in the sheet at its first message,
-    /// suggestion or recording. Allow carries `action` out; closing the sheet does nothing, and a message typed in the
+    /// A message to the Agent asks for consent in the sheet when needed. Allow carries `action` out; closing the sheet
+    /// does nothing, and a message typed in the
     /// field stays there, with the keyboard back if it was up.
     private func performAfterConsent(refocusesField: Bool = false, _ action: @escaping @MainActor () -> Void) {
         guard let model = model as? AgentV2Model, model.needsConsentToSend else {
@@ -1615,19 +1707,16 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver {
     /// microphone has let go. A chat that went from the screen while the consent was read doesn't record, back or not.
     private func checkDictationConsent() -> Bool {
         guard let model = model as? AgentV2Model else { return true }
-        if model.needsConsentToSend {
-            performAfterConsent(makeDictationStart())
+        if !model.hasConsent {
+            dictationController.cancel()
+            let startDictation = makeDictationStart()
+            performWithConsent(of: model) { [weak model] in
+                model?.markConsentGiven()
+                startDictation()
+            }
             return false
         }
-        guard model.isConsentToSendUnknown else { return true }
-        // The prompt reads the consent itself, and asks in the sheet only without it
-        dictationController.cancel()
-        let startDictation = makeDictationStart()
-        performWithConsent(of: model) { [weak model] in
-            model?.markConsentGiven()
-            startDictation()
-        }
-        return false
+        return true
     }
 
     /// Makes the start of a hands-free recording, which does nothing once the chat has gone from the screen since
@@ -1758,7 +1847,7 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver {
 
     func copyText(for itemID: AgentItemID) -> String? {
         if case .message(let message)? = model.item(for: itemID),
-           let post = (model as? AgentV2Model)?.newsPostContent(for: message) {
+           let post = (model as? AgentV2Model)?.newsPostContent(for: message, feedDigest: feedDigest) {
             return post.copyText
         }
         if let indexPath = messageIndexPath(for: itemID),
@@ -1780,7 +1869,7 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver {
     private func makeContextMenuConfiguration(for itemID: AgentItemID) -> ContextMenuConfiguration? {
         guard case .message(let message)? = model.item(for: itemID),
               !(message.role == .assistant && message.isStreaming) else { return nil }
-        if let v2Model = model as? AgentV2Model, let post = v2Model.newsPostContent(for: message) {
+        if let v2Model = model as? AgentV2Model, let post = v2Model.newsPostContent(for: message, feedDigest: feedDigest) {
             let items = AgentMessageMenuItems.makeItems(for: post, locale: v2Model.newsLocale, openSource: { url in
                 AgentTextLinks.openNewsSource(url)
             }, share: { [weak self] activityItems in
@@ -1893,7 +1982,7 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver {
     /// its replica for a moment.
     private func getVisibleMessagesRectInWindow() -> CGRect? {
         guard collectionView.window != nil else { return nil }
-        let composerFrame = collectionView.convert(composerView.inputBackgroundFrame, from: composerView)
+        let composerFrame = collectionView.convert(composerView.coveredFrame, from: composerView)
         var bottom = coveredBottomOverlayTop(using: composerFrame)
         if scrollToBottomButton.isButtonVisible, !scrollToBottomButton.isHidden {
             bottom = min(bottom, collectionView.convert(scrollToBottomButton.bounds, from: scrollToBottomButton).minY)
@@ -1931,6 +2020,7 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver {
     }
 
     @objc func scrollToBottomButtonPressed() {
+        isHoldingNewsPostAtTop = false
         scrollToLatest(animated: true)
     }
 
@@ -2049,6 +2139,7 @@ extension AgentVC: UICollectionViewDelegate, UIGestureRecognizerDelegate {
 
     public func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         guard scrollView === collectionView else { return }
+        isHoldingNewsPostAtTop = false
         collectionView.isScrollingToLatest = false
         listScrollAnimator.stop()
         stopFollowingCoveredArea()

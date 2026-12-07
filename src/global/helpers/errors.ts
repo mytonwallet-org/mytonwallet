@@ -65,7 +65,11 @@ export function errorCodeToMessage(error: ApiAnyDisplayError | string = ApiCommo
     case ApiTransactionDraftError.InvalidStateInit:
       return '$state_init_invalid';
 
+    case ApiTransactionError.MfaRecoveryNotConfirmed:
+      return '$mfa_recovery_not_confirmed';
+
     case ApiTransactionDraftError.InsufficientBalance:
+    case ApiTransactionError.InsufficientBalance:
       return 'Insufficient balance';
 
     case ApiCommonError.DomainNotResolved:

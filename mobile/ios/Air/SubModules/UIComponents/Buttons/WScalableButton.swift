@@ -1,6 +1,6 @@
 //
 //  WScalableButton.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by Sina on 11/22/24.
 //
@@ -281,6 +281,18 @@ public class WScalableButton: UIControl {
         let scale = min(1, max(0, bounds.height / Self.preferredHeight))
         containerView.alpha = scale
         containerView.transform = CGAffineTransform(scaleX: scale, y: scale)
+    }
+}
+
+extension WScalableButton: HomeToolbarGlyphLocating {
+    public var glyphFrame: CGRect {
+        imageView.convert(imageView.bounds, to: self)
+    }
+
+    /// The title's font as the row fitted it, for a copy of the button to draw its title the same way
+    public var titleFont: UIFont {
+        get { titleLabel.font }
+        set { titleLabel.font = newValue }
     }
 }
 

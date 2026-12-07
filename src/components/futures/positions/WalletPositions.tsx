@@ -9,6 +9,7 @@ import {
   selectCurrentAccountState,
   selectIsPerpsWalletBlockVisible,
   selectPerpsMarketAssetsById,
+  selectPerpsPositionsTitle,
 } from '../../../global/selectors';
 import { POSITIONS_PREVIEW_LIMIT, POSITIONS_SECTION_ID } from '../helpers/buildPerpsSections';
 
@@ -23,6 +24,7 @@ import futuresStyles from '../Futures.module.scss';
 import styles from './WalletPositions.module.scss';
 
 interface StateProps {
+  titleKey: string;
   accountId?: string;
   isVisible: boolean;
   positions?: ApiPerpsAccountPosition[];
@@ -31,7 +33,7 @@ interface StateProps {
 }
 
 function WalletPositions({
-  accountId, isVisible, positions, assetsById, isSnapshotLoadFailed,
+  accountId, isVisible, positions, assetsById, isSnapshotLoadFailed, titleKey,
 }: StateProps) {
   const { openFuturesSection } = getActions();
 
@@ -50,7 +52,7 @@ function WalletPositions({
 
   return (
     <section className={styles.root}>
-      <h2 className={styles.caption}>{lang('Open Positions')}</h2>
+      <h2 className={styles.caption}>{lang(titleKey)}</h2>
       <div className={futuresStyles.card}>
         <PositionList
           limit={POSITIONS_PREVIEW_LIMIT}
@@ -66,9 +68,10 @@ export default memo(withGlobal((global): StateProps => {
   const accountPerps = selectCurrentAccountPerps(global);
 
   return {
+    titleKey: selectPerpsPositionsTitle(global),
     accountId: selectCurrentAccountId(global),
     // In portrait a token opened from the wallet covers it
-    isVisible: selectIsPerpsWalletBlockVisible(global) && !selectCurrentAccountState(global)?.currentTokenSlug,
+    isVisible: selectIsPerpsWalletBlockVisible(global) && !selectCurrentAccountState(global)?.currentTokenId,
     positions: accountPerps?.snapshot?.positions,
     assetsById: selectPerpsMarketAssetsById(global),
     isSnapshotLoadFailed: accountPerps?.isSnapshotLoadFailed,

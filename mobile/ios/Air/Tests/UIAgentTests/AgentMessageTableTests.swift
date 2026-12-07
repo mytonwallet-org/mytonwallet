@@ -319,8 +319,8 @@ final class AgentMessageTableLayoutTests: XCTestCase {
                 source: nil,
                 body: body,
                 sources: nil
-            )), isHeaderVisible: true)
-            post.updateTextMaxWidth(forBubbleWidth: 360)
+            )))
+            post.updateTextWidths(forWidth: 402)
             post.layoutIfNeeded()
 
             let richContent = try XCTUnwrap(descendants(of: post).compactMap { $0 as? AgentRichMessageView }.first)
@@ -335,6 +335,37 @@ final class AgentMessageTableLayoutTests: XCTestCase {
         }
     }
 
+    /// A table wider than an answer's text scrolls between the screen's edges, starting and ending lined up with the
+    /// text, as the answer has no bubble to keep it in
+    func testAnswerTableWiderThanTheTextScrollsToTheScreensEdges() throws {
+        _ = WalletResourcesBundle.bundle.load()
+        let columns = (1...8).map { "Column \($0)" }
+        let source = "Balances:\n\n| " + columns.joined(separator: " | ") + " |\n|"
+            + String(repeating: "---|", count: columns.count) + "\n| "
+            + columns.map { _ in "1 000 000.00" }.joined(separator: " | ") + " |"
+        let cell = AgentMessageCell(frame: CGRect(x: 0, y: 0, width: 402, height: 80))
+        cell.configure(with: AgentMessage(role: .assistant, text: source, isStreaming: false), onURLTap: { _ in })
+        let attributes = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: 0, section: 0))
+        attributes.size = CGSize(width: 402, height: 80)
+        cell.frame.size = cell.preferredLayoutAttributesFitting(attributes).size
+        cell.layoutIfNeeded()
+
+        let table = try XCTUnwrap(descendants(of: cell).compactMap { $0 as? UIScrollView }.first { !($0 is UITextView) })
+        let frame = table.convert(table.bounds, to: cell)
+        XCTAssertEqual(frame.minX, 0, accuracy: 0.5)
+        XCTAssertEqual(frame.maxX, 402, accuracy: 0.5)
+        XCTAssertGreaterThan(table.contentSize.width, frame.width)
+        // It starts at the text's leading margin and scrolls to end at the trailing one
+        XCTAssertEqual(table.contentOffset.x, -AgentMessageCellMetrics.horizontalInset, accuracy: 0.5)
+        XCTAssertEqual(table.contentInset.right, AgentMessageCellMetrics.horizontalInset, accuracy: 0.5)
+
+        table.contentOffset.x = (table.contentSize.width - table.bounds.width) / 2
+        for x in [frame.minX + 1, frame.maxX - 1] {
+            let hitView = cell.hitTest(CGPoint(x: x, y: frame.midY), with: nil)
+            XCTAssertTrue(hitView?.isDescendant(of: table) == true, "The table handles touches at x=\(x)")
+        }
+    }
+
     private func assertTableLayout(_ cell: AgentMessageCell, width: CGFloat, file: StaticString = #filePath, line: UInt = #line) throws {
         let attributes = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: 0, section: 0))
         attributes.size = CGSize(width: width, height: 80)
@@ -346,7 +377,11 @@ final class AgentMessageTableLayoutTests: XCTestCase {
         XCTAssertEqual(fitted.size.width, width, accuracy: 0.5, file: file, line: line)
         XCTAssertFalse(richContent.isHidden, file: file, line: line)
         XCTAssertGreaterThan(richContent.bounds.width, 200, file: file, line: line)
-        XCTAssertLessThanOrEqual(richContent.bounds.width, min(width, 580) - 60, file: file, line: line)
+        // An answer's text runs between the sides' margins, without a bubble around it
+        XCTAssertLessThanOrEqual(
+            richContent.bounds.width, min(width, AgentContentLayout.maxContentWidth) - 2 * AgentMessageCellMetrics.horizontalInset,
+            file: file, line: line
+        )
         let introduction = try XCTUnwrap(descendants(of: richContent).compactMap { $0 as? UITextView }.first { $0.text.hasPrefix("Вот ваши активы") })
         XCTAssertLessThan(introduction.bounds.height, 100, file: file, line: line)
         XCTAssertLessThan(fitted.size.height, 350, file: file, line: line)

@@ -21,22 +21,33 @@ for path in $changed; do
   case "$path" in
     # Jest picks up a mock of an npm package from any directory
     *.css|*.scss|__mocks__/*|*/__mocks__/*) exit 1 ;;
+    # A Jest test reads these as text: see `READ_FILES` in `dev/jestForChanges.mjs`
+    docs/features/feature-flags/server-config.md) exit 1 ;;
+    mobile/ios/Air/SubModules/WalletCore/Updates/UpdateConfig.swift) exit 1 ;;
+    mobile/android/air/SubModules/WalletCore/src/main/java/io/mywallet/app_air/walletcore/moshi/api/ApiUpdate.kt) exit 1 ;;
     mobile/*) continue ;;
     *.test.*|*.spec.*|test.*|spec.*|*/test.*|*/spec.*|*/__tests__/*) exit 1 ;;
-    dev/*|maestro/*|deploy/*|.github/*|.claude/*) ;;
+    dev/*|autopilot/*|tests/maestro/*|tests/scripts/*|deploy/*|.github/*|.claude/*) ;;
     *.js|*.mjs|*.cjs|*.jsx|*.mjsx|*.ts|*.mts|*.cts|*.tsx|*.mtsx) exit 1 ;;
   esac
 
   case "$path" in
-    maestro/*|docs/*|changelogs/*|.agents/*|.claude/*|.codex/*|.cursor/*|.husky/*|.milkignore|netlify.toml) ;;
+    autopilot/*|tests/maestro/*|tests/skills/*|docs/*|changelogs/*|.agents/*|.claude/*|.codex/*|.cursor/*|.husky/*|.milkignore|netlify.toml) ;;
     deploy/ios_sign/*|deploy/*.md) ;;
-    # The steps run the `dev/` modules listed here, and Jest runs the tests in `dev/mfa/`
+    # The steps run the `dev/` and `tests/scripts/` modules listed here, and Jest runs the tests in `dev/mfa/`
     dev/locales/*|dev/agentV2/*|dev/mfa/*|dev/loadEnv.ts|dev/buildStamp.ts|dev/fileNaming*|dev/fixFileNames*) exit 1 ;;
+    tests/scripts/agentV2/*) exit 1 ;;
     dev/layoutAnimationPlugin*|dev/extensionLicenses*|dev/signingExpirySchedule*|dev/web-untouched*) exit 1 ;;
-    dev/netlify-ignore.sh|dev/simple-tests-untouched*|dev/ciSettle*|dev/checkPrTitle*|dev/broadcastGuard*) exit 1 ;;
-    dev/testnetProxy*|dev/checkAgentV2Contract*|dev/jestForChanges*|dev/webE2eSummary*|dev/gramReleaseDispatch*) exit 1 ;;
-    dev/*) ;;
-    .github/workflows/test.yml|.github/workflows/ios-signing-expiry*|.github/ci-settle.json) exit 1 ;;
+    dev/netlify-ignore.sh|dev/simple-tests-untouched*|dev/ciSettle*|dev/checkPrTitle*) exit 1 ;;
+    dev/checkAgentV2Contract*) exit 1 ;;
+    dev/electronWinSign*|dev/electron-win-package/*|dev/digicertSigningCertificate*|dev/electronBundleEnv*) exit 1 ;;
+    dev/headless*|dev/jestForChanges*|dev/gramReleaseDispatch*|tests/scripts/testnetProxy*|tests/scripts/webE2eS*) exit 1 ;;
+    tests/scripts/broadcastGuard*|tests/scripts/solanaPass*|tests/scripts/evmPass*|tests/scripts/passLimits*) exit 1 ;;
+    tests/scripts/playwrightReport*) exit 1 ;;
+    dev/*|tests/scripts/*) ;;
+    # The case selection tests compare the Web E2E paths with `areas.json`
+    .github/workflows/test.yml|.github/workflows/web-e2e.yml|.github/workflows/ios-signing-expiry*) exit 1 ;;
+    .github/ci-settle.json) exit 1 ;;
     .github/*) ;;
     */*) exit 1 ;;
     *.md) ;;

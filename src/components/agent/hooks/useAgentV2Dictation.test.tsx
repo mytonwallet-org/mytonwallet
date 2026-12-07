@@ -8,7 +8,8 @@ import { getTranslation } from '../../../util/langProvider';
 import { pause } from '../../../util/schedulers';
 import { callApi } from '../../../api';
 import { DICTATION_MAX_DURATION_MS, startDictationRecorder } from '../helpers/dictationRecorder';
-import useAgentV2Dictation, { getIsAgentDictationSupported } from './useAgentV2Dictation';
+import { getIsAgentDictationSupported } from '../helpers/dictationSupport';
+import useAgentV2Dictation from './useAgentV2Dictation';
 
 jest.mock('../../../api', () => ({ callApi: jest.fn() }));
 const mockShowToast = jest.fn();
@@ -28,7 +29,6 @@ jest.mock('../helpers/dictationRecorder', () => ({
   get DICTATION_MIN_DURATION_MS() {
     return mockMinDurationMs;
   },
-  getDictationRecorderFormat: () => ({ mimeType: 'audio/webm;codecs=opus', format: 'webm' }),
   startDictationRecorder: jest.fn(),
 }));
 
@@ -41,29 +41,36 @@ const startRecorderMock = jest.mocked(startDictationRecorder);
 
 let dictation: AgentDictation;
 
-function Harness({ isActive, onTranscript }: { isActive: boolean; onTranscript: (text: string) => void }) {
-  dictation = useAgentV2Dictation({ isActive, langCode: 'ru', onTranscript });
+function Harness({ isActive, onTranscript, onSendTranscript }: {
+  isActive: boolean;
+  onTranscript: (text: string) => void;
+  onSendTranscript?: (text: string) => boolean;
+}) {
+  dictation = useAgentV2Dictation({
+    isActive, langCode: 'ru', onTranscript, onSendTranscript,
+  });
   return undefined;
 }
 
 describe('useAgentV2Dictation', () => {
   let root: HTMLDivElement;
   let onTranscript: jest.Mock;
-  let recorder: { stop: jest.Mock; cancel: jest.Mock; pause: jest.Mock; resume: jest.Mock };
+  let onSendTranscript: jest.Mock;
+  let recorder: { stop: jest.Mock; cancel: jest.Mock };
   let getUserMedia: jest.Mock;
 
   beforeEach(() => {
     root = document.createElement('div');
     document.body.appendChild(root);
     onTranscript = jest.fn();
-    recorder = {
-      stop: jest.fn(() => Promise.resolve(RECORDING)), cancel: jest.fn(), pause: jest.fn(), resume: jest.fn(),
-    };
+    onSendTranscript = jest.fn(() => true);
+    recorder = { stop: jest.fn(() => Promise.resolve(RECORDING)), cancel: jest.fn() };
     getUserMedia = jest.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'mediaDevices', {
       configurable: true,
       value: { getUserMedia },
     });
+    Object.assign(window, { MediaRecorder: { isTypeSupported: () => true } });
     startRecorderMock.mockReset();
     startRecorderMock.mockImplementation(async () => {
       await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -71,7 +78,7 @@ describe('useAgentV2Dictation', () => {
     });
     callApiMock.mockReset();
     mockShowToast.mockReset();
-    TeactDOM.render(<Harness isActive onTranscript={onTranscript} />, root);
+    TeactDOM.render(<Harness isActive onTranscript={onTranscript} onSendTranscript={onSendTranscript} />, root);
   });
 
   afterEach(() => {
@@ -139,7 +146,7 @@ describe('useAgentV2Dictation', () => {
   });
 
   it('records, transcribes in the app language and hands the text to the composer', async () => {
-    callApiMock.mockResolvedValue({ ok: true, value: { protocolVersion: 3, outcome: 'transcribed', text: 'Hi' } });
+    callApiMock.mockResolvedValue({ ok: true, value: { protocolVersion: 4, outcome: 'transcribed', text: 'Hi' } });
 
     dictation.start();
     await pause(FRAME_MS);
@@ -223,7 +230,7 @@ describe('useAgentV2Dictation', () => {
     expect(dictation.phase).toBe('recognizing');
 
     dictation.cancelRecognition();
-    resolveTranscription({ ok: true, value: { protocolVersion: 3, outcome: 'transcribed', text: 'Late' } });
+    resolveTranscription({ ok: true, value: { protocolVersion: 4, outcome: 'transcribed', text: 'Late' } });
     await pause(FRAME_MS);
 
     expect(onTranscript).not.toHaveBeenCalled();
@@ -261,7 +268,7 @@ describe('useAgentV2Dictation', () => {
     TeactDOM.render(<Harness isActive={false} onTranscript={onTranscript} />, root);
     await pause(FRAME_MS * 2);
     expect(dictation.phase).toBe('idle');
-    resolveTranscription({ ok: true, value: { protocolVersion: 3, outcome: 'transcribed', text: 'Late' } });
+    resolveTranscription({ ok: true, value: { protocolVersion: 4, outcome: 'transcribed', text: 'Late' } });
     await pause(FRAME_MS);
 
     expect(onTranscript).not.toHaveBeenCalled();
@@ -350,50 +357,57 @@ describe('useAgentV2Dictation', () => {
     expect(dictation.phase).toBe('idle');
   });
 
-  it('pauses and resumes the same recording, and transcribes all of it', async () => {
-    callApiMock.mockResolvedValue({ ok: true, value: { protocolVersion: 3, outcome: 'transcribed', text: 'Hi' } });
+  it('sends a recording finished to be sent as the question rather than putting it in the draft', async () => {
+    callApiMock.mockResolvedValue({ ok: true, value: { protocolVersion: 4, outcome: 'transcribed', text: 'Hi' } });
 
     dictation.start();
     await pause(FRAME_MS);
-    dictation.pause();
+    dictation.finish(true);
     await pause(FRAME_MS);
-    expect(recorder.pause).toHaveBeenCalledTimes(1);
-    expect(dictation).toMatchObject({ phase: 'recording', isPaused: true, level: 0 });
-    // The limit waits for the recording to go on
-    await pause(DICTATION_MAX_DURATION_MS * 2);
-    expect(recorder.stop).not.toHaveBeenCalled();
 
-    dictation.resume();
-    await pause(FRAME_MS);
-    expect(recorder.resume).toHaveBeenCalledTimes(1);
-    expect(dictation).toMatchObject({ phase: 'recording', isPaused: false });
-    expect(startRecorderMock).toHaveBeenCalledTimes(1);
-
-    dictation.pause();
-    dictation.finish();
-    await pause(FRAME_MS);
     expect(recorder.stop).toHaveBeenCalledTimes(1);
+    expect(onSendTranscript).toHaveBeenCalledWith('Hi');
+    expect(onTranscript).not.toHaveBeenCalled();
+    expect(dictation).toMatchObject({ phase: 'idle', transcriptCount: 0 });
+
+    // A question that can't go, as behind a limit, comes into the draft as a transcript does
+    onSendTranscript.mockReturnValue(false);
+    dictation.start();
+    await pause(FRAME_MS);
+    dictation.finish(true);
+    await pause(FRAME_MS);
+
     expect(onTranscript).toHaveBeenCalledWith('Hi');
-    expect(dictation).toMatchObject({ phase: 'idle', isPaused: false });
+    expect(dictation).toMatchObject({ phase: 'idle', transcriptCount: 1 });
   });
 
-  it('counts only the time recorded, without its pauses, toward the shortest phrase', async () => {
-    mockMinDurationMs = 100;
+  it('tells a recognition bound for the question from one bound for the draft', async () => {
+    let respond: (text: string) => void = () => undefined;
+    callApiMock.mockImplementation(() => new Promise<unknown>((resolve) => {
+      respond = (text) => resolve({ ok: true, value: { protocolVersion: 4, outcome: 'transcribed', text } });
+    }) as ReturnType<typeof callApi>);
 
     dictation.start();
     await pause(FRAME_MS);
-    dictation.pause();
-    await pause(mockMinDurationMs * 2);
-    dictation.finish();
+    dictation.finish(true);
+    await pause(FRAME_MS);
+    expect(dictation).toMatchObject({ phase: 'recognizing', isSending: true });
+    respond('Hi');
     await pause(FRAME_MS);
 
-    expect(recorder.cancel).toHaveBeenCalled();
-    expect(recorder.stop).not.toHaveBeenCalled();
-    expect(dictation.failure).toEqual({ kind: 'tooShort' });
+    dictation.start();
+    await pause(FRAME_MS);
+    expect(dictation.isSending).toBe(false);
+    dictation.finish();
+    await pause(FRAME_MS);
+    expect(dictation).toMatchObject({ phase: 'recognizing', isSending: false });
+    respond('There');
+    await pause(FRAME_MS);
+    expect(onTranscript).toHaveBeenCalledWith('There');
   });
 
   it('stops at the length limit and transcribes what was recorded', async () => {
-    callApiMock.mockResolvedValue({ ok: true, value: { protocolVersion: 3, outcome: 'transcribed', text: 'Hi' } });
+    callApiMock.mockResolvedValue({ ok: true, value: { protocolVersion: 4, outcome: 'transcribed', text: 'Hi' } });
 
     dictation.start();
     await pause(300);

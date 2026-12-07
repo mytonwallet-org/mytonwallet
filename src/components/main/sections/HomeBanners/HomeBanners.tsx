@@ -61,8 +61,8 @@ function HomeBanners({
   useHeightChange(ref, onHeightChange);
 
   const handleActionClick = useLastCallback(() => {
-    // Parity with the iOS app, which also opens staking by the TON slug
-    startStaking({ tokenSlug: TONCOIN.slug });
+    // Parity with the iOS app, which also opens staking by the TON tokenId
+    startStaking({ tokenId: TONCOIN.tokenId });
   });
 
   const handleClose = useLastCallback((id: string) => {

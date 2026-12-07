@@ -134,7 +134,7 @@ struct MarketSectionBuilderTests {
             assetName: "Локализованное имя"
         )
         let storedToken = ApiToken(
-            slug: "asset-0",
+            tokenId: "asset-0",
             name: "Original Name",
             symbol: "A0",
             decimals: 9,
@@ -143,7 +143,7 @@ struct MarketSectionBuilderTests {
         let section = try #require(
             MarketSectionBuilder.build(
                 from: response,
-                storeTokens: [storedToken.slug: storedToken]
+                storeTokens: [storedToken.tokenId: storedToken]
             ).first
         )
 
@@ -165,8 +165,7 @@ struct MarketSectionBuilderTests {
     ) throws -> ApiMarketAssetsResponse {
         let assets: [[String: Any]] = (0..<assetCount).map { index in
             var asset: [String: Any] = [
-                "newBackendId": "ton:asset-\(index)",
-                "slug": "asset-\(index)",
+                "tokenId": "asset-\(index)",
                 "name": assetName,
                 "symbol": "A\(index)",
                 "chain": "ton",

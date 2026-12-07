@@ -23,7 +23,7 @@ jest.mock('../../common/websocket/balanceStream', () => ({
   })),
 }));
 jest.mock('./util/socket', () => ({ getUtxoSocket: jest.fn() }));
-jest.mock('./wallet', () => ({ fetchAccountAssets: jest.fn().mockResolvedValue({ btc: 1000n }) }));
+jest.mock('./wallet', () => ({ fetchAccountAssets: jest.fn().mockResolvedValue({ 'bitcoin:native': 1000n }) }));
 
 jest.mock('../../common/backendSocket', () => ({
   getUtxoBackendSocket: jest.fn(),
@@ -230,7 +230,7 @@ describe('UTXO history after reopening', () => {
     });
 
     const stop = setupActivePolling('bitcoin', '0-mainnet', account, onUpdate, jest.fn(), {
-      btc: cachedBlockTime * 1000,
+      'bitcoin:native': cachedBlockTime * 1000,
     });
     watcher.connect();
     await flushPromises();

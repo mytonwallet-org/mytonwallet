@@ -22,7 +22,7 @@ enum E2EWalletSession {
                 throw KeychainStorageProviderError.invalidValue
             }
             // The simulator keeps keychain items across reinstalls; a test must not inherit another's wallet.
-            KeychainHelper.deleteAllWallets()
+            try KeychainHelper.deleteAllWallets()
             for (key, record) in storage {
                 let data = try JSONSerialization.data(withJSONObject: record, options: .fragmentsAllowed)
                 try KeychainStorageProvider.store(key: key, value: String(decoding: data, as: UTF8.self))

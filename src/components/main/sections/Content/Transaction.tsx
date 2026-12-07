@@ -28,6 +28,7 @@ import {
   DNS_TRANSACTION_TYPES,
   getIsActivityPendingForUser,
   getTransactionAmountDisplayMode,
+  getTransactionDisplayType,
   getTransactionTitle,
   isScamTransaction,
   shouldShowTransactionAddress,
@@ -35,6 +36,7 @@ import {
   shouldShowTransactionComment,
   STAKING_TRANSACTION_TYPES,
 } from '../../../../util/activities';
+import { getAssetAmountFractionDigits } from '../../../../util/assetPrecision';
 import { bigintAbs } from '../../../../util/bigint';
 import buildClassName from '../../../../util/buildClassName';
 import { getChainTitle } from '../../../../util/chain';
@@ -48,6 +50,7 @@ import { vibrate } from '../../../../util/haptics';
 import { toNativeDigits } from '../../../../util/nativeDigits';
 import { shortenAddress } from '../../../../util/shortenAddress';
 
+import useAddonTransferLabel from '../../../../hooks/useAddonTransferLabel';
 import useContextMenuHandlers from '../../../../hooks/useContextMenuHandlers';
 import { useDeviceScreen } from '../../../../hooks/useDeviceScreen';
 import useLang from '../../../../hooks/useLang';
@@ -66,7 +69,7 @@ import styles from './Activity.module.scss';
 import scamImg from '../../../../assets/scam.svg';
 
 type OwnProps = {
-  tokensBySlug: Record<string, ApiTokenWithPrice>;
+  tokensByTokenId: Record<string, ApiTokenWithPrice>;
   transaction: ApiTransactionActivity;
   isLast?: boolean;
   isActive?: boolean;
@@ -75,6 +78,9 @@ type OwnProps = {
   annualYield: number | undefined;
   yieldType: ApiYieldType | undefined;
   appTheme: AppTheme;
+  isFuturesEnabled?: boolean;
+  /** Names transfers to and from the addon; nothing while it is off */
+  addonTransferData?: unknown;
   savedAddresses: SavedAddress[] | undefined;
   doesNftExist?: boolean;
   isSensitiveDataHidden?: boolean;
@@ -104,7 +110,7 @@ const NFT_MENU_ITEMS: DropdownItem<'hide'>[] = [
 ];
 
 function Transaction({
-  tokensBySlug,
+  tokensByTokenId,
   transaction,
   isActive,
   className,
@@ -113,6 +119,8 @@ function Transaction({
   savedAddresses,
   isLast,
   appTheme,
+  isFuturesEnabled,
+  addonTransferData,
   withChainIcon,
   doesNftExist,
   isSensitiveDataHidden,
@@ -142,7 +150,7 @@ function Transaction({
     isIncoming,
     type,
     metadata,
-    slug,
+    tokenId,
     nft,
     extra,
     status,
@@ -150,8 +158,9 @@ function Transaction({
 
   const isStaking = STAKING_TRANSACTION_TYPES.has(type);
   const isDnsOperation = DNS_TRANSACTION_TYPES.has(type);
+  const transferLabel = useAddonTransferLabel(transaction, addonTransferData, tokensByTokenId, accounts);
 
-  const token = tokensBySlug[slug];
+  const token = tokensByTokenId[tokenId];
   const { chain } = token || {};
   const address = isIncoming ? fromAddress : toAddress;
   const localAddressName = useMemo(() => {
@@ -279,6 +288,7 @@ function Transaction({
   }
 
   function renderIcon() {
+    const visibleType = getTransactionDisplayType(type, isFuturesEnabled);
     let iconName: string;
     if (isStaking) {
       iconName = 'icon-earn';
@@ -288,9 +298,9 @@ function Transaction({
       iconName = buildClassName('rounded-font', styles.dnsIcon);
     } else if (type === 'mint') {
       iconName = 'icon-magic-wand';
-    } else if (type === 'perps_deposit') {
+    } else if (visibleType === 'perps_deposit' || transferLabel?.direction === 'deposit') {
       iconName = 'icon-can-in';
-    } else if (type === 'perps_withdraw') {
+    } else if (visibleType === 'perps_withdraw' || transferLabel?.direction === 'withdrawal') {
       iconName = 'icon-can-out';
     } else if (type === 'burn') {
       iconName = 'icon-fire';
@@ -353,7 +363,10 @@ function Transaction({
             toDecimal(noSign ? bigintAbs(amount) : amount, token?.decimals ?? FRACTION_DIGITS),
             token?.symbol || UNKNOWN_TOKEN.symbol,
             noSign,
-            undefined,
+            getAssetAmountFractionDigits(
+              token ?? {},
+              toDecimal(noSign ? bigintAbs(amount) : amount, token?.decimals ?? FRACTION_DIGITS),
+            ),
             !isIncoming,
           )}
         {token && <TokenIcon token={token} size="x-small" className={styles.amountTokenIcon} />}
@@ -469,7 +482,7 @@ function Transaction({
               isNoSubheaderLeft && attachmentsTakeSubheader === 'none' && styles.atMiddle,
             )}
           >
-            {getTransactionTitle(transaction, titleTense, lang)}
+            {getTransactionTitle(transaction, titleTense, lang, isFuturesEnabled, transferLabel)}
             {isScamTransaction(transaction) && <img src={scamImg} alt={lang('Scam')} className={styles.scamImage} />}
           </div>
           {renderAmount()}

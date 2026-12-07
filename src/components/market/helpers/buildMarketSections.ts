@@ -1,8 +1,8 @@
 import type {
   ApiBaseCurrency,
   ApiCurrencyRates,
-  ApiMarketAssetsResponseWithSlug,
-  ApiMarketAssetWithSlug,
+  ApiMarketAssetsResponseWithTokenId,
+  ApiMarketAssetWithTokenId,
   ApiMarketSectionLayout,
   ApiToken,
   ApiTokenWithPrice,
@@ -14,7 +14,7 @@ import { formatCurrency, getShortCurrencySymbol } from '../../../util/formatNumb
 import { getIsChainBadgeShown, getTokenName } from '../../../util/tokens';
 
 export interface MarketToken {
-  slug: string;
+  tokenId: string;
   /** Token from the global store when it is known there, otherwise built from the market response */
   token: ApiToken;
   name: string;
@@ -35,8 +35,8 @@ export interface MarketSection {
   tokens: MarketToken[];
 }
 
-export interface BuildOptions {
-  tokenBySlug: Record<string, ApiTokenWithPrice>;
+interface BuildOptions {
+  tokenByTokenId: Record<string, ApiTokenWithPrice>;
   baseCurrency: ApiBaseCurrency;
   currencyRates: ApiCurrencyRates;
   areTokenNamesLocalized?: boolean;
@@ -45,7 +45,7 @@ export interface BuildOptions {
 
 export function buildMarketSections(
   lang: LangFn,
-  marketData: ApiMarketAssetsResponseWithSlug,
+  marketData: ApiMarketAssetsResponseWithTokenId,
   options: BuildOptions,
 ): MarketSection[] {
   return marketData.sections.map((section) => ({
@@ -58,12 +58,8 @@ export function buildMarketSections(
   }));
 }
 
-export function buildStoredMarketToken(lang: LangFn, token: ApiTokenWithPrice, options: BuildOptions): MarketToken {
-  return buildMarketToken(lang, token, token.priceUsd, token.percentChange24h, options);
-}
-
-function buildAssetMarketToken(lang: LangFn, asset: ApiMarketAssetWithSlug, options: BuildOptions): MarketToken {
-  const storedToken = options.tokenBySlug[asset.slug];
+function buildAssetMarketToken(lang: LangFn, asset: ApiMarketAssetWithTokenId, options: BuildOptions): MarketToken {
+  const storedToken = options.tokenByTokenId[asset.tokenId];
 
   // Prices in the store are kept fresh by polling, while the market response is a snapshot that can
   // be minutes old. The response only fills in tokens the store does not know about.
@@ -88,7 +84,7 @@ function buildMarketToken(
   const price = calculateTokenPrice(priceUsd, baseCurrency, currencyRates);
 
   return {
-    slug: token.slug,
+    tokenId: token.tokenId,
     token,
     name: getTokenName(lang, token, areTokenNamesLocalized),
     priceText: formatCurrency(price, getShortCurrencySymbol(baseCurrency)),
@@ -98,9 +94,9 @@ function buildMarketToken(
 }
 
 // The showcase shows prices only, so `decimals` never takes part in formatting here
-function buildTokenFromAsset(asset: ApiMarketAssetWithSlug): ApiToken {
+function buildTokenFromAsset(asset: ApiMarketAssetWithTokenId): ApiToken {
   return {
-    slug: asset.slug,
+    tokenId: asset.tokenId,
     name: asset.name,
     symbol: asset.symbol,
     chain: asset.chain,

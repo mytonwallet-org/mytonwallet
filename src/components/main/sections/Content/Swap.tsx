@@ -9,6 +9,7 @@ import type { Color as PendingIndicatorColor } from './ActivityStatusIcon';
 import { UNKNOWN_TOKEN, WHOLE_PART_DELIMITER } from '../../../../config';
 import { resolveSwapAsset } from '../../../../global/helpers';
 import { getIsActivityPendingForUser, getShouldSkipSwapWaitingStatus } from '../../../../util/activities';
+import { getAssetAmountFractionDigits } from '../../../../util/assetPrecision';
 import buildClassName from '../../../../util/buildClassName';
 import { formatTime } from '../../../../util/dateFormat';
 import { formatCurrencyExtended } from '../../../../util/formatNumber';
@@ -25,8 +26,8 @@ import styles from './Activity.module.scss';
 
 type OwnProps = {
   ref?: Ref<HTMLElement>;
-  tokensBySlug: Record<string, ApiTokenWithPrice> | undefined;
-  swapTokensBySlug: Record<string, ApiSwapAsset> | undefined;
+  tokensByTokenId: Record<string, ApiTokenWithPrice> | undefined;
+  swapTokensByTokenId: Record<string, ApiSwapAsset> | undefined;
   isLast?: boolean;
   activity: ApiSwapActivity;
   isActive?: boolean;
@@ -45,8 +46,8 @@ const ONCHAIN_ERROR_STATUSES = new Set(['expired', 'failed']);
 
 function Swap({
   ref,
-  tokensBySlug,
-  swapTokensBySlug,
+  tokensByTokenId,
+  swapTokensByTokenId,
   activity,
   isLast,
   isActive,
@@ -70,26 +71,26 @@ function Swap({
 
   // TODO: Mark non-swap tokens as unknown in tx list or tx  preview
   const fromToken = useMemo(() => {
-    if (!from || !swapTokensBySlug || !tokensBySlug) return undefined;
+    if (!from || !swapTokensByTokenId || !tokensByTokenId) return undefined;
 
-    const prioritySwapToken = resolveSwapAsset(swapTokensBySlug, from);
+    const prioritySwapToken = resolveSwapAsset(swapTokensByTokenId, from);
     if (!prioritySwapToken) {
-      return resolveSwapAsset(tokensBySlug, from);
+      return resolveSwapAsset(tokensByTokenId, from);
     }
 
     return prioritySwapToken;
-  }, [from, swapTokensBySlug, tokensBySlug]);
+  }, [from, swapTokensByTokenId, tokensByTokenId]);
 
   const toToken = useMemo(() => {
-    if (!to || !swapTokensBySlug || !tokensBySlug) return getLifiReceivedToken(activity);
+    if (!to || !swapTokensByTokenId || !tokensByTokenId) return getLifiReceivedToken(activity);
 
-    const prioritySwapToken = resolveSwapAsset(swapTokensBySlug, to);
+    const prioritySwapToken = resolveSwapAsset(swapTokensByTokenId, to);
     if (!prioritySwapToken) {
-      return getLifiReceivedToken(activity, resolveSwapAsset(tokensBySlug, to));
+      return getLifiReceivedToken(activity, resolveSwapAsset(tokensByTokenId, to));
     }
 
     return getLifiReceivedToken(activity, prioritySwapToken);
-  }, [activity, to, swapTokensBySlug, tokensBySlug]);
+  }, [activity, to, swapTokensByTokenId, tokensByTokenId]);
 
   const fromAmount = Number(activity.fromAmount);
   const toAmount = Number(activity.toAmount);
@@ -145,6 +146,8 @@ function Swap({
           {formatCurrencyExtended(
             -Math.abs(fromAmount),
             fromToken?.symbol || UNKNOWN_TOKEN.symbol,
+            false,
+            getAssetAmountFractionDigits(fromToken ?? {}, Math.abs(fromAmount)),
           )}
         </span>
         {fromToken && (
@@ -177,6 +180,8 @@ function Swap({
           {formatCurrencyExtended(
             Math.abs(toAmount),
             toToken?.symbol || UNKNOWN_TOKEN.symbol,
+            false,
+            getAssetAmountFractionDigits(toToken ?? {}, Math.abs(toAmount)),
           )}
         </span>
         {toToken && (

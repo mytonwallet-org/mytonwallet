@@ -1,5 +1,6 @@
 import Testing
 import UIKit
+import WalletCore
 @testable import UIComponents
 
 @Suite @MainActor
@@ -24,6 +25,17 @@ struct IconViewDarkGlyphTests {
             context.fill(CGRect(x: 0, y: 0, width: 56, height: 56))
         }))
         #expect(!IconView.isRoundArtwork(icon(color: .black, fillsCircle: false)))
+    }
+
+    @Test func venueTokensShowNoChain() throws {
+        ApiToken.venueTokenIdPrefixes.install("sample-venue/")
+        let icon = IconView(size: 40)
+        let accessory = try #require(icon.subviews.compactMap { $0 as? IconAccessoryView }.first)
+        icon.config(with: ApiToken(tokenId: "polygon:0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359", name: "USD Coin", symbol: "USDC", decimals: 6, chain: .polygon), shouldShowChain: true)
+        #expect(!accessory.isHidden)
+        icon.config(with: ApiToken(tokenId: "sample-venue/usd", name: "Venue USD", symbol: "vUSD", decimals: 6, chain: .polygon),
+                    shouldShowChain: true)
+        #expect(accessory.isHidden)
     }
 
     /// A circle filling the frame, or a diamond like Hyperliquid's ETH glyph.

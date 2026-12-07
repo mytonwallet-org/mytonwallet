@@ -13,6 +13,7 @@ import WalletCore
 
 public class WalletTokenCell: WHighlightCollectionViewCell {
     nonisolated public static let defaultHeight = 60.0
+    private static let contextMenuSourceCornerRadius: CGFloat = 26
     public var walletToken: MTokenBalance? { tokenContent?.walletToken }
     public var isUIAssets: Bool { false }
     public override var safeAreaInsets: UIEdgeInsets { isUIAssets ? super.safeAreaInsets : .zero }
@@ -20,6 +21,7 @@ public class WalletTokenCell: WHighlightCollectionViewCell {
     private(set) var tokenContent: WalletTokenContentView?
     private var releasesContentOnReuse = false
     private var contextMenuInteraction: ContextMenuInteraction?
+    private var makeContextMenuConfiguration: ((MTokenBalance) -> ContextMenuConfiguration?)?
 
     public override init(frame: CGRect) {
         super.init(frame: frame)
@@ -33,7 +35,7 @@ public class WalletTokenCell: WHighlightCollectionViewCell {
 
     public override func prepareForReuse() {
         super.prepareForReuse()
-        setContextMenuInteraction(nil)
+        setContextMenu(nil)
         if tokenContent?.superview === contentView {
             tokenContent?.resetReveal()
             if releasesContentOnReuse { tokenContent?.removeFromSuperview() }
@@ -41,10 +43,29 @@ public class WalletTokenCell: WHighlightCollectionViewCell {
         if releasesContentOnReuse { tokenContent = nil }
     }
 
-    func setContextMenuInteraction(_ interaction: ContextMenuInteraction?) {
-        contextMenuInteraction?.detach()
+    /// Gives the row a long-press menu for the token it shows when the menu opens, or removes it with `nil`. The
+    /// attached interaction stays: a balance or price refresh reconfigures the row during a hold, and replacing the
+    /// interaction would cancel the hold, after which the release selects the row.
+    func setContextMenu(_ makeConfiguration: ((MTokenBalance) -> ContextMenuConfiguration?)?) {
+        makeContextMenuConfiguration = makeConfiguration
+        guard makeConfiguration != nil else {
+            contextMenuInteraction?.detach()
+            contextMenuInteraction = nil
+            return
+        }
+        guard contextMenuInteraction == nil else { return }
+        let interaction = ContextMenuInteraction(
+            triggers: [.longPress],
+            sourcePortal: ContextMenuSourcePortal(
+                mask: .roundedAttachmentRect(cornerRadius: Self.contextMenuSourceCornerRadius)
+            ),
+            pressAnimation: .default(transformMode: .sublayerTransform)
+        ) { [weak self] _ in
+            guard let self, let walletToken, let makeContextMenuConfiguration else { return nil }
+            return makeContextMenuConfiguration(walletToken)
+        }
         contextMenuInteraction = interaction
-        interaction?.attach(to: self)
+        interaction.attach(to: self)
     }
 
     func host(_ content: WalletTokenContentView, releasesOnReuse: Bool = true) {
@@ -308,14 +329,14 @@ final class WalletTokenContentView: UIView {
                           stakingAccessoryContent: StakingAccessoryContent?,
                           isMultichain: Bool,
                           isPinned: Bool) {
-        let previousTokenSlug = self.walletToken?.tokenSlug
+        let previousTokenId = self.walletToken?.tokenId
         let previousBalance = self.walletToken?.balance
         let previousBaseCurrencyAmount = self.walletToken?.toBaseCurrency
-        let tokenChanged = previousTokenSlug != walletToken.tokenSlug
+        let tokenChanged = previousTokenId != walletToken.tokenId
         self.walletToken = walletToken
         self.isMultichain = isMultichain
         // token
-        let token = TokenStore.getToken(slug: walletToken.tokenSlug)
+        let token = TokenStore.getToken(tokenId: walletToken.tokenId)
 
         // configure icon view
         configureIcon(
@@ -339,7 +360,7 @@ final class WalletTokenContentView: UIView {
                 strippingLabelWhenShown: badgeContent?.isTokenLabel == true
             )
         } else {
-            walletToken.tokenSlug
+            walletToken.tokenId
         }
         tokenNameWidthConstraint.constant = ceil(tokenNameLabel.intrinsicContentSize.width)
 
@@ -398,7 +419,7 @@ final class WalletTokenContentView: UIView {
         amountContainer.setCols(amountCols)
         amount2Container.setCols(fiatAmountCols)
         setNeedsLayout()
-        prevToken = token?.slug
+        prevToken = token?.tokenId
     }
 
     public func configureStakingPresentation(
@@ -408,7 +429,7 @@ final class WalletTokenContentView: UIView {
         configureBadge(badgeContent: badgeContent)
         guard let walletToken else { return }
         configureIcon(
-            token: TokenStore.getToken(slug: walletToken.tokenSlug),
+            token: TokenStore.getToken(tokenId: walletToken.tokenId),
             accessoryContent: accessoryContent,
             badgeContent: badgeContent
         )

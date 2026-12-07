@@ -16,8 +16,8 @@ enum SwapEstimateAmount: Equatable, Sendable {
 /// cannot trigger another one.
 struct SwapEstimateRequest: Equatable, Sendable {
     let accountId: String
-    let sellingSlug: String
-    let buyingSlug: String
+    let sellingTokenId: String
+    let buyingTokenId: String
     let side: SwapSide
     let amount: SwapEstimateAmount
     let slippage: Double
@@ -49,8 +49,8 @@ extension SwapEstimateRequest {
         }
         return SwapEstimateRequest(
             accountId: accountId,
-            sellingSlug: selling.slug,
-            buyingSlug: buying.slug,
+            sellingTokenId: selling.tokenId,
+            buyingTokenId: buying.tokenId,
             side: side,
             amount: amount,
             slippage: slippage

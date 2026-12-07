@@ -29,7 +29,7 @@ private func makePortfolioChartTheme(for traitCollection: UITraitCollection) -> 
 }
 
 private func makePortfolioChartStrings() -> ChartStrings {
-    let formatter = MtwChartDateFormatter.portfolioChart
+    let formatter = MwChartDateFormatter.portfolioChart
 
     return ChartStrings(
         zoomOut: lang("Zoom Out"),

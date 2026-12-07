@@ -1,5 +1,5 @@
 import type {
-  ApiAccountAny, ApiBalanceBySlug, ApiChain, ApiForeignStakingProvider,
+  ApiAccountAny, ApiBalanceByTokenId, ApiChain, ApiForeignStakingProvider,
   ApiUpdateAccountBanners, ApiUpdateAccountConfig, ApiUpdateConfig, OnApiUpdate,
 } from '../types';
 
@@ -8,10 +8,10 @@ import * as chainUtils from '../../util/chain';
 import Deferred from '../../util/Deferred';
 import { setIsAppFocused } from '../../util/focusAwareDelay';
 import { logDebugError } from '../../util/logs';
+import { buildTokenId } from '../../util/tokenId';
 import {
   applyPendingBalances, capturePendingTransferBalances, clearPendingBalances, registerPendingTransfer,
 } from '../common/pendingBalances';
-import { buildTokenSlug } from '../common/tokens';
 import { MINUTE } from '../constants';
 
 const mockCallBackendGet = jest.fn();
@@ -34,12 +34,12 @@ const mockSetupInactivePolling = jest.fn(
 let mockNoExtraFeatures = true;
 let mockUseRealPollingLoop = false;
 let mockIsIosApp = false;
-let mockIsPerpsEnabled = true;
+const mockStopAddonPolling = jest.fn();
+const mockSetupAddonPolling = jest.fn(() => ({ stop: mockStopAddonPolling }));
 
 jest.mock('../../config', () => ({
   ...jest.requireActual('../../config'),
   get NO_EXTRA_FEATURES() { return mockNoExtraFeatures; },
-  get IS_PERPS_ENABLED() { return mockIsPerpsEnabled; },
 }));
 
 jest.mock('../../util/logs', () => ({
@@ -85,6 +85,15 @@ jest.mock('./optional', () => ({
   requirePerpsPositions: () => ({ setupPerpsPositionsPolling: () => undefined }),
 }));
 
+jest.mock('../addons', () => ({
+  getApiAddon: () => ({
+    methods: {},
+    isEnabled: (config: { enabledFeatures?: string[] }) => config.enabledFeatures?.includes('extra') ?? false,
+    setupAccountPolling: mockSetupAddonPolling,
+    getConfigFields: (isEnabled: boolean) => ({ isExtraEnabled: isEnabled }),
+  }),
+}));
+
 jest.mock('../environment', () => ({ getEnvironment: () => ({ isIosApp: mockIsIosApp }) }));
 
 jest.mock('../common/accounts', () => ({
@@ -106,7 +115,7 @@ jest.mock('../common/backend', () => ({
 }));
 
 jest.mock('../common/cache', () => ({
-  setBackendConfigCache: jest.fn(),
+  ...jest.requireActual('../common/cache'),
   getBackendConfigCacheSync: jest.fn().mockReturnValue({}),
   getStakingCommonCacheSync: jest.fn(),
   getStakingCommonCache: (...args: unknown[]) => mockStakingCommon(...args),
@@ -119,7 +128,7 @@ jest.mock('../common/polling/utils', () => ({
 }));
 
 jest.mock('../common/tokens', () => ({
-  buildTokenSlug: (...args: unknown[]) => jest.requireActual('../common/tokens').buildTokenSlug(...args),
+  buildTokenId: (...args: unknown[]) => jest.requireActual('../common/tokens').buildTokenId(...args),
   fetchNonBackendTokenDetails: jest.fn().mockResolvedValue([]),
   loadTokensCache: jest.fn().mockResolvedValue(undefined),
   pauseTokenUpdates: jest.fn(),
@@ -158,7 +167,6 @@ describe('Perps catalogue polling', () => {
     mockNoExtraFeatures = true;
     mockUseRealPollingLoop = false;
     mockIsIosApp = false;
-    mockIsPerpsEnabled = true;
     mockCallBackendGet.mockReset();
     jest.clearAllTimers();
     jest.useRealTimers();
@@ -166,6 +174,7 @@ describe('Perps catalogue polling', () => {
 
   it('restores the catalogue and refreshes it every minute in the iOS app', async () => {
     mockIsIosApp = true;
+    mockCallBackendGet.mockResolvedValue({ enabledFeatures: ['futures'] });
     const { initPolling } = await import('./polling');
     initPolling(mockOnUpdate);
 
@@ -177,15 +186,33 @@ describe('Perps catalogue polling', () => {
     expect(mockRefreshPerpsAssets).toHaveBeenCalledTimes(2);
   });
 
-  it('does not read the catalogue in the iOS app while Perps is closed', async () => {
+  it.each([
+    ['missing', {}],
+    ['empty', { enabledFeatures: [] }],
+  ] as const)('stops iOS catalogue reads when the feature list becomes %s', async (_, withdrawnConfig) => {
     mockIsIosApp = true;
-    mockIsPerpsEnabled = false;
-    const { initPolling } = await import('./polling');
+    const { initPolling, tryUpdateConfig } = await import('./polling');
     initPolling(mockOnUpdate);
-
-    await jest.advanceTimersByTimeAsync(2 * MINUTE);
-    expect(mockLoadPerpsAssetsCache).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(MINUTE);
     expect(mockRefreshPerpsAssets).not.toHaveBeenCalled();
+    expect(mockOnUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'updateConfig', isFuturesEnabled: false,
+    }));
+
+    mockCallBackendGet.mockResolvedValue({ enabledFeatures: ['futures'] });
+    await tryUpdateConfig();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(mockRefreshPerpsAssets).toHaveBeenCalledTimes(1);
+
+    await tryUpdateConfig();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(mockLoadPerpsAssetsCache).toHaveBeenCalledTimes(1);
+    expect(mockRefreshPerpsAssets).toHaveBeenCalledTimes(1);
+
+    mockCallBackendGet.mockResolvedValue(withdrawnConfig);
+    await tryUpdateConfig();
+    await jest.advanceTimersByTimeAsync(MINUTE);
+    expect(mockRefreshPerpsAssets).toHaveBeenCalledTimes(1);
   });
 
   it('does not read the catalogue on other clients but still publishes what they load', async () => {
@@ -196,6 +223,58 @@ describe('Perps catalogue polling', () => {
     expect(mockSetPerpsAssetsUpdater).toHaveBeenCalledTimes(1);
     expect(mockLoadPerpsAssetsCache).not.toHaveBeenCalled();
     expect(mockRefreshPerpsAssets).not.toHaveBeenCalled();
+  });
+});
+
+describe('addon availability', () => {
+  const account: ApiAccountAny = { type: 'bip39', byChain: { ethereum: { address: '0xwallet', index: 0 } } };
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    mockNoExtraFeatures = false;
+    mockOnUpdate.mockClear();
+    mockAccount.mockReset().mockResolvedValue(account);
+    mockAccounts.mockReset().mockResolvedValue({ '0-mainnet': account });
+    mockCallBackendGet.mockReset().mockResolvedValue({});
+    mockSetupAddonPolling.mockClear();
+    mockStopAddonPolling.mockClear();
+  });
+
+  afterEach(async () => {
+    const { destroyPolling } = await import('./polling');
+    await destroyPolling();
+    mockNoExtraFeatures = true;
+    mockCallBackendGet.mockReset();
+    jest.clearAllTimers();
+    jest.useRealTimers();
+  });
+
+  it('polls an addon only while the backend config enables it', async () => {
+    const { initPolling, setActivePollingAccount, tryUpdateConfig } = await import('./polling');
+    initPolling(mockOnUpdate);
+    await setActivePollingAccount('0-mainnet', {});
+    await jest.advanceTimersByTimeAsync(0);
+    expect(mockSetupAddonPolling).not.toHaveBeenCalled();
+    expect(mockOnUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'updateConfig', isAddonEnabled: false, isExtraEnabled: false,
+    }));
+
+    mockCallBackendGet.mockResolvedValue({ enabledFeatures: ['futures', 'extra'] });
+    await tryUpdateConfig();
+    expect(mockSetupAddonPolling).toHaveBeenCalledTimes(1);
+    expect(mockOnUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'updateConfig', isAddonEnabled: true, isExtraEnabled: true,
+    }));
+
+    // An identical config leaves the running reads alone
+    await tryUpdateConfig();
+    expect(mockSetupAddonPolling).toHaveBeenCalledTimes(1);
+    expect(mockStopAddonPolling).not.toHaveBeenCalled();
+
+    mockCallBackendGet.mockResolvedValue({ enabledFeatures: ['futures'] });
+    await tryUpdateConfig();
+    expect(mockStopAddonPolling).toHaveBeenCalledTimes(1);
+    expect(mockSetupAddonPolling).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -250,6 +329,34 @@ describe('backend config polling', () => {
     await destroyPolling();
   });
 
+  it.each([
+    ['the listed entry points it knows', { agentSupportEntryPoints: ['settings', 'futureEntryPoint', 'agentChatMenu'] },
+      ['settings', 'agentChatMenu']],
+    ['none for an empty list, whatever the older flag says',
+      { agentSupportEntryPoints: [], isAgentSupportEnabled: true }, []],
+    ['all of them for the older flag alone', { isAgentSupportEnabled: true },
+      ['settings', 'agentChatMenu', 'agentStarterHint', 'agentChatListHint', 'agentChatListHeadset']],
+    ['none without either', {}, []],
+  ] as const)('opens in-app support at %s', async (_, supportConfig, agentSupportEntryPoints) => {
+    mockCallBackendGet.mockImplementation((path: string) => {
+      if (path === '/utils/get-config') {
+        return Promise.resolve({ ...supportConfig, isLimited: false, isUpdateRequired: false, now: Date.now() });
+      }
+      if (path === '/currency-rates') return Promise.resolve({ rates: {} });
+      return Promise.resolve({});
+    });
+    const { destroyPolling, initPolling } = await import('./polling');
+    const updatePromise = new Promise<ApiUpdateConfig>((resolve) => {
+      initPolling((update) => {
+        if (update.type === 'updateConfig') resolve(update);
+      });
+    });
+
+    expect((await updatePromise).agentSupportEntryPoints).toEqual(agentSupportEntryPoints);
+
+    await destroyPolling();
+  });
+
   it('forwards the swap and on-ramp limit from the backend config update', async () => {
     mockCallBackendGet.mockImplementation((path: string) => {
       if (path === '/utils/get-config') {
@@ -300,6 +407,33 @@ describe('backend config polling', () => {
     });
 
     await expect(updatePromise).resolves.toMatchObject({ restrictedFeatures: ['dexSwap', 'offRamp'] });
+
+    await destroyPolling();
+  });
+
+  it('forwards what Futures allows in the region', async () => {
+    mockCallBackendGet.mockImplementation((path: string) => {
+      if (path === '/utils/get-config') {
+        return Promise.resolve({
+          country: 'US',
+          isLimited: false,
+          isUpdateRequired: false,
+          now: Date.now(),
+          perpsRegionAccess: 'close_only',
+        });
+      }
+
+      if (path === '/currency-rates') return Promise.resolve({ rates: {} });
+      return Promise.resolve({});
+    });
+    const { destroyPolling, initPolling } = await import('./polling');
+    const updatePromise = new Promise<ApiUpdateConfig>((resolve) => {
+      initPolling((update) => {
+        if (update.type === 'updateConfig') resolve(update);
+      });
+    });
+
+    await expect(updatePromise).resolves.toMatchObject({ perpsRegionAccess: 'close_only' });
 
     await destroyPolling();
   });
@@ -640,32 +774,32 @@ describe('backend config polling', () => {
       const setup = kind === 'active' ? mockSetupActivePolling : mockSetupInactivePolling;
       // The first chain poller is Ethereum; it may report Arbitrum assets from a cross-chain fetch.
       const emit = setup.mock.calls.find(([id]) => id === accountId)![2];
-      const slug = chainUtils.getChainConfig('arbitrum').nativeToken.slug;
-      const stale = { type: 'updateBalances', accountId, chain: 'arbitrum', balances: { [slug]: 1000n } } as const;
+      const tokenId = chainUtils.getChainConfig('arbitrum').nativeToken.tokenId;
+      const stale = { type: 'updateBalances', accountId, chain: 'arbitrum', balances: { [tokenId]: 1000n } } as const;
       emit(stale);
-      const balancesBeforeTransfer = capturePendingTransferBalances(accountId, 'arbitrum', slug);
+      const balancesBeforeTransfer = capturePendingTransferBalances(accountId, 'arbitrum', tokenId);
       registerPendingTransfer(
-        accountId, 'arbitrum', { slug, amount: 200n, fee: 10n }, balancesBeforeTransfer, mockOnUpdate,
+        accountId, 'arbitrum', { tokenId, amount: 200n, fee: 10n }, balancesBeforeTransfer, mockOnUpdate,
       );
       mockOnUpdate.mockClear();
 
       emit(stale);
-      expect(mockOnUpdate).toHaveBeenLastCalledWith({ ...stale, balances: { [slug]: 790n } });
-      expect(stale.balances).toEqual({ [slug]: 1000n });
+      expect(mockOnUpdate).toHaveBeenLastCalledWith({ ...stale, balances: { [tokenId]: 790n } });
+      expect(stale.balances).toEqual({ [tokenId]: 1000n });
 
-      emit({ ...stale, balances: { [slug]: 900n } });
-      expect(mockOnUpdate).toHaveBeenLastCalledWith({ ...stale, balances: { [slug]: 900n } });
+      emit({ ...stale, balances: { [tokenId]: 900n } });
+      expect(mockOnUpdate).toHaveBeenLastCalledWith({ ...stale, balances: { [tokenId]: 900n } });
     });
 
     it('preserves pending balances while an account switches to inactive polling and back', async () => {
       const accountId = '0-mainnet';
-      const slug = chainUtils.getChainConfig('ethereum').nativeToken.slug;
-      const stale = { type: 'updateBalances', accountId, chain: 'ethereum', balances: { [slug]: 1000n } } as const;
+      const tokenId = chainUtils.getChainConfig('ethereum').nativeToken.tokenId;
+      const stale = { type: 'updateBalances', accountId, chain: 'ethereum', balances: { [tokenId]: 1000n } } as const;
       const emitActive = mockSetupActivePolling.mock.calls.find(([id]) => id === accountId)![2];
       emitActive(stale);
-      const balancesBeforeTransfer = capturePendingTransferBalances(accountId, 'ethereum', slug);
+      const balancesBeforeTransfer = capturePendingTransferBalances(accountId, 'ethereum', tokenId);
       registerPendingTransfer(
-        accountId, 'ethereum', { slug, amount: 200n, fee: 10n }, balancesBeforeTransfer, mockOnUpdate,
+        accountId, 'ethereum', { tokenId, amount: 200n, fee: 10n }, balancesBeforeTransfer, mockOnUpdate,
       );
       const { setActivePollingAccount } = await import('./polling');
       mockSetupInactivePolling.mockClear();
@@ -673,30 +807,30 @@ describe('backend config polling', () => {
       mockOnUpdate.mockClear();
       const emitInactive = mockSetupInactivePolling.mock.calls.find(([id]) => id === accountId)![2];
       emitInactive(stale);
-      expect(mockOnUpdate).toHaveBeenLastCalledWith({ ...stale, balances: { [slug]: 790n } });
+      expect(mockOnUpdate).toHaveBeenLastCalledWith({ ...stale, balances: { [tokenId]: 790n } });
 
       mockSetupActivePolling.mockClear();
       await setActivePollingAccount(accountId, {});
       mockOnUpdate.mockClear();
       const emitReactivated = mockSetupActivePolling.mock.calls.find(([id]) => id === accountId)![2];
       emitReactivated(stale);
-      expect(mockOnUpdate).toHaveBeenLastCalledWith({ ...stale, balances: { [slug]: 790n } });
+      expect(mockOnUpdate).toHaveBeenLastCalledWith({ ...stale, balances: { [tokenId]: 790n } });
     });
 
     it.each(['account', 'network', 'all'] as const)('clears pending balances during %s removal', async (scope) => {
       const accountId = '1-mainnet';
-      const slug = chainUtils.getChainConfig('ethereum').nativeToken.slug;
+      const tokenId = chainUtils.getChainConfig('ethereum').nativeToken.tokenId;
       const emit = mockSetupInactivePolling.mock.calls.find(([id]) => id === accountId)![2];
-      emit({ type: 'updateBalances', accountId, chain: 'ethereum', balances: { [slug]: 1000n } });
-      const balancesBeforeTransfer = capturePendingTransferBalances(accountId, 'ethereum', slug);
+      emit({ type: 'updateBalances', accountId, chain: 'ethereum', balances: { [tokenId]: 1000n } });
+      const balancesBeforeTransfer = capturePendingTransferBalances(accountId, 'ethereum', tokenId);
       registerPendingTransfer(
-        accountId, 'ethereum', { slug, amount: 200n, fee: 10n }, balancesBeforeTransfer, mockOnUpdate,
+        accountId, 'ethereum', { tokenId, amount: 200n, fee: 10n }, balancesBeforeTransfer, mockOnUpdate,
       );
       const otherNetworkUpdate = {
-        type: 'updateBalances', accountId: '0-testnet', chain: 'ethereum', balances: { [slug]: 1000n },
+        type: 'updateBalances', accountId: '0-testnet', chain: 'ethereum', balances: { [tokenId]: 1000n },
       } as const;
       applyPendingBalances(otherNetworkUpdate);
-      const otherNetworkBalances = capturePendingTransferBalances('0-testnet', 'ethereum', slug);
+      const otherNetworkBalances = capturePendingTransferBalances('0-testnet', 'ethereum', tokenId);
       const {
         removePollingAccount, removeNetworkPollingAccounts, removeAllPollingAccounts,
       } = await import('./polling');
@@ -707,17 +841,17 @@ describe('backend config polling', () => {
 
       await jest.advanceTimersByTimeAsync(15 * MINUTE);
       registerPendingTransfer(
-        accountId, 'ethereum', { slug, amount: 200n, fee: 10n }, balancesBeforeTransfer, mockOnUpdate,
+        accountId, 'ethereum', { tokenId, amount: 200n, fee: 10n }, balancesBeforeTransfer, mockOnUpdate,
       );
       expect(mockOnUpdate).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'updateBalances' }));
 
       registerPendingTransfer(
-        '0-testnet', 'ethereum', { slug, amount: 200n, fee: 10n }, otherNetworkBalances, mockOnUpdate,
+        '0-testnet', 'ethereum', { tokenId, amount: 200n, fee: 10n }, otherNetworkBalances, mockOnUpdate,
       );
       if (scope === 'all') {
         expect(mockOnUpdate).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'updateBalances' }));
       } else {
-        expect(mockOnUpdate).toHaveBeenLastCalledWith({ ...otherNetworkUpdate, balances: { [slug]: 790n } });
+        expect(mockOnUpdate).toHaveBeenLastCalledWith({ ...otherNetworkUpdate, balances: { [tokenId]: 790n } });
       }
     });
   });
@@ -889,7 +1023,7 @@ describe('backend config polling', () => {
     it('skips unknown and zero balances for initial, periodic and explicit polls', async () => {
       await activate();
       expect(chainUtils.getChainConfig('ton').foreignStakingTokenAddresses).toEqual([TONSTAKERS_JETTON]);
-      const slug = buildTokenSlug('ton', TONSTAKERS_JETTON);
+      const tokenId = buildTokenId('ton', TONSTAKERS_JETTON);
       const { pollForeignStakingPromotion } = await import('./polling');
       expectForeignPolls(0);
 
@@ -897,38 +1031,38 @@ describe('backend config polling', () => {
       await jest.advanceTimersByTimeAsync(30 * MINUTE);
       expectForeignPolls(0);
 
-      emitBalances({ [slug]: 0n });
+      emitBalances({ [tokenId]: 0n });
       pollForeignStakingPromotion();
       await jest.advanceTimersByTimeAsync(30 * MINUTE);
       expectForeignPolls(0);
 
-      emitBalances({ [slug]: 1n });
+      emitBalances({ [tokenId]: 1n });
       await jest.advanceTimersByTimeAsync(1);
       expectForeignPolls(1);
     });
 
     it('fetches on the first positive balance and non-zero changes, then clears locally at zero', async () => {
       await activate();
-      const slug = buildTokenSlug('ton', TONSTAKERS_JETTON);
+      const tokenId = buildTokenId('ton', TONSTAKERS_JETTON);
       const position = [{ chain: 'ton', providers: [{
         name: 'tonstakers', amount: '1', amountNative: '1', apy: 3,
         provider: 'ts', unstake: { builder: 'ts', tokenAddress: TONSTAKERS_JETTON, ownerAddress: 'wallet-address' },
       }] }];
       mockCallBackendGet.mockResolvedValueOnce(position);
-      emitBalances({ [slug]: 1n });
+      emitBalances({ [tokenId]: 1n });
       await jest.advanceTimersByTimeAsync(1);
       expectForeignPolls(1);
       expect(mockOnUpdate).toHaveBeenCalledWith(expect.objectContaining({
         type: 'updateAccountBanners', stakingBanners: [expect.objectContaining({ kind: 'foreignStaking' })],
       }));
 
-      emitBalances({ [slug]: 1n });
+      emitBalances({ [tokenId]: 1n });
       await jest.advanceTimersByTimeAsync(1);
       expectForeignPolls(1);
 
       const pending = new Deferred<typeof position>();
       mockCallBackendGet.mockReturnValueOnce(pending.promise);
-      emitBalances({ [slug]: 2n });
+      emitBalances({ [tokenId]: 2n });
       await jest.advanceTimersByTimeAsync(1);
       expectForeignPolls(2);
 
@@ -945,14 +1079,14 @@ describe('backend config polling', () => {
 
     it('ignores unchanged amounts, unrelated tokens and other accounts', async () => {
       await activate();
-      const slug = buildTokenSlug('ton', TONSTAKERS_JETTON);
-      emitBalances({ [slug]: 10n });
-      emitBalances({ [slug]: 10n, [TONCOIN.slug]: 1n, 'ton-other': 100n });
-      emitBalances({ [slug]: 20n }, '1-mainnet');
+      const tokenId = buildTokenId('ton', TONSTAKERS_JETTON);
+      emitBalances({ [tokenId]: 10n });
+      emitBalances({ [tokenId]: 10n, [TONCOIN.tokenId]: 1n, 'ton-other': 100n });
+      emitBalances({ [tokenId]: 20n }, '1-mainnet');
       await jest.advanceTimersByTimeAsync(1);
       expectForeignPolls(1);
 
-      emitBalances({ [slug]: 10n });
+      emitBalances({ [tokenId]: 10n });
       await jest.advanceTimersByTimeAsync(1);
       expectForeignPolls(1);
     });
@@ -960,8 +1094,8 @@ describe('backend config polling', () => {
     it('ignores chains without declared foreign staking tokens', async () => {
       await activate();
       expect(chainUtils.getChainConfig('tron').foreignStakingTokenAddresses).toBeUndefined();
-      emitBalances({ [TRC20_USDT_MAINNET.slug]: 1n }, '0-mainnet', 'tron');
-      emitBalances({ [TRC20_USDT_MAINNET.slug]: 2n }, '0-mainnet', 'tron');
+      emitBalances({ [TRC20_USDT_MAINNET.tokenId]: 1n }, '0-mainnet', 'tron');
+      emitBalances({ [TRC20_USDT_MAINNET.tokenId]: 2n }, '0-mainnet', 'tron');
       await jest.advanceTimersByTimeAsync(1);
       expectForeignPolls(0);
     });
@@ -976,8 +1110,8 @@ describe('backend config polling', () => {
       jest.spyOn(chainUtils, 'getChainConfig').mockImplementation((chain) => (
         chain === 'tron' ? tronConfig : getChainConfig(chain)
       ));
-      const tonSlug = buildTokenSlug('ton', TONSTAKERS_JETTON);
-      const tronSlug = buildTokenSlug('tron', TRC20_USDT_MAINNET.tokenAddress);
+      const tonTokenId = buildTokenId('ton', TONSTAKERS_JETTON);
+      const tronTokenId = buildTokenId('tron', TRC20_USDT_MAINNET.tokenAddress);
       const position = [{ chain: 'ton', providers: [{
         name: 'tonstakers', amount: '1', amountNative: '1', apy: 3,
         provider: 'ts', unstake: { builder: 'ts', tokenAddress: TONSTAKERS_JETTON, ownerAddress: 'wallet-address' },
@@ -987,29 +1121,29 @@ describe('backend config polling', () => {
         path === '/staking/foreign' ? Promise.resolve(position) : callBackendGet(path, ...args)
       ));
 
-      emitBalances({ [tonSlug]: 1n });
+      emitBalances({ [tonTokenId]: 1n });
       await jest.advanceTimersByTimeAsync(1);
       expectForeignPolls(1);
       expect(mockOnUpdate).toHaveBeenCalledWith(expect.objectContaining({
         type: 'updateAccountBanners', stakingBanners: [expect.objectContaining({ kind: 'foreignStaking' })],
       }));
 
-      emitBalances({ [tronSlug]: 2n }, '0-mainnet', 'tron');
+      emitBalances({ [tronTokenId]: 2n }, '0-mainnet', 'tron');
       await jest.advanceTimersByTimeAsync(1);
       expectForeignPolls(2);
 
-      emitBalances({ [tronSlug]: 3n }, '0-mainnet', 'tron');
+      emitBalances({ [tronTokenId]: 3n }, '0-mainnet', 'tron');
       await jest.advanceTimersByTimeAsync(1);
       expectForeignPolls(3);
 
-      emitBalances({ [tonSlug]: 1n });
+      emitBalances({ [tonTokenId]: 1n });
       await jest.advanceTimersByTimeAsync(1);
       expectForeignPolls(3);
 
       mockOnUpdate.mockClear();
       const pending = new Deferred<typeof position>();
       mockCallBackendGet.mockReturnValueOnce(pending.promise);
-      emitBalances({ [tronSlug]: 0n }, '0-mainnet', 'tron');
+      emitBalances({ [tronTokenId]: 0n }, '0-mainnet', 'tron');
       await jest.advanceTimersByTimeAsync(1);
       expectForeignPolls(4);
 
@@ -1023,53 +1157,53 @@ describe('backend config polling', () => {
 
     it('resets the observation on account switches and ignores the previous account', async () => {
       await activate();
-      const slug = buildTokenSlug('ton', TONSTAKERS_JETTON);
-      emitBalances({ [slug]: 1n });
+      const tokenId = buildTokenId('ton', TONSTAKERS_JETTON);
+      emitBalances({ [tokenId]: 1n });
       await jest.advanceTimersByTimeAsync(1);
 
       await activate('1-mainnet');
-      emitBalances({ [slug]: 2n }, '1-mainnet');
-      emitBalances({ [slug]: 3n });
+      emitBalances({ [tokenId]: 2n }, '1-mainnet');
+      emitBalances({ [tokenId]: 3n });
       await jest.advanceTimersByTimeAsync(1);
       expectForeignPolls(2);
 
-      emitBalances({ [slug]: 3n }, '1-mainnet');
+      emitBalances({ [tokenId]: 3n }, '1-mainnet');
       await jest.advanceTimersByTimeAsync(1);
       expectForeignPolls(3);
 
       await activate();
-      emitBalances({ [slug]: 10n });
+      emitBalances({ [tokenId]: 10n });
       await jest.advanceTimersByTimeAsync(1);
       expectForeignPolls(4);
     });
 
     it('removes the balance trigger when polling stops', async () => {
       await activate();
-      const slug = buildTokenSlug('ton', TONSTAKERS_JETTON);
-      emitBalances({ [slug]: 1n });
+      const tokenId = buildTokenId('ton', TONSTAKERS_JETTON);
+      emitBalances({ [tokenId]: 1n });
       await jest.advanceTimersByTimeAsync(1);
       const { destroyPolling } = await import('./polling');
       await destroyPolling();
 
-      emitBalances({ [slug]: 2n });
+      emitBalances({ [tokenId]: 2n });
       await jest.advanceTimersByTimeAsync(30 * MINUTE);
       expectForeignPolls(1);
     });
 
     it('coalesces changes during an in-flight request into one serial follow-up poll', async () => {
       await activate();
-      const slug = buildTokenSlug('ton', TONSTAKERS_JETTON);
-      emitBalances({ [slug]: 1n });
+      const tokenId = buildTokenId('ton', TONSTAKERS_JETTON);
+      emitBalances({ [tokenId]: 1n });
       await jest.advanceTimersByTimeAsync(1);
 
       const pending = new Deferred<[]>();
       mockCallBackendGet.mockReturnValueOnce(pending.promise);
-      emitBalances({ [slug]: 2n });
+      emitBalances({ [tokenId]: 2n });
       await jest.advanceTimersByTimeAsync(1);
       expectForeignPolls(2);
 
-      emitBalances({ [slug]: 3n });
-      emitBalances({ [slug]: 4n });
+      emitBalances({ [tokenId]: 3n });
+      emitBalances({ [tokenId]: 4n });
       await jest.advanceTimersByTimeAsync(1);
       expectForeignPolls(2);
 
@@ -1086,17 +1220,17 @@ describe('backend config polling', () => {
       mockNoExtraFeatures = noExtraFeatures;
       mockAccount.mockResolvedValue({ type, byChain: { ton: { address: 'wallet-address' } } });
       await activate(accountId);
-      const slug = buildTokenSlug('ton', TONSTAKERS_JETTON);
-      emitBalances({ [slug]: 1n }, accountId);
-      emitBalances({ [slug]: 2n }, accountId);
+      const tokenId = buildTokenId('ton', TONSTAKERS_JETTON);
+      emitBalances({ [tokenId]: 1n }, accountId);
+      emitBalances({ [tokenId]: 2n }, accountId);
       await jest.advanceTimersByTimeAsync(1);
       expectForeignPolls(0);
     });
 
     it.each([true, false])('uses a 15/30-minute foreign staking interval (focused: %s)', async (isFocused) => {
       await activate();
-      const slug = buildTokenSlug('ton', TONSTAKERS_JETTON);
-      emitBalances({ [slug]: 1n });
+      const tokenId = buildTokenId('ton', TONSTAKERS_JETTON);
+      emitBalances({ [tokenId]: 1n });
       await jest.advanceTimersByTimeAsync(1);
       expectForeignPolls(1);
       setIsAppFocused(isFocused);
@@ -1119,7 +1253,7 @@ describe('backend config polling', () => {
       await jest.advanceTimersByTimeAsync(0);
     }
 
-    function emitBalances(balances: ApiBalanceBySlug, accountId = '0-mainnet', chain: ApiChain = 'ton') {
+    function emitBalances(balances: ApiBalanceByTokenId, accountId = '0-mainnet', chain: ApiChain = 'ton') {
       mockSetupActivePolling.mock.lastCall![2]({ type: 'updateBalances', accountId, chain, balances });
     }
 
@@ -1159,7 +1293,7 @@ async function pollAccount(
       foreign: () => {
         mockSetupActivePolling.mock.lastCall![2]({
           type: 'updateBalances', accountId, chain: 'ton',
-          balances: { [buildTokenSlug('ton', TONSTAKERS_JETTON)]: 1n },
+          balances: { [buildTokenId('ton', TONSTAKERS_JETTON)]: 1n },
         });
         return Promise.resolve(pollForeignStakingPromotion());
       },

@@ -10,6 +10,7 @@ import type {
 } from '../types';
 
 import { buildAccountId, parseAccountId } from '../../util/account';
+import { findChainConfig } from '../../util/chain';
 import { mapValues } from '../../util/iteratees';
 import { createTaskQueue } from '../../util/schedulers';
 import { storage } from '../storages';
@@ -194,4 +195,16 @@ export function doesAccountHaveChain<T extends ApiChain>(
   chain: T,
 ): account is ApiAccountWithChain<T> {
   return !!account.byChain[chain];
+}
+
+// The chains of one standard share a wallet, and an account created before a chain was added to the app
+// has no entry for that chain
+export function getAccountChainWallet<T extends ApiChain>(
+  account: ApiAccountAny,
+  chain: T,
+): ApiWalletByChain[T] | undefined {
+  const standardChain = findChainConfig(chain)?.chainStandard;
+
+  return (account.byChain[chain] ?? (standardChain && account.byChain[standardChain])) as
+    ApiWalletByChain[T] | undefined;
 }

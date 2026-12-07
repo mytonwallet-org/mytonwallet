@@ -6,8 +6,9 @@ struct AgentEdgeGlowUniforms {
     float4 frame;       // xy: window size, points; zw: this strip's origin in the window, points
     float4 parameters;  // x: drawable pixels per point; y: display corner radius, points; z: time, seconds; w: opacity
     float4 appearance;  // x: dark appearance; y: reserved; z: how far up from the bottom the drifting lights reach,
-                        // points; w: reserved
-    float4 blue;        // rgb: the Agent's blue for this appearance, `AgentGlowPalette`'s
+                        // points, 0 for none; w: how much brighter a calm edge glows
+    float4 blue;        // rgb: the Agent's blue for this appearance, `AgentGlowPalette`'s, or a calm edge's first colour;
+                        // a: 1 for the Agent's stretches running along the edge, 0 for a calm edge
     float4 purple;      // rgb: the Agent's violet for this appearance, `AgentGlowPalette`'s
 };
 
@@ -124,9 +125,16 @@ fragment float4 agentEdgeGlowFragment(
             + 0.7 * agentEdgeGlowStretch(along, total, time, 0.2, 9.0, 52.0);
         float purple = 0.9 * agentEdgeGlowStretch(along, total, time, 0.3, 5.0, 64.0)
             + 0.8 * agentEdgeGlowStretch(along, total, time, 0.8, -3.0, 80.0);
+        float down = clamp(xy.y / size.y, 0.0, 1.0);
+        if (u.blue.a < 0.5) {
+            // A calm edge, as at the end of an action: no stretches, the first colour at the top shading into the
+            // second at the bottom, and as bright as asked
+            float level = 0.3 + u.appearance.w;
+            blue = (1.0 - 0.7 * down) * level;
+            purple = (0.3 + 0.7 * down) * level;
+        }
         float stretches = blue + purple;
 
-        float down = clamp(xy.y / size.y, 0.0, 1.0);
         // As bright near either side, together as much as the leading side alone once had
         float fromSide = min(xy.x, size.x - xy.x);
         float nearSide = exp(-max(fromSide, 0.0) / 120.0);
@@ -149,7 +157,7 @@ fragment float4 agentEdgeGlowFragment(
         color = coreColor * coreAlpha + glowColor * glowAlpha * (1.0 - coreAlpha);
         alpha = coreAlpha + glowAlpha * (1.0 - coreAlpha);
     }
-    if (fromBottom < lightsHeight) {
+    if (lightsHeight > 0.0 && fromBottom < lightsHeight) {
         // Large faint lights a little inside the screen, swaying under the edge's light, each a few times a period, at
         // half strength under and around the composer. The two side ones mirror each other in place, size and
         // strength, so neither side is favoured.

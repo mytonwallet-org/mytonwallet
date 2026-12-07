@@ -5,6 +5,7 @@ import { ContentTab } from '../../../../global/types';
 
 import { selectCurrentAccountId } from '../../../../global/selectors';
 import buildClassName from '../../../../util/buildClassName';
+import { getUiAddon } from '../../../../addons';
 
 import Agent from '../../../agent/AgentRuntime';
 import Explore from '../../../explore/Explore';
@@ -25,9 +26,11 @@ interface StateProps {
   accountId?: string;
   areSettingsOpen?: boolean;
   isAgentOpen?: boolean;
+  isNewsOpen?: boolean;
   isExploreOpen?: boolean;
   isMarketOpen?: boolean;
   isFuturesOpen?: boolean;
+  isAddonOpen?: boolean;
   isPortfolioOpen?: boolean;
 }
 
@@ -36,17 +39,27 @@ function LandscapeLayout({
   onStakedTokenClick,
   areSettingsOpen,
   isAgentOpen,
+  isNewsOpen,
   isExploreOpen,
   isMarketOpen,
   isFuturesOpen,
+  isAddonOpen,
   isPortfolioOpen,
 }: OwnProps & StateProps) {
+  const AddonScreen = getUiAddon()?.Screen;
+
   function renderSlide(isActive: boolean, _isFrom: boolean, currentKey: ContentTab) {
     switch (currentKey) {
       case ContentTab.Agent:
         return (
-          <div className={styles.standaloneWrapper}>
+          <div className={buildClassName(styles.standaloneWrapper, styles.agentWrapper)}>
             <Agent isActive={isActive} />
+          </div>
+        );
+      case ContentTab.News:
+        return (
+          <div className={styles.standaloneWrapper}>
+            <Agent isActive={isActive} isNewsTab />
           </div>
         );
       case ContentTab.Explore:
@@ -65,6 +78,12 @@ function LandscapeLayout({
         return (
           <div className={styles.standaloneWrapper}>
             <Futures key={accountId} isActive={isActive} />
+          </div>
+        );
+      case ContentTab.Addon:
+        return (
+          <div className={buildClassName(styles.standaloneWrapper, styles.marketWrapper)}>
+            {AddonScreen && <AddonScreen key={accountId} isActive={isActive} />}
           </div>
         );
       case ContentTab.Settings:
@@ -87,9 +106,11 @@ function LandscapeLayout({
   function getActiveKey() {
     if (areSettingsOpen) return ContentTab.Settings;
     if (isAgentOpen) return ContentTab.Agent;
+    if (isNewsOpen) return ContentTab.News;
     if (isExploreOpen) return ContentTab.Explore;
     if (isMarketOpen) return ContentTab.Market;
     if (isFuturesOpen) return ContentTab.Futures;
+    if (isAddonOpen) return ContentTab.Addon;
     if (isPortfolioOpen) return ContentTab.Portfolio;
 
     return ContentTab.Overview;
@@ -113,12 +134,20 @@ export default memo(
   withGlobal<OwnProps>(
     (global): StateProps => {
       const {
-        areSettingsOpen, isAgentOpen, isExploreOpen, isMarketOpen, isFuturesOpen, isPortfolioOpen,
+        areSettingsOpen, isAgentOpen, isNewsOpen, isExploreOpen, isMarketOpen, isFuturesOpen, isAddonOpen,
+        isPortfolioOpen,
       } = global;
 
       return {
         accountId: selectCurrentAccountId(global),
-        areSettingsOpen, isAgentOpen, isExploreOpen, isMarketOpen, isFuturesOpen, isPortfolioOpen,
+        areSettingsOpen,
+        isAgentOpen,
+        isNewsOpen,
+        isExploreOpen,
+        isMarketOpen,
+        isFuturesOpen,
+        isAddonOpen,
+        isPortfolioOpen,
       };
     },
   )(LandscapeLayout),

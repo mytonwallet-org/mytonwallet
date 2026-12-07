@@ -11,6 +11,7 @@ import {
   selectCurrentAccountId,
   selectHasMultipleAccounts,
 } from '../../global/selectors';
+import { getAssetAmountFractionDigits } from '../../util/assetPrecision';
 import { getDoesUsePinPad } from '../../util/biometrics';
 import buildClassName from '../../util/buildClassName';
 import { toDecimal } from '../../util/decimals';
@@ -46,7 +47,7 @@ import styles from './Staking.module.scss';
 
 type StateProps = GlobalState['currentStaking'] & {
   stakingState?: ApiStakingState;
-  tokenBySlug?: Record<string, ApiTokenWithPrice>;
+  tokenByTokenId?: Record<string, ApiTokenWithPrice>;
   accountId?: string;
   accountTitle?: string;
   hasMultipleAccounts?: boolean;
@@ -74,7 +75,7 @@ function StakeModal({
   isLoading,
   amount,
   error,
-  tokenBySlug,
+  tokenByTokenId,
   mfaRequestHash,
   foreignUnstake,
   accountId,
@@ -94,10 +95,10 @@ function StakeModal({
     submitForeignUnstake,
   } = getActions();
 
-  const { tokenSlug } = stakingState ?? {};
+  const { tokenId } = stakingState ?? {};
 
-  const token = tokenSlug && tokenBySlug ? tokenBySlug[tokenSlug] : undefined;
-  const foreignUnstakeToken = foreignUnstake && tokenBySlug?.[getNativeToken(foreignUnstake.chain).slug];
+  const token = tokenId && tokenByTokenId ? tokenByTokenId[tokenId] : undefined;
+  const foreignUnstakeToken = foreignUnstake && tokenByTokenId?.[getNativeToken(foreignUnstake.chain).tokenId];
 
   const lang = useLang();
   const isOpen = IS_OPEN_STATES.has(state);
@@ -163,7 +164,11 @@ function StakeModal({
         tokenIn={token}
         withChainIcon
         color="purple"
-        text={formatCurrency(toDecimal(amount, token.decimals), token.symbol)}
+        text={formatCurrency(
+          toDecimal(amount, token.decimals),
+          token.symbol,
+          getAssetAmountFractionDigits(token, toDecimal(amount, token.decimals)),
+        )}
         className={!getDoesUsePinPad() ? styles.transactionBanner : undefined}
       />
     );
@@ -180,6 +185,10 @@ function StakeModal({
         text={formatCurrency(
           toDecimal(foreignUnstake.draft.amountNative, foreignUnstakeToken.decimals),
           foreignUnstakeToken.symbol,
+          getAssetAmountFractionDigits(
+            foreignUnstakeToken,
+            toDecimal(foreignUnstake.draft.amountNative, foreignUnstakeToken.decimals),
+          ),
         )}
         className={!getDoesUsePinPad() ? styles.transactionBanner : undefined}
       />
@@ -231,7 +240,7 @@ function StakeModal({
             tokenSymbol={token?.symbol}
             noSign
             firstButtonText={lang('View')}
-            secondButtonText={getIsNewStakeAllowed(tokenSlug) ? lang('Stake More') : undefined}
+            secondButtonText={getIsNewStakeAllowed(tokenId) ? lang('Stake More') : undefined}
             onFirstButtonClick={handleViewStakingInfoClick}
             onSecondButtonClick={startStaking}
           />
@@ -371,12 +380,12 @@ function StakeModal({
 export default memo(withGlobal((global): StateProps => {
   const accountId = selectCurrentAccountId(global)!;
   const stakingState = selectAccountStakingState(global, accountId);
-  const tokenBySlug = global.tokenInfo.bySlug;
+  const tokenByTokenId = global.tokenInfo.byTokenId;
 
   return {
     ...global.currentStaking,
     stakingState,
-    tokenBySlug,
+    tokenByTokenId,
     accountId,
     accountTitle: selectCurrentAccount(global)?.title,
     hasMultipleAccounts: selectHasMultipleAccounts(global),

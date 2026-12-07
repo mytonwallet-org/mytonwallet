@@ -29,7 +29,7 @@ export function getPerpsOperationAfterSubmissionError(
   const rejected = PRE_SUBMISSION_ERRORS.find((code) => message.includes(code));
   return {
     ...operation,
-    state: rejected ? isWithdrawal ? 'partial' : 'failed' : 'unknown',
+    state: rejected && isWithdrawal ? 'partial' : 'failed',
     error: rejected ?? 'PerpsExecutionUnknown',
   };
 }

@@ -8,14 +8,14 @@ import WalletCoreTypes
 enum TokenEntityProvider {
     static func entries(recent: [TokenEntity], limitPerAccount: Int = 50) -> [TokenSpotlightEntry] {
         var tokens = TokenStore.tokens
-        for token in TokenStore.swapAssets ?? [] where tokens[token.slug] == nil {
-            tokens[token.slug] = token
+        for token in TokenStore.swapAssets ?? [] where tokens[token.tokenId] == nil {
+            tokens[token.tokenId] = token
         }
         var held = Set<String>()
         var tracked = Set<String>()
         for account in AccountStore.orderedAccounts {
-            held.formUnion(topHoldingTokenSlugs(account: account, limit: limitPerAccount))
-            tracked.formUnion(AssetsAndActivityDataStore.data(accountId: account.id)?.importedSlugs ?? [])
+            held.formUnion(topHoldingTokenIds(account: account, limit: limitPerAccount))
+            tracked.formUnion(AssetsAndActivityDataStore.data(accountId: account.id)?.importedTokenIds ?? [])
         }
         return entries(tokens: tokens, held: held, tracked: tracked, recent: recent)
     }
@@ -30,28 +30,28 @@ enum TokenEntityProvider {
         }
         // Bound discovery content; held and explicitly tracked tokens remain eligible
         // even when there is no market price.
-        for token in tokens.values.filter({ $0.isPopular == true }).sorted(by: { $0.slug < $1.slug }).prefix(100) {
+        for token in tokens.values.filter({ $0.isPopular == true }).sorted(by: { $0.tokenId < $1.tokenId }).prefix(100) {
             append(TokenEntity(token: token), priority: 1)
         }
         for token in ApiToken.defaultTokens.values {
-            append(TokenEntity(token: tokens[token.slug] ?? token), priority: 2)
+            append(TokenEntity(token: tokens[token.tokenId] ?? token), priority: 2)
         }
         for chain in ApiChain.allCases {
-            append(TokenEntity(token: tokens[chain.nativeToken.slug] ?? chain.nativeToken), priority: 2)
+            append(TokenEntity(token: tokens[chain.nativeToken.tokenId] ?? chain.nativeToken), priority: 2)
         }
         for entity in recent.prefix(20) {
             append(tokens[entity.id].map(TokenEntity.init(token:)) ?? entity, priority: 6)
         }
-        for (slugs, priority) in [(tracked, 8), (held, 10)] {
-            for slug in slugs {
-                guard let token = tokens[slug] ?? ApiToken.defaultTokens[slug] ?? TokenEntity.nativeToken(slug: slug) else { continue }
+        for (tokenIds, priority) in [(tracked, 8), (held, 10)] {
+            for tokenId in tokenIds {
+                guard let token = tokens[tokenId] ?? ApiToken.defaultTokens[tokenId] ?? TokenEntity.nativeToken(tokenId: tokenId) else { continue }
                 append(TokenEntity(token: token), priority: priority)
             }
         }
         return candidates.values.sorted { $0.entity.id < $1.entity.id }
     }
 
-    private static func topHoldingTokenSlugs(
+    private static func topHoldingTokenIds(
         account: MAccount,
         limit: Int
     ) -> [String] {
@@ -59,7 +59,7 @@ enum TokenEntityProvider {
         return tokenBalances
             .filter { $0.balance > 0 }
             .compactMap { tokenBalance -> (tokenBalance: MTokenBalance, token: ApiToken)? in
-                guard let token = TokenStore.getToken(slug: tokenBalance.tokenSlug) else {
+                guard let token = TokenStore.getToken(tokenId: tokenBalance.tokenId) else {
                     return nil
                 }
                 return (tokenBalance, token)
@@ -75,10 +75,10 @@ enum TokenEntityProvider {
                 if lhsName != rhsName {
                     return lhsName < rhsName
                 }
-                return lhs.token.slug < rhs.token.slug
+                return lhs.token.tokenId < rhs.token.tokenId
             }
             .prefix(limit)
-            .map(\.token.slug)
+            .map(\.token.tokenId)
     }
 
     private static func sortableBalanceValue(_ tokenBalance: MTokenBalance, token: ApiToken) -> Double {

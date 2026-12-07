@@ -22,22 +22,22 @@ import {
   selectIsMarketTokenOpen,
 } from '../../selectors';
 
-addActionHandler('showTokenActivity', (global, actions, { slug, returnTab }) => {
+addActionHandler('showTokenActivity', (global, actions, { tokenId, returnTab }) => {
   // A token screen opened from Market switches its token and leaves the wallet tab alone
   if (returnTab === undefined && selectIsMarketTokenOpen(global)) {
-    actions.selectToken({ slug }, { forceOnHeavyAnimation: true });
+    actions.selectToken({ tokenId }, { forceOnHeavyAnimation: true });
     return;
   }
 
-  const { activeContentTab, currentTokenSlug } = selectCurrentAccountState(global) ?? {};
+  const { activeContentTab, currentTokenId } = selectCurrentAccountState(global) ?? {};
   // A closed market keeps its token selected until its reset runs, and that token has no wallet place to keep
-  const isWalletTokenOpen = Boolean(currentTokenSlug) && currentTokenSlug !== global.marketTokenSlug;
+  const isWalletTokenOpen = Boolean(currentTokenId) && currentTokenId !== global.marketTokenId;
 
   // A token opened from another token keeps the place the first one returns to
   if (returnTab !== undefined || !isWalletTokenOpen) {
     setGlobal(updateCurrentAccountState(global, { activityReturnContentTab: returnTab ?? activeContentTab }));
   }
-  actions.selectToken({ slug }, { forceOnHeavyAnimation: true });
+  actions.selectToken({ tokenId }, { forceOnHeavyAnimation: true });
   actions.setActiveContentTab({ tab: ContentTab.Activity });
 });
 
@@ -45,7 +45,7 @@ addActionHandler('closeTokenActivity', (global, actions) => {
   const { activeContentTab, activityReturnContentTab } = selectCurrentAccountState(global) ?? {};
   const isMarketTokenOpen = selectIsMarketTokenOpen(global);
 
-  actions.selectToken({ slug: undefined }, { forceOnHeavyAnimation: true });
+  actions.selectToken({ tokenId: undefined }, { forceOnHeavyAnimation: true });
 
   // A token opened from Market leaves the wallet tab alone, so there is nothing to restore
   if (!isMarketTokenOpen && activeContentTab === ContentTab.Activity) {
@@ -58,51 +58,51 @@ addActionHandler('toggleTokensWithNoCost', (global, actions, { isEnabled }) => {
 
   global = updateCurrentAccountSettings(global, {
     ...accountSettings,
-    alwaysShownSlugs: [],
-    alwaysHiddenSlugs: [],
+    alwaysShownItemIds: [],
+    alwaysHiddenItemIds: [],
   });
 
   return updateSettings(global, { areTokensWithNoCostHidden: isEnabled });
 });
 
-addActionHandler('pinToken', (global, actions, { slug }) => {
+addActionHandler('pinToken', (global, actions, { tokenId }) => {
   const accountSettings = selectCurrentAccountSettings(global) ?? {};
-  const { pinnedSlugs = [] } = accountSettings;
+  const { pinnedItemIds = [] } = accountSettings;
 
   return updateCurrentAccountSettings(global, {
     ...accountSettings,
-    pinnedSlugs: unique([slug, ...pinnedSlugs]),
+    pinnedItemIds: unique([tokenId, ...pinnedItemIds]),
   });
 });
 
-addActionHandler('unpinToken', (global, actions, { slug }) => {
+addActionHandler('unpinToken', (global, actions, { tokenId }) => {
   const accountSettings = selectCurrentAccountSettings(global) ?? {};
-  const { pinnedSlugs = [] } = accountSettings;
+  const { pinnedItemIds = [] } = accountSettings;
 
   return updateCurrentAccountSettings(global, {
     ...accountSettings,
-    pinnedSlugs: pinnedSlugs.filter((s) => s !== slug),
+    pinnedItemIds: pinnedItemIds.filter((s) => s !== tokenId),
   });
 });
 
-addActionHandler('toggleTokenVisibility', (global, actions, { slug, shouldShow }) => {
+addActionHandler('toggleTokenVisibility', (global, actions, { tokenId, shouldShow }) => {
   const accountSettings = selectCurrentAccountSettings(global) ?? {};
-  const { alwaysShownSlugs = [], alwaysHiddenSlugs = [] } = accountSettings;
-  const alwaysShownSlugsSet = new Set(alwaysShownSlugs);
-  const alwaysHiddenSlugsSet = new Set(alwaysHiddenSlugs);
+  const { alwaysShownItemIds = [], alwaysHiddenItemIds = [] } = accountSettings;
+  const alwaysShownItemIdsSet = new Set(alwaysShownItemIds);
+  const alwaysHiddenItemIdsSet = new Set(alwaysHiddenItemIds);
 
   if (shouldShow) {
-    alwaysHiddenSlugsSet.delete(slug);
-    alwaysShownSlugsSet.add(slug);
+    alwaysHiddenItemIdsSet.delete(tokenId);
+    alwaysShownItemIdsSet.add(tokenId);
   } else {
-    alwaysShownSlugsSet.delete(slug);
-    alwaysHiddenSlugsSet.add(slug);
+    alwaysShownItemIdsSet.delete(tokenId);
+    alwaysHiddenItemIdsSet.add(tokenId);
   }
 
   return updateCurrentAccountSettings(global, {
     ...accountSettings,
-    alwaysHiddenSlugs: Array.from(alwaysHiddenSlugsSet),
-    alwaysShownSlugs: Array.from(alwaysShownSlugsSet),
+    alwaysHiddenItemIds: Array.from(alwaysHiddenItemIdsSet),
+    alwaysShownItemIds: Array.from(alwaysShownItemIdsSet),
   });
 });
 
@@ -173,14 +173,14 @@ addActionHandler('setAreCollectiblesHidden', (global, actions, { isHidden }) => 
   });
 });
 
-addActionHandler('deleteToken', (global, actions, { slug }) => {
+addActionHandler('deleteToken', (global, actions, { tokenId }) => {
   const accountSettings = selectCurrentAccountSettings(global) ?? {};
   return updateCurrentAccountSettings(global, {
     ...accountSettings,
-    pinnedSlugs: accountSettings.pinnedSlugs?.filter((s) => s !== slug),
-    alwaysHiddenSlugs: accountSettings.alwaysHiddenSlugs?.filter((s) => s !== slug),
-    alwaysShownSlugs: accountSettings.alwaysShownSlugs?.filter((s) => s !== slug),
-    deletedSlugs: unique([...accountSettings.deletedSlugs ?? [], slug]),
-    importedSlugs: accountSettings.importedSlugs?.filter((s) => s !== slug),
+    pinnedItemIds: accountSettings.pinnedItemIds?.filter((s) => s !== tokenId),
+    alwaysHiddenItemIds: accountSettings.alwaysHiddenItemIds?.filter((s) => s !== tokenId),
+    alwaysShownItemIds: accountSettings.alwaysShownItemIds?.filter((s) => s !== tokenId),
+    deletedTokenIds: unique([...accountSettings.deletedTokenIds ?? [], tokenId]),
+    importedTokenIds: accountSettings.importedTokenIds?.filter((s) => s !== tokenId),
   });
 });

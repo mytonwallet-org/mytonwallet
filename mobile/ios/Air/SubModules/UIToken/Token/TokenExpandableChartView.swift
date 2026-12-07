@@ -73,7 +73,7 @@ final class TokenExpandableChartView: UIView {
     private var isHistoryRestored = false
     private var historyLoadingState: TokenHistoryLoadingState = .loading
     private struct Configuration: Equatable {
-        var tokenSlug: String
+        var tokenId: String
         var price: Double?
         var percentChange24h: Double?
         var baseCurrency: MBaseCurrency
@@ -174,7 +174,7 @@ final class TokenExpandableChartView: UIView {
             self.configuration = nil
         }
         let configuration = Configuration(
-            tokenSlug: token.slug,
+            tokenId: token.tokenId,
             price: price,
             percentChange24h: percentChange24h,
             baseCurrency: baseCurrency,
@@ -226,6 +226,10 @@ final class TokenExpandableChartView: UIView {
         if isFirstConfiguration, showsTokenIcon, !isExpanded, !isTogglingChart {
             toggleChart(instant: true)
         }
+    }
+
+    func setAnnotations(markers: [CompactLineChartMarker], levels: [CompactLineChartLevel]) {
+        graph.setAnnotations(markers: markers, levels: levels)
     }
 
     func rangeChanged(_ range: ClosedRange<CGFloat>) {
@@ -296,7 +300,6 @@ final class TokenExpandableChartView: UIView {
     private lazy var lineChartAnimationView = {
         let v = UIView()
         v.translatesAutoresizingMaskIntoConstraints = false
-        v.alpha = 0
         v.isUserInteractionEnabled = false
         v.addSubview(smallChartImageView)
         v.addSubview(largeChartImageView)
@@ -425,7 +428,12 @@ final class TokenExpandableChartView: UIView {
     private lazy var priceShine = makeShine(content: priceContainer, identifier: "Token.Chart.QuoteShine")
     private lazy var collapsedChartShine = makeShine(content: collapsedChart, identifier: "Token.Chart.PreviewShine")
     private lazy var expandedChartShine = makeShine(content: expandedChart, identifier: "Token.Chart.PlotShine")
-    private lazy var chartAnimationShine = makeShine(content: lineChartAnimationView, identifier: "Token.Chart.AnimationShine")
+    /// Shows only while the chart toggles. It hides rather than fading out, since its shine sets its content's alpha.
+    private lazy var chartAnimationShine = {
+        let shine = makeShine(content: lineChartAnimationView, identifier: "Token.Chart.AnimationShine")
+        shine.isHidden = true
+        return shine
+    }()
 
     private func makeShine(content: UIView, identifier: String) -> TradeShineView {
         let shine = TradeShineView(content: content, usesAutoLayout: true)
@@ -608,7 +616,7 @@ final class TokenExpandableChartView: UIView {
     private func refreshChartTint() {
         graph.apply(style: CompactLineChartStyle(
             lineColor: tintColor,
-            backgroundColor: UIColor.air.background,
+            backgroundColor: UIColor.air.groupedItem,
             rangeTintColor: rangeViewTintColor,
             rangeCropImage: .airBundle("ChartRangeSelectionFrame"),
             fillOpacity: 0.33
@@ -855,7 +863,7 @@ final class TokenExpandableChartView: UIView {
             largeChartImageView.image = expandedChart.snapshotImage(padding: 4)
             collapsedChart.isHidden = true
             expandedChart.isHidden = true
-            lineChartAnimationView.alpha = 1
+            chartAnimationShine.isHidden = false
 
             UIView.performWithoutAnimation {
                 chartAnimationViewWidthAnchor.constant = max(1, startGeometry.width)
@@ -885,7 +893,7 @@ final class TokenExpandableChartView: UIView {
                     guard let self else { return }
                     expandedChart.isHidden = isExpanded ? false : true
                     collapsedChart.isHidden = isExpanded ? true : false
-                    lineChartAnimationView.alpha = 0
+                    chartAnimationShine.isHidden = true
                     isTogglingChart = false
                     locker.signal()
                 }

@@ -12,6 +12,7 @@ import UIComponents
 import WalletCore
 import WalletContext
 import Perception
+import Dependencies
 import SwiftNavigation
 
 // display available amount
@@ -28,6 +29,8 @@ final class UnstakeModel: WalletCoreData.EventsObserver {
     let config: StakingConfig
     @PerceptionIgnored
     @AccountContext private var account: MAccount
+    @PerceptionIgnored
+    @Dependency(\.balancesStore) private var balancesStore
     
     init(
         config: StakingConfig,
@@ -47,8 +50,10 @@ final class UnstakeModel: WalletCoreData.EventsObserver {
         draftEngine.onFailure = { [weak self] _, error in
             self?.onDraftFailure?(error)
         }
+        // Subscribe before the first read: a snapshot landing in between would otherwise go unseen
+        // and leave the loaded flags false, as an unchanged snapshot sends no later event.
+        WalletCoreData.addImmediately(eventObserver: self)
         updateAccountBalances()
-        WalletCoreData.add(eventObserver: self)
         draftEngine.start { [weak self] in
             self?.currentDraftRequest
         }
@@ -66,18 +71,25 @@ final class UnstakeModel: WalletCoreData.EventsObserver {
             }
         }
     }
-    var stakedTokenBalance: BigInt = 0 {
+    var unstakeableBalance: BigInt = 0 {
         didSet {
-            if oldValue != stakedTokenBalance {
+            if oldValue != unstakeableBalance {
                 draftEngine.refresh()
             }
         }
     }
+    // An absent balance is an unloaded one, not a zero. Each flag is set from the same snapshot
+    // as the balance it qualifies, so a render never pairs a loaded flag with a stale copy.
+    private(set) var nativeBalanceLoaded = false
+    private(set) var stakedBalanceLoaded = false
     var baseCurrency: MBaseCurrency { TokenStore.baseCurrency }
     
     public func walletCore(event: WalletCoreData.Event) {
         switch event {
         case .balanceChanged, .tokensChanged:
+            updateAccountBalances()
+        case .rawBalancesChanged(let accountId):
+            guard accountId == $account.accountId else { return }
             updateAccountBalances()
         case .accountChanged(let accountId, _):
             guard $account.source == .current,
@@ -97,10 +109,13 @@ final class UnstakeModel: WalletCoreData.EventsObserver {
     }
     
     func updateAccountBalances() {
-        let nativeBalance = $account.balances[nativeTokenSlug] ?? 0
-        let stakedTokenBalance = $account.stakingData?.byStakedSlug(stakedTokenSlug)?.balance ?? .zero
-        self.nativeBalance = nativeBalance
-        self.stakedTokenBalance = stakedTokenBalance
+        // Per chain, so a slow load of an unrelated chain does not hold the verdicts.
+        let chainBalances = tokenChain.flatMap { balancesStore.for(accountId: $account.accountId).byChain[$0] }
+        let stakingData = $account.stakingData
+        self.nativeBalance = chainBalances?[nativeTokenId] ?? 0
+        self.unstakeableBalance = stakingData?.byStakedTokenId(stakedTokenId).map(getUnstakeableBalance(state:)) ?? .zero
+        self.nativeBalanceLoaded = chainBalances != nil
+        self.stakedBalanceLoaded = stakingData != nil
         
         if let amountInBaseCurrency, switchedToBaseCurrencyInput && amount != maxAmount {
             updateAmountFromBaseCurrency(amountInBaseCurrency)
@@ -110,7 +125,11 @@ final class UnstakeModel: WalletCoreData.EventsObserver {
     }
     
     var maxAmount: BigInt {
-        stakedTokenBalance
+        unstakeableBalance
+    }
+
+    var balancesLoaded: Bool {
+        nativeBalanceLoaded && stakedBalanceLoaded
     }
     
     // MARK: View controller callbacks
@@ -130,8 +149,8 @@ final class UnstakeModel: WalletCoreData.EventsObserver {
     
     var baseToken: ApiToken { config.baseToken }
     var stakedToken: ApiToken { config.stakedToken }
-    var nativeTokenSlug: String { config.nativeTokenSlug }
-    var stakedTokenSlug: String { config.stakedTokenSlug }
+    var nativeTokenId: String { config.nativeTokenId }
+    var stakedTokenId: String { config.stakedTokenId }
 
     @PerceptionIgnored
     let draftEngine: DraftEngine<
@@ -175,7 +194,7 @@ final class UnstakeModel: WalletCoreData.EventsObserver {
     }
 
     var insufficientFee: Bool {
-        nativeBalance < (fees.gas ?? 0)
+        nativeBalanceLoaded && nativeBalance < (fees.gas ?? 0)
     }
 
     var fee: MFee? {
@@ -193,7 +212,7 @@ final class UnstakeModel: WalletCoreData.EventsObserver {
     // Validation
 
     var insufficientFunds: Bool {
-        (amount ?? 0) > maxAmount
+        stakedBalanceLoaded && (amount ?? 0) > maxAmount
     }
 
     var shouldRenderBalanceWithSmallFee = false
@@ -206,7 +225,7 @@ final class UnstakeModel: WalletCoreData.EventsObserver {
     var withdrawalType: WithdrawalType = .instant
     
     var canContinue: Bool {
-        !insufficientFunds && !insufficientFee && (amount ?? 0 > 0)
+        balancesLoaded && !insufficientFunds && !insufficientFee && (amount ?? 0 > 0)
     }
     
     // MARK: - View callbacks

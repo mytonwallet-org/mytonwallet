@@ -10,8 +10,8 @@ import { logDebugError } from '../../../util/logs';
 import { getEvmProvider } from './util/client';
 import { updateTokensMetadataByAddress } from './util/metadata';
 import { updateActivityMetadata } from '../../common/helpers';
-import { getTokenBySlug } from '../../common/tokens';
-import { buildTokenSlug } from '../../methods';
+import { getTokenById } from '../../common/tokens';
+import { buildTokenId } from '../../methods';
 import { normalizeAddress } from './address';
 import { EVM_RPC_URLS } from './constants';
 import { isTransactionOnChain } from './transactionChainId';
@@ -129,7 +129,7 @@ export async function parseTransactionForPreview(
     };
   }
 
-  const nativeSlug = getChainConfig(chain).nativeToken.slug;
+  const nativeTokenId = getChainConfig(chain).nativeToken.tokenId;
   const wrongSigner = isWrongSigner(tx, address);
   const isDangerousMeta = wrongSigner || !tx.to;
 
@@ -160,7 +160,7 @@ export async function parseTransactionForPreview(
         // Activity preview encodes direction in the sign of `amount`; isIncoming alone
         // is only consulted for zero-amount activities (see formatCurrencyExtended).
         amount: -amount,
-        slug: nativeSlug,
+        tokenId: nativeTokenId,
         isIncoming: false,
         normalizedAddress: toAddr,
         fee: feeForActivity,
@@ -219,7 +219,7 @@ export async function parseTransactionForPreview(
             fromAddress: transfer.fromAddress,
             toAddress: transfer.toAddress,
             amount: transfer.amount,
-            slug: transfer.slug,
+            tokenId: transfer.tokenId,
             isIncoming: transfer.isIncoming,
             normalizedAddress: transfer.normalizedAddress,
             fee: feeForActivity,
@@ -292,25 +292,25 @@ export async function parseTokenOperation(
     return undefined;
   }
 
-  const nativeSlug = getChainConfig(chain).nativeToken.slug;
+  const nativeTokenId = getChainConfig(chain).nativeToken.tokenId;
 
   tx.changes.forEach((change) => {
     if (!['NATIVE', 'ERC20'].includes(change.assetType)) {
       return;
     }
 
-    assets.push(change.contractAddress || nativeSlug);
+    assets.push(change.contractAddress || nativeTokenId);
 
     const isIncoming = normalizeAddress(change.to) === normalizedUserAddress;
     const isOutgoing = normalizeAddress(change.from) === normalizedUserAddress;
 
     if (isIncoming) {
-      const current = changes.get(change.contractAddress || nativeSlug) || 0n;
-      changes.set(change.contractAddress || nativeSlug, current + BigInt(change.rawAmount));
+      const current = changes.get(change.contractAddress || nativeTokenId) || 0n;
+      changes.set(change.contractAddress || nativeTokenId, current + BigInt(change.rawAmount));
     }
     if (isOutgoing) {
-      const current = changes.get(change.contractAddress || nativeSlug) || 0n;
-      changes.set(change.contractAddress || nativeSlug, current - BigInt(change.rawAmount));
+      const current = changes.get(change.contractAddress || nativeTokenId) || 0n;
+      changes.set(change.contractAddress || nativeTokenId, current - BigInt(change.rawAmount));
     }
   });
 
@@ -334,7 +334,7 @@ export async function parseTokenOperation(
   if (isSentOnly) {
     for (const asset of sent.keys()) {
       const recipients = new Set(tx.changes
-        .filter((change) => (change.contractAddress || nativeSlug) === asset
+        .filter((change) => (change.contractAddress || nativeTokenId) === asset
           && normalizeAddress(change.from) === normalizedUserAddress)
         .map((change) => normalizeAddress(change.to)));
       recipients.delete(normalizedUserAddress);
@@ -349,14 +349,14 @@ export async function parseTokenOperation(
     const shown = isSentOnly ? sent : received;
     const isIncoming = !isSentOnly;
 
-    await updateTokensMetadataByAddress(network, chain, [...shown.keys()].filter((asset) => asset !== nativeSlug));
+    await updateTokensMetadataByAddress(network, chain, [...shown.keys()].filter((asset) => asset !== nativeTokenId));
 
     return {
       assets,
       isSwap: false,
       transfers: [...shown].map(([asset, amount]) => {
         const assetChanges = tx.changes.filter((change) => ['NATIVE', 'ERC20'].includes(change.assetType)
-          && (change.contractAddress || nativeSlug) === asset);
+          && (change.contractAddress || nativeTokenId) === asset);
 
         // If no counterparty is present, use the transaction initiator as fallback for a mint or burn.
         const fromAddress = isIncoming
@@ -372,7 +372,7 @@ export async function parseTokenOperation(
           amount: isIncoming ? amount : -amount,
           fromAddress,
           toAddress,
-          slug: asset === nativeSlug ? nativeSlug : buildTokenSlug(chain, asset),
+          tokenId: asset === nativeTokenId ? nativeTokenId : buildTokenId(chain, asset),
           isIncoming,
           normalizedAddress: isIncoming ? fromAddress : toAddress,
           fee: BigInt(tx.gasUsed),
@@ -395,25 +395,25 @@ export async function parseTokenOperation(
   await updateTokensMetadataByAddress(
     network,
     chain,
-    [firstSentAsset, firstReceivedAsset].filter((e) => e && e !== nativeSlug),
+    [firstSentAsset, firstReceivedAsset].filter((e) => e && e !== nativeTokenId),
   );
 
-  const assetTo = firstReceivedAsset === nativeSlug
+  const assetTo = firstReceivedAsset === nativeTokenId
     ? getChainConfig(chain).nativeToken
-    : getTokenBySlug(buildTokenSlug(chain, firstReceivedAsset));
+    : getTokenById(buildTokenId(chain, firstReceivedAsset));
 
-  const assetFrom = firstSentAsset === nativeSlug
+  const assetFrom = firstSentAsset === nativeTokenId
     ? getChainConfig(chain).nativeToken
-    : getTokenBySlug(buildTokenSlug(chain, firstSentAsset));
+    : getTokenById(buildTokenId(chain, firstSentAsset));
 
   return {
     assets,
     isSwap: true,
     swap: {
       fromAddress: normalizedUserAddress,
-      from: assetFrom?.slug || '',
+      from: assetFrom?.tokenId || '',
       fromAmount: toDecimal(sent.get([...sent][0][0])!, assetFrom?.decimals || 18),
-      to: assetTo?.slug || '',
+      to: assetTo?.tokenId || '',
       toAmount: toDecimal(received.get([...received][0][0])!, assetTo?.decimals || 18),
       networkFee: toDecimal(BigInt(tx.gasUsed), getChainConfig(chain).nativeToken.decimals),
       swapFee: '0',

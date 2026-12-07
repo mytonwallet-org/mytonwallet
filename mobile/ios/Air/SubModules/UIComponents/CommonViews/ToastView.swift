@@ -10,7 +10,6 @@ public final class ToastController {
     private var toastView: ToastView?
     private var toastHider: DispatchWorkItem?
     private var currentToastIdentity: ToastIdentity?
-    private var currentTransition: ToastTransition = .fadeIn
     /// What the toasts keep above besides the keyboard and the safe area
     private var bottomBoundary: BottomBoundary?
 
@@ -22,7 +21,7 @@ public final class ToastController {
     /// Note this does not include action handler, because it is not equatable.
     /// In practice this should be fine - things like this are not going to be updated.
     private struct ToastIdentity: Equatable {
-        let style: ToastStyle
+        let id: String?
         let icon: ToastIcon?
         let message: String
         let actionTitle: String?
@@ -32,21 +31,49 @@ public final class ToastController {
         self.containerView = containerView
     }
 
-    /// Rests the toasts `spacing` above `guide`, such as the top of a screen's input field, as Telegram's chat keeps its
-    /// overlays above its input panel, and never lower than the keyboard and the safe area allow. The guide may belong
-    /// to a view outside the container, such as a field a parent screen hosts over it; while that view is away from the
-    /// container's hierarchy, the toasts rest as they would without the guide.
+    /// Rests the toasts `spacing` above `guide`, such as the top of a screen's input field or of the toolbar over it, as
+    /// Telegram's chat keeps its overlays above its input panel, in place of the safe area, and never lower than the
+    /// keyboard allows. The guide may belong to a view outside the container, such as a field a parent screen hosts over
+    /// it; while that view is away from the container's hierarchy, the toasts rest as they would without the guide.
     public func keepAbove(_ guide: UILayoutGuide, spacing: CGFloat) {
         bottomBoundary = BottomBoundary(guide: guide, spacing: spacing)
+    }
+
+    /// How far toasts rest above a field or a toolbar at the bottom of a screen, the Agent's field and the toolbar of the
+    /// main screens alike
+    public static let spacingAboveBar: CGFloat = 15
+    /// How far toasts rest above the safe area of a screen without a bar at the bottom
+    public static let spacingAboveSafeArea: CGFloat = 8
+
+    /// The top of the toolbar of the main screens, when it stands over `container`'s bottom, which the toasts of a
+    /// screen that sets no boundary of its own rest above
+    public static var findBarGuide: (@MainActor (_ container: UIView) -> UILayoutGuide?)?
+
+    /// The boundary `keepAbove` set, or else the toolbar over the container
+    private func findBoundary(in containerView: UIView) -> BottomBoundary? {
+        if let bottomBoundary, bottomBoundary.guide != nil { return bottomBoundary }
+        return Self.findBarGuide?(containerView).map { BottomBoundary(guide: $0, spacing: Self.spacingAboveBar) }
+    }
+
+    /// Where the bottom of a toast rests in window coordinates, as `showToast` places it: above the boundary `keepAbove`
+    /// set, or `spacingAboveSafeArea` above the container's safe area, which holds its panel; nil while the container
+    /// is off screen
+    func restingBottom() -> CGFloat? {
+        guard let containerView, containerView.window != nil else { return nil }
+        if let bottomBoundary = findBoundary(in: containerView), let guide = bottomBoundary.guide, let owner = guide.owningView,
+           owner.window != nil {
+            return owner.convert(guide.layoutFrame, to: nil).minY - bottomBoundary.spacing
+        }
+        return containerView.convert(containerView.safeAreaLayoutGuide.layoutFrame, to: nil).maxY - Self.spacingAboveSafeArea
     }
 
     /// Shows the toast, resting it `spacing` above `guide` when one is given, as above a field that floats over the
     /// screen, in place of the boundary `keepAbove` set
     public func showToast(_ config: ToastConfig, keepingAbove guide: UILayoutGuide? = nil, spacing: CGFloat = 12) {
         guard let containerView else { return }
-        let bottomBoundary = guide.map { BottomBoundary(guide: $0, spacing: spacing) } ?? self.bottomBoundary
+        let bottomBoundary = guide.map { BottomBoundary(guide: $0, spacing: spacing) } ?? findBoundary(in: containerView)
 
-        let identity = ToastIdentity(style: config.style, icon: config.icon, message: config.message, actionTitle: config.actionTitle)
+        let identity = ToastIdentity(id: config.id, icon: config.icon, message: config.message, actionTitle: config.actionTitle)
 
         if let toastView {
             if currentToastIdentity != identity {
@@ -60,7 +87,6 @@ public final class ToastController {
         }
 
         currentToastIdentity = identity
-        currentTransition = config.transition
 
         let toastView = ToastView(config: config) { [weak self] in
             self?.toastHider?.perform()
@@ -69,13 +95,13 @@ public final class ToastController {
 
         toastView.translatesAutoresizingMaskIntoConstraints = false
         containerView.addSubview(toastView)
-        let sideInset: CGFloat = config.style == .overlay ? 12 : 24
-        // Above the keyboard, or above the safe area without one, also where the keyboard guide leaves the safe area out
+        // Above the keyboard. Without it, a screen's own guide stands at the screen's safe area, which the toolbar of the
+        // main screens deepens past its top, and would lift the toast off the toolbar; the window's stands at the window's.
+        let keyboardGuide = containerView.window?.keyboardLayoutGuide ?? containerView.keyboardLayoutGuide
         var constraints = [
-            toastView.bottomAnchor.constraint(lessThanOrEqualTo: containerView.keyboardLayoutGuide.topAnchor, constant: -12),
-            toastView.bottomAnchor.constraint(lessThanOrEqualTo: containerView.safeAreaLayoutGuide.bottomAnchor, constant: -12),
-            toastView.leftAnchor.constraint(equalTo: containerView.safeAreaLayoutGuide.leftAnchor, constant: sideInset),
-            toastView.rightAnchor.constraint(equalTo: containerView.safeAreaLayoutGuide.rightAnchor, constant: -sideInset),
+            toastView.bottomAnchor.constraint(lessThanOrEqualTo: keyboardGuide.topAnchor, constant: -12),
+            toastView.leftAnchor.constraint(equalTo: containerView.safeAreaLayoutGuide.leftAnchor, constant: 12),
+            toastView.rightAnchor.constraint(equalTo: containerView.safeAreaLayoutGuide.rightAnchor, constant: -12),
         ]
         // A guide outside the container's hierarchy, such as a field its host has taken away, shares no ancestor with
         // the toast to constrain them in
@@ -93,34 +119,23 @@ public final class ToastController {
                 toastView.bottomAnchor.constraint(equalTo: guide.topAnchor, constant: -bottomBoundary.spacing).withPriority(.defaultHigh),
             ]
         } else {
-            constraints.append(
-                toastView.bottomAnchor.constraint(equalTo: containerView.safeAreaLayoutGuide.bottomAnchor, constant: -12).withPriority(.defaultHigh)
-            )
+            // Above the safe area without the keyboard, also where the keyboard guide leaves the safe area out
+            constraints += [
+                toastView.bottomAnchor.constraint(lessThanOrEqualTo: containerView.safeAreaLayoutGuide.bottomAnchor, constant: -Self.spacingAboveSafeArea),
+                toastView.bottomAnchor.constraint(equalTo: containerView.safeAreaLayoutGuide.bottomAnchor, constant: -Self.spacingAboveSafeArea)
+                    .withPriority(.defaultHigh),
+            ]
         }
         NSLayoutConstraint.activate(constraints)
 
         containerView.layoutIfNeeded()
 
-        switch config.transition {
-        case .fadeIn:
-            UIView.animate(withDuration: 0.3) {
-                self.toastView?.alpha = 1
-                containerView.layoutIfNeeded()
-            }
-        case .floatUp:
-            let hiddenOffset = max(70, toastView.bounds.height + 12 + containerView.safeAreaInsets.bottom)
-            let duration = min(0.8, 0.5 * hiddenOffset / 70)
-            toastView.transform = CGAffineTransform(translationX: 0, y: hiddenOffset).scaledBy(x: 0.9, y: 0.9)
-            UIView.animate(withDuration: duration, delay: 0, usingSpringWithDamping: 0.72, initialSpringVelocity: 0.5,
-                           options: [.allowUserInteraction, .beginFromCurrentState]) {
-                toastView.alpha = 1
-                toastView.transform = .identity
-            }
-        case .scale:
-            UIView.animate(withDuration: 0.3) {
-                toastView.alpha = 1
-            }
-            toastView.layer.add(Self.makeScaleAnimation(from: Self.overlayHiddenScale, to: 1), forKey: "scale")
+        UIView.animate(withDuration: 0.3) {
+            toastView.setShown(true)
+        }
+        toastView.layer.add(Self.makeScaleAnimation(from: Self.overlayHiddenScale, to: 1), forKey: "scale")
+        if config.opensDetails {
+            ToastShine.play(over: toastView, cornerRadius: ToastView.cornerRadius, delay: 0.3)
         }
 
         rescheduleToastHider(duration: config.duration)
@@ -141,30 +156,22 @@ public final class ToastController {
         guard let toastView else {
             return
         }
-        if currentTransition == .scale {
-            UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseOut]) {
-                toastView.alpha = 0
-            } completion: { _ in
-                toastView.removeFromSuperview()
-            }
-            let animation = Self.makeScaleAnimation(from: 1, to: Self.overlayHiddenScale)
-            animation.fillMode = .forwards
-            animation.isRemovedOnCompletion = false
-            toastView.layer.add(animation, forKey: "scale")
-        } else {
-            UIView.animate(withDuration: 0.3) {
-                toastView.alpha = 0
-            } completion: { _ in
-                toastView.removeFromSuperview()
-            }
+        UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseOut]) {
+            toastView.setShown(false)
+        } completion: { _ in
+            toastView.removeFromSuperview()
         }
+        let animation = Self.makeScaleAnimation(from: 1, to: Self.overlayHiddenScale)
+        animation.fillMode = .forwards
+        animation.isRemovedOnCompletion = false
+        toastView.layer.add(animation, forKey: "scale")
         self.toastView = nil
     }
 
-    private static let overlayHiddenScale: CGFloat = 0.96
+    static let overlayHiddenScale: CGFloat = 0.96
 
     /// The spring Telegram's undo overlay scales on over 0.5 s
-    private static func makeScaleAnimation(from: CGFloat, to: CGFloat) -> CASpringAnimation {
+    static func makeScaleAnimation(from: CGFloat, to: CGFloat) -> CASpringAnimation {
         let animation = makeSpringAnimation("transform.scale")
         if #available(iOS 26.0, *) {
             // Telegram's iOS 26 spring from UIKitRuntimeUtils/make26SpringAnimationImpl
@@ -180,7 +187,7 @@ public final class ToastController {
 }
 
 public class ToastView: UIView {
-    private var blurView: WBlurView!
+    private let surface = ToastSurface()
     private var dismiss: (() -> ())?
     private var contentView: ToastContentView?
     private var heightConstraint: NSLayoutConstraint!
@@ -188,20 +195,31 @@ public class ToastView: UIView {
     init(config: ToastConfig, dismiss: (() -> ())? = nil) {
         self.dismiss = dismiss
         super.init(frame: .zero)
-        alpha = 0
         backgroundColor = .clear
 
-        layer.shadowColor = UIColor.black.cgColor
-        layer.shadowOpacity = 0.2
-        layer.shadowOffset = CGSize(width: 0, height: 1)
+        layer.cornerRadius = Self.cornerRadius
+        if !ToastSurface.isGlass {
+            layer.shadowColor = UIColor.black.cgColor
+            layer.shadowOpacity = 0.2
+            layer.shadowOffset = CGSize(width: 0, height: 1)
+            layer.shadowRadius = Self.cornerRadius
+        }
 
-        blurView = WBlurView.attach(to: self, background: .air.toastBackground)
-        blurView.layer.masksToBounds = true
+        surface.cornerRadius = Self.cornerRadius
+        surface.translatesAutoresizingMaskIntoConstraints = false
+        insertSubview(surface, at: 0)
+        NSLayoutConstraint.activate([
+            surface.leadingAnchor.constraint(equalTo: leadingAnchor),
+            surface.trailingAnchor.constraint(equalTo: trailingAnchor),
+            surface.topAnchor.constraint(equalTo: topAnchor),
+            surface.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
 
         heightAnchor.constraint(greaterThanOrEqualToConstant: 50).isActive = true
         heightConstraint = heightAnchor.constraint(equalToConstant: 50)
 
         setContent(config: config, animated: false)
+        setShown(false)
     }
     
     required init?(coder: NSCoder) {
@@ -217,19 +235,30 @@ public class ToastView: UIView {
         setContent(config: config, animated: true)
     }
 
+    /// Shows or hides the toast, in an animation block to fade it: the glass comes and goes as the system's glass does,
+    /// as it shows nothing under a fading view, and the blur fades with the toast
+    func setShown(_ isShown: Bool) {
+        if ToastSurface.isGlass {
+            surface.setMaterialized(isShown)
+            contentView?.alpha = isShown ? 1 : 0
+        } else {
+            alpha = isShown ? 1 : 0
+        }
+    }
+
     /// Telegram's undo overlay: the toasts' dark glass in the light theme, and in the dark one Telegram's #1D1D1D at
     /// 90%, its tab bar's colour, which shows against a black screen
     static let overlayBackgroundColor = UIColor { traits in
         traits.userInterfaceStyle == .dark ? UIColor(rgb: 0x1D1D1D).withAlphaComponent(0.9) : UIColor.air.toastBackground
     }
 
+    static let cornerRadius: CGFloat = 25
+
     func replayIcon() {
         contentView?.replayIcon()
     }
 
     private func setContent(config: ToastConfig, animated: Bool) {
-        let cornerRadius: CGFloat = config.style == .standard ? 16 : 25
-
         let oldContent = contentView
         let newContent = ToastContentView(config: config, dismiss: dismiss)
         newContent.translatesAutoresizingMaskIntoConstraints = false
@@ -247,16 +276,7 @@ public class ToastView: UIView {
 
         contentView = newContent
 
-        let background = config.style == .overlay ? Self.overlayBackgroundColor : .air.toastBackground
-        let applyStyle = {
-            self.blurView.backgroundColor = background
-            self.blurView.layer.cornerRadius = cornerRadius
-            self.layer.cornerRadius = cornerRadius
-            self.layer.shadowRadius = cornerRadius
-        }
-
         guard animated, let oldContent, let superview else {
-            applyStyle()
             oldContent?.removeFromSuperview()
             return
         }
@@ -271,7 +291,6 @@ public class ToastView: UIView {
         heightConstraint.constant = oldHeight
         heightConstraint.isActive = true
         UIView.performWithoutAnimation {
-            applyStyle()
             superview.layoutIfNeeded()
         }
 
@@ -296,47 +315,17 @@ private final class ToastContentView: UIView {
         self.dismiss = dismiss
         super.init(frame: .zero)
         backgroundColor = .clear
-        build(style: config.style, icon: config.icon, message: config.message, actionTitle: config.actionTitle)
+        build(icon: config.icon, message: config.message, actionTitle: config.actionTitle, opensDetails: config.opensDetails)
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
-    private func build(style: ToastStyle, icon: ToastIcon?, message: String, actionTitle: String?) {
-        let font: UIFont
-        let actionFont: UIFont
-        let symbolConfiguration: UIImage.SymbolConfiguration
-        let iconSize: CGFloat
-        var leftContentInsets = 12.0
-        var standAloneLabelInsets: CGFloat = 0
-        var labelVerticalPadding: CGFloat = 16
-        var labelTrailingInset: CGFloat = 12
-        var maximumLineCount = 0
-        switch style {
-        case .standard:
-            font = WTypography.uiFont(.footnote)
-            actionFont = WTypography.uiFont(.footnote)
-            symbolConfiguration = .init(pointSize: 15)
-            iconSize = 35
-        case .large:
-            font = WTypography.uiFont(.supportingStrong)
-            actionFont = WTypography.uiFont(.callout)
-            symbolConfiguration = .init(pointSize: 22)
-            iconSize = 40
-            standAloneLabelInsets = 12
-        case .overlay:
-            // The text starts 50 pt in, after the icon, and is centred in the toast's 50 pt or more
-            font = .systemFont(ofSize: 14)
-            actionFont = .systemFont(ofSize: 17)
-            symbolConfiguration = .init(pointSize: 15)
-            iconSize = Self.overlayIconSize
-            leftContentInsets = 50 - iconSize
-            standAloneLabelInsets = iconSize
-            labelVerticalPadding = 0
-            labelTrailingInset = 24
-            maximumLineCount = 2
-        }
+    private func build(icon: ToastIcon?, message: String, actionTitle: String?, opensDetails: Bool) {
+        // The text starts 50 pt in after the icon, 16 pt in without one, and is centred in the toast's 50 pt or more
+        let iconSize = Self.iconSize
+        var leftContentInsets: CGFloat = icon == nil ? 16 : 50
 
         var constraints: [NSLayoutConstraint] = []
 
@@ -358,21 +347,26 @@ private final class ToastContentView: UIView {
                 iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
                 iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
             ]
-            leftContentInsets += iconSize
 
             switch icon {
             case .animatedCopy:
-                constraints += addAnimation(named: "Copy", size: iconSize, to: iconView, style: style)
+                constraints += addAnimation(named: "Copy", size: iconSize, to: iconView)
 
             case .animation(let name, let size):
-                constraints += addAnimation(named: name, size: size, to: iconView, style: style)
+                constraints += addAnimation(named: name, size: size, to: iconView)
 
-            case .symbolImage(let name):
-                let image = UIImage(systemName: name)
-                let imageView = UIImageView(image: image)
-                imageView.tintColor = .white
+            case .symbolImage, .outcome:
+                let imageView = UIImageView()
+                if case .outcome(let isSuccess) = icon {
+                    imageView.image = UIImage(systemName: isSuccess ? "checkmark.circle.fill" : "xmark.circle.fill")
+                    imageView.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 20)
+                        .applying(UIImage.SymbolConfiguration(paletteColors: [.white, isSuccess ? .air.positiveAmount : .air.error]))
+                } else if case .symbolImage(let name) = icon {
+                    imageView.image = UIImage(systemName: name)
+                    imageView.tintColor = .white
+                    imageView.preferredSymbolConfiguration = .init(pointSize: 15)
+                }
                 imageView.contentMode = .center
-                imageView.preferredSymbolConfiguration = symbolConfiguration
                 imageView.translatesAutoresizingMaskIntoConstraints = false
                 iconView.addSubview(imageView)
                 constraints += [
@@ -404,10 +398,8 @@ private final class ToastContentView: UIView {
                 ])
                 leftContentInsets += 8
             }
-        } else {
-            leftContentInsets += standAloneLabelInsets
         }
-        
+
         constraints += [
             contentLayoutGuide.leadingAnchor.constraint(equalTo: leadingAnchor, constant: leftContentInsets),
         ]
@@ -417,7 +409,7 @@ private final class ToastContentView: UIView {
             config.baseForegroundColor = .air.toastAction
             config.contentInsets = NSDirectionalEdgeInsets(top: 16, leading: 18, bottom: 16, trailing: 18)
             var titleAttr = AttributedString(actionTitle)
-            titleAttr.font = actionFont
+            titleAttr.font = .systemFont(ofSize: 17)
             config.attributedTitle = titleAttr
             config.titleLineBreakMode = .byTruncatingTail
 
@@ -435,26 +427,36 @@ private final class ToastContentView: UIView {
 
             actionButton.addTarget(self, action: #selector(onActionTap), for: .touchUpInside)
             addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(onDismissTap)))
+        } else if opensDetails {
+            let chevron = ToastChevron.makeView()
+            chevron.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(chevron)
+            constraints += [
+                chevron.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -ToastChevron.trailingInset),
+                chevron.centerYAnchor.constraint(equalTo: centerYAnchor),
+                contentLayoutGuide.trailingAnchor.constraint(equalTo: chevron.leadingAnchor, constant: -ToastChevron.spacing),
+            ]
+            addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(onActionTap)))
         } else {
             constraints += [
-                contentLayoutGuide.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -labelTrailingInset)
+                contentLayoutGuide.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -24)
             ]
             addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(onActionTap)))
         }
 
         let lbl = UILabel()
-        lbl.font = font
+        lbl.font = .systemFont(ofSize: 14)
         lbl.textColor = .white
         lbl.text = message
-        lbl.numberOfLines = maximumLineCount
+        lbl.numberOfLines = 2
         lbl.translatesAutoresizingMaskIntoConstraints = false
         lbl.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         addSubview(lbl)
 
-        let labelBottom = lbl.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -labelVerticalPadding)
+        let labelBottom = lbl.bottomAnchor.constraint(equalTo: bottomAnchor)
         labelBottom.priority = .init(999)
         constraints += [
-            lbl.topAnchor.constraint(equalTo: contentLayoutGuide.topAnchor, constant: labelVerticalPadding),
+            lbl.topAnchor.constraint(equalTo: contentLayoutGuide.topAnchor),
             labelBottom,
             lbl.leadingAnchor.constraint(equalTo: contentLayoutGuide.leadingAnchor),
             lbl.trailingAnchor.constraint(equalTo: contentLayoutGuide.trailingAnchor),
@@ -464,20 +466,16 @@ private final class ToastContentView: UIView {
     }
 
     /// Telegram's copy animation, 512 pt drawn at 0.066
-    private static let overlayIconSize: CGFloat = 34
+    private static let iconSize: CGFloat = 34
 
-    /// The bundle's `<name>.tgs` in a square of `size` centred in `iconView`. In the overlay it plays once the toast is
-    /// in, elsewhere at once, and rests on its last frame.
-    private func addAnimation(named name: String, size: CGFloat, to iconView: UIView, style: ToastStyle) -> [NSLayoutConstraint] {
+    /// The bundle's `<name>.tgs` in a square of `size` centred in `iconView`. It plays once the toast is in and rests
+    /// on its last frame.
+    private func addAnimation(named name: String, size: CGFloat, to iconView: UIView) -> [NSLayoutConstraint] {
         let animatedSticker = WAnimatedSticker()
         animatedSticker.animationName = name
-        if style == .overlay {
-            animatedSticker.setup(width: Int(size), height: Int(size), playbackMode: .still(position: .begin))
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak animatedSticker] in
-                animatedSticker?.playOnceFromStart()
-            }
-        } else {
-            animatedSticker.setup(width: Int(size), height: Int(size), playbackMode: .once)
+        animatedSticker.setup(width: Int(size), height: Int(size), playbackMode: .still(position: .begin))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak animatedSticker] in
+            animatedSticker?.playOnceFromStart()
         }
         animatedSticker.translatesAutoresizingMaskIntoConstraints = false
         iconView.addSubview(animatedSticker)
@@ -501,5 +499,117 @@ private final class ToastContentView: UIView {
     @objc private func onActionTap() {
         action?()
         dismiss?()
+    }
+}
+
+/// The chevron that ends a toast which opens details, in the white of its text, softened
+enum ToastChevron {
+    static let trailingInset: CGFloat = 16
+    /// From the end of the text
+    static let spacing: CGFloat = 12
+    static let pointSize: CGFloat = 14
+    static let opacity: CGFloat = 0.55
+
+    @MainActor static func makeView() -> UIImageView {
+        let view = UIImageView(image: UIImage(systemName: "chevron.forward"))
+        view.preferredSymbolConfiguration = .init(pointSize: pointSize, weight: .semibold)
+        view.tintColor = .white.withAlphaComponent(opacity)
+        view.setContentHuggingPriority(.required, for: .horizontal)
+        view.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return view
+    }
+}
+
+/// The panel behind a toast. With the system's Liquid Glass it is glass that bends what passes behind it, dark and
+/// tinted a little darker so the toast's white text reads over any screen; otherwise the dark blur of Telegram's undo
+/// overlay. Its frame and `cornerRadius` animate in UIKit's own animations, which the glass and the blur keep their
+/// look in.
+final class ToastSurface: UIView {
+    static var isGlass: Bool {
+        if IOS_26_MODE_ENABLED, #available(iOS 26, *) { return true }
+        return false
+    }
+
+    private let effectView: UIVisualEffectView
+
+    var cornerRadius: CGFloat = ToastView.cornerRadius {
+        didSet { effectView.layer.cornerRadius = cornerRadius }
+    }
+
+    init() {
+        if Self.isGlass {
+            effectView = UIVisualEffectView(effect: nil)
+            effectView.overrideUserInterfaceStyle = .dark
+        } else {
+            effectView = WBlurView(background: ToastView.overlayBackgroundColor)
+        }
+        super.init(frame: .zero)
+        isUserInteractionEnabled = false
+        effectView.translatesAutoresizingMaskIntoConstraints = true
+        effectView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        effectView.frame = bounds
+        effectView.layer.cornerRadius = cornerRadius
+        effectView.layer.cornerCurve = .continuous
+        effectView.clipsToBounds = true
+        addSubview(effectView)
+        setMaterialized(true)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { nil }
+
+    /// Brings the panel or takes it away, in an animation block to fade it: the glass comes and goes as the system's
+    /// glass does, and the blur fades
+    func setMaterialized(_ isMaterialized: Bool) {
+        if Self.isGlass, #available(iOS 26, *) {
+            effectView.effect = isMaterialized ? Self.makeGlass() : nil
+        } else {
+            effectView.alpha = isMaterialized ? 1 : 0
+        }
+    }
+
+    @available(iOS 26, *)
+    private static func makeGlass() -> UIGlassEffect {
+        let glass = UIGlassEffect(style: .regular)
+        glass.tintColor = UIColor.black.withAlphaComponent(0.3)
+        return glass
+    }
+}
+
+/// A band of light that sweeps once across a toast which opens details as it comes, to show it can be tapped
+@MainActor enum ToastShine {
+    static func play(over view: UIView, cornerRadius: CGFloat, delay: TimeInterval) {
+        view.layoutIfNeeded()
+        let bounds = view.bounds
+        guard !UIAccessibility.isReduceMotionEnabled, !bounds.isEmpty else { return }
+        let clip = CALayer()
+        clip.frame = bounds
+        clip.cornerRadius = cornerRadius
+        clip.cornerCurve = .continuous
+        clip.masksToBounds = true
+        let band = CAGradientLayer()
+        let width = min(max(bounds.width * 0.3, 80), 140)
+        let clear = UIColor.white.withAlphaComponent(0).cgColor
+        band.colors = [clear, UIColor.white.withAlphaComponent(0.2).cgColor, clear]
+        band.startPoint = CGPoint(x: 0, y: 0.5)
+        band.endPoint = CGPoint(x: 1, y: 0.5)
+        // Slanted, and tall enough to cross the toast whole at its slant
+        band.bounds = CGRect(x: 0, y: 0, width: width, height: bounds.height * 2)
+        band.setAffineTransform(CGAffineTransform(rotationAngle: .pi / 10))
+        let start = -width
+        let end = bounds.width + width
+        band.position = CGPoint(x: end, y: bounds.midY)
+        clip.addSublayer(band)
+        view.layer.addSublayer(clip)
+        let sweep = CABasicAnimation(keyPath: "position.x")
+        sweep.fromValue = start
+        sweep.toValue = end
+        sweep.duration = 0.8
+        sweep.beginTime = CACurrentMediaTime() + delay
+        sweep.fillMode = .backwards
+        sweep.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { clip.removeFromSuperlayer() }
+        band.add(sweep, forKey: "sweep")
+        CATransaction.commit()
     }
 }

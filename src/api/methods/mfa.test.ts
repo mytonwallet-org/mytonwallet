@@ -1,10 +1,18 @@
 const mockResolveExtensionAddress = jest.fn();
 const mockFetchStoredChainAccount = jest.fn();
 const mockUpdateStoredWallet = jest.fn();
+const mockFetchRecovery = jest.fn();
+const mockStartRecovery = jest.fn();
+const mockCancelRecovery = jest.fn();
 
 jest.mock('../chains', () => ({
   __esModule: true,
-  default: { ton: { mfa: { resolveExtensionAddress: (...args: unknown[]) => mockResolveExtensionAddress(...args) } } },
+  default: { ton: { mfa: {
+    resolveExtensionAddress: (...args: unknown[]) => mockResolveExtensionAddress(...args),
+    fetchMfaRecoveryState: (...args: unknown[]) => mockFetchRecovery(...args),
+    startOrFinishMfaRecovery: (...args: unknown[]) => mockStartRecovery(...args),
+    cancelMfaRecovery: (...args: unknown[]) => mockCancelRecovery(...args),
+  } } },
 }));
 
 jest.mock('../common/accounts', () => ({
@@ -24,7 +32,9 @@ jest.mock('./other', () => ({
 
 import type { ApiMfa } from '../types';
 
-import { initMfa, refreshMfaStateAndNotify } from './mfa';
+import {
+  cancelMfaRecovery, fetchMfaRecoveryState, initMfa, refreshMfaStateAndNotify, startOrFinishMfaRecovery,
+} from './mfa';
 
 const ACCOUNT_ID = '4-mainnet';
 const MFA_ADDRESS = '0:38976748c39aa4c7e2f5b5fb13680c4283554df6611caddc25081546d70397c0';
@@ -36,7 +46,9 @@ describe('refreshMfaStateAndNotify', () => {
   beforeEach(() => {
     initMfa(onUpdate);
     storedMfa = undefined;
+    mockFetchRecovery.mockResolvedValue({ phase: 'idle', blockedUntil: 0, isGasSufficient: true });
     mockFetchStoredChainAccount.mockImplementation(() => Promise.resolve({
+      type: 'ton',
       byChain: { ton: { address: 'wallet', mfa: storedMfa } },
     }));
     mockUpdateStoredWallet.mockImplementation((_accountId, _chain, { mfa }: { mfa?: ApiMfa }) => {
@@ -64,6 +76,7 @@ describe('refreshMfaStateAndNotify', () => {
       accountId: ACCOUNT_ID,
       chain: 'ton',
       mfa: { address: MFA_ADDRESS },
+      mfaRecovery: { phase: 'idle', blockedUntil: 0, isGasSufficient: true },
     });
     expect(reportedMfa).toEqual({ address: MFA_ADDRESS });
   });
@@ -74,7 +87,10 @@ describe('refreshMfaStateAndNotify', () => {
 
     await refreshMfaStateAndNotify(ACCOUNT_ID, { address: MFA_ADDRESS });
 
-    expect(onUpdate).not.toHaveBeenCalled();
+    expect(onUpdate).toHaveBeenCalledWith({
+      type: 'updateAccount', accountId: ACCOUNT_ID, chain: 'ton',
+      mfaRecovery: { phase: 'idle', blockedUntil: 0, isGasSufficient: true },
+    });
   });
 
   it('reports the removal of MFA it reported before', async () => {
@@ -89,6 +105,7 @@ describe('refreshMfaStateAndNotify', () => {
       accountId: ACCOUNT_ID,
       chain: 'ton',
       mfa: false,
+      mfaRecovery: false,
     });
     expect(reportedMfa).toBe(false);
   });
@@ -105,6 +122,7 @@ describe('refreshMfaStateAndNotify', () => {
       accountId: ACCOUNT_ID,
       chain: 'ton',
       mfa: false,
+      mfaRecovery: false,
     });
     expect(reportedMfa).toBe(false);
   });
@@ -114,6 +132,46 @@ describe('refreshMfaStateAndNotify', () => {
 
     await refreshMfaStateAndNotify(ACCOUNT_ID, false);
 
-    expect(onUpdate).not.toHaveBeenCalled();
+    expect(onUpdate).toHaveBeenCalledWith({
+      type: 'updateAccount', accountId: ACCOUNT_ID, chain: 'ton', mfaRecovery: false,
+    });
+  });
+});
+
+describe('recovery ownership in SDK storage', () => {
+  const running = { phase: 'inProgress', blockedUntil: 1_800_000_000, isGasSufficient: true };
+  beforeEach(() => {
+    initMfa(jest.fn());
+    mockUpdateStoredWallet.mockReset().mockResolvedValue(undefined);
+    mockFetchStoredChainAccount.mockResolvedValue({ type: 'ton', byChain: { ton: { address: 'wallet' } } });
+  });
+
+  it('stores the deadline of a confirmed local start and returns it to every UI', async () => {
+    mockStartRecovery.mockResolvedValue(running);
+    expect(await startOrFinishMfaRecovery(ACCOUNT_ID, 'token')).toEqual({ ...running, isStartedHere: true });
+    expect(mockUpdateStoredWallet).toHaveBeenCalledWith(ACCOUNT_ID, 'ton', {
+      mfaRecoveryStartedHereUntil: running.blockedUntil,
+    });
+  });
+
+  it('does not claim an unconfirmed start as initiated here', async () => {
+    mockStartRecovery.mockResolvedValue({ error: 'MfaRecoveryNotConfirmed' });
+    await startOrFinishMfaRecovery(ACCOUNT_ID, 'token');
+    expect(mockUpdateStoredWallet).not.toHaveBeenCalled();
+  });
+
+  it('retires the local marker when the recovery is stopped', async () => {
+    mockCancelRecovery.mockResolvedValue({ ...running, phase: 'cooldown' });
+    expect(await cancelMfaRecovery(ACCOUNT_ID, 'token')).toEqual({
+      ...running, phase: 'cooldown', isStartedHere: false,
+    });
+    expect(mockUpdateStoredWallet).toHaveBeenCalledWith(ACCOUNT_ID, 'ton', { mfaRecoveryStartedHereUntil: undefined });
+  });
+
+  it.each(['ledger', 'view'])('does not expose recovery state for %s', async (type) => {
+    mockFetchStoredChainAccount.mockResolvedValue({ type, byChain: { ton: { address: 'wallet' } } });
+    mockFetchRecovery.mockClear();
+    expect(await fetchMfaRecoveryState(ACCOUNT_ID)).toBeUndefined();
+    expect(mockFetchRecovery).not.toHaveBeenCalled();
   });
 });

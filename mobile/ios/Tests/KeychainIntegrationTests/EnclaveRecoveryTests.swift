@@ -59,7 +59,7 @@ final class EnclaveRecoveryTests: XCTestCase {
     }
 
     func testTransferredPasscodeOpensSecretsWithoutBiometricRecords() async throws {
-        let session = try await manager.setupAuth(authType: .passcode, passcode: "1234")
+        let session = try await manager.setupAuth(authType: .passcode, passcode: "1234", shortSessionLifetimeMs: EnclaveManager.defaultShortSessionLifetimeMs)
         try await manager.importSecret(id: "transferred", secret: "transfer test secret", token: session.token)
         try EnclaveStorage().storeBiometricMasterKey("device-bound test record")
         EnclaveStorage().removeBiometricMasterKey()
@@ -84,7 +84,7 @@ final class EnclaveRecoveryTests: XCTestCase {
             XCTAssertEqual(status, errSecSuccess)
 
             do {
-                _ = try await manager.setupAuth(authType: .passcode, passcode: "5678", replacingOrphanedAuth: true)
+                _ = try await manager.setupAuth(authType: .passcode, passcode: "5678", shortSessionLifetimeMs: EnclaveManager.defaultShortSessionLifetimeMs, replacingOrphanedAuth: true)
                 XCTFail("Unsupported storage must not be replaced")
             } catch EnclaveError.unsupportedEnclaveVersion {
                 // Expected for both an unknown version and an invalid marker.
@@ -94,12 +94,12 @@ final class EnclaveRecoveryTests: XCTestCase {
     }
 
     func testOrphanReplacementClearsSecretsAndSessionsAndPermitsNewImports() async throws {
-        let oldSession = try await manager.setupAuth(authType: .passcode, passcode: "1234")
+        let oldSession = try await manager.setupAuth(authType: .passcode, passcode: "1234", shortSessionLifetimeMs: EnclaveManager.defaultShortSessionLifetimeMs)
         try await manager.importSecret(id: "orphan", secret: "old test secret", token: oldSession.token)
         let oldAuthorization = try await authorize("1234")
 
         do {
-            _ = try await manager.setupAuth(authType: .passcode, passcode: "5678")
+            _ = try await manager.setupAuth(authType: .passcode, passcode: "5678", shortSessionLifetimeMs: EnclaveManager.defaultShortSessionLifetimeMs)
             XCTFail("Ordinary setup must not overwrite authentication")
         } catch EnclaveError.authAlreadyConfigured {
             // Replacement remains opt-in at the enclave boundary.
@@ -107,7 +107,7 @@ final class EnclaveRecoveryTests: XCTestCase {
         let hadSecrets = try await manager.hasStoredSecrets()
         XCTAssertTrue(hadSecrets)
 
-        let replacement = try await manager.setupAuth(authType: .passcode, passcode: "5678", replacingOrphanedAuth: true)
+        let replacement = try await manager.setupAuth(authType: .passcode, passcode: "5678", shortSessionLifetimeMs: EnclaveManager.defaultShortSessionLifetimeMs, replacingOrphanedAuth: true)
         let hasSecrets = try await manager.hasStoredSecrets()
         XCTAssertFalse(hasSecrets)
         do {
@@ -127,7 +127,7 @@ final class EnclaveRecoveryTests: XCTestCase {
     func testVersionOnlyLeftoversCanBeReplacedWithNoConfiguredMethods() async throws {
         try EnclaveStorage().storeCurrentVersion()
         XCTAssertTrue(EnclaveManager.configuredAuthTypes().isEmpty)
-        _ = try await manager.setupAuth(authType: .passcode, passcode: "5678", replacingOrphanedAuth: true)
+        _ = try await manager.setupAuth(authType: .passcode, passcode: "5678", shortSessionLifetimeMs: EnclaveManager.defaultShortSessionLifetimeMs, replacingOrphanedAuth: true)
         XCTAssertEqual(EnclaveManager.configuredAuthTypes(), [.passcode])
     }
 

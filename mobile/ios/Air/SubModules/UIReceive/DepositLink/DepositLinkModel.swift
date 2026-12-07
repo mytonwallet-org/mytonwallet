@@ -38,12 +38,12 @@ final class DepositLinkModel: TokenSelectionVCDelegate {
     init(accountContext: AccountContext, nativeToken: ApiToken) {
         self.accountContext = accountContext
         self.nativeToken = nativeToken
-        self.tokenAmount = TokenAmount(0, TokenStore.getToken(slug: nativeToken.slug) ?? nativeToken)
+        self.tokenAmount = TokenAmount(0, TokenStore.getToken(tokenId: nativeToken.tokenId) ?? nativeToken)
         tokenAmount.optionalAmount = nil
         
         selectedTokenObservation = observe { [weak self] in
             guard let self else { return }
-            guard let token = TokenStore[tokenAmount.token.slug], token != tokenAmount.token else { return }
+            guard let token = TokenStore[tokenAmount.token.tokenId], token != tokenAmount.token else { return }
             tokenAmount = tokenAmount.switchKeepingDecimalValue(newType: token)
         }
 

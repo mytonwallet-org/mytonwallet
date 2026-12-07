@@ -3,10 +3,22 @@ import WalletContext
 
 @MainActor
 enum StartupFailureManager {
-    static func handle(_ error: any Error, phase: StartupFailurePhase, retry: @escaping () -> Void) async {
-        let failure = StartupFailureClassifier.classify(error, phase: phase)
+    static func handle(
+        _ error: any Error,
+        phase: StartupFailurePhase,
+        isProtectedDataAvailable: Bool,
+        retry: @escaping () -> Void
+    ) async {
+        let failure = StartupFailureClassifier.classify(
+            error,
+            phase: phase,
+            isProtectedDataAvailable: isProtectedDataAvailable
+        )
         StartupTrace.mark("startup.failure", details: "phase=\(phase.rawValue) kind=\(failure.kind.rawValue)")
-        await StartupFailureReporter.report(error, failure: failure)
+        // A launch on a locked device is expected, not a fault
+        if failure.kind != .keychainLocked {
+            await StartupFailureReporter.report(error, failure: failure)
+        }
         StartupFailurePresenter.present(failure, retry: retry)
     }
 }

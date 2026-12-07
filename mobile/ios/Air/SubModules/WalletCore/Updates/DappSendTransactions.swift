@@ -2,7 +2,7 @@ import Foundation
 import WalletContext
 import WalletCoreTypes
 
-private let wrappedTonSlug = "ton-eqcm3b12qk"
+private let wrappedTonTokenId = "ton:EQCM3B12QK1e4yZSf8GtBRT0aLMNyEsBc_DhVfRRtOEffLez"
 private let unknownTokenSymbol = "[Unknown]"
 
 extension ApiUpdate {
@@ -101,23 +101,23 @@ extension ApiUpdate.DappSendTransactions {
         var totals: [String: BigInt] = [:]
         var tokenOrder: [String] = []
         var nftsCount = 0
-        let nativeSlug = operationChain.nativeToken.slug
+        let nativeTokenId = operationChain.nativeToken.tokenId
 
-        func addAmount(slug: String, amount: BigInt) {
-            if totals[slug] == nil {
-                tokenOrder.append(slug)
+        func addAmount(tokenId: String, amount: BigInt) {
+            if totals[tokenId] == nil {
+                tokenOrder.append(tokenId)
             }
-            totals[slug, default: 0] += amount
+            totals[tokenId, default: 0] += amount
         }
 
         for transaction in transactions {
-            addAmount(slug: nativeSlug, amount: transaction.amount + transaction.networkFee)
+            addAmount(tokenId: nativeTokenId, amount: transaction.amount + transaction.networkFee)
 
             switch transaction.payload {
             case .tokensTransfer(let parsed):
-                addAmount(slug: parsed.slug, amount: parsed.amount)
+                addAmount(tokenId: parsed.tokenId, amount: parsed.amount)
             case .tokensTransferNonStandard(let parsed):
-                addAmount(slug: parsed.slug, amount: parsed.amount)
+                addAmount(tokenId: parsed.tokenId, amount: parsed.amount)
             case .nftTransfer:
                 nftsCount += 1
             default:
@@ -139,13 +139,13 @@ extension ApiUpdate.DappSendTransactions {
         let balances = accountContext.balances
         var insufficientTokens: [String] = []
 
-        for slug in combinedInfo.tokenOrder {
-            guard let requiredAmount = combinedInfo.tokenTotals[slug] else { continue }
+        for tokenId in combinedInfo.tokenOrder {
+            guard let requiredAmount = combinedInfo.tokenTotals[tokenId] else { continue }
 
-            let availableBalance = balances[balanceSlug(for: slug)] ?? 0
+            let availableBalance = balances[balanceTokenId(for: tokenId)] ?? 0
 
             if availableBalance < requiredAmount {
-                insufficientTokens.append(insufficientSymbol(for: slug))
+                insufficientTokens.append(insufficientSymbol(for: tokenId))
             }
         }
 
@@ -159,8 +159,8 @@ extension ApiUpdate.DappSendTransactions {
     @MainActor public func isEmulationFeeInsufficient(accountContext: AccountContext) -> Bool {
         guard emulation != nil else { return false }
 
-        let nativeSlug = operationChain.nativeToken.slug
-        let availableBalance = accountContext.balances[balanceSlug(for: nativeSlug)] ?? 0
+        let nativeTokenId = operationChain.nativeToken.tokenId
+        let availableBalance = accountContext.balances[balanceTokenId(for: nativeTokenId)] ?? 0
         let nativeTransferAmount = transactions.reduce(0) { $0 + $1.amount }
         let knownNetworkFee = transactions.reduce(0) { $0 + $1.networkFee }
         let feeToCheck = max(emulation?.realFee ?? 0, knownNetworkFee)
@@ -176,7 +176,7 @@ extension ApiUpdate.DappSendTransactions {
 
         if combinedInfo.tokenTotals.isEmpty {
             return TokenDisplayInfo(
-                balance: balances[nativeToken.slug] ?? 0,
+                balance: balances[nativeToken.tokenId] ?? 0,
                 token: nativeToken
             )
         }
@@ -184,11 +184,11 @@ extension ApiUpdate.DappSendTransactions {
         var insufficientTokens: [(usdValue: Double, balance: BigInt, token: ApiToken)] = []
         var sufficientTokens: [(usdValue: Double, balance: BigInt, token: ApiToken)] = []
 
-        for slug in combinedInfo.tokenOrder {
-            guard let requiredAmount = combinedInfo.tokenTotals[slug],
-                  let token = displayToken(for: slug) else { continue }
+        for tokenId in combinedInfo.tokenOrder {
+            guard let requiredAmount = combinedInfo.tokenTotals[tokenId],
+                  let token = displayToken(for: tokenId) else { continue }
 
-            let availableBalance = balances[slug] ?? 0
+            let availableBalance = balances[tokenId] ?? 0
             let priceUsd = token.priceUsd ?? 0
 
             if availableBalance < requiredAmount {
@@ -210,24 +210,24 @@ extension ApiUpdate.DappSendTransactions {
         }
 
         return TokenDisplayInfo(
-            balance: balances[nativeToken.slug] ?? 0,
+            balance: balances[nativeToken.tokenId] ?? 0,
             token: nativeToken
         )
     }
 
-    @MainActor private func displayToken(for slug: String) -> ApiToken? {
-        TokenStore.getToken(slug: slug)
+    @MainActor private func displayToken(for tokenId: String) -> ApiToken? {
+        TokenStore.getToken(tokenId: tokenId)
     }
 
-    private func balanceSlug(for slug: String) -> String {
-        slug == wrappedTonSlug ? ApiChain.ton.nativeToken.slug : slug
+    private func balanceTokenId(for tokenId: String) -> String {
+        tokenId == wrappedTonTokenId ? ApiChain.ton.nativeToken.tokenId : tokenId
     }
 
-    @MainActor private func insufficientSymbol(for slug: String) -> String {
-        if slug == wrappedTonSlug {
+    @MainActor private func insufficientSymbol(for tokenId: String) -> String {
+        if tokenId == wrappedTonTokenId {
             return ApiChain.ton.nativeToken.symbol
         }
 
-        return displayToken(for: slug)?.symbol ?? unknownTokenSymbol
+        return displayToken(for: tokenId)?.symbol ?? unknownTokenSymbol
     }
 }

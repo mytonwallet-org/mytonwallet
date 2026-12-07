@@ -20,9 +20,9 @@ final class ActivityListIdentityTests: XCTestCase {
             accountId: UUID().uuidString + "-mainnet",
             byId: [first.id: first, second.id: second],
             idsMain: [first.id, first.id, second.id, first.id],
-            idsBySlug: ["toncoin": [first.id, first.id, second.id, second.id]],
+            idsByTokenId: ["ton:native": [first.id, first.id, second.id, second.id]],
             isMainHistoryEndReached: true,
-            isHistoryEndReachedBySlug: ["toncoin": true]
+            isHistoryEndReachedByTokenId: ["ton:native": true]
         )
         let (store, db) = try await makeStore(state)
         let delegate = Delegate()
@@ -35,7 +35,7 @@ final class ActivityListIdentityTests: XCTestCase {
             try _ActivityStore.AccountState.fetchOne(db, key: state.accountId)
         }
         XCTAssertEqual(saved?.idsMain, [first.id, second.id])
-        XCTAssertEqual(saved?.idsBySlug?["toncoin"], [first.id, second.id])
+        XCTAssertEqual(saved?.idsByTokenId?["ton:native"], [first.id, second.id])
     }
 
     func testSDKReplacementsPreserveIdentityDateAndDistinctReappearingRecords() async throws {
@@ -49,7 +49,7 @@ final class ActivityListIdentityTests: XCTestCase {
         let (store, db) = try await makeStore(.init(accountId: accountId))
         let local = try activity("transfer:local", day: 2, status: "pending")
         let other = try activity("distinct", day: 1)
-        await store.addInitialActivities(accountId: accountId, mainActivities: [local, other], bySlug: ["toncoin": [local, other]])
+        await store.addInitialActivities(accountId: accountId, mainActivities: [local, other], byTokenId: ["ton:native": [local, other]])
         let delegate = Delegate()
         let model = await makeModel(accountId: accountId, isToken: isToken, delegate: delegate, store: store, db: db)
 
@@ -70,7 +70,7 @@ final class ActivityListIdentityTests: XCTestCase {
         XCTAssertEqual(delegate.changes, 2)
 
         // A later update can reintroduce the source ID. Preserve both current records.
-        await store.addInitialActivities(accountId: accountId, mainActivities: [local, confirmed, other], bySlug: ["toncoin": [local, confirmed, other]])
+        await store.addInitialActivities(accountId: accountId, mainActivities: [local, confirmed, other], byTokenId: ["ton:native": [local, confirmed, other]])
         await model.handleEvent(.activitiesChanged(accountId: accountId, updatedIds: [local.id], replacedIds: [:]))
         XCTAssertEqual(Set(transactionIDs(model)), Set([local.id, confirmed.id, other.id]))
         XCTAssertEqual(model.activity(forStableId: local.id), local)
@@ -83,11 +83,11 @@ final class ActivityListIdentityTests: XCTestCase {
         let original = try activity("same", day: 1)
         let updated = try activity("same", day: 2)
         let distinct = try activity("distinct", day: 1)
-        await store.addInitialActivities(accountId: accountId, mainActivities: [original, distinct], bySlug: ["toncoin": [original, original, distinct]])
-        await store.addInitialActivities(accountId: accountId, mainActivities: [updated, distinct], bySlug: ["toncoin": [updated, updated, distinct]])
+        await store.addInitialActivities(accountId: accountId, mainActivities: [original, distinct], byTokenId: ["ton:native": [original, original, distinct]])
+        await store.addInitialActivities(accountId: accountId, mainActivities: [updated, distinct], byTokenId: ["ton:native": [updated, updated, distinct]])
         let state = await store.getAccountState(accountId)
         XCTAssertEqual(state.idsMain?.count, 2)
-        XCTAssertEqual(state.idsBySlug?["toncoin"]?.count, 2)
+        XCTAssertEqual(state.idsByTokenId?["ton:native"]?.count, 2)
         XCTAssertEqual(state.byId?[updated.id], updated)
     }
 
@@ -102,7 +102,7 @@ final class ActivityListIdentityTests: XCTestCase {
     }
 
     private var token: ApiToken {
-        ApiToken(slug: "toncoin", name: "Toncoin", symbol: "TON", decimals: 9, chain: .ton)
+        ApiToken(tokenId: "ton:native", name: "Toncoin", symbol: "TON", decimals: 9, chain: .ton)
     }
 
     private func transactionIDs(_ model: ActivityListViewModel) -> [String] {
@@ -127,7 +127,7 @@ final class ActivityListIdentityTests: XCTestCase {
         try JSONDecoder().decode(ApiActivity.self, from: Data("""
         {"kind":"transaction","id":"\(id)","timestamp":\(day * 86_400_000),
          "amount":"1000000000","fromAddress":"from","toAddress":"to","fee":"0",
-         "slug":"toncoin","isIncoming":false,"status":"\(status)"}
+         "tokenId":"ton:native","isIncoming":false,"status":"\(status)"}
         """.utf8))
     }
 }

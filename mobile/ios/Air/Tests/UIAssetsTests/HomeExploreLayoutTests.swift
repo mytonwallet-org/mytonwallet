@@ -28,7 +28,9 @@ struct HomeExploreLayoutTests {
     }
 
     @Test func exploreDestinationsFollowDefaultTabOrder() {
-        #expect(HomeExploreDestination.allCases == [.market, .futures, .agent, .apps])
+        let destinations = HomeExploreDestination.allCases
+        #expect(Array(destinations.prefix(2)) == [.market, .futures])
+        #expect(Array(destinations.suffix(2)) == [.agent, .apps])
     }
 
     @Test func exploreDescriptionsWrapWithEqualVerticalMargins() {

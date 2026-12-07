@@ -10,7 +10,7 @@ import { getPerpsFractionAmount } from '../../helpers/perps';
 import {
   buildPerpsReadCache, clearPerpsReadCache, loadPerpsReadCache, savePerpsReadCache,
 } from '../../helpers/perpsReadCache';
-import { addActionHandler, getGlobal, setGlobal } from '../../index';
+import { addActionHandler, getActions, getGlobal, setGlobal } from '../../index';
 import {
   clearPerpsOpenedActivity,
   clearPerpsTrade,
@@ -25,6 +25,7 @@ import {
   selectCurrentAccountId,
   selectCurrentAccountPerpsOperation,
   selectCurrentAccountState,
+  selectPerpsAutomaticFundingSource,
 } from '../../selectors';
 
 // The estimates of the previous draft are wrong for the new one, so the form waits for a new quote, as on iOS
@@ -101,7 +102,7 @@ addActionHandler('afterSignOut', (global, actions, payload) => {
 
 addActionHandler('hidePerpsOperationBanner', (global, _, { operationId }) => {
   const operation = selectCurrentAccountPerpsOperation(global, operationId);
-  if (!operation) return undefined;
+  if (!operation || operation.state === 'running') return undefined;
 
   return hidePerpsOperationBanner(global, operation);
 });
@@ -110,7 +111,7 @@ addActionHandler('setPerpsTradeAmount', (global, _, { amount }) => {
   const { trade } = global.perps;
   if (!trade || trade.amount === amount) return undefined;
 
-  return updatePerpsTrade(global, {
+  return updatePerpsTradeInput(global, {
     amount,
     fraction: undefined,
     ...CLEARED_ESTIMATES,
@@ -136,16 +137,44 @@ addActionHandler('setPerpsTradeLeverage', (global, _, { leverage }) => {
   const { trade } = global.perps;
   if (!trade || trade.leverage === leverage) return undefined;
 
-  return updatePerpsTrade(global, { leverage, ...CLEARED_ESTIMATES });
+  return updatePerpsTradeInput(global, { leverage, ...CLEARED_ESTIMATES });
 });
 
-addActionHandler('setPerpsTradeFundingSource', (global, actions, { fundingSource }) => {
+addActionHandler('setPerpsTradeFundingSource', (global, actions, payload) => {
   const { trade } = global.perps;
-  if (!trade || (trade.fundingSource ?? 'wallet') === fundingSource) return;
+  if (!trade) return;
+
+  if ('depositTokenId' in payload) {
+    // A reduce and a close release margin. An open and an increase can fund the deposit with a Near Intents swap.
+    if ((trade.kind !== 'open' && trade.kind !== 'edit') || trade.depositTokenId === payload.depositTokenId) return;
+
+    // The wallet estimate prices USDC on Arbitrum, so it says nothing about this token
+    setGlobal(updatePerpsTrade(global, {
+      depositTokenId: payload.depositTokenId,
+      hasSelectedFundingSource: true,
+      fraction: undefined,
+      fundingSource: undefined,
+      funding: undefined,
+      fundingError: undefined,
+      preview: undefined,
+      isPreviewLoading: undefined,
+      error: undefined,
+      leverageEstimates: undefined,
+    }));
+    return;
+  }
+
+  if ((trade.fundingSource ?? 'bridge') === payload.fundingSource && !trade.depositTokenId) {
+    if (!trade.hasSelectedFundingSource) setGlobal(updatePerpsTrade(global, { hasSelectedFundingSource: true }));
+    return;
+  }
 
   // The requirements and the estimates of one source say nothing about the other
   setGlobal(updatePerpsTrade(global, {
-    fundingSource,
+    fundingSource: payload.fundingSource,
+    hasSelectedFundingSource: true,
+    depositTokenId: undefined,
+    ...(trade.depositTokenId ? { fraction: undefined } : undefined),
     funding: undefined,
     fundingError: undefined,
     ...CLEARED_ESTIMATES,
@@ -197,6 +226,19 @@ addActionHandler('setCurrentPerpsAssetPeriod', (global, _actions, { period }) =>
     currentPerpsAssetPeriod: period,
   });
 });
+
+/**
+ * A new amount or leverage can change the automatic source. The requirements of the previous source say nothing about
+ * the new one, so a change clears them and loads them again.
+ */
+function updatePerpsTradeInput(global: GlobalState, update: Partial<PerpsTradeState>) {
+  const fundingSource = selectPerpsAutomaticFundingSource(global, { ...global.perps.trade!, ...update });
+  if (!fundingSource) return updatePerpsTrade(global, update);
+
+  setGlobal(updatePerpsTrade(global, { ...update, fundingSource, funding: undefined, fundingError: undefined }));
+  getActions().loadPerpsFundingRequirements();
+  return undefined;
+}
 
 // The parts of the state the saved copy is built from, compared by reference to tell that it changed
 function getPerpsReadSources(global: GlobalState): unknown[] {

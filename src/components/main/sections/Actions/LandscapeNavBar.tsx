@@ -1,16 +1,19 @@
 import React, { memo, useMemo, useRef } from '../../../../lib/teact/teact';
 import { getActions, withGlobal } from '../../../../global';
 
-import type { NavigationTab, Theme } from '../../../../global/types';
+import type { AddonId, NavigationTab, Theme } from '../../../../global/types';
 import { ContentTab } from '../../../../global/types';
 
 import { ANIMATED_STICKER_ICON_SPEED } from '../../../../config';
-import { selectCurrentAccountSettings } from '../../../../global/selectors';
+import {
+  selectCurrentAccountSettings, selectIsFuturesEnabled,
+} from '../../../../global/selectors';
 import { ACCENT_COLORS } from '../../../../util/accentColor/constants';
 import buildClassName from '../../../../util/buildClassName';
 import getTestId from '../../../../util/getTestId';
 import { getNavigationTabShift, resolveNavigationTabOrder } from '../../../../util/navigationTabOrder';
 import { IS_TOUCH_ENV } from '../../../../util/windowEnvironment';
+import { getUiAddon, isAddonTab, selectIsAddonEnabled } from '../../../../addons';
 import { ANIMATED_STICKERS_PATHS } from '../../../ui/helpers/animatedAssets';
 
 import useAppTheme from '../../../../hooks/useAppTheme';
@@ -26,31 +29,38 @@ import styles from './LandscapeNavBar.module.scss';
 
 const ANIMATED_ICON_SIZE_PX = 34;
 
-type IconKey = 'iconWallet' | 'iconMarket' | 'iconFutures' | 'iconAgent' | 'iconExplore' | 'iconSettings';
+type IconKey = 'iconWallet' | 'iconMarket' | 'iconNews' | 'iconFutures' | 'iconAgent' | 'iconExplore' | 'iconSettings';
+type BuiltInTab = Exclude<NavigationTab, AddonId>;
 
 interface StateProps {
   areSettingsOpen?: boolean;
   isAgentOpen?: boolean;
+  isNewsOpen?: boolean;
   isExploreOpen?: boolean;
   isMarketOpen?: boolean;
   isFuturesOpen?: boolean;
+  isAddonOpen?: boolean;
   theme: Theme;
   accentColorIndex?: number;
+  isFuturesEnabled: boolean;
+  isAddonEnabled: boolean;
   navigationTabOrder?: NavigationTab[];
 }
 
-const TAB_LABELS: Record<NavigationTab, string> = {
+const TAB_LABELS: Record<BuiltInTab, string> = {
   wallet: 'Wallet',
   market: 'Market',
+  news: 'News',
   futures: 'Futures',
   agent: 'Agent',
   explore: 'Explore',
   settings: 'Settings',
 };
 
-const TAB_ICON_KEYS: Record<NavigationTab, IconKey> = {
+const TAB_ICON_KEYS: Record<BuiltInTab, IconKey> = {
   wallet: 'iconWallet',
   market: 'iconMarket',
+  news: 'iconNews',
   futures: 'iconFutures',
   agent: 'iconAgent',
   explore: 'iconExplore',
@@ -58,12 +68,12 @@ const TAB_ICON_KEYS: Record<NavigationTab, IconKey> = {
 };
 
 function LandscapeNavBar({
-  areSettingsOpen, isAgentOpen, isExploreOpen, isMarketOpen, isFuturesOpen, theme, accentColorIndex,
-  navigationTabOrder,
+  areSettingsOpen, isAgentOpen, isNewsOpen, isExploreOpen, isMarketOpen, isFuturesOpen, isAddonOpen, theme,
+  accentColorIndex, isFuturesEnabled, isAddonEnabled, navigationTabOrder,
 }: StateProps) {
   const {
-    switchToWallet, switchToAgent, switchToExplore, switchToMarket, switchToFutures, switchToSettings,
-    closeNftCollection, selectToken, setActiveContentTab, setNavigationTabOrder,
+    switchToWallet, switchToAgent, switchToNews, switchToExplore, switchToMarket, switchToFutures, switchToAddon,
+    switchToSettings, closeNftCollection, selectToken, setActiveContentTab, setNavigationTabOrder, closeSearch,
   } = getActions();
 
   const rootRef = useRef<HTMLDivElement>();
@@ -72,7 +82,10 @@ function LandscapeNavBar({
   const appTheme = useAppTheme(theme);
   const stickerPaths = ANIMATED_STICKERS_PATHS[appTheme];
   const accentColor = accentColorIndex !== undefined ? ACCENT_COLORS[appTheme][accentColorIndex] : undefined;
-  const order = useMemo(() => resolveNavigationTabOrder(navigationTabOrder), [navigationTabOrder]);
+  const order = useMemo(
+    () => resolveNavigationTabOrder(navigationTabOrder, isFuturesEnabled, isAddonEnabled),
+    [navigationTabOrder, isFuturesEnabled, isAddonEnabled],
+  );
   const {
     drag, isSettling, consumeDragEndClick, pointerHandlers,
   } = useNavigationTabDrag({
@@ -83,10 +96,12 @@ function LandscapeNavBar({
     onReorder: (newOrder) => setNavigationTabOrder({ order: newOrder }),
   });
 
-  const isWalletActive = !areSettingsOpen && !isAgentOpen && !isExploreOpen && !isMarketOpen && !isFuturesOpen;
-  const activeTabs: Record<NavigationTab, boolean | undefined> = {
+  const isWalletActive = !areSettingsOpen && !isAgentOpen && !isNewsOpen && !isExploreOpen && !isMarketOpen
+    && !isFuturesOpen && !isAddonOpen;
+  const activeTabs: Record<BuiltInTab, boolean | undefined> = {
     wallet: isWalletActive,
     market: isMarketOpen,
+    news: isNewsOpen,
     futures: isFuturesOpen,
     agent: isAgentOpen,
     explore: isExploreOpen,
@@ -96,22 +111,27 @@ function LandscapeNavBar({
   const handleWalletClick = useLastCallback(() => {
     switchToWallet();
     closeNftCollection();
-    selectToken({ slug: undefined });
+    selectToken({ tokenId: undefined });
     setActiveContentTab({ tab: ContentTab.Overview });
   });
 
   const handleTabClick = useLastCallback((tab: NavigationTab) => {
     if (consumeDragEndClick()) return;
 
-    const openTab: Record<NavigationTab, NoneToVoidFunction> = {
+    // A section picked beside the search replaces it, as a bottom-bar tab does in portrait
+    closeSearch();
+
+    const openTab: Record<BuiltInTab, NoneToVoidFunction> = {
       wallet: handleWalletClick,
       market: switchToMarket,
+      news: switchToNews,
       futures: switchToFutures,
       agent: switchToAgent,
       explore: switchToExplore,
       settings: switchToSettings,
     };
-    openTab[tab]();
+    if (isAddonTab(tab)) switchToAddon();
+    else openTab[tab]();
   });
 
   return (
@@ -121,9 +141,11 @@ function LandscapeNavBar({
       {...pointerHandlers}
     >
       {order.map((tab, index) => {
-        const isActive = activeTabs[tab];
-        const iconKey = TAB_ICON_KEYS[tab];
+        const addonTab = isAddonTab(tab) ? getUiAddon()?.tab : undefined;
+        const isActive = addonTab ? isAddonOpen : activeTabs[tab as BuiltInTab];
+        const iconKey = TAB_ICON_KEYS[tab as BuiltInTab];
         const variant = isActive ? `${iconKey}Solid` as const : iconKey;
+        const addonIcons = addonTab?.icons[appTheme];
 
         return (
           <NavButton
@@ -133,9 +155,11 @@ function LandscapeNavBar({
             isDragged={drag?.fromIndex === index}
             shouldAnimateShift={!isSettling}
             shift={getNavigationTabShift(index, drag)}
-            label={lang(TAB_LABELS[tab])}
-            tgsUrl={stickerPaths[variant]}
-            previewUrl={stickerPaths.preview[variant]}
+            label={lang(addonTab ? addonTab.label : TAB_LABELS[tab as BuiltInTab])}
+            tgsUrl={addonIcons ? (isActive ? addonIcons.solid : addonIcons.icon) : stickerPaths[variant]}
+            previewUrl={addonIcons
+              ? (isActive ? addonIcons.previewSolid : addonIcons.preview)
+              : stickerPaths.preview[variant]}
             accentColor={accentColor}
             onClick={handleTabClick}
           />
@@ -147,17 +171,21 @@ function LandscapeNavBar({
 
 export default memo(withGlobal((global): StateProps => {
   const {
-    areSettingsOpen, isAgentOpen, isExploreOpen, isMarketOpen, isFuturesOpen,
+    areSettingsOpen, isAgentOpen, isNewsOpen, isExploreOpen, isMarketOpen, isFuturesOpen, isAddonOpen,
   } = global;
 
   return {
     areSettingsOpen,
     isAgentOpen,
+    isNewsOpen,
     isExploreOpen,
     isMarketOpen,
     isFuturesOpen,
+    isAddonOpen,
     theme: global.settings.theme,
     accentColorIndex: selectCurrentAccountSettings(global)?.accentColorIndex,
+    isFuturesEnabled: selectIsFuturesEnabled(global),
+    isAddonEnabled: selectIsAddonEnabled(global),
     navigationTabOrder: global.settings.navigationTabOrder,
   };
 })(LandscapeNavBar));

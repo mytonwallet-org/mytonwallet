@@ -6,8 +6,8 @@ import Testing
 struct ActivityStorePersistenceTests {
     @Test(arguments: [false, true], [ApiTransactionStatus.pending, .pendingTrusted])
     func `BTC history without ETA preserves the websocket estimate`(isIncoming: Bool, status: ApiTransactionStatus) {
-        let existing = activity(id: "btc", status: status, slug: "btc", isIncoming: isIncoming, etaSeconds: 600)
-        let incoming = activity(id: "btc", status: .pending, slug: "btc", isIncoming: isIncoming)
+        let existing = activity(id: "bitcoin:native", status: status, tokenId: "bitcoin:native", isIncoming: isIncoming, etaSeconds: 600)
+        let incoming = activity(id: "bitcoin:native", status: .pending, tokenId: "bitcoin:native", isIncoming: isIncoming)
 
         let result = preserveActivityStatusProgress(existingActivity: existing, incomingActivity: incoming)
 
@@ -17,8 +17,8 @@ struct ActivityStorePersistenceTests {
 
     @Test(arguments: [300, 0])
     func `explicit BTC estimates replace the previous ETA`(etaSeconds: Int) {
-        let existing = activity(id: "btc", status: .pendingTrusted, slug: "btc", etaSeconds: 600)
-        let incoming = activity(id: "btc", status: .pending, slug: "btc", etaSeconds: etaSeconds)
+        let existing = activity(id: "bitcoin:native", status: .pendingTrusted, tokenId: "bitcoin:native", etaSeconds: 600)
+        let incoming = activity(id: "bitcoin:native", status: .pending, tokenId: "bitcoin:native", etaSeconds: etaSeconds)
 
         let result = preserveActivityStatusProgress(existingActivity: existing, incomingActivity: incoming)
 
@@ -31,7 +31,7 @@ struct ActivityStorePersistenceTests {
         func swap(status: String, cexStatus: String) throws -> ApiActivity {
             let json = """
             {"kind":"swap","id":"swap::backend-swap","timestamp":1,
-             "from":"doge","fromAmount":"3","to":"toncoin","toAmount":"1",
+             "from":"dogecoin:native","fromAmount":"3","to":"ton:native","toAmount":"1",
              "transactionIds":{},"status":"\(status)",
              "cex":{"payinAddress":"deposit","payoutAddress":"destination",
                     "transactionId":"provider-id","status":"\(cexStatus)"}}
@@ -59,10 +59,10 @@ struct ActivityStorePersistenceTests {
             accountId: "0-mainnet",
             byId: [local.id: local, pending.id: pending, confirmed.id: confirmed],
             idsMain: [local.id, pending.id, confirmed.id],
-            idsBySlug: ["toncoin": [local.id, pending.id, confirmed.id]],
-            newestActivitiesBySlug: ["toncoin": local],
+            idsByTokenId: ["toncoin": [local.id, pending.id, confirmed.id]],
+            newestActivitiesByTokenId: ["toncoin": local],
             isMainHistoryEndReached: false,
-            isHistoryEndReachedBySlug: ["toncoin": false],
+            isHistoryEndReachedByTokenId: ["toncoin": false],
             localActivityIds: [local.id],
             pendingActivityIds: ["ton": [pending.id]],
             isInitialLoadedByChain: ["ton": true]
@@ -72,10 +72,10 @@ struct ActivityStorePersistenceTests {
 
         #expect(snapshot.byId == [confirmed.id: confirmed])
         #expect(snapshot.idsMain == [confirmed.id])
-        #expect(snapshot.idsBySlug == ["toncoin": [confirmed.id]])
+        #expect(snapshot.idsByTokenId == ["toncoin": [confirmed.id]])
         #expect(snapshot.localActivityIds == nil)
         #expect(snapshot.pendingActivityIds == nil)
-        #expect(snapshot.newestActivitiesBySlug == ["toncoin": confirmed])
+        #expect(snapshot.newestActivitiesByTokenId == ["toncoin": confirmed])
         #expect(snapshot.isInitialLoadedByChain == ["ton": true])
     }
 }
@@ -83,7 +83,7 @@ struct ActivityStorePersistenceTests {
 private func activity(
     id: String,
     status: ApiTransactionStatus,
-    slug: String = "toncoin",
+    tokenId: String = "ton:native",
     isIncoming: Bool = false,
     etaSeconds: Int? = nil
 ) -> ApiActivity {
@@ -99,7 +99,7 @@ private func activity(
             comment: nil,
             encryptedComment: nil,
             fee: 0,
-            slug: slug,
+            tokenId: tokenId,
             isIncoming: isIncoming,
             normalizedAddress: nil,
             type: nil,

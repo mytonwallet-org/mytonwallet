@@ -17,6 +17,7 @@ import withCache from '../../../../util/withCache';
 import { AbstractWebsocketClient } from '../../../common/websocket/abstractWsClient';
 import { EVM_RPC_URLS } from '../constants';
 import { getErc20Balance, getWalletBalance } from '../wallet';
+import { getEvmProvider } from './client';
 
 type Subscription = {
   key: string;
@@ -221,14 +222,12 @@ class AlchemySocket extends AbstractWebsocketClient<
   }
 
   async #handleNativeNotification(sub: Subscription, result: MinedTransactionNotification) {
-    let blockNumber = parseBlockNumber(result.transaction.blockNumber);
+    let blockNumber = parseBlockNumber(result.transaction.blockNumber) ?? await this.#fetchLatestBlockNumber();
     let balance: bigint;
     try {
       balance = await getWalletBalance(this.#chain, this.#network, sub.address, blockNumber);
-    } catch (err) {
-      if (blockNumber === undefined) throw err;
-
-      blockNumber = undefined;
+    } catch {
+      blockNumber = await this.#fetchLatestBlockNumber();
       balance = await getWalletBalance(this.#chain, this.#network, sub.address, blockNumber);
     }
 
@@ -240,18 +239,24 @@ class AlchemySocket extends AbstractWebsocketClient<
     if (result.topics.length !== 3) return;
 
     const tokenAddress = result.address.toLowerCase();
-    let blockNumber = parseBlockNumber(result.blockNumber);
+    let blockNumber = parseBlockNumber(result.blockNumber) ?? await this.#fetchLatestBlockNumber();
     let balance: bigint;
     try {
       balance = await getErc20Balance(this.#network, this.#chain, sub.address, tokenAddress, blockNumber);
-    } catch (err) {
-      if (blockNumber === undefined) throw err;
-
-      blockNumber = undefined;
+    } catch {
+      blockNumber = await this.#fetchLatestBlockNumber();
       balance = await getErc20Balance(this.#network, this.#chain, sub.address, tokenAddress, blockNumber);
     }
 
     this.#notifyBalanceUpdate(sub.watcherId, sub.address, tokenAddress, balance, blockNumber);
+  }
+
+  async #fetchLatestBlockNumber() {
+    // The fallback balance must be read at this block so a lagging RPC node cannot pass an older value as fresh
+    const block = await getEvmProvider(this.#network, this.#chain).send('eth_blockNumber', []);
+    const blockNumber = typeof block === 'string' ? parseBlockNumber(block) : undefined;
+    if (blockNumber === undefined) throw new Error('Invalid balance RPC block number');
+    return blockNumber;
   }
 
   #handleNftNotification(sub: Subscription, result: LogNotification) {

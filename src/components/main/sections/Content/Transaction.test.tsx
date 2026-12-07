@@ -67,12 +67,12 @@ describe('Transaction approval display', () => {
       isIncoming: true,
       fromAddress: 'TKk2k4trTUSksCiA3k8Aq5WAsUo3b8FCKj',
       toAddress: 'TPwezUWpEGmFBENNWJHwXHRG1D2NCEEt5s',
-      slug: TOKEN.slug,
+      tokenId: TOKEN.tokenId,
     });
 
     TeactDOM.render(
       <Transaction
-        tokensBySlug={{ [TOKEN.slug]: TOKEN }}
+        tokensByTokenId={{ [TOKEN.tokenId]: TOKEN }}
         transaction={transaction}
         annualYield={undefined}
         yieldType={undefined}
@@ -95,6 +95,72 @@ describe('Transaction approval display', () => {
     expect(root.textContent).not.toContain('+');
   });
 
+  describe('of a Futures deposit paid through NEAR Intents, confirmed by the chain', () => {
+    async function renderDeposit(status: 'pending' | 'completed' | 'refunded') {
+      const transaction = makeMockTransactionActivity({
+        id: 'deposit-tx',
+        type: 'perps_deposit',
+        amount: -1_000_000n,
+        isIncoming: false,
+        tokenId: TOKEN.tokenId,
+        status: status === 'refunded' ? 'failed' : 'completed',
+        extra: {
+          perpsDeposit: {
+            backendSwapId: '4242', swapId: 'a16d2003', depositAddress: 'TDepositAddress', status,
+          },
+        },
+      });
+
+      TeactDOM.render(
+        <Transaction
+          tokensByTokenId={{ [TOKEN.tokenId]: TOKEN }}
+          transaction={transaction}
+          annualYield={undefined}
+          yieldType={undefined}
+          appTheme="light"
+          isFuturesEnabled
+          savedAddresses={undefined}
+          accounts={undefined}
+          currentAccountId="tron-mainnet-0"
+          baseCurrency="USD"
+          currencyRates={CURRENCY_RATES}
+        />,
+        root,
+      );
+      await pause(20);
+    }
+
+    /** The status marks sit inside the activity's icon: a clock in a block of its own, or the error glyph */
+    function getStatusMarks() {
+      const icon = root.querySelector('.icon-can-in')!;
+
+      return { clock: icon.querySelector('div'), error: icon.querySelector('.icon-close-filled') };
+    }
+
+    it('stays pending until the exchange credits the Futures balance', async () => {
+      await renderDeposit('pending');
+
+      expect(root.textContent).toContain('Futures Deposit');
+      expect(getStatusMarks().clock).not.toBeNull();
+      expect(getStatusMarks().error).toBeNull();
+    });
+
+    it('is no longer pending once the exchange has credited it', async () => {
+      await renderDeposit('completed');
+
+      expect(root.textContent).toContain('Futures Deposit');
+      expect(getStatusMarks().clock).toBeNull();
+      expect(getStatusMarks().error).toBeNull();
+    });
+
+    it('is marked as failed once the exchange has refunded it', async () => {
+      await renderDeposit('refunded');
+
+      expect(getStatusMarks().clock).toBeNull();
+      expect(getStatusMarks().error).not.toBeNull();
+    });
+  });
+
   it('keeps UTXO confirmation progress out of the transaction row', async () => {
     const litecoinToken: ApiTokenWithPrice = {
       ...LITECOIN,
@@ -111,12 +177,12 @@ describe('Transaction approval display', () => {
       isIncoming: true,
       fromAddress: 'ltc1qsender0000000000000000000000000000000',
       toAddress: 'ltc1qvmw9dmensxtuxu5vw7mxtxqurad2u99m9cqgtp',
-      slug: litecoinToken.slug,
+      tokenId: litecoinToken.tokenId,
     });
 
     TeactDOM.render(
       <Transaction
-        tokensBySlug={{ [litecoinToken.slug]: litecoinToken }}
+        tokensByTokenId={{ [litecoinToken.tokenId]: litecoinToken }}
         transaction={transaction}
         annualYield={undefined}
         yieldType={undefined}

@@ -5,7 +5,7 @@ import type { Account, GlobalState, SavedAddress, UserToken } from '../../global
 import type { ConfirmationAsset } from '../common/helpers/confirmationHeader';
 
 import { selectCurrentAccountId, selectCurrentAccountState, selectNetworkAccounts } from '../../global/selectors';
-import { getChainBySlug } from '../../util/tokens';
+import { getChainByTokenId } from '../../util/tokens';
 import { getTransferRecipient } from '../common/helpers/confirmationHeader';
 
 import useLang from '../../hooks/useLang';
@@ -26,7 +26,7 @@ interface StateProps {
 
 function TransferConfirmationHeader({
   transfer: {
-    amount, toAddress, toAddressName, tokenSlug, nfts,
+    amount, toAddress, toAddressName, tokenId, nfts,
   },
   token,
   isBurning,
@@ -50,12 +50,12 @@ function TransferConfirmationHeader({
     return getTransferRecipient({
       address: toAddress,
       addressName: toAddressName,
-      chain: nfts?.length ? nfts[0].chain : getChainBySlug(tokenSlug),
+      chain: nfts?.length ? nfts[0].chain : getChainByTokenId(tokenId),
       currentAccountId,
       accounts,
       savedAddresses,
     });
-  }, [accounts, currentAccountId, isBurning, nfts, savedAddresses, toAddress, toAddressName, tokenSlug]);
+  }, [accounts, currentAccountId, isBurning, nfts, savedAddresses, toAddress, toAddressName, tokenId]);
 
   return (
     <ConfirmationHeader

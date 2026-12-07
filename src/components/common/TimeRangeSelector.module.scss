@@ -73,8 +73,17 @@
   @include mixins.transition(color 200ms cubic-bezier(0.32, 0.72, 0, 1));
 
   @include mixins.active-transition-optimization();
+
+  @media (hover: hover) {
+    &:not(.optionActive):hover,
+    &:not(.optionActive):focus-visible {
+      color: var(--color-accent);
+    }
+  }
 }
 
+// Picked already, so a click on it changes nothing
 .optionActive {
+  cursor: default;
   color: var(--color-accent);
 }

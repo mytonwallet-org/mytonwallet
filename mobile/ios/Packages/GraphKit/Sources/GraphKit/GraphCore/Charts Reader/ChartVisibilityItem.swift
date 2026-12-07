@@ -63,18 +63,22 @@ public struct ChartDetailsViewModel {
         public let value: String
         public let color: GColor
         public let visible: Bool
+        /// A secondary line under `title`
+        public let subtitle: String?
         public init(id: String,
         prefix: String?,
         title: String,
         value: String,
         color: GColor,
-        visible: Bool) {
+        visible: Bool,
+        subtitle: String? = nil) {
             self.id = id
             self.prefix = prefix
             self.title = title
             self.value = value
             self.color = color
             self.visible = visible
+            self.subtitle = subtitle
         }
     }
     

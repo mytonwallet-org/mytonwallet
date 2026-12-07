@@ -1,6 +1,6 @@
 //
 //  EarnVM.swift
-//  MyTonWallet
+//  MyWallet
 //
 //  Created by Sina on 5/13/24.
 //
@@ -43,8 +43,8 @@ public final class EarnVM: WalletCoreData.EventsObserver {
     }
     
     public let config: StakingConfig
-    var tokenSlug: String { config.baseTokenSlug }
-    var stakedTokenSlug: String { config.stakedTokenSlug }
+    var tokenId: String { config.baseTokenId }
+    var stakedTokenId: String { config.stakedTokenId }
     var token: ApiToken { config.baseToken }
     var stakedToken: ApiToken { config.stakedToken }
     var stakingState: ApiStakingState? { config.stakingState(stakingData: $account.stakingData) }
@@ -234,7 +234,7 @@ public final class EarnVM: WalletCoreData.EventsObserver {
         newHistoryItems: [MStakingHistoryItem]
     ) -> Bool {
         guard page == 1,
-              tokenSlug == TONCOIN_SLUG,
+              tokenId == TONCOIN_TOKEN_ID,
               newHistoryItems.isEmpty,
               currentAccountId == accountId,
               emptyStakingHistoryRetryCount < MAX_EMPTY_STAKING_HISTORY_RETRIES,
@@ -262,7 +262,7 @@ public final class EarnVM: WalletCoreData.EventsObserver {
                     return
                 }
 
-                if tokenSlug == TONCOIN_SLUG {
+                if tokenId == TONCOIN_TOKEN_ID {
                     if historyItems.count > 0 {
                         emptyStakingHistoryRetryCount = 0
                         lastStakingItem = historyItems.last!.timestamp
@@ -325,11 +325,11 @@ public final class EarnVM: WalletCoreData.EventsObserver {
         isLoadingUnstakeActivities = true
         Task {
             do {
-                log.info("fetchActivitySlice \(tokenSlug)")
+                log.info("fetchActivitySlice \(tokenId)")
                 let result = try await Api.fetchPastActivities(
                     accountId: accountId,
                     limit: 50,
-                    tokenSlug: tokenSlug,
+                    tokenId: tokenId,
                     toTimestamp: toTimestamp
                 )
                 guard accountId == self.currentAccountId else {
@@ -349,7 +349,7 @@ public final class EarnVM: WalletCoreData.EventsObserver {
                     return
                 }
                 isLoadingUnstakeActivities = false
-                log.error("fetchUnstakeTokenActivities failed accountId=\(accountId, .public) tokenSlug=\(tokenSlug, .public) error=\(error, .public)")
+                log.error("fetchUnstakeTokenActivities failed accountId=\(accountId, .public) tokenId=\(tokenId, .public) error=\(error, .public)")
                 DispatchQueue.main.asyncAfter(deadline: .now() + (delegate != nil ? 2 : 20)) { [weak self] in
                     guard let self else {return}
                     fetchUnstakeTokenActivities(toTimestamp: toTimestamp)
@@ -378,11 +378,11 @@ public final class EarnVM: WalletCoreData.EventsObserver {
         isLoadingActivities = true
         Task {
             do {
-                log.info("fetchActivitySlice \(tokenSlug)")
+                log.info("fetchActivitySlice \(tokenId)")
                 let result = try await Api.fetchPastActivities(
                     accountId: accountId,
                     limit: 50,
-                    tokenSlug: stakedTokenSlug,
+                    tokenId: stakedTokenId,
                     toTimestamp: toTimestamp
                 )
                 guard accountId == self.currentAccountId else {
@@ -402,7 +402,7 @@ public final class EarnVM: WalletCoreData.EventsObserver {
                     return
                 }
                 isLoadingActivities = false
-                log.error("fetchTokenActivities failed accountId=\(accountId, .public) tokenSlug=\(stakedTokenSlug, .public) error=\(error, .public)")
+                log.error("fetchTokenActivities failed accountId=\(accountId, .public) tokenId=\(stakedTokenId, .public) error=\(error, .public)")
                 DispatchQueue.main.asyncAfter(deadline: .now() + (delegate != nil ? 2 : 20)) { [weak self] in
                     guard let self else {return}
                     fetchTokenActivities(toTimestamp: toTimestamp)
@@ -426,7 +426,7 @@ public final class EarnVM: WalletCoreData.EventsObserver {
         let oldHistoryItems = await self.historyItems ?? []
         var historyItems = oldHistoryItems
         for transaction in newTransactions {
-            if let item = await MStakingHistoryItem(tokenSlug: tokenSlug, stakedTokenSlug: stakedTokenSlug, transaction: transaction) {
+            if let item = await MStakingHistoryItem(tokenId: tokenId, stakedTokenId: stakedTokenId, transaction: transaction) {
                 if !historyItems.contains(item) {
                     historyItems.append(item)
                 }

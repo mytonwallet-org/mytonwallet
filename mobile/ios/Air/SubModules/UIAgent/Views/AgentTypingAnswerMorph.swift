@@ -118,7 +118,7 @@ final class AgentTypingAnswerMorph {
         status.frame = source.statusFrame
         add(status, to: container)
         let isRightToLeft = container.effectiveUserInterfaceLayoutDirection == .rightToLeft
-        let padding = CGPoint(x: AgentMessageCellMetrics.bodyHorizontalPadding, y: AgentMessageCellMetrics.bodyVerticalPadding)
+        let padding = CGPoint(x: AgentMessageCellMetrics.bodyHorizontalPadding, y: bubble.textTopInset)
         let textStart = bubble.convert(
             CGPoint(x: isRightToLeft ? bubble.bounds.width - padding.x : padding.x, y: padding.y),
             to: container

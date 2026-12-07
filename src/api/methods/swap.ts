@@ -4,6 +4,8 @@ import type {
   ApiEvmSwapCall,
   ApiEvmSwapTransactionRequest,
   ApiSubmitGasfullTransferOptions,
+  ApiSubmitGasfullTransferResult,
+  ApiSubmitGaslessTransferResult,
   ApiSwapActivity,
   ApiSwapAsset,
   ApiSwapBuildTransactionRequest,
@@ -11,6 +13,7 @@ import type {
   ApiSwapCexBuildRequest,
   ApiSwapCexLabel,
   ApiSwapDexEstimateResponse,
+  ApiSwapEstimateDieselStatus,
   ApiSwapEstimateRequest,
   ApiSwapEstimateRequestErrors,
   ApiSwapEstimateResponse,
@@ -22,21 +25,22 @@ import type {
   OnApiUpdate,
 } from '../types';
 import type { ChainSdk } from '../types/chains';
+import { EvmSmartAccountError } from '../types';
 import { SWAP_ROUTERS_UNAVAILABLE_ERROR } from '../types/swap';
 
 import { SWAP_API_VERSION } from '../../config';
-import { buildLocalTxId } from '../../util/activities';
+import { buildLocalTxId, isSwapRow } from '../../util/activities';
 import { getChainConfig, getIsSupportedChain } from '../../util/chain';
 import { fromDecimal, toDecimal } from '../../util/decimals';
 import { getDieselTokenAmount, isDieselAvailable } from '../../util/fee/transferFee';
 import { omit, unique } from '../../util/iteratees';
 import { logDebugError } from '../../util/logs';
-import { getChainBySlug } from '../../util/tokens';
+import { getRelayableCexDepositHash } from '../../util/swap/cexDepositFee';
+import { getChainByTokenId } from '../../util/tokens';
 import chains from '../chains';
 import { fetchStoredAccount, fetchStoredWallet } from '../common/accounts';
 import {
   getSwapRowBackendId,
-  isSwapRow,
   projectSwapActivities,
   uniqueSwapRows,
 } from '../common/activities/swapReconciler';
@@ -44,23 +48,23 @@ import { callBackendGet, callBackendPost } from '../common/backend';
 import { getBackendConfigCache } from '../common/cache';
 import {
   convertSwapItemToTrusted,
-  getSwapItemSlug,
+  getSwapItemTokenId,
   patchSwapItem,
   swapGetHistoryItem,
   swapItemToActivity,
 } from '../common/swap';
 import {
-  getSwapAssetId,
   normalizeSwapAssetSelection,
   prepareSwapBuildRequest,
   rememberSwapExecutionQuote,
 } from '../common/swapExecutionQuote';
 import { traceSwapQuote } from '../common/swapQuoteTrace';
-import { getTokenBySlug } from '../common/tokens';
+import { getTokenById } from '../common/tokens';
 import { ApiServerError } from '../errors';
 import { callHook } from '../hooks';
 import { publishSignedMfaRequest, registerMfaConfirmationHandler } from './mfa';
 import { getBackendAuthToken, getStoredBackendAuthToken } from './other';
+import { checkTransactionDraft } from './transfer';
 
 export { resolveSwapDefaults } from '../common/swapDefaults';
 
@@ -126,8 +130,8 @@ export async function swapSubmit(
 
   const authToken = await getBackendAuthToken(accountId, enclaveToken);
 
-  const from = getSwapItemSlug(historyItem.from, chain);
-  const to = getSwapItemSlug(historyItem.to, chain);
+  const from = getSwapItemTokenId(historyItem.from, chain);
+  const to = getSwapItemTokenId(historyItem.to, chain);
 
   const localActivityId = buildLocalTxId(swapId);
   const localSwap: ApiSwapActivity = {
@@ -289,7 +293,8 @@ export async function fetchSwaps(
   }
 
   // The refreshed rows are projected next to every swap row the caller holds, so a source of another swap keeps its
-  // owner. Only the refreshed rows and the sources they claim reach the patch.
+  // owner. Only the refreshed rows, the sources they claim and the transfers of the Futures deposits they say
+  // something new about reach the patch.
   const refreshedIds = new Set(swapRows.map(({ id }) => id));
   const refreshedOperationIds = new Set(swapRows.map((swap) => `swap:${getSwapRowBackendId(swap)}`));
   const existingById = new Map(existingActivities.map((activity) => [activity.id, activity]));
@@ -300,8 +305,9 @@ export async function fetchSwaps(
   );
   const upsert = projected.filter((activity) => {
     if (refreshedIds.has(activity.id)) return true;
-    return activity !== existingById.get(activity.id)
-      && activity.shouldHide === true
+    if (activity === existingById.get(activity.id)) return false;
+    if (activity.extra?.perpsDeposit) return true;
+    return activity.shouldHide === true
       && refreshedOperationIds.has(activity.extra?.reconciliation?.operationId ?? '');
   });
 
@@ -348,41 +354,90 @@ export async function swapEstimate(
       : answer;
 
     if (estimate.hint?.type === 'intermediate') {
-      estimate = { ...estimate, hint: { ...estimate.hint, token: getSwapItemSlug(estimate.hint.token) } };
+      estimate = { ...estimate, hint: { ...estimate.hint, token: getSwapItemTokenId(estimate.hint.token) } };
     }
 
     if (!('route' in estimate) || estimate.route !== 'dex') {
       return estimate;
     }
 
-    const chain = getIsSupportedChain(estimate.chain) ? estimate.chain : getChainBySlug(estimate.from);
+    const chain = getIsSupportedChain(estimate.chain) ? estimate.chain : getChainByTokenId(estimate.from);
     const sdk = getIsSupportedChain(chain) ? chains[chain] : undefined;
+    // The backend status is wider than the one the app gets, see `ApiSwapEstimateDieselStatus`
+    const isDieselRequested = (estimate.dieselStatus as ApiSwapEstimateDieselStatus) === 'not-requested';
     stage('chain');
-    const [needsBatch, diesel] = await Promise.all([
-      // LI.FI and LayerZero send a direct source-chain transaction unless an approval is required, which they batch.
-      // Uniswap's delegate/batch rule does not apply to that transaction request.
-      estimate.dexRouterLabel === 'layerzero' || estimate.dexRouterLabel === 'lifi'
-        ? !!estimate.needsApprove
-        : sdk
-          ? sdk.resolveSwapNeedsBatch(accountId, estimate.needsApprove)
-          : !!estimate.needsApprove,
-      sdk && estimate.dieselStatus === 'not-available'
-        ? quoteSwapDiesel(accountId, chain, sdk, estimate)
-        : undefined,
-    ]);
+    // LI.FI and LayerZero send a direct source-chain transaction unless an approval is required, which they batch.
+    // Uniswap's delegate/batch rule does not apply to that transaction request.
+    const needsBatch = estimate.dexRouterLabel === 'layerzero' || estimate.dexRouterLabel === 'lifi'
+      ? !!estimate.needsApprove
+      : sdk
+        ? await sdk.resolveSwapNeedsBatch(accountId, estimate.needsApprove)
+        : !!estimate.needsApprove;
+    const sendableEstimate = sdk
+      ? await withSendPathNativeFee(accountId, chain, sdk, { ...estimate, needsBatch })
+      : estimate;
+    const diesel = sdk && isDieselRequested
+      ? await quoteSwapDiesel(accountId, chain, sdk, sendableEstimate)
+      : undefined;
 
-    return rememberSwapExecutionQuote(accountId, request, { ...estimate, needsBatch, ...diesel });
+    return rememberSwapExecutionQuote(accountId, request, {
+      ...sendableEstimate,
+      // A diesel that was left to the SDK and that it could not quote is not available
+      ...(isDieselRequested && { dieselStatus: 'not-available' as const }),
+      needsBatch,
+      ...diesel,
+    });
   });
 }
 
-/** The diesel of a DEX quote whose native fee the wallet cannot pay, for a chain whose backend quote has none */
+/** Uniswap quotes the expected fee of the swap call alone. The form checks the balance against `networkFee`, so it
+ * becomes what the wallet's own send path needs, and the quoted fee stays the expected one in `realNetworkFee`. */
+async function withSendPathNativeFee<T extends ApiSwapDexEstimateResponse>(
+  accountId: string,
+  chain: ApiChain,
+  sdk: ChainSdk<ApiChain>,
+  estimate: T,
+): Promise<T> {
+  if (estimate.dexRouterLabel !== 'uniswap' || !sdk.estimateSwapNativeFee || !estimate.networkFee) {
+    return estimate;
+  }
+
+  try {
+    const { nativeToken } = getChainConfig(chain);
+    const quotedFee = fromDecimal(estimate.networkFee, nativeToken.decimals);
+    const token = getTokenById(getSwapItemTokenId(estimate.from, chain));
+    // Uniswap unwraps the wrapped native coin with a plain call, which signs no permit and needs no batch
+    const isUnwrap = token?.symbol === `W${nativeToken.symbol}`
+      && getSwapItemTokenId(estimate.to, chain) === nativeToken.tokenId;
+    const nativeFee = await sdk.estimateSwapNativeFee(accountId, {
+      quotedFee,
+      tokenAddress: isUnwrap ? undefined : token?.tokenAddress,
+      needsApprove: estimate.needsApprove,
+      needsBatch: estimate.needsBatch,
+    });
+
+    if (nativeFee <= quotedFee) return estimate;
+
+    return {
+      ...estimate,
+      networkFee: toDecimal(nativeFee, nativeToken.decimals),
+      realNetworkFee: estimate.realNetworkFee ?? estimate.networkFee,
+    };
+  } catch (err) {
+    logDebugError('withSendPathNativeFee', err);
+
+    return estimate;
+  }
+}
+
+/** The diesel of a DEX quote whose native fee the wallet cannot pay, when the backend left it to the chain SDK */
 async function quoteSwapDiesel(
   accountId: string,
   chain: ApiChain,
   sdk: ChainSdk<ApiChain>,
   estimate: ApiSwapDexEstimateResponse,
 ) {
-  const token = getTokenBySlug(getSwapItemSlug(estimate.from, chain));
+  const token = getTokenById(getSwapItemTokenId(estimate.from, chain));
   if (!token?.tokenAddress) return undefined;
 
   try {
@@ -442,18 +497,16 @@ export function swapGetAssetsText(): Promise<string> {
   return callBackendGet('/swap/assets', undefined, undefined, undefined, { shouldReturnText: true });
 }
 
-export function swapGetPairs(symbolOrTokenAddress: string): Promise<ApiSwapPairAsset[]> {
-  const token = getTokenBySlug(getSwapItemSlug(symbolOrTokenAddress));
-  const asset = token && getChainConfig(token.chain).chainStandard === 'ethereum'
-    ? getSwapAssetId(token)
-    : symbolOrTokenAddress;
-  return callBackendGet('/swap/pairs', { asset });
+export function swapGetPairs(tokenId: string): Promise<ApiSwapPairAsset[]> {
+  return callBackendGet('/swap/pairs', { asset: tokenId });
 }
 
-export function swapCexValidateAddress(params: { slug: string; address: string; cexLabel?: ApiSwapCexLabel }): Promise<{
-  result: boolean;
-  message?: string;
-}> {
+export function swapCexValidateAddress(params: {
+  tokenId: string; address: string; cexLabel?: ApiSwapCexLabel;
+}): Promise<{
+    result: boolean;
+    message?: string;
+  }> {
   return callBackendGet('/swap/cex/validate-address', params);
 }
 
@@ -465,18 +518,16 @@ export async function swapCexCreateTransaction(
     swap: ApiSwapHistoryItem;
     activity: ApiSwapActivity;
   }> {
-  const { fromChain, ...buildRequest } = request;
   const { byChain } = await fetchStoredAccount(accountId);
-  const fromAddress = getIsSupportedChain(fromChain) ? byChain[fromChain]?.address : undefined;
+  const sourceChain = getChainByTokenId(request.from);
+  const fromAddress = getIsSupportedChain(sourceChain) ? byChain[sourceChain]?.address : undefined;
   const historyAddress = byChain.ton?.address;
   if (!historyAddress) {
     throw new Error('Missing TON history address for swap');
   }
 
   const authToken = await getBackendAuthToken(accountId, enclaveToken);
-  const buildResponse = await swapBuild(
-    authToken, { ...buildRequest, historyAddress, ...(fromAddress && { fromAddress }) },
-  );
+  const buildResponse = await swapBuild(authToken, { ...request, historyAddress, ...(fromAddress && { fromAddress }) });
 
   if (buildResponse.route !== 'cex') {
     throw new Error('Unexpected non-CEX response for swapCexCreateTransaction');
@@ -502,11 +553,21 @@ export async function swapCexCreateTransaction(
   return { swap, activity };
 }
 
-export async function swapCexSubmit(chain: ApiChain, transferOptions: ApiSubmitGasfullTransferOptions, swapId: string) {
-  const submitGasfullTransfer = chains[chain].submitGasfullTransfer;
-  let result: Awaited<ReturnType<typeof submitGasfullTransfer>>;
+export async function swapCexSubmit(
+  chain: ApiChain,
+  transferOptions: ApiSubmitGasfullTransferOptions,
+  swapId: string,
+  /** Sends the deposit through the gasless relayer, refusing a relayer fee in the token above this */
+  dieselFeeCap?: bigint,
+) {
+  let result: CexDepositSubmission['result'];
+  let relayerFee: bigint | undefined;
   try {
-    result = await submitGasfullTransfer(transferOptions);
+    if (dieselFeeCap !== undefined) {
+      ({ result, relayerFee } = await submitGaslessCexDeposit(chain, transferOptions, dieselFeeCap));
+    } else {
+      result = await chains[chain].submitGasfullTransfer(transferOptions);
+    }
   } catch (err) {
     await patchSwapSubmitError(transferOptions, swapId, errorToString(err));
     throw err;
@@ -558,10 +619,10 @@ export async function swapCexSubmit(chain: ApiChain, transferOptions: ApiSubmitG
         onUpdate({
           type: 'newActivities',
           accountId,
-          activities: [{
+          activities: [withSubmittedDepositFee({
             ...activity,
             hashes: unique([...activity.hashes, result.txId].filter((hash): hash is string => Boolean(hash))),
-          }],
+          }, relayerFee)],
         });
       }
     } catch (err) {
@@ -570,6 +631,141 @@ export async function swapCexSubmit(chain: ApiChain, transferOptions: ApiSubmitG
   }
 
   return result;
+}
+
+/** The submit knows who pays the fee of the deposit, so the row does not wait for the chain to index it */
+function withSubmittedDepositFee(activity: ApiSwapActivity, relayerFee: bigint | undefined): ApiSwapActivity {
+  if (!getRelayableCexDepositHash(activity)) {
+    return activity;
+  }
+
+  if (relayerFee === undefined) {
+    return { ...activity, extra: { ...activity.extra, isGasless: false }, shouldLoadDetails: undefined };
+  }
+
+  const token = getTokenById(activity.from);
+  if (!token) {
+    return activity;
+  }
+
+  return {
+    ...activity,
+    networkFee: toDecimal(relayerFee, token.decimals),
+    extra: { ...activity.extra, isGasless: true },
+    shouldLoadDetails: undefined,
+  };
+}
+
+type CexDepositSubmission = {
+  result: ApiSubmitGasfullTransferResult | ApiSubmitGaslessTransferResult | { error: string };
+  /** What the relayer takes in the token. Undefined when the wallet pays the native fee itself. */
+  relayerFee?: bigint;
+};
+
+export type ApiGaslessCexDepositOptions = Pick<
+  ApiSubmitGasfullTransferOptions, 'accountId' | 'amount' | 'tokenAddress' | 'payload'
+> & {
+  /** Known only once the exchange order exists; until then the fee-check address stands in for it */
+  toAddress?: string;
+};
+
+/** What the relayer would take in the token for the deposit, for the form to show and to reserve under Max */
+export async function swapCexEstimateGaslessDeposit(chain: ApiChain, options: ApiGaslessCexDepositOptions) {
+  const { diesel } = await quoteGaslessCexDeposit(chain, options, true);
+
+  return diesel && { status: diesel.status, amount: getDieselTokenAmount(diesel) };
+}
+
+/**
+ * Tells whether the relayed deposit can be sent, before an exchange order that it would leave unpaid is created.
+ * Priced for the fee-check address as the form does; the sending prices the deposit address and may still refuse.
+ */
+export async function swapCexCheckGaslessDeposit(
+  chain: ApiChain,
+  options: ApiGaslessCexDepositOptions,
+  dieselFeeCap: bigint,
+): Promise<{ error: string } | { isGasless: boolean }> {
+  const quote = await quoteGaslessCexDeposit(chain, options);
+  const error = getGaslessCexDepositError(quote, dieselFeeCap);
+
+  return error ? { error } : { isGasless: Boolean(quote.diesel) };
+}
+
+async function submitGaslessCexDeposit(
+  chain: ApiChain,
+  transferOptions: ApiSubmitGasfullTransferOptions,
+  dieselFeeCap: bigint,
+): Promise<CexDepositSubmission> {
+  const sdk = chains[chain];
+  const quote = await quoteGaslessCexDeposit(chain, transferOptions);
+  const error = getGaslessCexDepositError(quote, dieselFeeCap);
+
+  if (error) {
+    return { result: { error } };
+  }
+
+  const { diesel } = quote;
+  if (!diesel?.transaction) {
+    return { result: await sdk.submitGasfullTransfer(transferOptions) };
+  }
+
+  const dieselAmount = getDieselTokenAmount(diesel);
+  const result = await sdk.submitGaslessTransfer({
+    ...transferOptions,
+    tokenAddress: transferOptions.tokenAddress!,
+    dieselAmount,
+    gaslessTransaction: diesel.transaction,
+  });
+
+  return { result, relayerFee: dieselAmount };
+}
+
+/** The one place a relayed exchange deposit is priced, so the form, the check before the order and the sending agree */
+async function quoteGaslessCexDeposit(
+  chain: ApiChain,
+  {
+    accountId, toAddress, amount, tokenAddress, payload,
+  }: ApiGaslessCexDepositOptions,
+  canBeCached?: boolean,
+) {
+  if (!tokenAddress) {
+    throw new Error('A gasless deposit needs a token');
+  }
+
+  const draftOptions = {
+    accountId,
+    toAddress: toAddress ?? getChainConfig(chain).feeCheckAddress,
+    amount,
+    tokenAddress,
+    payload,
+    allowGasless: true,
+  };
+  // The form asks on every estimate and the relayer limits requests; a decision to send needs the price of the moment
+  const draft = canBeCached
+    ? await checkTransactionDraft(chain, draftOptions)
+    : await chains[chain].checkTransactionDraft(draftOptions);
+  const { diesel } = draft;
+
+  return {
+    error: draft.error,
+    diesel: diesel && isDieselAvailable(diesel) ? diesel : undefined,
+  };
+}
+
+function getGaslessCexDepositError(
+  { error, diesel }: Awaited<ReturnType<typeof quoteGaslessCexDeposit>>,
+  dieselFeeCap: bigint,
+) {
+  if (error) {
+    return error;
+  }
+
+  if (diesel && getDieselTokenAmount(diesel) > dieselFeeCap) {
+    // The paymaster's error carries the one translated message for a gasless fee that rose past the shown one
+    return EvmSmartAccountError.GaslessFeeAboveLimit;
+  }
+
+  return undefined;
 }
 
 async function patchSwapSubmitError(

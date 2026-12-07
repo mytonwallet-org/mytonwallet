@@ -7,8 +7,7 @@ import WalletCore
 
 @MainActor
 enum TokenTradeMenu {
-    static func configuration(model: TokenTradeModel, showSlippage: @escaping () -> Void,
-                              showProvider: @escaping () -> Void) -> ContextMenuConfiguration {
+    static func configuration(model: TokenTradeModel, showSlippage: @escaping () -> Void) -> ContextMenuConfiguration {
         var items: [ContextMenuItem] = [TradeInfoMenu.row(title: lang("Exchange Rate"), value: { model.rateText })]
         if model.cardCurrency == nil {
             if model.swap.quotedRoute == .dex {
@@ -19,7 +18,8 @@ enum TokenTradeMenu {
                     TradeInfoMenu.row(title: lang("Minimum Received"), value: {
                         guard let estimate = model.swap.detailsVM.displayEstimate,
                               let token = model.swap.input.buyingToken else { return "—" }
-                        return TokenAmount.fromDouble(estimate.toMinAmount.value, token).formatted(.defaultAdaptive, roundHalfUp: false)
+                        return TokenAmount(estimate.toMinAmount.exactBigintAmount(decimals: token.decimals), token)
+                            .formatted(.defaultAdaptive, roundHalfUp: false)
                     }, help: lang("$swap_minimum_received_tooltip2")),
                     .separator,
                     TradeInfoMenu.row(title: lang("Slippage"), value: {
@@ -27,10 +27,10 @@ enum TokenTradeMenu {
                     }, action: showSlippage),
                 ]
             } else {
-                items.append(TradeInfoMenu.row(title: lang("Cross-chain Provider"), value: {
-                    model.swap.estimateState.cexEstimate?.providerName ?? "—"
-                }, action: showProvider, showsChevron: false, showsInfo: true))
+                items.append(providerRow(value: { model.swap.estimateState.cexEstimate?.resolvedProviderName ?? "—" }))
             }
+        } else {
+            items.append(providerRow(value: { model.cardProviderName ?? "—" }))
         }
         if model.estimateDebugSummary != nil {
             items += [
@@ -51,6 +51,10 @@ enum TokenTradeMenu {
             ]
         }
         return TradeInfoMenu.configuration(items: items)
+    }
+
+    private static func providerRow(value: @escaping () -> String) -> ContextMenuItem {
+        TradeInfoMenu.row(title: lang("Provider"), value: value, action: { AppActions.showThirdPartyProviders() })
     }
 
 }

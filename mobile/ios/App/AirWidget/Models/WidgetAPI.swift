@@ -16,13 +16,13 @@ enum WidgetAPI {
         var request = URLRequest(url: baseURL.appending(path: "assets"))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(AssetsRequest(assets: [token.swapIdentifier]))
+        request.httpBody = try JSONEncoder().encode(AssetsRequest(assets: [token.tokenId]))
 
         let data = try await data(for: request)
         let details = try JSONDecoder().decode([AssetPrice].self, from: data)
-        guard let detail = details.last(where: { $0.slug == token.slug }),
+        guard let detail = details.last(where: { $0.tokenId == token.tokenId }),
               let priceUsd = detail.priceUsd else {
-            throw WidgetAPIError.missingPrice(token.slug)
+            throw WidgetAPIError.missingPrice(token.tokenId)
         }
         return TokenPrice(priceUsd: priceUsd, percentChange24h: detail.percentChange24h)
     }
@@ -58,6 +58,9 @@ enum WidgetAPI {
     }
 
     private static func data(for request: URLRequest) async throws -> Data {
+        var request = request
+        // The backend chooses the token identity format by the SDK version the app reports
+        request.setValue(SdkAppVersion.forTokenIdApi(), forHTTPHeaderField: "X-App-Version")
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let response = response as? HTTPURLResponse,
               200..<300 ~= response.statusCode else {
@@ -72,7 +75,7 @@ private struct AssetsRequest: Encodable {
 }
 
 private struct AssetPrice: Decodable {
-    let slug: String
+    let tokenId: String
     let priceUsd: Double?
     let percentChange24h: Double?
 }

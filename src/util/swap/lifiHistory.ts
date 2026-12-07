@@ -13,7 +13,7 @@ export function getLifiReceivedToken(
     name: received.symbol || 'Token',
     symbol: received.symbol || 'Token',
     chain: received.chain,
-    slug: activity.to,
+    tokenId: activity.to,
     decimals: received.decimals,
     isPopular: false,
     priceUsd: 0,

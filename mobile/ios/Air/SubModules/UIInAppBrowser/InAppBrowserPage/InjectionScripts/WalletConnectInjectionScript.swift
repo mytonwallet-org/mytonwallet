@@ -2,11 +2,11 @@ import Foundation
 import WalletContext
 
 private var walletConnectInstallFlag: String {
-    IS_GRAM_WALLET ? "__gramWalletSolanaConnectorInstalled" : "__mtwSolanaConnectorInstalled"
+    IS_GRAM_WALLET ? "__gramWalletSolanaConnectorInstalled" : "__mwSolanaConnectorInstalled"
 }
 
 private var walletConnectConsolePrefix: String {
-    IS_GRAM_WALLET ? "gramwallet.solana" : "mtw.solana"
+    IS_GRAM_WALLET ? "gramwallet.solana" : "mw.solana"
 }
 
 var injectedWalletIconSvg: String {
@@ -186,15 +186,16 @@ struct WalletConnectInjectionScript {
                         'solana:signTransaction': {
                             version: '1.0.0',
                             supportedTransactionVersions: ['legacy', 0],
-                            signTransaction: async (input) => {
+                            signTransaction: async (...inputs) => {
                                 const id = ++this.lastGeneratedId;
-                                const account = input?.account || this.accounts[0];
+                                const account = inputs[0]?.account || this.accounts[0];
                                 const address = account?.address || '';
-                                const txBytes = normalizeTransactionBytes(input?.transaction || input);
-                                if (!txBytes || !address) {
-                                    console.log('\(walletConnectConsolePrefix) signTransaction invalid input', { address, hasTx: !!txBytes });
+                                const txsBytes = inputs.map((input) => normalizeTransactionBytes(input?.transaction || input));
+                                if (!txsBytes.length || txsBytes.some((txBytes) => !txBytes) || !address) {
+                                    console.log('\(walletConnectConsolePrefix) signTransaction invalid input', { address, count: txsBytes.length });
                                     return [];
                                 }
+                                const transactions = txsBytes.map((txBytes) => uint8ArrayToBase64(txBytes));
                                 const unifiedPayload = {
                                     id: String(id),
                                     chain: 'solana',
@@ -202,7 +203,8 @@ struct WalletConnectInjectionScript {
                                         isSignOnly: true,
                                         url: window.origin,
                                         address,
-                                        data: uint8ArrayToBase64(txBytes),
+                                        // An array is signed as a batch under one confirmation
+                                        data: transactions.length === 1 ? transactions[0] : transactions,
                                     },
                                 };
                                 const response = await this.request('sendTransaction', [unifiedPayload]);
@@ -211,9 +213,10 @@ struct WalletConnectInjectionScript {
                                 if (!resultValue) {
                                     return [];
                                 }
-                                return [{
-                                    signedTransaction: new Uint8Array(decodeBase58(resultValue)),
-                                }];
+                                const results = response?.result?.results || [resultValue];
+                                return results.map((signedTransaction) => ({
+                                    signedTransaction: new Uint8Array(decodeBase58(signedTransaction)),
+                                }));
                             },
                         },
                         'solana:signMessage': {
@@ -370,7 +373,7 @@ struct WalletConnectInjectionScript {
 
             if (!window.solana) {
                 window.solana = {
-                    isMyTonWallet: \(!IS_GRAM_WALLET),
+                    isMyWallet: \(!IS_GRAM_WALLET),
                     isGramWallet: \(IS_GRAM_WALLET),
                     publicKey: null,
                     isConnected: false,
@@ -396,11 +399,8 @@ struct WalletConnectInjectionScript {
                         };
                     },
                     signAllTransactions: async (txs) => {
-                        const signedTransactions = await Promise.all(txs.map(async (tx) => {
-                            const res = await solanaWallet.features['solana:signTransaction'].signTransaction(tx);
-                            return res[0]?.signedTransaction;
-                        }));
-                        return { signedTransactions };
+                        const res = await solanaWallet.features['solana:signTransaction'].signTransaction(...txs);
+                        return res.map((output) => output.signedTransaction);
                     },
                     on: (event, cb) => {
                         return solanaWallet.features['standard:events'].on(event, cb);

@@ -11,7 +11,7 @@ import { signDappData } from './dapp';
 jest.mock('./util/signer', () => ({ getSigner: jest.fn() }));
 jest.mock('../../common/accounts', () => ({ fetchStoredChainAccount: jest.fn() }));
 jest.mock('../../common/mfa', () => ({ createMfaRequest: jest.fn() }));
-jest.mock('../../common/tokens', () => ({ getTokenBySlug: jest.fn() }));
+jest.mock('../../common/tokens', () => ({ getTokenById: jest.fn() }));
 jest.mock('./transfer', () => ({ signTransfers: jest.fn() }));
 
 const ACCOUNT_ID = '0-mainnet';

@@ -1,6 +1,6 @@
 //
 //  SkeletonState.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by Sina on 12/7/24.
 //

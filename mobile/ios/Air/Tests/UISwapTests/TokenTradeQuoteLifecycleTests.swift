@@ -32,7 +32,7 @@ struct TokenTradeQuoteLifecycleTests {
         defer { window.isHidden = true }
 
         tradeView.layoutIfNeeded()
-        let maximumButton = try #require(button(in: tradeView, identifier: "tokenTrade.fraction.100"))
+        let maximumButton = try #require(button(in: tradeView, identifier: "token_trade_fraction_100"))
         let tapPoint = maximumButton.convert(CGPoint(x: maximumButton.bounds.midX, y: maximumButton.bounds.midY), to: tradeView)
         #expect(tradeView.hitTest(tapPoint, with: nil) === maximumButton)
         model.useFraction(100)
@@ -124,7 +124,7 @@ struct TokenTradeQuoteLifecycleTests {
 @MainActor private func makeTrade(direction: TokenTradeDirection, probe: QuoteProbe) -> TokenTradeModel {
     let id = "trade-minimum-\(UUID().uuidString)-mainnet"
     let balances = _BalancesStore.liveValue
-    balances.for(accountId: id).replaceAll(byChain: [.ethereum: [ETH_USDT_MAINNET_SLUG: 29_786_803]])
+    balances.for(accountId: id).replaceAll(byChain: [.ethereum: [ETH_USDT_MAINNET_TOKEN_ID: 29_786_803]])
     return withDependencies {
         $0[_TokenStore.self] = TokenStore
         $0[_BalancesStore.self] = balances
@@ -146,7 +146,7 @@ struct TokenTradeQuoteLifecycleTests {
 
 private func minimumResponse() throws -> ApiSwapCexEstimateResponse {
     try JSONDecoder().decode(ApiSwapCexEstimateResponse.self, from: JSONSerialization.data(withJSONObject: [
-        "cexLabel": "changelly", "from": ETH_USDT_MAINNET_SLUG, "to": TON_USDT_SLUG,
+        "cexLabel": "changelly", "from": ETH_USDT_MAINNET_TOKEN_ID, "to": TON_USDT_TOKEN_ID,
         "fromAmount": "29.786803", "toAmount": "0", "fromMin": "30.03", "fromMax": "100000",
         "swapFee": "0"
     ]))
@@ -172,7 +172,7 @@ private func minimumResponse() throws -> ApiSwapCexEstimateResponse {
 }
 
 @MainActor private func continueButton(in view: UIView) -> WButton? {
-    if let button = view as? WButton, button.accessibilityIdentifier == "tokenTrade.continue" { return button }
+    if let button = view as? WButton, button.accessibilityIdentifier == "token_trade_continue" { return button }
     return view.subviews.lazy.compactMap { continueButton(in: $0) }.first
 }
 

@@ -58,7 +58,7 @@ final class AgentTextInputAlertTests: XCTestCase {
 
     func testCharacterLimitKeepsTheTextWithinIt() async throws {
         let (alert, window) = try await show(
-            AgentTextInputAlert.make(title: lang("Report a Problem"), text: nil, placeholder: lang("Optional"), characterLimit: 5, submitTitle: lang("Send")) { _ in }
+            AgentTextInputAlert.make(title: lang("Report a Problem"), text: nil, placeholder: lang("What went wrong?"), characterLimit: 5, submitTitle: lang("Send")) { _ in }
         )
         defer { window.isHidden = true }
         let field = try await waitForTextInputField(in: alert)

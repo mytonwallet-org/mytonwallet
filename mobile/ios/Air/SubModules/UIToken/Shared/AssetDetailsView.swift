@@ -2,12 +2,27 @@ import SwiftUI
 import UIKit
 import UIComponents
 
+/// A drag that starts on a control, such as a chart, its range selector or a button in a card, scrolls the page as one
+/// on a card's text does, and the control's tap fires only for a finger that didn't move. UIKit's default keeps such a
+/// touch on the control.
+private final class AssetDetailsScrollView: UIScrollView {
+    override func touchesShouldCancel(in view: UIView) -> Bool {
+        true
+    }
+}
+
 /// Scrolling cards above persistent actions, shared by asset pages and trade sheets.
 final class AssetDetailsView: UIView {
-    let scrollView = UIScrollView()
+    let scrollView: UIScrollView = AssetDetailsScrollView()
     let content: UIStackView
+    /// The top of the actions, which a page's toasts can rest above
+    let actionsTopGuide = UILayoutGuide()
     private let notice = NativeTradeNoticeView(frame: .zero)
     private let actionContent = UIStackView()
+    private let bottomEdgeEffect = EdgeEffectView()
+    private let hasFooter: Bool
+    /// What the last call asked for, which a fade still under way doesn't show yet
+    private var areActionsHidden = false
 
     convenience init(sections: [UIView], buttons: [WButton], background: UIColor = .air.groupedBackground) {
         let actions = buttons.isEmpty ? nil : WActionButtonBar(buttons: buttons)
@@ -17,6 +32,8 @@ final class AssetDetailsView: UIView {
 
     init(sections: [UIView], footer: UIView?, background: UIColor) {
         content = UIStackView(arrangedSubviews: sections)
+        hasFooter = footer != nil
+        areActionsHidden = footer == nil
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         scrollView.translatesAutoresizingMaskIntoConstraints = false
@@ -35,7 +52,6 @@ final class AssetDetailsView: UIView {
         content.translatesAutoresizingMaskIntoConstraints = false
         scrollView.addSubview(content)
 
-        let bottomEdgeEffect = EdgeEffectView()
         bottomEdgeEffect.translatesAutoresizingMaskIntoConstraints = false
         bottomEdgeEffect.update(content: background, blur: true, alpha: 0.85, edge: .bottom, edgeSize: 48)
         bottomEdgeEffect.isHidden = footer == nil
@@ -48,6 +64,7 @@ final class AssetDetailsView: UIView {
         notice.isHidden = true
         addSubview(bottomEdgeEffect)
         addSubview(actionContent)
+        addLayoutGuide(actionsTopGuide)
         let contentWidth = content.widthAnchor.constraint(equalTo: safeAreaLayoutGuide.widthAnchor, constant: -32)
         contentWidth.priority = .defaultHigh
         let actionsWidth = actionContent.widthAnchor.constraint(equalTo: safeAreaLayoutGuide.widthAnchor, constant: -72)
@@ -77,6 +94,10 @@ final class AssetDetailsView: UIView {
             bottomEdgeEffect.trailingAnchor.constraint(equalTo: trailingAnchor),
             bottomEdgeEffect.topAnchor.constraint(equalTo: actionContent.topAnchor, constant: -16),
             bottomEdgeEffect.bottomAnchor.constraint(equalTo: bottomAnchor),
+            actionsTopGuide.leadingAnchor.constraint(equalTo: leadingAnchor),
+            actionsTopGuide.trailingAnchor.constraint(equalTo: trailingAnchor),
+            actionsTopGuide.bottomAnchor.constraint(equalTo: actionContent.topAnchor),
+            actionsTopGuide.heightAnchor.constraint(equalToConstant: 0),
         ])
     }
 
@@ -103,10 +124,52 @@ final class AssetDetailsView: UIView {
         }
     }
 
+    /// Hides the actions of a page that offers them only for some content, fading them when `animated`
+    func setActionsHidden(_ isHidden: Bool, animated: Bool) {
+        let isHidden = isHidden || !hasFooter
+        guard areActionsHidden != isHidden else { return }
+        areActionsHidden = isHidden
+        let views: [UIView] = [actionContent, bottomEdgeEffect]
+        guard animated else {
+            views.forEach { $0.isHidden = isHidden }
+            setNeedsLayout()
+            return
+        }
+        if !isHidden {
+            views.forEach {
+                $0.alpha = 0
+                $0.isHidden = false
+            }
+        }
+        setNeedsLayout()
+        UIView.animate(withDuration: 0.25, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+            views.forEach { $0.alpha = isHidden ? 0 : 1 }
+        } completion: { [weak self] _ in
+            guard let self, areActionsHidden, isHidden else { return }
+            views.forEach {
+                $0.isHidden = true
+                $0.alpha = 1
+            }
+            setNeedsLayout()
+        }
+    }
+
     func setActionNotice(_ message: String?, isInformational: Bool = false) {
         notice.isHidden = message == nil
         if let message { notice.update(.init(title: "", message: message, isInformational: isInformational), animated: false) }
         setNeedsLayout()
+    }
+
+    /// Animates a section's new height, with the sections below moving along and the scroll position staying within the content
+    func animateLayout(_ changes: @escaping () -> Void) {
+        UIView.animate(withDuration: 0.35, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: 0,
+                       options: [.beginFromCurrentState, .allowUserInteraction]) { [self] in
+            changes()
+            layoutIfNeeded()
+            let maximumOffset = max(-scrollView.adjustedContentInset.top,
+                                    scrollView.contentSize.height + scrollView.adjustedContentInset.bottom - scrollView.bounds.height)
+            if scrollView.contentOffset.y > maximumOffset { scrollView.contentOffset.y = maximumOffset }
+        }
     }
 
     func layoutKeepingScrollPosition() {

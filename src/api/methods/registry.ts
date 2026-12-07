@@ -1,6 +1,7 @@
 import type { Methods } from './types';
 
-import { IS_PERPS_ENABLED } from '../../config';
+import { setApiAddons } from '../addons';
+import apiAddonModules from '../apiAddonModules';
 import * as agentV2Methods from './agentV2';
 import * as extraMethods from './extra';
 import * as commonMethods from '.';
@@ -18,12 +19,6 @@ export const methods = { ...commonMethods } as Methods;
 // nothing they pull is bundled. `process.env` is read inline rather than through `config` to make this branch
 // statically false there. If the branch survived, the stubs would reach the bundle and the build would fail.
 if (process.env.NO_EXTRA_FEATURES !== '1') {
-  Object.assign(methods, extraMethods, agentV2Methods);
-
-  // Hidden Perps UI is not enough: a client calling by name would still reach backend-built signing
-  if (!IS_PERPS_ENABLED) {
-    for (const name of Object.keys(methods)) {
-      if (/perps/i.test(name) && name !== 'isPerpsSupported') delete (methods as AnyLiteral)[name];
-    }
-  }
+  setApiAddons(apiAddonModules);
+  Object.assign(methods, extraMethods, agentV2Methods, ...apiAddonModules.map((addon) => addon.methods));
 }

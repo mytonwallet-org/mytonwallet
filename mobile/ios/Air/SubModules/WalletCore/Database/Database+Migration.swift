@@ -386,5 +386,45 @@ func makeMigrator() -> DatabaseMigrator {
         }
     }
 
+    migrator.registerMigration("v30") { db in
+        for (table, columns) in [
+            ("account_activities", [
+                ("idsBySlug", "idsByTokenId"),
+                ("newestActivitiesBySlug", "newestActivitiesByTokenId"),
+                ("isHistoryEndReachedBySlug", "isHistoryEndReachedByTokenId"),
+            ]),
+            ("account_assets_and_activity_data", [
+                ("alwaysHiddenSlugs", "alwaysHiddenItemIds"),
+                ("importedSlugs", "importedTokenIds"),
+                ("pinnedSlugs", "pinnedItemIds"),
+            ]),
+        ] {
+            for (old, new) in columns {
+                try db.alter(table: table) { $0.rename(column: old, to: new) }
+            }
+        }
+    }
+
+    migrator.registerMigration("v31") { db in
+        try db.alter(table: "settings") { t in
+            t.add(column: "acceptedTermsVersions", .jsonText).defaults(to: "{}").notNull()
+        }
+    }
+
+    migrator.registerMigration("v32") { db in
+        // Saved token histories may end where an older SDK wrongly answered with nothing, so every token end flag is
+        // re-learned from the network and empty lists are dropped to make their pages load on open
+        let rows = try Row.fetchAll(db, sql: "SELECT accountId, idsByTokenId FROM account_activities")
+        for row in rows {
+            var ids = (row["idsByTokenId"] as String?)
+                .flatMap { try? JSONDecoder().decode([String: [String]].self, from: Data($0.utf8)) } ?? [:]
+            ids = ids.filter { !$0.value.isEmpty }
+            try db.execute(
+                sql: "UPDATE account_activities SET idsByTokenId = ?, isHistoryEndReachedByTokenId = '{}' WHERE accountId = ?",
+                arguments: [String(decoding: try JSONEncoder().encode(ids), as: UTF8.self), row["accountId"] as String]
+            )
+        }
+    }
+
     return migrator
 }

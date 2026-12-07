@@ -317,7 +317,7 @@ public enum AppWalletsExport {
     ) async throws -> EnclaveToken {
         if authSupport.status.configuredMethods.isEmpty {
             // Passcode setup returns a one-use token, which cannot cover the restore's mnemonic reads.
-            _ = try await authSupport.setPasscode(passcode)
+            _ = try await authSupport.setPasscode(passcode, sessionKind: .oneShot)
         }
         guard let enclaveToken = try await authSupport.authorizeWithPasscode(passcode, sessionKind: sessionKind) else {
             throw ImportError.invalidDump("failed to authorize with the import passcode")

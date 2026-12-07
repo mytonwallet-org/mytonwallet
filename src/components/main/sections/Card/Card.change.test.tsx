@@ -46,10 +46,10 @@ beforeEach(() => {
       },
     },
     byAccountId: {
-      [MAIN_ACCOUNT_ID]: { balances: { bySlug: { [TONCOIN.slug]: 10_000_000_000n } } },
+      [MAIN_ACCOUNT_ID]: { balances: { byTokenId: { [TONCOIN.tokenId]: 10_000_000_000n } } },
     },
     tokenInfo: {
-      bySlug: { [TONCOIN.slug]: { ...TONCOIN, priceUsd: 11, percentChange24h: 10 } },
+      byTokenId: { [TONCOIN.tokenId]: { ...TONCOIN, priceUsd: 11, percentChange24h: 10 } },
     },
     settings: { ...global.settings, animationLevel: ANIMATION_LEVEL_MIN, baseCurrency: 'USD' },
     portfolio: {
@@ -92,7 +92,7 @@ it('does not fetch Portfolio on mount or after a balance tick', async () => {
     ...global,
     byAccountId: {
       ...global.byAccountId,
-      [MAIN_ACCOUNT_ID]: { balances: { bySlug: { [TONCOIN.slug]: 20_000_000_000n } } },
+      [MAIN_ACCOUNT_ID]: { balances: { byTokenId: { [TONCOIN.tokenId]: 20_000_000_000n } } },
     },
   });
   await pause(50);
@@ -106,7 +106,7 @@ it('includes staking-only holdings in the local 24-hour change', async () => {
     ...global,
     byAccountId: {
       [MAIN_ACCOUNT_ID]: {
-        balances: { bySlug: { [TONCOIN.slug]: 0n } },
+        balances: { byTokenId: { [TONCOIN.tokenId]: 0n } },
         staking: { stateById: { liquid: { ...DEFAULT_STAKING_STATE, balance: 10_000_000_000n } } },
       },
     },

@@ -1,6 +1,6 @@
 //
 //  ApiSwapTransfer.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by nikstar on 31.08.2025.
 //

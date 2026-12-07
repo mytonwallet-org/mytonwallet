@@ -31,8 +31,8 @@ it('renders the token chart when the web response has no backfill', async () => 
       currentAccountId: '0-mainnet',
       accounts: { byId: { '0-mainnet': { type: 'mnemonic', byChain: {} } } },
       byAccountId: { '0-mainnet': { currentTokenPeriod: 'ALL' } },
-      tokenPriceHistory: { bySlug: { [TONCOIN.slug]: { ALL: [[1704067200, 200], [1704153600, 300]] } },
-        restoredBySlug: {} },
+      tokenPriceHistory: { byTokenId: { [TONCOIN.tokenId]: { ALL: [[1704067200, 200], [1704153600, 300]] } },
+        restoredByTokenId: {} },
     });
     TeactDOM.render(
       <Chart

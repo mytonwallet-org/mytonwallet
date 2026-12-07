@@ -167,21 +167,16 @@ public enum ApiChain: Equatable, Hashable, Codable, Sendable, CaseIterable {
     }
 }
 
-public func getChainBySlug(_ tokenSlug: String) -> ApiChain? {
-    let items = tokenSlug.split(separator: "-")
-    if items.count == 1 {
-        return getChainByNativeSlug(tokenSlug)
-    }
-    if items.count == 2 {
-        guard let chain = ApiChain(rawValue: String(items[0])), chain.isSupported else { return nil }
-        return chain
-    }
-    return nil
+public func getChainByTokenId(_ tokenId: String) -> ApiChain? {
+    let parts = tokenId.split(separator: ":", maxSplits: 1)
+    guard parts.count == 2, !parts[1].isEmpty,
+          let chain = ApiChain(rawValue: String(parts[0])), chain.isSupported else { return nil }
+    return chain
 }
 
-public func getChainByNativeSlug(_ tokenSlug: String) -> ApiChain? {
+public func getChainByNativeTokenId(_ tokenId: String) -> ApiChain? {
     ApiChain.allCases.first {
-        $0.nativeToken.slug == tokenSlug
+        $0.nativeToken.tokenId == tokenId
     }
 }
 

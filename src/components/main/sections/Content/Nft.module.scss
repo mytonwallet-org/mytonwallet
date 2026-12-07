@@ -89,8 +89,6 @@ $gapSize: 0.5rem;
   }
 
   &::before {
-    // Promote to its own layer to prevent hover flicker in Safari
-    will-change: transform;
     content: "";
 
     position: absolute;
@@ -107,6 +105,11 @@ $gapSize: 0.5rem;
     background-size: contain;
 
     transition: opacity 0.2s ease, transform 0.2s ease;
+
+    // Safari needs the layer before the hover, as `.image` explains
+    :global(html.is-safari) & {
+      will-change: transform;
+    }
   }
 
   &_onSale {
@@ -233,9 +236,6 @@ $gapSize: 0.5rem;
 }
 
 .image {
-  // Promote to its own layer to prevent hover flicker in Safari
-  will-change: transform;
-
   transform-origin: center;
 
   overflow: hidden;
@@ -248,6 +248,13 @@ $gapSize: 0.5rem;
   filter: brightness(1);
 
   transition: filter 300ms, transform 300ms, opacity 300ms !important;
+
+  // Safari blinks what is drawn over the image, such as the menu button, when the image starts scaling on hover, unless
+  // their layers exist beforehand. Other engines do not, and there a layer per tile only adds compositing work to every
+  // scrolled frame.
+  :global(html.is-safari) & {
+    will-change: transform;
+  }
 
   :global(html.animation-level-0) & {
     transition: none !important;

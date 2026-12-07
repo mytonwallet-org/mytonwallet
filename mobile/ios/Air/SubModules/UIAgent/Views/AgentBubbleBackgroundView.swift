@@ -43,6 +43,14 @@ final class AgentBubbleBackgroundView: UIView {
     let contentView = UIView()
     nonisolated static let tailBottomOverflow = Metrics.tailBottomOverflow
 
+    /// The content shows only within the bubble's shape; a bubble without a fill can let it reach past
+    var clipsContentToBody = true {
+        didSet {
+            guard clipsContentToBody != oldValue else { return }
+            bodyView.layer.mask = clipsContentToBody ? bodyMaskLayer : nil
+        }
+    }
+
     private let bodyView = UIView()
     private let bodyMaskLayer = CAShapeLayer()
     private let tailView = UIView()
@@ -59,6 +67,8 @@ final class AgentBubbleBackgroundView: UIView {
     private var usesTintColor = false
     private var cornerRadii = CornerRadii.standAlone
     private(set) var showsTail = true
+    /// How far under the body's top the text starts: lower under an author that heads the bubble
+    var textTopInset = AgentMessageCellMetrics.bodyVerticalPadding
     /// The tail as it was, going into its corner while the real one is already gone
     private var tailGhostLayer: CAShapeLayer?
     /// The tail is growing out of its corner, in the growth of this generation
@@ -282,7 +292,7 @@ final class AgentBubbleBackgroundView: UIView {
     var bodyFill: UIColor? { bodyView.backgroundColor }
     /// The body's layer, whose opacity a test checks as the bubble takes a morph's place
     var bodyLayer: CALayer { bodyView.layer }
-    var bodyCornerRadius: CGFloat { cornerRadii.topLeft }
+    var bodyCornerRadii: CornerRadii { cornerRadii }
     /// The tail at rest, which a tapped suggestion grows as it turns into the bubble: its frame in the bubble, its shape
     /// in that frame and its fill
     struct RestingTail {
@@ -302,13 +312,6 @@ final class AgentBubbleBackgroundView: UIView {
             height: size.height
         )
         return RestingTail(frame: frame, path: path, fill: tailLayer.fillColor)
-    }
-
-    /// `previewPath` moved into `rect`, for a menu that masks the bubble's attachment with it
-    func makePreviewPath(in rect: CGRect) -> CGPath {
-        let path = previewPath()
-        path.apply(CGAffineTransform(translationX: rect.minX, y: rect.minY))
-        return path.cgPath
     }
 
     func previewPath() -> UIBezierPath {
@@ -444,7 +447,7 @@ final class AgentBubbleBackgroundView: UIView {
         CATransaction.commit()
     }
 
-    private static func roundedPath(in bounds: CGRect, radii: CornerRadii) -> UIBezierPath {
+    static func roundedPath(in bounds: CGRect, radii: CornerRadii) -> UIBezierPath {
         let width = max(bounds.width, 0)
         let height = max(bounds.height, 0)
 

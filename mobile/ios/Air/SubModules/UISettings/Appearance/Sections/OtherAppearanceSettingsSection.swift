@@ -1,6 +1,6 @@
 //
 //  OtherAppearanceSettingsSection.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by nikstar on 17.10.2025.
 //

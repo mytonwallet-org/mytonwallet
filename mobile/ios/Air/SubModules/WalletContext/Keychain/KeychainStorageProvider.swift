@@ -1,6 +1,7 @@
 
 import Foundation
 import Security
+import WalletKeychain
 
 private let log = Log("KeychainStorageProvider")
 
@@ -26,6 +27,7 @@ public protocol IKeychainStorageProvider: Sendable {
     func get(key: String) -> (Bool, String?)
     func remove(key: String) -> Bool
     func keys() -> [String]
+    func listKeys() throws -> [String]
     func load(key: String) throws -> String?
     func store(key: String, value: String) throws
     func removeOrThrow(key: String) throws
@@ -41,21 +43,21 @@ public let KeychainStorageProvider: IKeychainStorageProvider = {
 }()
 
 public final class CapacitorKeychainStorageProvider: IKeychainStorageProvider, Sendable {
-    
+
     private let serviceName: String
-    let keychainWrapper: KeychainWrapper
-    
+    private let accessGroup: String?
+
     public convenience init() {
-        self.init(serviceName: "cap_sec")
+        self.init(serviceName: WalletKeychain.sdkRecordsService)
     }
 
-    init(serviceName: String) {
+    init(serviceName: String, accessGroup: String? = WalletKeychain.accessGroup) {
         self.serviceName = serviceName
-        keychainWrapper = KeychainWrapper(serviceName: serviceName)
+        self.accessGroup = accessGroup
     }
 
     public func migrateToTransferableProtection() throws {
-        // Change attributes in place, including records that are never rewritten.
+        // Change attributes in place in every group, including records that are never rewritten or not moved yet.
         // Keep iCloud synchronization disabled; this only enables device restore.
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -66,12 +68,12 @@ public final class CapacitorKeychainStorageProvider: IKeychainStorageProvider, S
         let attributes: [String: Any] = [
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
         ]
-        let status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        let status = WalletKeychain.update(query, attributes: attributes, accessGroup: nil)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw KeychainStorageProviderError.keychain(status)
         }
     }
-    
+
     public func set(key: String, value: String) -> Bool {
         do {
             try store(key: key, value: value)
@@ -81,41 +83,58 @@ public final class CapacitorKeychainStorageProvider: IKeychainStorageProvider, S
             return false
         }
     }
-    
+
     public func get(key: String) -> (Bool, String?) {
-        if keychainWrapper.hasValue(forKey: key) {
-            return (true, keychainWrapper.string(forKey: key) ?? "")
+        do {
+            guard let data = try loadData(key: key) else {
+                return (false, nil)
+            }
+            return (true, String(data: data, encoding: .utf8) ?? "")
+        } catch {
+            log.error("failed to read from keychain key=\(key, .public): \(error, .public)")
+            return (false, nil)
         }
-        return (false, nil)
-    }
-    
-    public func keys() -> [String] {
-        let keys = keychainWrapper.allKeys();
-        return Array(keys)
-    }
-    
-    public func remove(key: String) -> Bool {
-        log.info("remove key=\(key, .public)")
-        if keychainWrapper.hasValue(forKey: key) {
-            return keychainWrapper.removeObject(forKey: key)
-        }
-        return false
     }
 
-    public func load(key: String) throws -> String? {
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(
-            query(key: key, returnData: true) as CFDictionary,
-            &result
-        )
+    public func keys() -> [String] {
+        do {
+            return try listKeys()
+        } catch {
+            log.error("failed to list keychain keys: \(error, .public)")
+            return []
+        }
+    }
+
+    public func listKeys() throws -> [String] {
+        // Every group, so that keys not moved yet are listed beside the moved ones
+        let (status, result) = WalletKeychain.copyMatching([
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: serviceName,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitAll,
+        ], accessGroup: nil)
         if status == errSecItemNotFound {
-            return nil
+            return []
         }
         guard status == errSecSuccess else {
             throw KeychainStorageProviderError.keychain(status)
         }
-        guard let data = result as? Data,
-              let value = String(data: data, encoding: .utf8) else {
+        let keys = (result as? [[String: Any]] ?? []).compactMap { item -> String? in
+            (item[kSecAttrAccount as String] as? Data).flatMap { String(data: $0, encoding: .utf8) }
+        }
+        return Array(Set(keys))
+    }
+
+    public func remove(key: String) -> Bool {
+        log.info("remove key=\(key, .public)")
+        return WalletKeychain.delete(query(key: key)) == errSecSuccess
+    }
+
+    public func load(key: String) throws -> String? {
+        guard let data = try loadData(key: key) else {
+            return nil
+        }
+        guard let value = String(data: data, encoding: .utf8) else {
             throw KeychainStorageProviderError.invalidUTF8
         }
         return value
@@ -125,52 +144,48 @@ public final class CapacitorKeychainStorageProvider: IKeychainStorageProvider, S
         guard let data = value.data(using: .utf8) else {
             throw KeychainStorageProviderError.invalidValue
         }
-
-        var addQuery = query(key: key)
-        addQuery[kSecValueData as String] = data
-        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
-        if addStatus == errSecDuplicateItem {
-            let attributes: [String: Any] = [
+        let status = WalletKeychain.upsert(
+            query(key: key),
+            attributes: [
                 kSecValueData as String: data,
                 kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
-            ]
-            let updateStatus = SecItemUpdate(
-                query(key: key) as CFDictionary,
-                attributes as CFDictionary
-            )
-            guard updateStatus == errSecSuccess else {
-                throw KeychainStorageProviderError.keychain(updateStatus)
-            }
-            return
-        }
-        guard addStatus == errSecSuccess else {
-            throw KeychainStorageProviderError.keychain(addStatus)
+            ],
+            accessGroup: accessGroup
+        )
+        guard status == errSecSuccess else {
+            throw KeychainStorageProviderError.keychain(status)
         }
     }
 
     public func removeOrThrow(key: String) throws {
-        let status = SecItemDelete(query(key: key) as CFDictionary)
+        let status = WalletKeychain.delete(query(key: key))
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw KeychainStorageProviderError.keychain(status)
         }
     }
 
-    private func query(key: String, returnData: Bool = false) -> [String: Any] {
+    private func loadData(key: String) throws -> Data? {
+        var readQuery = query(key: key)
+        readQuery[kSecMatchLimit as String] = kSecMatchLimitOne
+        readQuery[kSecReturnData as String] = kCFBooleanTrue
+        let (status, result) = WalletKeychain.copyMatching(readQuery, accessGroup: accessGroup)
+        if status == errSecItemNotFound {
+            return nil
+        }
+        guard status == errSecSuccess, let data = result as? Data else {
+            throw KeychainStorageProviderError.keychain(status)
+        }
+        return data
+    }
+
+    private func query(key: String) -> [String: Any] {
         let encodedKey = Data(key.utf8)
-        var query: [String: Any] = [
+        return [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: serviceName,
             kSecAttrGeneric as String: encodedKey,
             kSecAttrAccount as String: encodedKey,
             kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
-            kSecMatchLimit as String: kSecMatchLimitOne,
         ]
-        if returnData {
-            query[kSecReturnData as String] = kCFBooleanTrue
-        } else {
-            query.removeValue(forKey: kSecMatchLimit as String)
-        }
-        return query
     }
 }

@@ -12,6 +12,7 @@ jest.mock('../../../util/fetch', () => ({
 }));
 
 jest.mock('../../common/accounts', () => ({
+  ...jest.requireActual('../../common/accounts'),
   fetchStoredAccount: jest.fn(),
 }));
 

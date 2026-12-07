@@ -34,7 +34,7 @@ function makeStorage(seed: Record<string, string> = {}) {
 const argsWith = (channel?: string) => ({ channel } as unknown as ApiInitArgs);
 
 describe('isAllowedChannel', () => {
-  it('accepts any well-formed channel slug (format guard, not a fixed allowlist)', () => {
+  it('accepts any well-formed channel tokenId (format guard, not a fixed allowlist)', () => {
     expect(isAllowedChannel('wc')).toBe(true);
     expect(isAllowedChannel('probe_web')).toBe(true);
     expect(isAllowedChannel('probe_tg')).toBe(true);

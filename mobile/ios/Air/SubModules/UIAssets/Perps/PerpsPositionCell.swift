@@ -27,7 +27,7 @@ final class PerpsPositionCell: WHighlightCollectionViewCell {
         warning.contentMode = .scaleAspectFit
         warning.isAccessibilityElement = true
         warning.accessibilityLabel = lang("Liquidation Risk")
-        warning.accessibilityIdentifier = "perps.positions.liquidationWarning"
+        warning.accessibilityIdentifier = "futures_positions_liquidation_warning"
         let result = UIStackView(arrangedSubviews: [warning, pnlLabel])
         result.spacing = 4
         result.alignment = .center
@@ -62,26 +62,36 @@ final class PerpsPositionCell: WHighlightCollectionViewCell {
     }
     @available(*, unavailable) required init?(coder: NSCoder) { nil }
 
-    func configure(_ data: PerpsPositionRowDisplayData, isStale: Bool) {
+    /// A dimmed row fades its amounts
+    func configure(_ data: PerpsPositionRowDisplayData, isStale: Bool, isDimmed: Bool = false) {
         icon.config(with: data.token, shouldShowChain: false)
         nameLabel.applyTextStyle(.calloutEmphasized)
         detailLabel.applyTextStyle(.supporting)
         valueLabel.applyTextStyle(.callout, content: .technical)
         pnlLabel.applyTextStyle(.supporting, content: .technical)
         nameLabel.text = data.token.name
-        detailLabel.text = data.directionAndLeverage
+        detailLabel.text = data.detail
         valueLabel.text = data.value
         pnlLabel.text = data.profitLoss.text
         pnlLabel.textColor = data.profitLoss.tone.uiColor
         warning.isHidden = !data.isAtRisk
         amountShine?.setActive(isStale, animated: window != nil)
-        accessibilityIdentifier = "perps.positions." + data.id
+        let alpha = isDimmed ? PerpsPositionsDisplayData.dimmedAlpha : 1
+        if amounts.alpha != alpha {
+            if window != nil {
+                UIView.animate(withDuration: 0.25, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) { self.amounts.alpha = alpha }
+            } else {
+                amounts.alpha = alpha
+            }
+        }
+        accessibilityIdentifier = "futures_positions_" + data.id
     }
 
     override func prepareForReuse() {
         super.prepareForReuse()
         amounts.resetReveal()
         amountShine?.setActive(false, animated: false)
+        amounts.alpha = 1
     }
     override func preferredLayoutAttributesFitting(_ layoutAttributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
         let attributes = layoutAttributes.copy() as! UICollectionViewLayoutAttributes

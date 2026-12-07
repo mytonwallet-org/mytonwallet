@@ -21,7 +21,7 @@ import {
   selectCurrentAccountStakingBanners,
   selectCurrentAccountState,
   selectCurrentAccountTokens,
-  selectIsCurrentAccountViewMode,
+  selectIsCurrentAccountReadOnly,
 } from '../../global/selectors';
 import { bigintMax, bigintMin } from '../../util/bigint';
 import buildClassName from '../../util/buildClassName';
@@ -69,7 +69,7 @@ interface StateProps {
   initialAmount?: bigint | 'all';
   restakeAmount?: bigint;
   tokens?: UserToken[];
-  tokenBySlug?: Record<string, ApiTokenWithPrice>;
+  tokenByTokenId?: Record<string, ApiTokenWithPrice>;
   stakingState?: ApiStakingState;
   states?: ApiStakingState[];
   shouldUseNominators?: boolean;
@@ -98,7 +98,7 @@ function StakingInitial({
   initialAmount,
   restakeAmount,
   tokens,
-  tokenBySlug,
+  tokenByTokenId,
   stakingState,
   states,
   shouldUseNominators,
@@ -133,17 +133,17 @@ function StakingInitial({
   const {
     id: stakingId,
     type: stakingType,
-    tokenSlug,
+    tokenId,
   } = stakingState ?? {};
 
   const token: UserToken | undefined = useMemo(() => {
-    if (!tokenSlug || !tokens || !tokenBySlug) return undefined;
-    let userToken = tokens.find(({ slug }) => slug === tokenSlug);
-    if (!userToken && tokenSlug in tokenBySlug) {
-      userToken = buildUserToken(tokenBySlug[tokenSlug]);
+    if (!tokenId || !tokens || !tokenByTokenId) return undefined;
+    let userToken = tokens.find((candidate) => candidate.tokenId === tokenId);
+    if (!userToken && tokenId in tokenByTokenId) {
+      userToken = buildUserToken(tokenByTokenId[tokenId]);
     }
     return userToken;
-  }, [tokenSlug, tokens, tokenBySlug]);
+  }, [tokenId, tokens, tokenByTokenId]);
   const { amount: balance = 0n, symbol, decimals = TONCOIN.decimals } = token ?? {};
 
   let { annualYield = 0 } = stakingState ?? {};
@@ -162,12 +162,12 @@ function StakingInitial({
       : `${annualYieldStandard}%`;
   }
 
-  const isNativeToken = getIsNativeToken(token?.slug);
+  const isNativeToken = getIsNativeToken(token?.tokenId);
   const nativeToken = useMemo(() => {
     if (!tokens || !token) return undefined;
     if (isNativeToken) return token;
-    const nativeSlug = getNativeToken(token.chain).slug;
-    return tokens.find(({ slug }) => slug === nativeSlug);
+    const nativeTokenId = getNativeToken(token.chain).tokenId;
+    return tokens.find(({ tokenId }) => tokenId === nativeTokenId);
   }, [tokens, token, isNativeToken]);
   const nativeBalance = nativeToken?.amount ?? 0n;
 
@@ -221,7 +221,7 @@ function StakingInitial({
   }
 
   const [selectedToken, selectableTokens] = useTokenDropdown({
-    tokenBySlug,
+    tokenByTokenId,
     states,
     shouldUseNominators,
     selectedStakingId: stakingId,
@@ -314,7 +314,9 @@ function StakingInitial({
       return lang('Insufficient Fee');
     }
     if (isBelowMinimumAmount) {
-      return lang('Minimum amount', { value: formatCurrency(toDecimal(minAmount, decimals), symbol ?? '') });
+      return lang('Minimum amount', {
+        value: formatCurrency(toDecimal(minAmount, decimals), symbol ?? ''),
+      });
     }
     return lang('$stake_asset', { symbol: token?.symbol });
   }
@@ -414,7 +416,7 @@ function StakingInitial({
     [stakingBanners, dismissedStakingBannerIds],
   );
   const isStakingBannerShown = stakingBanner !== undefined
-    && tokenSlug === getNativeToken(stakingBanner.foreignStaking.chain).slug;
+    && tokenId === getNativeToken(stakingBanner.foreignStaking.chain).tokenId;
   const renderedStakingBanner = useCurrentOrPrev(isStakingBannerShown ? stakingBanner : undefined, true);
   const stakingBannerRootRef = useRef<HTMLDivElement>();
   const amountAndDetailsRef = useRef<HTMLDivElement>();
@@ -541,7 +543,7 @@ export default memo(
       const currentAccountId = selectCurrentAccountId(global);
       const accountState = selectCurrentAccountState(global);
       const tokens = selectCurrentAccountTokens(global);
-      const tokenBySlug = global.tokenInfo.bySlug;
+      const tokenByTokenId = global.tokenInfo.byTokenId;
 
       const { baseCurrency = DEFAULT_PRICE_CURRENCY, isSensitiveDataHidden } = global.settings;
 
@@ -557,11 +559,11 @@ export default memo(
       const stakingState = currentAccountId ? selectAccountStakingState(global, currentAccountId) : undefined;
 
       return {
-        isViewMode: selectIsCurrentAccountViewMode(global),
+        isViewMode: selectIsCurrentAccountReadOnly(global),
         isLoading: isLoading && ACTIVE_STATES.has(state),
         isComplete: state === StakingState.StakeComplete,
         tokens,
-        tokenBySlug,
+        tokenByTokenId,
         apiError,
         initialAmount,
         restakeAmount,

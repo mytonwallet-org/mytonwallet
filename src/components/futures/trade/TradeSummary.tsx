@@ -5,7 +5,8 @@ import type { ApiPerpsPositionSide, ApiToken } from '../../../api/types';
 import { Big } from '../../../lib/big.js';
 import buildClassName from '../../../util/buildClassName';
 import { formatNumber, getIsCurrencySymbolAtStart } from '../../../util/formatNumber';
-import { getPerpsValueTone, MISSING_VALUE } from '../helpers/formatPerps';
+import { MISSING_VALUE } from '../../../util/formatNumber';
+import { getPerpsValueTone } from '../helpers/formatPerps';
 
 import useFontScale from '../../../hooks/useFontScale';
 
@@ -20,6 +21,7 @@ interface OwnProps {
   prevAmount?: string;
   /** Defaults to the symbol of `token` */
   currency?: string;
+  formatAmount?: (amount: string) => string;
   /** Shown above the amount, which then goes without its gray box */
   token?: ApiToken;
   /** Names the amount, as in "Profit and Loss" */
@@ -29,8 +31,6 @@ interface OwnProps {
   side?: ApiPerpsPositionSide;
   /** The amount is a profit or a loss, so it gets a plus or a minus */
   withSign?: boolean;
-  /** The amount is an estimate, so it gets "≈" */
-  isEstimated?: boolean;
   /** An unknown amount is left out instead of showing a dash */
   shouldHideMissingAmount?: boolean;
   className?: string;
@@ -46,12 +46,12 @@ function TradeSummary({
   amount,
   prevAmount,
   currency: currencyProp,
+  formatAmount,
   token,
   caption,
   label,
   side,
   withSign,
-  isEstimated,
   shouldHideMissingAmount,
   className,
 }: OwnProps) {
@@ -62,12 +62,22 @@ function TradeSummary({
   const isSymbolAtStart = getIsCurrencySymbolAtStart(currency);
   const isBoxed = !token;
 
-  // A long change, as in "$12,345.67 → ≈ $12,400.12", shrinks to fit the width, as on iOS
-  useLayoutEffect(updateFontScale, [amount, prevAmount, currency, withSign, isEstimated, isBoxed, updateFontScale]);
+  // A long change, as in "$12,345.67 → $12,400.12", shrinks to fit the width, as on iOS
+  useLayoutEffect(updateFontScale, [amount, prevAmount, currency, withSign, isBoxed, updateFontScale]);
 
-  function renderAmount(value: string) {
+  function formatAbsoluteAmount(value: string) {
+    return (formatAmount ?? formatNumber)(Big(value).abs().toFixed());
+  }
+
+  const amountText = amount !== undefined ? formatAbsoluteAmount(amount) : undefined;
+  const prevAmountText = prevAmount !== undefined ? formatAbsoluteAmount(prevAmount) : undefined;
+  const isPrevAmountShown = prevAmountText !== undefined && (
+    amountText === undefined || prevAmountText !== amountText || getSign(prevAmount!) !== getSign(amount!)
+  );
+
+  function renderAmount(value: string, text: string) {
     const sign = withSign ? getSign(value) : '';
-    const [wholePart, fractionPart] = formatNumber(Big(value).abs().toString()).split('.');
+    const [wholePart, fractionPart] = text.split('.');
     const prefix = `${sign}${isSymbolAtStart ? currency : ''}`;
 
     return (
@@ -85,18 +95,13 @@ function TradeSummary({
       {token && <TokenIcon token={token} size="xxx-large" className={styles.icon} />}
       {(amount !== undefined || !shouldHideMissingAmount) && (
         <div ref={amountRef} className={buildClassName(styles.amount, isBoxed && styles.amountBoxed, 'rounded-font')}>
-          {prevAmount !== undefined && (
+          {isPrevAmountShown && (
             <>
-              {renderAmount(prevAmount)}
+              {renderAmount(prevAmount!, prevAmountText)}
               <span className={styles.arrow}>→</span>
             </>
           )}
-          {amount !== undefined ? (
-            <>
-              {isEstimated && <span className={styles.symbol}>≈&nbsp;</span>}
-              {renderAmount(amount)}
-            </>
-          ) : MISSING_VALUE}
+          {amount !== undefined ? renderAmount(amount, amountText!) : MISSING_VALUE}
         </div>
       )}
       {caption && <div className={styles.caption}>{caption}</div>}

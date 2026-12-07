@@ -210,6 +210,7 @@ $seed_phrase_scam_warning: |
   Kendi fonlarınızı **yatırmayın**, çünkü kaybedebilirsiniz! Bu ve diğer dolandırıcılık yöntemleri hakkında daha fazla bilgi için %help_center_link%'mizi ziyaret edin.
 $help_center_prepositional: Bilgi Tabanımız
 Optional: Opsiyonel
+What went wrong?: Ne ters gitti?
 $send_token_symbol: "%symbol% gönder"
 Is it all ok?: Herşey tamam mı?
 Receiving Address: Alıcı adresi
@@ -477,11 +478,8 @@ $swap_cex_to_wallet_description: "%value% tutarını %time% içinde %blockchain%
 Exchange failed and coins were refunded to your wallet.: Takas başarısız oldu ve işlem tutarı cüzdanınıza iade edildi.
 Swap Expired: Takas işleminin süresi doldu
 Address for %blockchain% transfer: "%blockchain% aktarımının adresi"
-Cross-chain exchange provided by %provider%: "%provider% tarafından sağlanan cross-chain takası"
 $swap_cex_terms_of_use: kullanım şartları
 $swap_cex_privacy_policy: gizlilik politikası
-$swap_cex_aml_kyc_policy: AML/KYC
-AML/KYC Policy: AML/KYC Politikası
 $swap_cex_legal_message: "%terms% ve %policy%'yi kabul ederek devam edersiniz."
 $swap_cex_legal_message_with_aml: Devam ederek, %terms% ve %policy%'yi kabul etmiş olursunuz ve transferin %aml%'ye göre doğrulama tetikleyebileceğini anlarsınız.
 Password must contain %length% digits.: Parola %length% hane içermelidir.
@@ -628,6 +626,7 @@ Open %provider% to swap this pair in the browser.: Bu çifti tarayıcıda takas 
 Buy %token%: "%token% satın al"
 Open %provider%: "%provider% hizmetini aç"
 Cannot load widget: Widget yüklenemiyor
+Cannot open this page in the app: Bu sayfa uygulamada açılamıyor
 Explore: Keşfetmek
 $lockdown_mode_enabled_title: Kilit Modu Etkin
 $lockdown_mode_walletconnect_unavailable: "WalletConnect Kilit Modu'nda kullanılamaz. Kullanmak için Ayarlar > Gizlilik ve Güvenlik > Kilit Modu > Web Gezintisini Yapılandır bölümünde %app_name% için Kilit Modu'nu devre dışı bırakın."
@@ -873,6 +872,7 @@ $fee_details: |
   Ücreti ödemek için cüzdanınızdan %full_fee% hemen çekilmelidir. Bunun bir kısmı birkaç dakika içinde fazlalık olarak size %excess_symbol% **cinsinden** geri iade edilecektir.
 
   %chain_name% Blockchain’in çalışma prensibi şöyledir.
+$fee_details_reserve: "Bu işlemi göndermek için cüzdanınızda %full_fee% bulunmalıdır. Yalnızca nihai ücret alınır, kalan tutar cüzdanınızda kalır."
 Got It: Anladım
 Wallet: Cüzdan
 Trending: Trendler
@@ -912,10 +912,10 @@ $mint_action: Mint
 Burning: Yakma
 Burned: Yakıldı
 $burn_action: Yakma
-Perps Deposit: Perps yatırma
-$perps_deposit_action: Perps yatırma
-Perps Withdrawal: Perps çekme
-$perps_withdraw_action: Perps çekme
+Futures Deposit: Vadeli işlemlere yatırma
+$futures_deposit_action: Vadeli işlemlere yatırma
+Futures Withdrawal: Vadeli işlemlerden çekme
+$futures_withdraw_action: Vadeli işlemlerden çekme
 Updating Address: Adres güncelleniyor
 Updated Address: Adres güncellendi
 $update_address_action: Adres güncelleme
@@ -1336,9 +1336,8 @@ Top Address: Ana Adres
 Highest-Balance Address: En Yüksek Bakiyeli Adres
 3 Highest-Balance Addresses: En Yüksek Bakiyeli 3 Adres
 3 Top Addresses: İlk 3 Adres
-Action Buttons: İşlem Düğmeleri
 Collectibles Section: Koleksiyon Bölümü
-$settings_wallet_card_description: Cüzdan kartınızda görünenleri ve işlem düğmelerinin gösterilip gösterilmeyeceğini özelleştirin.
+$settings_wallet_card_description: Cüzdan kartınızda görünenleri özelleştirin.
 Retry: Tekrar dene
 $agent_chat_running: Arka planda çalışıyor
 $agent_connection_interrupted: Asistan bağlantısı kesildi. Tekrar deneyin.
@@ -1414,6 +1413,10 @@ $agent_hint_staking_options_title: Staking seçenekleri
 $agent_hint_staking_options_prompt: Hangi staking seçenekleri var?
 $agent_hint_multisend_title: Birden fazla kişiye gönder
 $agent_hint_multisend_prompt: Birden fazla kişiye nasıl gönderirim?
+$agent_hint_tips_title: Cüzdan ipuçları
+$agent_hint_tips_prompt: Cüzdanı kullanmak için birkaç ipucu ver
+$agent_hint_fun_fact_title: Eğlenceli bilgi
+$agent_hint_fun_fact_prompt: Kripto hakkında eğlenceli bir bilgi anlat
 $agent_hint_action_swap_title: Token takas et
 $agent_hint_action_send_title: Kripto gönder
 $agent_hint_action_stake_title: Staking'e başla
@@ -1439,7 +1442,6 @@ $agent_dictation_microphone_denied_browser: "Dikte etmek için tarayıcının ay
 $agent_dictation_microphone_denied_system: "Dikte etmek için sistem ayarlarından mikrofon erişimine izin verin."
 $agent_dictation_hold_hint: "Dikte etmek için basılı tutun. Eller serbest kayıt için yukarı kaydırın."
 $agent_dictation_too_short: "Çok kısa. Konuşurken basılı tutun."
-$agent_dictation_slide_to_cancel: "İptal etmek için sola kaydırın"
 $agent_dictation_deleted: "Kayıt silindi"
 $agent_error_invalid_response: Asistanın yanıtı okunamadı. Lütfen tekrar deneyin.
 $agent_error_update_required: Devam etmek için uygulamayı güncelleyin.
@@ -1626,7 +1628,6 @@ App Icon: Uygulama simgesi
 Rounded Toolbars: Yuvarlatılmış araç çubukları
 Toolbar: Araç çubuğu
 Toolbars: Araç Çubukları
-Shared Background: Ortak arka plan
 Side Gutters: Yan boşluklar
 Gradient Navigation Bar: Gradyan gezinme çubuğu
 Tokens on Home Screen: Ana ekrandaki tokenlar
@@ -2128,7 +2129,6 @@ $dapp_identity_not_confirmed: Uygulamanın kimliği **doğrulanmadı**.
 "Fiat": "İtibari"
 "Stocks": "Hisseler"
 "Popular Currencies": "Popüler Para Birimleri"
-"Cross-chain Provider": "Zincirler Arası Sağlayıcı"
 "Min": "Min."
 Ruble: Ruble
 $token_price_value: "Fiyat: %value%"
@@ -2209,6 +2209,10 @@ $perps_open_interest_hint: "Bu vadeli işlem piyasasında şu anda açık olan s
 "$perps_closing_value_hint": "Pozisyonunuz likide edildikten sonra kalan tutar. Likidasyonun sonucuna bağlı olarak bu tutar yatırdığınızdan daha az veya sıfır olabilir."
 "$perps_fees_hint": "Bu işlem için alınan toplam ücretler. İşleme bağlı olarak alım satım, takas ve ağ ücretlerini içerebilir."
 "$perps_liquidation_price_hint": "Pozisyonunuzu açık tutmaya yetecek fon bulunmadığı için otomatik olarak kapatılabileceği tahmini fiyat."
+"Max. Slippage": "Maks. kayma"
+"$perps_max_slippage_hint": "İşlem fiyatının yukarıdaki fiyattan ne kadar farklı olabileceği. Fiyat daha fazla değişirse emir gerçekleşmez."
+"$perps_slippage_receipt_hint": "İşlem fiyatının onayladığınız %price% fiyatından ne kadar farklı olduğu. Eksi, fiyatın sizin için daha kötü olduğu anlamına gelir."
+"$perps_near_liquidation": "%asset% fiyatı %price% likidasyon fiyatına yakın. Bu fiyata ulaşırsa pozisyon otomatik olarak kapanır ve yatırdığınız parayı kaybedebilirsiniz."
 "$perps_leverage_disclaimer": "Daha yüksek kaldıraç, olası kâr ve zararları artırır. Pozisyonunuzun aleyhine küçük bir fiyat değişikliği bile pozisyonun otomatik olarak kapanmasına neden olabilir."
 
 "Open Position": "Pozisyon aç"
@@ -2235,7 +2239,6 @@ $perps_open_interest_hint: "Bu vadeli işlem piyasasında şu anda açık olan s
 "$perps_edit_long": "%asset% uzun pozisyonunu düzenle"
 "$perps_edit_short": "%asset% kısa pozisyonunu düzenle"
 "Current:": "Mevcut:"
-"Liquidation": "Likidasyon"
 "You Pay or Receive": "Ödersiniz veya alırsınız"
 "Reset to Current Amount": "Mevcut tutara sıfırla"
 "Network Fee": "Ağ ücreti"
@@ -2247,6 +2250,7 @@ $perps_open_interest_hint: "Bu vadeli işlem piyasasında şu anda açık olan s
 "Current Value": "Mevcut değer"
 "Closing Value": "Kapanış değeri"
 "Entry / Exit Price": "Giriş / çıkış fiyatı"
+"Time in Position": "Pozisyon süresi"
 "Entry / Liquidation Price": "Giriş / likidasyon fiyatı"
 "You Paid": "Ödediniz"
 "You Received": "Aldınız"
@@ -2264,6 +2268,7 @@ $perps_open_interest_hint: "Bu vadeli işlem piyasasında şu anda açık olan s
 "$perps_liquidated_message": "Piyasa fiyatı likidasyon fiyatına ulaştı ve zarara yol açtı."
 
 "Open Positions": "Açık pozisyonlar"
+"My Positions": "Pozisyonlarım"
 "Show All Positions": "Tüm pozisyonları göster"
 "Futures": "Vadeli işlemler"
 "Futures Market": "Vadeli işlem piyasası"
@@ -2280,15 +2285,24 @@ $perps_open_interest_hint: "Bu vadeli işlem piyasasında şu anda açık olan s
 "PerpsReviewChanged": "Emir değişti. Geri dönüp tekrar inceleyin."
 "PerpsInsufficientUsdc": "Köprü ücreti dahil, Arbitrum üzerinde yeterli USDC yok."
 "EvmUserOperationMismatch": "Gas ödemesi bu işlemle eşleşmiyor."
-"PerpsInsufficientBalance": "İşlem ücretleri dahil, Hyperliquid bakiyenizde yeterli USDC yok."
+"EvmUserOperationPending": "İşlem gönderildi, ancak sonucu henüz bilinmiyor. Tekrar göndermeyin: birkaç dakika sonra geçmişi kontrol edin."
+"EvmGaslessFeeAboveLimit": "Ağ ücreti şu anda bu token ile ödenemeyecek kadar yüksek. Daha sonra tekrar deneyin."
+"PerpsInsufficientBalance": "İşlem ücretleri dâhil, vadeli işlem bakiyende yeterli USDC yok."
+"PerpsInsufficientDeposit": "Yatırmak için bu tokendan yeterli yok."
 "PerpsMarketNeedsUnifiedAccount": "Bu piyasa, mevcut Hyperliquid hesap türünüzle cüzdanınızdan fonlanamaz."
 "PerpsRequiresMultichainWallet": "İşleme başlamak için çok zincirli (multichain) bir cüzdana geçin veya yeni bir tane oluşturun."
+"$perps_wallet_multichain_needed": "Çok zincirli cüzdan gerekli"
+"$perps_wallet_multichain_message": "Cüzdan değiştirin veya yeni bir tane oluşturun."
+"$perps_wallet_view_only": "Salt okunur cüzdan"
+"$perps_wallet_switch": "Değiştir"
 "PerpsSwitchesToUnifiedAccount": "Bu emir Hyperliquid hesabınızı da Unified moduna geçirir; böylece tek bir USDC bakiyesi tüm piyasaları karşılar."
 "PerpsAmountTooSmall": "Bu tutar piyasanın alt sınırının altında."
-"$perps_minimum_amount": "Minimum tutar: %amount% USDC."
+"$perps_minimum_amount": "Minimum tutar: %amount% %symbol%."
 "$perps_minimum_reduction": "Köprü ücretini karşılamak için tutarı %amount% USDC'den fazla azaltın."
-"$perps_required_balance": "Gerekli: %required% USDC (ücretler dahil). Hyperliquid'de kullanılabilir bakiye: %available% USDC."
-"$perps_available_balance": "Hyperliquid'de kullanılabilir bakiye: %available% USDC. İşlem ücretleri için pay bırakmak üzere tutarı azaltın."
+"$perps_required_balance": "Gerekli: ücretler dâhil %required% USDC. Vadeli işlem bakiyesinde kullanılabilir: %available% USDC."
+"$perps_available_balance": "Vadeli işlem bakiyesinde kullanılabilir: %available% USDC. İşlem ücretlerine pay bırakmak için tutarı azalt."
+"$perps_required_deposit": "Gerekli: %required% %symbol%. Kullanılabilir: %available% %symbol%."
+"$perps_available_deposit": "Kullanılabilir: %available% %symbol%."
 "PerpsUnchanged": "Pozisyonu güncellemek için farklı bir tutar girin."
 "PerpsPositionChanged": "Bu pozisyon değişti. Yenileyip tekrar deneyin."
 "PerpsPositionExists": "Bu piyasada zaten bir pozisyonunuz var. Mevcut pozisyonu düzenleyin."
@@ -2304,13 +2318,13 @@ $perps_open_interest_hint: "Bu vadeli işlem piyasasında şu anda açık olan s
 "PerpsFeesAtExecution": "Ücretler gerçekleşme anında kesinleşir"
 "PerpsWithdrawalPending": "Pozisyon güncellendi ancak USDC çekimi tamamlanmadı. Emri tekrar göndermeyin."
 "PerpsOperationStatus": "Emir durumu"
-"PerpsExecutionUnknown": "Sonuç henüz doğrulanmadı. Başka bir işlem yapmadan önce yenileyip pozisyonunuzu ve transferi kontrol edin."
+"PerpsExecutionUnknown": "Sonuç henüz doğrulanmadı. Başka bir işlem yapmadan önce pozisyonunuzu ve transferi kontrol edin."
 "PerpsProcessing": "Emriniz işleniyor. Köprü transferi ve mutabakat birkaç dakika sürebilir."
 "PerpsCompleted": "Emir tamamlandı"
 "PerpsReconciled": "Hesabınız yenilendi. Gerçekleşme kaydı hazır olduğunda işlem ayrıntıları görünecek."
 
 PerpsWithdrawReleased: "Serbest kalan fonları çek"
-PerpsWithdrawDescription: "Kullanılabilir USDC’yi Hyperliquid’den Arbitrum üzerindeki bu cüzdana aktarın. 0,20 USDC yönlendirme ücreti uygulanır."
+"PerpsWithdrawDescription": "Vadeli işlem bakiyendeki kullanılabilir USDC’yi Arbitrum ağındaki bu cüzdana aktar. Aktarım ücreti 0,20 USDC’dir."
 PerpsPartialFill: "Emir kısmen gerçekleşti. Gerçekleşen tutar aşağıdadır; başka bir emir vermeden önce mevcut pozisyonunuzu inceleyin."
 
 Receiver %blockchain% Address: Alıcı %blockchain% Adresi
@@ -2333,7 +2347,7 @@ Could not save the image. Please try again.: Görsel kaydedilemedi. Lütfen tekr
 "$perps_funding_usdc": "Pozisyon açmak için Arbitrum’da en az %minUSDC% USDC gerekir."
 "$perps_funding_usdc_increase": "Bu pozisyonu artırmak için Arbitrum’da en az %minUSDC% USDC gerekir."
 "PerpsFundingGasTitle": "Ücret için yeterli ETH yok"
-"$perps_funding_gas": "Arbitrum’daki ücretler ETH ile ödenir. %feeETH% ETH (~%feeFiat%) alın."
+"$perps_funding_gas": "Arbitrum’daki ücretler ETH ile ödenir. %feeETH% ETH (%feeFiat%) alın."
 "Not Enough Funds": "Yetersiz bakiye"
 "Unsupported Token": "Desteklenmeyen token"
 "PerpsReviewUpdated": "Fiyatlar güncellendi. Onaylamadan önce emri tekrar inceleyin."
@@ -2354,8 +2368,10 @@ Could not save the image. Please try again.: Görsel kaydedilemedi. Lütfen tekr
 "PerpsBridgeFee": "Köprü ücreti"
 "PerpsFirstWithdrawalFee": "İlk çekim ücreti"
 "PerpsTotalFees": "Toplam USDC ücretleri"
-"PerpsFeeEstimateHint": "≈ ile işaretli ücretler tahminidir ve gerçekleşme anında değişebilir. Arbitrum ağ ücreti ayrıca ETH olarak ödenir."
+"PerpsFeeEstimateHint": "Ücretler tahminidir ve gerçekleşme anında değişebilir. Arbitrum ağ ücreti ayrıca ETH olarak ödenir."
 "PerpsUnallocatedCollateral": "Ayrılmamış teminat"
+"PerpsReviewPositionSizeHint": "Kaldıraç dikkate alındığında pozisyonunuzun toplam değeri.\n\nÖrneğin, %leverage%x kaldıraçla %collateral% yatırırsanız pozisyon büyüklüğünüz %position_size% olur.\n\nNihai büyüklük biraz farklı olabilir: piyasa büyüklüğü yuvarlar ve emri güncel fiyattan gerçekleştirir."
+"PerpsPositionSizeEstimateHint": "Pozisyon büyüklüğü tahminidir. Piyasa emir büyüklüğünü yuvarlar, bu yüzden nihai pozisyon büyüklüğü farklı olabilir."
 "PerpsUnallocatedCollateralHint": "Piyasanın işlem büyüklüğüne yuvarlama, bir miktar USDC’yi pozisyon dışında bırakabilir. Bu fonlar vadeli işlem hesabınızda kalır; ücret değildir."
 "PerpsOnboardingTitle": "Vadeli işlemler\n%app_name% içinde!"
 "PerpsOnboardingDescription": "Birkaç dokunuşla long veya short açın."
@@ -2401,8 +2417,6 @@ Liked: Beğenildi
 Disliked: Beğenilmedi
 $agent_feedback_liked_toast: "Asistan daha çok böyle yanıt verecek."
 $agent_feedback_disliked_toast: "Asistanı geliştirmek için bunu inceleyeceğiz."
-$agent_voice_pause: "Kaydı duraklat"
-$agent_voice_resume: "Kayda devam et"
 $agent_message_copied: Mesaj kopyalandı.
 $agent_copied: "Kopyalandı."
 $agent_news_empty: "Henüz haber yok"
@@ -2413,28 +2427,30 @@ $agent_chats_unavailable: "Sohbetler yüklenemedi"
 "PerpsBalanceWithdrawalTitle": "Cüzdana çek"
 "PerpsWithdrawalFromHyperliquid": "Hyperliquid’den"
 "PerpsWithdrawalToWallet": "Arbitrum cüzdanına"
+"PerpsWithdrawalDestinationWallet": "Cüzdana"
+"PerpsWithdrawalComplete": "Çekim tamamlandı"
+"PerpsWithdrawalInWallet": "%amount% Arbitrum’daki cüzdanınızda."
 "PerpsBalanceWithdrawalNote": "USDC birkaç dakika içinde Arbitrum cüzdanınıza ulaşır. Çekimin gazını karşılamak için 0,03 USDC Hyperliquid’de kalır."
-"PerpsBalanceWithdrawalUpdated": "Hyperliquid bakiyeniz değişti. Onaylamadan önce çekimi tekrar inceleyin."
+"PerpsBalanceWithdrawalUpdated": "Vadeli işlem bakiyen değişti. Onaylamadan önce tutarı kontrol et."
 "PerpsWithdrawalStatus": "Çekim durumu"
 "PerpsWithdrawalCompleted": "Çekim gönderildi"
 "PerpsWithdrawalOnItsWay": "USDC’niz Arbitrum cüzdanınıza doğru yolda. Bu birkaç dakika sürebilir."
 "PerpsWithdrawalProcessing": "Çekiminiz işleniyor. Köprü transferi birkaç dakika sürebilir."
-"PerpsWithdrawalUnknown": "Sonuç henüz doğrulanmadı. Başka bir işlem yapmadan önce Hyperliquid bakiyenizi ve cüzdanınızı kontrol edin."
-"PerpsAcknowledgeWithdrawalUnknown": "Çekim hâlâ tamamlanabilir. Önce Hyperliquid bakiyenizi ve cüzdanınızı kontrol edin. Yeni emirlere izin vermek çekimi iptal etmez."
-"PerpsNothingToWithdraw": "Şu anda Hyperliquid bakiyenizden çekilecek bir tutar yok."
-"PerpsWithdrawalRejected": "Hyperliquid bu çekimi reddetti. USDC’niz Hyperliquid bakiyenizde kalır."
+"PerpsWithdrawalUnknown": "Sonuç henüz doğrulanmadı. Devam etmeden önce vadeli işlem bakiyeni ve cüzdanını kontrol et."
+"PerpsAcknowledgeWithdrawalUnknown": "Çekim hâlâ tamamlanabilir. Önce vadeli işlem bakiyeni ve cüzdanını kontrol et. Yeni emirlere izin vermek çekimi iptal etmez."
+"PerpsNothingToWithdraw": "Şu anda vadeli işlem bakiyenden çekebileceğin bir tutar yok."
+"PerpsWithdrawalRejected": "Hyperliquid bu çekimi reddetti. USDC’n vadeli işlem bakiyende kalır."
+"PerpsWithdrawalLeftOnBalance": "Fonlarınız vadeli işlem bakiyenizde kaldı."
 "View your assets and activity": "Varlıklarınızı ve etkinliklerinizi görüntüleyin"
 "Ask AI and follow the news": "Yapay zekâya sorun ve haberleri takip edin"
 $underlying_stock: '%symbol% hissesi'
-$agent_support_requested: "Destek istediniz. Bir temsilci genellikle birkaç dakika içinde burada yanıt verecek"
+$agent_support_requested: "Bir temsilci birkaç dakika içinde yanıt verecek"
 $agent_support_operator_joined: "Destek sohbete katıldı: %name%"
-$agent_support_closed_operator: "Destek talebi kapattı. Bundan sonra asistan yanıt verecek"
+$agent_support_closed_operator: "Talebiniz kapatıldı"
 $agent_support_closed_inactivity: "Talep, 48 saat boyunca yanıt gelmediği için kapatıldı. Bundan sonra asistan yanıt verecek"
-$agent_support_waiting: "Destek · temsilci bekleniyor"
-$agent_support_with_operator: "Destek · %name%"
+$agent_support_waiting: "Temsilci bekleniyor"
 $agent_support_label: "Destek"
-$agent_support_badge: "%app_name% Destek"
-$agent_support_placeholder: "Desteğe mesaj"
+$agent_support_placeholder: "Mesaj"
 "PerpsStoryFinaleTitle": "Vadeli işlemleri denemeye hazır mısınız?"
 "PerpsStoryFinaleBody": "Bir piyasa seçin, pozisyon açın ve doğrudan %app_name% üzerinden takip edin!"
 "PerpsStoryViewMarkets": "Piyasaları Gör"
@@ -2442,7 +2458,14 @@ Unlink Wallet: Cüzdanın bağlantısını kaldır
 Confirm Unlinking: Bağlantıyı Kaldırmayı Onayla
 Domain Unlinked: Alan adının bağlantısı kaldırıldı
 Drag here to add to the toolbar: Araç çubuğuna eklemek için buraya sürükleyin
-$toolbar_settings_hint: Çubukları yeniden düzenlemek için bir düğmeyi basılı tutup sürükleyin. Araç çubuğunun dışına sürüklenen düğme kaldırılır; hesap düğmesi ise üst çubuğa taşınır.
+Switch Wallet: Cüzdan değiştir
+"Awaiting Resolution": "Sonuç bekleniyor"
+"shares": "pay"
+"Minimum": "Minimum"
+"End Date": "Bitiş tarihi"
+"Options": "Seçenekler"
+"Closed": "Kapalı"
+$toolbar_settings_hint: Bir düğmeyi yerleştirmek için ona, kaldırmak için − işaretine dokunun. Bir düğmeyi istediğiniz yere koymak için sürükleyin.
 $toolbar_full_title: Araç çubuğu dolu
 $toolbar_full_hint: Yenisini eklemek için bir düğmeyi kaldırın
 $send_only_chain_and_token: Bu adrese yalnızca %symbol%, %tokenSymbol% veya diğer %chain% tabanlı varlıkları gönderin. Diğer tokenlar kaybolur.
@@ -2473,13 +2496,12 @@ $agent_dictation_microphone_denied_device: "Dikte etmek için cihaz ayarlarında
 "PerpsOrderNotPlaced": "Emir verilmedi. Bunun için aktarılan USDC Hyperliquid bakiyenizde kalır."
 $agent_feedback_support_liked_toast: "Teşekkürler! Değerlendirmeniz destek ekibine iletilecek."
 $agent_feedback_support_disliked_toast: "Destek ekibi bu yanıtı inceleyecek."
-$agent_support_request_message: "Bir insanla konuşmak istiyorum"
 $agent_support_contact: "Destekle iletişime geç"
 $agent_support_confirm_title: "Bir operatör çağrılsın mı?"
-$agent_support_confirm_text: "Bir destek operatörü bu sohbeti ve cüzdan adreslerinizi görecek ve buradan yanıt verecek."
-$agent_support_confirm_text_no_wallet: "Bir destek operatörü bu sohbeti görecek ve buradan yanıt verecek."
+$agent_support_confirm_text: "Bir destek operatörü bu sohbeti, cüzdan adreslerinizi ve uygulamanın son hata kodlarını görecek ve bu sohbetten yanıt verecek."
+$agent_support_confirm_text_no_wallet: "Bir destek operatörü bu sohbeti ve uygulamanın son hata kodlarını görecek ve bu sohbetten yanıt verecek."
 $agent_support_confirm_action: "Çağır"
-$agent_support_rate_limited: "Bugün destekle zaten üç kez iletişime geçtiniz. Yarın tekrar deneyin veya Telegram’da @mysupport hesabına yazın."
+$agent_support_rate_limited: "Bugün destekle çok fazla kez iletişime geçtiniz. Yarın tekrar deneyin veya Telegram’da @mysupport hesabına yazın."
 $agent_news_digests_empty: "Henüz özet yok"
 $agent_news_view_all: "Tüm haberler"
 $agent_news_view_digests: "Özetler"
@@ -2496,6 +2518,249 @@ $biometric_recovery_failed: "Biyometri ayarlanamadı. Ayarlar > Güvenlik bölü
 "$perps_leverage_value": "Kaldıraç %value%"
 "$perps_edit_action": "Düzenle"
 "PerpsRequiresOwnWallet": "İşleme başlamak için kendi cüzdanınıza geçin veya yeni bir tane oluşturun."
+$system_update_banner_title: "%os% güncelleme zamanı"
+$system_update_banner_description: "Cüzdanınızı korumaya yardımcı olmak için sisteminizi güncelleyin"
+$system_update_title: "%os% sistemini güncelleyin"
+$system_update_description: "Cüzdanınızın güvenliği cihazınıza bağlıdır. Apple, sistemdeki güvenlik açıklarını güncellemelerle giderir. Bunları yükleyene kadar cihazınız bilinen açıklara karşı savunmasız kalır."
+$system_update_steps_description: "Ayarlar’da Genel → Yazılım Güncelleme bölümüne gidin."
+$system_update_macos_steps_description: "Sistem Ayarları’nda Genel → Yazılım Güncelleme bölümüne gidin."
+$system_update_how_update: "Nasıl güncellerim?"
+$system_update_wallet_safe: "Cüzdanımı nasıl güvende tutarım?"
+$system_update_update_now: "Şimdi Güncelle"
+$system_update_recent_attacks: "Son iPhone saldırıları hakkında bilgi al"
+$agent_support_contact_message: "Destekle iletişime geç."
+$agent_support_chat_title: "Destek"
+"Lost access to Telegram?": "Telegram’a erişiminizi mi kaybettiniz?"
+"Remove 2FA": "2FA’yı kaldır"
+"Your recovery phrase can remove Telegram confirmation. It takes 14 days.": "Kurtarma ifadenizle Telegram onaylarını kaldırabilirsiniz. Bu işlem 14 gün sürer."
+"The 14-day wait is fixed by the blockchain.": "14 günlük bekleme süresi blok zinciri tarafından belirlenir."
+"Sending is paused while you wait.": "Bekleme süresince gönderimler duraklatılır."
+"Progress lives on the blockchain. Come back on any device.": "Durum blok zincirinde saklanır. Herhangi bir cihazdan devam edebilirsiniz."
+"Start Removal": "Kaldırmayı başlat"
+"Removal Started": "Kaldırma başlatıldı"
+"Nothing is needed from you until the wait is over.": "Bekleme süresi bitene kadar bir şey yapmanız gerekmiyor."
+"Ready": "Hazır"
+"Ready to Finish": "Tamamlanmaya hazır"
+"The 14-day wait is over. Confirm once more and Telegram confirmation is gone.": "14 günlük bekleme süresi sona erdi. Telegram onaylarını kaldırmak için bir kez daha onaylayın."
+"Request sent": "İstek gönderildi"
+"Funds stay locked for 14 days": "Fonlar 14 gün boyunca kilitli kalır"
+"Unlocks %date%": "Kilit açılma tarihi: %date%"
+"The wait is over": "Bekleme süresi sona erdi"
+"%time% left": "Kalan süre: %time%"
+"Less than a minute": "Bir dakikadan az"
+"Come back and confirm": "Geri dönüp onaylayın"
+"Removal is not automatic - you finish it here": "Kaldırma otomatik değildir — işlemi burada tamamlayın"
+"Finish Removal": "Kaldırmayı tamamla"
+"Stop Removal, Keep 2FA": "Durdur, 2FA’yı koru"
+"Removal Stopped": "Kaldırma durduruldu"
+"Telegram confirmation stays on, and sending works again.": "Telegram onayları etkin kalır ve gönderimler yeniden kullanılabilir."
+"You can start the removal over on %date%.": "Kaldırmayı %date% tarihinde yeniden başlatabilirsiniz."
+"Did not start this removal? Someone else has your recovery phrase - move your funds to a wallet with a new one.": "Bu kaldırmayı siz başlatmadıysanız başka biri kurtarma ifadenizi biliyor. Fonlarınızı yeni bir kurtarma ifadesine sahip bir cüzdana taşıyın."
+"Create a New Wallet": "Yeni cüzdan oluştur"
+"2FA Removed": "2FA kaldırıldı"
+"Your wallet works with the passcode and recovery phrase again.": "Cüzdanınız yeniden erişim kodu ve kurtarma ifadesiyle çalışır."
+"Transfers, swaps and staking work as usual.": "Transferler, takaslar ve staking her zamanki gibi çalışır."
+"You can connect Telegram again at any time from Security settings.": "Güvenlik ayarlarından Telegram’ı istediğiniz zaman yeniden bağlayabilirsiniz."
+"Continuing starts the 14-day wait.": "Devam ettiğinizde 14 günlük bekleme süresi başlar."
+"Continuing unlinks your Telegram account and ends the second factor.": "Devam ettiğinizde Telegram hesabınızın bağlantısı kesilir ve ikinci faktör kaldırılır."
+"Continuing stops the countdown. Starting over becomes available in 24 hours.": "Devam ettiğinizde geri sayım durur. 24 saat sonra yeniden başlayabilirsiniz."
+"Stop Removal": "Kaldırmayı durdur"
+"More Info": "Daha fazla bilgi"
+"Back to Wallet": "Cüzdana dön"
+"Someone started removing your 2FA": "Birisi 2FA’nızı kaldırmayı başlattı"
+"2FA Removal in Progress": "2FA kaldırılıyor"
+"2FA Removal Almost Ready": "2FA kaldırma neredeyse hazır"
+"Completes %date%. Nothing is needed from you until then.": "%date% tarihinde sona erer. O zamana kadar bir şey yapmanız gerekmiyor."
+"The 14-day wait is over - finish it to unlink Telegram.": "14 günlük bekleme süresi sona erdi — Telegram bağlantısını kesmek için kaldırmayı tamamlayın."
+"Completes %date%. If this was not you, your recovery phrase is compromised - stop it now and move your funds to a new wallet.": "%date% tarihinde sona erer. Bunu siz başlatmadıysanız kurtarma ifadeniz ele geçirilmiştir. Kaldırmayı durdurun ve fonlarınızı yeni bir cüzdana taşıyın."
+"The wait is over and it can be finished at any moment. If this was not you, stop it now and move your funds to a new wallet.": "Bekleme süresi sona erdi ve kaldırma her an tamamlanabilir. Bunu siz başlatmadıysanız şimdi durdurun ve fonlarınızı yeni bir cüzdana taşıyın."
+"$mfa_recovery_not_confirmed": "Sonuç doğrulanamadı. Yeniden denemeden önce kurtarma durumunu kontrol edin."
+"State Unavailable": "Durum kullanılamıyor"
+"The 2FA service did not answer. Check your connection and try again.": "2FA hizmeti yanıt vermedi. Bağlantınızı kontrol edip tekrar deneyin."
+
+Service provided by %provider%: "Hizmet %provider% tarafından sağlanır"
+Don't show again: "Bir daha gösterme"
+$provider_terms_consent: "%terms% kabulünü içerir."
+$provider_terms_extended: "Genişletilmiş şartların ve politikaların"
+Provider: "Sağlayıcı"
+Third-Party Provider Terms: "Üçüncü Taraf Sağlayıcı Şartları"
+$swap_cex_legal_message_with_aml_screening: "Devam ederek, %terms% ve %policy%'yi kabul etmiş olursunuz ve transfer adreslerinin %aml% uyarınca işaretlenmiş adres listeleriyle karşılaştırılabileceğini anlarsınız."
+$swap_cex_aml_screening_with_provider: "%provider% Risk ve Uyumluluk kuralları"
 $agent_dictation_release_to_stop: "Durdurmak için bırakın"
 $agent_dictation_release_to_cancel: "İptal etmek için bırakın"
 $agent_dictation_release_to_send: "Göndermek için bırakın"
+$agent_support_confirm_separate_chat_text: "Bir destek operatörü cüzdan adreslerinizi ve uygulamanın son hata kodlarını görecek ve ayrı bir sohbette yanıt verecek."
+$agent_support_confirm_separate_chat_text_no_wallet: "Bir destek operatörü uygulamanın son hata kodlarını görecek ve ayrı bir sohbette yanıt verecek."
+Toolbars and Buttons: Çubuklar ve düğmeler
+Top Bar: Üst çubuk
+Under the Card: Kartın altında
+Bottom Bar: Alt çubuk
+Not Added: Eklenmedi
+$put_under_card: Kartın altına
+To the Bottom Bar: Alt çubuğa
+No Room: Yer yok
+On the Left: Solda
+On the Right: Sağda
+$card_actions_full_title: Kartın altında yer yok
+$search_request_blocked_by_security_policy: "Bu istek güvenlik politikası nedeniyle işlenemiyor"
+"Futures Balance": "Vadeli İşlem Bakiyesi"
+"$perps_funding_not_enough": "yetersiz"
+"PerpsBalanceHint": "Vadeli işlem hesabınızdaki kullanılabilir USDC. Bu bakiye hiçbir pozisyonda kullanılmaz. Yeni işlemler açmak için kullanabilir veya çekebilirsiniz."
+$agent_digest_more_below:
+  oneValue: "ve %count% haber daha — akışta aşağıda"
+  otherValue: "ve %count% haber daha — akışta aşağıda"
+$agent_news_all_caught_up: "🎉 Tüm yenileri okudunuz"
+$news_explore: "Kripto haberleri ve özetler"
+"PerpsAddingAmount": "%amount% ekleniyor"
+"PerpsAddingToBalance": "Vadeli işlem bakiyesine, genellikle birkaç dakika içinde."
+"PerpsRiskDisclosure": "Risk Disclosure"
+"PerpsRiskDisclosureDescription": "Trading futures with leverage involves risk. Your position may be liquidated, and you could lose the entire amount you put in."
+"PerpsRiskDisclosureUnderstand": "I understand the risks."
+"PerpsRiskDisclosureUSPerson": "I confirm that I am not a U.S. Person (as defined in Regulation S under the U.S. Securities Act of 1933), nor am I located in the United States, or acting on behalf of or for the account or benefit of a U.S. Person."
+"$perps_status_close_only": "Vadeli işlemler bölgenizde sınırlı"
+"$perps_status_restricted": "Vadeli işlemler bölgenizde kullanılamıyor"
+"PerpsRegionCloseOnly": "Bölgenizde pozisyon açmak ve pozisyonları artırmak kullanılamıyor. Yine de pozisyonları kapatabilir ve para çekebilirsiniz."
+"PerpsRegionRestricted": "Bölgenizde vadeli işlem yapmak kullanılamıyor. Yine de Vadeli İşlem Bakiyenizi çekebilirsiniz."
+"PerpsBalance": "Vadeli işlem bakiyesi"
+"PerpsBalanceHelp": "Vadeli işlem hesabındaki kullanılabilir USDC. Açık pozisyonlarda kullanılmaz. Yeni işlemler açmak için kullanabilir veya çekebilirsin."
+"PerpsTooLittleToWithdraw": "Çekim için bakiye yetersiz"
+"PerpsTooLittleToWithdrawHelp": "Çekim için bakiye 0,25 USDC’nin üzerinde olmalı. Çekim ücreti 0,23 USDC: 0,2 köprü ücreti ve 0,03 gas ücreti. İlk çekim daha pahalıdır: buna tek seferlik bir ücret eklenir."
+"PerpsPositionSizeApproximation": "Nihai büyüklük biraz farklı olabilir: piyasa büyüklüğü yuvarlar ve emri güncel fiyattan gerçekleştirir."
+"PerpsFromBalance": "Vadeli işlem bakiyesinden"
+"PerpsWithdrawalAuthorization": "Vadeli işlem bakiyesinden cüzdana çek"
+"PerpsWithdrawalBridgeHelp": "USDC’yi Arbitrum ağındaki cüzdanına aktarma ücreti. Gas ücretini karşılamak için vadeli işlem bakiyende ayrıca 0,03 USDC kalır."
+"PerpsReceiveToken": "%token% al"
+"PerpsViewOnlyTitle": "Salt görüntüleme cüzdanı"
+"PerpsViewOnlyDescription": "İşlem yapmak için bu cüzdanı içe aktar veya kendi cüzdanına geç."
+"PerpsSwitchWalletTitle": "Çok zincirli cüzdan gerekli"
+"PerpsSwitchWalletDescription": "Başka bir cüzdana geç veya yeni bir cüzdan oluştur."
+"PerpsDataOutdated": "Veriler güncellenemedi"
+"PerpsDataOutdatedDescription": "İşlemler ve çekimler duraklatıldı."
+"$perps_saved_at": "Kaydedildi: %date%"
+"PerpsWithdrawalFailedTitle": "Çekim başarısız"
+"$perps_withdrawal_failed_status": "%amount% vadeli işlem bakiyene geri döndü."
+"PerpsWithdrawalNotConfirmedTitle": "Çekim henüz doğrulanmadı"
+"PerpsWithdrawalNotConfirmedDescription": "Tekrar çekim yapmadan önce durumu yenile."
+"PerpsWithdrawalTakingLonger": "Çekim normalden uzun sürüyor"
+"PerpsWithdrawalUsuallyArrives": "Genellikle birkaç dakika içinde ulaşır."
+"$perps_withdrawing": "%amount% çekiliyor"
+"$perps_withdrawal_still_on_way": "%amount% hâlâ cüzdanına aktarılıyor."
+"PerpsPositionNotConfirmedTitle": "Pozisyon henüz doğrulanmadı"
+"PerpsPositionNotConfirmedDescription": "İşlem yapmadan önce durumu yenile."
+"$perps_adding": "%amount% ekleniyor"
+"PerpsAddingDescription": "Vadeli işlem bakiyene genellikle birkaç dakika içinde ulaşır."
+"$perps_opening_status": "%position% açılıyor"
+"$perps_opening_description": "%amount% · Birkaç dakika sürebilir."
+"$perps_open_failed_status": "%position% açılamadı"
+"$perps_toast_opening": "%position% açılıyor"
+"$perps_toast_opened": "%position% açıldı"
+"$perps_toast_closing": "%position% kapatılıyor"
+"$perps_toast_increasing": "%position% artırılıyor"
+"$perps_toast_reducing": "%position% azaltılıyor"
+"PerpsToastOpenFailed": "Pozisyon açılamadı"
+"PerpsToastCloseFailed": "Pozisyon kapatılamadı"
+"PerpsToastIncreaseFailed": "Pozisyon artırılamadı"
+"PerpsToastReduceFailed": "Pozisyon azaltılamadı"
+"PerpsWithdrawalFailedNotice": "Çekim gerçekleşmedi."
+"$perps_open_failed_balance": "%amount% vadeli işlem bakiyende kaldı."
+"$perps_feedback_position": "%leverage% %direction% %asset%"
+"$perps_toast_increased": "%position% artırıldı"
+"$perps_toast_reduced": "%position% azaltıldı"
+"$perps_toast_closed_pnl": "Pozisyon kapatıldı %pnl%"
+"PerpsTradeTakingLonger": "Birkaç dakika sürebilir."
+"Import": "İçe aktar"
+"Switch": "Değiştir"
+"Status": "Durum"
+"$perps_review_updated": "**Fiyatlar güncellendi**\nOnaylamadan önce emri tekrar inceleyin."
+"New to Futures?": "Vadeli işlemlerde yeni misiniz?"
+"See how it works in under 1 minute.": "Nasıl çalıştığını 1 dakikadan kısa sürede öğrenin."
+"How Futures Work": "Vadeli işlemler nasıl çalışır"
+"$perps_consent_feature_leverage": "Kaldıraç hem kazançları hem de kayıpları artırır."
+"$perps_consent_feature_liquidation": "Pozisyonunuz tasfiye edilebilir."
+"$perps_consent_feature_availability": "Vadeli işlem ticareti tüm bölgelerde kullanılamaz."
+"Opening %leverage% %side% %asset%": "%leverage% %side% %asset% açılıyor"
+"%leverage% %side% %asset% Opened": "%leverage% %side% %asset% açıldı"
+"Position Didn't Open": "Pozisyon açılamadı"
+"Closing %leverage% %side% %asset%": "%leverage% %side% %asset% kapatılıyor"
+"Position Didn't Close": "Pozisyon kapatılamadı"
+"Increasing %leverage% %side% %asset%": "%leverage% %side% %asset% artırılıyor"
+"Position Didn't Increase": "Pozisyon artırılamadı"
+"Reducing %leverage% %side% %asset%": "%leverage% %side% %asset% azaltılıyor"
+"Position Didn't Reduce": "Pozisyon azaltılamadı"
+"$perps_feedback_long": "Uzun"
+"$perps_feedback_short": "Kısa"
+"$perps_review_updated_title": "Fiyatlar güncellendi"
+"$perps_review_updated_message": "Onaylamadan önce emri tekrar inceleyin."
+Play: Oynat
+Pause: Duraklat
+"$agent_support_attach": "Fotoğraf veya video ekle"
+"$agent_support_logs_requested": "Destek ekibi uygulama günlüklerini istedi"
+"$agent_support_logs_explanation": "Günlükler uygulama ve cihaz bilgilerini, hesap tanımlayıcılarını ve uygulama etkinliğini içerir. Kurtarma ifadenizi veya anahtarlarınızı asla içermez."
+"$agent_support_logs_share": "Günlükleri paylaş"
+"$agent_support_logs_shared": "Günlükler paylaşıldı"
+"$agent_support_logs_file": "Günlük dosyası"
+"$agent_support_attachment_failed": "Dosya eklenemedi"
+"$agent_support_logs_failed": "Günlükler hazırlanamadı"
+"$agent_support_video": "Video"
+"$agent_support_video_too_large": "25 MB'a kadar videolar gönderilebilir"
+"$agent_support_video_failed": "Video oynatılamadı"
+"$agent_support_attachment_removed": "Artık mevcut değil"
+"$agent_support_video_play": "Videoyu oynat"
+"$agent_support_upload_video_too_large": "Video 25 MB'tan büyük"
+"$agent_support_upload_too_large": "Dosya çok büyük"
+"$agent_support_upload_unsupported": "Bu dosya türü desteklenmiyor"
+"$agent_support_upload_closed": "Destek bu sohbeti kapattı"
+"$agent_support_upload_offline": "Bağlantı yok. Yeniden denemek için dokunun"
+"$agent_support_upload_failed": "Gönderilemedi. Yeniden denemek için dokunun"
+"$agent_support_upload_cancel": "Yüklemeyi iptal et"
+No expiry: Süresiz
+Your address: Adresiniz
+Scroll To Top: Üste kaydır
+"$perps_operation_finish": "Çekimi tamamla"
+"$perps_operation_in_balance": "Fonlar Vadeli İşlem Bakiyenizde"
+"$perps_operation_nothing_changed": "Hiçbir şey değişmedi"
+"$operation_step_deposit": "Yatırım gönderiliyor"
+"$operation_step_arrival": "Fonların gelmesi bekleniyor"
+"$operation_step_authorize": "Bitirmek için onaylayın"
+"$operation_step_withdraw": "Yolda"
+"$operation_step_order": "Emir veriliyor"
+"$operation_nothing_spent": "Hiçbir şey harcanmadı"
+"$operation_check_activity": "Cüzdan etkinliğini kontrol edin"
+"$operation_check_positions": "Pozisyonlarınızı kontrol edin"
+"$operation_withdrawing_title": "%amount% çekiliyor"
+"$operation_withdrawn_title": "%amount% çekildi"
+"$operation_withdrawal_failed_title": "%amount% çekilemedi"
+"$operation_live_activity_needs_confirmation": "Onayın gerekiyor"
+"$operation_live_activity_stopped": "Durduruldu"
+"$operation_live_activity_open_app": "Devam etmek için uygulamayı aç"
+"$perps_receive_estimate_hint": "Tahmini tutar: %amount%. Nihai tutar, gerçekleşme anındaki fiyata bağlıdır."
+$card_actions_full_kept_hint: Bazı yerleri bu cüzdanın kullanamadığı eylemler tutuyor
+"$perps_activity_partially_liquidated": "%asset% kısmen likide edildi"
+"Position Partially Liquidated": "Pozisyon kısmen likide edildi"
+"$perps_partially_liquidated_title": "Pozisyonun bir kısmı otomatik olarak kapatıldı."
+"$agent_support_media_warning_title": "Desteğe gönderilsin mi?"
+"$agent_support_media_warning": "Fotoğraf ve videolarınızın kurtarma ifadenizi veya özel anahtarlarınızı göstermediğinden emin olun."
+"$agent_support_secret_phrase_warning_title": "Mesajda kurtarma ifadesi"
+"$agent_support_secret_phrase_warning": "Mesajınız bir kurtarma ifadesi içeriyor gibi görünüyor. Destek bunu asla istemez ve gönderilmeden önce kaldırılır."
+"$agent_support_send_anyway": "Yine de gönder"
+"$agent_support_safety_notice": "Destek, kurtarma ifadenizi veya özel anahtarlarınızı asla istemez."
+"$agent_support_close": "Talebi kapat"
+"$agent_support_close_confirm_title": "Talep kapatılsın mı?"
+"$agent_support_close_confirm_text": "Destek bu sohbette yanıt vermeyi bırakacak ve sonraki mesajlarınız asistana gidecek."
+"$agent_support_close_failed": "Talep kapatılamadı. Lütfen tekrar deneyin."
+"$agent_support_closed_user": "Talebi kapattınız"
+"$agent_support_rating_title": "Destek nasıldı?"
+"$agent_support_rating_thanks": "Değerlendirmeniz için teşekkürler"
+"$shake_to_report": "Sorun bildirmek için salla"
+"$shake_to_report_description": "Ekran görüntüsüyle desteğe sorun bildirmek için telefonunuzu sallayın."
+"$agent_support_report_title": "Sorun bildirilsin mi?"
+"$agent_support_report_screenshot": "Bu ekranın görüntüsü mesajınıza eklenecek. Göndermeden önce kaldırabilirsiniz."
+"$agent_support_report_action": "Bildir"
+"$agent_support_reply_minutes": "Destek genellikle %minutes% dk içinde yanıt verir"
+"$agent_support_back_at": "Destek şu saatte geri dönecek: %time%"
+"$agent_support_private_key_warning_title": "Mesajda özel anahtar"
+"$agent_support_private_key_warning": "Mesajınız bir özel anahtar içeriyor gibi görünüyor. Destek bunu asla istemez ve ona sahip olan cüzdanınızı kontrol eder. Yalnızca bir işlem hash'i ise gönderin."
+"Current Price": "Güncel fiyat"
+"$perps_current_price_hint": "Varlığın, pozisyonunuzun kâr veya zararının hesaplandığı güncel işaret fiyatı."
+"$perps_chart_entry": "Giriş"
+"$perps_chart_liquidation": "Lik."

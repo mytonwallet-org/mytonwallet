@@ -1,6 +1,6 @@
 //
 //  NftStore.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by Sina on 10/30/24.
 //
@@ -42,9 +42,9 @@ public final class _NftStore: Sendable {
     public static let shared = _NftStore()
 
     @PerceptionIgnored
-    private let updatesQueue = DispatchQueue(label: "org.mytonwallet.app.nft-store-updates", qos: .userInitiated)
+    private let updatesQueue = DispatchQueue(label: "io.mywallet.app.nft-store-updates", qos: .userInitiated)
     @PerceptionIgnored
-    private let cacheQueue = DispatchQueue(label: "org.mytonwallet.app.nft-cache", qos: .utility)
+    private let cacheQueue = DispatchQueue(label: "io.mywallet.app.nft-cache", qos: .utility)
 
     private let cacheUrl: URL
     /// Tests turn it off to reach the order repair, which the assertion stops in debug builds
@@ -181,7 +181,7 @@ public final class _NftStore: Sendable {
     private typealias ValidationContext = AccountNftAvailabilityValidationContext
 
     @PerceptionIgnored
-    private let _pendingNewMtwCardsByAccount: UnfairLock<[String: [ApiNft]]> = .init(initialState: [:])
+    private let _pendingNewMwCardsByAccount: UnfairLock<[String: [ApiNft]]> = .init(initialState: [:])
     
     private func received(
         accountId: String,
@@ -394,7 +394,7 @@ public final class _NftStore: Sendable {
         _hiddenNftKeysByAccount.withLock { $0 = [:] }
         _unhiddenNftIdsByAccount.withLock { $0 = [:] }
         _database.withLock { $0 = nil }
-        _pendingNewMtwCardsByAccount.withLock { $0 = [:] }
+        _pendingNewMwCardsByAccount.withLock { $0 = [:] }
         saveToCache()
     }
 
@@ -419,7 +419,7 @@ public final class _NftStore: Sendable {
                             return accountIds
                         }
                     }
-                    _pendingNewMtwCardsByAccount.withLock { $0 = [:] }
+                    _pendingNewMwCardsByAccount.withLock { $0 = [:] }
                     _fullyLoadedChainsByAccount.withLock { $0 = [:] }
                     for accountId in accountIds {
                         WalletCoreData.notify(event: .nftsChanged(accountId: accountId))
@@ -703,42 +703,42 @@ public final class _NftStore: Sendable {
         return collectionNfts
     }
     
-    public func getAccountMtwCards(accountId: String) -> OrderedDictionary<String, ApiNft> {
-        getCollectionItems(accountId: accountId, collectionAddress: MTW_CARDS_COLLECTION, chain: .ton).mapValues(\.nft)
+    public func getAccountMwCards(accountId: String) -> OrderedDictionary<String, ApiNft> {
+        getCollectionItems(accountId: accountId, collectionAddress: MW_CARDS_COLLECTION, chain: .ton).mapValues(\.nft)
     }
 
-    public func applyIncomingMtwCard(accountId: String, nft: ApiNft) {
-        guard nft.collectionAddress == MTW_CARDS_COLLECTION else {
+    public func applyIncomingMwCard(accountId: String, nft: ApiNft) {
+        guard nft.collectionAddress == MW_CARDS_COLLECTION else {
             return
         }
         Task {
-            let isNewCard = await AssetsAndActivityDataStore.addOwnedMtwCardAddressIfNeeded(
+            let isNewCard = await AssetsAndActivityDataStore.addOwnedMwCardAddressIfNeeded(
                 accountId: accountId,
                 address: nft.address
             )
             guard isNewCard else {
                 return
             }
-            await installMtwCardIfNeeded(accountId: accountId, nft: nft)
+            await installMwCardIfNeeded(accountId: accountId, nft: nft)
         }
     }
 
-    func applyChangedMtwCard(accountId: String, nft: ApiNft) {
-        guard nft.collectionAddress == MTW_CARDS_COLLECTION else {
+    func applyChangedMwCard(accountId: String, nft: ApiNft) {
+        guard nft.collectionAddress == MW_CARDS_COLLECTION else {
             return
         }
         Task { @MainActor in
-            replaceInstalledMtwCard(accountId: accountId, nft: nft)
+            replaceInstalledMwCard(accountId: accountId, nft: nft)
         }
     }
 
-    func applyMintedMtwCard(accountId: String, nft: ApiNft) {
-        guard nft.chain == .ton, nft.collectionAddress == MTW_CARDS_COLLECTION else { return }
+    func applyMintedMwCard(accountId: String, nft: ApiNft) {
+        guard nft.chain == .ton, nft.collectionAddress == MW_CARDS_COLLECTION else { return }
         updatesQueue.async { [self] in
             received(accountId: accountId, newNfts: [nft], removedNftIds: [])
             Task {
-                _ = await AssetsAndActivityDataStore.addOwnedMtwCardAddressIfNeeded(accountId: accountId, address: nft.address)
-                await installMtwCardIfNeeded(accountId: accountId, nft: nft, replacingCurrent: true)
+                _ = await AssetsAndActivityDataStore.addOwnedMwCardAddressIfNeeded(accountId: accountId, address: nft.address)
+                await installMwCardIfNeeded(accountId: accountId, nft: nft, replacingCurrent: true)
             }
         }
     }
@@ -758,63 +758,63 @@ public final class _NftStore: Sendable {
         }
     }
 
-    public func pruneOwnedMtwCardAddress(accountId: String, nftAddress: String) {
+    public func pruneOwnedMwCardAddress(accountId: String, nftAddress: String) {
         Task {
-            await AssetsAndActivityDataStore.pruneOwnedMtwCardAddress(accountId: accountId, address: nftAddress)
+            await AssetsAndActivityDataStore.pruneOwnedMwCardAddress(accountId: accountId, address: nftAddress)
         }
     }
 
-    private func appendPendingNewMtwCards(accountId: String, cards: [ApiNft]) {
+    private func appendPendingNewMwCards(accountId: String, cards: [ApiNft]) {
         guard !cards.isEmpty else {
             return
         }
-        _pendingNewMtwCardsByAccount.withLock {
+        _pendingNewMwCardsByAccount.withLock {
             $0[accountId, default: []].append(contentsOf: cards)
         }
     }
 
-    private func drainPendingNewMtwCards(accountId: String, currentNfts: some Collection<DisplayNft>) {
-        let candidates = _pendingNewMtwCardsByAccount.withLock {
+    private func drainPendingNewMwCards(accountId: String, currentNfts: some Collection<DisplayNft>) {
+        let candidates = _pendingNewMwCardsByAccount.withLock {
             $0.removeValue(forKey: accountId) ?? []
         }
         let ownedAddresses = currentNfts
             .map(\.nft)
-            .filter { $0.collectionAddress == MTW_CARDS_COLLECTION }
+            .filter { $0.collectionAddress == MW_CARDS_COLLECTION }
             .map(\.address)
         let ownedAddressSet = Set(ownedAddresses)
         Task {
-            await AssetsAndActivityDataStore.setOwnedMtwCardAddresses(
+            await AssetsAndActivityDataStore.setOwnedMwCardAddresses(
                 accountId: accountId,
                 addresses: ownedAddresses
             )
             guard let rarest = candidates
                 .filter({ ownedAddressSet.contains($0.address) })
-                .min(by: { mtwCardRank($0) < mtwCardRank($1) })
+                .min(by: { mwCardRank($0) < mwCardRank($1) })
             else {
                 return
             }
-            await installMtwCardIfNeeded(accountId: accountId, nft: rarest)
+            await installMwCardIfNeeded(accountId: accountId, nft: rarest)
         }
     }
 
-    private func mtwCardRank(_ nft: ApiNft) -> Int {
+    private func mwCardRank(_ nft: ApiNft) -> Int {
         nft.metadata?.mtwCardId ?? nft.index ?? Int.max
     }
 
     @MainActor
-    func installMtwCardIfNeeded(accountId: String, nft: ApiNft, replacingCurrent: Bool = false) {
+    func installMwCardIfNeeded(accountId: String, nft: ApiNft, replacingCurrent: Bool = false) {
         @Dependency(\.accountSettings) var accountSettingsStore
         let accountSettings = accountSettingsStore.for(accountId: accountId)
         guard replacingCurrent || accountSettings.backgroundNft == nil else {
             return
         }
-        log.info("cardBackground.autoInstall accountId=\(accountId, .public) nftAddress=\(nft.address, .public) nftChain=\(nft.chain.rawValue, .public) nftMtwId=\(nft.metadata?.mtwCardId as Any, .public)")
+        log.info("cardBackground.autoInstall accountId=\(accountId, .public) nftAddress=\(nft.address, .public) nftChain=\(nft.chain.rawValue, .public) nftMwId=\(nft.metadata?.mtwCardId as Any, .public)")
         accountSettings.setBackgroundNft(nft)
         accountSettings.setAccentColorNft(nft)
     }
 
     @MainActor
-    func replaceInstalledMtwCard(accountId: String, nft: ApiNft) {
+    func replaceInstalledMwCard(accountId: String, nft: ApiNft) {
         @Dependency(\.accountSettings) var accountSettingsStore
         let accountSettings = accountSettingsStore.for(accountId: accountId)
         guard accountSettings.backgroundNft?.id == nft.id else {
@@ -882,7 +882,7 @@ public final class _NftStore: Sendable {
                         nftIds: nftIds,
                         nftAddresses: nftAddresses
                     ) {
-                        log.info("cardBackground.validationCleared accountId=\(accountId, .public) reason=\(context.reason, .public) validatedChain=\(context.chain.rawValue, .public) cardId=\(nft.id, .public) cardAddress=\(nft.address, .public) cardChain=\(nft.chain.rawValue, .public) cardMtwId=\(nft.metadata?.mtwCardId as Any, .public) cachedCount=\(cachedCount) streamedCount=\(context.authoritativeAddresses?.count as Any, .public) streamHasAddress=\((context.authoritativeAddresses?.contains(nft.address)) as Any, .public) cachedHasAddress=\(nftAddresses.contains(nft.address))")
+                        log.info("cardBackground.validationCleared accountId=\(accountId, .public) reason=\(context.reason, .public) validatedChain=\(context.chain.rawValue, .public) cardId=\(nft.id, .public) cardAddress=\(nft.address, .public) cardChain=\(nft.chain.rawValue, .public) cardMwId=\(nft.metadata?.mtwCardId as Any, .public) cachedCount=\(cachedCount) streamedCount=\(context.authoritativeAddresses?.count as Any, .public) streamHasAddress=\((context.authoritativeAddresses?.contains(nft.address)) as Any, .public) cachedHasAddress=\(nftAddresses.contains(nft.address))")
                         accountSettings.setBackgroundNft(nil)
                     }
                 }
@@ -894,7 +894,7 @@ public final class _NftStore: Sendable {
                         nftIds: nftIds,
                         nftAddresses: nftAddresses
                     ) {
-                        log.info("accentColorNft.validationCleared accountId=\(accountId, .public) reason=\(context.reason, .public) validatedChain=\(context.chain.rawValue, .public) nftId=\(nft.id, .public) nftAddress=\(nft.address, .public) nftChain=\(nft.chain.rawValue, .public) nftMtwId=\(nft.metadata?.mtwCardId as Any, .public) cachedCount=\(cachedCount) streamedCount=\(context.authoritativeAddresses?.count as Any, .public) streamHasAddress=\((context.authoritativeAddresses?.contains(nft.address)) as Any, .public) cachedHasAddress=\(nftAddresses.contains(nft.address))")
+                        log.info("accentColorNft.validationCleared accountId=\(accountId, .public) reason=\(context.reason, .public) validatedChain=\(context.chain.rawValue, .public) nftId=\(nft.id, .public) nftAddress=\(nft.address, .public) nftChain=\(nft.chain.rawValue, .public) nftMwId=\(nft.metadata?.mtwCardId as Any, .public) cachedCount=\(cachedCount) streamedCount=\(context.authoritativeAddresses?.count as Any, .public) streamHasAddress=\((context.authoritativeAddresses?.contains(nft.address)) as Any, .public) cachedHasAddress=\(nftAddresses.contains(nft.address))")
                         accountSettings.setAccentColorNft(nil)
                     }
                 }
@@ -928,7 +928,7 @@ extension _NftStore: WalletCoreData.EventsObserver {
             _fullyLoadedChainsByAccount.withLock { $0[accountId] = nil }
             _hiddenNftKeysByAccount.withLock { $0[accountId] = nil }
             _unhiddenNftIdsByAccount.withLock { $0[accountId] = nil }
-            _pendingNewMtwCardsByAccount.withLock { $0[accountId] = nil }
+            _pendingNewMwCardsByAccount.withLock { $0[accountId] = nil }
 
         case .hideUnverifiedNftsChanged:
             let accountIds = _nfts.withLock { Array($0.keys) }
@@ -949,11 +949,11 @@ extension _NftStore: WalletCoreData.EventsObserver {
                 let ownedMtwCardAddresses = Set(
                     AssetsAndActivityDataStore.ownedMtwCardAddresses(accountId: update.accountId)
                 )
-                let newMtwCards = update.nfts.filter {
-                    $0.collectionAddress == MTW_CARDS_COLLECTION
+                let newMwCards = update.nfts.filter {
+                    $0.collectionAddress == MW_CARDS_COLLECTION
                         && !ownedMtwCardAddresses.contains($0.address)
                 }
-                appendPendingNewMtwCards(accountId: update.accountId, cards: newMtwCards)
+                appendPendingNewMwCards(accountId: update.accountId, cards: newMwCards)
             }
             if let streamedAddresses = update.streamedAddresses {
                 log.info("nftStore.streamFinal accountId=\(update.accountId, .public) chain=\(update.chain.rawValue, .public) streamedCount=\(streamedAddresses.count) incomingCount=\(update.nfts.count) shouldAppend=\(shouldAppend)")
@@ -977,12 +977,12 @@ extension _NftStore: WalletCoreData.EventsObserver {
             )
             if streamPruneContext != nil {
                 let currentNfts = nfts[update.accountId].map { Array($0.values) } ?? []
-                drainPendingNewMtwCards(accountId: update.accountId, currentNfts: currentNfts)
+                drainPendingNewMwCards(accountId: update.accountId, currentNfts: currentNfts)
             }
 
         case .nftReceived(let update):
             self.received(accountId: update.accountId, newNfts: [update.nft], removedNftIds: [])
-            applyIncomingMtwCard(accountId: update.accountId, nft: update.nft)
+            applyIncomingMwCard(accountId: update.accountId, nft: update.nft)
 
         case .nftChanged(let update):
             let didReplace = _nfts.withLock {
@@ -997,9 +997,9 @@ extension _NftStore: WalletCoreData.EventsObserver {
                 WalletCoreData.notify(event: .nftsChanged(accountId: update.accountId))
             } else {
                 received(accountId: update.accountId, newNfts: [update.nft], removedNftIds: [])
-                applyIncomingMtwCard(accountId: update.accountId, nft: update.nft)
+                applyIncomingMwCard(accountId: update.accountId, nft: update.nft)
             }
-            applyChangedMtwCard(accountId: update.accountId, nft: update.nft)
+            applyChangedMwCard(accountId: update.accountId, nft: update.nft)
 
         case .nftSent(let update):
             self.received(
@@ -1014,7 +1014,7 @@ extension _NftStore: WalletCoreData.EventsObserver {
                     removedAddress: update.nftAddress
                 )
             )
-            pruneOwnedMtwCardAddress(accountId: update.accountId, nftAddress: update.nftAddress)
+            pruneOwnedMwCardAddress(accountId: update.accountId, nftAddress: update.nftAddress)
 
         case .nftPutUpForSale(let update):
             markNftAsOnSale(accountId: update.accountId, nftId: update.nftAddress)
@@ -1099,7 +1099,7 @@ public struct UserCollectionsInfo {
 public extension _NftStore {
     @MainActor func configureForPreview() {
         _nfts.withLock {
-            $0[""] = [ApiNft.sample, ApiNft.sampleMtwCard]
+            $0[""] = [ApiNft.sample, ApiNft.sampleMwCard]
                 .map { DisplayNft(nft: $0, isHiddenByUser: false) } .orderedDictionaryByKey(\.id)
         }
     }

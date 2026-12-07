@@ -8,7 +8,7 @@ struct PerpsOrderReviewStateTests {
     private func fixture(status: PerpsOrderReviewDisplayData.Status = .ready) -> PerpsOrderReviewDisplayData {
         var data = PerpsOrderReviewDisplayData(token: .TONCOIN, direction: .short, leverage: 5, margin: .fromDouble(100.2, .USD),
               positionSize: "$501", price: "$5", liquidationPrice: "$6", paymentAmount: "100.2 USDT",
-              fee: "$0.56", paymentToken: .TON_USDT)
+              paymentToken: .TON_USDT)
         data.status = status
         return data
     }

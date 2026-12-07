@@ -1,7 +1,5 @@
 import type { AgentMessage } from '../../../global/types';
 
-import { getDayStartAt } from '../../../util/dateFormat';
-
 export const DATE_ITEM_ID_PREFIX = 'date:';
 export const UNREAD_ITEM_ID_PREFIX = 'unread:';
 
@@ -11,8 +9,6 @@ const DATE_LINE_GAP_MS = 10 * 60 * 1000;
 interface BuildMessageIdsOptions {
   /** The first message the user has not seen, which the "New" line comes before */
   unreadMessageId?: number;
-  /** A date line comes before the first message of each day rather than after a pause */
-  hasDailyDateLines?: boolean;
 }
 
 /**
@@ -22,13 +18,13 @@ interface BuildMessageIdsOptions {
  */
 export default function buildMessageIds(
   messages: AgentMessage[],
-  { unreadMessageId, hasDailyDateLines = false }: BuildMessageIdsOptions = {},
+  { unreadMessageId }: BuildMessageIdsOptions = {},
 ): string[] {
   const ids: string[] = [];
   let previousTimestamp: number | undefined;
 
   for (const message of messages) {
-    if (previousTimestamp === undefined || getIsDateLineDue(previousTimestamp, message.timestamp, hasDailyDateLines)) {
+    if (previousTimestamp === undefined || getIsDateLineDue(previousTimestamp, message.timestamp)) {
       ids.push(`${DATE_ITEM_ID_PREFIX}${message.id}`);
     }
     if (message.id === unreadMessageId) ids.push(`${UNREAD_ITEM_ID_PREFIX}${message.id}`);
@@ -44,8 +40,6 @@ export function getIsMarkerItemId(id: string) {
   return id.startsWith(DATE_ITEM_ID_PREFIX) || id.startsWith(UNREAD_ITEM_ID_PREFIX);
 }
 
-function getIsDateLineDue(previousTimestamp: number, timestamp: number, hasDailyDateLines: boolean) {
-  return hasDailyDateLines
-    ? getDayStartAt(timestamp) !== getDayStartAt(previousTimestamp)
-    : timestamp - previousTimestamp > DATE_LINE_GAP_MS;
+export function getIsDateLineDue(previousTimestamp: number, timestamp: number) {
+  return timestamp - previousTimestamp > DATE_LINE_GAP_MS;
 }

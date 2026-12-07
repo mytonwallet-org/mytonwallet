@@ -48,14 +48,14 @@ final class PerpsInfoMenuTests: XCTestCase {
         XCTAssertTrue(controller.update(data: data, for: fundingRequest))
         try await settle(window)
         let continueButton = try XCTUnwrap(findViews(in: controller.view).first {
-            $0.accessibilityIdentifier == "perps.order.review"
+            $0.accessibilityIdentifier == "futures_order_review"
         } as? UIControl)
         XCTAssertTrue(continueButton.isEnabled)
         continueButton.sendActions(for: .touchUpInside)
         XCTAssertEqual(request?.action, .review)
 
         let infoButton = try XCTUnwrap(findViews(in: navigation.navigationBar).first {
-            $0.accessibilityIdentifier == "perps.order.info"
+            $0.accessibilityIdentifier == "futures_order_info"
         } as? UIButton)
         infoButton.sendActions(for: .primaryActionTriggered)
         if isMenuPresented { try await settle(window, milliseconds: 600) }
@@ -65,7 +65,7 @@ final class PerpsInfoMenuTests: XCTestCase {
 
         let review = PerpsOrderReviewVC(data: .init(token: .ETH, direction: .long, leverage: 5,
             margin: .fromDouble(100, .USD), positionSize: "$500", price: "$2 000",
-            liquidationPrice: "$1 600", paymentAmount: "100 USDC", fee: "$0.05", paymentToken: .ETH), onConfirm: { _ in })
+            liquidationPrice: "$1 600", paymentAmount: "100 USDC", paymentToken: .ETH), onConfirm: { _ in })
         let response = Task { @MainActor in
             await Task.yield()
             navigation.pushViewController(review, animated: true)

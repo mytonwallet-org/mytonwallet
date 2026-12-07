@@ -1,8 +1,20 @@
 import Foundation
+import UIComponents
 import WalletContext
 import WalletCore
 
 enum AgentV2Copy {
+    static func isConsentRequired(_ error: Error) -> Bool {
+        guard let error = error as? SdkError else { return false }
+        if case .javaScriptException(let exception) = error,
+           let data = exception.data?.data(using: .utf8),
+           let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            let details = payload["additionalData"] as? [String: Any]
+            return (details?["code"] as? String ?? payload["code"] as? String) == "consent_required"
+        }
+        return error.backendMessage == "consent_required"
+    }
+
     struct Prompt {
         let title: String
         /// The question the agent gets; the chip shows the shorter title
@@ -33,9 +45,25 @@ enum AgentV2Copy {
         case .stakingYield: Prompt(title: lang("$agent_hint_staking_yield_title"), prompt: lang("$agent_hint_staking_yield_prompt"))
         case .stakingOptions: Prompt(title: lang("$agent_hint_staking_options_title"), prompt: lang("$agent_hint_staking_options_prompt"))
         case .learnMultisend: Prompt(title: lang("$agent_hint_multisend_title"), prompt: lang("$agent_hint_multisend_prompt"))
+        case .learnTips: Prompt(title: lang("$agent_hint_tips_title"), prompt: lang("$agent_hint_tips_prompt"))
+        case .learnFunFact: Prompt(title: lang("$agent_hint_fun_fact_title"), prompt: lang("$agent_hint_fun_fact_prompt"))
         case .actionSwap: Prompt(title: lang("$agent_hint_action_swap_title"))
         case .actionSend: Prompt(title: lang("$agent_hint_action_send_title"))
         case .actionStake: Prompt(title: lang("$agent_hint_action_stake_title"))
+        }
+    }
+
+    static func starterHints(_ response: ApiAgentV2StarterHints?) -> [AgentHint] {
+        guard let response else { return [] }
+        return response.items.map { item in
+            let copy = hint(item.id)
+            return AgentHint(
+                id: item.id.rawValue,
+                title: copy.title,
+                subtitle: copy.prompt,
+                prompt: copy.prompt,
+                catalogVersion: response.catalogVersion
+            )
         }
     }
 
@@ -126,46 +154,6 @@ enum AgentV2Copy {
     }
 
     static func error(_ code: ApiAgentV2ErrorCode) -> String {
-        switch code {
-        case .clientUpdateRequired:
-            lang("$agent_error_update_required")
-        case .supportEscalationRateLimited:
-            lang("$agent_support_rate_limited")
-        case .deviceTokenMissing, .deviceTokenInvalid, .deviceTokenExpired, .profileIdInvalid, .profileDeleted:
-            lang("$agent_error_session")
-        case .userQuotaExhausted:
-            lang("$agent_daily_limit_reached")
-        case .rateLimited, .agentCapacityExhausted, .runBudgetExceeded,
-             .outputLimitReached, .contextTooLargeRetryable, .deviceTokenRateLimited:
-            lang("$agent_error_limit")
-        case .toolUnsupported, .toolScopeMismatch, .toolResultAlreadySubmitted, .toolRejected,
-             .walletContextChanged, .toolTimeout, .toolFailed, .toolResultTooLarge, .actionUnsupported:
-            lang("$agent_error_tool")
-        case .digestUnavailable:
-            lang("$agent_digest_unavailable")
-        case .marketDataUnavailable:
-            lang("$agent_error_generic")
-        case .newsUnavailable:
-            lang("$agent_news_unavailable")
-        case .networkError:
-            lang("No internet connection. Please check your connection and try again.")
-        case .providerTimeout, .providerUnavailable:
-            lang("$agent_capacity_limit_unknown")
-        case .invalidEvent:
-            lang("$agent_error_invalid_response")
-        case .recordingTooLarge:
-            lang("$agent_error_recording_too_large")
-        case .audioUnreadable:
-            lang("$agent_error_audio_unreadable")
-        case .transcriptionUnavailable:
-            lang("$agent_error_transcription_unavailable")
-        case .invalidRequest, .deviceIdInvalid, .idempotencyMismatch,
-             .threadRevisionConflict, .threadNotFound, .threadRunInProgress, .runNotFound,
-             .runInterrupted, .runReplayExpired, .messageNotFound, .messageNotEditable,
-             .regenerateTargetInvalid, .followupReferenceInvalid, .feedbackTargetInvalid,
-             .feedbackRevisionConflict, .providerCapabilityUnavailable, .providerError,
-             .emptyResponse, .internalError:
-            lang("$agent_error_generic")
-        }
+        code.agentMessage
     }
 }

@@ -71,7 +71,7 @@ describe('SwapModal picking the token to receive on the Sell screen', () => {
 
     jest.mocked(TokenSelector).mock.calls.at(-1)![0].onTokenSelect(TRON_USDT);
 
-    expect(mockActions.setSwapTokenOut).toHaveBeenCalledWith({ tokenSlug: TRON_USDT.slug });
+    expect(mockActions.setSwapTokenOut).toHaveBeenCalledWith({ tokenId: TRON_USDT.tokenId });
     expect(mockActions.setTradeAmount).toHaveBeenCalledWith({ amount: '24.12', isMaxAmount: true });
   });
 
@@ -88,8 +88,8 @@ describe('SwapModal picking the token to receive on the Sell screen', () => {
       state: SwapState.SelectTokenTo,
       slippage: 5,
       tradeDirection: 'sell',
-      tokenInSlug: ETH.slug,
-      tokenOutSlug: ETH_USDT_MAINNET.slug,
+      tokenInId: ETH.tokenId,
+      tokenOutId: ETH_USDT_MAINNET.tokenId,
       inputSource: SwapInputSource.In,
       ...swap,
     };

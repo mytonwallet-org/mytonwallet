@@ -1,4 +1,4 @@
-import type { ApiBalanceBySlug, ApiChain, ApiStakingState, ApiTokenWithPrice } from '../api/types';
+import type { ApiBalanceByTokenId, ApiChain, ApiStakingState, ApiTokenWithPrice } from '../api/types';
 import type { ChainDisplayConfiguration } from '../global/types';
 import type { TokenVisibilityOptions } from './tokens';
 
@@ -21,26 +21,26 @@ const VISIBILITY: TokenVisibilityOptions = {
   accountSettings: {},
   areTokensWithNoCostHidden: false,
   shouldShowOnlyDefaultTokens: false,
-  defaultEnabledSlugs: new Set(),
+  defaultEnabledTokenIds: new Set(),
 };
 
-function buildToken(slug: string, chain: ApiChain, priceUsd = 0) {
-  return { slug, chain, decimals: 9, priceUsd } as ApiTokenWithPrice;
+function buildToken(tokenId: string, chain: ApiChain, priceUsd = 0) {
+  return { tokenId, chain, decimals: 9, priceUsd } as ApiTokenWithPrice;
 }
 
-function buildStakingState(tokenSlug: string, balance: bigint) {
-  return { type: 'liquid', tokenSlug, balance } as ApiStakingState;
+function buildStakingState(tokenId: string, balance: bigint) {
+  return { type: 'liquid', tokenId, balance } as ApiStakingState;
 }
 
 function buildSummary(
-  balances: ApiBalanceBySlug | undefined,
+  balances: ApiBalanceByTokenId | undefined,
   tokens: ApiTokenWithPrice[],
   stakingStates?: ApiStakingState[],
   visibility = VISIBILITY,
 ) {
-  const tokensBySlug = Object.fromEntries(tokens.map((token) => [token.slug, token]));
+  const tokensByTokenId = Object.fromEntries(tokens.map((token) => [token.tokenId, token]));
 
-  return buildAccountChainSummary(CHAINS, balances, tokensBySlug, stakingStates, visibility);
+  return buildAccountChainSummary(CHAINS, balances, tokensByTokenId, stakingStates, visibility);
 }
 
 describe('buildAccountChainSummary', () => {
@@ -63,7 +63,7 @@ describe('buildAccountChainSummary', () => {
     const balances = { ton: ONE_COIN, tron: 5n };
     const hiddenByUser = buildSummary(balances, pricedTokens, undefined, {
       ...VISIBILITY,
-      accountSettings: { alwaysHiddenSlugs: ['tron'] },
+      accountSettings: { alwaysHiddenItemIds: ['tron'] },
     });
     const hiddenNoCost = buildSummary(balances, pricedTokens, undefined, {
       ...VISIBILITY,
@@ -84,7 +84,7 @@ describe('buildAccountChainSummary', () => {
   });
 
   it('skips deleted and unknown tokens', () => {
-    const visibility = { ...VISIBILITY, accountSettings: { deletedSlugs: ['tron'] } };
+    const visibility = { ...VISIBILITY, accountSettings: { deletedTokenIds: ['tron'] } };
     const summary = buildSummary({ ton: 10n, tron: 10n, solana: 10n }, tokens.slice(0, 2), undefined, visibility);
 
     expect([...summary.chainsWithBalance]).toEqual(['ton']);
@@ -101,7 +101,7 @@ describe('buildAccountChainSummary', () => {
     const emptyForeign = buildSummary({ ton: 10n, tron: 0n }, tokens);
     const hiddenForeign = buildSummary({ ton: 10n, tron: 5n }, tokens, undefined, {
       ...VISIBILITY,
-      accountSettings: { alwaysHiddenSlugs: ['tron'] },
+      accountSettings: { alwaysHiddenItemIds: ['tron'] },
     });
 
     expect(emptyForeign.hasOnlyTonTokens).toBe(true);

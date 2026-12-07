@@ -1,4 +1,4 @@
-import { isSubproject, openUrl } from './openUrl';
+import { isSubproject, openUrl, reserveTab } from './openUrl';
 
 jest.mock('./windowEnvironment', () => ({
   ...jest.requireActual('./windowEnvironment'),
@@ -31,6 +31,49 @@ describe('openUrl in Electron', () => {
     await openUrl(url, { isExternal: true });
 
     expect(windowOpen).not.toHaveBeenCalled();
+  });
+});
+
+describe('reserveTab', () => {
+  const windowOpen = jest.spyOn(window, 'open');
+  let tab: { opener: unknown; location: { href: string }; closed: boolean; close: jest.Mock };
+
+  beforeEach(() => {
+    tab = { opener: window, location: { href: '' }, closed: false, close: jest.fn() };
+    windowOpen.mockReset();
+    windowOpen.mockReturnValue(tab as unknown as Window);
+  });
+
+  afterAll(() => {
+    windowOpen.mockRestore();
+  });
+
+  it('opens the page in the reserved tab without an opener', () => {
+    const reservedTab = reserveTab()!;
+
+    void openUrl('https://example.com/', { isExternal: true, reservedTab });
+    reservedTab.release();
+
+    expect(windowOpen).toHaveBeenCalledTimes(1);
+    expect(windowOpen).toHaveBeenCalledWith('', '_blank');
+    expect(tab.opener).toBeNull();
+    expect(tab.location.href).toBe('https://example.com/');
+    expect(tab.close).not.toHaveBeenCalled();
+  });
+
+  it('opens the page in a new tab when the reserved one was closed', () => {
+    const reservedTab = reserveTab()!;
+    tab.closed = true;
+
+    void openUrl('https://example.com/', { isExternal: true, reservedTab });
+
+    expect(windowOpen).toHaveBeenLastCalledWith('https://example.com/', '_blank', 'noopener');
+  });
+
+  it('closes the reserved tab released without a page', () => {
+    reserveTab()!.release();
+
+    expect(tab.close).toHaveBeenCalledTimes(1);
   });
 });
 

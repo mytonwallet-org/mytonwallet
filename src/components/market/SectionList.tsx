@@ -15,7 +15,7 @@ import styles from './Market.module.scss';
 
 interface OwnProps {
   section: MarketSection;
-  onTokenClick: (slug: string) => void;
+  onTokenClick: (tokenId: string) => void;
   onBackClick: NoneToVoidFunction;
 }
 
@@ -45,7 +45,7 @@ function SectionList({ section, onTokenClick, onBackClick }: OwnProps) {
 
       <div className={buildClassName(styles.card, styles.rows, styles.listCard)}>
         {section.tokens.map((token) => (
-          <TokenRow key={token.slug} token={token} onClick={onTokenClick} />
+          <TokenRow key={token.tokenId} token={token} onClick={onTokenClick} />
         ))}
       </div>
     </div>

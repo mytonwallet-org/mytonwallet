@@ -6,9 +6,11 @@ import type { DialogAction, DialogType } from '../global/types';
 import { collectLogs, EXPORT_LOGS_TITLE, exportLogs } from '../global/helpers/logsExport';
 import renderText from '../global/helpers/renderText';
 import { selectCurrentAccountId } from '../global/selectors';
+import getTestId from '../util/getTestId';
 import { pick } from '../util/iteratees';
 import { getTranslation } from '../util/langProvider';
 import { openUrl } from '../util/openUrl';
+import { getUiAddon } from '../addons';
 
 import useFlag from '../hooks/useFlag';
 import useLang from '../hooks/useLang';
@@ -76,7 +78,7 @@ const Dialogs: FC<StateProps> = ({ dialogs }) => {
       onClose={closeModal}
       onCloseAnimationEnd={dismissDialog}
     >
-      <div>
+      <div data-testid={getTestId('dialog_message')}>
         {
           typeof dialog.message === 'string'
             ? renderText(lang(dialog.message, dialog.entities))
@@ -88,6 +90,7 @@ const Dialogs: FC<StateProps> = ({ dialogs }) => {
         <Button
           isPrimary
           isDestructive={buttons.confirm.isDestructive}
+          testId={getTestId('dialog_action')}
           onClick={handleAction}
         >
           {confirmTitle}
@@ -126,5 +129,8 @@ function executeDialogAction(action: DialogAction, dialog: DialogType, logs?: Pr
         });
       break;
     }
+
+    default:
+      getUiAddon()?.dialogActions?.[action]?.();
   }
 }

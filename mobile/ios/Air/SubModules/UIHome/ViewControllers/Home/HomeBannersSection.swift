@@ -2,6 +2,7 @@ import Perception
 import SwiftUI
 import UIActivityList
 import UIComponents
+import UISettings
 import UIKit
 import WalletContext
 import WalletCore
@@ -39,7 +40,9 @@ public final class HomeBannersSection {
     /// while `HomePromotionPlacement.isOverlay` is set
     public func update(accountContext: AccountContext, canFloat: Bool) -> Bool {
         let isFloating = canFloat && HomePromotionPlacement.shared.isOverlay
-        let isVisible = !isFloating && !accountContext.config.banners.home.isEmpty
+        let hasRecovery = accountContext.account.type == .mnemonic
+            && accountContext.account.getChainInfo(chain: .ton)?.mfaRecovery?.isRunning == true
+        let isVisible = !isFloating && (hasRecovery || !accountContext.config.banners.home.isEmpty)
         let changed = self.accountContext?.accountId != accountContext.accountId || self.isVisible != isVisible
         if self.accountContext?.accountId != accountContext.accountId { self.accountContext = accountContext }
         if self.isVisible != isVisible { self.isVisible = isVisible }
@@ -59,18 +62,25 @@ public struct HomeAccountBannersView: View {
     public var body: some View {
         WithPerceptionTracking {
             let banners = accountContext.config.banners
-            HomePromotionStack(
-                promotions: banners.home,
-                style: style,
-                transition: style == .overlay ? HomePromotionStack.overlayTransition : HomePromotionStack.defaultTransition,
-                onAction: { promotion in
-                    guard banners.home.first?.id == promotion.id else { return }
-                    AppActions.showAddStake(accountContext: accountContext, tokenSlug: TONCOIN_SLUG)
-                },
-                onDismiss: { banners.dismissHome(id: $0.id) }
-            )
-            // Keep the same spacing to assets when the final backplate disappears.
-            .padding(.bottom, style == .inline && banners.home.count == 1 ? 8 : 0)
+            VStack(spacing: 12) {
+                MfaRecoveryWarning(accountContext: accountContext)
+                HomePromotionStack(
+                    promotions: banners.home,
+                    style: style,
+                    transition: style == .overlay ? HomePromotionStack.overlayTransition : HomePromotionStack.defaultTransition,
+                    onAction: { promotion in
+                        guard banners.home.first?.id == promotion.id else { return }
+                        if promotion.infoBanner?.actionButton.onClickAction == .openSystemUpdate {
+                            AppActions.showSystemUpdate()
+                        } else {
+                            AppActions.showAddStake(accountContext: accountContext, tokenId: TONCOIN_TOKEN_ID)
+                        }
+                    },
+                    onDismiss: { banners.dismissHome(id: $0.id) }
+                )
+                // Keep the same spacing to assets when the final backplate disappears.
+                .padding(.bottom, style == .inline && banners.home.count == 1 ? 8 : 0)
+            }
         }
     }
 }

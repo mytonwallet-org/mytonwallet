@@ -2,16 +2,16 @@ import type { ApiBaseCurrency, ApiHistoryList, ApiPriceHistory, ApiPriceHistoryP
 
 import { DEFAULT_PRICE_CURRENCY } from '../../config';
 import { callBackendGet } from '../common/backend';
-import { getTokenBySlug, tokensPreload } from '../common/tokens';
+import { getTokenById, tokensPreload } from '../common/tokens';
 
 export async function fetchPriceHistory(
-  slug: string,
+  tokenId: string,
   period: ApiPriceHistoryPeriod,
   baseCurrency: ApiBaseCurrency = DEFAULT_PRICE_CURRENCY,
   fallbackToken?: Pick<ApiToken, 'chain' | 'tokenAddress' | 'symbol'>,
 ): Promise<ApiPriceHistory | undefined> {
   await tokensPreload.promise;
-  const token = getTokenBySlug(slug) ?? fallbackToken;
+  const token = getTokenById(tokenId) ?? fallbackToken;
 
   if (!token) {
     throw new Error('Token not found');

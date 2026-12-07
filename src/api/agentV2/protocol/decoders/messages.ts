@@ -12,6 +12,7 @@ import type {
   AgentProblemReportResponseV2,
   AgentStarterHintIdV2,
   AgentStarterHintV2,
+  AgentSupportAttachmentV2,
   AgentThreadClearResponseV2,
   AgentThreadCreateResponseV2,
   AgentThreadDeleteResponseV2,
@@ -66,7 +67,7 @@ const HINT_POOL_IDS: ReadonlySet<AgentStarterHintIdV2> = new Set<AgentStarterHin
   'agent.capabilities', 'learn.swap', 'learn.staking', 'learn.security', 'receive.tokens',
   'wallet.assets', 'wallet.total', 'wallet.spending', 'wallet.last_transfer', 'wallet.fund',
   'market.today', 'news.today', 'market.bitcoin', 'market.price',
-  'staking.yield', 'staking.options', 'learn.multisend',
+  'staking.yield', 'staking.options', 'learn.multisend', 'learn.tips', 'learn.fun_fact',
   'action.swap', 'action.send', 'action.stake',
 ]);
 const HINT_POOL_GROUPS: ReadonlySet<AgentHintPoolItemV2['group']> = new Set<AgentHintPoolItemV2['group']>([
@@ -143,7 +144,14 @@ function threadSupport(value: unknown, path: string): AgentThreadSummaryV2['supp
   const lastOperatorMessageAt = result.lastOperatorMessageAt === undefined
     ? undefined
     : timestamp(result.lastOperatorMessageAt, `${path}.lastOperatorMessageAt`);
-  return { state, ...(lastOperatorMessageAt !== undefined && { lastOperatorMessageAt }) };
+  const rating = result.rating === undefined
+    ? undefined
+    : oneOf<AgentAnswerFeedbackV2>(result.rating, ANSWER_FEEDBACK, `${path}.rating`);
+  return {
+    state,
+    ...(lastOperatorMessageAt !== undefined && { lastOperatorMessageAt }),
+    ...(rating !== undefined && { rating }),
+  };
 }
 
 export function followup(value: unknown, path: string) {
@@ -206,6 +214,8 @@ function validatePersistedMessage(
   for (const field of ['author', 'code', 'reason']) {
     if (result[field] !== undefined) fail(`${path}.${field}`);
   }
+  if (role === 'user') readAttachments(result, path);
+  else if (result.attachments !== undefined) fail(`${path}.attachments`);
   if (result.content !== undefined) {
     const content = object(result.content, `${path}.content`);
     const kind = oneOf(content.kind, new Set(['markdown', 'semantic']), `${path}.content.kind`);
@@ -275,21 +285,73 @@ function validateSupportMessage(result: JsonObject, path: string, role: 'operato
     if (result[field] !== undefined) fail(`${path}.${field}`);
   }
   if (role === 'operator') {
-    string(result.text, `${path}.text`, 0);
+    // A reply of files alone may come without its text
+    if (result.text !== undefined || result.attachments === undefined) string(result.text, `${path}.text`, 0);
     supportAuthor(result.author, `${path}.author`);
+    readAttachments(result, path);
     if (result.code !== undefined) fail(`${path}.code`);
     if (result.reason !== undefined) fail(`${path}.reason`);
     if (result.feedback !== undefined) oneOf(result.feedback, ANSWER_FEEDBACK, `${path}.feedback`);
     return;
   }
 
-  const code = oneOf(result.code, new Set(['support_requested', 'operator_joined', 'support_closed']), `${path}.code`);
+  const code = oneOf(result.code, SUPPORT_EVENT_CODES, `${path}.code`);
   if (result.text !== undefined) fail(`${path}.text`);
   if (result.feedback !== undefined) fail(`${path}.feedback`);
-  if (code === 'operator_joined') supportAuthor(result.author, `${path}.author`);
+  if (result.attachments !== undefined) fail(`${path}.attachments`);
+  if (code === 'operator_joined' || code === 'logs_requested') supportAuthor(result.author, `${path}.author`);
   else if (result.author !== undefined) fail(`${path}.author`);
-  if (code === 'support_closed') oneOf(result.reason, new Set(['operator', 'inactivity']), `${path}.reason`);
+  if (code === 'support_closed') oneOf(result.reason, SUPPORT_CLOSE_REASONS, `${path}.reason`);
   else if (result.reason !== undefined) fail(`${path}.reason`);
+}
+
+const SUPPORT_EVENT_CODES = new Set(['support_requested', 'operator_joined', 'support_closed', 'logs_requested']);
+const SUPPORT_CLOSE_REASONS = new Set(['operator', 'inactivity', 'user']);
+const ATTACHMENT_KINDS = new Set(['image', 'logs', 'video']);
+const ATTACHMENT_MIMES = new Set([
+  'image/jpeg', 'image/png', 'image/webp', 'application/zip', 'video/mp4', 'video/quicktime',
+]);
+const MAX_ATTACHMENTS = 4;
+
+/** A message's files with new links; one that cannot be read is dropped, as in history */
+export function decodeAgentV2MessageAttachments(value: unknown): AgentSupportAttachmentV2[] {
+  const result = object(value, 'response');
+  if (result.attachments === undefined) fail('response.attachments');
+  readAttachments(result, 'response');
+  return (result.attachments ?? []) as AgentSupportAttachmentV2[];
+}
+
+/** Files of a support message; one that cannot be read is dropped, so the message and its other files still show */
+function readAttachments(result: JsonObject, path: string) {
+  if (result.attachments === undefined) return;
+  const attachments = array(result.attachments, `${path}.attachments`, MAX_ATTACHMENTS).flatMap((value, index) => {
+    try {
+      return [supportAttachment(value, `${path}.attachments[${index}]`)];
+    } catch (error) {
+      if (!(error instanceof AgentV2ContractError)) throw error;
+      return [];
+    }
+  });
+  if (attachments.length) result.attachments = attachments;
+  else delete result.attachments;
+}
+
+function supportAttachment(value: unknown, path: string): AgentSupportAttachmentV2 {
+  const result = object(value, path);
+  return {
+    id: uuid(result.id, `${path}.id`),
+    kind: oneOf<AgentSupportAttachmentV2['kind']>(result.kind, ATTACHMENT_KINDS, `${path}.kind`),
+    mime: oneOf<AgentSupportAttachmentV2['mime']>(result.mime, ATTACHMENT_MIMES, `${path}.mime`),
+    ...(result.fileName !== undefined && { fileName: boundedString(result.fileName, `${path}.fileName`, 1, 200) }),
+    byteSize: integer(result.byteSize, `${path}.byteSize`, 1),
+    ...(result.width !== undefined && { width: integer(result.width, `${path}.width`, 1) }),
+    ...(result.height !== undefined && { height: integer(result.height, `${path}.height`, 1) }),
+    ...(result.durationMs !== undefined && { durationMs: integer(result.durationMs, `${path}.durationMs`) }),
+    url: string(result.url, `${path}.url`),
+    urlExpiresAt: timestamp(result.urlExpiresAt, `${path}.urlExpiresAt`),
+    // A file the server has removed keeps its place, and its link answers 410
+    ...(result.isRemoved !== undefined && { isRemoved: literal(result.isRemoved, true, `${path}.isRemoved`) }),
+  };
 }
 
 function supportAuthor(value: unknown, path: string) {
@@ -358,7 +420,7 @@ export function decodeAgentV2Hints(value: unknown): AgentHintsResponseV2 {
     return [{ id, ...(requiredCapabilities !== undefined && { requiredCapabilities }) }];
   });
   return {
-    protocolVersion: 3,
+    protocolVersion: 4,
     catalogVersion: 'agent-starter-hints-v1',
     items,
   };
@@ -378,7 +440,7 @@ export function decodeAgentV2HintPool(value: unknown): AgentHintPoolResponseV2 {
     }
   });
   return {
-    protocolVersion: 3,
+    protocolVersion: 4,
     catalogVersion: 'agent-starter-hints-v2',
     items,
   };
@@ -388,7 +450,7 @@ export function decodeAgentV2DefaultThread(value: unknown): AgentDefaultThreadRe
   const result = object(value, '$');
   protocol(result, '$');
   return {
-    protocolVersion: 3,
+    protocolVersion: 4,
     thread: threadSummary(result.thread, '$.thread'),
     created: boolean(result.created, '$.created'),
   };
@@ -405,7 +467,7 @@ export function decodeAgentV2ThreadList(value: unknown): AgentThreadListResponse
     return { thread, ...(preview !== undefined && { preview }) };
   });
   const nextCursor = result.nextCursor === undefined ? undefined : cursor(result.nextCursor, '$.nextCursor');
-  return { protocolVersion: 3, threads, ...(nextCursor !== undefined && { nextCursor }) };
+  return { protocolVersion: 4, threads, ...(nextCursor !== undefined && { nextCursor }) };
 }
 
 export function decodeAgentV2ThreadCreate(value: unknown): AgentThreadCreateResponseV2 {
@@ -415,14 +477,14 @@ export function decodeAgentV2ThreadCreate(value: unknown): AgentThreadCreateResp
 export function decodeAgentV2ThreadUpdate(value: unknown): AgentThreadUpdateResponseV2 {
   const result = object(value, '$');
   protocol(result, '$');
-  return { protocolVersion: 3, thread: threadSummary(result.thread, '$.thread') };
+  return { protocolVersion: 4, thread: threadSummary(result.thread, '$.thread') };
 }
 
 export function decodeAgentV2ThreadDelete(value: unknown): AgentThreadDeleteResponseV2 {
   const result = object(value, '$');
   protocol(result, '$');
   return {
-    protocolVersion: 3,
+    protocolVersion: 4,
     threadId: uuid(result.threadId, '$.threadId'),
     duplicate: boolean(result.duplicate, '$.duplicate'),
   };
@@ -451,7 +513,7 @@ export function decodeAgentV2Messages(value: unknown): AgentV2DecodedMessagesPag
   });
   const nextCursor = result.nextCursor === undefined ? undefined : cursor(result.nextCursor, '$.nextCursor');
   return {
-    protocolVersion: 3,
+    protocolVersion: 4,
     thread,
     messages,
     ...(nextCursor !== undefined && { nextCursor }),
@@ -497,7 +559,7 @@ export function decodeAgentV2ThreadClear(value: unknown): AgentThreadClearRespon
   const result = object(value, '$');
   protocol(result, '$');
   return {
-    protocolVersion: 3,
+    protocolVersion: 4,
     thread: threadSummary(result.thread, '$.thread'),
     duplicate: boolean(result.duplicate, '$.duplicate'),
   };
@@ -509,14 +571,14 @@ export function decodeAgentV2AnswerFeedback(value: unknown): AgentAnswerFeedback
   const feedback = result.feedback === undefined
     ? undefined
     : oneOf<AgentAnswerFeedbackV2>(result.feedback, ANSWER_FEEDBACK, '$.feedback');
-  return { protocolVersion: 3, ...(feedback ? { feedback } : {}) };
+  return { protocolVersion: 4, ...(feedback ? { feedback } : {}) };
 }
 
 export function decodeAgentV2ProblemReport(value: unknown): AgentProblemReportResponseV2 {
   const result = object(value, '$');
   protocol(result, '$');
   return {
-    protocolVersion: 3,
+    protocolVersion: 4,
     reportId: uuid(result.reportId, '$.reportId'),
     duplicate: boolean(result.duplicate, '$.duplicate'),
   };

@@ -14,6 +14,7 @@ import {
 import { getAccountTitle } from '../../../util/account';
 import buildClassName from '../../../util/buildClassName';
 import getTestId from '../../../util/getTestId';
+import { isKeyCountGreater } from '../../../util/isEmptyObject';
 import isViewAccount from '../../../util/isViewAccount';
 
 import useLang from '../../../hooks/useLang';
@@ -34,16 +35,18 @@ interface OwnProps {
   targetAccountId?: string;
 }
 
+// A modal mounted closed has not mapped its props yet
 interface StateProps {
-  accountId: string;
-  hasManyAccounts: boolean;
-  accounts: Record<string, Account>;
-  orderedAccounts: Array<[string, Account]>;
-  accountStates: Record<string, AccountState>;
+  accountId?: string;
+  hasManyAccounts?: boolean;
+  orderedAccounts?: Array<[string, Account]>;
+  accountStates?: Record<string, AccountState>;
   isBackupRequired?: boolean;
-  isViewMode: boolean;
+  isViewMode?: boolean;
   isRecoveryRequired?: true;
 }
+
+const EMPTY_ACCOUNTS: Record<string, Account> = {};
 
 interface LinkAccount {
   id: string;
@@ -68,12 +71,12 @@ function LogOutModal({
   const [isLogOutFromAllAccounts, setIsLogOutFromAllAccounts] = useState<boolean>(!!isInAppLock);
 
   const accountsWithoutBackups = useMemo(() => {
-    if (!hasManyAccounts) {
+    if (!hasManyAccounts || !orderedAccounts) {
       return [];
     }
 
     return orderedAccounts.reduce<LinkAccount[]>((acc, [id, account]) => {
-      if (id !== accountId && accountStates[id]?.isBackupRequired) {
+      if (id !== accountId && accountStates?.[id]?.isBackupRequired) {
         acc.push({
           id,
           title: getAccountTitle(account) ?? '',
@@ -85,7 +88,7 @@ function LogOutModal({
   }, [orderedAccounts, accountStates, accountId, hasManyAccounts]);
 
   const recoveryRequiredAccounts = useMemo(() => {
-    if (!hasManyAccounts) {
+    if (!hasManyAccounts || !orderedAccounts) {
       return [];
     }
 
@@ -113,7 +116,7 @@ function LogOutModal({
   };
 
   const handleLogOut = useLastCallback(() => {
-    onClose(!isLogOutFromAllAccounts && hasManyAccounts);
+    onClose(!isLogOutFromAllAccounts && Boolean(hasManyAccounts));
     const level = isLogOutFromAllAccounts ? 'network' : 'account';
     signOut({ level, accountId: level === 'account' ? accountId : undefined });
   });
@@ -237,26 +240,28 @@ function LogOutModal({
 }
 
 export default memo(
-  withGlobal<OwnProps>((global, ownProps): StateProps => {
-    const accounts = selectNetworkAccounts(global) || {};
-    const orderedAccounts = selectOrderedAccounts(global);
-    const fallbackAccountId = selectCurrentAccountId(global);
-    const accountId = ownProps.targetAccountId ?? fallbackAccountId!;
-    const targetAccountState = global.byAccountId[accountId];
-    const accountIds = Object.keys(accounts);
-    const hasManyAccounts = accountIds.length > 1;
-    const targetAccount = accounts[accountId];
-    const isViewMode = targetAccount && isViewAccount(targetAccount.type);
+  withGlobal<OwnProps>(
+    (global, ownProps): StateProps => {
+      const accounts = selectNetworkAccounts(global) ?? EMPTY_ACCOUNTS;
+      const orderedAccounts = selectOrderedAccounts(global);
+      const fallbackAccountId = selectCurrentAccountId(global);
+      const accountId = ownProps.targetAccountId ?? fallbackAccountId!;
+      const targetAccountState = global.byAccountId[accountId];
+      const targetAccount = accounts[accountId];
+      const isViewMode = targetAccount && isViewAccount(targetAccount.type);
 
-    return {
-      accountId,
-      hasManyAccounts,
-      accounts,
-      orderedAccounts,
-      accountStates: global.byAccountId,
-      isBackupRequired: targetAccountState?.isBackupRequired,
-      isViewMode,
-      isRecoveryRequired: targetAccount?.isRecoveryRequired,
-    };
-  })(LogOutModal),
+      return {
+        accountId,
+        hasManyAccounts: isKeyCountGreater(accounts, 1),
+        orderedAccounts,
+        accountStates: global.byAccountId,
+        isBackupRequired: targetAccountState?.isBackupRequired,
+        isViewMode,
+        isRecoveryRequired: targetAccount?.isRecoveryRequired,
+      };
+    },
+    // Every price tick replaces `byAccountId`, so the closed modal follows no updates. A closing modal keeps the
+    // warnings it showed while open.
+    (global, { isOpen }) => Boolean(isOpen),
+  )(LogOutModal),
 );

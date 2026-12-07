@@ -1,6 +1,6 @@
 //
 //  ApiDappRequest.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by nikstar on 27.08.2025.
 //

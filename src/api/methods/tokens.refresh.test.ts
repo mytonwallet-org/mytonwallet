@@ -16,14 +16,14 @@ jest.mock('../storages', () => ({
 
 describe('refreshTokens', () => {
   const token = {
-    slug: 'ton-refresh-cache', chain: 'ton', tokenAddress: 'EQRefreshCache',
+    tokenId: 'ton-refresh-cache', chain: 'ton', tokenAddress: 'EQRefreshCache',
     name: 'Cache test', symbol: 'CACHE', decimals: 9, priceUsd: 1, percentChange24h: 0,
   };
 
   beforeEach(() => {
     const { priceUsd, percentChange24h, ...asset } = token;
     jest.mocked(callBackendGet).mockImplementation((path: string) => Promise.resolve(path === '/assets/prices'
-      ? { catalogVersion: 'refresh', prices: { [token.slug]: [priceUsd, percentChange24h] } }
+      ? { catalogVersion: 'refresh', prices: { [token.tokenId]: [priceUsd, percentChange24h] } }
       : { version: 'refresh', assets: [asset] }));
     tokensPreload.resolve();
     resumeTokenUpdates();
@@ -42,7 +42,7 @@ describe('refreshTokens', () => {
 
     expect(onUpdate).toHaveBeenLastCalledWith(expect.objectContaining({
       type: 'updateTokens', kind: 'full',
-      tokens: expect.objectContaining({ [token.slug]: expect.objectContaining(token) }),
+      tokens: expect.objectContaining({ [token.tokenId]: expect.objectContaining(token) }),
     }));
   });
 
@@ -58,10 +58,10 @@ describe('refreshTokens', () => {
 
     await expect(refreshTokens()).rejects.toThrow('offline');
 
-    expect(getTokensCache().bySlug[token.slug]).toEqual(expect.objectContaining(token));
+    expect(getTokensCache().byTokenId[token.tokenId]).toEqual(expect.objectContaining(token));
     expect(onUpdate).toHaveBeenLastCalledWith(expect.objectContaining({
       type: 'updateTokens', kind: 'full',
-      tokens: expect.objectContaining({ [token.slug]: expect.objectContaining(token) }),
+      tokens: expect.objectContaining({ [token.tokenId]: expect.objectContaining(token) }),
     }));
   });
 });

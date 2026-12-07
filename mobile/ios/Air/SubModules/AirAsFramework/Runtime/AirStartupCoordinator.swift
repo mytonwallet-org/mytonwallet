@@ -31,6 +31,11 @@ final class AirStartupCoordinator {
         StartupTrace.mark("splash.bridge.ready")
         bridgeIsReady = true
         lockCoordinator.bridgeDidBecomeReady()
+        Task {
+            if let appVersion = try? await Api.getEnvironmentVariables().appVersion {
+                SdkAppVersion.save(appVersion)
+            }
+        }
         activateCurrentAccountIfPossible()
     }
 

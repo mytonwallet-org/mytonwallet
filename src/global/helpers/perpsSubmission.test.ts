@@ -20,8 +20,8 @@ it.each(['PerpsQuoteExpired', 'PerpsOperationPending', 'PerpsUnsupportedAccount'
   },
 );
 
-it('keeps an uncertain withdrawal blocked instead of making it retryable', () => {
-  expect(getPerpsOperationAfterSubmissionError(OPERATION, 'Worker disconnected', true).state).toBe('unknown');
+it('fails an uncertain withdrawal instead of blocking the account', () => {
+  expect(getPerpsOperationAfterSubmissionError(OPERATION, 'Worker disconnected', true).state).toBe('failed');
 });
 
 it.each(['disabled', 'quota'])('rejects a submission when its journal cannot persist (%s)', (failure) => {

@@ -9,12 +9,15 @@ public struct PerpsWithdrawalConfirmationHeader: ConfirmationContent {
     private let amount: TokenAmount
     private let title: String
     private let description: String?
+    /// The fee the transfer costs, for a withdrawal that comes straight to its passcode without a review before it
+    private let fee: String?
     private let accessibilityPrefix: String
 
-    public init(amount: TokenAmount, title: String, description: String? = nil, accessibilityPrefix: String) {
+    public init(amount: TokenAmount, title: String, description: String? = nil, fee: String? = nil, accessibilityPrefix: String) {
         self.amount = amount
         self.title = title
         self.description = description
+        self.fee = fee
         self.accessibilityPrefix = accessibilityPrefix
     }
 
@@ -22,6 +25,12 @@ public struct PerpsWithdrawalConfirmationHeader: ConfirmationContent {
         VStack(spacing: 12) {
             PerpsWithdrawalSummaryView(amount: amount, caption: description == nil ? title : nil,
                                        accessibilityPrefix: accessibilityPrefix)
+            if let fee {
+                Text(verbatim: "\(lang("PerpsBridgeFee")) \(fee)")
+                    .textStyle(.body, content: .technical)
+                    .foregroundStyle(Color.air.secondaryLabel)
+                    .accessibilityIdentifier(accessibilityPrefix + "_fee")
+            }
             if let description {
                 Text(description)
                     .font17h22()
@@ -52,6 +61,15 @@ public struct PerpsWithdrawalConfirmationHeader: ConfirmationContent {
             }
         }
     }
+
+    public var toastRepresentation: some View {
+        SuccessToastSummary(
+            Text(verbatim: amount.optionalAmount == nil ? lang("Unavailable") : amount.formatted(.defaultAdaptive))
+                .textStyle(.successToast, content: .technical)
+        ) {
+            SuccessToastAssets([.token(amount.type)])
+        }
+    }
 }
 
 struct PerpsWithdrawalSummaryView: View {
@@ -62,12 +80,13 @@ struct PerpsWithdrawalSummaryView: View {
     var body: some View {
         VStack(spacing: 0) {
             TokenHeroView(token: amount.type, size: 80, shouldShowChain: false)
+                .confirmationAssetSpin(turns: 3)
                 .accessibilityHidden(true)
                 .padding(.bottom, 24)
             amountView
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
-                .accessibilityIdentifier(accessibilityPrefix + ".receive")
+                .accessibilityIdentifier(accessibilityPrefix + "_receive")
             if let caption {
                 Text(caption)
                     .font17h22()

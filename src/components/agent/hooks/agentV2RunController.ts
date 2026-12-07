@@ -1,5 +1,4 @@
 import type {
-  AgentEntryPoint,
   AgentPublicFollowUpV2,
   AgentThreadClearResponseV2,
   AgentThreadSummaryV2,
@@ -11,10 +10,12 @@ import type {
   AgentV2RunCommand,
   AgentV2RunCommandInput,
   AgentV2RunResult,
-  AgentV2StarterHints,
+  AgentV2StarterHintEntryPoint,
   AgentV2SupportRequestSource,
 } from '../../../api/agentV2/types';
 import type { AgentHint, AgentMessage } from '../../../global/types';
+import type { AgentOutgoingAttachment } from '../../agentV2/agentSupportAttachments';
+import type { AgentSupportHandedUpload, AgentV2SupportUploads } from '../../agentV2/agentSupportUpload';
 import type {
   AgentV2HeldLimitState,
   AgentV2MessagesState,
@@ -23,8 +24,10 @@ import type {
 } from './agentV2MessagesState';
 import type { AgentV2StreamController } from './agentV2StreamController';
 
-import { getIsAgentV2SupportActive } from '../../../global/agentV2/uiCapabilities';
+import { getIsAgentV2SupportActive } from '../../../api/agentV2/supportActive';
 import { isAgentV2ComposerBlocked } from '../../agentV2/agentComposerStatus';
+import { getCanRetryAgentSupportUpload } from '../../agentV2/agentSupportUpload';
+import buildAgentV2StarterHintEntryPoint from '../helpers/buildAgentV2StarterHintEntryPoint';
 import { agentUiTrace } from './agentDevelopmentTiming';
 import {
   getRunOperationId,
@@ -34,17 +37,20 @@ import {
   selectIsAgentV2InputDisabled,
   selectIsAgentV2RunActive,
   selectIsAgentV2SendDisabled,
+  selectIsAgentV2SupportRequestRun,
 } from './agentV2MessagesState';
 
 // The longest delay `setTimeout` keeps; a longer one fires at once
 const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 
-export type AgentV2StarterHintEntryPoint = Extract<AgentEntryPoint, { kind: 'emptyState' }>;
-
-type AgentV2RunAdmission =
+type AgentV2RunAdmission = (
   | { kind: 'append'; messageId: number }
   | { kind: 'edit'; targetMessageId: number; text: string }
-  | { kind: 'regenerate'; targetMessageId: number };
+  | { kind: 'regenerate'; targetMessageId: number }
+) & {
+  /** What the run sends, which goes again as a new run once the user allows the Agent the SDK refused it without */
+  command?: AgentV2RunCommandInput;
+};
 
 type AgentV2ActiveRunAdmission = {
   admission: AgentV2RunAdmission;
@@ -89,7 +95,21 @@ export interface AgentV2RunControllerDependencies {
   stopRun: (threadId: string) => Promise<unknown>;
   /** A queued question has left the queue for its run */
   onQueuedMessageSent?: (messageId: number) => void;
+  /**
+   * Asks the user to allow the Agent for a run the SDK refused without the consent; resolves to whether they did, at
+   * once if they have, or to `undefined` when no one can be asked, as in a chat left in the background
+   */
+  requestConsent?: () => Promise<boolean | undefined>;
+  /**
+   * A message the user did not allow the Agent for left the chat with the questions queued behind it, and their texts
+   * go back to the field, one per line in the order they were sent
+   */
+  onMessageWithdrawn?: (text: string) => void;
+  /** Returns whether the host opened the support chat */
+  onSupportTicketOpenElsewhere?: (threadId: string) => boolean;
   stream: AgentV2StreamController;
+  /** The files of messages to support, which upload before their message's run starts */
+  supportUploads?: AgentV2SupportUploads;
   // The message as it is shown and sent: a recovery phrase replaced with a placeholder before either
   hideSecretPhrases: (text: string) => string;
 }
@@ -101,8 +121,11 @@ export interface AgentV2RunController {
   isCancelledRunUpdate: (update: AgentV2ClientUpdate) => boolean;
   isInputBlocked: () => boolean;
   hasPendingAdmission: () => boolean;
+  /** A message whose files upload before it goes has not been taken by the server yet */
+  hasPendingUpload: () => boolean;
   getHeldLimitRun: () => AgentV2HeldLimitRun | undefined;
-  restoreHeldLimitRun: (held: AgentV2HeldLimitRun) => void;
+  /** Takes over a run a limit held in a chat left before, with the files of its message that chat handed over */
+  restoreHeldLimitRun: (held: AgentV2HeldLimitRun, upload?: AgentSupportHandedUpload) => void;
   releaseStaleThreadClearOperation: (
     thread: AgentThreadSummaryV2,
     shouldMatchRevision: boolean,
@@ -128,9 +151,20 @@ export interface AgentV2RunController {
   ) => boolean;
   /**
    * The composer's send. A question sent while an answer is being produced, or while others wait, is queued: it shows
-   * at once and goes after them. An edit waits for a free chat.
+   * at once and goes after them. An edit waits for a free chat. A message with `attachments` may have no text; its
+   * files upload before it goes.
    */
-  sendOrQueueMessage: (text: string, editMessageId?: number) => boolean;
+  sendOrQueueMessage: (text: string, editMessageId?: number, attachments?: AgentOutgoingAttachment[]) => boolean;
+  /**
+   * Drops a message whose files wait, upload or failed to: its upload stops, and its bubble and its files go. Once its
+   * files have all uploaded, it is being sent and stays.
+   */
+  discardAttachmentMessage: (messageId: number) => void;
+  /**
+   * Sends again a message whose files failed to upload and may go again: files that uploaded keep their ids, and a video
+   * goes on from the chunks the server has
+   */
+  retryAttachmentMessage: (messageId: number) => void;
   /** Sends the next queued question if the chat is free, as once a limit that held the queue has reset */
   sendQueuedMessage: NoneToVoidFunction;
   /**
@@ -141,7 +175,7 @@ export interface AgentV2RunController {
   stopRun: NoneToVoidFunction;
 }
 
-type AgentV2ShownMessage = Pick<AgentMessage, 'id' | 'timestamp'>;
+type AgentV2ShownMessage = Pick<AgentMessage, 'id' | 'timestamp' | 'attachments'>;
 type AgentV2RunFailedUpdate = Extract<AgentV2ClientUpdate, { kind: 'runFailed' }>;
 
 export function createAgentV2RunController(
@@ -155,9 +189,6 @@ export function createAgentV2RunController(
   const cancelledRunOperationIds = new Set<number>();
   // Stopped operations, a subset of the cancelled ones, which never send a run they have not sent yet
   const stoppedRunOperationIds = new Set<number>();
-  // Operator replies raise the revision of a thread with support, which the client learns only by polling
-  const supportResendOperationIds = new Set<number>();
-  const revisionConflictsByOperation = new Map<number, AgentV2RunFailedUpdate>();
   // Stopped runs, whose later updates are dropped. The chat may follow a run it has not started, which it gets
   // replayed when it opens during the run.
   const stoppedClientRunIds = new Set<string>();
@@ -175,6 +206,10 @@ export function createAgentV2RunController(
   let authorityAccountId = dependencies.getActiveAccountId();
   // Runs a limit held that the queue has sent again, once each, so that one failing again doesn't hold the queue
   const queueRetriedClientRunIds = new Set<string>();
+  // Operations whose message goes with files that uploaded before the operation, which the server may have dropped
+  const keptUploadOperationIds = new Set<number>();
+  // Operations whose message the server refused for dropped files, which upload again as the message goes once more
+  const reuploadOperationIds = new Set<number>();
   let queueResetTimeout: number | undefined;
 
   return {
@@ -184,6 +219,7 @@ export function createAgentV2RunController(
     isCancelledRunUpdate,
     isInputBlocked,
     hasPendingAdmission,
+    hasPendingUpload,
     getHeldLimitRun,
     restoreHeldLimitRun,
     releaseStaleThreadClearOperation,
@@ -196,6 +232,8 @@ export function createAgentV2RunController(
     sendMessage,
     sendOrQueueMessage,
     sendQueuedMessage,
+    discardAttachmentMessage,
+    retryAttachmentMessage,
     canStopRun,
     stopRun,
   };
@@ -207,10 +245,10 @@ export function createAgentV2RunController(
     retainedAdmissions.clear();
     cancelledRunOperationIds.clear();
     stoppedRunOperationIds.clear();
-    supportResendOperationIds.clear();
-    revisionConflictsByOperation.clear();
     stoppedClientRunIds.clear();
     queueRetriedClientRunIds.clear();
+    keptUploadOperationIds.clear();
+    reuploadOperationIds.clear();
   }
 
   function sendMessage(
@@ -222,8 +260,19 @@ export function createAgentV2RunController(
     return send(text, editMessageId, shownMessage, false, hintEntryPoint);
   }
 
-  function sendOrQueueMessage(text: string, editMessageId?: number) {
-    return send(text, editMessageId, undefined, true);
+  function sendOrQueueMessage(text: string, editMessageId?: number, attachments?: AgentOutgoingAttachment[]) {
+    if (!attachments?.length) return send(text, editMessageId, undefined, true);
+    const { supportUploads } = dependencies;
+    if (editMessageId !== undefined || !supportUploads || isDisposed || isSendBlocked()) return false;
+    const shownMessage = {
+      id: dependencies.stream.createLocalMessageId(),
+      timestamp: dependencies.now(),
+      attachments: attachments.map(({ display }) => display),
+    };
+    supportUploads.register(shownMessage.id, attachments);
+    const isSent = send(text, undefined, shownMessage, true);
+    if (!isSent) supportUploads.discard(shownMessage.id);
+    return isSent;
   }
 
   function send(
@@ -237,7 +286,7 @@ export function createAgentV2RunController(
     handleWalletAuthorityChanged();
     const trimmed = text.trim();
     const thread = dependencies.getState().thread;
-    if (!trimmed || !thread || isSendBlocked()) return false;
+    if ((!trimmed && !shownMessage?.attachments) || !thread || isSendBlocked()) return false;
     const canEditMessage = !getIsAgentV2SupportActive(thread);
     const message = dependencies.hideSecretPhrases(trimmed);
 
@@ -252,10 +301,11 @@ export function createAgentV2RunController(
       dependencies.dispatch({
         kind: 'messageQueued',
         message: {
-          id: dependencies.stream.createLocalMessageId(),
+          id: shownMessage?.id ?? dependencies.stream.createLocalMessageId(),
           text: message,
           isOutgoing: true,
-          timestamp: dependencies.now(),
+          timestamp: shownMessage?.timestamp ?? dependencies.now(),
+          ...(shownMessage?.attachments && { attachments: shownMessage.attachments }),
         },
       });
       sendQueuedMessage();
@@ -314,6 +364,39 @@ export function createAgentV2RunController(
     void appendMessage(message.text, message);
     if (isQueueAdvancedByStop) operationStartedByStop = nextRunOperationId;
     dependencies.onQueuedMessageSent?.(message.id);
+  }
+
+  function discardAttachmentMessage(messageId: number) {
+    const { supportUploads } = dependencies;
+    if (isDisposed || !supportUploads?.getIsDiscardable(messageId)) return;
+    const operationId = getRunOperationId(dependencies.getState().run);
+    const activeAdmission = operationId !== undefined ? admissionsByOperation.get(operationId) : undefined;
+    const isUploading = activeAdmission?.admission.kind === 'append'
+      && activeAdmission.admission.messageId === messageId;
+    // The run stops before it starts, and the server forgets an upload left unfinished by itself
+    if (isUploading) cancelledRunOperationIds.add(operationId!);
+    dependencies.dispatch({ kind: 'messageDiscarded', messageId, ...(isUploading && { operationId }) });
+    supportUploads.discard(messageId);
+    sendQueuedMessage();
+  }
+
+  function retryAttachmentMessage(messageId: number) {
+    const failure = dependencies.supportUploads?.getUpload(messageId)?.failure;
+    if (isDisposed || !failure || !getCanRetryAgentSupportUpload(failure) || isSendBlocked()) return;
+    resendMessage(messageId);
+  }
+
+  // The message goes again at the chat's end, behind an answer being produced or questions that wait
+  function resendMessage(messageId: number) {
+    const message = dependencies.getState().messages.find(({ id }) => id === messageId);
+    if (!message) return;
+    dependencies.dispatch({ kind: 'messageDiscarded', messageId });
+    if (isInputBlocked()) {
+      dependencies.dispatch({ kind: 'messageQueued', message });
+      sendQueuedMessage();
+      return;
+    }
+    void appendMessage(message.text, message);
   }
 
   function sendHint(hint: AgentHint) {
@@ -401,6 +484,15 @@ export function createAgentV2RunController(
     return false;
   }
 
+  function hasPendingUpload() {
+    for (const { admission, isApplied } of admissionsByOperation.values()) {
+      if (!isApplied && admission.kind === 'append' && dependencies.supportUploads?.getHasFiles(admission.messageId)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function getHeldLimitRun(): AgentV2HeldLimitRun | undefined {
     const current = dependencies.getState();
     if (selectIsAgentV2RunActive(current)) return undefined;
@@ -422,11 +514,12 @@ export function createAgentV2RunController(
     };
   }
 
-  function restoreHeldLimitRun(held: AgentV2HeldLimitRun) {
+  function restoreHeldLimitRun(held: AgentV2HeldLimitRun, upload?: AgentSupportHandedUpload) {
     const { clientRunId, admission, limit } = held;
     const messageId = admission.kind === 'append'
       ? dependencies.stream.createLocalMessageId()
       : dependencies.stream.getMessageId(held.sourceId!);
+    const attachments = upload && dependencies.supportUploads?.takeOver(messageId, upload);
     retainedAdmissions.set(clientRunId, admission.kind === 'append'
       ? { ...admission, messageId }
       : { ...admission, targetMessageId: messageId });
@@ -449,13 +542,18 @@ export function createAgentV2RunController(
           ...(limit.admissionFailure.retryMessageId !== undefined ? { retryMessageId: messageId } : {}),
         },
       },
-      ...(admission.kind === 'append' ? { message: { ...held.message!, id: messageId } } : {}),
+      ...(admission.kind === 'append'
+        ? { message: { ...held.message!, id: messageId, ...(attachments && { attachments }) } }
+        : {}),
     });
   }
 
   // The same run goes again, with the question its failure held
   function retryHeldRun(clientRunId: string) {
-    const operationId = requestRun('admissionRetry', retainedAdmissions.get(clientRunId));
+    const admission = retainedAdmissions.get(clientRunId);
+    const operationId = requestRun('admissionRetry', admission);
+    const input = admission?.command?.input;
+    if (input?.kind === 'append' && input.attachmentIds?.length) keptUploadOperationIds.add(operationId);
     void retryAdmissionRun(clientRunId, operationId);
   }
 
@@ -492,6 +590,8 @@ export function createAgentV2RunController(
     // The clear leaves no stopped answer to read again
     stoppedThreadId = undefined;
     refreshThreadId = undefined;
+    // The ids of the cleared messages go to new ones, which must not take their files
+    dependencies.supportUploads?.discardAll();
     dependencies.resetHistory();
     dependencies.stream.resetMessageArtifacts();
     dependencies.dispatch({ kind: 'threadClearStarted', ...operation });
@@ -597,6 +697,7 @@ export function createAgentV2RunController(
         text,
         isOutgoing: true,
         timestamp,
+        ...(shownMessage?.attachments && { attachments: shownMessage.attachments }),
       },
     });
     return messageId;
@@ -606,71 +707,140 @@ export function createAgentV2RunController(
     const thread = dependencies.getState().thread;
     if (!thread || isDisposed) return;
     const operationId = requestRun(
-      command.entryPoint?.kind === 'supportRequest' ? 'supportRequest' : 'command', admission,
+      command.entryPoint?.kind === 'supportRequest' ? 'supportRequest' : 'command', { ...admission, command },
     );
-    if (admission.kind === 'append' && getIsAgentV2SupportActive(thread)) supportResendOperationIds.add(operationId);
     const trace = agentUiTrace();
     trace?.mark('ui_submit');
-    function startRun(threadRevision: number) {
-      return dependencies.startRun({
-        ...command,
-        ...(trace ? { developmentTraceId: trace.traceId } : {}),
-        threadId: thread!.id,
-        expectedThreadRevision: threadRevision,
-      }, () => stoppedRunOperationIds.has(operationId));
-    }
     try {
-      let result = await startRun(thread.revision);
-      const revisionConflict = revisionConflictsByOperation.get(operationId);
-      if (revisionConflict) {
-        revisionConflictsByOperation.delete(operationId);
-        const revision = await refreshThreadForResend(operationId, thread.id, admission, revisionConflict);
-        if (revision === undefined) return;
-        result = await startRun(revision);
-      }
+      // A message without files goes at once. One with files goes with their ids, which a message sent again after its
+      // files have uploaded, as a failed queue retried, takes from the uploads too.
+      const hasUpload = admission.kind === 'append'
+        && Boolean(dependencies.supportUploads?.getHasFiles(admission.messageId));
+      const runCommand = hasUpload ? await uploadAttachments(thread.id, command, admission, operationId) : command;
+      if (!runCommand) return;
+      const result = await dependencies.startRun({
+        ...runCommand,
+        ...(trace ? { developmentTraceId: trace.traceId } : {}),
+        threadId: thread.id,
+        expectedThreadRevision: thread.revision,
+      }, () => stoppedRunOperationIds.has(operationId));
       await settleRunResult(result, operationId, false);
-    } catch {
-      setRunConnectionError(operationId);
+    } catch (error) {
+      if (getIsAgentV2ConsentRequired(error)) {
+        await resendWithConsent(operationId, false);
+      } else {
+        setRunConnectionError(operationId);
+      }
     } finally {
       finishRunOperation(operationId);
       trace?.mark('ui_complete');
     }
   }
 
-  // The message stays on screen while the thread is read again, and is sent once more to its new revision.
-  // A read that fails or is superseded reports the conflict instead.
-  async function refreshThreadForResend(
-    operationId: number,
-    threadId: string,
-    admission: AgentV2RunAdmission,
-    revisionConflict: AgentV2RunFailedUpdate,
-  ) {
-    const messageId = admission.kind === 'append' ? admission.messageId : undefined;
-    const outgoingMessage = dependencies.getState().messages.find(({ id }) => id === messageId);
-    const isHydrated = await dependencies.hydrate(false, true);
-    const current = dependencies.getState();
-    if (
-      isDisposed
-      || cancelledRunOperationIds.has(operationId)
-      || getRunOperationId(current.run) !== operationId
-      || current.thread?.id !== threadId
-    ) return undefined;
-    if (!isHydrated) {
-      reportRunFailure(revisionConflict);
-      return undefined;
+  // A message's files upload before its run, which they go with by their ids. A message whose files failed stays in
+  // the chat with its failure, without a run; one dropped meanwhile goes no further.
+  async function uploadAttachments(
+    threadId: string, command: AgentV2RunCommandInput, admission: AgentV2RunAdmission, operationId: number,
+  ): Promise<AgentV2RunCommandInput | undefined> {
+    const supportUploads = dependencies.supportUploads!;
+    if (admission.kind !== 'append' || command.input.kind !== 'append') return command;
+    if (supportUploads.getHasUploadedFiles(admission.messageId)) keptUploadOperationIds.add(operationId);
+    const isCancelled = () => isDisposed || cancelledRunOperationIds.has(operationId);
+    const attachmentIds = await supportUploads.upload(threadId, admission.messageId, isCancelled);
+    if (!attachmentIds || isCancelled()) return undefined;
+    if (!attachmentIds.length) return command;
+    const runCommand = { ...command, input: { ...command.input, attachmentIds } };
+    // A run sent again once the user allows the Agent goes with the same files
+    admissionsByOperation.get(operationId)!.admission.command = runCommand;
+    return runCommand;
+  }
+
+  // A run the SDK refuses without the consent, as a message to support that closed while it went, goes again as a new
+  // run once the user allows the Agent, at once if they have. A message the user does not allow it for leaves the chat
+  // for the field, as one they have not sent yet, with the questions queued behind it, which would only ask again. One
+  // that no one can be asked about, in a chat left in the background, stays in the chat unsent, and its Retry asks once
+  // the chat opens again. A message allowed after its wallet changed waits unsent, as a queued one does, and one whose
+  // chat moved to another thread meanwhile goes back to the field.
+  async function resendWithConsent(operationId: number, shouldConsumeAdmissionRetry: boolean) {
+    // A message the user stopped is asked about no more
+    if (isDisposed || cancelledRunOperationIds.has(operationId)) return;
+    const admission = admissionsByOperation.get(operationId)?.admission;
+    const accountId = dependencies.getActiveAccountId();
+    const threadId = dependencies.getState().thread?.id;
+    const isAllowed = admission?.command && dependencies.requestConsent ? await dependencies.requestConsent() : false;
+    if (isDisposed || cancelledRunOperationIds.has(operationId)) return;
+    if (isAllowed === undefined || (isAllowed && dependencies.getActiveAccountId() !== accountId)) {
+      holdRunWithoutConsent(operationId, admission);
+      return;
     }
-    if (outgoingMessage && !current.messages.some(({ id }) => id === outgoingMessage.id)) {
-      dependencies.dispatch({ kind: 'optimisticMessageAdded', message: outgoingMessage });
+    const thread = dependencies.getState().thread;
+    if (!isAllowed || !admission?.command || !thread || thread.id !== threadId) {
+      withdrawRun(operationId, admission);
+      return;
     }
-    return current.thread.revision;
+    const { command } = admission;
+    try {
+      const result = await dependencies.startRun({
+        ...command, threadId: thread.id, expectedThreadRevision: thread.revision,
+      }, () => stoppedRunOperationIds.has(operationId));
+      await settleRunResult(result, operationId, shouldConsumeAdmissionRetry);
+    } catch {
+      setRunConnectionError(operationId);
+    }
+  }
+
+  function holdRunWithoutConsent(operationId: number, admission?: AgentV2RunAdmission) {
+    if (admission?.kind !== 'append') {
+      setRunConnectionError(operationId);
+      return;
+    }
+    // A history read meanwhile may have taken the message off the screen, which its command and its files still have
+    const input = admission.command?.input;
+    const attachments = dependencies.supportUploads?.getAttachments(admission.messageId);
+    const message: AgentMessage | undefined = input?.kind === 'append'
+      ? {
+        id: admission.messageId,
+        text: input.text,
+        isOutgoing: true,
+        timestamp: dependencies.now(),
+        ...(attachments && { attachments }),
+      }
+      : undefined;
+    dependencies.dispatch({
+      kind: 'runHeldWithoutConsent',
+      operationId,
+      messageId: admission.messageId,
+      message,
+      failure: createQueueFailure(),
+    });
+  }
+
+  function withdrawRun(operationId: number, admission?: AgentV2RunAdmission) {
+    const input = admission?.command?.input;
+    if (admission?.kind !== 'append' || input?.kind !== 'append') {
+      setRunConnectionError(operationId);
+      return;
+    }
+    const { queuedMessages } = dependencies.getState();
+    dependencies.dispatch({ kind: 'runWithdrawn', operationId, messageId: admission.messageId });
+    // Only the texts go back to the field, so the files of the message and of the questions queued behind it go
+    [admission.messageId, ...queuedMessages.map(({ id }) => id)]
+      .forEach((messageId) => dependencies.supportUploads?.discard(messageId));
+    dependencies.onMessageWithdrawn?.([input.text, ...queuedMessages.map(({ text }) => text)].join('\n'));
   }
 
   async function retryAdmissionRun(clientRunId: string, operationId: number) {
     try {
       const result = await dependencies.retryRun(clientRunId);
       await settleRunResult(result, operationId, true);
-    } catch {
-      setRunConnectionError(operationId);
+    } catch (error) {
+      if (getIsAgentV2ConsentRequired(error)) {
+        // The run goes anew rather than as itself, which was built with the consent as it stood then
+        retainedAdmissions.delete(clientRunId);
+        await resendWithConsent(operationId, true);
+      } else {
+        setRunConnectionError(operationId);
+      }
     } finally {
       finishRunOperation(operationId);
     }
@@ -690,6 +860,11 @@ export function createAgentV2RunController(
       applyRunAdmission(result.inputMessageId, operationId);
     } else {
       bindRunInputMessage(result.inputMessageId, operationId);
+    }
+    // The message goes anew once the operation has settled, with its files uploaded again
+    if (result.state === 'failed' && reuploadOperationIds.has(operationId)) {
+      if (shouldConsumeAdmissionRetry) dependencies.dispatch({ kind: 'admissionRetryConsumed', operationId });
+      return;
     }
     if (result.state === 'failed') retainRunAdmission(result.clientRunId, operationId);
     if (getRunOperationId(dependencies.getState().run) !== operationId) return;
@@ -732,6 +907,7 @@ export function createAgentV2RunController(
       admissionsByOperation.set(operationId, {
         admission, isApplied: false, isSupportRequest: operationKind === 'supportRequest',
       });
+      if (admission.kind === 'append') dependencies.supportUploads?.startSending(admission.messageId);
     }
     dependencies.dispatch({ kind: 'runRequested', operationId, operationKind });
     return operationId;
@@ -739,14 +915,19 @@ export function createAgentV2RunController(
 
   function finishRunOperation(operationId: number) {
     const isStopped = stoppedRunOperationIds.has(operationId);
+    const admission = admissionsByOperation.get(operationId)?.admission;
+    const messageId = admission?.kind === 'append' ? admission.messageId : undefined;
+    const isReuploaded = reuploadOperationIds.delete(operationId);
     admissionsByOperation.delete(operationId);
     cancelledRunOperationIds.delete(operationId);
     stoppedRunOperationIds.delete(operationId);
-    supportResendOperationIds.delete(operationId);
-    revisionConflictsByOperation.delete(operationId);
+    keptUploadOperationIds.delete(operationId);
     if (operationStartedByStop === operationId) operationStartedByStop = undefined;
+    // A message the server has not taken by now did not go, unless it goes again at once
+    if (messageId !== undefined && !isReuploaded) dependencies.supportUploads?.finishSending(messageId, false);
     if (!isDisposed) {
       dependencies.dispatch({ kind: 'runSettled', operationId });
+      if (messageId !== undefined && isReuploaded) resendMessage(messageId);
       // A stopped answer's history is read again only after the questions queued behind it have been answered
       sendQueuedMessage();
     }
@@ -762,6 +943,7 @@ export function createAgentV2RunController(
       ? activeAdmission.admission.messageId
       : activeAdmission.admission.targetMessageId;
     dependencies.stream.bindMessageSource(messageId, inputMessageId);
+    if (activeAdmission.admission.kind === 'append') dependencies.supportUploads?.finishSending(messageId, true);
   }
 
   function applyRunAdmission(inputMessageId: string | undefined, operationId: number) {
@@ -774,6 +956,7 @@ export function createAgentV2RunController(
     switch (admission.kind) {
       case 'append':
         dependencies.stream.bindMessageSource(admission.messageId, inputMessageId!);
+        dependencies.supportUploads?.finishSending(admission.messageId, true);
         break;
       case 'edit':
         pruneAdmittedMessages(admission.targetMessageId, true);
@@ -814,7 +997,7 @@ export function createAgentV2RunController(
     switch (update.kind) {
       case 'runStarted': {
         const current = dependencies.getState();
-        if (current.run.phase !== 'idle' && current.run.operationKind === 'supportRequest') retainedAdmissions.clear();
+        if (selectIsAgentV2SupportRequestRun(current)) retainedAdmissions.clear();
         const operationId = getRunOperationId(current.run);
         if (operationId !== undefined) applyRunAdmission(update.inputMessageId, operationId);
         dependencies.dispatch({
@@ -871,6 +1054,8 @@ export function createAgentV2RunController(
       case 'walletAuthorityChanged':
         handleWalletAuthorityChanged();
         break;
+      case 'supportChanged':
+      case 'supportEventsState':
       case 'runtimeReady':
       case 'answerTablesChanged':
       case 'answerLinkAdded':
@@ -898,47 +1083,60 @@ export function createAgentV2RunController(
     if (accountId === authorityAccountId) return;
     authorityAccountId = accountId;
     dependencies.dispatch({ kind: 'activeAccountChanged' });
-    if (!dependencies.getState().queuedMessages.length) return;
-    dependencies.dispatch({
-      kind: 'queuedMessagesFailed',
-      failure: {
-        id: dependencies.stream.createLocalMessageId(),
-        text: '',
-        isOutgoing: false,
-        timestamp: dependencies.now(),
-        error: { code: 'internal_error', retryable: true },
-      },
-    });
+    const { queuedMessages } = dependencies.getState();
+    if (!queuedMessages.length) return;
+    queuedMessages.forEach(({ id }) => dependencies.supportUploads?.finishSending(id, false));
+    dependencies.dispatch({ kind: 'queuedMessagesFailed', failure: createQueueFailure() });
+  }
+
+  // The failure under questions that could not go, whose Retry queues them again
+  function createQueueFailure(): AgentMessage {
+    return {
+      id: dependencies.stream.createLocalMessageId(),
+      text: '',
+      isOutgoing: false,
+      timestamp: dependencies.now(),
+      error: { code: 'internal_error', retryable: true },
+    };
   }
 
   function handleRunFailed(update: AgentV2RunFailedUpdate) {
     const operationId = getRunOperationId(dependencies.getState().run);
-    if (
-      operationId !== undefined
-      && update.code === 'thread_revision_conflict'
-      && !update.runId
-      && !update.messageId
-      && !admissionsByOperation.get(operationId)?.isApplied
-      && supportResendOperationIds.delete(operationId)
-    ) {
-      revisionConflictsByOperation.set(operationId, update);
+    const activeAdmission = operationId !== undefined ? admissionsByOperation.get(operationId) : undefined;
+    if (update.code === 'support_ticket_open_elsewhere' && !update.runId && !update.messageId
+      && operationId !== undefined && activeAdmission?.isSupportRequest && !activeAdmission.isApplied
+      && activeAdmission.admission.kind === 'append') {
+      const messageId = activeAdmission.admission.messageId;
+      if (dependencies.getState().queuedMessages.length) {
+        dependencies.dispatch({ kind: 'queuedMessagesFailed', failure: createQueueFailure() });
+      }
+      dependencies.dispatch({ kind: 'runWithdrawn', operationId, messageId });
+      if (update.supportThreadId && dependencies.onSupportTicketOpenElsewhere?.(update.supportThreadId)) return;
+      dependencies.dispatch({
+        kind: 'errorSet',
+        error: {
+          text: dependencies.getErrorText(update.code), timestamp: dependencies.now(),
+          cause: { code: update.code, retryable: false }, optimisticMessageId: messageId,
+        },
+      });
       return;
     }
-    reportRunFailure(update);
-  }
 
-  function reportRunFailure(update: AgentV2RunFailedUpdate) {
     // A held run that a limit holds once more goes first again once that limit resets
     if (update.resetAt !== undefined && update.resetAt > dependencies.now()) {
       queueRetriedClientRunIds.delete(update.clientRunId);
     }
     const errorText = dependencies.getErrorText(update.code);
     const messageId = update.messageId ? dependencies.stream.findMessageId(update.messageId) : undefined;
-    const operationId = getRunOperationId(dependencies.getState().run);
-    const activeAdmission = operationId !== undefined
-      ? admissionsByOperation.get(operationId)
-      : undefined;
     const isPreAdmissionFailure = !update.runId && messageId === undefined;
+    // The server drops files no message has taken within an hour, which then upload again, once for each send
+    if (update.code === 'attachment_invalid' && isPreAdmissionFailure && operationId !== undefined
+      && keptUploadOperationIds.delete(operationId) && activeAdmission?.admission.kind === 'append'
+      && !activeAdmission.isApplied) {
+      reuploadOperationIds.add(operationId);
+      dependencies.supportUploads!.forgetUploadedFiles(activeAdmission.admission.messageId);
+      return;
+    }
     if (operationId !== undefined && isPreAdmissionFailure && update.retryable) {
       retainRunAdmission(update.clientRunId, operationId);
     }
@@ -1079,16 +1277,11 @@ export function createAgentV2RunController(
   }
 }
 
-function assertUnreachable(value: never): never {
-  throw new Error(`Unsupported Agent V2 value: ${String(value)}`);
+/** The SDK refused a run that needs the user's consent to the Agent, which the host asks for and sends the run anew */
+export function getIsAgentV2ConsentRequired(error: unknown) {
+  return (error as { code?: unknown } | undefined)?.code === 'consent_required';
 }
 
-/** The entry point of a question sent from one of `starterHints`; none for a hint they do not hold */
-export function buildAgentV2StarterHintEntryPoint(
-  starterHints: AgentV2StarterHints, hintId: string,
-): AgentV2StarterHintEntryPoint | undefined {
-  const hint = starterHints.items.find(({ id }) => id === hintId);
-  return hint && {
-    kind: 'emptyState', surface: 'agentTab', hintId: hint.id, catalogVersion: starterHints.catalogVersion,
-  };
+function assertUnreachable(value: never): never {
+  throw new Error(`Unsupported Agent V2 value: ${String(value)}`);
 }

@@ -17,7 +17,7 @@ import styles from './TransactionAmount.module.scss';
 
 interface OwnProps {
   amount: bigint;
-  token?: Pick<ApiTokenWithPrice, 'decimals' | 'symbol' | 'priceUsd' | 'slug'>;
+  token?: Pick<ApiTokenWithPrice, 'decimals' | 'symbol' | 'priceUsd' | 'tokenId'>;
   isIncoming?: boolean;
   isScam?: boolean;
   isFailed?: boolean;
@@ -29,7 +29,7 @@ interface OwnProps {
   baseCurrency: ApiBaseCurrency;
   currencyRates: ApiCurrencyRates;
   testId?: string;
-  onTokenClick?: (slug: string) => void;
+  onTokenClick?: (tokenId: string) => void;
 }
 
 function TransactionAmount({
@@ -62,8 +62,8 @@ function TransactionAmount({
   ]);
 
   function handleClick() {
-    if (onTokenClick && token?.slug) {
-      onTokenClick(token.slug);
+    if (onTokenClick && token?.tokenId) {
+      onTokenClick(token.tokenId);
     }
   }
 
@@ -74,7 +74,7 @@ function TransactionAmount({
       ? ['∞']
       : formatCurrencyExtended(amountString, '', noSign, decimals, !isIncoming).split('.');
     const withStatus = Boolean(status);
-    const isClickable = Boolean(onTokenClick && token?.slug);
+    const isClickable = Boolean(onTokenClick && token?.tokenId);
 
     return (
       <SensitiveData

@@ -1,3 +1,5 @@
+import type { ApiActivity } from '../types';
+
 import {
   activitiesFromActionsPage,
   activitiesFromBackendRows,
@@ -115,6 +117,65 @@ describe('fetchPastActivities', () => {
     expect(result?.activities.some(({ id }) => id.startsWith(boundaryTraceId))).toBe(false);
   });
 
+  it('reports where a chain\'s full slice stops, below which other chains\' activities may hide a gap', async () => {
+    fetchStoredAccount.mockResolvedValue({
+      type: 'mnemonic',
+      byChain: { ton: { address: 'EQ-test', publicKey: '00' }, solana: { address: 'So-test', publicKey: '00' } },
+    });
+    chains.ton.fetchActivitySlice.mockResolvedValue([
+      transferAt('ton', 'a', 1_150), transferAt('ton', 'b', 1_140), transferAt('ton', 'c', 1_120),
+    ]);
+    chains.solana.fetchActivitySlice.mockResolvedValue([
+      transferAt('solana', 'd', 1_030), transferAt('solana', 'e', 1_020),
+    ]);
+
+    const result = await fetchPastActivities('0-mainnet', 3, undefined, 1_200);
+
+    // TON's last activity went with the boundary trim, so its history below 1_140 is not loaded
+    expect(result).toMatchObject({ hasMore: true, completeAfter: 1_140 });
+    expect(result!.activities.map(({ id }) => id)).toEqual(expect.arrayContaining(['d:0', 'e:0']));
+  });
+
+  it('reports a shorter slice as loaded down to its oldest activity, for all activities and for a token', async () => {
+    fetchStoredAccount.mockResolvedValue({
+      type: 'mnemonic',
+      byChain: { ton: { address: 'EQ-test', publicKey: '00' } },
+    });
+    chains.ton.fetchActivitySlice.mockResolvedValue([transferAt('ton', 'a', 1_150), transferAt('ton', 'b', 1_140)]);
+
+    // A chain can drop entries it cannot show, so a short slice does not prove that its history ends there
+    expect(await fetchPastActivities('0-mainnet', 3)).toMatchObject({ hasMore: false, completeAfter: 1_139 });
+    expect(await fetchPastActivities('0-mainnet', 3, 'ton:native')).toMatchObject({ completeAfter: 1_139 });
+
+    chains.ton.fetchActivitySlice.mockResolvedValue([
+      transferAt('ton', 'a', 1_150), transferAt('ton', 'b', 1_140), transferAt('ton', 'c', 1_120),
+    ]);
+
+    expect(await fetchPastActivities('0-mainnet', 3, 'ton:native')).toMatchObject({ completeAfter: 1_140 });
+
+    chains.ton.fetchActivitySlice.mockResolvedValue([]);
+
+    expect((await fetchPastActivities('0-mainnet', 3))?.completeAfter).toBeUndefined();
+  });
+
+  it('reports a chain that failed to load along with the activities of the others', async () => {
+    fetchStoredAccount.mockResolvedValue({
+      type: 'mnemonic',
+      byChain: { ton: { address: 'EQ-test', publicKey: '00' }, solana: { address: 'So-test', publicKey: '00' } },
+    });
+    chains.ton.fetchActivitySlice.mockResolvedValue([transferAt('ton', 'a', 1_150)]);
+    chains.solana.fetchActivitySlice.mockRejectedValue(new Error('HTTP Error 502'));
+
+    expect(await fetchPastActivities('0-mainnet', 3)).toMatchObject({
+      activities: [expect.objectContaining({ id: 'a:0' })],
+      hasFailedChain: true,
+    });
+
+    chains.solana.fetchActivitySlice.mockResolvedValue([]);
+
+    expect((await fetchPastActivities('0-mainnet', 3))?.hasFailedChain).toBeUndefined();
+  });
+
   it('passes the caller signal through chain and swap-history I/O', async () => {
     fetchStoredAccount.mockResolvedValue({
       type: 'mnemonic',
@@ -150,21 +211,42 @@ describe('fetchPastActivities', () => {
   it('uses the chain-specific activity source for token history', async () => {
     fetchStoredAccount.mockResolvedValue({ type: 'view', byChain: { ton: { address: 'EQ-test' } } });
 
-    await fetchPastActivities('0-mainnet', 50, 'toncoin');
+    await fetchPastActivities('0-mainnet', 50, 'ton:native');
 
     expect(chains.ton.fetchActivitySlice).toHaveBeenCalledWith({
       accountId: '0-mainnet',
       limit: 50,
-      tokenSlug: 'toncoin',
+      tokenId: 'ton:native',
       toTimestamp: undefined,
     });
     expect(chains.ton.crosschain.fetchCrossChainActivitySlice).not.toHaveBeenCalled();
   });
 
+  it('loads token history on a chain the account reaches through the wallet of its standard chain', async () => {
+    fetchStoredAccount.mockResolvedValue({
+      type: 'bip39',
+      byChain: { ethereum: { address: '0x-test', index: 0 } },
+    });
+    const incoming = { id: '0xincoming', kind: 'transaction', tokenId: 'base:native', timestamp: 1 };
+    chains.base.fetchActivitySlice.mockResolvedValue([incoming]);
+
+    const result = await fetchPastActivities('0-mainnet', 60, 'base:native');
+
+    expect(chains.base.fetchActivitySlice).toHaveBeenCalledWith({
+      accountId: '0-mainnet',
+      limit: 60,
+      tokenId: 'base:native',
+      toTimestamp: undefined,
+    });
+    expect(result?.activities).toEqual([incoming]);
+  });
+
   it('returns empty token history for an account without a wallet in the token network', async () => {
     fetchStoredAccount.mockResolvedValue({ type: 'view', byChain: {} });
 
-    await expect(fetchPastActivities('0-mainnet', 50, 'toncoin')).resolves.toEqual({ activities: [], hasMore: false });
+    await expect(fetchPastActivities('0-mainnet', 50, 'ton:native')).resolves.toEqual(
+      { activities: [], hasMore: false },
+    );
     expect(chains.ton.fetchActivitySlice).not.toHaveBeenCalled();
   });
 
@@ -257,3 +339,7 @@ describe('reconcileActivityUpdate', () => {
     );
   });
 });
+
+function transferAt(chain: string, hash: string, timestamp: number) {
+  return { kind: 'transaction', id: `${hash}:0`, tokenId: `${chain}:native`, timestamp } as ApiActivity;
+}

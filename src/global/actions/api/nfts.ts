@@ -58,7 +58,7 @@ addActionHandler('burnNfts', (global, actions, { nfts }) => {
   const NFT_BURN_PLACEHOLDER_ADDRESS = 'placeholder_address';
 
   actions.submitTransferInitial({
-    tokenSlug: getChainConfig(chain).nativeToken.slug,
+    tokenId: getChainConfig(chain).nativeToken.tokenId,
     amount: 0n,
     toAddress: NFT_BURN_PLACEHOLDER_ADDRESS, // Define real inside action
     nfts,

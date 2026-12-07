@@ -7,7 +7,7 @@ import WalletCore
 final class MintCardView: UIView {
     private static let topSnapDistance: CGFloat = 50
 
-    var onUpgrade: (ApiMtwCardType) -> Void = { _ in }
+    var onUpgrade: (ApiMwCardType) -> Void = { _ in }
     var isSubmitting = false {
         didSet { updateControls(); updatePlayback() }
     }

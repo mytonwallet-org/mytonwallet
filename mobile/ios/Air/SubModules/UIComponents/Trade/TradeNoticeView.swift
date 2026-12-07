@@ -72,7 +72,7 @@ public struct TradeNoticeView: View {
             }
             .buttonStyle(.plain)
             .fixedSize(horizontal: false, vertical: true)
-            .accessibilityIdentifier("tokenTrade.hintAction")
+            .accessibilityIdentifier("token_trade_hint_action")
         }
     }
 

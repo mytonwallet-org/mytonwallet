@@ -50,12 +50,12 @@ final class JSBridgeStorage: Sendable {
             try provider.removeOrThrow(key: key)
             return .void
         case .clear:
-            for key in provider.keys() {
-                _ = provider.remove(key: key)
+            for key in try provider.listKeys() {
+                try provider.removeOrThrow(key: key)
             }
             return .void
         case .keys:
-            return .keys(provider.keys())
+            return .keys(try provider.listKeys())
         }
     }
 }

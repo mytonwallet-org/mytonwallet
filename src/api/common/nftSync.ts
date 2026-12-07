@@ -7,6 +7,7 @@ import { INDEXED_DB_NAME } from '../../config';
 import { mergeAbortSignalsWithTimeout, raceWithAbortSignal, throwIfAborted } from '../../util/abortSignal';
 import { parseAccountId } from '../../util/account';
 import { classifyFetchFailure } from '../../util/fetch';
+import generateUniqueId from '../../util/generateUniqueId';
 import { isLiteralObject } from '../../util/iteratees';
 import { logDebugError } from '../../util/logs';
 import { createTaskQueue } from '../../util/schedulers';
@@ -30,6 +31,8 @@ export type NftItemWire = {
 export type NftSyncSnapshot = {
   schemaVersion: 1;
   syncToken: string;
+  /** Stays stable when only the polling cursor advances. Older snapshots use their cursor. */
+  contentVersion?: string;
   items: Record<string, NftItemWire>;
   metadata: Record<string, unknown>;
 };
@@ -195,7 +198,9 @@ export function createNftSync(
         }
       }
       const addresses = [...changedAddresses];
-      const next: NftSyncSnapshot = { schemaVersion: 1, syncToken, items, metadata: usedMetadata };
+      const contentVersion = previous && !reset && !hasChanges
+        ? previous.contentVersion ?? previous.syncToken : generateUniqueId();
+      const next: NftSyncSnapshot = { schemaVersion: 1, syncToken, contentVersion, items, metadata: usedMetadata };
       await validateSnapshot?.(next, reset ? undefined : addresses);
       throwIfAborted(signal);
 
@@ -286,6 +291,7 @@ export function removeNftSyncSnapshots(accountId?: string, network?: ApiNetwork)
 
 function isSnapshot(value: unknown): value is NftSyncSnapshot {
   return isLiteralObject(value) && value.schemaVersion === 1 && isToken(value.syncToken)
+    && (value.contentVersion === undefined || isToken(value.contentVersion))
     && isLiteralObject(value.items) && Object.entries(value.items).every(([address, item]) => (
     isItem(item) && address === item.address
   )) && isMetadata(value.metadata);

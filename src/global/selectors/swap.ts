@@ -1,22 +1,24 @@
 import type {
-  ApiBalanceBySlug, ApiBaseCurrency, ApiChain, ApiCurrencyRates, ApiSwapAsset, ApiSwapRouteType,
+  ApiBalanceByTokenId, ApiBaseCurrency, ApiChain, ApiCurrencyRates, ApiSwapAsset, ApiSwapRouteType,
 } from '../../api/types';
 import type { AccountSettings, GlobalState, TradeDirection, UserSwapToken } from '../types';
 import { SwapType } from '../../util/swap/types';
 
 import {
-  DEFAULT_SWAP_FIRST_TOKEN_SLUG,
-  DEFAULT_SWAP_SECOND_TOKEN_SLUG,
+  DEFAULT_SWAP_FIRST_TOKEN_ID,
+  DEFAULT_SWAP_SECOND_TOKEN_ID,
   TONCOIN,
 } from '../../config';
 import { calculateTokenPrice } from '../../util/calculatePrice';
 import { toBig } from '../../util/decimals';
+import { sortByLocaleKeys } from '../../util/iteratees';
 import memoize from '../../util/memoize';
 import {
   getEffectiveRampCurrencies, getOffRampBaselineCurrencies, getOnRampBaselineCurrencies,
 } from '../../util/rampCurrencies';
+import { getCexProviderName } from '../../util/swap/cex';
 import { getSwapType } from '../../util/swap/getSwapType';
-import { getChainBySlug, getIsNativeToken } from '../../util/tokens';
+import { getChainByTokenId, getIsNativeToken } from '../../util/tokens';
 import withCache from '../../util/withCache';
 import {
   selectCurrentAccount,
@@ -33,27 +35,27 @@ const EMPTY_CURRENCIES: ApiBaseCurrency[] = [];
 function createTokenList(
   swapTokenInfo: GlobalState['swapTokenInfo'],
   tokenInfo: GlobalState['tokenInfo'],
-  balancesBySlug: ApiBalanceBySlug,
+  balancesByTokenId: ApiBalanceByTokenId,
   baseCurrency: ApiBaseCurrency,
   currencyRates: ApiCurrencyRates,
-  sortFn: (tokenA: ApiSwapAsset, tokenB: ApiSwapAsset) => number,
   filterFn?: (token: ApiSwapAsset) => boolean,
 ): UserSwapToken[] {
-  return Object.entries(swapTokenInfo.bySlug)
+  return Object.entries(swapTokenInfo.byTokenId)
     .filter(([, token]) => !filterFn || filterFn(token))
-    .map(([slug, {
+    .map(([tokenId, {
       symbol, name, image,
       decimals, keywords, chain,
       tokenAddress, isPopular, color, priceUsd = 0, label,
     }]): UserSwapToken => {
-      const fallbackToken = tokenInfo.bySlug[slug];
-      const amount = balancesBySlug[slug] ?? 0n;
+      const fallbackToken = tokenInfo.byTokenId[tokenId];
+      const amount = balancesByTokenId[tokenId] ?? 0n;
       const price = calculateTokenPrice(priceUsd, baseCurrency, currencyRates);
-      const totalValue = toBig(amount, decimals).mul(price).toString();
+      // Most of the catalog is not held, and its value is zero without any arithmetic
+      const totalValue = amount > 0n && price ? toBig(amount, decimals).mul(price).toString() : '0';
 
       return {
         symbol,
-        slug,
+        tokenId,
         amount,
         price,
         priceUsd,
@@ -70,12 +72,11 @@ function createTokenList(
         tokenAddress,
         label,
       };
-    })
-    .sort(sortFn);
+    });
 }
 
 const selectPopularTokensMemoizedFor = withCache((accountId: string) => memoize((
-  balancesBySlug: ApiBalanceBySlug,
+  balancesByTokenId: ApiBalanceByTokenId,
   tokenInfo: GlobalState['tokenInfo'],
   swapTokenInfo: GlobalState['swapTokenInfo'],
   baseCurrency: ApiBaseCurrency,
@@ -103,71 +104,71 @@ const selectPopularTokensMemoizedFor = withCache((accountId: string) => memoize(
 
     return orderIndexA - orderIndexB;
   };
-  return createTokenList(swapTokenInfo, tokenInfo, balancesBySlug, baseCurrency, currencyRates, sortFn, filterFn);
+  return createTokenList(swapTokenInfo, tokenInfo, balancesByTokenId, baseCurrency, currencyRates, filterFn)
+    .sort(sortFn);
 }));
 
 const selectSwapTokensMemoizedFor = withCache((accountId: string) => memoize((
-  balancesBySlug: ApiBalanceBySlug,
+  balancesByTokenId: ApiBalanceByTokenId,
   tokenInfo: GlobalState['tokenInfo'],
   swapTokenInfo: GlobalState['swapTokenInfo'],
   baseCurrency: ApiBaseCurrency,
   currencyRates: ApiCurrencyRates,
 ) => {
-  const sortFn = (tokenA: ApiSwapAsset, tokenB: ApiSwapAsset) => (
-    tokenA.name.trim().toLowerCase().localeCompare(tokenB.name.trim().toLowerCase())
+  return sortByLocaleKeys(
+    createTokenList(swapTokenInfo, tokenInfo, balancesByTokenId, baseCurrency, currencyRates),
+    ({ name }) => [name.trim().toLowerCase()],
   );
-  return createTokenList(swapTokenInfo, tokenInfo, balancesBySlug, baseCurrency, currencyRates, sortFn);
 }));
 
 const selectAccountTokensForSwapInMemoizedFor = withCache((accountId: string) => memoize((
-  balancesBySlug: ApiBalanceBySlug,
+  balancesByTokenId: ApiBalanceByTokenId,
   tokenInfo: GlobalState['tokenInfo'],
   swapTokenInfo: GlobalState['swapTokenInfo'],
-  accountSettings: AccountSettings,
+  accountSettings: AccountSettings | undefined,
   baseCurrency: ApiBaseCurrency,
   currencyRates: ApiCurrencyRates,
   areTokensWithNoCostHidden = false,
 ) => {
   return selectAccountTokensMemoizedFor(accountId)(
-    balancesBySlug,
+    balancesByTokenId,
     tokenInfo,
     accountSettings,
     areTokensWithNoCostHidden,
     baseCurrency,
     currencyRates,
-  ).filter((token) => token.slug in swapTokenInfo.bySlug && !token.isDisabled);
+  ).filter((token) => token.tokenId in swapTokenInfo.byTokenId && !token.isDisabled);
 }));
 
 const selectAccountTokensForSwapOutMemoizedFor = withCache((accountId: string) => memoize((
-  balancesBySlug: ApiBalanceBySlug,
+  balancesByTokenId: ApiBalanceByTokenId,
   tokenInfo: GlobalState['tokenInfo'],
   swapTokenInfo: GlobalState['swapTokenInfo'],
-  accountSettings: AccountSettings,
+  accountSettings: AccountSettings | undefined,
   baseCurrency: ApiBaseCurrency,
   currencyRates: ApiCurrencyRates,
   areTokensWithNoCostHidden = false,
 ) => {
   return selectAccountTokensMemoizedFor(accountId)(
-    balancesBySlug,
+    balancesByTokenId,
     tokenInfo,
     accountSettings,
     areTokensWithNoCostHidden,
     baseCurrency,
     currencyRates,
   ).filter((token) => (
-    token.slug in swapTokenInfo.bySlug
-    && (!token.isDisabled || token.slug === TONCOIN.slug)
+    token.tokenId in swapTokenInfo.byTokenId
+    && (!token.isDisabled || token.tokenId === TONCOIN.tokenId)
   ));
 }));
 
 export function selectAvailableUserForSwapTokens(global: GlobalState, isSwapOut = false) {
-  const balancesBySlug = selectCurrentAccountState(global)?.balances?.bySlug;
-  if (!balancesBySlug || !global.tokenInfo || !global.swapTokenInfo) {
+  const balancesByTokenId = selectCurrentAccountState(global)?.balances?.byTokenId;
+  if (!balancesByTokenId || !global.tokenInfo || !global.swapTokenInfo) {
     return undefined;
   }
 
   const accountId = selectCurrentAccountId(global)!;
-  const accountSettings = selectCurrentAccountSettings(global) ?? {};
   const { areTokensWithNoCostHidden } = global.settings;
 
   const selectAccountTokens = isSwapOut
@@ -175,10 +176,10 @@ export function selectAvailableUserForSwapTokens(global: GlobalState, isSwapOut 
     : selectAccountTokensForSwapInMemoizedFor;
 
   return selectAccountTokens(accountId)(
-    balancesBySlug,
+    balancesByTokenId,
     global.tokenInfo,
     global.swapTokenInfo,
-    accountSettings,
+    selectCurrentAccountSettings(global),
     global.settings.baseCurrency,
     global.currencyRates,
     areTokensWithNoCostHidden,
@@ -186,15 +187,15 @@ export function selectAvailableUserForSwapTokens(global: GlobalState, isSwapOut 
 }
 
 export function selectPopularTokens(global: GlobalState) {
-  const balancesBySlug = selectCurrentAccountState(global)?.balances?.bySlug;
-  if (!balancesBySlug || !global.swapTokenInfo) {
+  const balancesByTokenId = selectCurrentAccountState(global)?.balances?.byTokenId;
+  if (!balancesByTokenId || !global.swapTokenInfo) {
     return undefined;
   }
 
   const accountId = selectCurrentAccountId(global)!;
 
   return selectPopularTokensMemoizedFor(accountId)(
-    balancesBySlug,
+    balancesByTokenId,
     global.tokenInfo,
     global.swapTokenInfo,
     global.settings.baseCurrency,
@@ -203,15 +204,15 @@ export function selectPopularTokens(global: GlobalState) {
 }
 
 export function selectSwapTokens(global: GlobalState) {
-  const balancesBySlug = selectCurrentAccountState(global)?.balances?.bySlug;
-  if (!balancesBySlug || !global.swapTokenInfo) {
+  const balancesByTokenId = selectCurrentAccountState(global)?.balances?.byTokenId;
+  if (!balancesByTokenId || !global.swapTokenInfo) {
     return undefined;
   }
 
   const accountId = selectCurrentAccountId(global)!;
 
   return selectSwapTokensMemoizedFor(accountId)(
-    balancesBySlug,
+    balancesByTokenId,
     global.tokenInfo,
     global.swapTokenInfo,
     global.settings.baseCurrency,
@@ -220,28 +221,37 @@ export function selectSwapTokens(global: GlobalState) {
 }
 
 export function selectCurrentSwapTokenIn(global: GlobalState) {
-  const { tokenInSlug } = global.currentSwap;
-  return tokenInSlug === undefined ? undefined : global.swapTokenInfo.bySlug[tokenInSlug];
+  const { tokenInId } = global.currentSwap;
+  return tokenInId === undefined ? undefined : global.swapTokenInfo.byTokenId[tokenInId];
 }
 
 export function selectCurrentSwapTokenOut(global: GlobalState) {
-  const { tokenOutSlug } = global.currentSwap;
-  return tokenOutSlug === undefined ? undefined : global.swapTokenInfo.bySlug[tokenOutSlug];
+  const { tokenOutId } = global.currentSwap;
+  return tokenOutId === undefined ? undefined : global.swapTokenInfo.byTokenId[tokenOutId];
 }
 
 export function selectSwapType(global: GlobalState) {
   const {
-    tokenInSlug = DEFAULT_SWAP_FIRST_TOKEN_SLUG,
-    tokenOutSlug = DEFAULT_SWAP_SECOND_TOKEN_SLUG,
+    tokenInId = DEFAULT_SWAP_FIRST_TOKEN_ID,
+    tokenOutId = DEFAULT_SWAP_SECOND_TOKEN_ID,
   } = global.currentSwap;
   const { byChain = {} } = selectCurrentAccount(global) ?? {};
 
-  return getSwapType(tokenInSlug, tokenOutSlug, byChain);
+  return getSwapType(tokenInId, tokenOutId, byChain);
 }
 
 /** The venue of the last estimate, or the topology default when none has answered yet. */
 export function selectSwapRoute(global: GlobalState): ApiSwapRouteType {
   return global.currentSwap.route ?? (selectSwapType(global) === SwapType.OnChain ? 'dex' : 'cex');
+}
+
+/** The provider of the cross-chain route the last estimate chose, and none once that estimate is lost */
+export function selectCurrentCexProviderName(global: GlobalState) {
+  const { route, currentCexLabel, currentCexProviderName } = global.currentSwap;
+
+  return route === 'cex'
+    ? getCexProviderName(currentCexLabel, currentCexProviderName)
+    : undefined;
 }
 
 export function selectIsSwapDisabled(global: GlobalState) {
@@ -265,14 +275,14 @@ const selectTradeCardCurrenciesMemoized = memoize((
  * chain can be bought or sold for card money, so any other screen token gets an empty list.
  */
 export function selectTradeCardCurrencies(global: GlobalState): ApiBaseCurrency[] {
-  const { tradeDirection, tokenInSlug, tokenOutSlug } = global.currentSwap;
-  const screenTokenSlug = tradeDirection === 'buy' ? tokenOutSlug : tokenInSlug;
+  const { tradeDirection, tokenInId, tokenOutId } = global.currentSwap;
+  const screenTokenId = tradeDirection === 'buy' ? tokenOutId : tokenInId;
 
-  if (!tradeDirection || !screenTokenSlug || !getIsNativeToken(screenTokenSlug)) {
+  if (!tradeDirection || !screenTokenId || !getIsNativeToken(screenTokenId)) {
     return EMPTY_CURRENCIES;
   }
 
-  const chain = getChainBySlug(screenTokenSlug);
+  const chain = getChainByTokenId(screenTokenId);
   const isAllowed = tradeDirection === 'buy'
     ? selectIsOnRampAllowed(global, chain)
     : selectIsOffRampAllowed(global, chain);

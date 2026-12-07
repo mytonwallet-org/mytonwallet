@@ -13,11 +13,13 @@ import type {
   AgentPublicFollowUpV2,
   AgentResponseLanguageV1,
   AgentSemanticContentV1,
+  AgentSupportAttachmentV2,
   AgentV2LiveAction,
   AgentV2MessageError,
 } from '../api/agentV2/protocol/types';
 import type {
   AgentV2ActionPresentation,
+  AgentV2StarterHintEntryPoint,
 } from '../api/agentV2/types';
 import type { ApiTonWalletVersion } from '../api/chains/ton/types';
 import type { TonConnectProof } from '../api/dappProtocols/adapters';
@@ -33,9 +35,10 @@ import type { UnifiedSignDataPayload } from '../api/dappProtocols/types';
 import type {
   ApiAccountConfig,
   ApiActivity,
+  ApiAgentSupportEntryPoint,
   ApiAnyDisplayError,
   ApiBackendConfig,
-  ApiBalanceBySlug,
+  ApiBalanceByTokenId,
   ApiBaseCurrency,
   ApiChain,
   ApiCountryCode,
@@ -53,15 +56,18 @@ import type {
   ApiInfoBannerPromotion,
   ApiLedgerDriver,
   ApiLedgerWalletInfo,
-  ApiMarketAssetsResponseWithSlug,
-  ApiMtwCardType,
+  ApiMarketAssetsResponseWithTokenId,
+  ApiMfaRecoveryState,
+  ApiMwCardType,
   ApiNetwork,
   ApiNft,
   ApiNftCollection,
+  ApiOperation,
   ApiPerpsAccountPosition,
   ApiPerpsAssetDetail,
   ApiPerpsAssetId,
   ApiPerpsBalanceWithdrawalQuote,
+  ApiPerpsDepositAsset,
   ApiPerpsFill,
   ApiPerpsFundingRequirements,
   ApiPerpsFundingSource,
@@ -170,10 +176,17 @@ export type PerpsChartState = {
 export type PerpsState = {
   /** The SDK catalogue with trading availability, sections and deposit limits */
   market?: ApiPerpsMarketSnapshot & { langCode?: LangCode };
+  /**
+   * Origin tokens a Near Intents swap can deposit from. Loaded when the open-position form opens.
+   * Absent until that request succeeds.
+   */
+  depositAssets?: ApiPerpsDepositAsset[];
   isMarketLoadFailed?: true;
   chartsByAssetId: Record<string, Partial<Record<ApiPriceHistoryPeriod, PerpsChartState>>>;
   navigation: PerpsNavigation;
   trade?: PerpsTradeState;
+  awaitingPositionId?: string;
+  feedback?: { accountId: string; operationId: string; phase: 'running' | 'done' | 'failed' };
   /**
    * The state each operation had when the user hid its banner. The banner comes back when the state changes.
    * Hidden operations still block new orders.
@@ -187,6 +200,12 @@ export type PerpsOpenedActivity = { fill: ApiPerpsFill };
 
 /** The account part of the SDK snapshot. The catalogue it repeats lives in `PerpsState.market`. */
 export type PerpsAccountSnapshot = Omit<ApiPerpsSnapshot, keyof ApiPerpsMarketSnapshot>;
+
+/** The base currency of the user and its rate, in units of the currency per dollar */
+export type PerpsCurrency = {
+  code: ApiBaseCurrency;
+  rate: string;
+};
 
 export type PerpsHistoryState = {
   fills: ApiPerpsFill[];
@@ -229,7 +248,10 @@ export type PerpsLeverageEstimate = {
   liquidationPrice?: string;
 };
 
-/** The amounts the SDK names in `PerpsAmountTooSmall` and `PerpsInsufficientBalance`, as decimal strings in USDC */
+/**
+ * The amounts the SDK names in `PerpsAmountTooSmall` and `PerpsInsufficientBalance`, as decimal strings in USDC.
+ * `symbol` names the origin token of a Near Intents deposit (`PerpsInsufficientDeposit`).
+ */
 export type PerpsErrorDetails = {
   minimumAmount?: string;
   /** The amount must exceed `minimumAmount` rather than reach it */
@@ -237,6 +259,7 @@ export type PerpsErrorDetails = {
   minimumReduction?: string;
   requiredBalance?: string;
   availableBalance?: string;
+  symbol?: string;
 };
 
 export type PerpsTradeStep = 'form' | 'selectAccount' | 'review' | 'password' | 'progress' | 'receipt' | 'status'
@@ -266,11 +289,18 @@ export type PerpsTradeState = {
   /** `currentCollateral` as the amount field shows it. An unchanged field changes nothing. */
   currentAmount?: string;
   leverage: number;
-  /** Where an open or an increase takes its margin from. Absent means the wallet. */
+  /** Where an open or an increase takes its margin from. Absent means a CCTP bridge deposit. */
   fundingSource?: ApiPerpsFundingSource;
+  hasSelectedFundingSource?: true;
+  /**
+   * Origin token of a Near Intents deposit, a `tokenId` from `depositAssets`. Set on an open or an increase.
+   * While it is set, the Arbitrum USDC estimate does not run.
+   */
+  depositTokenId?: string;
   preview?: ApiPerpsQuote;
   isPreviewLoading?: true;
   funding?: ApiPerpsFundingRequirements;
+  isFundingLoading?: true;
   /** The error of the last load of `funding`, which the form offers to retry */
   fundingError?: string;
   leverageEstimates?: Record<number, PerpsLeverageEstimate>;
@@ -289,10 +319,29 @@ export type PerpsTradeState = {
 
 export type AnimationLevel = 0 | 1 | 2;
 export type Theme = 'light' | 'dark' | 'system';
-export type NavigationTab = 'wallet' | 'market' | 'futures' | 'agent' | 'explore' | 'settings';
+/* eslint-disable @typescript-eslint/no-empty-object-type */
+/**
+ * Names an addon adds by declaration merging, so shared types never spell them; see `src/addons`. `AddonIds` maps the
+ * id of the addon, which is also its navigation tab in the saved tab order, to `true`.
+ */
+export interface AddonIds {}
+export interface AddonDialogActions {}
+export interface AddonProviderTerms {}
+/* eslint-enable @typescript-eslint/no-empty-object-type */
+export type AddonId = Extract<keyof AddonIds, string>;
+
+export type NavigationTab = 'wallet' | 'market' | 'news' | 'futures' | AddonId | 'agent' | 'explore' | 'settings';
+export type OpenableSection = 'settings' | 'agent' | 'news' | 'explore' | 'market' | 'futures' | 'addon'
+  | 'portfolio';
+/** A section of the search with an empty query, which shows either the recent items or the suggested ones */
+export type SearchEmptySection = 'chats' | 'tokens' | 'apps';
+export type SearchEmptySectionMode = 'recent' | 'suggested';
+/** A screen or modal that a search result opens. The search shows again when it closes soon after. */
+export type SearchResultScreen = 'token' | 'nft' | 'collection' | 'browser' | 'settings' | 'agentChat' | 'viewWallet'
+  | 'futuresMarket' | 'addon' | 'receive' | 'transfer' | 'swap' | 'staking' | 'onRamp';
 export type AppTheme = 'dark' | 'light';
 export type AppLayout = 'portrait' | 'landscape';
-export type DialogAction = 'openReturnUrl' | 'exportLogs';
+export type DialogAction = 'openReturnUrl' | 'exportLogs' | keyof AddonDialogActions;
 export type ToastAction = 'openRenameWallet';
 // Why the running bundle needs a reload: the host serves another build, or a chunk failed to load from this one
 export type AppReloadReason = 'buildOutdated' | 'chunkLoadFailed';
@@ -303,6 +352,7 @@ export type DeveloperSettingsOverrideValue<Value> = Exclude<Value, undefined> | 
 export interface DeveloperSettingsOverrides {
   seasonalTheme?: DeveloperSettingsOverrideValue<ApiBackendConfig['seasonalTheme']>;
   isGramDiamondEnabled?: true;
+  perpsRegionAccess?: NonNullable<ApiBackendConfig['perpsRegionAccess']>;
 }
 
 export type DeveloperSettingsOverrideKey = keyof DeveloperSettingsOverrides;
@@ -321,6 +371,12 @@ export interface ToastAnimatedIcon {
   /** The size the animation is drawn at, centred on the icon's place, past which it may reach */
   size: number;
 }
+
+/**
+ * Provider documents the user accepts once for all wallets on this install, each kind on its own: those of the swap,
+ * buy and sell providers, listed on the third-party provider page, those of Futures, and the ones addons add
+ */
+export type ProviderTerms = 'thirdPartyProviders' | 'futures' | keyof AddonProviderTerms;
 
 export type ToastType = {
   icon?: string;
@@ -403,6 +459,9 @@ export enum AppState {
   Inactive,
   Empty,
   Futures,
+  /** The tab of `GlobalState.isAddonOpen` */
+  Addon,
+  News,
 }
 
 export enum AuthState {
@@ -665,12 +724,17 @@ export enum ContentTab {
   Portfolio,
   Market,
   Futures,
+  /** The tab of `GlobalState.isAddonOpen` */
+  Addon,
+  News,
 }
 
 export enum MediaType {
   Nft,
   /** The pictures of the Agent's News, which the viewer is given when it opens */
   AgentNews,
+  /** The pictures and videos of a message of a support chat, which the viewer is given when it opens */
+  AgentSupport,
 }
 
 /** The news a picture of the Agent's News belongs to, which the media viewer captions it with and offers actions on */
@@ -686,7 +750,12 @@ export interface MediaViewerPictureNews extends Pick<AgentThreadNewsCardV2, 'hea
 interface MediaViewerPicture {
   url: string;
   title: string;
-  news: MediaViewerPictureNews;
+  /** When the picture was sent, which the viewer's header tells */
+  timestamp: number;
+  /** The news of a News picture, which gets its caption and actions */
+  news?: MediaViewerPictureNews;
+  /** The picture is a video, which plays with its controls */
+  isVideo?: true;
 }
 
 /** The pictures the media viewer pages through, in their order, when they are not the account's NFTs */
@@ -699,17 +768,21 @@ export interface MediaViewerPictures {
 export type HiddenNftsSection = 'user' | 'scam' | 'unverified';
 
 export type UserToken = {
+  /** A staking position has a separate list identity; tokenId always identifies the underlying asset */
+  positionId?: string;
   amount: bigint;
   name: string;
   localizedName?: string;
   symbol: string;
   image?: string;
-  slug: string;
+  tokenId: string;
   price: number;
   priceUsd: number;
   decimals: number;
   precision?: number;
   change24h: number;
+  /** The 24-hour change in percent as the backend gives it, before the rounding of `change24h` */
+  percentChange24h: number;
   chain: ApiChain;
   tokenAddress?: string;
   isDisabled?: boolean;
@@ -727,7 +800,7 @@ export type UserToken = {
   stakingId?: string;
 };
 
-export type UserSwapToken = Omit<UserToken, 'change24h' | 'chain'> & {
+export type UserSwapToken = Omit<UserToken, 'change24h' | 'percentChange24h' | 'chain'> & {
   chain: ApiChain | (string & {});
   isPopular: boolean;
 };
@@ -796,12 +869,15 @@ export interface AgentMessage {
   shouldCommitMarkdownTail?: boolean;
   isOutgoing: boolean;
   /** A reply of a support operator who joined the chat; `avatarUrl` is absolute */
-  operator?: { name: string; avatarUrl?: string };
-  /** A line about the chat's handover to support, shown in place of a bubble */
+  operator?: { operatorId: string; name: string; avatarUrl?: string };
+  /** Pictures, videos and log archives of a message to or from support, shown above its text */
+  attachments?: AgentMessageAttachment[];
+  /** A line about the chat's handover to support, or support's request for the app's logs, in place of a bubble */
   supportEvent?: {
-    code: 'support_requested' | 'operator_joined' | 'support_closed';
+    /** `safety_notice` is the chat's own line that support never asks for the recovery phrase or keys */
+    code: 'support_requested' | 'operator_joined' | 'support_closed' | 'logs_requested' | 'safety_notice';
     operatorName?: string;
-    reason?: 'operator' | 'inactivity';
+    reason?: 'operator' | 'inactivity' | 'user';
   };
   isNewsPost?: boolean;
   timestamp: number;
@@ -821,6 +897,15 @@ export interface AgentMessage {
   feedback?: AgentAnswerFeedbackV2;
 }
 
+/**
+ * A file of a message to or from support. The server's link expires at `urlExpiresAt`; a file on its way shows from the
+ * device, with a local id, no expiry and, for a video, its first frame as `posterUrl`.
+ */
+export type AgentMessageAttachment = Omit<AgentSupportAttachmentV2, 'urlExpiresAt'> & {
+  urlExpiresAt?: AgentSupportAttachmentV2['urlExpiresAt'];
+  posterUrl?: string;
+};
+
 export interface AgentHint {
   id: string;
   langCode: LangCode;
@@ -828,6 +913,16 @@ export interface AgentHint {
   subtitle: string;
   prompt: string;
 }
+
+/**
+ * A chat to open as the Agent opens: a new one that asks `message` at once, an existing one by its thread, or the chat
+ * that calls an operator, as Settings' Support asks once the user confirms it. A question tapped among the Agent's
+ * suggestions carries the `hintEntryPoint` its tap in the Agent's own list would.
+ */
+export type AgentOpenRequest =
+  | { message: string; hintEntryPoint?: AgentV2StarterHintEntryPoint }
+  | { threadId: string }
+  | { isSupportRequest: true };
 
 export type PerpsAssetDetailState = {
   data?: ApiPerpsAssetDetail;
@@ -851,8 +946,12 @@ export type PerpsBalanceDepositProgress = {
 };
 
 export interface AccountState {
+  mfaRecovery?: ApiMfaRecoveryState;
+  mfaRecoveryFlow?: { isLoading?: boolean; error?: string; hasLoadFailed?: boolean };
+  /** The SDK's multi-step operations, newest first, as `updateOperations` last reported them */
+  operations?: ApiOperation[];
   balances?: {
-    bySlug: ApiBalanceBySlug;
+    byTokenId: ApiBalanceByTokenId;
   };
   activities?: {
     byId: Record<string, ApiActivity>;
@@ -862,14 +961,14 @@ export interface AccountState {
      */
     idsMain?: string[];
     /** The record values follow the same rules as `idsMain` */
-    idsBySlug?: Record<string, string[]>;
-    newestActivitiesBySlug?: Record<string, ApiActivity>;
+    idsByTokenId?: Record<string, string[]>;
+    newestActivitiesByTokenId?: Record<string, ApiActivity>;
     isMainHistoryEndReached?: boolean;
-    isHistoryEndReachedBySlug?: Record<string, boolean>;
+    isHistoryEndReachedByTokenId?: Record<string, boolean>;
     /** True when the last main-feed history request failed and brought no activities */
     hasMainHistoryError?: boolean;
     /** The record values follow the same rules as `hasMainHistoryError` */
-    hasHistoryErrorBySlug?: Record<string, boolean>;
+    hasHistoryErrorByTokenId?: Record<string, boolean>;
     localActivityIds?: string[];
     /** Doesn't include the local activities */
     pendingActivityIds?: Partial<Record<ApiChain, string[]>>;
@@ -924,7 +1023,7 @@ export interface AccountState {
   shouldShowOwnerInNftAttributes?: true;
   dappLastOpenedDatesByUrl?: Record<string, number>;
   isBackupRequired?: boolean;
-  currentTokenSlug?: string;
+  currentTokenId?: string;
   currentActivityId?: string;
   currentTokenPeriod?: TokenPeriod;
   /** Catalogue id of the perp whose page is open. Detail and chart load for this id. */
@@ -940,8 +1039,6 @@ export interface AccountState {
   savedAddresses?: SavedAddress[];
   activeContentTab?: ContentTab;
   activityReturnContentTab?: ContentTab;
-  activitiesUpdateStartedAt?: number;
-  balanceUpdateStartedAt?: number;
 
   // Staking
   staking?: {
@@ -962,15 +1059,21 @@ export interface AccountState {
 
   stakingHistory?: ApiStakingHistory;
   browserHistory?: string[];
+  /** The last visit of each site in `browserHistory` */
+  browserHistoryDatesByUrl?: Record<string, number>;
+  /** The tokens whose screen was opened, newest first */
+  recentTokenIds?: string[];
+  /** The queries that the search opened in the browser, newest first */
+  searchHistory?: { query: string; date: number }[];
 
   isDieselAuthorizationStarted?: boolean;
   isLongUnstakeRequested?: boolean;
   isCardMinting?: boolean;
   receiveModalChain?: ApiChain;
-  invoiceTokenSlug?: string;
+  invoiceTokenId?: string;
   /** The counter token the user picked by hand on the Buy / Sell screen, by direction */
-  tradeCounterTokenSlugs?: Partial<Record<TradeDirection, string>>;
-  lastSwapPairsBySlug?: Record<string, { tokenInSlug: string; tokenOutSlug: string }>;
+  tradeCounterTokenIds?: Partial<Record<TradeDirection, string>>;
+  lastSwapPairsByTokenId?: Record<string, { tokenInId: string; tokenOutId: string }>;
 
   dapps?: StoredDappConnection[];
   currentSiteCategoryId?: number;
@@ -1010,11 +1113,11 @@ export interface ChainDisplayConfiguration {
 }
 
 export interface AccountSettings {
-  pinnedSlugs?: string[];
-  alwaysShownSlugs?: string[];
-  alwaysHiddenSlugs?: string[];
-  deletedSlugs?: string[];
-  importedSlugs?: string[];
+  pinnedItemIds?: string[];
+  alwaysShownItemIds?: string[];
+  alwaysHiddenItemIds?: string[];
+  deletedTokenIds?: string[];
+  importedTokenIds?: string[];
   chainDisplayConfiguration?: ChainDisplayConfiguration;
   // These NFTs should be saved in the settings for immediate use after launching the application,
   // without synchronizing the wallet history or complex state caching
@@ -1060,7 +1163,7 @@ export interface NftTransfer {
   collectionName?: string;
 }
 
-export type GlobalState = {
+export interface GlobalState {
   DEBUG_randomId?: number;
 
   appState: AppState;
@@ -1117,7 +1220,7 @@ export type GlobalState = {
     state: TransferState;
     isLoading?: boolean;
     // Should be ignored when `nfts` is defined and not empty
-    tokenSlug: string;
+    tokenId: string;
     toAddress?: string;
     toAddressName?: string;
     resolvedAddress?: string;
@@ -1164,8 +1267,8 @@ export type GlobalState = {
     swapId?: string;
     slippage: number;
     route?: ApiSwapRouteType;
-    tokenInSlug?: string;
-    tokenOutSlug?: string;
+    tokenInId?: string;
+    tokenOutId?: string;
     amountIn?: string;
     amountOut?: string;
     amountOutMin?: string;
@@ -1227,8 +1330,8 @@ export type GlobalState = {
     ourFeePercent?: number;
     dieselFee?: string;
     /**
-     * Set while the swap form runs as the token Buy / Sell screen. The screen token is `tokenOutSlug` when
-     * buying and `tokenInSlug` when selling; the other side is the asset picked in "Pay With" / "You Receive".
+     * Set while the swap form runs as the token Buy / Sell screen. The screen token is `tokenOutId` when
+     * buying and `tokenInId` when selling; the other side is the asset picked in "Pay With" / "You Receive".
      */
     tradeDirection?: TradeDirection;
     /** The fiat currency picked on the Buy / Sell screen instead of a counter token. The swap is not estimated then */
@@ -1253,11 +1356,13 @@ export type GlobalState = {
   };
 
   // The showcase is localized by the backend, so it carries the language it was loaded in
-  marketData?: ApiMarketAssetsResponseWithSlug & { langCode: LangCode };
+  marketData?: ApiMarketAssetsResponseWithTokenId & { langCode: LangCode };
   // The token screen opened from the market, as opposed to the one opened in the wallet
-  marketTokenSlug?: string;
+  marketTokenId?: string;
   // The market section that "See All" opens
   marketSectionId?: string;
+  /** Operations seen completing while the app ran, for a moment after, so what shows them can say they are done */
+  recentlyCompletedOperationIds?: string[];
 
   currentDappTransfer: {
     state: TransferState;
@@ -1288,6 +1393,8 @@ export type GlobalState = {
     isSse?: boolean;
     promiseId?: string;
     isLoading?: boolean;
+    /** The account the request was accepted for; the current account changes before a replaced request leaves */
+    accountId?: string;
     dapp?: StoredDappConnection;
     operationChain?: ApiChain;
     payloadToSign?: UnifiedSignDataPayload;
@@ -1406,13 +1513,13 @@ export type GlobalState = {
   };
 
   tokenInfo: {
-    bySlug: Record<string, ApiTokenWithPrice>;
+    byTokenId: Record<string, ApiTokenWithPrice>;
   };
 
   currencyRates: ApiCurrencyRates;
 
   swapTokenInfo: {
-    bySlug: Record<string, ApiSwapAsset>;
+    byTokenId: Record<string, ApiSwapAsset>;
     /** Whether the API has loaded and provided the tokens */
     isLoaded?: true;
   };
@@ -1420,18 +1527,18 @@ export type GlobalState = {
   swapVersion: ApiSwapVersion;
 
   swapPairs?: {
-    bySlug: Record<string, AssetPairs>;
+    byTokenId: Record<string, AssetPairs>;
   };
 
   tokenPriceHistory: {
-    bySlug: Record<string, PriceHistoryPeriods>;
-    restoredBySlug: Record<string, PriceHistoryPeriods>;
+    byTokenId: Record<string, PriceHistoryPeriods>;
+    restoredByTokenId: Record<string, PriceHistoryPeriods>;
     // Comes with the session series and is not cached, as a restored series is shown without it
-    backfillBySlug?: Record<string, PriceHistoryBackfillPeriods>;
+    backfillByTokenId?: Record<string, PriceHistoryBackfillPeriods>;
   };
 
   tokenDetails: {
-    bySlug: Record<string, TokenDetailsState>;
+    byTokenId: Record<string, TokenDetailsState>;
   };
 
   perpsAssets?: GlobalPerpsAssets;
@@ -1441,6 +1548,7 @@ export type GlobalState = {
   };
 
   byAccountId: Record<string, AccountState>;
+  isMfaRecoveryScreenRequested?: boolean;
 
   walletVersions?: {
     currentVersion?: ApiTonWalletVersion;
@@ -1469,9 +1577,15 @@ export type GlobalState = {
     /** The Agent's reactions whose toast has explained them, which it does once on this install */
     shownAgentFeedbackToasts?: Partial<Record<AgentAnswerFeedbackV2, boolean>>;
     shownAgentSupportFeedbackToasts?: Partial<Record<AgentAnswerFeedbackV2, boolean>>;
+    /** A chat with support has told that support never asks for the recovery phrase or keys, once on this install */
+    isAgentSupportSafetyNoticeShown?: boolean;
     areTokensWithNoCostHidden: boolean;
     areUnverifiedNftsHidden?: boolean;
     areChainBadgesShown?: boolean;
+    /** The smallest 24-hour change of a token, in percent, that the token rows show */
+    tokenChangeThreshold: number;
+    /** Versions of the terms the user accepted, by kind, given once for all wallets on this install */
+    acceptedTermsVersions?: Partial<Record<ProviderTerms, number>>;
     importToken?: {
       isLoading?: boolean;
       token?: UserToken | UserSwapToken;
@@ -1485,6 +1599,8 @@ export type GlobalState = {
     orderedAccountIds?: string[];
     /** The order the user gave the navigation tabs, by holding and dragging them */
     navigationTabOrder?: NavigationTab[];
+    /** The modes the user picked in the sections of the search with an empty query */
+    searchEmptySectionModes?: Partial<Record<SearchEmptySection, SearchEmptySectionMode>>;
     selectedExplorerIds?: Partial<Record<ApiChain, string>>;
     installMfa?: {
       requestId: string;
@@ -1509,6 +1625,8 @@ export type GlobalState = {
   toasts: ToastType[];
   currentAccountId?: string;
   currentTemporaryViewAccountId?: string;
+  /** A temporary view wallet loads its addresses, and the wallet screen shows a skeleton in place of the shown wallet */
+  isTemporaryViewAccountOpening?: boolean;
   /** The account of the card that the carousel shows, from the gesture until the current account follows it */
   shownCardAccountId?: string;
   isAccountSelectorOpen?: boolean;
@@ -1522,11 +1640,19 @@ export type GlobalState = {
   customizeWalletReturnTo?: 'accountSelector' | 'settings';
   areSettingsOpen?: boolean;
   isAgentOpen?: boolean;
-  /** The news whose discussion a link asks the agent section to open as it shows */
+  isNewsOpen?: boolean;
+  /** The news whose discussion a link asks News to open as it shows */
   agentNewsDiscussionRequest?: { eventId: number };
+  /** Kept while the Agent is open, until its chats take it */
+  agentOpenRequest?: AgentOpenRequest;
   isExploreOpen?: boolean;
   isMarketOpen?: boolean;
+  isFuturesEnabled?: boolean;
+  perpsRegionAccess?: ApiBackendConfig['perpsRegionAccess'];
+  /** Whether the backend config enables the addon in a build that has it */
+  isAddonEnabled?: boolean;
   isFuturesOpen?: boolean;
+  isAddonOpen?: boolean;
   isPortfolioOpen?: boolean;
   portfolioReturnTo?: 'settings';
   portfolio?: PortfolioState;
@@ -1551,9 +1677,31 @@ export type GlobalState = {
     title?: string;
     subtitle?: string;
   };
+  /**
+   * The search of the home toolbar. The typed query is the toolbar's own state, and it is written here only when
+   * the search is suspended and when the toolbar unmounts. A suspended search has `suspendedAt` and is not open, and
+   * its query is kept here alone while the field stays empty.
+   */
+  search?: {
+    isOpen: boolean;
+    /** Opened in the addon, whose items alone it finds */
+    isAddonSearch?: boolean;
+    query?: string;
+    suspendedAt?: number;
+    /** The screen of the opened result, whose closing shows the suspended search again */
+    resultScreen?: SearchResultScreen;
+    /** The section the result opened in, none for the wallet. A return into another section closes the search. */
+    section?: OpenableSection;
+    /** The section the search was opened in, none for the wallet. The resumed search shows there again. */
+    originSection?: OpenableSection;
+    /** The field had the focus when the result opened, and it takes the focus again when the search resumes */
+    shouldRestoreFocus?: boolean;
+    /** Opened again on a return from the screen of a result, so the results show at once */
+    isResumed?: boolean;
+  };
 
   currentMintCard?: {
-    type?: ApiMtwCardType;
+    type?: ApiMwCardType;
     state?: MintCardState;
     error?: string;
     isLoading?: boolean;
@@ -1572,6 +1720,8 @@ export type GlobalState = {
     isNftBuyingDisabled: boolean;
     isCopyStorageEnabled?: boolean;
     isAgentSupportEnabled?: boolean;
+    /** The entry points that open in-app support; a state cached before the list has only `isAgentSupportEnabled` */
+    agentSupportEntryPoints?: ApiAgentSupportEntryPoint[];
     supportAccountsCount?: number;
     countryCode?: ApiCountryCode;
     allowedOnOffRampCurrencies?: ApiBaseCurrency[];
@@ -1609,7 +1759,7 @@ export type GlobalState = {
   appLockHideBiometrics?: boolean;
   // The app is open in fullscreen mode in Telegram MiniApp on mobile
   isFullscreen?: boolean;
-};
+}
 
 export interface ActionPayloads {
   // Initial
@@ -1669,7 +1819,7 @@ export interface ActionPayloads {
   openTemporaryViewAccount: {
     addressByChain: Partial<Record<ApiChain, string>>;
     /** Opens the token screen in the new account. Allows `addressByChain` to be empty. */
-    tokenSlug?: string;
+    tokenId?: string;
   };
   saveTemporaryAccount: undefined;
 
@@ -1692,7 +1842,7 @@ export interface ActionPayloads {
     onError: (error: MigrationErrorPresentation) => void;
   };
 
-  selectToken: { slug?: string } | undefined;
+  selectToken: { tokenId?: string } | undefined;
   openPerpsAsset: { assetId: string };
   closePerpsAsset: undefined;
   setCurrentPerpsAssetPeriod: { period: ApiPriceHistoryPeriod };
@@ -1710,7 +1860,7 @@ export interface ActionPayloads {
   setTransferComment: { comment?: string };
   setTransferShouldEncrypt: { shouldEncrypt?: boolean };
   startTransfer: {
-    tokenSlug?: string;
+    tokenId?: string;
     amount?: bigint;
     toAddress?: string;
     comment?: string;
@@ -1721,9 +1871,9 @@ export interface ActionPayloads {
     isOfframp?: boolean;
     shouldRequireFreshAuth?: boolean;
   } | undefined;
-  changeTransferToken: { tokenSlug: string; withResetAmount?: boolean };
+  changeTransferToken: { tokenId: string; withResetAmount?: boolean };
   fetchTransferFee: {
-    tokenSlug: string;
+    tokenId: string;
     toAddress: string;
     amount?: bigint;
     comment?: string;
@@ -1737,7 +1887,7 @@ export interface ActionPayloads {
     comment?: string;
   };
   submitTransferInitial: {
-    tokenSlug: string;
+    tokenId: string;
     amount: bigint;
     toAddress: string;
     comment?: string;
@@ -1789,13 +1939,13 @@ export interface ActionPayloads {
   setIsAccountLoading: { isLoading: true | undefined };
   verifyHardwareAddress: { chain: ApiChain };
   authorizeDiesel: undefined;
-  fetchTransferDieselState: { tokenSlug: string };
+  fetchTransferDieselState: { tokenId: string };
   setIsAuthLoading: { isLoading: true | undefined };
 
-  fetchPastActivities: { accountId?: string; slug?: string; shouldLoadWithBudget?: boolean };
+  fetchPastActivities: { accountId?: string; tokenId?: string; shouldLoadWithBudget?: boolean };
   showActivityInfo: { id: string };
   showAnyAccountTx: { txId: string; accountId: string; network: ApiNetwork; chain: ApiChain };
-  showTokenActivity: { slug: string; returnTab?: ContentTab };
+  showTokenActivity: { tokenId: string; returnTab?: ContentTab };
   closeTokenActivity: undefined;
   closeActivityInfo: { id: string };
   fetchActivityDetails: { id: string };
@@ -1840,18 +1990,22 @@ export interface ActionPayloads {
   openNftAttributesModal: { nft: ApiNft; withOwner?: true };
   closeNftAttributesModal: undefined;
 
-  openAgent: undefined;
+  openAgent: AgentOpenRequest | undefined;
+  clearAgentOpenRequest: undefined;
   closeAgent: undefined;
   openAgentNewsDiscussion: { eventId: number };
   clearAgentNewsDiscussionRequest: { request: NonNullable<GlobalState['agentNewsDiscussionRequest']> };
   showAgentFeedbackToast: { feedback: AgentAnswerFeedbackV2; animatedIcon: ToastAnimatedIcon; isOperator?: boolean };
+  markAgentSupportSafetyNoticeShown: undefined;
   openExplore: undefined;
   closeExplore: undefined;
   openMarket: undefined;
   closeMarket: undefined;
+  openNews: undefined;
+  closeNews: undefined;
   openMarketSection: { sectionId: string };
   closeMarketSection: undefined;
-  openMarketToken: { slug: string };
+  openMarketToken: { tokenId: string };
   openFutures: undefined;
   closeFutures: undefined;
   openFuturesMarket: { assetId: string };
@@ -1859,29 +2013,32 @@ export interface ActionPayloads {
   openFuturesSection: { sectionId: string };
   closeFuturesScreen: undefined;
   loadPerpsMarket: { force?: boolean } | undefined;
+  loadPerpsDepositAssets: undefined;
   loadPerpsSnapshot: undefined;
   loadPerpsCandles: { assetId: string; period: ApiPriceHistoryPeriod };
   loadPerpsMarketDetail: { assetId: string; isNextPage?: boolean };
   loadPerpsHistory: { isNextPage?: boolean } | undefined;
   reconcilePerpsOperations: undefined;
   hidePerpsOperationBanner: { operationId: string };
-  startPerpsTrade: { kind: 'open'; assetId: string; side: ApiPerpsPositionSide }
-    | { kind: 'edit' | 'close'; assetId: string };
+  startPerpsTrade: {
+    kind: 'open'; assetId: string; side: ApiPerpsPositionSide;
+    prefill?: { accountId: string; collateralUsdc?: string; leverage?: number };
+  }
+  | { kind: 'edit' | 'close'; assetId: string; positionLink?: { accountId: string; side?: ApiPerpsPositionSide } };
   switchPerpsTradeAccount: { accountId: string };
   openPerpsOperation: { operationId: string };
   setPerpsTradeAmount: { amount: string };
   applyPerpsTradeFraction: { fraction: number };
   resetPerpsTradeAmount: undefined;
   setPerpsTradeLeverage: { leverage: number };
-  setPerpsTradeFundingSource: { fundingSource: ApiPerpsFundingSource };
+  setPerpsTradeFundingSource: { fundingSource: ApiPerpsFundingSource } | { depositTokenId: string };
   loadPerpsTradePreview: undefined;
   loadPerpsFundingRequirements: undefined;
   loadPerpsLeverageEstimate: { leverage: number };
-  preparePerpsTrade: undefined;
-  confirmPerpsTrade: undefined;
-  submitPerpsTrade: { enclaveToken: string };
+  preparePerpsTrade: { tradeId: string; quoteId: string } | undefined;
+  confirmPerpsTrade: { quoteId: string };
+  submitPerpsTrade: { enclaveToken: string; quoteId?: string };
   loadPerpsReceiptDetails: { operationId: string };
-  acknowledgePerpsOperation: { operationId: string };
   preparePerpsWithdrawal: { operationId: string };
   submitPerpsWithdrawal: { operationId: string; enclaveToken: string };
   startPerpsBalanceWithdrawal: undefined;
@@ -1892,6 +2049,9 @@ export interface ActionPayloads {
   cancelPerpsTrade: undefined;
   openPerpsActivity: PerpsOpenedActivity;
   closePerpsActivity: undefined;
+  openAddon: undefined;
+  closeAddon: undefined;
+  dismissOperation: { id: string };
   openPortfolio: { returnTo?: 'settings' } | undefined;
   closePortfolio: undefined;
   loadPortfolioHistory: { range?: ApiPriceHistoryPeriod } | undefined;
@@ -1926,7 +2086,10 @@ export interface ActionPayloads {
   switchToAgent: undefined;
   switchToExplore: undefined;
   switchToMarket: undefined;
+  switchToNews: undefined;
   switchToFutures: undefined;
+  /** Opened from the wallet, an addon starts over from its home */
+  switchToAddon: { isFromWallet?: boolean } | undefined;
   switchToSettings: undefined;
   switchToPortfolio: undefined;
 
@@ -1940,7 +2103,7 @@ export interface ActionPayloads {
   // Staking
   startStaking: {
     stakingId?: string;
-    tokenSlug?: string;
+    tokenId?: string;
     initialAmount?: bigint | 'all';
   } | undefined;
   startUnstaking: { stakingId: string } | undefined;
@@ -1982,6 +2145,8 @@ export interface ActionPayloads {
   toggleUnverifiedNftsHidden: { isEnabled?: boolean } | undefined;
   toggleLocalizedTokenNames: { isEnabled?: boolean } | undefined;
   toggleChainBadges: { isEnabled?: boolean } | undefined;
+  setTokenChangeThreshold: { threshold: number };
+  acceptProviderTerms: { terms?: ProviderTerms } | undefined;
   toggleInvestorView: { isEnabled?: boolean } | undefined;
   toggleCanPlaySounds: { isEnabled?: boolean } | undefined;
   toggleTonProxy: { isEnabled: boolean };
@@ -1992,9 +2157,9 @@ export interface ActionPayloads {
   setSelectedExplorerId: { chain: ApiChain; explorerId: string };
   closeSecurityWarning: undefined;
   toggleTokensWithNoCost: { isEnabled: boolean };
-  pinToken: { slug: string };
-  unpinToken: { slug: string };
-  toggleTokenVisibility: { slug: string; shouldShow: boolean };
+  pinToken: { tokenId: string };
+  unpinToken: { tokenId: string };
+  toggleTokenVisibility: { tokenId: string; shouldShow: boolean };
   toggleChainVisibility: { chain: ApiChain; shouldShow: boolean };
   setChainDisplayMode: { displayMode: ChainDisplayMode };
   updateChainDisplayOrder: { orderedChains: ApiChain[] };
@@ -2002,8 +2167,9 @@ export interface ActionPayloads {
   setAreAssetsHidden: { isHidden: boolean };
   setAreCollectiblesHidden: { isHidden: boolean };
   addToken: { token: UserToken };
-  deleteToken: { slug: string };
+  deleteToken: { tokenId: string };
   importToken: { chain: ApiChain; address: string };
+  loadTokenByAddress: { chain: ApiChain; address: string };
   updateOrderedAccountIds: { orderedAccountIds: string[] };
   rebuildOrderedAccountIds: undefined;
   resetImportToken: undefined;
@@ -2022,7 +2188,12 @@ export interface ActionPayloads {
   apiUpdateWalletVersions: ApiUpdateWalletVersions;
 
   // tg2fa
-  startMfaRecoveryProcess: { enclaveToken?: string };
+  startMfaRecoveryProcess: { enclaveToken?: string; isFinishing?: boolean };
+  cancelMfaRecoveryProcess: { enclaveToken?: string };
+  refreshMfaRecoveryState: undefined;
+  clearMfaRecoveryError: undefined;
+  openMfaRecoveryScreen: undefined;
+  clearMfaRecoveryScreenRequest: undefined;
 
   createInstallMfaRequest: undefined;
   updateInstallMfaRequest: undefined;
@@ -2074,17 +2245,32 @@ export interface ActionPayloads {
   getDapps: undefined;
   deleteAllDapps: undefined;
   deleteDapp: { url: string; uniqueId: string };
-  loadExploreSites: { isLandscape: boolean; langCode: LangCode | undefined };
+  loadExploreSites: { isLandscape: boolean };
   loadMarketAssets: undefined;
+  loadOperations: { accountId: string };
   updateDappLastOpenedAt: { url: string };
   updateDappMfaRequestStatus: undefined;
 
   addSiteToBrowserHistory: { url: string };
-  removeSiteFromBrowserHistory: { url: string };
   openBrowser: { url: string; title?: string; subtitle?: string };
   closeBrowser: undefined;
   openSiteCategory: { id: number };
   closeSiteCategory: undefined;
+
+  openSearch: { query?: string } | undefined;
+  closeSearch: undefined;
+  suspendSearch: {
+    query: string;
+    resultScreen: SearchResultScreen;
+    originSection?: OpenableSection;
+    shouldRestoreFocus?: boolean;
+  };
+  resumeSearch: undefined;
+  addSearchHistoryQuery: { query: string };
+  clearSearchHistory: undefined;
+  addSwapTokenInfo: { tokenId: string };
+  setSearchEmptySectionMode: { section: SearchEmptySection; mode: SearchEmptySectionMode };
+
   switchAccountAndOpenUrl: {
     accountId?: string;
     network?: ApiNetwork;
@@ -2096,8 +2282,8 @@ export interface ActionPayloads {
 
   // Swap
   submitSwap: { enclaveToken: string };
-  startTokenTrade: { tokenSlug: string; direction: TradeDirection };
-  startTokenSwap: { tokenSlug: string };
+  startTokenTrade: { tokenId: string; direction: TradeDirection };
+  startTokenSwap: { tokenId: string };
   /**
    * `amount` is in the screen token unless `isAmountIn` says it is the paying amount, which only differs
    * when buying. `isMaxAmount` marks the whole balance so the backend subtracts the fee itself.
@@ -2107,8 +2293,8 @@ export interface ActionPayloads {
   setTradeAmountUnit: { isInToken: boolean };
   startSwap: {
     state?: SwapState;
-    tokenInSlug?: string;
-    tokenOutSlug?: string;
+    tokenInId?: string;
+    tokenOutId?: string;
     amountIn?: string;
     toAddress?: string;
   } | undefined;
@@ -2116,8 +2302,8 @@ export interface ActionPayloads {
   switchSwapAccount: { accountId: string };
   setDefaultSwapParams: { withResetAmount?: boolean } | undefined;
   switchSwapTokens: undefined;
-  setSwapTokenIn: { tokenSlug: string };
-  setSwapTokenOut: { tokenSlug: string };
+  setSwapTokenIn: { tokenId: string };
+  setSwapTokenOut: { tokenId: string };
   setSwapAmountIn: { amount?: string; isMaxAmount?: boolean };
   setSwapAmountOut: { amount?: string };
   setSlippage: { slippage: number };
@@ -2169,17 +2355,17 @@ export interface ActionPayloads {
   openReceiveModal: { chain: ApiChain } | undefined;
   closeReceiveModal: undefined;
   setReceiveActiveTab: { chain: ApiChain };
-  openInvoiceModal: { tokenSlug: string } | undefined;
-  changeInvoiceToken: { tokenSlug: string };
+  openInvoiceModal: { tokenId: string } | undefined;
+  changeInvoiceToken: { tokenId: string };
   closeInvoiceModal: undefined;
 
-  loadPriceHistory: { slug: string; period: ApiPriceHistoryPeriod; currency?: ApiBaseCurrency };
+  loadPriceHistory: { tokenId: string; period: ApiPriceHistoryPeriod; currency?: ApiBaseCurrency };
   loadTokenNetWorthHistory: {
-    slug: string;
+    tokenId: string;
     period: ApiPriceHistoryPeriod;
     currency?: ApiBaseCurrency;
   };
-  loadTokenDetails: { slugs: string[] };
+  loadTokenDetails: { tokenIds: string[] };
   preloadTokenDetails: undefined;
   loadPerpsAsset: { assetId: string };
   loadPerpsAssetChart: { assetId: string; period: ApiPriceHistoryPeriod };
@@ -2201,7 +2387,7 @@ export interface ActionPayloads {
   closeMintCardModal: undefined;
   openPromotionModal: undefined;
   closePromotionModal: undefined;
-  startCardMinting: { type: ApiMtwCardType };
+  startCardMinting: { type: ApiMwCardType };
   submitMintCard: { enclaveToken?: string } | undefined;
   clearMintCardError: undefined;
   checkMintStart: { startsAt: number };

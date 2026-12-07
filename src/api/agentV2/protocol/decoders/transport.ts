@@ -1,6 +1,7 @@
 import type {
   AgentErrorCodeV2,
   AgentStreamEventV2,
+  AgentSupportStreamEventV2,
 } from '../types';
 import type { JsonObject } from '../wireReader';
 
@@ -17,6 +18,7 @@ import {
   literal,
   object,
   oneOf,
+  strictKeys,
   string,
   timestamp,
 } from '../wireReader';
@@ -64,7 +66,7 @@ const FINISH_REASONS = new Set([
 
 export interface AgentV2StreamEnvelope {
   ephemeral?: true;
-  protocolVersion: 3;
+  protocolVersion: 4;
   runId: string;
   sequence: number;
   createdAt?: string;
@@ -85,6 +87,22 @@ export type AgentV2StreamFrame = {
   envelope: AgentV2StreamEnvelope;
   toolCall: { id: string; name: string };
 };
+
+export function decodeAgentV2SupportStreamFrame(value: unknown): AgentSupportStreamEventV2 | undefined {
+  const result = object(value, '$');
+  const type = boundedString(result.type, '$.type', 1, 64);
+  switch (type) {
+    case 'ready':
+    case 'heartbeat':
+      strictKeys(result, '$', ['type']);
+      return { type };
+    case 'support_changed':
+      strictKeys(result, '$', ['type', 'threadId']);
+      return { type, threadId: uuid(result.threadId, '$.threadId') };
+    default:
+      return undefined;
+  }
+}
 
 export function decodeAgentV2StreamFrame(value: unknown): AgentV2StreamFrame {
   const result = object(value, '$');
@@ -162,7 +180,7 @@ function readStreamEnvelope(result: JsonObject): AgentV2StreamEnvelope {
   const createdAt = result.createdAt === undefined ? undefined : timestamp(result.createdAt, '$.createdAt');
   return {
     ...(result.type === 'run_activity' && result.ephemeral === true && { ephemeral: true as const }),
-    protocolVersion: 3,
+    protocolVersion: 4,
     runId,
     sequence,
     ...(createdAt !== undefined && { createdAt }),
@@ -178,7 +196,7 @@ export function decodeAgentV2StreamEvent(value: unknown): AgentStreamEventV2 {
 function validateAgentV2StreamEvent(
   result: JsonObject,
 ): asserts result is JsonObject & AgentStreamEventV2 {
-  if (result.protocolVersion !== 3) {
+  if (result.protocolVersion !== 4) {
     throw new AgentV2CompatibilityError(
       '$.protocolVersion',
       undefined,

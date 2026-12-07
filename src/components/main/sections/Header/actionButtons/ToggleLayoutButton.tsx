@@ -1,6 +1,9 @@
 import React, { memo } from '../../../../../lib/teact/teact';
 import { getActions } from '../../../../../global';
 
+import { IS_EXTENSION } from '../../../../../config';
+import { IS_ELECTRON } from '../../../../../util/windowEnvironment';
+
 import { useDeviceScreen } from '../../../../../hooks/useDeviceScreen';
 import useLang from '../../../../../hooks/useLang';
 import useLastCallback from '../../../../../hooks/useLastCallback';
@@ -8,6 +11,8 @@ import useLastCallback from '../../../../../hooks/useLastCallback';
 import Button from '../../../../ui/Button';
 
 import styles from './Buttons.module.scss';
+
+export const CAN_TOGGLE_APP_LAYOUT = IS_EXTENSION || IS_ELECTRON;
 
 function ToggleLayoutButton() {
   const { setAppLayout } = getActions();

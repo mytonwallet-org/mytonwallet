@@ -4,7 +4,9 @@ import '../ui/mfa';
 import type { GlobalState } from '../../types';
 
 import { callApi } from '../../../api';
-import { addActionHandler, getActions, getGlobal, setGlobal } from '../../index';
+import {
+  addActionHandler, getActions, getGlobal, getPromiseActions, setGlobal,
+} from '../../index';
 import { updateSettings } from '../../reducers';
 
 jest.mock('../../../api', () => ({
@@ -78,6 +80,8 @@ describe('submitInstallMfa', () => {
     }));
 
     const submission = submitInstallMfa();
+    // The request is in flight when the user leaves or starts another one
+    await Promise.resolve();
     setGlobal(updateSettings(getGlobal(), { installMfa: requestAfterSubmit }));
     resolveInstall(result);
     await submission;
@@ -91,10 +95,10 @@ describe('submitInstallMfa', () => {
 });
 
 describe('clearInstallMfaError', () => {
-  it('does not create an install request on the disconnection screen', () => {
+  it('does not create an install request on the disconnection screen', async () => {
     setGlobal(updateSettings(getGlobal(), { installMfa: undefined }));
 
-    getActions().clearInstallMfaError();
+    await getPromiseActions().clearInstallMfaError();
 
     expect(getGlobal().settings.installMfa).toBeUndefined();
   });

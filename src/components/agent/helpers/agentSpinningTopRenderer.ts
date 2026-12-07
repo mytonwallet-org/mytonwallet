@@ -1,6 +1,7 @@
 import {
   BOX_HALF_EXTENT, buildAgentSpinningTopMesh, FLOATS_PER_VERTEX, RESTING_OFFSET_X, RESTING_OFFSET_Y,
 } from './agentSpinningTopGeometry';
+import linkWebGlProgram from './linkWebGlProgram';
 
 /** What one frame of a top draws */
 export interface AgentSpinningTopFrame {
@@ -266,11 +267,11 @@ function fail() {
 }
 
 function prepareResources(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext): RendererState | undefined {
-  const program = linkProgram(gl, VERTEX_SHADER, FRAGMENT_SHADER, (linked) => {
+  const program = linkWebGlProgram(gl, VERTEX_SHADER, FRAGMENT_SHADER, (linked) => {
     gl.bindAttribLocation(linked, POSITION_ATTRIBUTE, 'aPosition');
     gl.bindAttribLocation(linked, NORMAL_ATTRIBUTE, 'aNormal');
   });
-  const groundProgram = linkProgram(gl, GROUND_VERTEX_SHADER, GROUND_FRAGMENT_SHADER);
+  const groundProgram = linkWebGlProgram(gl, GROUND_VERTEX_SHADER, GROUND_FRAGMENT_SHADER);
   // The ground's corners come from the vertex index, with no attributes
   const groundVertexArray = gl.createVertexArray();
   if (!program || !groundProgram || !groundVertexArray) return undefined;
@@ -306,31 +307,6 @@ function prepareResources(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext)
   };
 
   return prepareMesh(renderer, 'resting') ? renderer : undefined;
-}
-
-function linkProgram(
-  gl: WebGL2RenderingContext,
-  vertexSource: string,
-  fragmentSource: string,
-  bindAttributes?: (program: WebGLProgram) => void,
-) {
-  const vertexShader = compileShader(gl, gl.VERTEX_SHADER, vertexSource);
-  const fragmentShader = compileShader(gl, gl.FRAGMENT_SHADER, fragmentSource);
-  const program = gl.createProgram();
-  if (!vertexShader || !fragmentShader || !program) return undefined;
-
-  gl.attachShader(program, vertexShader);
-  gl.attachShader(program, fragmentShader);
-  bindAttributes?.(program);
-  gl.linkProgram(program);
-  gl.deleteShader(vertexShader);
-  gl.deleteShader(fragmentShader);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    gl.deleteProgram(program);
-    return undefined;
-  }
-
-  return program;
 }
 
 // Every uniform must be there; a driver that drops one cannot draw the top
@@ -381,20 +357,6 @@ function prepareMesh(renderer: RendererState, detail: AgentSpinningTopDetail) {
   const buffers = { vertexArray, indexCount: mesh.indices.length };
   renderer.meshes[detail] = buffers;
   return buffers;
-}
-
-function compileShader(gl: WebGL2RenderingContext, type: number, source: string) {
-  const shader = gl.createShader(type);
-  if (!shader) return undefined;
-
-  gl.shaderSource(shader, source);
-  gl.compileShader(shader);
-  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-    gl.deleteShader(shader);
-    return undefined;
-  }
-
-  return shader;
 }
 
 const VERTEX_SHADER = `#version 300 es

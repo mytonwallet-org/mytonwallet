@@ -1,13 +1,13 @@
 import type { AgentThreadSummaryV2 } from '../../api/agentV2/protocol/types';
+import type { AgentV2StarterHintEntryPoint } from '../../api/agentV2/types';
 import type { AgentConversationSession } from '../../components/agent/AgentConversationShell';
 import type { AgentV2CachedChat, AgentV2FailedQueue } from '../../components/agent/hooks/agentV2MessagesState';
-import type {
-  AgentV2HeldLimitRun, AgentV2StarterHintEntryPoint,
-} from '../../components/agent/hooks/agentV2RunController';
+import type { AgentV2HeldLimitRun } from '../../components/agent/hooks/agentV2RunController';
 import type {
   AgentV2ChatTarget, AgentV2DiscussionThreadResolution,
 } from '../../components/agent/hooks/useAgentV2Messages';
 import type { AgentNewsFeedView } from '../../components/agentV2/agentNewsFeedView';
+import type { AgentSupportHandedUpload } from '../../components/agentV2/agentSupportUpload';
 import type { AgentThreadUnreadStart } from '../../components/agentV2/agentThreadReadState';
 import type { AgentMessage } from '../../global/types';
 
@@ -35,9 +35,34 @@ export interface ChatSelection {
   isUnreadStateUnknown?: boolean;
 }
 
-export interface FeedSelection {
-  /** Remounts the feed each time it opens, so that it scrolls to where it opens again */
-  key: number;
+/** What a screen of chats, the Agent's or News's, keeps for its next mount, also across the phone breakpoint */
+interface AgentV2ScreenState {
+  /** The chats open when the screen unmounted */
+  openChatOnMount?: ChatSelection;
+  openParentChatOnMount?: ChatSelection;
+  /** The draft and place in the conversation of the open chat */
+  chatSessionOnMount?: { chatKey: number; session: AgentConversationSession };
+  /** The consent known as the app switched layouts */
+  isConsentAcceptedOnSwitch?: boolean;
+  /** The screen was on screen as the app switched layouts, so the same visit goes on in the other layout */
+  isVisitOnSwitch?: boolean;
+  /** News's visit, which goes on until the user comes back after a long while away from the feed */
+  newsVisit?: {
+    /** When the user left the feed for another tab or app, rather than for a discussion over it */
+    leftAt?: number;
+  };
+  /** The view News's visit is on, which it starts on all news */
+  newsView?: AgentNewsFeedView;
+  /** The posts the user expanded on News's visit, which stay whole as the feed switches views and layouts */
+  newsExpandedKeys?: ReadonlySet<string>;
+}
+
+export type AgentV2Screen = 'agent' | 'news';
+
+/** The post on top of News's feed under its header, and how far under the feed's top it stands */
+export interface AgentNewsFeedAnchor {
+  key: string;
+  offset: number;
 }
 
 export interface ReadRecord {
@@ -60,16 +85,9 @@ interface AgentV2LocalState {
   draftOnMount: string;
   /** How the list was left as the app switched layouts */
   switchedLayoutOnMount?: { isComposing: boolean; isInputFocused: boolean; scrollTop: number };
-  /** The chat and feed open when the section unmounted, also carried across the phone breakpoint */
-  openChatOnMount?: ChatSelection;
-  openParentChatOnMount?: ChatSelection;
-  openFeedOnMount?: FeedSelection;
-  /** The draft and place in the conversation of the open chat */
-  chatSessionOnMount?: { chatKey: number; session: AgentConversationSession };
-  /** The place in each view of the open news feed */
-  feedSessionsOnMount?: { feedKey: number; sessions: Partial<Record<AgentNewsFeedView, AgentConversationSession>> };
-  /** The consent known as the app switched layouts */
-  isConsentAcceptedOnSwitch?: boolean;
+  screens: Record<AgentV2Screen, AgentV2ScreenState>;
+  /** The post on top of News's feed in each view while away from its newest, which it opens with again */
+  newsFeedAnchorOnMount: Partial<Record<AgentNewsFeedView, AgentNewsFeedAnchor>>;
   threadReadState?: StoredReadState;
   shownThreadCounts: Map<string, number>;
   /** The chats shown last, oldest first, which open again at once with the history they had */
@@ -87,13 +105,18 @@ interface AgentV2LocalState {
   pendingThreadDeletionIds: Set<string>;
   /** Threads deleted here, whose chats send nothing more once left */
   deletedThreadIds: Set<string>;
+  /** The chats deleted on a screen, in turn, which a screen that mounted before it listened closes as it does */
+  threadDeletions: AgentV2ThreadDeletion[];
 }
 
 /** The queue of a chat that has been left */
 export interface AgentV2BackgroundQueue {
   /** Sends the next question once a failed deletion releases the queue */
   resume: NoneToVoidFunction;
-  /** Hands over queued and failed questions once its pending admission has ended or its run can be followed */
+  /**
+   * Hands over queued and failed questions, and messages whose files failed to upload, once its pending admission has
+   * ended or its run can be followed
+   */
   take: () => AgentV2LeftQueue | undefined;
   /** The opening question of a news or digest discussion has not been admitted or handed over to the ordinary queue */
   hasOpeningQuestion: () => boolean;
@@ -109,9 +132,15 @@ interface AgentV2LeftQueue {
   queuedMessages: AgentMessage[];
   failedQueue?: AgentV2FailedQueue;
   heldRun?: AgentV2HeldLimitRun;
+  /** Sent messages whose files failed to upload, which show again with their failure */
+  failedUploads: AgentMessage[];
+  /** The files of the messages handed over, which the chat that opens again takes over */
+  uploads: Map<AgentMessage, AgentSupportHandedUpload>;
 }
 
 export const AGENT_THREAD_READ_STATE_STORAGE_KEY = 'mytonwallet-agent-thread-read-state';
+// The keys of earlier versions, which nothing reads: the Agent's last chat and News's view
+const LEGACY_STORAGE_KEYS = ['mytonwallet-agent-last-thread', 'mytonwallet-agent-mypulse-news-view'];
 // As many recent chats as iOS keeps loaded
 const RECENT_CHAT_LIMIT = 8;
 export const agentThreadReadStateListeners = new Set<NoneToVoidFunction>();
@@ -141,14 +170,53 @@ export function forgetRecentAgentChat(threadId: string) {
 
 export function keepAgentV2QueueInBackground(threadId: string, queue: AgentV2BackgroundQueue) {
   const { backgroundQueues, deletedThreadIds } = localState;
-  backgroundQueues.get(threadId)?.dispose();
+  const previous = backgroundQueues.get(threadId);
   if (deletedThreadIds.has(threadId)) {
+    previous?.dispose();
     backgroundQueues.delete(threadId);
     queue.dispose();
     return;
   }
-  backgroundQueues.set(threadId, queue);
+  // A chat left before that still sends keeps doing so until it is done, as the chat left again joins it
+  if (previous && !previous.isDone()) {
+    backgroundQueues.set(threadId, joinBackgroundQueues(previous, queue));
+  } else {
+    previous?.dispose();
+    backgroundQueues.set(threadId, queue);
+  }
   queue.resume();
+}
+
+/** The queues of a thread's chats left one after another, handed over and let go together */
+function joinBackgroundQueues(first: AgentV2BackgroundQueue, second: AgentV2BackgroundQueue): AgentV2BackgroundQueue {
+  return {
+    resume: () => {
+      first.resume();
+      second.resume();
+    },
+    take: () => {
+      const lefts = [first.take(), second.take()].filter((left) => left !== undefined);
+      if (!lefts.length) return undefined;
+      const failedQueues = lefts.flatMap(({ failedQueue }) => (failedQueue ? [failedQueue] : []));
+      return {
+        queuedMessages: lefts.flatMap(({ queuedMessages }) => queuedMessages),
+        failedQueue: failedQueues.length ? {
+          messages: failedQueues.flatMap(({ messages }) => messages),
+          failure: failedQueues.at(-1)!.failure,
+        } : undefined,
+        heldRun: lefts.find(({ heldRun }) => heldRun)?.heldRun,
+        failedUploads: lefts.flatMap(({ failedUploads }) => failedUploads),
+        uploads: new Map(lefts.flatMap(({ uploads }) => [...uploads])),
+      };
+    },
+    hasOpeningQuestion: () => first.hasOpeningQuestion() || second.hasOpeningQuestion(),
+    isDone: () => first.isDone() && second.isDone(),
+    hasFailures: () => first.hasFailures() || second.hasFailures(),
+    dispose: () => {
+      first.dispose();
+      second.dispose();
+    },
+  };
 }
 
 export function holdAgentV2BackgroundQueue(threadId: string) {
@@ -171,6 +239,72 @@ export function dropAgentV2BackgroundQueue(threadId: string) {
 export function forgetAgentV2ThreadDeletion(threadId: string) {
   localState.pendingThreadDeletionIds.delete(threadId);
   localState.backgroundQueues.get(threadId)?.resume();
+}
+
+/** A deleted chat's thread, with the news or digest that a discussion of it is about */
+interface AgentV2DeletedThread {
+  id: string;
+  newsEventId?: number;
+  digestId?: string;
+}
+
+interface AgentV2ThreadDeletion {
+  thread: AgentV2DeletedThread;
+  screen: AgentV2Screen;
+}
+
+const threadDeletionListeners = new Set<(deletion: AgentV2ThreadDeletion) => void>();
+
+/** Hears a chat deleted on a screen, so that the other screens close it too */
+export function subscribeToAgentV2ThreadDeletion(listener: (deletion: AgentV2ThreadDeletion) => void) {
+  threadDeletionListeners.add(listener);
+  return () => {
+    threadDeletionListeners.delete(listener);
+  };
+}
+
+/** A chat deleted on one screen leaves the others, mounted or as they mount again, for the chat under it or the root */
+export function announceAgentV2ThreadDeletion(thread: AgentV2DeletedThread, screen: AgentV2Screen) {
+  const isDeleted = (selection: ChatSelection) => getIsAgentV2ChatOfThread(selection, thread);
+  Object.entries(localState.screens).forEach(([otherScreen, screenState]) => {
+    if (otherScreen === screen) return;
+
+    const { openChatOnMount, openParentChatOnMount } = screenState;
+    const [chat, parentChat] = closeAgentV2DeletedChats(openChatOnMount, openParentChatOnMount, isDeleted);
+    if (chat !== openChatOnMount) screenState.chatSessionOnMount = undefined;
+    screenState.openChatOnMount = chat;
+    screenState.openParentChatOnMount = parentChat;
+  });
+  const deletion = { thread, screen };
+  localState.threadDeletions.push(deletion);
+  threadDeletionListeners.forEach((listener) => listener(deletion));
+}
+
+export function getAgentV2ThreadDeletionCount() {
+  return localState.threadDeletions.length;
+}
+
+/** The chats deleted on the other screens since a screen mounted, before it listened */
+export function getAgentV2ThreadDeletionsSince(count: number, screen: AgentV2Screen) {
+  return localState.threadDeletions.slice(count).filter((deletion) => deletion.screen !== screen);
+}
+
+/** A chat is of a thread by the thread it knows, or by the news or digest it discusses before that */
+export function getIsAgentV2ChatOfThread({ threadId, target }: ChatSelection, thread: AgentV2DeletedThread) {
+  if (threadId) return threadId === thread.id;
+
+  return (target.kind === 'news' && target.news.eventId === thread.newsEventId)
+    || (target.kind === 'digest' && target.digest.id === thread.digestId);
+}
+
+/** The chats of a screen once its deleted ones close: the chat under a deleted one takes its place, or the root */
+export function closeAgentV2DeletedChats(
+  chat: ChatSelection | undefined,
+  parentChat: ChatSelection | undefined,
+  isDeleted: (selection: ChatSelection) => boolean,
+): [ChatSelection | undefined, ChatSelection | undefined] {
+  const keptParentChat = parentChat && !isDeleted(parentChat) ? parentChat : undefined;
+  return chat && isDeleted(chat) ? [keptParentChat, undefined] : [chat, keptParentChat];
 }
 
 /** The queue a chat left for the thread, which the chat that opens again takes over */
@@ -208,7 +342,7 @@ export function resetAgentV2LocalState() {
   localState = createLocalState();
   try {
     localStorage.removeItem(AGENT_THREAD_READ_STATE_STORAGE_KEY);
-    localStorage.removeItem('mytonwallet-agent-last-thread');
+    LEGACY_STORAGE_KEYS.forEach((key) => localStorage.removeItem(key));
   } catch {
     // An unavailable store does not block sign-out
   }
@@ -218,11 +352,14 @@ export function resetAgentV2LocalState() {
 function createLocalState(): AgentV2LocalState {
   return {
     draftOnMount: '',
+    screens: { agent: {}, news: {} },
+    newsFeedAnchorOnMount: {},
     shownThreadCounts: new Map(),
     recentChats: new Map(),
     backgroundQueues: new Map(),
     pendingDiscussionThreads: new Map(),
     pendingThreadDeletionIds: new Set(),
     deletedThreadIds: new Set(),
+    threadDeletions: [],
   };
 }

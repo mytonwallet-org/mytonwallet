@@ -4,11 +4,13 @@ import WalletContext
 import WalletCore
 
 @MainActor
-final class AgentRootVC: WViewController, WalletCoreData.EventsObserver {
+final class AgentRootVC: WViewController, WalletCoreData.EventsObserver, AgentSupportReportReceiving {
+    /// The screenshot of the problem report that opened this chat, which the chat takes once it loads
+    var supportReportScreenshot: UIImage?
+
     private let client: AgentV2Client
     private let thread: ApiAgentV2ThreadSummary?
     private let preloader: AgentPreloader?
-    private let showError: (String) -> Void
     private let sessionGeneration: Int?
     private let skeletonView = AgentMessagesSkeletonView()
     private let composerView = AgentComposerView()
@@ -21,8 +23,6 @@ final class AgentRootVC: WViewController, WalletCoreData.EventsObserver {
         AgentComposerMetrics.threadVerticalInset - AgentComposerMetrics.getFieldBottomInset(safeAreaBottom: view.safeAreaInsets.bottom)
     }
     private let chatTitleView = NavigationTitleView()
-    /// Consent was found missing before the chat was on screen, where the consent sheet asks for it
-    private var isConsentPending = false
     /// A chat that couldn't load shows the failure in its middle with Retry, as the News feed does
     private let loadErrorView = AgentLoadErrorView()
     private let contentLayoutGuide = UILayoutGuide()
@@ -35,29 +35,19 @@ final class AgentRootVC: WViewController, WalletCoreData.EventsObserver {
     private var isThreadDeleted = false
     /// The cached summary's unread state is unknown, so its history is only an offline fallback
     private let isSummaryCached: Bool
-    /// The new chat asks for a support operator, from the starter hints, once it has loaded
-    private let shouldRequestSupport: Bool
-    /// How many times the chat has gone from the screen while it loads: one the user left drops its support request
-    private var disappearanceCount = 0
 
     convenience init(
         client: AgentV2Client = LiveAgentV2Client(),
-        preloader: AgentPreloader? = nil,
-        shouldRequestSupport: Bool = false,
-        showError: @escaping (String) -> Void = {
-            AppActions.showError(error: DisplayError(text: $0))
-        }
+        preloader: AgentPreloader? = nil
     ) {
         self.init(
-            client: client, thread: nil, preloader: preloader, showError: showError, isSummaryCached: false,
-            shouldRequestSupport: shouldRequestSupport
+            client: client, thread: nil, preloader: preloader, isSummaryCached: false
         )
     }
 
     convenience init(thread: ApiAgentV2ThreadSummary, preloader: AgentPreloader, isSummaryCached: Bool = false) {
         self.init(
-            client: preloader.client, thread: thread, preloader: preloader,
-            showError: { AppActions.showError(error: DisplayError(text: $0)) }, isSummaryCached: isSummaryCached
+            client: preloader.client, thread: thread, preloader: preloader, isSummaryCached: isSummaryCached
         )
     }
 
@@ -65,17 +55,13 @@ final class AgentRootVC: WViewController, WalletCoreData.EventsObserver {
         client: AgentV2Client,
         thread: ApiAgentV2ThreadSummary?,
         preloader: AgentPreloader?,
-        showError: @escaping (String) -> Void,
-        isSummaryCached: Bool,
-        shouldRequestSupport: Bool = false
+        isSummaryCached: Bool
     ) {
         self.client = client
         self.thread = thread
         self.isSummaryCached = isSummaryCached
-        self.shouldRequestSupport = shouldRequestSupport
         self.preloader = preloader
         sessionGeneration = preloader?.sessionGeneration
-        self.showError = showError
         selectedThreadId = thread?.id
         super.init(nibName: nil, bundle: nil)
         WalletCoreData.addImmediately(eventObserver: self)
@@ -127,14 +113,10 @@ final class AgentRootVC: WViewController, WalletCoreData.EventsObserver {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         backSwipe.install(for: self)
-        if isConsentPending {
-            showConsent()
-        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        disappearanceCount += 1
         backSwipe.restore()
     }
 
@@ -190,67 +172,20 @@ final class AgentRootVC: WViewController, WalletCoreData.EventsObserver {
         loadErrorView.onRetry = { [weak self] in
             // The failure stays, its Retry dimmed, while the chat loads again, rather than giving way to the skeleton
             self?.loadErrorView.isRetrying = true
-            self?.loadConsent()
+            self?.loadAgent()
         }
         loadErrorView.install(in: view, column: contentLayoutGuide, centerY: contentLayoutGuide.centerYAnchor)
-        loadConsent()
+        loadAgent()
     }
 
-    private func loadConsent() {
+    private func loadAgent() {
         guard !isThreadDeleted else { return }
         transitionTask?.cancel()
         transitionTask = Task { [weak self] in
             guard let self else { return }
-            let hasConsent: Bool
-            do {
-                hasConsent = try await self.client.consent()
-            } catch {
-                // A failed lookup is not a denial: the chat offers to retry instead of asking for consent again
-                guard !Task.isCancelled, self.isSessionCurrent else { return }
-                self.transitionTask = nil
-                self.skeletonView.isHidden = true
-                self.loadErrorView.show(AgentV2Copy.loadErrorText(error))
-                return
-            }
-            guard !Task.isCancelled, self.isSessionCurrent else { return }
-            if hasConsent {
-                await self.showAgent()
-            } else {
-                self.showConsent()
-            }
+            await self.showAgent()
             self.transitionTask = nil
         }
-    }
-
-    /// The chat waits under the consent sheet with its skeleton: Allow records consent and opens it, and closing the
-    /// sheet leaves it
-    private func showConsent() {
-        guard view.window != nil, presentedViewController == nil,
-              navigationController?.transitionCoordinator == nil else {
-            isConsentPending = true
-            return
-        }
-        isConsentPending = false
-        AgentConsentPrompt.present(
-            from: self,
-            accept: { [client] in try await client.acceptConsent() },
-            onError: { [weak self] error in
-                // A chat already left keeps its errors to itself
-                guard let self, parent != nil else { return }
-                showError(error.text)
-            },
-            onCancel: { [weak self] in
-                guard let self else { return }
-                AgentEntryPoint.removeDeletedChat(self, animated: true)
-            },
-            onAllow: { [weak self] in
-                guard let self, isSessionCurrent else { return }
-                transitionTask = Task { [weak self] in
-                    await self?.showAgent()
-                    self?.transitionTask = nil
-                }
-            }
-        )
     }
 
     private func showAgent() async {
@@ -296,11 +231,6 @@ final class AgentRootVC: WViewController, WalletCoreData.EventsObserver {
                 releasePreparingModel()
                 return
             }
-            // The request goes from a chat the user has stayed on since it opened, not from one left, as by going back
-            // or switching tabs, while its history loaded
-            if shouldRequestSupport, disappearanceCount == 0 {
-                model.requestSupportOnceLoaded()
-            }
             isModelPrepared = true
             presentPreparedModelIfPossible()
         } catch {
@@ -311,17 +241,12 @@ final class AgentRootVC: WViewController, WalletCoreData.EventsObserver {
     }
 
     /// The chat's "…" button while the chat loads, which an existing chat shows from the start, as the loaded chat
-    /// does, and the headset before it in a chat that offers Contact Support. A new chat that offers it shows both, as
-    /// its loaded header has them, so neither moves in.
+    /// does. A new chat that offers Contact Support shows it too, as its loaded header has it for the menu's first item,
+    /// so it doesn't move in.
     private func makeNavigationPlaceholders() -> [UIBarButtonItem] {
         let isSupportVisible = AgentSupportRequest.isEntryVisible(client: client, support: thread?.support)
         guard thread != nil || isSupportVisible else { return [] }
-        let menu = AgentChatNavigation.makeMenuItem(menu: nil)
-        guard isSupportVisible else { return [menu] }
-        let support = AgentChatNavigation.makeSupportItem(primaryAction: nil)
-        AgentChatNavigation.findCircle(in: support)?.isUserInteractionEnabled = false
-        AgentChatNavigation.findButton(in: support)?.isAccessibilityElement = false
-        return [menu, support]
+        return [AgentChatNavigation.makeMenuItem(menu: nil)]
     }
 
     private var isSessionCurrent: Bool {
@@ -331,11 +256,10 @@ final class AgentRootVC: WViewController, WalletCoreData.EventsObserver {
     func walletCore(event: WalletCoreData.Event) {
         if case .configChanged = event {
             guard isViewLoaded else { return }
-            let hasSupportItem = navigationItem.rightBarButtonItems?.contains {
-                AgentChatNavigation.findButton(in: $0)?.accessibilityIdentifier == AgentChatNavigation.supportButtonIdentifier
-            } == true
-            if AgentSupportRequest.isEntryVisible(client: client, support: thread?.support) != hasSupportItem {
-                navigationItem.rightBarButtonItems = makeNavigationPlaceholders()
+            // A new chat has the menu only while it offers Contact Support
+            let placeholders = makeNavigationPlaceholders()
+            if placeholders.isEmpty != (navigationItem.rightBarButtonItems ?? []).isEmpty {
+                navigationItem.rightBarButtonItems = placeholders
             }
             return
         }
@@ -370,7 +294,9 @@ final class AgentRootVC: WViewController, WalletCoreData.EventsObserver {
         }
         isTransferringModel = true
         var viewControllers = navigationController.viewControllers
-        viewControllers[index] = AgentVC(model: model)
+        let loadedChat = AgentVC(model: model)
+        loadedChat.supportReportScreenshot = supportReportScreenshot
+        viewControllers[index] = loadedChat
         preloader?.keepRecent(model)
         releasePreparingModel()
         let chat = viewControllers[index]

@@ -1,6 +1,6 @@
-import type { AgentV2Transcription } from '../../../api/agentV2/types';
+import type { DictationFormat } from './dictationSupport';
 
-export type DictationFormat = AgentV2Transcription['format'];
+import { getDictationRecorderFormat } from './dictationSupport';
 
 export interface DictationRecording {
   /** The recording's bytes, base64-encoded */
@@ -13,22 +13,19 @@ export interface DictationRecording {
 export interface DictationRecorder {
   stop: () => Promise<DictationRecording>;
   cancel: NoneToVoidFunction;
-  /** Holds the recording, which `resume` continues; the level reads 0 meanwhile */
-  pause: NoneToVoidFunction;
-  resume: NoneToVoidFunction;
 }
+
+/**
+ * The input's loudness, 0 to 1, its peak amplitude in the latest analyser window, 0 to 1, and whether the recording
+ * would be sent as it stands, as `DictationRecording.hasSpeech` tells once it stops
+ */
+type DictationLevelListener = (level: number, peak: number, hasSpeech: boolean) => void;
 
 /** The longest dictation the agent accepts */
 export const DICTATION_MAX_DURATION_MS = 60_000;
 /** A shorter recording is a tap rather than a phrase, and does not leave the device, as on mobile */
 export const DICTATION_MIN_DURATION_MS = 700;
 
-// The first container this browser records goes; the agent reads all three
-const RECORDER_FORMATS: readonly { mimeType: string; format: DictationFormat }[] = [
-  { mimeType: 'audio/webm;codecs=opus', format: 'webm' },
-  { mimeType: 'audio/mp4', format: 'm4a' },
-  { mimeType: 'audio/ogg;codecs=opus', format: 'ogg_opus' },
-];
 // Speech needs far less than a recorder's default: a minute at this rate is a quarter of the agent's 1 MiB limit
 const AUDIO_BITS_PER_SECOND = 32_000;
 const LEVEL_SAMPLE_INTERVAL_MS = 80;
@@ -39,13 +36,8 @@ const SPEECH_RMS_THRESHOLD = 0.02;
 // The RMS that fills the level meter
 const FULL_SCALE_RMS = 0.25;
 
-export function getDictationRecorderFormat() {
-  if (typeof MediaRecorder === 'undefined' || !navigator.mediaDevices?.getUserMedia) return undefined;
-  return RECORDER_FORMATS.find(({ mimeType }) => MediaRecorder.isTypeSupported(mimeType));
-}
-
-/** Starts recording from the microphone; `onLevel` receives the input level between 0 and 1 while it runs */
-export async function startDictationRecorder(onLevel: (level: number) => void): Promise<DictationRecorder> {
+/** Starts recording from the microphone; `onLevel` receives the input level and its peak while it runs */
+export async function startDictationRecorder(onLevel: DictationLevelListener): Promise<DictationRecorder> {
   const recorderFormat = getDictationRecorderFormat();
   if (!recorderFormat) throw new Error('Dictation is not supported in this browser');
 
@@ -102,19 +94,10 @@ export async function startDictationRecorder(onLevel: (level: number) => void): 
       if (recorder.state !== 'inactive') recorder.stop();
       release();
     },
-    pause: () => {
-      if (recorder.state === 'recording') recorder.pause();
-      meter?.setIsPaused(true);
-      onLevel(0);
-    },
-    resume: () => {
-      if (recorder.state === 'paused') recorder.resume();
-      meter?.setIsPaused(false);
-    },
   };
 }
 
-function startLevelMeter(stream: MediaStream, onLevel: (level: number) => void) {
+function startLevelMeter(stream: MediaStream, onLevel: DictationLevelListener) {
   let audioContext: AudioContext | undefined;
   let hasRun = false;
   try {
@@ -129,16 +112,17 @@ function startLevelMeter(stream: MediaStream, onLevel: (level: number) => void) 
 
     const samples = new Float32Array(analyser.fftSize);
     let hasSpeech = false;
-    // A paused recording does not hear what is said meanwhile
-    let isPaused = false;
     const timer = window.setInterval(() => {
-      if (isPaused) return;
       analyser.getFloatTimeDomainData(samples);
       let sum = 0;
-      for (const sample of samples) sum += sample * sample;
+      let peak = 0;
+      for (const sample of samples) {
+        sum += sample * sample;
+        peak = Math.max(peak, Math.abs(sample));
+      }
       const rms = Math.sqrt(sum / samples.length);
       if (rms >= SPEECH_RMS_THRESHOLD) hasSpeech = true;
-      onLevel(Math.min(1, rms / FULL_SCALE_RMS));
+      onLevel(Math.min(1, rms / FULL_SCALE_RMS), Math.min(1, peak), hasSpeech || !hasRun);
     }, LEVEL_SAMPLE_INTERVAL_MS);
 
     return {
@@ -149,15 +133,13 @@ function startLevelMeter(stream: MediaStream, onLevel: (level: number) => void) 
         void audioContext!.close().catch(() => undefined);
       },
       hasSpeech: () => hasSpeech || !hasRun,
-      setIsPaused: (value: boolean) => {
-        isPaused = value;
-      },
     };
   } catch {
     audioContext?.removeEventListener('statechange', handleStateChange);
     void audioContext?.close().catch(() => undefined);
     // Without a meter nothing tells silence from speech, so the recording is sent as it is
-    return { stop: () => undefined, hasSpeech: () => true, setIsPaused: () => undefined };
+    onLevel(0, 0, true);
+    return { stop: () => undefined, hasSpeech: () => true };
   }
 
   function handleStateChange() {

@@ -36,7 +36,7 @@ final class RootPromotionOverlayTests: XCTestCase {
             try makeMigrator().migrate(db)
             SettingsStore.liveValue.use(db: db)
             UIView.setAnimationsEnabled(false)
-            previousTabIds = AppTabManager.shared.orderedTabIds
+            previousTabIds = AppTabManager.shared.configuredTabIds
             AppTabManager.shared.resetToDefault()
             AccountContext(source: .current).config.banners.replace(home: [Self.banner], staking: [])
         }

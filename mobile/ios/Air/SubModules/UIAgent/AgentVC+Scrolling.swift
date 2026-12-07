@@ -392,17 +392,16 @@ extension AgentVC: AgentChatListScrolling {
         return VisibleRowAnchor(itemID: anchor.itemID, isDateHeader: false, minY: anchor.frame.minY, offsetY: offsetY)
     }
 
-    /// Notes support taking or leaving the chat. Support taking a chat over a pinned question leaves the question, its
-    /// reserve and the rows that came with the switch where they are; a row after them lets the question go, and the
-    /// list follows new rows from then on, as `noLiveTail` does in Classic.
+    /// Notes support taking or leaving the chat. Support that has a chat with a pinned question, as one it takes
+    /// over or one that opens with its request, leaves the question, its reserve and the rows already there where
+    /// they are; a row after them lets the question go, and the list follows new rows from then on, as `noLiveTail`
+    /// does in Classic.
     func updateSupportFollowState() {
-        let isActive = model.isSupportActive
-        defer { wasSupportActive = isActive }
-        guard isActive else {
+        guard model.isSupportActive else {
             supportFollowResumeItemID = nil
             return
         }
-        if !wasSupportActive, pinnedUserMessageID != nil {
+        if pinnedUserMessageID != nil, supportFollowResumeItemID == nil {
             supportFollowResumeItemID = model.itemIDs.last
         } else if let resumeItemID = supportFollowResumeItemID, model.itemIDs.last != resumeItemID {
             supportFollowResumeItemID = nil
@@ -443,6 +442,13 @@ extension AgentVC: AgentChatListScrolling {
             }
             finish()
         }
+    }
+
+    /// The latest row ends below what covers the list's bottom
+    var isLatestRowPastVisibleEnd: Bool {
+        collectionView.layoutIfNeeded()
+        guard let targetOffsetY = latestRowBottomOffsetY() else { return false }
+        return targetOffsetY > collectionView.contentOffset.y + 0.5
     }
 
     /// The offset that puts the latest row's bottom just above what covers the list's bottom
@@ -598,10 +604,12 @@ extension AgentVC: AgentChatListScrolling {
     }
 
     /// The news post grows with follow-ups that arrive after it is shown. They show only under the latest message, so
-    /// a post that is the latest and on screen scrolls them into view.
+    /// a post that is the latest and on screen scrolls them into view, unless the discussion holds only the post, which
+    /// stays where its card landed.
     func handleNewsPostHeightChanged(itemID: AgentItemID) {
         let indexPath = messageIndexPath(for: itemID)
         let shouldKeepFollowupsVisible = pinnedUserMessageID == nil && canResolveBottomLayoutState
+            && !isShowingOnlyNewsPost
             && indexPath != nil && indexPath == lastItemIndexPath
             && collectionView.indexPathsForVisibleItems.contains { $0 == indexPath }
         handleStreamingCellHeightChanged(itemID: itemID)
@@ -627,8 +635,26 @@ extension AgentVC: AgentChatListScrolling {
         updateScrollToBottomButtonVisibility(animated: false)
     }
 
+    /// The post at the list's top, under the header as it stands now
+    func keepNewsPostAtTop() {
+        let topOffsetY = -collectionView.adjustedContentInset.top
+        guard abs(collectionView.contentOffset.y - topOffsetY) > 0.5 else { return }
+        collectionView.setContentOffset(CGPoint(x: collectionView.contentOffset.x, y: topOffsetY), animated: false)
+    }
+
+    /// A news or digest discussion that has no question yet: its post, with the follow-ups under it
+    var isShowingOnlyNewsPost: Bool {
+        guard (model as? AgentV2Model)?.newsPostItemID != nil else { return false }
+        return !model.itemIDs.contains { itemID in
+            guard case .message(let message)? = model.item(for: itemID) else { return false }
+            return message.role == .user
+        }
+    }
+
     /// Opens at the latest message, at a question being answered, or at the "New" divider over the first message the
-    /// user hasn't seen, as the News feed opens. Returns whether it opened at the divider.
+    /// user hasn't seen, as the News feed opens; a chat with support opens at its latest message whatever is unseen. A
+    /// discussion that holds only its post opens at its top, where the card from the feed lands and where a tapped
+    /// follow-up leaves the post as its question comes under it. Returns whether it opened at the divider.
     @discardableResult
     func performInitialScrollIfNeeded() -> Bool {
         guard !hasPerformedInitialScroll, canResolveBottomLayoutState, lastItemIndexPath != nil else { return false }
@@ -647,7 +673,17 @@ extension AgentVC: AgentChatListScrolling {
             return false
         }
         guard pinnedUserMessageID == nil else { return false }
-        if let divider = dataSource.indexPath(for: .unreadDivider) {
+        // Before the "New" divider, which a post counted unread would put over it
+        if isShowingOnlyNewsPost {
+            listScrollAnimator.stop()
+            collectionView.layoutIfNeeded()
+            isHoldingNewsPostAtTop = true
+            keepNewsPostAtTop()
+            lastKnownNearBottom = isNearBottom()
+            return false
+        }
+        // A chat with support opens at its latest message, as a messenger does, with the divider over what is unseen
+        if model.supportState == .none, let divider = dataSource.indexPath(for: .unreadDivider) {
             revealItemAtTop(divider)
             lastKnownNearBottom = isNearBottom()
             lastVisibleRowAnchor = topVisibleRowAnchor()

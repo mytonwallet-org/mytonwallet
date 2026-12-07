@@ -1,21 +1,25 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
-import { findUntracedEntries, MAX_RELATED_FILES, pickJestRun } from './jestForChanges.mjs';
+import { findUntracedEntries, MAX_RELATED_FILES, pickJestRun, READ_FILES } from './jestForChanges.mjs';
 
+const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const ALWAYS_PRESENT = () => true;
 
 test('code changes run only the related tests', () => {
-  const paths = ['src/util/url.ts', 'src/components/ui/Button.tsx', 'dev/ciSettle.mjs', 'docs/guide.md'];
+  const paths = ['src/hooks/useFlag.ts', 'src/components/ui/Button.tsx', 'dev/ciSettle.mjs', 'docs/guide.md'];
   assert.deepEqual(pickJestRun(paths, ALWAYS_PRESENT), {
-    mode: 'related', files: ['src/util/url.ts', 'src/components/ui/Button.tsx', 'dev/ciSettle.mjs'],
+    mode: 'related', files: ['src/hooks/useFlag.ts', 'src/components/ui/Button.tsx', 'dev/ciSettle.mjs'],
   });
 });
 
 test('stylesheets, assets and Markdown alone reach no test', () => {
   const paths = [
     'src/components/ui/Button.module.scss', 'src/assets/logo.svg', 'src/styles/font.woff2', 'src/assets/lottie/a.tgs',
-    'src/mfa/README.md', 'maestro/a.yaml',
+    'src/mfa/README.md', 'tests/maestro/a.yaml', 'tests/skills/web-e2e/agents/openai.yaml',
   ];
   assert.deepEqual(pickJestRun(paths, ALWAYS_PRESENT), { mode: 'none' });
 });
@@ -43,6 +47,37 @@ for (const path of [
     assert.deepEqual(pickJestRun([path], ALWAYS_PRESENT), { mode: 'full', reason: path });
   });
 }
+
+test('a file a test reads as text runs that test', () => {
+  const paths = [
+    'docs/features/feature-flags/server-config.md',
+    'mobile/ios/Air/SubModules/WalletCore/Updates/UpdateConfig.swift',
+    'mobile/android/air/SubModules/WalletCore/src/main/java/io/mywallet/app_air/walletcore/moshi/api/ApiUpdate.kt',
+  ];
+  assert.deepEqual(pickJestRun(paths, ALWAYS_PRESENT), { mode: 'related', files: ['tests/featureFlagsRegistry.test.ts'] });
+  assert.deepEqual(pickJestRun(['src/api/types/updates.ts'], ALWAYS_PRESENT), {
+    mode: 'related',
+    files: ['tests/featureFlagsRegistry.test.ts', 'src/headless/buildEnv.test.ts', 'src/api/types/updates.ts'],
+  });
+  assert.deepEqual(pickJestRun(['docs/features/feature-flags/server-config.md', 'src/hooks/useFlag.ts'], ALWAYS_PRESENT), {
+    mode: 'related', files: ['tests/featureFlagsRegistry.test.ts', 'src/hooks/useFlag.ts'],
+  });
+});
+
+test('a source the headless build can reach runs the test of its environment', () => {
+  const testFile = 'src/headless/buildEnv.test.ts';
+  assert.ok(existsSync(path.join(ROOT, testFile)));
+  for (const file of ['src/config.ts', 'src/api/environment.ts', 'src/util/logs.ts', 'src/enclave/enclave.ts', 'src/lib/big.js']) {
+    assert.deepEqual(pickJestRun([file], ALWAYS_PRESENT), { mode: 'related', files: [testFile, file] });
+  }
+});
+
+test('every file a test reads as text and every such test exist', () => {
+  for (const [file, testFile] of Object.entries(READ_FILES)) {
+    assert.ok(existsSync(path.join(ROOT, file)), file);
+    assert.ok(existsSync(path.join(ROOT, testFile)), testFile);
+  }
+});
 
 test('a deleted module runs every test', () => {
   const run = pickJestRun(['src/util/url.ts', 'src/util/gone.ts'], (path) => path !== 'src/util/gone.ts');

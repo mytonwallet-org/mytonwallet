@@ -84,7 +84,11 @@ class HorizontalScalesRenderer: BaseChartRenderer {
    
                     let attributedString = NSAttributedString(string: label.text, attributes: [.foregroundColor: color, .font: labelsFont])
                     let textNode = TextRenderer.layoutText(attributedString, bounds.size)
-                    textNode.1.draw(CGRect(origin: CGPoint(x: x - textNode.0.size.width, y: y), size: textNode.0.size), in: context, backingScaleFactor: deviceScale)
+                    let frame = CGRect(origin: CGPoint(x: x - textNode.0.size.width, y: y), size: textNode.0.size)
+                    // A label the view would cut off shows as a fragment, so it stays out
+                    if frame.minX >= bounds.minX && frame.maxX <= bounds.maxX {
+                        textNode.1.draw(frame, in: context, backingScaleFactor: deviceScale)
+                    }
                     
                     if label.value > range.upperBound {
                         break

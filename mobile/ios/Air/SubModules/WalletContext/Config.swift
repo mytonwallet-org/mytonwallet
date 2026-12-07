@@ -24,13 +24,13 @@ public let PRICELESS_TOKEN_HASHES: Set<String?> = [
   "5d01684bdf1d5c9be2682c4e36074202432628bd3477d77518d66b0976b78cca", // USDT Storm LP (for example, EQAzm06UMMsnFQrNKEubV1myIR-mm2ZOCnoic36frCgD8MLR)
 ]
 
-public let STAKED_TOKEN_SLUGS: Set<String> = [
-  STAKED_TON_SLUG,
-  STAKED_MYCOIN_SLUG,
-  TON_TSUSDE_SLUG,
+public let STAKED_TOKEN_IDS: Set<String> = [
+  STAKED_TON_TOKEN_ID,
+  STAKED_MYCOIN_TOKEN_ID,
+  TON_TSUSDE_TOKEN_ID,
 ]
 
-public let MYTONWALLET_MULTISEND_DAPP_URL = "https://multisend.mywallet.io/";
+public let MYWALLET_MULTISEND_DAPP_URL = "https://multisend.mywallet.io/";
 
 public let NFT_MARKETPLACE_URL = "https://opensea.io/"
 public let NFT_MARKETPLACE_TITLE = "OpenSea"
@@ -76,12 +76,17 @@ public var APP_WEBSITE_URL: String { IS_GRAM_WALLET ? "https://gramwallet.io" : 
 public let APP_BLOG_URL = "https://mywallet.io/en/blog/"
 public var APP_TERMS_OF_USE_URL: String { IS_GRAM_WALLET ? "https://gramwallet.io/terms-of-use/" : "https://mywallet.io/terms-of-use/" }
 public var APP_PRIVACY_POLICY_URL: String { IS_GRAM_WALLET ? "https://gramwallet.io/privacy-policy/" : "https://mywallet.io/privacy-policy/" }
+// Increasing it asks every user to accept the third-party provider terms again
+public let THIRD_PARTY_PROVIDERS_TERMS_VERSION = 1
+// Increasing it asks every user to accept the Futures risk disclosure again before the next opening
+public let FUTURES_RISK_DISCLOSURE_VERSION = 1
+public var APP_THIRD_PARTY_PROVIDERS_URL: String { IS_GRAM_WALLET ? "https://gramwallet.io/third-party-providers/" : "https://mywallet.io/third-party-providers/" }
 public var APP_INSTALL_URL: String { IS_GRAM_WALLET ? "https://gramwallet.io/ios-store?utm_source=app_share" : "https://get.mywallet.io/ios-store?utm_source=app_share" }
 public let BOT_USERNAME = "MyTonWalletBot"
 public let SUPPORT_USERNAME = "mysupport"
 
-public let MTW_TIPS_CHANNEL_NAME = "MyWalletTips"
-public let MTW_TIPS_CHANNEL_NAME_RU = "MyWalletTipsRu"
+public let MW_TIPS_CHANNEL_NAME = "MyWalletTips"
+public let MW_TIPS_CHANNEL_NAME_RU = "MyWalletTipsRu"
 public let MFA_BOT_URL = "https://t.me/tgmfabot/auth"
 
 public func buildMfaBotUrl(startApp: String) -> URL? {
@@ -102,8 +107,8 @@ public let HELP_CENTER_DOMAIN_SCAM_URL_RU = "https://help.mywallet.io/ru/baza-zn
 public let HELP_CENTER_SEED_SCAM_URL = "https://help.mywallet.io/intro/scams/leaked-seed-phrases"
 public let HELP_CENTER_SEED_SCAM_URL_RU = "https://help.mywallet.io/ru/intro/scams/leaked-seed-phrases"
 public var DOMAIN_SCAM_REGEX: Regex<Substring> { /^[-\w]{26,}\./ }
-public let MTW_CARDS_COLLECTION = "EQCQE2L9hfwx1V8sgmF9keraHx1rNK9VmgR1ctVvINBGykyM"
-public let MTW_CARDS_MINT_BASE_URL = "https://static.mytonwallet.org/mint-cards/"
+public let MW_CARDS_COLLECTION = "EQCQE2L9hfwx1V8sgmF9keraHx1rNK9VmgR1ctVvINBGykyM"
+public let MW_CARDS_MINT_BASE_URL = "https://static.mytonwallet.org/mint-cards/"
 public let MINT_CARD_ADDRESS = "EQBpst3ZWJ9Dqq5gE2YH-yPsFK_BqMOmgi7Z_qK6v7WbrPWv"
 public let MINT_CARD_COMMENT = "Mint card"
 public let MINT_CARD_REFUND_COMMENT = "Refund"
@@ -234,19 +239,6 @@ public enum WalletTokenChainAccessoryExperiment {
         experimentEnabled: Bool = isEnabled
     ) -> Bool {
         isMultichain && (!experimentEnabled || showsTokenLabel)
-    }
-}
-
-public enum WalletActionButtonsSettings {
-    public static let hideActionButtonsRowUserDefaultsKey = "experimental_topTabsHideActionButtonsRow"
-    public static let didChangeNotification = Notification.Name("WalletActionButtonsSettingsDidChange")
-
-    public static var showsActionButtonsRow: Bool {
-        !UserDefaults.standard.bool(forKey: hideActionButtonsRowUserDefaultsKey)
-    }
-
-    public static func notifyDidChange() {
-        NotificationCenter.default.post(name: didChangeNotification, object: nil)
     }
 }
 

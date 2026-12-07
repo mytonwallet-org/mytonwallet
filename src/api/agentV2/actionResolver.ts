@@ -195,7 +195,7 @@ export class AgentV2ActionResolver {
     return {
       kind: 'openStaking',
       productId: action.productId,
-      tokenSlug: action.asset.slug,
+      tokenId: action.asset.tokenId,
       ...(amount ? { amount } : {}),
     };
   }
@@ -236,8 +236,8 @@ export class AgentV2ActionResolver {
     return {
       kind: 'openSwap',
       url: action.url,
-      ...(action.sourceAsset ? { tokenInSlug: action.sourceAsset.slug } : {}),
-      ...(action.destinationAsset ? { tokenOutSlug: action.destinationAsset.slug } : {}),
+      ...(action.sourceAsset ? { tokenInId: action.sourceAsset.tokenId } : {}),
+      ...(action.destinationAsset ? { tokenOutId: action.destinationAsset.tokenId } : {}),
       ...(action.amount ? { amount: action.amount.value, amountSide: action.amount.side } : {}),
     };
   }
@@ -257,7 +257,7 @@ export class AgentV2ActionResolver {
     if (!binding) return buildInactiveSigningAction(this.session.snapshot().host);
     if (!binding.asset && !binding.destination && !action.comment) return { kind: 'sendForm', url: 'mtw://send' };
     // Without `token` the Send form chooses the asset itself
-    const query = new URLSearchParams(binding.asset ? { token: binding.asset.slug } : {});
+    const query = new URLSearchParams(binding.asset ? { token: binding.asset.tokenId } : {});
     if (binding.amountAtomic !== undefined) query.set('amount', binding.amountAtomic);
     if (action.comment) query.set('text', action.comment);
     const recipient = encodeURIComponent(binding.destination?.raw ?? '').replaceAll('%3A', ':');
@@ -339,7 +339,7 @@ function assertUnreachableAction(value: never): never {
 }
 
 function isSameAsset(candidate: AgentV2HostAsset, asset: AgentAssetRefV2) {
-  return candidate.slug === asset.slug
+  return candidate.tokenId === asset.tokenId
     && candidate.chain === asset.chain
     && (candidate.tokenAddress ?? undefined) === (asset.tokenAddress ?? undefined);
 }

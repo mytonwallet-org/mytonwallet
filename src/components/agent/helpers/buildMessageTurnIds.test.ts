@@ -2,6 +2,8 @@ import type { AgentMessage } from '../../../global/types';
 
 import buildMessageTurnIds from './buildMessageTurnIds';
 
+const NO_RUNS = new Set<number>();
+
 describe('buildMessageTurnIds', () => {
   it('starts a turn at each outgoing message and keeps a preceding date separator with it', () => {
     const messagesById = buildMessagesById([
@@ -14,7 +16,7 @@ describe('buildMessageTurnIds', () => {
     ]);
     const ids = ['date:1', '1', '2', '3', 'date:4', '4', '5', 'date:6', '6'];
 
-    expect(buildMessageTurnIds(ids, messagesById)).toEqual({
+    expect(buildMessageTurnIds(ids, messagesById, NO_RUNS)).toEqual({
       'date:1': '1',
       1: '1',
       2: '2',
@@ -37,10 +39,10 @@ describe('buildMessageTurnIds', () => {
     ]);
     const ids = ['date:1', '1', '2', '3', '4'];
 
-    expect(buildMessageTurnIds(ids, messagesById)).toEqual(
+    expect(buildMessageTurnIds(ids, messagesById, NO_RUNS)).toEqual(
       expect.objectContaining({ 2: '1', 4: '3' }),
     );
-    expect(buildMessageTurnIds([...ids, '5'], messagesById)).toEqual(
+    expect(buildMessageTurnIds([...ids, '5'], messagesById, NO_RUNS)).toEqual(
       expect.objectContaining({ 2: '1', 4: '3', 5: '5' }),
     );
   });
@@ -53,8 +55,8 @@ describe('buildMessageTurnIds', () => {
       [4, false],
     ]);
 
-    expect(buildMessageTurnIds(['date:3', '3', '4'], messagesById)).toEqual({ 'date:3': '3', 3: '3', 4: '3' });
-    expect(buildMessageTurnIds(['date:1', '1', '2', '3', '4'], messagesById)).toEqual(
+    expect(buildMessageTurnIds(['date:3', '3', '4'], messagesById, NO_RUNS)).toEqual({ 'date:3': '3', 3: '3', 4: '3' });
+    expect(buildMessageTurnIds(['date:1', '1', '2', '3', '4'], messagesById, NO_RUNS)).toEqual(
       expect.objectContaining({ 3: '3', 4: '3' }),
     );
   });
@@ -66,7 +68,7 @@ describe('buildMessageTurnIds', () => {
       [3, false],
     ]);
 
-    expect(buildMessageTurnIds(['date:1', '1', '2', 'date:3', 'unread:3', '3'], messagesById)).toEqual({
+    expect(buildMessageTurnIds(['date:1', '1', '2', 'date:3', 'unread:3', '3'], messagesById, NO_RUNS)).toEqual({
       'date:1': '1',
       1: '1',
       2: '2',
@@ -76,30 +78,22 @@ describe('buildMessageTurnIds', () => {
     });
   });
 
-  it('groups each day\'s messages with the day\'s lines into a turn named after the day', () => {
-    // News 1 and 2 came on October 20, news 3 and 4 on October 21
+  it('keeps a run that no question comes before in one turn, from its first message on', () => {
     const messagesById = buildMessagesById([
       [1, false],
       [2, false],
       [3, false],
       [4, false],
-    ], (id) => new Date(2026, 9, id < 3 ? 20 : 21, 9 + id).getTime());
-    const firstDay = `day:${new Date(2026, 9, 20).getTime()}`;
-    const secondDay = `day:${new Date(2026, 9, 21).getTime()}`;
+    ]);
 
-    expect(buildMessageTurnIds(['date:1', '1', '2', 'date:3', 'unread:3', '3', '4'], messagesById, true)).toEqual({
-      'date:1': firstDay,
-      1: firstDay,
-      2: firstDay,
-      'date:3': secondDay,
-      'unread:3': secondDay,
-      3: secondDay,
-      4: secondDay,
+    // Messages 1 to 3 are an operator's run, and message 4 is another author's
+    expect(buildMessageTurnIds(['date:1', '1', '2', '3', '4'], messagesById, new Set([2, 3]))).toEqual({
+      'date:1': '1',
+      1: '1',
+      2: '1',
+      3: '1',
+      4: '4',
     });
-    // Older news of a day join its turn, which keeps its name
-    expect(buildMessageTurnIds(['date:2', '2', 'date:3', '3', '4'], messagesById, true)).toEqual(
-      expect.objectContaining({ 'date:2': firstDay, 2: firstDay, 3: secondDay }),
-    );
   });
 
   it('keeps the "New" line with the message after it, inside or at the start of a turn', () => {
@@ -110,20 +104,20 @@ describe('buildMessageTurnIds', () => {
       [4, false],
     ]);
 
-    expect(buildMessageTurnIds(['date:1', '1', 'unread:2', '2', '3', '4'], messagesById)).toEqual(
+    expect(buildMessageTurnIds(['date:1', '1', 'unread:2', '2', '3', '4'], messagesById, NO_RUNS)).toEqual(
       expect.objectContaining({ 'unread:2': '1', 2: '1' }),
     );
-    expect(buildMessageTurnIds(['date:1', '1', '2', 'unread:3', '3', '4'], messagesById)).toEqual(
+    expect(buildMessageTurnIds(['date:1', '1', '2', 'unread:3', '3', '4'], messagesById, NO_RUNS)).toEqual(
       expect.objectContaining({ 'unread:3': '3', 3: '3' }),
     );
   });
 });
 
-function buildMessagesById(entries: [number, boolean][], getTimestamp = (id: number) => id) {
+function buildMessagesById(entries: [number, boolean][]) {
   return Object.fromEntries(entries.map(([id, isOutgoing]): [number, AgentMessage] => [id, {
     id,
     text: `Message ${id}`,
     isOutgoing,
-    timestamp: getTimestamp(id),
+    timestamp: id,
   }]));
 }

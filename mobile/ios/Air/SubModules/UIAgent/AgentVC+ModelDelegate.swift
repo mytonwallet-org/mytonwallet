@@ -49,6 +49,11 @@ extension AgentVC: AgentModelDelegate {
         // A question sent while an answer is written waits for it at the chat's end, where it shows without being
         // brought up
         let appendedQuestionID = appendedUserMessageID()
+        let arrivingSupportMessageIDs = hasStreaming ? [] : getArrivingSupportMessageIDs()
+        // The avatars of runs that go on move down from here as their new messages come
+        let previousAvatarFrames = arrivingSupportMessageIDs.isEmpty ? [:] : Dictionary(
+            uniqueKeysWithValues: operatorAvatarViews.values.map { (ObjectIdentifier($0), $0.frame) }
+        )
         let waitingUserMessageID = appendedQuestionID.flatMap { model.trailingItemIDs.contains($0) ? $0 : nil }
         let wasNearBottom = lastKnownNearBottom
         // An answer that takes the place of the typing row on screen grows out of it; other replies cross-fade in
@@ -62,17 +67,22 @@ extension AgentVC: AgentModelDelegate {
         updateSupportFollowState()
         let sentUserMessageID = hasStreaming || waitingUserMessageID != nil ? nil : appendedQuestionID
         // While support has the chat, a sent message goes to the list's end, as in a messenger, and the list follows
-        // new messages while it is at its end
+        // new messages while it is at its end. So does the request that calls support from the chat, as no typing row
+        // comes for it; the one a new chat opens with grows out of Contact Support instead.
         let isSupportActive = model.isSupportActive
-        let isSentToSupport = isSupportActive && sentUserMessageID != nil
+        let isSupportRequest = sentUserMessageID == model.sendingSupportRequestID && openingSentSource == nil
+        let isSentToSupport = sentUserMessageID != nil && (isSupportActive || isSupportRequest)
         // The scroll-to-bottom button's signal as the question comes, before the list takes it in
-        revealsSentMessageFromBottom = sentUserMessageID != nil && isNearBottom() && !isSupportActive
+        revealsSentMessageFromBottom = sentUserMessageID != nil && isNearBottom() && !isSentToSupport
         if isSentToSupport {
             pinnedUserMessageID = nil
         } else if let sentUserMessageID {
             pinnedUserMessageID = sentUserMessageID
         }
-        let shouldFollowLatest = isSupportActive && pinnedUserMessageID == nil && (isSentToSupport || wasNearBottom)
+        // Support's own rows are followed also as support leaves the chat: its last message and the line that closes
+        // the request
+        let isFollowingSupport = isSupportActive || isSentToSupport || !arrivingSupportMessageIDs.isEmpty
+        let shouldFollowLatest = isFollowingSupport && pinnedUserMessageID == nil && (isSentToSupport || wasNearBottom)
         // The questions that wait move to their places as a row above them goes or comes, as a stopped typing row and
         // the next answer's do, while a cross-fade takes the whole list into its new rows
         let waitingRowMinYs = crossfade ? [:] : getWaitingRowScreenMinYs()
@@ -89,7 +99,9 @@ extension AgentVC: AgentModelDelegate {
                 self.hasPerformedInitialScroll = false
             }
             self.performInitialScrollIfNeeded()
-            if waitingUserMessageID != nil {
+            if let waitingUserMessageID, wasNearBottom, self.model.isAwaitingDiscussionThread {
+                self.bringUpQuestionAwaitingThread(waitingUserMessageID, appearanceDuration: waitingAppearanceDuration)
+            } else if waitingUserMessageID != nil {
                 self.followWaitingUserMessage(after: waitingAppearanceDuration, followsChatEnd: wasNearBottom)
             }
 
@@ -100,6 +112,13 @@ extension AgentVC: AgentModelDelegate {
 
             if shouldFollowLatest {
                 self.followLatestInSupport(isSent: isSentToSupport)
+            } else if isFollowingSupport, wasNearBottom, !arrivingSupportMessageIDs.isEmpty,
+                      self.pinnedUserMessageID != nil, self.isLatestRowPastVisibleEnd {
+                // Support's rows that go on past the screen's end let a pinned question go, as on Android, and the
+                // list follows them
+                self.pinnedUserMessageID = nil
+                self.supportFollowResumeItemID = nil
+                self.followLatestInSupport(isSent: false)
             } else if self.lastTypingIndicatorID != nil {
                 self.revealTypingIndicatorIfNeeded()
             } else {
@@ -127,11 +146,28 @@ extension AgentVC: AgentModelDelegate {
         } else {
             applyTimeline()
         }
+        // The post grows out of its placeholders in this pass as it comes into the list, as the morphs below start: the
+        // snapshot's completion comes after a frame has shown the post over them
+        if isShowingPostSkeleton {
+            collectionView.layoutIfNeeded()
+            updatePostSkeleton(isPostInList: true)
+        }
+        // Messages from support are in the list from this pass too, and rise into place from it
+        if !arrivingSupportMessageIDs.isEmpty {
+            collectionView.layoutIfNeeded()
+            animateArrivingSupportMessages(arrivingSupportMessageIDs, previousAvatarFrames: previousAvatarFrames)
+        }
         // The answer's row is in the list from this pass, and the snapshot's completion comes after a frame has shown
         // it: the morph takes the row over in this pass, so no frame shows the answer before it
         if let replacedTypingRow {
             collectionView.layoutIfNeeded()
             startTypingAnswerMorph(replacedTypingRow.source, answerID: replacedTypingRow.answerID)
+        }
+        // A message to support gets no typing row to wait for, so it flies out of the field into its bubble in this pass,
+        // and the flight follows the bubble as the chat brings it up
+        if isSentToSupport, let sentUserMessageID {
+            collectionView.layoutIfNeeded()
+            startSentMessageMorph(to: sentUserMessageID)
         }
         // A question that waits starts turning into its bubble in this pass too, so no frame shows the bubble in place
         // before it
@@ -181,6 +217,48 @@ extension AgentVC: AgentModelDelegate {
         )
     }
 
+    /// The messages from support, and the lines about the handover, that the timeline adds at the chat's end
+    private func getArrivingSupportMessageIDs() -> [AgentItemID] {
+        let itemIDs = model.itemIDs
+        let shownItemIDs = snapshotMessageIDs()
+        guard let lastShownItemID = shownItemIDs.last, itemIDs.count > shownItemIDs.count,
+              let lastShownIndex = itemIDs.lastIndex(of: lastShownItemID) else { return [] }
+        let arrivingIDs = Array(itemIDs[(lastShownIndex + 1)...])
+        let isFromSupport = arrivingIDs.allSatisfy { id in
+            guard case .message(let message)? = model.item(for: id) else { return false }
+            if case .operator = message.author { return true }
+            return message.supportEvent != nil
+        }
+        return isFromSupport ? arrivingIDs : []
+    }
+
+    /// Messages from support that come at the chat's end rise a little into place and fade in, on Telegram's curve,
+    /// while the chat follows them from its end: the chat's own scroll carries them the rest of the way. The operators'
+    /// avatars come with them.
+    private func animateArrivingSupportMessages(
+        _ itemIDs: [AgentItemID],
+        previousAvatarFrames: [ObjectIdentifier: CGRect]
+    ) {
+        guard !itemIDs.isEmpty, view.window != nil, UIView.areAnimationsEnabled,
+              !UIAccessibility.isReduceMotionEnabled else { return }
+        for itemID in itemIDs {
+            guard let indexPath = messageIndexPath(for: itemID),
+                  let cell = collectionView.cellForItem(at: indexPath) else { continue }
+            let rise = CABasicAnimation(keyPath: "transform.translation.y")
+            rise.fromValue = min(cell.bounds.height, AgentVCLayout.supportMessageArrivalRise)
+            rise.toValue = 0
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0
+            fade.toValue = 1
+            for animation in [rise, fade] {
+                animation.duration = AgentVCLayout.supportMessageArrivalDuration
+                animation.timingFunction = AgentComposerMetrics.makeTelegramCurve()
+                cell.contentView.layer.add(animation, forKey: "agentSupportArrival.\(animation.keyPath ?? "")")
+            }
+        }
+        animateArrivingOperatorAvatars(itemIDs, previousFrames: previousAvatarFrames)
+    }
+
     private func appendedUserMessageID() -> AgentItemID? {
         let itemIDs = model.itemIDs
         guard let lastItemID = itemIDs.last,
@@ -224,9 +302,11 @@ extension AgentVC: AgentModelDelegate {
             }
             return message.role == .assistant && !message.isStreaming
         }
+        // A discussion holding only its post keeps the post where it stands as its follow-ups come under it
         let preservesBottomAfterFinalResize = isStreamingFinalize
             && pinnedUserMessageID == nil
             && !hasActiveStreamingMessage
+            && !isShowingOnlyNewsPost
             && isNearBottom()
         // An answer that ends, as a Stop ends it while it writes, can change its height over the questions that wait
         let waitingRowMinYs = isStreamingFinalize ? getWaitingRowScreenMinYs() : [:]
@@ -282,6 +362,7 @@ extension AgentVC: AgentModelDelegate {
 
     func agentModelDidUpdateState() {
         markLoadedHistorySeenIfVisible()
+        placeSupportSafetyNoticeIfVisible()
         leaveEditingOnceSupportHasChat()
         updateSupportFollowState()
         loadingOlderIndicator.setLoading(model.isLoadingOlderMessages)
@@ -290,6 +371,7 @@ extension AgentVC: AgentModelDelegate {
         updateThinkingGlow()
         refreshNavigationTitle(animated: true)
         updateComposerPlaceholder()
+        updateAttachOffer()
         updateSendButtonState()
         refreshNavigationItemMenu()
         updateSupportHint()
@@ -342,13 +424,20 @@ extension AgentVC: AgentModelDelegate {
         // at the chat's end
         let isFollowingChatEnd = isNearBottom()
         if model.isSupportActive {
-            pendingSentSource = nil
-            pendingSentTextPicture = nil
             pinnedUserMessageID = nil
             // A question that waited is already in the chat, which follows it only from the chat's end
-            guard model.revealingWaitingMessageID != userMessageID || isFollowingChatEnd else {
-                completion()
-                return
+            if model.revealingWaitingMessageID == userMessageID {
+                pendingSentSource = nil
+                pendingSentTextPicture = nil
+                guard isFollowingChatEnd else {
+                    completion()
+                    return
+                }
+            } else {
+                // A message that left the field flies out of it into its bubble at the chat's end, following the bubble
+                // as the chat brings it up, as a question does
+                collectionView.layoutIfNeeded()
+                startSentMessageMorph(to: userMessageID)
             }
             followLatestInSupport(isSent: true, then: completion)
             return
@@ -368,6 +457,12 @@ extension AgentVC: AgentModelDelegate {
         // in place rather than taking the chat down.
         if model.revealingWaitingMessageID == userMessageID {
             revealsSentMessageFromBottom = false
+            // A discussion's first question came up as it went, before its thread existed: its typing row comes now
+            if questionUpBeforeThreadID == userMessageID {
+                questionUpBeforeThreadID = nil
+                finish()
+                return
+            }
             guard isFollowingChatEnd else {
                 finish()
                 return
@@ -432,15 +527,32 @@ extension AgentVC: AgentModelDelegate {
                     AgentSentMessageAppearance.animate(messageCell?.sentAppearanceView ?? cell.contentView)
                 }
             }
-            let delay = appearanceDuration + AgentVCLayout.sentUserMessagePinDelay
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                guard let self else { return completion() }
-                // As on Android, the answer's typing row comes in as the chat brings the question up, rather than once
-                // the question is up
-                completion()
-                self.bringSentUserMessageUp(userMessageID, isShownInPlace: true) { [weak self] in
-                    self?.isRevealingSentUserMessage = false
+            let typingRowDelay = appearanceDuration + AgentVCLayout.sentUserMessagePinDelay
+            guard suggestionMorph != nil else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + typingRowDelay) { [weak self] in
+                    guard let self else { return completion() }
+                    // As on Android, the answer's typing row comes in as the chat brings the question up, rather than
+                    // once the question is up
+                    completion()
+                    self.bringSentUserMessageUp(userMessageID, isShownInPlace: true) { [weak self] in
+                        self?.isRevealingSentUserMessage = false
+                    }
                 }
+                return
+            }
+            // As on Android and Classic, a tapped suggestion's question comes up at once, its morph following its
+            // bubble, and the answer's typing row comes in a moment after the question has turned into its bubble.
+            // The question stays pinned until it is up and its typing row is in, whichever comes last.
+            var isTypingRowIn = false
+            var isQuestionUp = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + typingRowDelay) { [weak self] in
+                completion()
+                isTypingRowIn = true
+                if isQuestionUp { self?.isRevealingSentUserMessage = false }
+            }
+            bringSentUserMessageUp(userMessageID, isShownInPlace: true) { [weak self] in
+                isQuestionUp = true
+                if isTypingRowIn { self?.isRevealingSentUserMessage = false }
             }
             return
         }
@@ -451,17 +563,7 @@ extension AgentVC: AgentModelDelegate {
         revealsSentMessageFromBottom = false
         // A tapped suggestion turns into its question's bubble also where the chat brings the question up from below,
         // following it as the chat scrolls, and so does a question that left the field, its text flying out of it
-        let isMorphing: Bool
-        if let source, case .text = source.kind {
-            isMorphing = textPicture.flatMap {
-                startSuggestionMorph(from: $0, to: userMessageID, duration: AgentSentMessageMorph.duration)
-            } != nil
-        } else {
-            isMorphing = source.flatMap { startSuggestionMorph(from: $0, to: userMessageID) } != nil
-        }
-        if !isMorphing {
-            revealSentMessageWithoutMorph(userMessageID)
-        }
+        let isMorphing = startMorph(from: source, textPicture: textPicture, to: userMessageID)
         // As on Android, the answer's typing row comes in a moment after the question has appeared, while the chat
         // may still be bringing the question up
         let appearanceDuration: TimeInterval
@@ -491,6 +593,33 @@ extension AgentVC: AgentModelDelegate {
         }
     }
 
+    /// Turns the message just sent into its bubble out of what it was sent from, wherever the chat brings the bubble
+    private func startSentMessageMorph(to userMessageID: AgentItemID) {
+        startMorph(from: takeSentSource(), textPicture: takeSentTextPicture(), to: userMessageID)
+    }
+
+    /// A tapped suggestion turns into its question's bubble, and a question that left the field flies out of it on
+    /// Telegram iOS's 0.4 s; a question with nothing to come out of fades in. Returns whether it morphs.
+    @discardableResult
+    private func startMorph(
+        from source: AgentSentMessageSource?,
+        textPicture: AgentSentMessageSource?,
+        to userMessageID: AgentItemID
+    ) -> Bool {
+        let isMorphing: Bool
+        if let source, case .text = source.kind {
+            isMorphing = textPicture.flatMap {
+                startSuggestionMorph(from: $0, to: userMessageID, duration: AgentSentMessageMorph.duration)
+            } != nil
+        } else {
+            isMorphing = source.flatMap { startSuggestionMorph(from: $0, to: userMessageID) } != nil
+        }
+        if !isMorphing {
+            revealSentMessageWithoutMorph(userMessageID)
+        }
+        return isMorphing
+    }
+
     /// A question sent while an answer is written, or before its discussion's thread exists, turns into its bubble at the
     /// chat's end, as a question just sent does where it shows. It stays there until the answer ends or the thread
     /// exists, and the question goes. Returns how long it takes to turn into its bubble.
@@ -517,6 +646,26 @@ extension AgentVC: AgentModelDelegate {
         }
         AgentSentMessageAppearance.animate(cell.sentAppearanceView)
         return AgentSentMessageAppearance.duration
+    }
+
+    /// A discussion's first question comes up as a question just sent does where it shows, without waiting for the
+    /// thread its answer needs, and stays pinned there: the typing row comes under it once the thread exists
+    private func bringUpQuestionAwaitingThread(_ userMessageID: AgentItemID, appearanceDuration: TimeInterval) {
+        // A tapped suggestion's question comes up at once, and another a moment after it has appeared, as where the
+        // thread exists
+        let delay: TimeInterval = suggestionMorph?.isFinished == false
+            ? 0
+            : appearanceDuration + AgentVCLayout.sentUserMessagePinDelay
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, model.isAwaitingDiscussionThread,
+                  model.trailingItemIDs.contains(userMessageID) else { return }
+            questionUpBeforeThreadID = userMessageID
+            pinnedUserMessageID = userMessageID
+            isRevealingSentUserMessage = true
+            bringSentUserMessageUp(userMessageID, isShownInPlace: true) { [weak self] in
+                self?.isRevealingSentUserMessage = false
+            }
+        }
     }
 
     /// Once the waiting question has turned into its bubble, after `delay`, the chat follows it down when it was at its

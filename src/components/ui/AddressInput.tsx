@@ -57,6 +57,7 @@ export const INPUT_CLEAR_BUTTON_ID = 'input-clear-button';
 interface OwnProps {
   ref?: ElementRef<HTMLInputElement | HTMLTextAreaElement>;
   testId?: string;
+  pasteTestId?: string;
   label?: string;
   value: string;
   chain?: ApiChain;
@@ -104,6 +105,7 @@ const SEARCH_DEBOUNCE_MS = 200;
 function AddressInput({
   ref,
   testId,
+  pasteTestId,
   label,
   value,
   chain,
@@ -444,7 +446,13 @@ function AddressInput({
               </Button>
             )}
             {withPasteButton && (
-              <Button isSimple className={styles.inputButton} onClick={handlePasteClick} ariaLabel={lang('Paste')}>
+              <Button
+                isSimple
+                testId={pasteTestId}
+                className={styles.inputButton}
+                onClick={handlePasteClick}
+                ariaLabel={lang('Paste')}
+              >
                 <i className="icon-paste" aria-hidden />
               </Button>
             )}

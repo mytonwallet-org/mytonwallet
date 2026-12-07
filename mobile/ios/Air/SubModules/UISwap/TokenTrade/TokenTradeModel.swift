@@ -36,7 +36,7 @@ final class TokenTradeModel {
         if (token.price ?? 0) <= 0 { isTokenAmount = true }
     }
 
-    var currentToken: ApiToken { TokenStore.getToken(slug: token.slug) ?? token }
+    var currentToken: ApiToken { TokenStore.getToken(tokenId: token.tokenId) ?? token }
     var isBuying: Bool { direction == .buy }
     var paymentToken: ApiToken? { isBuying ? swap.input.sellingToken : swap.input.buyingToken }
     var hint: SwapHint? { cardCurrency == nil ? swap.hint : nil }
@@ -88,13 +88,13 @@ final class TokenTradeModel {
     var fee: MFee? {
         guard cardCurrency == nil, hasAmount,
               let selling = swap.input.sellingToken,
-              let native = TokenStore.getToken(slug: selling.nativeTokenSlug) else { return nil }
+              let native = TokenStore.getToken(tokenId: selling.nativeTokenId) else { return nil }
         let details: ExplainedTransferFee?
         if let estimate = swap.estimateState.cexEstimate {
             details = explainSwapFee(.init(swapType: swap.quotedSwapType(for: swap.estimateState), tokenIn: selling,
                                            networkFee: estimate.networkFee, realNetworkFee: estimate.realNetworkFee,
                                            dieselStatus: nil, dieselFee: nil,
-                                           nativeTokenInBalance: $account.balances[native.slug])).networkFeeDetails
+                                           nativeTokenInBalance: $account.balances[native.tokenId])).networkFeeDetails
         } else { details = swap.detailsVM.feeDetails }
         return hasInsufficientFee ? details?.fullFee : details?.realFee ?? details?.fullFee
     }
@@ -118,7 +118,14 @@ final class TokenTradeModel {
         }
         let amount = isBuying ? swap.input.sellingTokenAmount : swap.input.buyingTokenAmount
         guard let amount, amount.amount > 0 else { return nil }
-        return DecimalAmountFormatStyle<ApiToken>(preset: .defaultAdaptive, showSymbol: false).format(amount)
+        return DecimalAmountFormatStyle<ApiToken>(preset: .none, maxDecimals: 2, roundHalfUp: false, showSymbol: false).format(amount)
+    }
+
+    /// Sales go through MoonPay only, as `SellVC` does
+    var cardProviderName: String? {
+        guard let cardCurrency else { return nil }
+        let documents: ProviderDocuments = isBuying && cardCurrency == .RUB ? .avanchange : .moonpay
+        return documents.providerName
     }
 
     var methodSymbol: String { cardCurrency?.rawValue ?? paymentToken?.symbol ?? lang("Select Token") }
@@ -140,13 +147,12 @@ final class TokenTradeModel {
             default: break
             }
         }
-        if let cardCurrency {
+        if let provider = cardProviderName {
             if !isBuying {
                 if let cardMaximumError { return cardMaximumError }
                 if cardMaximum == nil { return lang("Loading...") }
                 if typedTokenAmount.amount > (cardMaximum?.amount ?? 0) { return lang("Insufficient Balance") }
             }
-            let provider = cardCurrency == .RUB ? "Dreamwalkers" : "MoonPay"
             return isBuying ? L10n.buyTokenViaProvider(token: token.symbol, provider: provider)
                 : L10n.sellTokenViaProvider(token: token.symbol, provider: provider)
         }
@@ -200,7 +206,7 @@ final class TokenTradeModel {
             fromToken: hasQuote ? swap.input.sellingToken : currentToken,
             toToken: hasQuote ? swap.input.buyingToken : other
         ) else { return "" }
-        return "\(rate.toToken.symbol) ≈ \(TokenAmount.fromDouble(rate.price, rate.fromToken).formatted(.defaultAdaptive))"
+        return "\(rate.toToken.symbol) ≈ \(TokenAmount.fromDouble(rate.price, rate.fromToken).formatted(.compact))"
     }
 
     func userEditedInput(_ input: TokenTradeAmountInput) {
@@ -247,7 +253,7 @@ final class TokenTradeModel {
     }
 
     func selectToken(_ token: ApiToken) {
-        guard token.slug != self.token.slug else { return }
+        guard token.tokenId != self.token.tokenId else { return }
         let amount = typedTokenAmount
         let changesCurrency = currency != TokenStore.baseCurrency
         cardCurrency = nil
@@ -303,7 +309,7 @@ final class TokenTradeModel {
 
     var cardMaximumRequest: CardMaximumRequest? {
         guard !isBuying, let cardCurrency, availableCardCurrencies.contains(cardCurrency) else { return nil }
-        return CardMaximumRequest(accountId: account.id, balance: $account.balances[token.slug] ?? 0)
+        return CardMaximumRequest(accountId: account.id, balance: $account.balances[token.tokenId] ?? 0)
     }
 
     func refreshCardMaximum() async {
@@ -311,9 +317,9 @@ final class TokenTradeModel {
         cardMaximumError = nil
         guard let request = cardMaximumRequest else { return }
         do {
-            var amount = try await SellFeeEstimate.maximumAmount(accountId: request.accountId, tokenSlug: token.slug,
+            var amount = try await SellFeeEstimate.maximumAmount(accountId: request.accountId, tokenId: token.tokenId,
                                                                 chain: token.chain, balance: request.balance) ?? 0
-            if let limit = Moonpay.Offramp.limitsBySlug[token.slug] {
+            if let limit = Moonpay.Offramp.limitsByTokenId[token.tokenId] {
                 amount = min(amount, TokenAmount.fromDouble(limit, token).amount)
             }
             guard !Task.isCancelled, cardMaximumRequest == request else { return }

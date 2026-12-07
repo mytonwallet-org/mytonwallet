@@ -252,10 +252,7 @@ private func moveDomains(global: GlobalStorage, db: any DatabaseWriter, accountI
 private func moveAssetsAndActivityData(global: GlobalStorage, db: any DatabaseWriter, accountIds: [String]) async throws {
     var rows: [MAccountAssetsAndActivityData] = []
     for accountId in accountIds {
-        guard let dict = global.getDict(key: "settings.byAccountId.\(accountId)") else { continue }
-        let data = MAssetsAndActivityData(dictionary: dict)
-        let row = MAccountAssetsAndActivityData(accountId: accountId, data: data, didAutoPinStaking: false)
-        if row.hasData {
+        if let row = MAccountAssetsAndActivityData(accountId: accountId, legacyStorage: global) {
             rows.append(row)
         }
     }

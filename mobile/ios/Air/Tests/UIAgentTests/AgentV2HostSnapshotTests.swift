@@ -7,9 +7,9 @@ import WalletContext
 final class AgentV2HostSnapshotTests: XCTestCase {
     func testBackgroundSnapshotUsesCapturedTokensAndNftVisibility() async throws {
         let account = makeAccount()
-        let token = ApiToken(slug: "snapshot-only-token", name: " Captured\nToken ", symbol: "SNAP", decimals: 3, chain: .ton)
-        XCTAssertNil(TokenStore.tokens[token.slug])
-        let balance = MTokenBalance(tokenSlug: token.slug, balance: 1234, isStaking: false)
+        let token = ApiToken(tokenId: "snapshot-only-token", name: " Captured\nToken ", symbol: "SNAP", decimals: 3, chain: .ton)
+        XCTAssertNil(TokenStore.tokens[token.tokenId])
+        let balance = MTokenBalance(tokenId: token.tokenId, balance: 1234, isStaking: false)
         var nft = ApiNft.sample
         nft.name = " Captured\nNFT "
         nft.isUnverified = true
@@ -20,7 +20,7 @@ final class AgentV2HostSnapshotTests: XCTestCase {
             nfts: [.init(nft: nft, isHiddenByUser: false)], nftLoadedChains: [.ton, .solana], stakingData: nil,
             savedAddresses: [contact]
         )
-        var tokens = [token.slug: token]
+        var tokens = [token.tokenId: token]
         let input = makeInput(accounts: [snapshot], tokens: tokens, hideUnverified: true)
         tokens.removeAll()
 
@@ -28,11 +28,12 @@ final class AgentV2HostSnapshotTests: XCTestCase {
         let result = await AgentV2HostContextProvider.makeSnapshot(input: input)
         let captured = try XCTUnwrap(result.accounts.first)
         XCTAssertEqual(result.activeAccountId, account.id)
-        // The SDK tells the Agent it can hand the chat over to support
+        // The SDK tells the Agent it can hand the chat over to support, and asks for the files of support's chats
         let capabilities = try XCTUnwrap(
             JSONSerialization.jsonObject(with: JSONEncoder().encode(result.uiCapabilities)) as? [String: Any]
         )
         XCTAssertEqual(capabilities["supportsSupportHandoff"] as? Bool, true)
+        XCTAssertEqual(capabilities["supportsSupportAttachments"] as? Bool, true)
         XCTAssertEqual(captured.holdings.first?.balance, "1.234")
         XCTAssertEqual(captured.holdings.first?.asset.name, "CapturedToken")
         XCTAssertEqual(captured.holdings.first?.visibility, "visible")
@@ -40,7 +41,7 @@ final class AgentV2HostSnapshotTests: XCTestCase {
         XCTAssertEqual(captured.positions?.first?.label, "CapturedNFT")
         XCTAssertEqual(result.savedAddresses.first?.name, "TestContact")
         XCTAssertEqual(captured.savedAddresses, result.savedAddresses)
-        XCTAssertEqual(result.assetCatalog?.first?.slug, token.slug)
+        XCTAssertEqual(result.assetCatalog?.first?.tokenId, token.tokenId)
         XCTAssertEqual(result.currencyRate, "1.25")
         XCTAssertEqual(result.theme, "dark")
         XCTAssertEqual(captured.domainStates?["fungible"]?.state, "fresh")
@@ -70,9 +71,9 @@ final class AgentV2HostSnapshotTests: XCTestCase {
     }
 
     func testStakingUsesCapturedSwapFallbackAndPrimaryTokenPrecedence() async throws {
-        let token = ApiToken(slug: "snapshot-staking-token", name: "Staking", symbol: "SWAP", decimals: 3, chain: .ton)
+        let token = ApiToken(tokenId: "snapshot-staking-token", name: "Staking", symbol: "SWAP", decimals: 3, chain: .ton)
         let state = ApiStakingState.nominators(.init(
-            id: "pool", tokenSlug: token.slug, annualYield: MDouble(4.5), yieldType: .apy,
+            id: "pool", tokenId: token.tokenId, annualYield: MDouble(4.5), yieldType: .apy,
             balance: 2500, pool: "pool", unstakeRequestAmount: 500, start: 0, end: 0
         ))
         let account = AgentV2HostContextProvider.AccountSnapshot(
@@ -83,7 +84,7 @@ final class AgentV2HostSnapshotTests: XCTestCase {
         for hasPrimaryToken in [false, true] {
             var primary = token
             primary.symbol = "PRIMARY"
-            let input = makeInput(accounts: [account], tokens: hasPrimaryToken ? [token.slug: primary] : [:], swapAssets: [token])
+            let input = makeInput(accounts: [account], tokens: hasPrimaryToken ? [token.tokenId: primary] : [:], swapAssets: [token])
             let result = await AgentV2HostContextProvider.makeSnapshot(input: input)
             let position = try XCTUnwrap(result.accounts.first?.positions?.first)
             XCTAssertEqual(position.quantity, "2.5")
@@ -94,13 +95,13 @@ final class AgentV2HostSnapshotTests: XCTestCase {
     }
 
     func testSnapshotKeepsStakedBalancesOutOfFungibleHoldings() async throws {
-        let token = ApiToken(slug: "snapshot-staking-token", name: "Staking", symbol: "STAKE", decimals: 3, chain: .ton)
+        let token = ApiToken(tokenId: "snapshot-staking-token", name: "Staking", symbol: "STAKE", decimals: 3, chain: .ton)
         let state = ApiStakingState.nominators(.init(
-            id: "pool", tokenSlug: token.slug, annualYield: MDouble(4.5), yieldType: .apy,
+            id: "pool", tokenId: token.tokenId, annualYield: MDouble(4.5), yieldType: .apy,
             balance: 2500, pool: "pool", unstakeRequestAmount: 0, start: 0, end: 0
         ))
-        let stakedBalance = MTokenBalance(tokenSlug: token.slug, balance: 2500, isStaking: true)
-        let liquidBalance = MTokenBalance(tokenSlug: token.slug, balance: 1234, isStaking: false)
+        let stakedBalance = MTokenBalance(tokenId: token.tokenId, balance: 2500, isStaking: true)
+        let liquidBalance = MTokenBalance(tokenId: token.tokenId, balance: 1234, isStaking: false)
 
         for hasLiquidBalance in [false, true] {
             let account = AgentV2HostContextProvider.AccountSnapshot(
@@ -110,20 +111,20 @@ final class AgentV2HostSnapshotTests: XCTestCase {
                 stakingData: .init(accountId: makeAccount().id, stateById: ["pool": state], totalProfit: 0, shouldUseNominators: nil),
                 savedAddresses: []
             )
-            let result = await AgentV2HostContextProvider.makeSnapshot(input: makeInput(accounts: [account], tokens: [token.slug: token]))
+            let result = await AgentV2HostContextProvider.makeSnapshot(input: makeInput(accounts: [account], tokens: [token.tokenId: token]))
             let captured = try XCTUnwrap(result.accounts.first)
 
             XCTAssertEqual(captured.holdings.count, hasLiquidBalance ? 1 : 0)
             if hasLiquidBalance {
                 let holding = try XCTUnwrap(captured.holdings.first)
-                XCTAssertEqual(holding.asset.slug, token.slug)
+                XCTAssertEqual(holding.asset.tokenId, token.tokenId)
                 XCTAssertEqual(holding.balance, "1.234")
                 XCTAssertEqual(holding.availableBalance, "1.234")
             }
             XCTAssertEqual(captured.positions?.count, 1)
             let position = try XCTUnwrap(captured.positions?.first)
             XCTAssertEqual(position.kind, "staking")
-            XCTAssertEqual(position.asset?.slug, token.slug)
+            XCTAssertEqual(position.asset?.tokenId, token.tokenId)
             XCTAssertEqual(position.quantity, "2.5")
             XCTAssertEqual(captured.domainStates?["fungible"]?.state, "fresh")
             XCTAssertEqual(captured.domainStates?["staking"]?.state, "fresh")
@@ -147,17 +148,17 @@ final class AgentV2HostSnapshotTests: XCTestCase {
         }
     }
 
-    func testCatalogOverItsLimitKeepsItsFirstAssetsBySlug() async throws {
-        let slugs = (0...10_000).map { String(format: "token-%05d", $0) }
-        let tokens = Dictionary(uniqueKeysWithValues: slugs.map {
-            ($0, ApiToken(slug: $0, name: "Token", symbol: "TKN", decimals: 9, chain: .ton))
+    func testCatalogOverItsLimitKeepsItsFirstAssetsByTokenId() async throws {
+        let tokenIds = (0...10_000).map { String(format: "token-%05d", $0) }
+        let tokens = Dictionary(uniqueKeysWithValues: tokenIds.map {
+            ($0, ApiToken(tokenId: $0, name: "Token", symbol: "TKN", decimals: 9, chain: .ton))
         })
-        let result = await AgentV2HostContextProvider.makeSnapshot(input: makeInput(accounts: [], tokens: tokens, swapAssets: slugs.reversed().map { tokens[$0]! }))
+        let result = await AgentV2HostContextProvider.makeSnapshot(input: makeInput(accounts: [], tokens: tokens, swapAssets: tokenIds.reversed().map { tokens[$0]! }))
         let catalog = try XCTUnwrap(result.assetCatalog)
         XCTAssertEqual(catalog.count, 10_000)
-        XCTAssertEqual(catalog.first?.slug, "token-00000")
-        XCTAssertEqual(catalog.last?.slug, "token-09999")
-        XCTAssertEqual(result.swapAssetCatalog?.first?.slug, "token-00000")
+        XCTAssertEqual(catalog.first?.tokenId, "token-00000")
+        XCTAssertEqual(catalog.last?.tokenId, "token-09999")
+        XCTAssertEqual(result.swapAssetCatalog?.first?.tokenId, "token-00000")
     }
 
     private func makeAccount() -> MAccount {

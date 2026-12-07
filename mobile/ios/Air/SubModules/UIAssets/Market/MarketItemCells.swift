@@ -168,7 +168,7 @@ final class MarketRowCell: MarketItemCell {
 }
 
 final class MarketMoverCell: MarketItemCell {
-    private let surface: UIView
+    private let surface = GlassCardSurface(cornerRadius: 32)
     private let tint = UIView()
     private let icon = IconView(size: 44)
     private let nameLabel = UILabel()
@@ -177,40 +177,17 @@ final class MarketMoverCell: MarketItemCell {
     private lazy var chartShine = TradeShineView(content: chart)
 
     override init(frame: CGRect) {
-        if IOS_26_MODE_ENABLED, #available(iOS 26, *) {
-            let effect = UIGlassEffect(style: .regular)
-            effect.isInteractive = true
-            let glass = UIVisualEffectView(effect: effect)
-            glass.cornerConfiguration = .corners(radius: 32)
-            surface = glass
-        } else {
-            surface = UIView()
-            surface.backgroundColor = .air.groupedItem
-            surface.layer.cornerRadius = 32
-            surface.layer.cornerCurve = .continuous
-            surface.layer.borderWidth = 0.5
-            surface.layer.borderColor = UIColor.air.separator.withAlphaComponent(0.55).cgColor
-        }
         super.init(frame: frame)
         layer.cornerRadius = 32
         layer.cornerCurve = .continuous
         contentView.addSubview(surface)
-        let content = (surface as? UIVisualEffectView)?.contentView ?? surface
-        content.layer.cornerRadius = 32
-        content.layer.cornerCurve = .continuous
-        content.clipsToBounds = true
+        let content = surface.content
         icon.translatesAutoresizingMaskIntoConstraints = true
         icon.isUserInteractionEnabled = false
         nameLabel.textAlignment = .center
         quote.centered = true
         for view in [tint, chartShine, icon, nameLabel, quote] { content.addSubview(view) }
         tint.isUserInteractionEnabled = false
-        if !(surface is UIVisualEffectView) {
-            layer.shadowColor = UIColor.black.cgColor
-            layer.shadowOpacity = 0.02
-            layer.shadowRadius = 7.5
-            layer.shadowOffset = CGSize(width: 0, height: 8)
-        }
     }
     @available(*, unavailable) required init?(coder: NSCoder) { nil }
 

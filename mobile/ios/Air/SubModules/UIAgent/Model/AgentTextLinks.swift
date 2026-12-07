@@ -6,7 +6,8 @@ import WalletCore
 /// splicing and block parsing; the renderer turns marked labels into links and removes the markers. A marker
 /// carries its URL percent-encoded to letters, digits and `%`, which Markdown parsing leaves alone.
 enum AgentTextLinks {
-    private static let EXTERNAL_NEWS_SOURCE_DOMAINS = ["x.com", "twitter.com"]
+    /// X and its link shortener, whose pages stay blank in the in-app browser, so their links open in the system
+    private static let EXTERNAL_DOMAINS = ["x.com", "twitter.com", "t.co"]
     private static let linkStart = "\u{E004}"
     private static let urlEnd = "\u{E005}"
     private static let linkEnd = "\u{E006}"
@@ -123,6 +124,16 @@ enum AgentTextLinks {
             && link.dropFirst(SELF_PROTOCOL.count).range(of: appScreenPath, options: .regularExpression) != nil
     }
 
+    /// Whether the system opens `url` rather than the in-app browser: a Telegram link, or a web page of X, its link
+    /// shortener or one of their subdomains
+    static func opensExternally(_ url: URL) -> Bool {
+        guard !url.isTelegramURL else { return true }
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              var host = url.host?.lowercased() else { return false }
+        if host.hasSuffix(".") { host.removeLast() }
+        return EXTERNAL_DOMAINS.contains { host == $0 || host.hasSuffix(".\($0)") }
+    }
+
     static func newsSourceURL(_ rawURL: String?) -> URL? {
         guard let rawURL, let url = URL(string: rawURL) else { return nil }
         let isHttpSource = url.scheme?.lowercased() == "http"
@@ -147,10 +158,7 @@ enum AgentTextLinks {
             if WalletContextManager.delegate?.handleDeeplink(url: url) != true {
                 showLinkError(DisplayError(text: lang("Unsupported link")))
             }
-        } else if url.isTelegramURL || EXTERNAL_NEWS_SOURCE_DOMAINS.contains(where: { domain in
-            let host = url.host?.lowercased()
-            return host == domain || host?.hasSuffix(".\(domain)") == true
-        }) {
+        } else if opensExternally(url) {
             openExternalUrl(url)
         } else {
             openInBrowser(url)

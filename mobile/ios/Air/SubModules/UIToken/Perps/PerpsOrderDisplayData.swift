@@ -13,13 +13,16 @@ public struct PerpsOrderInput: Equatable {
     public var leverage: Int
     public var intent: Intent
     public var funding: ApiPerpsFundingSource
+    /// Origin token of a Near Intents open or increase. Absent pays with Arbitrum USDC or the perps balance.
+    public var deposit: ApiPerpsDepositAsset?
 
     public init(amount: String = "", leverage: Int = 2, intent: Intent = .amount,
-                funding: ApiPerpsFundingSource = .wallet) {
+                funding: ApiPerpsFundingSource = .bridge, deposit: ApiPerpsDepositAsset? = nil) {
         self.amount = TradeAmountInput(text: amount)
         self.leverage = leverage
         self.intent = intent
         self.funding = funding
+        self.deposit = deposit
     }
 
     public var fraction: Int? {
@@ -35,7 +38,7 @@ public struct PerpsOrderInput: Equatable {
 public struct PerpsOrderDisplayData {
     public enum Status: Equatable {
         case idle, loading, ready
-        case unavailable(String)
+        case unavailable(String, isDepositShortfall: Bool = false)
     }
 
     public enum FundingAction: Equatable, Sendable {
@@ -107,6 +110,8 @@ public struct PerpsOrderDisplayData {
     public var walletBalance: String?
     /// USDC this asset's book can spend from the Hyperliquid balance; nil when too little to offer it as a payment source.
     public var hyperliquidBalance: String?
+    /// Origin tokens a Near Intents swap can deposit. Loaded when the order screen opens.
+    public var depositAssets: [ApiPerpsDepositAsset] = []
     public var editingPosition: EditingPosition?
     public let currency: MBaseCurrency = .USD
     public let currencyDecimals = 2
@@ -114,8 +119,7 @@ public struct PerpsOrderDisplayData {
     public var conversion: String?
     public var paymentAmount: String?
     public var positionSize: String?
-    public var bridgeFee: String?
-    public var tradingFee: String?
+    public var fee: String?
     public var networkFee: String?
     public var fundingRate: String?
     public var fundingRequirement: FundingRequirement?
@@ -161,6 +165,7 @@ public struct PerpsOrderRequest {
     public enum Action: Equatable {
         case amountChanged, fraction(Int), leverageChanged, fundingChanged, resetAmount, review
         case refreshFunding, buyUsdc, buyEth
+        case buyDepositToken(ApiToken)
     }
     public let id: UUID
     public let action: Action

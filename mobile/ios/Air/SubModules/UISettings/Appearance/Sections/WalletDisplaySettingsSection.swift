@@ -8,9 +8,6 @@ struct WalletCardSettingsSection: View {
     @AppStorage(WalletCardSettings.topLineUserDefaultsKey)
     private var cardTopLineRawValue = WalletCardTopLine.defaultValue.rawValue
 
-    @AppStorage(WalletActionButtonsSettings.hideActionButtonsRowUserDefaultsKey)
-    private var hidesActionButtonsRow = false
-
     var body: some View {
         InsetSection(dividersTrailingInset: IOS_26_MODE_ENABLED ? 16 : 0) {
             InsetPickerCell(
@@ -22,27 +19,9 @@ struct WalletCardSettingsSection: View {
                     Text(topLine.title).tag(topLine.rawValue)
                 }
             }
-
-            InsetDetailCell(horizontalPadding: 16, verticalPadding: 0) {
-                Text(lang("Action Buttons"))
-                    .frame(minHeight: 44)
-            } value: {
-                Toggle(lang("Action Buttons"), isOn: showsActionButtonsRow)
-                    .labelsHidden()
-            }
         } footer: {
             Text(lang("$settings_wallet_card_description"))
         }
-        .onChange(of: hidesActionButtonsRow) { _ in
-            WalletActionButtonsSettings.notifyDidChange()
-        }
-    }
-
-    private var showsActionButtonsRow: Binding<Bool> {
-        Binding(
-            get: { !hidesActionButtonsRow },
-            set: { hidesActionButtonsRow = !$0 }
-        )
     }
 }
 

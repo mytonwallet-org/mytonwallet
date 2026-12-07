@@ -108,8 +108,8 @@ public actor ActivityListViewModel: WalletCoreData.EventsObserver {
         
         let poisoningCache = await activitiesStore.getPoisoningCache(accountId)
 
-        let sourceIds = if let slug = token?.slug {
-            accountState.idsBySlug?[slug]
+        let sourceIds = if let tokenId = token?.tokenId {
+            accountState.idsByTokenId?[tokenId]
         } else {
             accountState.idsMain
         }
@@ -141,7 +141,7 @@ public actor ActivityListViewModel: WalletCoreData.EventsObserver {
             idsByDate = OrderedDictionary(uniqueKeysWithValues: zip(grouped.keys, grouped.values.map { group in
                 group.map { stableIdByCurrent[$0] ?? $0 }
             }))
-            log.info("getState \(token?.slug ?? "main", .public): datesCount: \(grouped.count) idsCount: \(ids.count)")
+            log.info("getState \(token?.tokenId ?? "main", .public): datesCount: \(grouped.count) idsCount: \(ids.count)")
             var updatedSet = Set(updatedIds.map { stableIdByCurrent[$0] ?? $0 })
             for (_, newId) in replacedIds {
                 updatedSet.insert(stableIdByCurrent[newId] ?? newId)
@@ -152,8 +152,8 @@ public actor ActivityListViewModel: WalletCoreData.EventsObserver {
             updatedStableIds = []
         }
 
-        let storeIsEndReached = if let slug = token?.slug {
-            accountState.isHistoryEndReachedBySlug?[slug]
+        let storeIsEndReached = if let tokenId = token?.tokenId {
+            accountState.isHistoryEndReachedByTokenId?[tokenId]
         } else {
             accountState.isMainHistoryEndReached
         }
@@ -208,6 +208,9 @@ public actor ActivityListViewModel: WalletCoreData.EventsObserver {
             await getState(updatedIds: [], replacedIds: [:])
         case .hideUnverifiedNftsChanged:
             await getState(updatedIds: [], replacedIds: [:])
+        case .activityTitlesChanged:
+            // A row's title changes while its activity stays the same
+            await getState(updatedIds: currentIdsByDate?.values.flatMap { $0 } ?? [], replacedIds: [:])
         case .nftsChanged(let accountId):
             if accountId == self.accountId {
                 await getState(updatedIds: [], replacedIds: [:])

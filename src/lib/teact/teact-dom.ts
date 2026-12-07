@@ -11,11 +11,14 @@ import type {
   VirtualElementTag,
 } from './teact';
 
-import { DEBUG } from '../../config';
+import { DEBUG, IS_PERF } from '../../config';
 import { addEventListener, removeAllDelegatedListeners, removeEventListener } from './dom-events';
 import {
   captureImmediateEffects,
+  cloneElement,
+  getIsMemoHit,
   hasElementChanged,
+  isElementUsed,
   isParentElement,
   mountComponent,
   MountState,
@@ -51,6 +54,8 @@ const MAPPED_ATTRIBUTES: Partial<Record<string, string>> = {
   autoCorrect: 'autocorrect',
   autoPlay: 'autoplay',
   spellCheck: 'spellcheck',
+  autoFocus: 'autofocus',
+  srcDoc: 'srcdoc',
 };
 const INDEX_KEY_PREFIX = '__indexKey#';
 
@@ -60,6 +65,8 @@ const extraStyles = new WeakMap<Element, Record<string, string>>();
 const controlledInputProps = new WeakMap<Element, AnyLiteral>();
 const composingInputs = new WeakSet<Element>();
 const selectionStates = new WeakMap<Element, SelectionState>();
+// The handlers that props came with. Props shared by two mounts of reused JSX already hold the first mount's wrappers.
+const controlledHandlersByProps = new WeakMap<AnyLiteral, AnyLiteral>();
 
 const uniqueChildKeysCache = new WeakMap<VirtualElementChildren, (keyof any)[]>();
 
@@ -77,7 +84,7 @@ function render($element: VirtualElement | undefined, parentEl: HTMLElement) {
 
   $head.children = $renderedChild ? [$renderedChild] : [];
 
-  if (process.env.APP_ENV === 'perf') {
+  if (IS_PERF) {
     DEBUG_virtualTreeSize = 0;
     DEBUG_addToVirtualTreeSize($head);
 
@@ -106,6 +113,19 @@ function renderWithVirtual<T extends VirtualElement | undefined>(
 ): T {
   const { skipComponentUpdate, fragment } = options;
   let { nextSibling, namespace } = options;
+
+  // Since JSX elements are used as is, clone is needed to allow JSX reuse
+  if ($new && $current !== $new && isElementUsed($new)) {
+    const isSelfUpdate = (
+      $new.type === VirtualType.Component
+      && $current?.type === VirtualType.Component
+      && $new.componentInstance === $current.componentInstance
+    );
+    if (!isSelfUpdate) {
+      // eslint-disable-next-line react-x/no-clone-element
+      $new = cloneElement($new) as T;
+    }
+  }
 
   const isCurrentComponent = $current?.type === VirtualType.Component;
   const isNewComponent = $new?.type === VirtualType.Component;
@@ -141,6 +161,11 @@ function renderWithVirtual<T extends VirtualElement | undefined>(
   }
 
   if ($current === $new) {
+    // A memo component that skips its render, or JSX rendered again as is, still moves where its list needs it
+    if ($current && (nextSibling || options.forceMoveToEnd)) {
+      moveNodes(parentEl, $current, nextSibling);
+    }
+
     return $new;
   }
 
@@ -220,7 +245,8 @@ function renderWithVirtual<T extends VirtualElement | undefined>(
         renderChildren(
           $current,
           $new as VirtualElementComponent | VirtualElementFragment,
-          currentContext,
+          // A context provider passes its value to the children it adds on update too
+          (isComponent && ($new as VirtualElementComponent).componentInstance.context) || currentContext,
           parentEl,
           nextSibling,
           options.forceMoveToEnd,
@@ -237,8 +263,7 @@ function renderWithVirtual<T extends VirtualElement | undefined>(
         if (isTag) {
           const $newAsTag = $new as VirtualElementTag;
 
-          setElementRef($current, undefined);
-          setElementRef($newAsTag, currentTarget as DOMElement);
+          updateElementRef($current, $newAsTag, currentTarget as DOMElement);
 
           if (nextSibling || options.forceMoveToEnd) {
             insertBefore(parentEl, currentTarget, nextSibling);
@@ -276,9 +301,17 @@ function initComponent(
 }
 
 function updateComponent($current: VirtualElementComponent, $new: VirtualElementComponent) {
-  $current.componentInstance.props = $new.componentInstance.props;
+  const { componentInstance } = $current;
+  const newProps = $new.componentInstance.props;
 
-  return renderComponent($current.componentInstance);
+  // Check before `renderComponent` marks the instance, so its own update queued for this pass still renders
+  if (getIsMemoHit(componentInstance, newProps)) {
+    return componentInstance.$element;
+  }
+
+  componentInstance.props = newProps;
+
+  return renderComponent(componentInstance);
 }
 
 function setupComponentUpdateListener(
@@ -401,7 +434,7 @@ function remount(
   } else {
     if (node) {
       parentEl.replaceChild(node, $current.target!);
-    } else {
+    } else if ($current.target!.parentNode === parentEl) {
       parentEl.removeChild($current.target!);
     }
 
@@ -439,8 +472,26 @@ function unmountRealTree($element: VirtualElement) {
   }
 }
 
+function moveNodes(parentEl: DOMElement, $element: VirtualElement, nextSibling?: ChildNode) {
+  if ($element.type === VirtualType.Component || $element.type === VirtualType.Fragment) {
+    if ($element.type === VirtualType.Fragment && $element.placeholderTarget) {
+      insertBefore(parentEl, $element.placeholderTarget, nextSibling);
+    }
+
+    for (const $child of $element.children) {
+      moveNodes(parentEl, $child, nextSibling);
+    }
+
+    return;
+  }
+
+  insertBefore(parentEl, $element.target!, nextSibling);
+}
+
 function insertBefore(parentEl: DOMElement | DocumentFragment, node: Node, nextSibling?: ChildNode) {
-  if (nextSibling) {
+  if (parentEl.moveBefore && node.isConnected && node.parentNode === parentEl) {
+    parentEl.moveBefore(node, nextSibling);
+  } else if (nextSibling) {
     parentEl.insertBefore(node, nextSibling);
   } else {
     parentEl.appendChild(node);
@@ -474,7 +525,7 @@ function renderChildren(
   forceMoveToEnd = false,
   namespace?: string,
 ) {
-  if (('props' in $new) && $new.props.teactFastList) {
+  if ($new.type === VirtualType.Tag && $new.props.teactFastList) {
     renderFastListChildren($current, $new, currentContext, currentEl, namespace);
     return;
   }
@@ -693,6 +744,22 @@ function setElementRef($element: VirtualElementTag, element: DOMElement | undefi
   }
 }
 
+function updateElementRef($current: VirtualElementTag, $new: VirtualElementTag, element: DOMElement) {
+  const { ref } = $new.props;
+
+  if (ref !== $current.props.ref) {
+    setElementRef($current, undefined);
+    setElementRef($new, element);
+    return;
+  }
+
+  // A ref object shared by several elements, such as `Transition` slides, points to the one updated last
+  if (typeof ref === 'object' && ref.current !== element) {
+    ref.current = element;
+    ref.onChange?.();
+  }
+}
+
 /**
  * Makes `value` and `checked` of a field follow its props. The field is brought back to the props after the render
  * that follows an input, so a handler that rejects or trims the input gets its result in the field.
@@ -714,9 +781,21 @@ function processControlled(element: DOMElement, props: AnyLiteral) {
 
   controlledInputProps.set(element, props);
 
+  let handlers = controlledHandlersByProps.get(props);
+  if (!handlers) {
+    handlers = {
+      onInput: props.onInput,
+      onChange: props.onChange,
+      onBlur: props.onBlur,
+      onCompositionStart: props.onCompositionStart,
+      onCompositionEnd: props.onCompositionEnd,
+    };
+    controlledHandlersByProps.set(props, handlers);
+  }
+
   const {
     onInput, onChange, onBlur, onCompositionStart, onCompositionEnd,
-  } = props;
+  } = handlers;
 
   props.onCompositionStart = (e: CompositionEvent<HTMLInputElement>) => {
     composingInputs.add(element);
@@ -866,11 +945,15 @@ function setAttribute(element: DOMElement, key: string, value: any, namespace?: 
   } else if (key.startsWith('on')) {
     addEventListener(element, key, value, key.endsWith('Capture'));
   } else if (
-    namespace === SVG_NAMESPACE || key.startsWith('data-') || key.startsWith('aria-') || HTML_ATTRIBUTES.has(key)
+    key.startsWith('data-') || key.startsWith('aria-') || HTML_ATTRIBUTES.has(key)
   ) {
     element.setAttribute(key, value);
   } else if (!FILTERED_ATTRIBUTES.has(key)) {
-    (element as any)[MAPPED_ATTRIBUTES[key] || key] = value;
+    if (namespace === SVG_NAMESPACE) {
+      element.setAttribute(key, value);
+    } else {
+      (element as any)[MAPPED_ATTRIBUTES[key] || key] = value;
+    }
   }
 }
 
@@ -1003,7 +1086,7 @@ function getChildKeysByIndex(children: VirtualElementChildren) {
     if (isNullable(key)) {
       if (DEBUG && isParentElement($child)) {
         // eslint-disable-next-line no-console
-        console.warn('Missing `key` in `teactFastList`');
+        console.warn('Missing `key` in `teactFastList`', $child);
       }
 
       key = `${INDEX_KEY_PREFIX}${index}`;

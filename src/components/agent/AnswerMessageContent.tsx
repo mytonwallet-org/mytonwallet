@@ -68,7 +68,7 @@ function AnswerTable({ table }: { table: AgentAnswerTableV1 }) {
         <p key={index}>{note}</p>
       ))}
       {rows.length ? (
-        <table>
+        <table className="custom-scroll-x">
           <thead>
             <tr>
               {headers.map((header, index) => (

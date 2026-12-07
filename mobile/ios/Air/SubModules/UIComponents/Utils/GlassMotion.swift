@@ -174,6 +174,41 @@ public struct GlassPulseCurve: Equatable, Sendable {
     }
 }
 
+extension GlassSpring {
+    /// Before iOS 17, the duration UIKit's older spring takes for a spring's response
+    private static let legacyDurationFactor: CGFloat = 1.32
+
+    /// Runs `animations` on this spring as a UIKit animation, UIKit's own spring from iOS 17 and one as damped before
+    @MainActor
+    public func animate(
+        options: UIView.AnimationOptions = [.beginFromCurrentState, .allowUserInteraction],
+        animations: @escaping () -> Void,
+        completion: ((Bool) -> Void)? = nil
+    ) {
+        if #available(iOS 17.0, *) {
+            UIView.animate(
+                springDuration: TimeInterval(response),
+                bounce: 1 - dampingRatio,
+                initialSpringVelocity: 0,
+                delay: 0,
+                options: options,
+                animations: animations,
+                completion: completion
+            )
+        } else {
+            UIView.animate(
+                withDuration: TimeInterval(response * Self.legacyDurationFactor),
+                delay: 0,
+                usingSpringWithDamping: dampingRatio,
+                initialSpringVelocity: 0,
+                options: options,
+                animations: animations,
+                completion: completion
+            )
+        }
+    }
+}
+
 /// The motion of Liquid Glass capsules on a bar as SwiftUI's toolbar glass has it, after Telegram's measurements:
 /// one spring moves and resizes a capsule, content swapped inside a kept capsule shrinks away and grows in, and a
 /// capsule with no counterpart materializes or dematerializes in place

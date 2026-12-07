@@ -231,14 +231,18 @@ public struct UniversalSearchItem {
         case openWebsite(UniversalSearchSiteResult)
         case google(query: String)
         case prompt(UniversalSearchPrompt)
+        /// Tells why the query gets no more rows
+        case note(String)
     }
 
     public let id: String
     public let content: Content
 
     var isSelectable: Bool {
-        if case .resolvingDomain = content { return false }
-        return true
+        switch content {
+        case .resolvingDomain, .note: false
+        default: true
+        }
     }
 
     public init(id: String, content: Content) {

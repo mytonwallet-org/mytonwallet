@@ -1,5 +1,6 @@
 import XCTest
 @testable import UIAgent
+@testable import UIComponents
 import WalletContext
 import WalletCore
 import WalletResources
@@ -15,7 +16,7 @@ final class AgentDictationTests: XCTestCase {
         let fixture = Fixture()
         let client = FakeAgentV2Client()
         client.threadListResult = try JSONDecoder().decode(
-            ApiAgentV2ThreadListResponse.self, from: Data("{\"protocolVersion\":3,\"threads\":[]}".utf8)
+            ApiAgentV2ThreadListResponse.self, from: Data("{\"protocolVersion\":4,\"threads\":[]}".utf8)
         )
         let list = AgentThreadListVC(
             model: AgentThreadListModel(client: client, newsClient: ThreadListNewsClient()),

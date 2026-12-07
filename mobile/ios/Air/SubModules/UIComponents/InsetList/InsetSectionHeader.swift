@@ -54,8 +54,10 @@ public final class InsetSectionHeaderCell: UICollectionReusableView {
 
     @available(*, unavailable) required init?(coder: NSCoder) { nil }
 
-    public func configure(title: String, topSpacing: CGFloat = 0, actionTitle: String? = nil, actionAccessibilityIdentifier: String? = nil, onAction: (() -> Void)? = nil) {
+    public func configure(title: String, topSpacing: CGFloat = 0, actionTitle: String? = nil, actionAccessibilityIdentifier: String? = nil, onAction: (() -> Void)? = nil,
+                          titleAccessibilityIdentifier: String? = nil) {
         actionButton.accessibilityIdentifier = actionAccessibilityIdentifier
+        titleLabel.accessibilityIdentifier = titleAccessibilityIdentifier
         titleLabel.text = title
         titleLabel.applyTextStyle(.bodyStrong)
         actionButton.titleLabel?.applyTextStyle(.supporting)

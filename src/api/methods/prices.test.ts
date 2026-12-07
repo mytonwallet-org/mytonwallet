@@ -1,17 +1,17 @@
 import type { ApiToken } from '../types';
 
 import { callBackendGet } from '../common/backend';
-import { getTokenBySlug } from '../common/tokens';
+import { getTokenById } from '../common/tokens';
 import { fetchPriceHistory } from './prices';
 
 jest.mock('../common/backend', () => ({ callBackendGet: jest.fn() }));
 jest.mock('../common/tokens', () => ({
   tokensPreload: { promise: Promise.resolve() },
-  getTokenBySlug: jest.fn(),
+  getTokenById: jest.fn(),
 }));
 
 const TOKEN: ApiToken = {
-  slug: 'ton-eqb4iwqwzp',
+  tokenId: 'ton:EQB4IwqWZPUczntdry8vSN2tsJKt-9F7iIb7gEFREYYOB563',
   name: 'Tesla xStock',
   symbol: 'TSLAx',
   decimals: 8,
@@ -21,12 +21,12 @@ const TOKEN: ApiToken = {
 const HISTORY = { points: [[1, 399], [2, 400]] };
 
 beforeEach(() => {
-  jest.mocked(getTokenBySlug).mockReset();
+  jest.mocked(getTokenById).mockReset();
   jest.mocked(callBackendGet).mockReset().mockResolvedValue(HISTORY);
 });
 
 it('fetches a search token absent from the SDK cache using its supplied identity', async () => {
-  await expect(fetchPriceHistory(TOKEN.slug, '1D', 'EUR', TOKEN)).resolves.toEqual(HISTORY);
+  await expect(fetchPriceHistory(TOKEN.tokenId, '1D', 'EUR', TOKEN)).resolves.toEqual(HISTORY);
   expect(callBackendGet).toHaveBeenCalledWith(
     `/prices/chart/${encodeURIComponent(`ton:${TOKEN.tokenAddress}`)}`,
     { base: 'EUR', period: '1D', withSegments: true },
@@ -34,9 +34,9 @@ it('fetches a search token absent from the SDK cache using its supplied identity
 });
 
 it('prefers the SDK identity and preserves the three-argument API', async () => {
-  jest.mocked(getTokenBySlug).mockReturnValue({ ...TOKEN, priceUsd: 400, percentChange24h: 0 });
-  await expect(fetchPriceHistory(TOKEN.slug, '7D')).resolves.toEqual(HISTORY);
-  await fetchPriceHistory(TOKEN.slug, '7D', 'USD', { ...TOKEN, tokenAddress: 'stale-address' });
+  jest.mocked(getTokenById).mockReturnValue({ ...TOKEN, priceUsd: 400, percentChange24h: 0 });
+  await expect(fetchPriceHistory(TOKEN.tokenId, '7D')).resolves.toEqual(HISTORY);
+  await fetchPriceHistory(TOKEN.tokenId, '7D', 'USD', { ...TOKEN, tokenAddress: 'stale-address' });
   expect(callBackendGet).toHaveBeenNthCalledWith(
     2,
     `/prices/chart/${encodeURIComponent(`ton:${TOKEN.tokenAddress}`)}`,
@@ -45,7 +45,7 @@ it('prefers the SDK identity and preserves the three-argument API', async () => 
 });
 
 it('rejects an unresolved token instead of reporting successful empty history', async () => {
-  await expect(fetchPriceHistory(TOKEN.slug, '1D')).rejects.toThrow('Token not found');
+  await expect(fetchPriceHistory(TOKEN.tokenId, '1D')).rejects.toThrow('Token not found');
   expect(callBackendGet).not.toHaveBeenCalled();
 });
 
@@ -60,6 +60,6 @@ it('distinguishes a genuinely empty backend response from a failed request', asy
   jest.mocked(callBackendGet)
     .mockResolvedValueOnce({ points: [] })
     .mockRejectedValueOnce(new Error('Network unavailable'));
-  await expect(fetchPriceHistory(TOKEN.slug, '1D', 'USD', TOKEN)).resolves.toEqual({ points: [] });
-  await expect(fetchPriceHistory(TOKEN.slug, '1D', 'USD', TOKEN)).rejects.toThrow('Network unavailable');
+  await expect(fetchPriceHistory(TOKEN.tokenId, '1D', 'USD', TOKEN)).resolves.toEqual({ points: [] });
+  await expect(fetchPriceHistory(TOKEN.tokenId, '1D', 'USD', TOKEN)).rejects.toThrow('Network unavailable');
 });

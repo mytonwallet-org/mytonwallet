@@ -107,13 +107,13 @@ final class CrosschainFromWalletModel {
         hasAddressError = false
         canContinue = false
 
-        let tokenSlug = buyingToken.type.slug
+        let tokenId = buyingToken.type.tokenId
         let cexLabel = self.cexLabel
         validateAddressTask = Task { [weak self] in
             do {
                 try await Task.sleep(for: debounceAddressValidation)
                 let result = try await Api.swapCexValidateAddress(
-                    params: ApiSwapCexValidateAddressParams(slug: tokenSlug, address: address, cexLabel: cexLabel)
+                    params: ApiSwapCexValidateAddressParams(tokenId: tokenId, address: address, cexLabel: cexLabel)
                 )
                 guard !Task.isCancelled, let self else { return }
                 self.hasAddressError = !result.result

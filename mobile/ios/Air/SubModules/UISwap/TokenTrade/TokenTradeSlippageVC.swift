@@ -9,7 +9,7 @@ final class TokenTradeSlippageVC: TradeValueSheetVC {
             title: lang("Slippage"), unit: "%", unitFont: .roundedNative(ofSize: 32, weight: .heavy),
             fractionDigits: SLIPPAGE_DECIMALS, range: BigInt(1)...MAX_SLIPPAGE_VALUE,
             description: lang("Slippage is the difference between the expected and actual trade price caused by price changes during execution."),
-            inputAccessibilityLabel: lang("Slippage") + ", %", accessibilityPrefix: "tokenTrade.slippage"
+            inputAccessibilityLabel: lang("Slippage") + ", %", accessibilityPrefix: "token_trade_slippage"
         ), value: slippage, slider: TokenTradeSlippageSlider(), onCommit: onCommit)
     }
 

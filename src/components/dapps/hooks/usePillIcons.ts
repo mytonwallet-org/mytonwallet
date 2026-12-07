@@ -39,7 +39,9 @@ export default function usePillIcons() {
       return linkRef.current!.clientWidth - LINK_MIN_WIDTH < 2 * ICON_SPACE;
     }
 
-    return [walletNameRef, dappNameRef, dappHostRef].some(({ current }) => current && getIsTruncated(current));
+    return [walletNameRef, dappNameRef, dappHostRef].some(({ current }) => (
+      current && current.scrollWidth - current.clientWidth > TRUNCATION_TOLERANCE
+    ));
   });
 
   useLayoutEffect(() => {
@@ -77,18 +79,4 @@ export default function usePillIcons() {
   return {
     headerRef, accountPillRef, dappPillRef, linkRef, walletNameRef, dappNameRef, dappHostRef,
   };
-}
-
-/**
- * A single-line text is truncated when it overflows sideways. The wallet name wraps under a one-line clamp instead,
- * so it is truncated when a second line appears below.
- *
- * The vertical check needs half a line of margin: the glyphs are taller than the 1rem line height, and Chrome counts
- * the protruding part in `scrollHeight`. With a small tolerance, every single-line text would look truncated, and the
- * icons would keep hiding and coming back.
- */
-function getIsTruncated(element: HTMLElement) {
-  const { scrollWidth, clientWidth, scrollHeight, clientHeight } = element;
-
-  return scrollWidth - clientWidth > TRUNCATION_TOLERANCE || scrollHeight - clientHeight > clientHeight / 2;
 }

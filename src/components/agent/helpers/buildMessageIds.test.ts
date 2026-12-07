@@ -17,16 +17,6 @@ describe('buildMessageIds', () => {
     expect(buildMessageIds(messages)).toEqual(['date:1', '1', '2', 'date:3', '3']);
   });
 
-  it('opens a date line for each day when asked to, however long the pause', () => {
-    const messages = buildMessages([
-      DAY_START + 9 * HOUR,
-      DAY_START + 20 * HOUR,
-      DAY_START + 25 * HOUR,
-    ]);
-
-    expect(buildMessageIds(messages, { hasDailyDateLines: true })).toEqual(['date:1', '1', '2', 'date:3', '3']);
-  });
-
   it('puts the "New" line after the date line of the first unread message', () => {
     const messages = buildMessages([
       DAY_START + 9 * HOUR,

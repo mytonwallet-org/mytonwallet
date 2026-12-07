@@ -24,6 +24,13 @@ public enum AdaptivePreset<Backing: DecimalBackingType>: Codable {
         let decimals = decimalAmount.decimals
         switch self {
         case .defaultAdaptive:
+            if let precision = Self.tokenPrecision(of: decimalAmount) {
+                return AssetPrecision.amountDecimals(
+                    for: decimalAmount.amount,
+                    tokenDecimals: decimals,
+                    precision: precision
+                )
+            }
             if let preferred = decimalAmount.type.preferredDecimals {
                 if preferred == 0 { return 0 }
                 return tokenDecimals(
@@ -62,8 +69,23 @@ public enum AdaptivePreset<Backing: DecimalBackingType>: Codable {
             return tokenDecimals(for: abs(decimalAmount.amount), tokenDecimals: decimals, minimumSignificantDigits: 4)
 
         case .fee:
+            if let precision = Self.tokenPrecision(of: decimalAmount) {
+                return AssetPrecision.amountDecimals(
+                    for: decimalAmount.amount,
+                    tokenDecimals: decimals,
+                    precision: precision
+                )
+            }
             return tokenDecimals(for: abs(decimalAmount.amount), tokenDecimals: decimals)
         }
+    }
+
+    /// Token precision; fiat and perps amounts keep their own digits.
+    private static func tokenPrecision(of decimalAmount: DecimalAmount<Backing>) -> Int? {
+        guard let token = decimalAmount.type as? ApiToken, !token.isPerps else {
+            return nil
+        }
+        return token.preferredDecimals
     }
 
     var zeroCountSubscriptMinCount: Int? {

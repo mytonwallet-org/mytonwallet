@@ -71,9 +71,9 @@ function Chart({
 
   const [selectedIndex, setSelectedIndex] = useState(NO_SELECTION);
 
-  const { slug, symbol } = token;
+  const { tokenId, symbol } = token;
   // If the base currency equals the token, the chart would be a flat line, so it falls back to USD.
-  // A currency code and a token slug never match directly, so the symbols are compared.
+  // A currency code and a token tokenId never match directly, so the symbols are compared.
   const chartCurrency = getShortCurrencySymbol(baseCurrency) === symbol ? DEFAULT_PRICE_CURRENCY : baseCurrency;
   const currencySymbol = getShortCurrencySymbol(chartCurrency);
 
@@ -96,23 +96,23 @@ function Chart({
 
   const refreshHistory = useLastCallback(() => {
     if (isNetWorthMode) {
-      loadTokenNetWorthHistory({ slug, period, currency: chartCurrency });
+      loadTokenNetWorthHistory({ tokenId, period, currency: chartCurrency });
     } else {
-      loadPriceHistory({ slug, period, currency: chartCurrency });
+      loadPriceHistory({ tokenId, period, currency: chartCurrency });
     }
   });
 
   // Any base currency change clears the stored series, even when `chartCurrency` stays the same
   useEffect(() => {
     if (isActive) refreshHistory();
-  }, [isActive, slug, period, baseCurrency, isNetWorthMode, refreshHistory]);
+  }, [isActive, tokenId, period, baseCurrency, isNetWorthMode, refreshHistory]);
 
   useInterval(refreshHistory, isActive ? REFRESH_INTERVAL : undefined, true);
 
   // The selection points into the shown series, so switching the token, the period or the mode drops it
   useEffect(() => {
     setSelectedIndex(NO_SELECTION);
-  }, [slug, period, isNetWorthMode]);
+  }, [tokenId, period, isNetWorthMode]);
 
   useSyncEffect(([prevSelectedIndex]) => {
     if (IS_IOS && prevSelectedIndex !== undefined) vibrate();
@@ -185,7 +185,7 @@ function Chart({
 export default memo(
   withGlobal<OwnProps>((global, { token }): StateProps => {
     const accountState = selectCurrentAccountState(global);
-    const apiToken = global.tokenInfo.bySlug[token.slug];
+    const apiToken = global.tokenInfo.byTokenId[token.tokenId];
     const backendPercentChange24h = apiToken?.isPriceFromBackend && Number.isFinite(apiToken.percentChange24h)
       ? apiToken.percentChange24h
       : undefined;
@@ -194,10 +194,10 @@ export default memo(
       period: accountState?.currentTokenPeriod ?? DEFAULT_PRICE_HISTORY_PERIOD,
       baseCurrency: global.settings.baseCurrency,
       backendPercentChange24h,
-      historyPeriods: global.tokenPriceHistory.bySlug[token.slug],
-      restoredHistoryPeriods: global.tokenPriceHistory.restoredBySlug[token.slug],
-      backfillPeriods: global.tokenPriceHistory.backfillBySlug?.[token.slug],
-      netWorthHistoryPeriods: accountState?.tokenNetWorthHistory?.[token.slug],
+      historyPeriods: global.tokenPriceHistory.byTokenId[token.tokenId],
+      restoredHistoryPeriods: global.tokenPriceHistory.restoredByTokenId[token.tokenId],
+      backfillPeriods: global.tokenPriceHistory.backfillByTokenId?.[token.tokenId],
+      netWorthHistoryPeriods: accountState?.tokenNetWorthHistory?.[token.tokenId],
       hasTokenChainWallet: Boolean(selectCurrentAccount(global)?.byChain[token.chain]),
     };
   })(Chart),

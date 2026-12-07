@@ -29,7 +29,7 @@ const useInfiniteScroll = <ListId extends string | number>({
   listIds,
   isDisabled = false,
   listSlice = DEFAULT_LIST_SLICE,
-  slug,
+  tokenId,
   isActive,
   withResetOnInactive = false,
   startFromEnd = false,
@@ -42,7 +42,7 @@ const useInfiniteScroll = <ListId extends string | number>({
   listIds?: ListId[];
   isDisabled?: boolean;
   listSlice?: number;
-  slug?: string;
+  tokenId?: string;
   isActive?: boolean;
   withResetOnInactive?: boolean;
   startFromEnd?: boolean;
@@ -66,7 +66,7 @@ const useInfiniteScroll = <ListId extends string | number>({
 
   const forceUpdate = useForceUpdate();
 
-  const prevSlug = usePrevious2(slug);
+  const prevTokenId = usePrevious2(tokenId);
 
   const resetScroll: ResetScroll = useLastCallback(() => {
     if (!listIds?.length) return;
@@ -82,10 +82,10 @@ const useInfiniteScroll = <ListId extends string | number>({
   });
 
   useSyncEffect(() => {
-    if (slug !== prevSlug || (withResetOnInactive && !isActive)) {
+    if (tokenId !== prevTokenId || (withResetOnInactive && !isActive)) {
       resetScroll();
     }
-  }, [isActive, prevSlug, slug, withResetOnInactive]);
+  }, [isActive, prevTokenId, tokenId, withResetOnInactive]);
 
   const prevListIds = usePrevious(listIds);
   const prevIsDisabled = usePrevious(isDisabled);
@@ -281,15 +281,15 @@ export function getViewportSliceAfterListChange<ListId extends string | number>(
     // Otherwise, the ids, that the user is seeing, can disappear (that causes the list to scroll higher instantly).
     // Subtracting 1 prevents getViewportSlice from expanding the viewport slice 1 item with each newListIds change.
     sliceLength = Math.max(sliceLength, (oldViewportIds?.length ?? 0) - 1);
-    const oldRenderedAnchor = oldViewportIds?.find((id) => {
-      const previousIndex = prevListIds?.indexOf(id);
-      const nextIndex = newListIds.indexOf(id);
-      return nextIndex >= 0 && previousIndex !== nextIndex;
-    }) ?? oldViewportIds?.[0];
-    const offsetId = oldRenderedAnchor !== undefined && newListIds.includes(oldRenderedAnchor)
-      ? oldRenderedAnchor
-      : newListIds[0];
-    return getViewportSlice(newListIds, LoadMoreDirection.Backwards, sliceLength, offsetId);
+    // The anchor is a rendered item pushed down by items prepended right above it. After a reorder, such as
+    // a token that is unpinned, there is no anchor: the viewport keeps the top instead of leaving an empty gap.
+    const prependedAnchor = prevListIds && getIsOrderKept(prevListIds, newListIds)
+      ? oldViewportIds?.find((id) => {
+        const nextIndex = newListIds.indexOf(id);
+        return nextIndex > prevListIds.indexOf(id) && !prevListIds.includes(newListIds[nextIndex - 1]);
+      })
+      : undefined;
+    return getViewportSlice(newListIds, LoadMoreDirection.Backwards, sliceLength, prependedAnchor ?? newListIds[0]);
   }
 
   let offsetId = oldViewportIds?.[Math.round(oldViewportIds.length / 2)];
@@ -297,6 +297,14 @@ export function getViewportSliceAfterListChange<ListId extends string | number>(
   // The direction must be Forwards for getViewportSlice to keep the offsetId at the newViewportIds middle. Otherwise,
   // the viewport slice will "walk" 1 item backward with each newListIds change.
   return getViewportSlice(newListIds, LoadMoreDirection.Forwards, sliceLength, offsetId);
+}
+
+function getIsOrderKept<ListId extends string | number>(prevListIds: ListId[], newListIds: ListId[]) {
+  const prevIdSet = new Set(prevListIds);
+  const newIdSet = new Set(newListIds);
+  const keptNewIds = newListIds.filter((id) => prevIdSet.has(id));
+
+  return prevListIds.filter((id) => newIdSet.has(id)).every((id, index) => id === keptNewIds[index]);
 }
 
 export default useInfiniteScroll;

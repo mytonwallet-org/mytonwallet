@@ -11,13 +11,11 @@ import {
 export async function fetchTransactionById(
   { network, walletAddress, ...options }: ApiFetchTransactionByIdOptions,
 ): Promise<ApiActivity[]> {
-  const isTxId = 'txId' in options;
+  // A transaction's id is its hash
+  const txId = 'txId' in options ? options.txId : options.txHash;
 
   try {
-    if (!isTxId) {
-      return [];
-    }
-    const parsed = await parseSolTx(network, options.txId);
+    const parsed = await parseSolTx(network, txId);
 
     if (!parsed) {
       return [];

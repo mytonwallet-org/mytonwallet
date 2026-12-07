@@ -21,6 +21,8 @@ interface Options {
     actionShown: string;
   };
   isRtl: boolean;
+  /** The row does not slide */
+  isDisabled?: boolean;
   onFullSwipe: NoneToVoidFunction;
 }
 
@@ -60,12 +62,12 @@ export function closeAgentThreadSwipe() {
  * and a full swipe deletes the chat
  */
 export default function useAgentThreadSwipe({
-  rowRef, classNames, isRtl, onFullSwipe,
+  rowRef, classNames, isRtl, isDisabled, onFullSwipe,
 }: Options) {
   const handleFullSwipe = useLastCallback(onFullSwipe);
 
   useEffect(() => {
-    if (!IS_TOUCH_ENV || !rowRef.current) return undefined;
+    if (!IS_TOUCH_ENV || isDisabled || !rowRef.current) return undefined;
 
     const row: HTMLDivElement = rowRef.current;
     const direction = isRtl ? 1 : -1;
@@ -247,7 +249,7 @@ export default function useAgentThreadSwipe({
         render();
       }
     };
-  }, [classNames, handleFullSwipe, isRtl, rowRef]);
+  }, [classNames, handleFullSwipe, isDisabled, isRtl, rowRef]);
 }
 
 function getConfirmationDistance(width: number) {

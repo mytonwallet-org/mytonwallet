@@ -106,9 +106,11 @@ extension ChangePasscodeVC: PasscodeScreenViewDelegate {
         switch step {
         case .currentPasscode:
             Task { @MainActor in
+                // The grant travels through both of the screens that follow - typing the new
+                // passcode and confirming it - and is spent only at the end of them.
                 let enclaveToken = try? await AuthSupport.authorizeWithPasscode(
                     passcode,
-                    sessionKind: .oneShot
+                    sessionKind: .userPacedFlow
                 )
                 if let enclaveToken {
                     view.isUserInteractionEnabled = false
@@ -157,6 +159,12 @@ extension ChangePasscodeVC: PasscodeScreenViewDelegate {
                             nc.setViewControllers(filtered, animated: true)
                         }
                     } catch {
+                        // The grant is single-use and an app lock revokes it, so a retry has to start
+                        // over from a fresh authorization instead of resubmitting it from this screen.
+                        view.isUserInteractionEnabled = true
+                        if let nc = navigationController {
+                            nc.setViewControllers(nc.viewControllers.filter { !($0 is ChangePasscodeVC) }, animated: false)
+                        }
                         topWViewController()?.showAlert(error: error)
                     }
                 }

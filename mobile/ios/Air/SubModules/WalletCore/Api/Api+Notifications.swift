@@ -38,8 +38,10 @@ public struct ApiSubscribeNotificationsProps: Encodable, Sendable {
     public let platform: NativePlatform
     public let langCode: String
     public let addresses: [ApiNotificationAddress]
+    public let replaceAll: Bool
 
-    public init(userToken: String, platform: NativePlatform, langCode: String, addresses: [ApiNotificationAddress]) {
+    public init(userToken: String, platform: NativePlatform, langCode: String, addresses: [ApiNotificationAddress], replaceAll: Bool = false) {
+        self.replaceAll = replaceAll
         self.userToken = userToken
         self.platform = platform
         self.langCode = langCode

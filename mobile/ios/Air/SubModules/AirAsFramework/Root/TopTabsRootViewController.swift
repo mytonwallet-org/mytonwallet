@@ -8,6 +8,7 @@ import UIAssets
 import UIComponents
 import UIHome
 import UISettings
+import UIToken
 import WalletContext
 import WalletCore
 
@@ -17,26 +18,39 @@ private let topTabsNavigationBarSpacing: CGFloat = 10
 
 @MainActor
 final class TopTabsRootViewController: WViewController, VisibleContentProviding {
-    private enum Page: CaseIterable {
+    enum Page: Hashable, CaseIterable {
         case wallet
         case market
+        case news
+        case futures
+        case addon(AppTabId)
         case agent
         case explore
+
+        static var allCases: [Page] {
+            [.wallet, .market, .news, .futures] + AppTabAddons.hooks.all.map { .addon($0.id) } + [.agent, .explore]
+        }
 
         init?(tabId: AppTabId) {
             switch tabId {
             case .wallet: self = .wallet
             case .market: self = .market
+            case .news: self = .news
+            case .futures: self = .futures
             case .agent: self = .agent
             case .explore: self = .explore
+            case let id where AppTabAddons.addon(for: id) != nil: self = .addon(id)
             default: return nil
             }
         }
 
-        var navigationTitle: String {
+        @MainActor var navigationTitle: String {
             switch self {
             case .wallet: lang("Wallet")
             case .market: lang("Market")
+            case .news: lang("News")
+            case .futures: lang("Futures")
+            case .addon(let id): AppTabManager.shared.title(for: id) ?? ""
             case .agent: lang("Agent")
             case .explore: lang("Explore")
             }
@@ -46,36 +60,53 @@ final class TopTabsRootViewController: WViewController, VisibleContentProviding 
             switch self {
             case .wallet: .wallet
             case .market: .market
+            case .news: .news
+            case .futures: .futures
+            case .addon(let id): id
             case .agent: .agent
             case .explore: .explore
             }
         }
 
-        var menuDescription: String {
+        @MainActor var menuDescription: String {
             switch self {
             case .wallet: lang("View your assets and activity")
             case .market: lang("$perps_explore_market")
-            case .agent: lang("Ask AI and follow the news")
+            case .news: lang("$news_explore")
+            case .futures: lang("$perps_explore_futures")
+            case .addon(let id): AppTabAddons.addon(for: id)?.menuDescription() ?? ""
+            case .agent: lang("PerpsExploreAgentDescription")
             case .explore: lang("$perps_explore_apps")
             }
         }
 
-        var menuIconName: String {
+        @MainActor var menuIcon: UIImage {
             switch self {
-            case .wallet: "TabMenuWallet"
-            case .market: "TabMenuMarket"
-            case .agent: "TabMenuAgent"
-            case .explore: "TabMenuApps"
+            case .wallet: .airBundle("TabMenuWallet")
+            case .market: .airBundle("TabMenuMarket")
+            case .news: .airBundle("TabMenuNews")
+            case .futures: .airBundle("TabMenuFutures")
+            case .addon(let id): AppTabAddons.addon(for: id)?.menuIcon() ?? UIImage()
+            case .agent: .airBundle("TabMenuAgent")
+            case .explore: .airBundle("TabMenuApps")
             }
         }
 
-        var menuAnimationName: String {
+        var menuAnimationName: String? {
             switch self {
+            case .addon: nil
             case .wallet: "tab_menu_wallet"
             case .market: "tab_menu_market"
+            case .news: "tab_menu_news"
+            case .futures: "tab_menu_futures"
             case .agent: "tab_menu_agent"
             case .explore: "tab_menu_explore"
             }
+        }
+
+        /// The Agent's list and News are white, where the other pages show the grouped background
+        var hasPlainBackground: Bool {
+            self == .agent || self == .news
         }
     }
 
@@ -83,19 +114,27 @@ final class TopTabsRootViewController: WViewController, VisibleContentProviding 
         didSet {
             oldValue.onWalletAssetsEditingStateChange = nil
             oldValue.onUpdateStatusChange = nil
+            oldValue.onCardActionHold = nil
+            oldValue.canHoldCardAction = nil
             if isViewLoaded {
                 observeHomeWalletAssetsEditingState()
                 observeHomeUpdateStatus()
+                connectHomeCardActions()
             }
         }
     }
 
     private let walletPage: TopTabsPageViewController
+    private let addonPages: [AppTabId: TopTabsPageViewController]
+    private let futuresPage: TopTabsPageViewController
     private let marketPage: TopTabsPageViewController
+    private let newsPage: TopTabsPageViewController
     private let agentPage: TopTabsPageViewController
     private let explorePage: TopTabsPageViewController
 
     private var pager: WPagerViewController!
+    /// The band under the tabs, faded while they are hidden, see `setNewsChromeProgress`
+    private var navigationBarBackground: UIView?
     /// The pages in the user's tab order; the pager, the segmented control and the side tab bar follow it
     private var pageOrder = TopTabsRootViewController.pageOrder(for: AppTabManager.shared.orderedTabIds)
     private var segmentedControl: WSegmentedControl!
@@ -121,9 +160,11 @@ final class TopTabsRootViewController: WViewController, VisibleContentProviding 
     private var tabControlLeadingConstraint: NSLayoutConstraint?
     private var accountLeadingConstraint: NSLayoutConstraint?
     private var accountTrailingConstraint: NSLayoutConstraint?
-    private var accountButtonPlacement: (isHidden: Bool, isAtStart: Bool, isOnToolbar: Bool, isDragActive: Bool)?
-    /// The account button is being dragged: the tabs leave both ends of the bar free for it to drop on
-    private var isAccountDragActive = false
+    private var accountButtonPlacement: (isHidden: Bool, isAtStart: Bool, isOnToolbar: Bool, isReservedAtStart: Bool?)?
+    private var isAccountDragged = false
+    /// The end of the bar the dragged account button would drop at, which the tabs leave free; nil while it would go
+    /// to the toolbar
+    private var isAccountDropAtStart: Bool?
     /// Lifts the account button for a drag to the toolbar or the bar's other side. It is on the button's container:
     /// the button's menu cancels the recognizers on the button itself as it opens.
     private lazy var accountHoldRecognizer: UILongPressGestureRecognizer = {
@@ -177,6 +218,10 @@ final class TopTabsRootViewController: WViewController, VisibleContentProviding 
         return page(for: selectedPage).contentViewController
     }
 
+    var searchScope: RootSearchScope {
+        AppTabAddons.addon(for: currentTabId)?.search == nil ? .everything : .tab(currentTabId)
+    }
+
     var currentTabId: AppTabId {
         if isShowingStandardSettings {
             return .settings
@@ -184,6 +229,9 @@ final class TopTabsRootViewController: WViewController, VisibleContentProviding 
         return switch selectedPage {
         case .explore: .explore
         case .market: .market
+        case .news: .news
+        case .futures: .futures
+        case .addon(let id): id
         case .agent: .agent
         case .wallet: .wallet
         }
@@ -200,13 +248,15 @@ final class TopTabsRootViewController: WViewController, VisibleContentProviding 
         return page(at: pager.selectedIndex) ?? .wallet
     }
 
-    private static func pageOrder(for ids: [AppTabId]) -> [Page] {
-        let order = ids.compactMap(Page.init(tabId:))
-        return order + Page.allCases.filter { !order.contains($0) }
+    private func pagerIndex(of page: Page) -> Int? {
+        pageOrder.firstIndex(of: page)
     }
 
-    private func pageIndex(of page: Page) -> Int {
-        pageOrder.firstIndex(of: page)!
+    /// The pages of the tabs the user shows, in their order
+    private static func pageOrder(for ids: [AppTabId]) -> [Page] {
+        ids.compactMap(Page.init(tabId:)).filter {
+            $0 != .futures || AppTabManager.shared.isFuturesEnabled
+        }
     }
 
     private func page(at index: Int) -> Page? {
@@ -215,15 +265,17 @@ final class TopTabsRootViewController: WViewController, VisibleContentProviding 
 
     init(searchController: RootSearchToolbarController = RootSearchToolbarController()) {
         self.searchController = searchController
-        let homeVC = HomeVC(
-            rootNavigationStyle: .topTabsNavigationBar,
-            showsActionsRow: WalletActionButtonsSettings.showsActionButtonsRow
-        )
+        let homeVC = HomeVC(rootNavigationStyle: .topTabsNavigationBar)
         self.homeVC = homeVC
         self.walletPage = TopTabsPageViewController { homeVC }
         self.marketPage = TopTabsPageViewController {
             MarketVC(showsLargeTitle: false, usesTopTabsChrome: true)
         }
+        self.newsPage = TopTabsPageViewController { AgentNewsTabVC(userDefaults: .standard) }
+        self.futuresPage = TopTabsPageViewController { PerpsTabVC() }
+        self.addonPages = Dictionary(uniqueKeysWithValues: AppTabAddons.hooks.all.map { addon in
+            (addon.id, TopTabsPageViewController { addon.makePage() })
+        })
         self.agentPage = TopTabsPageViewController {
             AgentThreadListVC(userDefaults: .standard)
         }
@@ -244,7 +296,7 @@ final class TopTabsRootViewController: WViewController, VisibleContentProviding 
         title = activePage.navigationTitle
         view.backgroundColor = .air.groupedBackground
 
-        let pages = [walletPage, marketPage, agentPage, explorePage]
+        let pages = allPages
         AgentHeaderPlatterTransition.installBetweenChats()
         searchController.attach(to: self)
         pages.forEach { page in
@@ -254,8 +306,13 @@ final class TopTabsRootViewController: WViewController, VisibleContentProviding 
             self?.applyChromeInsets(to: controller)
             self?.installAgentBottomBar(from: controller)
         }
+        newsPage.onLoadContent = { [weak self] controller in
+            self?.applyChromeInsets(to: controller)
+            self?.installNewsTab(from: controller)
+        }
         pages.compactMap(\.loadedContentViewController).forEach(applyChromeInsets)
         agentPage.loadedContentViewController.map(installAgentBottomBar)
+        newsPage.loadedContentViewController.map(installNewsTab)
         configurePager()
         configureToolbarPaging()
         observeHomeWalletAssetsEditingState()
@@ -319,7 +376,7 @@ final class TopTabsRootViewController: WViewController, VisibleContentProviding 
             if !accepted { composeHeaderSwap.setActive(false, animated: false) }
             return
         }
-        guard sideTabEdge == nil, selectedPage == .agent, segmentedControl != nil,
+        guard sideTabEdge == nil, selectedPage == .agent || selectedPage == .news, segmentedControl != nil,
               let window = view.window ?? navigationController?.view.window,
               let coordinator = transitionCoordinator, coordinator.isAnimated,
               let chat = coordinator.viewController(forKey: isCollapsing ? .to : .from) as? any AgentChatNavigationHandoff else {
@@ -452,15 +509,48 @@ final class TopTabsRootViewController: WViewController, VisibleContentProviding 
     func applyTabConfiguration(_ orderedIds: [AppTabId]) {
         let order = Self.pageOrder(for: orderedIds)
         guard order != pageOrder else { return }
+        pager?.finishPaging()
+        // The page under Settings, whose tab was hidden there, changes without the screens over it
+        var isPageUnderSettingsReplaced = false
+        if !order.contains(activePage) {
+            if let navigation = sharedMainNavigationController,
+               let settingsIndex = standardSettingsIndex(in: navigation.viewControllers) {
+                // The tab was hidden in Settings, which stays on screen, with its menu, over the wallet's page. The
+                // hidden page's screens leave the stack under it.
+                navigation.setViewControllers([self] + navigation.viewControllers[settingsIndex...], animated: false)
+                sharedNavigationPaths[activePage] = nil
+                activePage = .wallet
+                // The pager leaves the hidden page while it still has it, as its new pages no longer will
+                pager?.select(index: pagerIndex(of: .wallet) ?? 0, animated: false)
+                isPageUnderSettingsReplaced = true
+            } else {
+                if let navigation = sharedMainNavigationController, navigation.presentedViewController != nil {
+                    navigation.dismiss(animated: false)
+                }
+                _ = selectTab(.wallet, animated: false)
+            }
+        }
+        for page in pageOrder where !order.contains(page) {
+            if case .addon = page { sharedNavigationPaths[page] = nil }
+        }
+        if pageOrder.contains(.futures), !order.contains(.futures) {
+            sharedNavigationPaths[.futures] = nil
+            sharedNavigationPaths = sharedNavigationPaths.mapValues { path in
+                Array(path.prefix { !($0 is PerpsMarketVC || $0 is PerpsPositionVC) })
+            }
+        }
         pageOrder = order
         guard isViewLoaded, let pager, let segmentedControl else { return }
-        let items = segmentedControl.model.items
+        if isPageUnderSettingsReplaced {
+            segmentedControl.model.selection = .init(item1: activePage.tabId.rawValue)
+        }
+        let items = makeTabItems()
         segmentedControl.model.setItems(order.compactMap { page in
             items.first { $0.id == page.tabId.rawValue }
         })
-        pager.reorderPages(order.map(\.tabId.rawValue))
+        pager.setPages(makePagerPages())
         segmentedControl.setPagingProgress(CGFloat(pager.selectedIndex))
-        updateAgentBottomBar(committedIndex: pager.committedIndex)
+        updateBottomBar(committedIndex: pager.committedIndex)
         updateSideTabBarOrder()
     }
 
@@ -552,10 +642,14 @@ final class TopTabsRootViewController: WViewController, VisibleContentProviding 
         switch id {
         case .wallet: page = .wallet
         case .market: page = .market
+        case .news: page = .news
+        case .futures: page = .futures
         case .agent: page = .agent
         case .explore: page = .explore
+        case let id where addonPages[id] != nil: page = .addon(id)
         default: return false
         }
+        guard let index = pagerIndex(of: page) else { return false }
         if page != activePage {
             discardSearch()
             captureSharedNavigationPath(for: activePage)
@@ -566,7 +660,6 @@ final class TopTabsRootViewController: WViewController, VisibleContentProviding 
         if popToRoot {
             sharedNavigationPaths[page] = []
         }
-        let index = pageIndex(of: page)
         if animated, index != pager.selectedIndex {
             segmentedControl.beginSelectionScroll(toItemId: id.rawValue)
         }
@@ -576,42 +669,66 @@ final class TopTabsRootViewController: WViewController, VisibleContentProviding 
         return true
     }
 
+    /// Pushes the news's discussion over the News tab
     func showAgentNewsChat(_ controller: UIViewController) {
-        guard AppTabManager.shared.contains(.agent) else {
-            presentHiddenTab(.agent, topViewController() ?? self, { _ in [controller] })
+        guard AppTabManager.shared.contains(.news) else {
+            presentHiddenTab(.news, topViewController() ?? self, { _ in [controller] })
             return
         }
         discardSearch()
-        selectTab(.agent, popToRoot: true, animated: false)
+        selectTab(.news, popToRoot: true, animated: false)
         sharedMainNavigationController?.pushViewController(
             controller, animated: sharedMainNavigationController?.viewIfLoaded?.window != nil
         )
     }
 
+    /// Opens the News tab at the digest
     func showAgentNewsFeed(digestId: String) {
-        guard AppTabManager.shared.contains(.agent) else {
+        guard AppTabManager.shared.contains(.news) else {
+            presentHiddenTab(.news, topViewController() ?? self) { root in
+                (root as? AgentNewsTabVC)?.openNewsDigest(id: digestId)
+                return []
+            }
+            return
+        }
+        discardSearch()
+        selectTab(.news, popToRoot: true, animated: false)
+        (newsPage.contentViewController as? AgentNewsTabVC)?.openNewsDigest(id: digestId)
+    }
+
+    /// Asks over what shows, as the settings, whether to call an operator, and on Call takes the user to the Agent's
+    /// list, which calls one. With `screenshot` it asks whether to report a problem, and over a screen presented above
+    /// the root the list comes over that screen, which stays.
+    func showAgentSupportRequest(screenshot: UIImage? = nil) {
+        let isOverPresentedScreen = screenshot != nil && presentedViewController != nil
+        AgentThreadListVC.confirmSupportRequest(over: topViewController() ?? self, screenshot: screenshot) {
+            [weak self] attachedScreenshot in
+            self?.openAgentSupportRequest(isOverPresentedScreen: isOverPresentedScreen, screenshot: attachedScreenshot)
+        }
+    }
+
+    private func openAgentSupportRequest(isOverPresentedScreen: Bool, screenshot: UIImage?) {
+        guard AppTabManager.shared.contains(.agent), !isOverPresentedScreen else {
             presentHiddenTab(.agent, topViewController() ?? self) { root in
-                let list = root as! AgentThreadListVC
-                return [list.makeNewsFeedViewController(requestedDigestId: digestId)]
+                (root as? AgentThreadListVC)?.requestSupport(screenshot: screenshot)
+                return []
             }
             return
         }
         discardSearch()
         selectTab(.agent, popToRoot: true, animated: false)
-        guard let list = agentPage.contentViewController as? AgentThreadListVC else { return }
-        sharedMainNavigationController?.pushViewController(
-            list.makeNewsFeedViewController(requestedDigestId: digestId),
-            animated: sharedMainNavigationController?.viewIfLoaded?.window != nil
-        )
+        (agentPage.contentViewController as? AgentThreadListVC)?.requestSupport(screenshot: screenshot)
     }
 
     func showAgent(query: String?, entryPoint: ApiAgentV2EntryPoint?) {
+        let makeChat = { AgentEntryPoint.makeNewChatViewController(query: query, entryPoint: entryPoint) }
+        guard AppTabManager.shared.contains(.agent) else {
+            presentHiddenTab(.agent, topViewController() ?? self, { _ in [makeChat()] })
+            return
+        }
         discardSearch()
         selectTab(.agent, popToRoot: true, animated: false)
-        sharedMainNavigationController?.pushViewController(
-            AgentEntryPoint.makeNewChatViewController(query: query, entryPoint: entryPoint),
-            animated: true
-        )
+        sharedMainNavigationController?.pushViewController(makeChat(), animated: true)
     }
 
     func switchToHome(popToRoot: Bool, shouldPreserveSelectedTab: Bool = false) {
@@ -664,8 +781,14 @@ final class TopTabsRootViewController: WViewController, VisibleContentProviding 
         page(for: selectedPage).scrollToTop(animated: true)
     }
 
-    private func configurePager() {
-        let itemsInDefaultOrder = [
+    private func makePagerPages() -> [WPagerViewController.Page] {
+        pageOrder.map { page in
+            .init(id: page.tabId.rawValue, makeViewController: { [unowned self] in self.page(for: page) })
+        }
+    }
+
+    private func makeTabItems() -> [SegmentedControlItem] {
+        [
             SegmentedControlItem(
                 id: AppTabId.wallet.rawValue,
                 title: lang("Wallet"),
@@ -681,6 +804,29 @@ final class TopTabsRootViewController: WViewController, VisibleContentProviding 
                 viewController: marketPage
             ),
             SegmentedControlItem(
+                id: AppTabId.news.rawValue,
+                title: lang("News"),
+                isDeletable: false,
+                accessibilityIdentifier: "tab_news",
+                viewController: newsPage
+            ),
+            SegmentedControlItem(
+                id: AppTabId.futures.rawValue,
+                title: lang("Futures"),
+                isDeletable: false,
+                accessibilityIdentifier: "tab_futures",
+                viewController: futuresPage
+            ),
+        ] + addonPages.keys.sorted { $0.rawValue < $1.rawValue }.map { id in
+            SegmentedControlItem(
+                id: id.rawValue,
+                title: AppTabManager.shared.title(for: id) ?? "",
+                isDeletable: false,
+                accessibilityIdentifier: "tab_\(id.rawValue)",
+                viewController: addonPages[id]!
+            )
+        } + [
+            SegmentedControlItem(
                 id: AppTabId.agent.rawValue,
                 title: lang("Agent"),
                 isDeletable: false,
@@ -695,6 +841,10 @@ final class TopTabsRootViewController: WViewController, VisibleContentProviding 
                 viewController: explorePage
             ),
         ]
+    }
+
+    private func configurePager() {
+        let itemsInDefaultOrder = makeTabItems()
         let items = pageOrder.compactMap { page in
             itemsInDefaultOrder.first { $0.id == page.tabId.rawValue }
         }
@@ -713,36 +863,16 @@ final class TopTabsRootViewController: WViewController, VisibleContentProviding 
         self.segmentedControl = segmentedControl
         segmentedControl.translatesAutoresizingMaskIntoConstraints = false
         segmentedControl.longPressContextMenuAccessibilityLabel = lang("Tabs")
-        segmentedControl.longPressContextMenuProvider = SegmentedControlContextMenuProvider { [weak self, weak model] in
-            let pages = (model?.items ?? []).compactMap { item in
-                Page.allCases.first { $0.tabId.rawValue == item.id }
-            }
-            // Reduced motion and turned-off animations keep the static icons
-            let areIconsAnimated = AppStorageHelper.animations && !UIAccessibility.isReduceMotionEnabled
-            var menuOrder = pages
-            return ContextMenuConfiguration(
-                rootPage: ContextMenuPage(items: pages.map { page in
-                    .action(ContextMenuAction(
-                        id: "tab_menu_\(page.tabId.rawValue)",
-                        title: page.navigationTitle,
-                        subtitle: page.menuDescription,
-                        icon: .image(UIImage.airBundle(page.menuIconName), renderingMode: .template),
-                        handler: { [weak self] in
-                            guard let self, self.segmentedControl.model.items.contains(where: {
-                                $0.id == page.tabId.rawValue
-                            }) else { return }
-                            let isSelected = self.pager.selectedIndex == self.pageIndex(of: page)
-                            self.selectTab(page.tabId)
-                            if isSelected { self.segmentedControl.centerSelectedItem(animated: true) }
-                        },
-                        animatedIcon: {
-                            areIconsAnimated ? ContextMenuStickerIconView(animationName: page.menuAnimationName) : nil
-                        }
-                    ))
-                }, onReorder: { sourceIndex, destinationIndex in
-                    menuOrder.insert(menuOrder.remove(at: sourceIndex), at: destinationIndex)
-                    self?.reorderTabs(menuOrder.map(\.tabId))
-                }),
+        segmentedControl.longPressContextMenuProvider = SegmentedControlContextMenuProvider { [weak self] in
+            ContextMenuConfiguration(
+                rootPage: AppTabsArranger.makeTabsMenuPage(canHideTabs: false) { [weak self] tabId in
+                    guard let self, let page = Page(tabId: tabId),
+                          self.segmentedControl.model.items.contains(where: { $0.id == tabId.rawValue })
+                    else { return }
+                    let isSelected = pager.selectedIndex == pagerIndex(of: page)
+                    selectTab(tabId)
+                    if isSelected { self.segmentedControl.centerSelectedItem(animated: true) }
+                },
                 backdrop: .none,
                 popoverUsesSourceViewBounds: true,
                 popoverDisablesInteractiveDismissal: true,
@@ -753,29 +883,25 @@ final class TopTabsRootViewController: WViewController, VisibleContentProviding 
             self?.selectTab(AppTabId(item.id))
         }
 
-        let initialIndex = pageIndex(of: activePage)
-        let pager = WPagerViewController(pages: pageOrder.map { page in
-            .init(id: page.tabId.rawValue, makeViewController: { [unowned self] in self.page(for: page) })
-        }, selectedIndex: initialIndex, preloadsPages: true)
+        let initialIndex = pagerIndex(of: activePage) ?? 0
+        let pager = WPagerViewController(pages: makePagerPages(), selectedIndex: initialIndex, preloadsPages: true)
         self.pager = pager
         segmentedControl.setPagingProgress(CGFloat(initialIndex))
         pager.onProgressChanged = { [weak self] progress in
             guard let self else { return }
             self.segmentedControl.setPagingProgress(progress.logicalOffset)
-            let agent = self.pageIndex(of: .agent)
-            if progress.source == agent, progress.destination != agent {
-                self.updateAgentPaging(agentShare: 1 - progress.fraction, neighbor: self.page(at: progress.destination))
-            } else if progress.destination == agent, progress.source != agent {
-                self.updateAgentPaging(agentShare: progress.fraction, neighbor: self.page(at: progress.source))
-            } else {
-                self.updateAgentPaging(agentShare: progress.source == agent ? 1 : 0, neighbor: nil)
-            }
+            self.updateNewsPagingVisibility(progress)
+            self.updatePlainPaging(
+                source: self.page(at: progress.source),
+                destination: self.page(at: progress.destination),
+                fraction: progress.fraction
+            )
         }
         pager.onSelectionChanged = { [weak self] index in
             self?.pagerDidSelect(index)
         }
         pager.onCommittedIndexChanged = { [weak self] index in
-            self?.updateAgentBottomBar(committedIndex: index)
+            self?.updateBottomBar(committedIndex: index)
         }
         addChild(pager)
         view.addStretchedToBounds(subview: pager.view)
@@ -785,7 +911,7 @@ final class TopTabsRootViewController: WViewController, VisibleContentProviding 
 
     private func configureNavigationBarHeader(segmentedControl: WSegmentedControl) {
         configureNavigationItemWithTransparentBackground()
-        addCustomNavigationBarBackground(color: .clear)
+        navigationBarBackground = addCustomNavigationBarBackground(color: .clear)
 
         accountSwitcherButton.configure(account: AccountStore.account)
         accountSwitcherButton.addTarget(self, action: #selector(openSettings), for: .touchUpInside)
@@ -801,18 +927,29 @@ final class TopTabsRootViewController: WViewController, VisibleContentProviding 
         searchController.topAccountFrameProvider = { [weak self] isAtStart in
             self?.getTopAccountFrame(isAtStart: isAtStart)
         }
+        searchController.topBarFrameProvider = { [weak self] in
+            self?.getTopTabsFrame()
+        }
         searchController.onTopAccountHeldChange = { [weak self] isHeld in
             self?.accountSwitcherButton.alpha = isHeld ? 0 : 1
         }
-        searchController.onTopAccountDragActiveChange = { [weak self] isActive in
-            guard let self, isAccountDragActive != isActive else { return }
-            isAccountDragActive = isActive
+        searchController.onTopAccountDragChange = { [weak self] isActive, isAtStart in
+            guard let self else { return }
+            let side = isActive ? isAtStart : nil
+            guard isAccountDragged != isActive || isAccountDropAtStart != side else { return }
+            isAccountDragged = isActive
+            isAccountDropAtStart = side
             updateAccountButtonPlacement(animated: true)
         }
         searchController.onWillLiftAccounts = { [weak self] in
             self?.accountSwitcherMenuInteraction?.cancelActivationGesture()
             self?.accountSwitcherMenuInteraction?.dismiss()
         }
+        searchController.cardRowProvider = { [weak self] in
+            guard let self, selectedPage == .wallet else { return nil }
+            return homeVC.cardActionsRow
+        }
+        connectHomeCardActions()
         tabControlContainer.backgroundColor = .clear
         tabControlContainer.translatesAutoresizingMaskIntoConstraints = false
         let contentView: UIView
@@ -933,7 +1070,7 @@ final class TopTabsRootViewController: WViewController, VisibleContentProviding 
                 view.addSubview(bar)
             }
             (sideTabBar as? WVerticalTabBar)?.isOnLeftEdge = edge == .left
-            (sideTabBar as? WVerticalTabBar)?.select(pageIndex(of: selectedPage), animated: false)
+            (sideTabBar as? WVerticalTabBar)?.select(pagerIndex(of: selectedPage) ?? 0, animated: false)
             NSLayoutConstraint.deactivate(horizontalHeaderConstraints)
             accountSwitcherButton.removeFromSuperview()
             accountSwitcherButton.translatesAutoresizingMaskIntoConstraints = false
@@ -970,8 +1107,12 @@ final class TopTabsRootViewController: WViewController, VisibleContentProviding 
             NSLayoutConstraint.activate(horizontalHeaderConstraints)
         }
         segmentedControl.accessibilityElementsHidden = edge != nil
-        [walletPage, marketPage, agentPage, explorePage].compactMap(\.loadedContentViewController).forEach(applyChromeInsets)
+        allPages.compactMap(\.loadedContentViewController).forEach(applyChromeInsets)
+        // Beside the content the tabs stay, so News brings back the ones it hid
+        (newsPage.loadedContentViewController as? AgentNewsTabVC)?.expandChrome()
+        newsPage.loadedContentViewController?.viewIfLoaded?.setNeedsLayout()
         agentPage.loadedContentViewController.map(installAgentBottomBar)
+        updateBottomBar(committedIndex: pager?.committedIndex ?? pagerIndex(of: selectedPage) ?? 0)
         updateHomeWalletAssetsNavigationChrome()
         updateRootChromeVisibilityForSelectedPage()
     }
@@ -1023,18 +1164,35 @@ final class TopTabsRootViewController: WViewController, VisibleContentProviding 
         searchController.searchToolbar.accountsButton.setUpdateStatus(homeVC.updateStatus, animated: false)
     }
 
+    /// A held action under the card lifts off it as the toolbar's buttons do
+    private func connectHomeCardActions() {
+        homeVC.onCardActionHold = { [weak self] state, point, item, makeStandIn, opensMenu in
+            self?.searchController.toolbarEditor.handleCardRowHold(
+                state: state,
+                point: point,
+                item: item,
+                makeStandIn: makeStandIn,
+                opensMenu: opensMenu
+            )
+        }
+        homeVC.canHoldCardAction = { [weak self] in
+            guard let searchController = self?.searchController else { return false }
+            return !searchController.toolbarEditor.isDragging && searchController.canEditCardRow
+        }
+    }
+
     private func updateAccountButtonPlacement(animated: Bool) {
         let configuration = ToolbarSettings.configuration()
         let movedToToolbar = configuration.showsAccounts
         let isAtStart = configuration.isAccountsAtStart
         let isHidden = movedToToolbar
             || (sideTabEdge != nil && homeVC.walletAssetsEditingNavigator?.state.editingState != nil)
-        let isDragActive = isAccountDragActive
+        let isReservedAtStart = isAccountDragged ? isAccountDropAtStart : movedToToolbar ? nil : isAtStart
         guard accountButtonPlacement?.isHidden != isHidden || accountButtonPlacement?.isAtStart != isAtStart
             || accountButtonPlacement?.isOnToolbar != movedToToolbar
-            || accountButtonPlacement?.isDragActive != isDragActive else { return }
+            || accountButtonPlacement?.isReservedAtStart != isReservedAtStart else { return }
         let hasSideChanged = accountButtonPlacement.map { $0.isAtStart != isAtStart } ?? isAtStart
-        accountButtonPlacement = (isHidden, isAtStart, movedToToolbar, isDragActive)
+        accountButtonPlacement = (isHidden, isAtStart, movedToToolbar, isReservedAtStart)
         let animationID = UUID()
         accountVisibilityAnimationID = animationID
         tabControlContainer.layoutIfNeeded()
@@ -1055,8 +1213,8 @@ final class TopTabsRootViewController: WViewController, VisibleContentProviding 
         }
         sideTabTopConstraint?.constant = movedToToolbar ? -48 : 12
         let reserve = topTabsNavigationBarHeight + topTabsNavigationBarSpacing
-        tabControlLeadingConstraint?.constant = isDragActive || (!movedToToolbar && isAtStart) ? reserve : 0
-        tabControlTrailingConstraint?.constant = isDragActive || (!movedToToolbar && !isAtStart) ? -reserve : 0
+        tabControlLeadingConstraint?.constant = isReservedAtStart == true ? reserve : 0
+        tabControlTrailingConstraint?.constant = isReservedAtStart == false ? -reserve : 0
         accountSwitcherButton.isHidden = false
         accountSwitcherButton.isUserInteractionEnabled = !isHidden
         accountSwitcherButton.accessibilityElementsHidden = isHidden
@@ -1090,6 +1248,14 @@ final class TopTabsRootViewController: WViewController, VisibleContentProviding 
         )
     }
 
+    /// The tabs where they stand on screen, also while they make room for the account button, in window coordinates
+    private func getTopTabsFrame() -> CGRect? {
+        guard sideTabEdge == nil, !isSearchVisible, let superview = segmentedControl.superview,
+              segmentedControl.window != nil, navigationItem.titleView === tabControlContainer else { return nil }
+        let frame = segmentedControl.layer.presentation()?.frame ?? segmentedControl.frame
+        return superview.convert(frame, to: nil)
+    }
+
     @objc private func handleAccountHold(_ recognizer: UILongPressGestureRecognizer) {
         searchController.toolbarEditor.handleTopAccountHold(
             recognizer,
@@ -1102,6 +1268,40 @@ final class TopTabsRootViewController: WViewController, VisibleContentProviding 
         searchController.updatePresentation()
     }
 
+    private var allPages: [TopTabsPageViewController] {
+        [walletPage, marketPage, newsPage, futuresPage] + Page.allCases.compactMap { page in
+            if case .addon(let id) = page { addonPages[id] } else { nil }
+        } + [agentPage, explorePage]
+    }
+
+    /// News's header rises into the tabs' place while its posts scroll down, and its scroll button stands in the
+    /// toolbar's row, beside the search circle
+    private func installNewsTab(from controller: UIViewController) {
+        guard let news = controller as? AgentNewsTabVC else { return }
+        news.collapsedHeaderLift = topTabsNavigationBarHeight + topTabsNavigationBarSpacing
+        news.onChromeProgressChange = { [weak self] progress, isSettling in
+            self?.setNewsChromeProgress(progress, isSettling: isSettling) ?? 0
+        }
+        news.getToolbarTopInWindow = { [weak self] in
+            guard let self, sideTabEdge == nil else { return nil }
+            return searchController.getToolbarTopInWindow()
+        }
+        // Beside the side tabs the shared bar is hidden, and the header stands where a pushed screen's bar holds its
+        // items: without a status bar that bar keeps the native 24 pt top margin, its items' line 24 pt below its top
+        news.getHeaderLineInWindow = { [weak self] in
+            guard let self, sideTabEdge != nil, let container = navigationController?.view,
+                  let window = container.window else { return nil }
+            let barTop = max(container.safeAreaInsets.top, 24)
+            return container.convert(CGPoint(x: 0, y: barTop + 24), to: window).y
+        }
+        // The scroll button stands in the toolbar's row outside the sliding pages, so it stays put while they page
+        news.setPagedAway(selectedPage != .news)
+        searchController.hostNewsScrollButton(news.makeToolbarScrollButton())
+        updatePlainPaging(source: selectedPage, destination: selectedPage, fraction: 1)
+        // A launch on News folds the toolbar at once, as the pager reports no first index
+        updateBottomBar(committedIndex: pager?.committedIndex ?? pagerIndex(of: selectedPage) ?? 0)
+    }
+
     private func installAgentBottomBar(from controller: UIViewController) {
         guard let list = controller as? AgentThreadListVC else { return }
         list.presentComposedChat = { [weak self] chat in self?.presentComposedChat(chat) ?? false }
@@ -1111,31 +1311,91 @@ final class TopTabsRootViewController: WViewController, VisibleContentProviding 
         if isBarHostedInToolbar {
             searchController.agentBar.install(list.bottomBar)
         }
-        updateAgentPaging(agentShare: selectedPage == .agent ? 1 : 0, neighbor: nil)
-        updateAgentBottomBar(committedIndex: pager?.committedIndex ?? pageIndex(of: selectedPage))
+        updatePlainPaging(source: selectedPage, destination: selectedPage, fraction: 1)
+        updateBottomBar(committedIndex: pager?.committedIndex ?? pagerIndex(of: selectedPage) ?? 0)
     }
 
-    /// The Agent tab's bar grows out of the toolbar once paging commits to the Agent tab, and goes back into it once
-    /// paging commits elsewhere: as with Telegram's bars, nothing changes while the finger holds the pages
-    private func updateAgentBottomBar(committedIndex: Int) {
-        let isAgent = committedIndex == pageIndex(of: .agent)
+    /// Once paging commits to the Agent tab, its bar grows out of the toolbar, and on News the toolbar folds into its
+    /// search circle, beside which News's scroll button stands. They go back once paging commits elsewhere: as with
+    /// Telegram's bars, nothing changes while the finger holds the pages.
+    private func updateBottomBar(committedIndex: Int) {
+        let isAgent = committedIndex == pagerIndex(of: .agent)
+        let isNews = committedIndex == pagerIndex(of: .news)
+        if !isNews {
+            (newsPage.loadedContentViewController as? AgentNewsTabVC)?.expandChrome()
+        }
         searchController.agentBar.isAvailable = true
+        // News's scroll button, while it shows, takes the toolbar's trailing buttons' place as they fold, and gives
+        // it back as they unfold
+        let news = newsPage.loadedContentViewController as? AgentNewsTabVC
+        searchController.agentBar.isTrailingPlaceKept = news?.isScrollButtonWanted == true
         searchController.agentBar.setMorphProgress(sideTabEdge == nil && isAgent ? 1 : 0)
+        // Beside the content the toolbar is a column, which folds as the row does
+        searchController.setSearchCircleOnly(isNews)
     }
 
-    /// The Agent tab's white background fades in with paging on both the Agent list and the page beside it, so the two
-    /// screens change color together.
+    /// The tabs rise out of sight as far as `progress` goes, 1 for hidden, while News's posts scroll down, as Threads
+    /// hides its bars, and come back as they scroll up. The toolbar stays. The tabs stay too while they are beside the
+    /// content. Returns how far they have gone. A settling change is animated, the rest follows the user's finger.
     ///
-    /// `agentShare` is how much of the transition the Agent tab occupies; `neighbor` is the other page in it.
-    private func updateAgentPaging(agentShare: CGFloat, neighbor: Page?) {
-        let share = min(1, max(0, agentShare))
+    /// News's header rises into the bar's place, so the bar lets its touches through to the header once the tabs are
+    /// mostly gone, and the band under the tabs, which would blur the header, fades with them.
+    private func setNewsChromeProgress(_ progress: CGFloat, isSettling: Bool) -> CGFloat {
+        let progress = sideTabEdge == nil && selectedPage == .news ? progress : 0
+        let lift = (topTabsNavigationBarHeight + topTabsNavigationBarSpacing) * progress
+        let changes = {
+            self.tabControlContainer.transform = CGAffineTransform(translationX: 0, y: -lift)
+            self.tabControlContainer.alpha = 1 - progress
+            self.navigationBarBackground?.alpha = 1 - progress
+        }
+        navigationController?.navigationBar.isUserInteractionEnabled = progress < 0.5
+        guard isSettling, view.window != nil, !UIAccessibility.isReduceMotionEnabled else {
+            changes()
+            return progress
+        }
+        GlassMotion.transition.animate(animations: changes)
+        return progress
+    }
+
+    private func updateNewsPagingVisibility(_ progress: WPagerViewController.Progress) {
+        guard let news = newsPage.loadedContentViewController as? AgentNewsTabVC,
+              let newsIndex = pagerIndex(of: .news) else { return }
+        let showsNews = (progress.source == newsIndex && progress.fraction < 1)
+            || (progress.destination == newsIndex && progress.fraction > 0)
+        news.setPagedAway(!showsNews)
+    }
+
+    /// The white pages, the Agent's list and News, fade their background in with paging on them and on the grouped page
+    /// beside them, so the two screens change color together. Two white pages side by side stay white.
+    ///
+    /// `fraction` is how far paging has gone from `source` to `destination`.
+    private func updatePlainPaging(source: Page?, destination: Page?, fraction: CGFloat) {
+        let fraction = min(1, max(0, fraction))
+        var shares: [Page: CGFloat] = [:]
+        if let source, source.hasPlainBackground {
+            shares[source] = destination?.hasPlainBackground == true || source == destination ? 1 : 1 - fraction
+        }
+        if let destination, destination.hasPlainBackground, destination != source {
+            shares[destination] = source?.hasPlainBackground == true ? 1 : fraction
+        }
         let list = agentPage.loadedContentViewController as? AgentThreadListVC
-        list?.setTabTransitionProgress(share)
-        for page in [Page.wallet, .market, .explore] {
-            let tintShare: CGFloat? = page == neighbor && share > 0 && list != nil ? share : nil
+        let news = newsPage.loadedContentViewController as? AgentNewsTabVC
+        list?.setTabTransitionProgress(shares[.agent] ?? 0)
+        news?.setTabTransitionProgress(shares[.news] ?? 0)
+        // The grouped page in the transition takes the white page's color as far as the white page has come
+        let plain = [source, destination].compactMap { $0 }.first { $0.hasPlainBackground }
+        let neighbor = [source, destination].compactMap { $0 }.first { !$0.hasPlainBackground }
+        let share = plain.flatMap { shares[$0] } ?? 0
+        let getColor: ((CGFloat) -> UIColor)? = switch plain {
+        case .agent: list.map { list in { list.getBackgroundColor(for: $0) } }
+        case .news: news.map { news in { news.getBackgroundColor(for: $0) } }
+        default: nil
+        }
+        for page in Page.allCases where !page.hasPlainBackground {
+            let tintShare: CGFloat? = page == neighbor && share > 0 && getColor != nil ? share : nil
             guard appliedPageTintShares[page] != tintShare else { continue }
             appliedPageTintShares[page] = tintShare
-            tintPageBackground(self.page(for: page), with: tintShare.flatMap { list?.getBackgroundColor(for: $0) })
+            tintPageBackground(self.page(for: page), with: tintShare.flatMap { getColor?($0) })
         }
     }
 
@@ -1261,7 +1521,11 @@ final class TopTabsRootViewController: WViewController, VisibleContentProviding 
                 && !searchController.searchToolbar.isHidden
                 && !composeHeaderSwap.isActive
         }
-        pager.setAdditionalPagingGestureView(searchController.searchToolbar, isEnabled: isPagingEnabled)
+        pager.setAdditionalPagingGestureView(
+            searchController.searchToolbar,
+            allowsPagingFromInactiveTextInput: true,
+            isEnabled: isPagingEnabled
+        )
         pager.setForwardNavigation(in: sharedMainNavigationController?.view ?? view, allowsEdgeNavigation: true, beginTransition: { [weak self] in
             guard let self, let navigationController = sharedMainNavigationController else { return nil }
             let settings = standardSettingsRootViewController ?? SettingsVC()
@@ -1290,7 +1554,7 @@ final class TopTabsRootViewController: WViewController, VisibleContentProviding 
     }
 
     private func installSettingsMorph() {
-        guard #available(iOS 26, *), let navigationController = sharedMainNavigationController else { return }
+        guard #available(iOS 26.1, *), let navigationController = sharedMainNavigationController else { return }
         let bar = navigationController.navigationBar
         if settingsMorphPressRecognizer.view !== bar {
             bar.addGestureRecognizer(settingsMorphPressRecognizer)
@@ -1438,7 +1702,7 @@ final class TopTabsRootViewController: WViewController, VisibleContentProviding 
             sharedMainNavigationController.viewIfLoaded?.layoutIfNeeded()
         }
 
-        for page in [Page.wallet, .market, .agent, .explore] {
+        for page in Page.allCases {
             guard let path = sharedNavigationPaths[page],
                   let settingsIndex = standardSettingsIndex(in: path) else {
                 continue
@@ -1478,9 +1742,11 @@ final class TopTabsRootViewController: WViewController, VisibleContentProviding 
         return switch id {
         case .wallet: walletPage
         case .market: marketPage
+        case .news: newsPage
+        case .futures: futuresPage
         case .agent: agentPage
         case .explore: explorePage
-        default: nil
+        default: addonPages[id]
         }
     }
 
@@ -1488,8 +1754,11 @@ final class TopTabsRootViewController: WViewController, VisibleContentProviding 
         return switch id {
         case .wallet: .wallet
         case .market: .market
+        case .news: .news
+        case .futures: .futures
         case .agent: .agent
         case .explore: .explore
+        case let id where addonPages[id] != nil: .addon(id)
         default: nil
         }
     }
@@ -1498,6 +1767,9 @@ final class TopTabsRootViewController: WViewController, VisibleContentProviding 
         return switch page {
         case .wallet: walletPage
         case .market: marketPage
+        case .news: newsPage
+        case .futures: futuresPage
+        case .addon(let id): addonPages[id]!
         case .agent: agentPage
         case .explore: explorePage
         }
@@ -1508,10 +1780,12 @@ extension TopTabsRootViewController {
     private func pagerDidSelect(_ index: Int) {
         segmentedControl.setPagingProgress(CGFloat(index))
         segmentedControl.endSelectionScroll()
-        updateAgentPaging(agentShare: index == pageIndex(of: .agent) ? 1 : 0, neighbor: nil)
-        updateAgentBottomBar(committedIndex: index)
         let page = selectedPage
-        if #available(iOS 26.0, *) { (sideTabBar as? WVerticalTabBar)?.select(pageIndex(of: page)) }
+        // A nonanimated selection settles without reporting paging progress.
+        (newsPage.loadedContentViewController as? AgentNewsTabVC)?.setPagedAway(page != .news)
+        updatePlainPaging(source: page, destination: page, fraction: 1)
+        updateBottomBar(committedIndex: index)
+        if #available(iOS 26.0, *) { (sideTabBar as? WVerticalTabBar)?.select(index) }
         if page != activePage {
             captureSharedNavigationPath(for: activePage)
             activePage = page
@@ -1608,16 +1882,17 @@ extension TopTabsRootViewController: RootSearchToolbarHost {
 
     var searchNavigationController: WNavigationController? { sharedMainNavigationController }
     var searchRootContentControllers: [UIViewController] {
-        [walletPage, marketPage, agentPage, explorePage].compactMap(\.loadedContentViewController)
+        allPages.compactMap(\.loadedContentViewController)
     }
     var searchEditingNavigator: NftsEditingNavigator? {
         selectedPage == .wallet ? homeVC.walletAssetsEditingNavigator : nil
     }
     var showsRootSearchToolbar: Bool { true }
     var canFloatPromotions: Bool { true }
-    /// The Agent tab's question field and suggestions take the banners' place there
+    /// The Agent tab's question field and suggestions take the banners' place there, and News keeps its bottom free for
+    /// its posts
     var promotionOverlayContentControllers: [UIViewController] {
-        [walletPage, marketPage, explorePage].compactMap(\.loadedContentViewController)
+        [walletPage, marketPage, futuresPage, explorePage].compactMap(\.loadedContentViewController)
     }
 
     func agentQuestionEditingDidChange(_ isEditing: Bool) {

@@ -1,18 +1,26 @@
-import type { ApiAccountAny, ApiActivity, ApiChain, ApiSwapActivity, ApiSwapHistoryItem } from '../types';
+import type {
+  ApiAccountAny, ApiActivity, ApiChain, ApiPerpsEnrichActivitiesResult, ApiSwapActivity, ApiSwapHistoryItem,
+} from '../types';
+import type { PerpsDepositSource } from './activities/swapReconciler';
+import { TOKEN_ADDRESS_FORMAT_BY_CHAIN } from '../types/misc';
 
 import { SWAP_API_VERSION, TONCOIN } from '../../config';
 import { throwIfAborted } from '../../util/abortSignal';
 import { parseAccountId } from '../../util/account';
-import { buildBackendSwapId, getActivityTokenSlugs, parseTxId } from '../../util/activities';
-import { getIsSupportedChain, getOrderedAccountChains, getSlugsSupportingCexSwap } from '../../util/chain';
-import { unique } from '../../util/iteratees';
+import { buildBackendSwapId, getActivityTokenIds, parseTxId } from '../../util/activities';
+import { getOrderedAccountChains, getTokenIdsSupportingCexSwap } from '../../util/chain';
+import { omitUndefined, unique } from '../../util/iteratees';
+import legacyTokenIds from '../../util/legacyTokenIds.json';
 import { logDebugError } from '../../util/logs';
-import { findNativeToken, getChainBySlug } from '../../util/tokens';
-import { projectSwapActivities } from './activities/swapReconciler';
+import { getRelayableCexDepositHash } from '../../util/swap/cexDepositFee';
+import { buildTokenId, parseTokenId } from '../../util/tokenId';
+import { getChainByTokenId } from '../../util/tokens';
+import { getPerpsWallet } from '../methods/perps';
+import { labelPerpsDepositActivities, projectSwapActivities } from './activities/swapReconciler';
 import { fetchStoredAccount } from './accounts';
 import { callBackendGet, callBackendPost } from './backend';
 import { getBackendConfigCache } from './cache';
-import { buildTokenSlug, getTokenByAddress, getTokenBySlug } from './tokens';
+import { getTokenByAddress, getTokenById } from './tokens';
 
 type SwapHistoryAddressByChain = Partial<Record<ApiChain, string>>;
 
@@ -91,53 +99,90 @@ export async function swapGetHistoryItem(
 }
 
 export function swapItemToActivity(swap: ApiSwapHistoryItem, chain?: ApiChain): ApiSwapActivity {
+  const from = getSwapItemTokenId(swap.from, chain);
+
   return {
     ...swap,
     id: buildBackendSwapId(swap.id),
     kind: 'swap',
-    from: getSwapItemSlug(swap.from, chain),
-    to: getSwapItemSlug(swap.to, chain),
-    shouldLoadDetails: !swap.cex,
+    from,
+    to: getSwapItemTokenId(swap.to, chain),
+    shouldLoadDetails: !swap.cex || Boolean(getRelayableCexDepositHash({ ...swap, from })),
+    // The swap kept for a Futures deposit never shows, also where a platform stores it without the SDK's projection
+    ...(swap.perpsDeposit && { shouldHide: true }),
   };
 }
 
-// FIXME: TON renaming
-export function getSwapItemSlug(asset: string, legacyChain?: ApiChain) {
-  if (asset === 'TON' || asset === TONCOIN.symbol) {
-    return TONCOIN.slug;
+export function getSwapItemTokenId(asset: string, legacyChain?: ApiChain) {
+  if (parseTokenId(asset)) return asset;
+  if (asset === 'TON' || asset === TONCOIN.symbol) return TONCOIN.tokenId;
+  if (legacyChain && TOKEN_ADDRESS_FORMAT_BY_CHAIN[legacyChain]) {
+    try {
+      return buildTokenId(legacyChain, asset);
+    } catch {
+      // The legacy CEX wire can carry a currency ID rather than an address.
+    }
   }
-
-  const newBackendIdSlug = getNewBackendIdSlug(asset);
-  if (newBackendIdSlug) {
-    return newBackendIdSlug;
-  }
-
-  return getTokenBySlug(asset)?.slug
-    ?? (legacyChain ? getTokenByAddress(asset, legacyChain)?.slug : undefined)
-    ?? getTokenByAddress(asset)?.slug
-    ?? asset;
+  return getTokenByAddress(asset)?.tokenId ?? asset;
 }
 
-function getNewBackendIdSlug(asset: string) {
-  const [chain, tokenAddressOrNative, extra] = asset.split(':');
-  if (extra !== undefined || !tokenAddressOrNative || !getIsSupportedChain(chain)) {
-    return undefined;
+/**
+ * A Near Intents fill can land after the origin transfer, and the journal row is written before the
+ * chain time, so the lookup reaches past both ends of the chain slice.
+ */
+const NEAR_DEPOSIT_ACTIVITY_WINDOW_MS = 10 * 60 * 1000;
+
+/**
+ * The Near Intents deposits of Futures the perps journal knows around a chain slice, each with the exchange it names.
+ * `hasBackendSwap` tells that the backend keeps a swap for one of them, which the swap history then returns.
+ */
+// FIXME: move this as other reconcilers to backend as part of transportSDK implementation
+async function fetchNearPerpsDeposits(accountId: string, fromTime: number, toTime: number, isLive: boolean) {
+  let hasBackendSwap = false;
+  const deposits: PerpsDepositSource[] = [];
+
+  if (process.env.NO_EXTRA_FEATURES !== '1') {
+    try {
+      const { address } = await getPerpsWallet(accountId);
+      const journal = await callBackendPost<ApiPerpsEnrichActivitiesResult>('/perps/enrichActivities', {
+        chain: 'hyperliquid',
+        address,
+        startTime: Math.max(0, fromTime - NEAR_DEPOSIT_ACTIVITY_WINDOW_MS),
+        endTime: toTime + NEAR_DEPOSIT_ACTIVITY_WINDOW_MS,
+      });
+
+      for (const { context } of journal?.contexts ?? []) {
+        const {
+          fundingSource, depositTxHash, correlationId, depositAddress, depositMemo, swapId,
+        } = context;
+        const isNearDeposit = fundingSource === 'nearIntents' || Boolean(depositAddress);
+        if (!isNearDeposit || !depositTxHash) continue;
+
+        hasBackendSwap ||= Boolean(swapId);
+        // The journal reports a missing memo as `null`
+        deposits.push({
+          hash: depositTxHash,
+          swap: depositAddress ? omitUndefined({
+            swapId: correlationId || depositAddress,
+            depositAddress,
+            depositMemo: depositMemo || undefined,
+            ...(isLive && swapId && { backendSwapId: swapId }),
+          }) : undefined,
+        });
+      }
+    } catch (err) {
+      logDebugError('fetchNearPerpsDeposits', err);
+    }
   }
 
-  if (tokenAddressOrNative === 'native') {
-    return findNativeToken(chain)?.slug;
-  }
-
-  return getTokenByAddress(tokenAddressOrNative, chain)?.slug ?? buildTokenSlug(chain, tokenAddressOrNative);
+  return { deposits, hasBackendSwap };
 }
 
-export function getSwapHistoryTokenFilter(slug: string) {
-  const token = getTokenBySlug(slug);
-  if (token?.tokenAddress) {
-    return token.tokenAddress;
+export function getSwapHistoryTokenFilter(tokenId: string) {
+  if (tokenId.endsWith(':native') && tokenId !== TONCOIN.tokenId) {
+    return Object.entries(legacyTokenIds).find(([, id]) => id === tokenId)?.[0] ?? tokenId;
   }
-
-  return slug === TONCOIN.slug ? 'TON' : slug;
+  return getBackendDexHistoryAssetFilter(tokenId);
 }
 
 export async function patchSwapItem(options: {
@@ -166,22 +211,26 @@ export async function patchSwapItem(options: {
 }
 
 /**
- * Merges the backend swap history into a sorted slice of chain activities: the backend rows of the slice's time
- * window and of the hashes it contains are fetched (cross-chain rows by every account address, backend DEX rows by
- * the TON history address), then the slice is projected so that each swap is one row. The backend answers with rows
- * matching either the window or the hashes, so a row created moments before its first chain action is still reached.
+ * Merges backend swaps into a sorted slice of chain activities. History loads include rows of the slice's time window
+ * as well as its hashes; live updates ask by hash alone and only admit rows with an identified source in the slice.
+ * Cross-chain rows are read by every account address, backend DEX rows by the TON history address.
+ * The perps journal of the same window names the Near Intents deposits of Futures: one the backend keeps a swap for
+ * is followed by that swap, any other is only labelled. The label holds when the swap history gives no answer.
  */
 export async function swapReplaceActivities(
   accountId: string,
   /** Must be sorted */
   activities: ApiActivity[],
-  slug?: string,
+  tokenId?: string,
   isToNow?: boolean,
   signal?: AbortSignal,
+  mode: 'history' | 'live' = 'history',
 ): Promise<ApiActivity[]> {
   if (!activities.length || parseAccountId(accountId).network === 'testnet') {
     return activities;
   }
+
+  let deposits: PerpsDepositSource[] = [];
 
   try {
     const addressByChain = getSwapHistoryAddressByChain(await fetchStoredAccount(accountId));
@@ -195,74 +244,104 @@ export async function swapReplaceActivities(
       activity.externalMsgHashNorm,
     ].filter((hash): hash is string => Boolean(hash))));
 
+    const isLive = mode === 'live';
+    const journal = await fetchNearPerpsDeposits(accountId, fromTime, toTime, isLive);
+    const { hasBackendSwap } = journal;
+    deposits = journal.deposits;
+    const sourceActivities = isLive ? labelPerpsDepositActivities(activities, deposits) : activities;
+    // Both history endpoints answer with rows matching either the hashes or a time window, so a live lookup by hash
+    // collapses the window to the current moment
+    const now = Date.now();
+    const timeFilter = isLive
+      ? { fromTimestamp: now, toTimestamp: now }
+      : { fromTimestamp: fromTime, toTimestamp: toTime };
+
     const [cexRows, dexRows] = await Promise.all([
-      Object.keys(addressByChain).length && canHaveCexSwap(slug, activities)
+      // A Futures deposit is paid in any token, so the swap kept for it is asked for past the token gate
+      Object.keys(addressByChain).length && (hasBackendSwap || canHaveCexSwap(tokenId, activities))
         ? swapGetHistoryByAddresses(addressByChain, {
-          fromTimestamp: fromTime,
-          toTimestamp: toTime,
-          token: slug ? getSwapHistoryTokenFilter(slug) : undefined,
+          ...timeFilter,
+          token: tokenId ? getSwapHistoryTokenFilter(tokenId) : undefined,
           hashes,
           isCex: true,
         }, signal)
         : [],
-      tonAddress && canHaveBackendDexSwap(slug, activities)
+      tonAddress && canHaveBackendDexSwap(tokenId, activities)
         ? swapGetHistory(tonAddress, {
-          fromTimestamp: fromTime,
-          toTimestamp: toTime,
-          asset: slug ? getBackendDexHistoryAssetFilter(slug) : undefined,
+          ...timeFilter,
+          asset: tokenId ? getBackendDexHistoryAssetFilter(tokenId) : undefined,
           hashes,
           isCex: false,
         }, signal)
         : [],
     ]);
 
-    const rowsById = new Map([...cexRows, ...dexRows.filter((swap) => !swap.cex)].map((swap) => [swap.id, swap]));
-    if (!rowsById.size) return activities;
-    const swapRows = [...rowsById.values()].map((swap) => swapItemToActivity(swap));
+    const rowsById = new Map([
+      ...cexRows,
+      ...dexRows.filter((swap) => !swap.cex),
+    ].map((swap) => [swap.id, swap]));
 
-    return projectSwapActivities(activities, swapRows, { fromTime, toTime });
+    if (isLive && tonAddress) {
+      // The journal names these swaps by ID even before the provider knows the transfer's hash
+      const missingIds = unique(sourceActivities.flatMap((activity) => (
+        activity.extra?.perpsDeposit?.backendSwapId ?? []
+      ))).filter((id) => !rowsById.has(id));
+      await Promise.all(missingIds.map(async (id) => {
+        try {
+          rowsById.set(id, await swapGetHistoryItem(tonAddress, id));
+        } catch (err) {
+          throwIfAborted(signal);
+          logDebugError('swapReplaceActivities', err);
+        }
+      }));
+    }
+
+    const swapRows = [...rowsById.values()].map((swap) => swapItemToActivity(swap));
+    const projected = rowsById.size
+      ? projectSwapActivities(sourceActivities, swapRows, isLive ? undefined : { fromTime, toTime })
+      : sourceActivities;
+
+    return labelPerpsDepositActivities(projected, deposits);
   } catch (err) {
     throwIfAborted(signal);
     logDebugError('swapReplaceActivities', err);
-    return activities;
+    // The deposits the journal named keep their label when the swap history gives no answer
+    return labelPerpsDepositActivities(activities, deposits);
   }
 }
 
-export function canHaveBackendDexSwap(slug: string | undefined, activities: ApiActivity[]) {
-  if (slug) return isBackendDexSlug(slug);
+export function canHaveBackendDexSwap(tokenId: string | undefined, activities: ApiActivity[]) {
+  if (tokenId) return isBackendDexTokenId(tokenId);
 
   return activities.some((activity) => {
-    return getActivityTokenSlugs(activity).some(isBackendDexSlug);
+    return getActivityTokenIds(activity).some(isBackendDexTokenId);
   });
 }
 
-export function isBackendDexSlug(slug: string) {
-  try {
-    return BACKEND_DEX_CHAINS.has(getChainBySlug(slug));
-  } catch {
-    return false;
-  }
+export function isBackendDexTokenId(tokenId: string) {
+  return Boolean(parseTokenId(tokenId) && BACKEND_DEX_CHAINS.has(getChainByTokenId(tokenId)));
 }
 
-export function getBackendDexHistoryAssetFilter(slug: string) {
-  const token = getTokenBySlug(slug);
+export function getBackendDexHistoryAssetFilter(tokenId: string) {
+  if (tokenId === TONCOIN.tokenId) return 'TON';
+  const token = getTokenById(tokenId);
   if (token?.tokenAddress) return token.tokenAddress;
 
-  return token?.symbol ?? (slug === TONCOIN.slug ? TONCOIN.symbol : slug);
+  return token?.symbol ?? tokenId;
 }
 
-function canHaveCexSwap(slug: string | undefined, activities: ApiActivity[]): boolean {
+function canHaveCexSwap(tokenId: string | undefined, activities: ApiActivity[]): boolean {
   // In cross-chain swaps, only a few tokens are available.
   // It’s not optimal to request swap history for all the others.
-  const slugsSupportingCexSwap = getSlugsSupportingCexSwap();
+  const tokenIdsSupportingCexSwap = getTokenIdsSupportingCexSwap();
 
-  if (slug) {
-    return slugsSupportingCexSwap.has(slug);
+  if (tokenId) {
+    return tokenIdsSupportingCexSwap.has(tokenId);
   }
 
   return activities.some((activity) => {
-    return getActivityTokenSlugs(activity).some((slug) => {
-      return slugsSupportingCexSwap.has(slug);
+    return getActivityTokenIds(activity).some((activityTokenId) => {
+      return tokenIdsSupportingCexSwap.has(activityTokenId);
     });
   });
 }

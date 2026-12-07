@@ -18,7 +18,6 @@ import { parseMfaStartParam } from '../utils/startParam';
 import { fetchTransaction } from '../utils/transaction';
 
 import useEffectOnce from '../../hooks/useEffectOnce';
-import useLang from '../../hooks/useLang';
 
 import Transition from '../../components/ui/Transition';
 import Confirmation from './Confirmation';
@@ -37,7 +36,6 @@ const TRANSITION_KEYS = Object.values(AppPages).length / 2;
 
 function App() {
   const telegramApp = getTelegramApp();
-  const lang = useLang();
   const startParam = telegramApp?.initDataUnsafe.start_param;
   const parsedStartParam = parseMfaStartParam(startParam);
 
@@ -89,7 +87,7 @@ function App() {
       // eslint-disable-next-line no-console
       console.error(err);
       if (isTelegramAccountMismatchError(err)) {
-        setTransactionError(lang('Please switch to the Telegram account connected to your wallet.'));
+        setTransactionError('Switch to the Telegram account connected to your wallet and try again.');
         setLoading(false);
         return;
       }

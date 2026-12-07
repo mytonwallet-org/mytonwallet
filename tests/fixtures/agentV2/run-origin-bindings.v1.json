@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "contractVersion": "agent-run-origin-bindings-v1",
   "baseRequest": {
-    "protocolVersion": 3,
+    "protocolVersion": 4,
     "clientRunId": "00000000-0000-4000-8000-000000000001",
     "expectedThreadRevision": 0,
     "context": {
@@ -16,7 +16,7 @@
       }
     },
     "capabilities": {
-      "protocolVersion": 3,
+      "protocolVersion": 4,
       "supportedActions": [],
       "features": [
         "followups"

@@ -22,15 +22,28 @@ const FULL_RUN_PATTERN = new RegExp([
   '(?:^|/)__mocks__/',
 ].join('|'));
 const CODE_PATTERN = /\.(?:[cm]?[jt]sx?)$/;
-// Jest stubs the assets, and no test reads Markdown
+// Jest stubs the assets, and a test reads Markdown only through `READ_FILES`
 const STUBBED_PATTERN = /\.(?:css|scss|svg|png|jpe?g|gif|webp|eot|otf|ttf|woff2?|mp4|webm|wav|mp3|m4a|aac|oga|tgs|md)$/;
-const DATA_ROOT_PATTERN = /^(?:src|deploy|dev\/mfa|tests(?!\/playwright))\//;
+const DATA_ROOT_PATTERN = /^(?:src|deploy|dev\/mfa|tests(?!\/(?:playwright|maestro|scripts|skills)\/))\//;
 // Keeps the file list well under the argument size limit of a single command
 export const MAX_RELATED_FILES = 500;
 // Scripts a test starts as a child process, which Jest's import graph does not follow
 const SPAWNED_SCRIPTS = {
   'src/api/storages/nodeFile.concurrent-writer.js': 'src/api/storages/nodeFile.concurrent.test.ts',
 };
+// Files a test reads as text, which Jest's import graph does not follow either
+const REGISTRY_TEST = 'tests/featureFlagsRegistry.test.ts';
+export const READ_FILES = {
+  'docs/features/feature-flags/server-config.md': REGISTRY_TEST,
+  'src/api/types/backend.ts': REGISTRY_TEST,
+  'src/api/types/updates.ts': REGISTRY_TEST,
+  'mobile/ios/Air/SubModules/WalletCore/Updates/UpdateConfig.swift': REGISTRY_TEST,
+  'mobile/android/air/SubModules/WalletCore/src/main/java/io/mywallet/app_air/walletcore/moshi/api/ApiUpdate.kt':
+    REGISTRY_TEST,
+};
+// A test that reads whole folders as text
+const READ_FOLDERS_PATTERN = /^src\/(?:(?:api|util|enclave|lib)\/|config\.ts$)/;
+const READ_FOLDERS_TEST = 'src/headless/buildEnv.test.ts';
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const SETUP_FILES = (createRequire(import.meta.url)('../jest.config.js').setupFilesAfterEnv ?? [])
   .map((file) => path.relative(ROOT, path.resolve(ROOT, file.replace('<rootDir>', '.'))));
@@ -100,12 +113,20 @@ export function pickJestRun(paths, isPresent) {
     if (FULL_RUN_PATTERN.test(file)) {
       return { mode: 'full', reason: file };
     }
+    if (READ_FILES[file] && !files.includes(READ_FILES[file])) {
+      files.push(READ_FILES[file]);
+    }
+    if (READ_FOLDERS_PATTERN.test(file) && !files.includes(READ_FOLDERS_TEST)) {
+      files.push(READ_FOLDERS_TEST);
+    }
     if (CODE_PATTERN.test(file)) {
       // Jest cannot trace the importers of a deleted module
       if (!isPresent(file)) {
         return { mode: 'full', reason: file };
       }
-      files.push(file);
+      if (!files.includes(file)) {
+        files.push(file);
+      }
       if (files.length > MAX_RELATED_FILES) {
         return { mode: 'full', reason: `more than ${MAX_RELATED_FILES} changed modules` };
       }

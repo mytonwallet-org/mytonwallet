@@ -12,7 +12,7 @@ import { TONCOIN } from '../../../config';
 import { pauseWithAbortSignal, raceWithAbortSignal, throwIfAborted } from '../../../util/abortSignal';
 import { parseAccountId } from '../../../util/account';
 import {
-  getActivityTokenSlugs,
+  getActivityTokenIds,
   getIsActivityPending,
   getIsBackendSwapId,
   getIsTxIdLocal,
@@ -25,7 +25,7 @@ import withCacheAsync from '../../../util/withCacheAsync';
 import { getSigner } from './util/signer';
 import { fetchTokenWalletAddress, resolveTokenWalletAddress } from './util/tonCore';
 import { fetchStoredChainAccount, fetchStoredWallet } from '../../common/accounts';
-import { getTokenBySlug, tokensPreload } from '../../common/tokens';
+import { getTokenById, tokensPreload } from '../../common/tokens';
 import { SEC } from '../../constants';
 import { OpCode } from './constants';
 import { fetchActions, fetchTransactions, isOurSwapFeePayload, parseActionActivityId } from './toncenter';
@@ -53,7 +53,7 @@ export async function fetchHasTransaction(network: ApiNetwork, address: string, 
 
 export async function fetchActivitySlice({
   accountId,
-  tokenSlug,
+  tokenId,
   toTimestamp,
   fromTimestamp,
   limit,
@@ -63,7 +63,7 @@ export async function fetchActivitySlice({
   const { address } = await fetchStoredWallet(accountId, 'ton');
   let activities: ApiActivity[];
 
-  if (!tokenSlug) {
+  if (!tokenId) {
     activities = await fetchActions({
       network,
       filter: { address },
@@ -76,14 +76,14 @@ export async function fetchActivitySlice({
   } else {
     let tokenWalletAddress = address;
 
-    if (tokenSlug !== TONCOIN.slug) {
+    if (tokenId !== TONCOIN.tokenId) {
       await raceWithAbortSignal(tokensPreload.promise, signal);
-      const token = getTokenBySlug(tokenSlug);
+      const token = getTokenById(tokenId);
       if (!token?.tokenAddress) {
         // Returning [] would make upstream `addPastActivities` set
-        // `isHistoryEndReachedBySlug[tokenSlug]=true` and stop polling this slug.
+        // `isHistoryEndReachedByTokenId[tokenId]=true` and stop polling this tokenId.
         // Throwing makes `callApi` return undefined - the next cycle retries.
-        throw new Error(`fetchActivitySlice: token ${tokenSlug} not in cache`);
+        throw new Error(`fetchActivitySlice: token ${tokenId} not in cache`);
       }
       tokenWalletAddress = signal
         ? await fetchTokenWalletAddress(network, address, token.tokenAddress, signal)
@@ -100,7 +100,7 @@ export async function fetchActivitySlice({
       signal,
     });
 
-    activities = activities.filter((activity) => getActivityTokenSlugs(activity).includes(tokenSlug));
+    activities = activities.filter((activity) => getActivityTokenIds(activity).includes(tokenId));
   }
 
   return reloadIncompleteActivities(network, address, activities, signal);
@@ -308,7 +308,7 @@ function findParsedAction(parsedTrace: ParsedTrace, actionId: string): {
 /** Our fee of a trade is paid in its input token: by a TON call with the fee opcode, or by a marked jetton transfer */
 function getSwapOurFee(activity: ApiSwapActivity, actions: AnyAction[]): string {
   let ourFee: bigint | undefined;
-  if (activity.from === TONCOIN.slug) {
+  if (activity.from === TONCOIN.tokenId) {
     const ourFeeAction = actions.find((_action) => {
       // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-comparison
       return _action.type === 'call_contract' && Number(_action.details.opcode) === OpCode.OurFee;
@@ -326,7 +326,7 @@ function getSwapOurFee(activity: ApiSwapActivity, actions: AnyAction[]): string 
   }
 
   if (ourFee) {
-    const tokenIn = getTokenBySlug(activity.from);
+    const tokenIn = getTokenById(activity.from);
     return toDecimal(ourFee, tokenIn?.decimals);
   } else {
     return '0';

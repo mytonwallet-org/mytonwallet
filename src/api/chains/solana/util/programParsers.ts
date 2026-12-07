@@ -21,7 +21,8 @@ import {
 import { toDecimal } from '../../../../util/decimals';
 import { fetchJson } from '../../../../util/fetch';
 import { logDebugError } from '../../../../util/logs';
-import { buildTokenSlug, getTokenBySlug } from '../../../common/tokens';
+import { buildTokenId } from '../../../../util/tokenId';
+import { getTokenById } from '../../../common/tokens';
 import { ATA_RENT_LAMPORTS, NETWORK_CONFIG, SOLANA_PROGRAM_IDS, WSOL_MINT } from '../constants';
 import { updateTokensMetadataByAddress } from './metadata';
 
@@ -57,7 +58,7 @@ export function parseSimpleTransfer(address: string, tx: SolanaTransaction) {
   const fromAddress = transaction.message.accountKeys[fromAddressIndex];
   const toAddress = transaction.message.accountKeys[toAddressIndex];
 
-  const slug = SOLANA.slug;
+  const tokenId = SOLANA.tokenId;
   const isIncoming = toAddress === address;
   const normalizedAddress = isIncoming ? fromAddress : toAddress;
   const fee = BigInt(meta?.fee ?? 0);
@@ -68,7 +69,7 @@ export function parseSimpleTransfer(address: string, tx: SolanaTransaction) {
     amount,
     fromAddress,
     toAddress,
-    slug,
+    tokenId,
     isIncoming,
     normalizedAddress,
     fee,
@@ -167,7 +168,7 @@ export async function parseTokenOperation(
   // 0 if plain transfer
   // Negative if swap sol/token
   // Positive if swap token/sol
-  changes.set(SOLANA.slug, solDiff);
+  changes.set(SOLANA.tokenId, solDiff);
 
   const sent = new Map<string, bigint>();
   const received = new Map<string, bigint>();
@@ -207,17 +208,17 @@ export async function parseTokenOperation(
   if (isSwap) {
     if (!solSwapDirection) {
       // Ignore sol balance diff, because it is always fee and not a part of swap
-      sent.delete(SOLANA.slug);
-      received.delete(SOLANA.slug);
+      sent.delete(SOLANA.tokenId);
+      received.delete(SOLANA.tokenId);
     }
 
     if (solSwapDirection === 'out') {
-      const sentSol = sent.get(SOLANA.slug) || 0n;
+      const sentSol = sent.get(SOLANA.tokenId) || 0n;
       // Fee paid by sender - should be subtracted from sent sol
       // Swap 1000 lamports to token -> -(1000 + 1 ATA rent + 5000 fee) = -2045280 lamports
       // Fee is added on solDiff, so -2045280 + 5000 fee = -2040280 lamports
       // Need to add `totalRentPaid` because it is treated as fee and not as transfer part -2040280 + 1 ATA = -1000 lamports
-      sent.set(SOLANA.slug, sentSol - totalRentPaid);
+      sent.set(SOLANA.tokenId, sentSol - totalRentPaid);
     }
   }
 
@@ -226,19 +227,19 @@ export async function parseTokenOperation(
     // turned to or from native SOL inside the transaction, and one net SOL row is shown instead
     const shown = isSentOnly ? sent : received;
     const wrapped = isSentOnly ? -wrappedSolDiff : wrappedSolDiff;
-    const shownSol = shown.get(SOLANA.slug) ?? 0n;
+    const shownSol = shown.get(SOLANA.tokenId) ?? 0n;
     if (wrapped > 0n && wrapped <= shownSol) {
       if (wrapped === shownSol) {
-        shown.delete(SOLANA.slug);
+        shown.delete(SOLANA.tokenId);
       } else {
-        shown.set(SOLANA.slug, shownSol - wrapped);
+        shown.set(SOLANA.tokenId, shownSol - wrapped);
       }
       shown.set(WSOL_MINT, wrapped);
     }
 
     // Rent that the user's own ATA instruction pays for an account receiving a shown token goes to the fee,
     // as in the wallet's own transfers, once per token; any other SOL the user spends stays a row
-    const sentSol = sent.get(SOLANA.slug) ?? 0n;
+    const sentSol = sent.get(SOLANA.tokenId) ?? 0n;
     const rentedMints = new Set<string>();
     const rent = tx.postTokenBalances
       .filter((post) => sent.has(post.mint) && BigInt(post.uiTokenAmount.amount) > 0n)
@@ -251,9 +252,9 @@ export async function parseTokenOperation(
     const rentPaid = rent < sentSol ? rent : sentSol;
 
     if (rentPaid === sentSol) {
-      sent.delete(SOLANA.slug);
+      sent.delete(SOLANA.tokenId);
     } else {
-      sent.set(SOLANA.slug, sentSol - rentPaid);
+      sent.set(SOLANA.tokenId, sentSol - rentPaid);
     }
 
     // if no from/to address - consider to be mint or burn(?) - use transaction initiator as fallback
@@ -276,7 +277,7 @@ export async function parseTokenOperation(
           amount,
           fromAddress,
           toAddress,
-          slug: asset === SOLANA.slug ? SOLANA.slug : buildTokenSlug(SOLANA.chain, asset),
+          tokenId: asset === SOLANA.tokenId ? SOLANA.tokenId : buildTokenId(SOLANA.chain, asset),
           isIncoming,
           normalizedAddress: isIncoming ? fromAddress : toAddress,
           fee: tx.fee,
@@ -287,14 +288,14 @@ export async function parseTokenOperation(
   // SOL a token swap moves besides its tokens, such as a tip or a refunded rent, is no asset up to one account rent,
   // and the spent part joins the fee; more SOL than that stays an asset
   let solInFee = 0n;
-  const solSent = sent.size > 1 ? sent.get(SOLANA.slug) : undefined;
+  const solSent = sent.size > 1 ? sent.get(SOLANA.tokenId) : undefined;
   if (solSent !== undefined && solSent <= ATA_RENT_LAMPORTS) {
     solInFee = solSent;
-    sent.delete(SOLANA.slug);
+    sent.delete(SOLANA.tokenId);
   }
-  const solReceived = received.size > 1 ? received.get(SOLANA.slug) : undefined;
+  const solReceived = received.size > 1 ? received.get(SOLANA.tokenId) : undefined;
   if (solReceived !== undefined && solReceived <= ATA_RENT_LAMPORTS) {
-    received.delete(SOLANA.slug);
+    received.delete(SOLANA.tokenId);
   }
 
   // A swap preview names one asset per side, so a swap that moves more is shown as unparsed rather than in part
@@ -307,25 +308,25 @@ export async function parseTokenOperation(
 
   await updateTokensMetadataByAddress(
     network,
-    [firstSentAsset, firstReceivedAsset].filter((e) => e !== 'sol'),
+    [firstSentAsset, firstReceivedAsset].filter((e) => e !== SOLANA.tokenId),
   );
 
-  const assetTo = firstReceivedAsset === SOLANA.slug
+  const assetTo = firstReceivedAsset === SOLANA.tokenId
     ? SOLANA
-    : getTokenBySlug(buildTokenSlug('solana', firstReceivedAsset));
+    : getTokenById(buildTokenId('solana', firstReceivedAsset));
 
-  const assetFrom = firstSentAsset === SOLANA.slug
+  const assetFrom = firstSentAsset === SOLANA.tokenId
     ? SOLANA
-    : getTokenBySlug(buildTokenSlug('solana', firstSentAsset));
+    : getTokenById(buildTokenId('solana', firstSentAsset));
 
   return {
     assets,
     isSwap: true,
     swap: {
       fromAddress: userAddress,
-      from: assetFrom?.slug || '',
+      from: assetFrom?.tokenId || '',
       fromAmount: toDecimal(sent.get([...sent][0][0])!, assetFrom?.decimals || 9),
-      to: assetTo?.slug || '',
+      to: assetTo?.tokenId || '',
       toAmount: toDecimal(received.get([...received][0][0])!, assetTo?.decimals || 9),
       networkFee: (BigInt(tx.fee) + totalRentPaid + solInFee).toString(10),
       swapFee: '0',

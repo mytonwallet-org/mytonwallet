@@ -22,7 +22,7 @@ struct SwapConfirmationTests {
             Issue.record("Missing DEX fixture")
             return
         }
-        estimate.to = ETH_SLUG
+        estimate.to = ETH_TOKEN_ID
         estimate.dexRouterLabel = "lifi"
         try harness.probe.finish(.success(SwapEstimateUpdate(
             changedFrom: .selling, estimatedAmounts: dex.estimatedAmounts, backendMaxAmount: nil,
@@ -33,6 +33,29 @@ struct SwapConfirmationTests {
         #expect(model.swapType == .crosschainInsideWallet)
         #expect(model.quotedRoute == .dex)
         #expect(model.makeConfirmationSnapshot()?.swapType == .onChain)
+    }
+
+    @Test
+    func `exact output validates and confirms the full quoted sell amount`() async throws {
+        let harness = Harness(crosschain: false, defaultSellingAmount: nil)
+        let model = harness.model
+        let exactSale: BigInt = 1_000_123_456_000
+        let displayedSale: BigInt = 1_000_123_400_000
+        harness.balances.replaceAll(byChain: [.ton: [TONCOIN_TOKEN_ID: exactSale]])
+        model.refreshBalances()
+        model.input.userEditedAmount(5_000_617_280, side: .buying)
+        try await waitUntil { harness.probe.hasPendingLoad }
+        try harness.probe.finish(.success(quote(
+            crosschain: false, amount: 1000.123456, networkFee: "0", realNetworkFee: "0", side: .buying
+        )))
+        try await waitUntil { model.estimate.current?.draft.hasQuote == true }
+        model.estimate.refreshInterval = nil
+
+        #expect(model.input.sellingAmount == displayedSale)
+        #expect(model.makeConfirmationSnapshot()?.confirmation.selling.amount == exactSale)
+        harness.balances.replaceAll(byChain: [.ton: [TONCOIN_TOKEN_ID: exactSale - 1]])
+        #expect(model.currentButtonState == .blocked(.insufficientBalance))
+        expectCannotConfirm(model)
     }
 
     @Test(arguments: [false, true])
@@ -196,11 +219,11 @@ struct SwapConfirmationTests {
         #expect(model.currentButtonState == .blocked(.insufficientBalance))
         expectCannotConfirm(model)
 
-        harness.balances.replaceAll(byChain: [.ton: [TONCOIN_SLUG: 300_000_000_000]])
+        harness.balances.replaceAll(byChain: [.ton: [TONCOIN_TOKEN_ID: 300_000_000_000]])
         #expect(model.currentButtonState == .blocked(.unexpectedEstimateError))
         expectCannotConfirm(model)
 
-        harness.balances.replaceAll(byChain: [.ton: [TONCOIN_SLUG: 100_000_000_000]])
+        harness.balances.replaceAll(byChain: [.ton: [TONCOIN_TOKEN_ID: 100_000_000_000]])
         #expect(model.currentButtonState == .blocked(.insufficientBalance))
         expectCannotConfirm(model)
     }
@@ -282,9 +305,9 @@ struct SwapConfirmationTests {
         try await harness.publishQuote()
         #expect(model.continueRoute() != nil)
 
-        harness.balances.replaceAll(byChain: [.ton: [TONCOIN_SLUG: 0]])
+        harness.balances.replaceAll(byChain: [.ton: [TONCOIN_TOKEN_ID: 0]])
         expectCannotConfirm(model)
-        harness.balances.replaceAll(byChain: [.ton: [TONCOIN_SLUG: 100_000_000_000]])
+        harness.balances.replaceAll(byChain: [.ton: [TONCOIN_TOKEN_ID: 100_000_000_000]])
         #expect(model.makeConfirmationSnapshot() != nil)
 
         model.estimate.refresh()
@@ -335,7 +358,7 @@ private let rateLimitError = SdkError.apiReturnedError(error: "Requests limit ex
         let accountId = "swapconfirmation\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))-mainnet"
         let store = _BalancesStore.liveValue
         balances = store.for(accountId: accountId)
-        balances.replaceAll(byChain: [.ton: [TONCOIN_SLUG: 100_000_000_000]])
+        balances.replaceAll(byChain: [.ton: [TONCOIN_TOKEN_ID: 100_000_000_000]])
         model = withDependencies {
             $0[_TokenStore.self] = TokenStore
             $0[_BalancesStore.self] = store
@@ -394,10 +417,12 @@ private let rateLimitError = SdkError.apiReturnedError(error: "Requests limit ex
     }
 }
 
-private func quote(crosschain: Bool, amount: Double, networkFee: String = "0.01", realNetworkFee: String = "0.01") throws -> SwapEstimateUpdate {
+private func quote(
+    crosschain: Bool, amount: Double, networkFee: String = "0.01", realNetworkFee: String = "0.01", side: SwapSide = .selling
+) throws -> SwapEstimateUpdate {
     var payload: [String: Any] = [
-        "route": crosschain ? "cex" : "dex", "from": TONCOIN_SLUG,
-        "to": crosschain ? ETH_SLUG : TON_USDT_SLUG,
+        "route": crosschain ? "cex" : "dex", "from": TONCOIN_TOKEN_ID,
+        "to": crosschain ? ETH_TOKEN_ID : TON_USDT_TOKEN_ID,
         "fromAmount": String(amount), "toAmount": String(amount * 5), "swapFee": "0",
         "networkFee": networkFee, "realNetworkFee": realNetworkFee, "dieselStatus": DieselStatus.notAvailable.rawValue
     ]
@@ -415,10 +440,10 @@ private func quote(crosschain: Bool, amount: Double, networkFee: String = "0.01"
         response = .cex(estimate)
     }
     return SwapEstimateUpdate(
-        changedFrom: .selling,
-        estimatedAmounts: .init(changedFrom: .selling, fromAmount: MDouble(amount), toAmount: MDouble(amount * 5)),
+        changedFrom: side,
+        estimatedAmounts: .init(changedFrom: side, fromAmount: MDouble(amount), toAmount: MDouble(amount * 5)),
         backendMaxAmount: nil,
-        stateUpdate: SwapEstimateResult(changedFrom: .selling, response: response)
+        stateUpdate: SwapEstimateResult(changedFrom: side, response: response)
     )
 }
 

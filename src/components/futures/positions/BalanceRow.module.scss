@@ -24,3 +24,24 @@
   border-radius: 0.875rem;
   background-color: color-mix(in srgb, var(--color-accent) 8%, transparent);
 }
+
+.help {
+  cursor: pointer;
+
+  display: inline-grid;
+  place-items: center;
+
+  inline-size: 1.5rem;
+  block-size: 1.5rem;
+  margin-block: -0.25rem;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+
+  font-size: 1rem;
+  line-height: 1;
+  color: var(--color-gray-2);
+  vertical-align: top;
+
+  background: transparent;
+}

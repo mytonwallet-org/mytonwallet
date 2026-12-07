@@ -144,23 +144,9 @@ class AgentThreadRowCell: UICollectionViewListCell {
         didSet {
             guard isPreviewImageShown != oldValue else { return }
             previewImageView.isHidden = !isPreviewImageShown
-            updatePreviewLeadingViews()
-        }
-    }
-    /// The label of a chat with support, before the preview's text and after its picture, as in Classic
-    let supportLabelView = AgentSupportLabelView()
-    private var supportLabelLeadingConstraint: NSLayoutConstraint!
-    private var supportLabelWidth: CGFloat = 0
-    /// The support label's look; nil hides it
-    var supportLabelStyle: AgentSupportPresentation.LabelStyle? {
-        didSet {
-            guard supportLabelStyle != oldValue else { return }
-            supportLabelView.isHidden = supportLabelStyle == nil
-            if let supportLabelStyle {
-                supportLabelView.configure(style: supportLabelStyle)
-                supportLabelWidth = ceil(supportLabelView.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width)
+            if let preview = previewLabel.attributedText?.string {
+                previewLabel.attributedText = makePreviewText(preview)
             }
-            updatePreviewLeadingViews()
         }
     }
     /// The touched row's highlight, as in the wallet's token list: it comes in quickly as the finger lands and fades
@@ -275,20 +261,10 @@ class AgentThreadRowCell: UICollectionViewListCell {
 
     private func makePreviewText(_ preview: String) -> NSAttributedString {
         let imageIndent = isPreviewImageShown ? AgentThreadRowMetrics.previewImageSize + AgentThreadRowMetrics.previewImageSpacing : 0
-        let labelIndent = supportLabelStyle == nil ? 0 : supportLabelWidth + AgentSupportLabelView.spacing
         return NSAttributedString(
             string: preview,
-            attributes: AgentThreadRowMetrics.makePreviewAttributes(firstLineIndent: imageIndent + labelIndent)
+            attributes: AgentThreadRowMetrics.makePreviewAttributes(firstLineIndent: imageIndent)
         )
-    }
-
-    private func updatePreviewLeadingViews() {
-        supportLabelLeadingConstraint.constant = isPreviewImageShown
-            ? AgentThreadRowMetrics.previewImageSize + AgentThreadRowMetrics.previewImageSpacing
-            : 0
-        if let preview = previewLabel.attributedText?.string {
-            previewLabel.attributedText = makePreviewText(preview)
-        }
     }
 
     override func layoutSubviews() {
@@ -439,10 +415,6 @@ class AgentThreadRowCell: UICollectionViewListCell {
         previewImageView.isHidden = true
         previewImageView.isAccessibilityElement = false
         previewLabel.addSubview(previewImageView)
-        supportLabelView.translatesAutoresizingMaskIntoConstraints = false
-        supportLabelView.isHidden = true
-        previewLabel.addSubview(supportLabelView)
-        supportLabelLeadingConstraint = supportLabelView.leadingAnchor.constraint(equalTo: previewLabel.leadingAnchor)
         unreadBadge.translatesAutoresizingMaskIntoConstraints = false
         unreadBadge.isHidden = true
         unreadBadge.setContentHuggingPriority(.required, for: .horizontal)
@@ -470,7 +442,9 @@ class AgentThreadRowCell: UICollectionViewListCell {
             avatarView.widthAnchor.constraint(equalToConstant: AgentThreadRowMetrics.avatarSize),
             avatarView.heightAnchor.constraint(equalToConstant: AgentThreadRowMetrics.avatarSize),
 
-            pinView.leadingAnchor.constraint(equalTo: rowLayoutGuide.leadingAnchor, constant: AgentThreadRowMetrics.textLeading),
+            pinView.leadingAnchor.constraint(
+                equalTo: rowLayoutGuide.leadingAnchor, constant: AgentThreadRowMetrics.textLeading
+            ),
             pinView.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor, constant: AgentThreadRowMetrics.pinVerticalOffset),
             pinView.widthAnchor.constraint(equalToConstant: AgentThreadRowMetrics.pinWidth),
             pinView.heightAnchor.constraint(equalToConstant: AgentThreadRowMetrics.titleLineHeight),
@@ -483,7 +457,9 @@ class AgentThreadRowCell: UICollectionViewListCell {
             timeLabel.trailingAnchor.constraint(equalTo: rowLayoutGuide.trailingAnchor, constant: -inset),
             timeLabel.firstBaselineAnchor.constraint(equalTo: titleLabel.firstBaselineAnchor),
 
-            previewLabel.leadingAnchor.constraint(equalTo: rowLayoutGuide.leadingAnchor, constant: AgentThreadRowMetrics.textLeading),
+            previewLabel.leadingAnchor.constraint(
+                equalTo: rowLayoutGuide.leadingAnchor, constant: AgentThreadRowMetrics.textLeading
+            ),
             previewTrailingConstraint,
             previewLabel.topAnchor.constraint(equalTo: contentView.topAnchor, constant: AgentThreadRowMetrics.previewTop),
             previewLabel.bottomAnchor.constraint(
@@ -498,11 +474,6 @@ class AgentThreadRowCell: UICollectionViewListCell {
             ),
             previewImageView.widthAnchor.constraint(equalToConstant: AgentThreadRowMetrics.previewImageSize),
             previewImageView.heightAnchor.constraint(equalToConstant: AgentThreadRowMetrics.previewImageSize),
-            supportLabelLeadingConstraint,
-            supportLabelView.centerYAnchor.constraint(
-                equalTo: previewLabel.topAnchor,
-                constant: AgentThreadRowMetrics.previewLineHeight / 2
-            ),
 
             unreadBadge.trailingAnchor.constraint(equalTo: rowLayoutGuide.trailingAnchor, constant: -inset),
             unreadBadge.centerYAnchor.constraint(
@@ -519,6 +490,13 @@ final class AgentThreadCell: AgentThreadRowCell, UIGestureRecognizerDelegate {
     var renameAction: (() -> Void)?
     var pinAction: (() -> Void)?
     var deleteAction: (() -> Void)?
+    /// Whether a swipe, and VoiceOver's actions, uncover Rename, Pin and Delete
+    var isEditable: () -> Bool = { true }
+
+    override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
+        get { isEditable() ? super.accessibilityCustomActions : nil }
+        set { super.accessibilityCustomActions = newValue }
+    }
     var onSwipeBegan: (() -> Void)?
 
     // The menu mirrors `contentView` over the blurred list, so the card it lifts the row into lives there too
@@ -559,6 +537,7 @@ final class AgentThreadCell: AgentThreadRowCell, UIGestureRecognizerDelegate {
     private(set) var activityText: String?
     private var isPinnedThread = false
     private var isUnreadThread = false
+    private var shouldAnnounceSupport = false
     private var configuredThreadId: String?
 
     /// Open, or opening under the finger or a spring
@@ -625,6 +604,7 @@ final class AgentThreadCell: AgentThreadRowCell, UIGestureRecognizerDelegate {
         renameAction = nil
         pinAction = nil
         deleteAction = nil
+        isEditable = { true }
         onSwipeBegan = nil
         resetSwipe()
         setMenuCardVisible(false, animated: false)
@@ -670,6 +650,8 @@ final class AgentThreadCell: AgentThreadRowCell, UIGestureRecognizerDelegate {
 
     private func performSwipeAction(at index: Int) {
         closeSwipeActions(animated: true)
+        // A strip left open once the actions are gone, as after an account reset, only closes
+        guard isEditable() else { return }
         switch index {
         case 0: renameAction?()
         case 1: pinAction?()
@@ -782,8 +764,14 @@ final class AgentThreadCell: AgentThreadRowCell, UIGestureRecognizerDelegate {
     private func updateAccessibilityLabel() {
         let preview = activityText ?? previewLabel.text
         let unread = unreadMark != nil ? lang("Unread") : nil
-        let supportLabel = supportLabelStyle == nil ? nil : supportLabelView.text
-        accessibilityLabel = [titleLabel.text, supportLabel, preview, timeLabel.text, isPinnedThread ? lang("Pinned") : nil, unread]
+        accessibilityLabel = [
+            titleLabel.text,
+            shouldAnnounceSupport ? lang("$agent_support_label") : nil,
+            preview,
+            timeLabel.text,
+            isPinnedThread ? lang("Pinned") : nil,
+            unread,
+        ]
             .compactMap { $0?.nilIfEmpty }
             .joined(separator: ", ")
     }
@@ -869,7 +857,7 @@ final class AgentThreadCell: AgentThreadRowCell, UIGestureRecognizerDelegate {
             if isCommitted {
                 // A full swipe runs Delete, which asks for confirmation, while the row slides back
                 motion.settle(to: 0, velocity: motion.body.velocity, animated: !isReduceMotionEnabled)
-                deleteAction?()
+                if isEditable() { deleteAction?() }
             }
             renderSwipe()
             startSwipeAnimationIfNeeded()
@@ -971,7 +959,7 @@ final class AgentThreadCell: AgentThreadRowCell, UIGestureRecognizerDelegate {
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard gestureRecognizer === swipeGesture else { return super.gestureRecognizerShouldBegin(gestureRecognizer) }
-        guard !isShowingMenuCard else { return false }
+        guard !isShowingMenuCard, isEditable() else { return false }
         let velocity = swipeGesture.velocity(in: self)
         guard abs(velocity.x) > abs(velocity.y) * 1.2 else { return false }
         let location = swipeGesture.location(in: self)
@@ -1006,8 +994,19 @@ final class AgentThreadCell: AgentThreadRowCell, UIGestureRecognizerDelegate {
     /// marks an answer the user hasn't seen
     func configure(with item: ApiAgentV2ThreadListItem, activity: String? = nil, isUnread: Bool = false, now: Date = .now) {
         let thread = item.thread
-        avatarView.configure(seed: thread.id, emoji: thread.icon)
-        let title = thread.title?.nilIfEmpty ?? thread.digest.map { AgentV2Model.formatDigestDiscussionTitle(windowEnd: $0.windowEnd) }
+        shouldAnnounceSupport = thread.hasCustomTitle == true
+            && (thread.support?.state == .waiting || thread.support?.state == .operator)
+        // A chat with support has the headset and goes by that name unless the user named it, with Telegram's online
+        // marker on its avatar while an operator is in it; a digest's discussion goes by the digest's day
+        if thread.support != nil {
+            avatarView.configureSupport(seed: thread.id)
+        } else {
+            avatarView.configure(seed: thread.id, emoji: thread.icon)
+        }
+        avatarView.setOnline(thread.support?.state == .operator, animated: configuredThreadId == thread.id)
+        let title = AgentV2Model.checkSupportChatTitled(thread: thread)
+            ? lang("$agent_support_chat_title")
+            : thread.title?.nilIfEmpty ?? thread.digest.map { AgentV2Model.formatDigestDiscussionTitle(windowEnd: $0.windowEnd) }
         let preview = item.preview?.nilIfEmpty
         let isPinned = thread.isPinned == true
         let time = AgentThreadDateFormatting.formatRowTimestamp(
@@ -1015,14 +1014,7 @@ final class AgentThreadCell: AgentThreadRowCell, UIGestureRecognizerDelegate {
             shouldShowDateWhenNotToday: isPinned,
             relativeTo: now
         )
-        // A chat with support carries its label on the preview's line, which shows for it without a preview too
-        supportLabelStyle = AgentSupportPresentation.getLabelStyle(for: thread.support)
-        let shownPreview = title == nil ? nil : preview
-        setTexts(
-            title: title ?? preview ?? lang("New Chat"),
-            preview: shownPreview ?? (supportLabelStyle == nil ? nil : ""),
-            time: time
-        )
+        setTexts(title: title ?? preview ?? lang("New Chat"), preview: title == nil ? nil : preview, time: time)
         // A row shows the picture of its latest message, as Telegram's chat list does. Only a news post has one, and it
         // is a discussion's latest message while it is the thread's only one.
         let isNewsPostLatest = thread.messageCount <= 1

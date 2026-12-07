@@ -135,12 +135,12 @@ public struct ApiWalletVariant: Equatable, Hashable, Codable, Sendable {
 public struct ApiGroupedWalletVariant: Equatable, Hashable, Codable, Sendable {
     public struct ChainEntry: Equatable, Hashable, Codable, Sendable {
         public var wallet: ApiSubWallet
-        public var balancesBySlug: [String: BigInt]
+        public var balancesByTokenId: [String: BigInt]
         public var hasDerivation: Bool
 
-        public init(wallet: ApiSubWallet, balancesBySlug: [String: BigInt], hasDerivation: Bool) {
+        public init(wallet: ApiSubWallet, balancesByTokenId: [String: BigInt], hasDerivation: Bool) {
             self.wallet = wallet
-            self.balancesBySlug = balancesBySlug
+            self.balancesByTokenId = balancesByTokenId
             self.hasDerivation = hasDerivation
         }
     }

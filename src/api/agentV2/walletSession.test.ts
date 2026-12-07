@@ -9,6 +9,11 @@ import contractManifest from './generated/manifest.json';
 import { hostUiCapabilities } from './testing/hostUiCapabilities';
 import { AgentV2WalletSession, createAgentV2WalletSession } from './walletSession';
 
+// The context of a request the user has allowed the Agent for
+const WITH_CONSENT = { isAgentConsentAccepted: true };
+
+const TON_USDT_TOKEN_ID = 'ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs';
+
 const WALLET_SESSION_STORAGE_KEY = 'agentV2WalletSession';
 const LEGACY_SESSION_ID = '11111111-1111-4111-8111-111111111111';
 const CURRENT_SESSION_ID = '22222222-2222-4222-8222-222222222222';
@@ -32,17 +37,41 @@ describe('AgentV2WalletSession semantic capabilities', () => {
       supportsFollowups: true,
     };
     session.update(host);
-    expect(session.buildContext().capabilities).toEqual({
-      protocolVersion: 3,
+    expect(session.buildContext(WITH_CONSENT).capabilities).toEqual({
+      protocolVersion: 4,
       supportedActions: ['receive', 'stake'],
       features: ['followups'],
     });
 
     host.accounts[0].isViewOnly = true;
     session.update(host);
-    expect(session.buildContext().capabilities.supportedActions).toEqual(['receive']);
+    expect(session.buildContext(WITH_CONSENT).capabilities.supportedActions).toEqual(['receive']);
     session.update({ ...host, uiCapabilities: { ...host.uiCapabilities, supportedActions: [] } });
-    expect(session.buildContext().capabilities.supportedActions).toEqual([]);
+    expect(session.buildContext(WITH_CONSENT).capabilities.supportedActions).toEqual([]);
+  });
+
+  it('resolves the prepared Futures link only in its session and selected eligible wallet', () => {
+    const session = new AgentV2WalletSession();
+    const host = hostContext();
+    host.uiCapabilities.supportsFuturesOpenLink = true;
+    session.update(host);
+    const { capabilities, walletContext } = session.buildContext(WITH_CONSENT);
+    expect(capabilities.features).toContain('futuresOpenLink');
+    expect(capabilities.features).toContain('futuresPositionLink');
+    const withoutConsent = session.buildContext({ isAgentConsentAccepted: false });
+    expect(withoutConsent.capabilities.features).not.toContain('futuresOpenLink');
+    expect(withoutConsent.capabilities.features).not.toContain('futuresPositionLink');
+    if (walletContext.mode !== 'wallet') throw new Error('Missing wallet context');
+    const { sessionId, activeAccount: { accountRef } } = walletContext;
+    expect(session.resolveFuturesAccount(sessionId, accountRef)).toBe(host.activeAccountId);
+    expect(session.resolveFuturesAccount(CURRENT_SESSION_ID, accountRef)).toBeUndefined();
+    const other = { ...host.accounts[0], accountId: 'another-account' };
+    session.update({ ...host, accounts: [...host.accounts, other], activeAccountId: other.accountId });
+    expect(session.resolveFuturesAccount(sessionId, accountRef)).toBeUndefined();
+    session.update({ ...host, isTestnet: true });
+    const testnet = session.buildContext(WITH_CONSENT);
+    expect(testnet.capabilities.features).not.toContain('futuresOpenLink');
+    expect(testnet.capabilities.features).not.toContain('futuresPositionLink');
   });
 
   it('rejects an incompatible host UI capability contract', () => {
@@ -56,7 +85,7 @@ describe('AgentV2WalletSession semantic capabilities', () => {
     const session = new AgentV2WalletSession();
     session.update(hostContext());
 
-    const context = session.buildContext();
+    const context = session.buildContext(WITH_CONSENT);
     expect(context.context.appName).toBe(APP_NAME);
     expect(context.context.lang).toBe('en');
     expect(context.capabilities).not.toHaveProperty('supportedResponseLanguages');
@@ -67,7 +96,7 @@ describe('AgentV2WalletSession semantic capabilities', () => {
     const host = hostContext();
     const validAsset = host.assetCatalog![0];
     const validSwapAsset = {
-      slug: 'usdton',
+      tokenId: TON_USDT_TOKEN_ID,
       chain: 'ton',
       symbol: 'USDT',
       decimals: 6,
@@ -75,18 +104,18 @@ describe('AgentV2WalletSession semantic capabilities', () => {
     };
     host.assetCatalog = [
       validAsset,
-      { slug: 'solana-invalid', chain: 'solana', symbol: '', decimals: 8 },
+      { tokenId: 'solana-invalid', chain: 'solana', symbol: '', decimals: 8 },
     ];
     host.swapAssetCatalog = [
       validSwapAsset,
-      { slug: 'solana-invalid', chain: 'solana', symbol: '', decimals: 8 },
+      { tokenId: 'solana-invalid', chain: 'solana', symbol: '', decimals: 8 },
     ];
 
     session.update(host);
 
     expect(session.snapshot().host?.assetCatalog).toEqual([validAsset]);
     expect(session.snapshot().host?.swapAssetCatalog).toEqual([validSwapAsset]);
-    expect(session.buildContext().walletContext).toMatchObject({
+    expect(session.buildContext(WITH_CONSENT).walletContext).toMatchObject({
       mode: 'wallet',
       activeNetwork: 'ton',
     });
@@ -97,9 +126,9 @@ describe('AgentV2WalletSession semantic capabilities', () => {
     const builtinDapps = [{ name: 'Buy SOL via MoonPay',
       url: 'mtw://buy-with-card?chain=solana&provider=moonpay' }];
     session.update({ ...hostContext(), builtinDapps });
-    expect(session.buildContext().capabilities.builtinDapps).toEqual(builtinDapps);
+    expect(session.buildContext(WITH_CONSENT).capabilities.builtinDapps).toEqual(builtinDapps);
     session.update({ ...hostContext(), builtinDapps: [] });
-    expect(session.buildContext().capabilities.builtinDapps).toBeUndefined();
+    expect(session.buildContext(WITH_CONSENT).capabilities.builtinDapps).toBeUndefined();
   });
 
   it.each([
@@ -110,38 +139,52 @@ describe('AgentV2WalletSession semantic capabilities', () => {
     const session = new AgentV2WalletSession();
     session.update({ ...hostContext(), platform, uiCapabilities: hostUiCapabilities(platform) });
 
-    expect(session.buildContext().capabilities.features).toEqual(features);
+    expect(session.buildContext(WITH_CONSENT).capabilities.features).toEqual(features);
   });
 
   it('advertises no presentation features without a wallet host', () => {
     const session = new AgentV2WalletSession();
 
-    expect(session.buildContext().capabilities.features).toEqual([]);
+    expect(session.buildContext(WITH_CONSENT).capabilities.features).toEqual([]);
   });
 
   it('advertises support handoff only when the host declares it', () => {
     const session = new AgentV2WalletSession();
     const host = { ...hostContext(), uiCapabilities: AGENT_V2_CLASSIC_UI_CAPABILITIES };
     session.update(host);
-    expect(session.buildContext().capabilities.features).toContain('supportHandoff');
+    expect(session.buildContext(WITH_CONSENT).capabilities.features).toContain('supportHandoff');
 
     session.update({ ...host, uiCapabilities: { ...host.uiCapabilities, supportsSupportHandoff: false } });
-    expect(session.buildContext().capabilities.features).not.toContain('supportHandoff');
+    expect(session.buildContext(WITH_CONSENT).capabilities.features).not.toContain('supportHandoff');
 
     session.update({ ...host, uiCapabilities: hostUiCapabilities('ios') });
-    expect(session.buildContext().capabilities.features).not.toContain('supportHandoff');
+    expect(session.buildContext(WITH_CONSENT).capabilities.features).not.toContain('supportHandoff');
   });
+
+  it.each(['classic', 'ios', 'android'] as const)(
+    'advertises support ticket redirection only for Classic: %s', (platform) => {
+      const session = new AgentV2WalletSession();
+      session.update({
+        ...hostContext(), platform,
+        uiCapabilities: platform === 'classic' ? AGENT_V2_CLASSIC_UI_CAPABILITIES
+          : { ...hostUiCapabilities(platform), supportsSupportHandoff: true },
+      });
+
+      expect(session.buildContext(WITH_CONSENT).capabilities.features.includes('supportTicketOpenElsewhere'))
+        .toBe(platform === 'classic');
+    },
+  );
 
   it('admits wallet query and the client time zone once the server offers the pinned filter catalog', () => {
     const session = new AgentV2WalletSession();
     session.update({ ...hostContext(), timeZone: 'Europe/Berlin' });
     expect(session.isWalletQueryAvailable()).toBe(false);
-    expect(session.buildContext().context).not.toHaveProperty('timeZone');
-    expect(session.buildContext().capabilities.features).not.toContain('walletChainLookup');
+    expect(session.buildContext(WITH_CONSENT).context).not.toHaveProperty('timeZone');
+    expect(session.buildContext(WITH_CONSENT).capabilities.features).not.toContain('walletChainLookup');
 
     session.updateFeatureCapabilities(featureCapabilities());
 
-    const { context, walletContext, capabilities } = session.buildContext();
+    const { context, walletContext, capabilities } = session.buildContext(WITH_CONSENT);
     expect(session.isWalletQueryAvailable()).toBe(true);
     // The server may then read the account's public addresses to look them up on the blockchain
     expect(capabilities.features).toContain('walletChainLookup');
@@ -161,7 +204,7 @@ describe('AgentV2WalletSession semantic capabilities', () => {
     session.update(host);
     session.updateFeatureCapabilities(featureCapabilities());
 
-    const { context, capabilities, walletContext } = session.buildContext();
+    const { context, capabilities, walletContext } = session.buildContext(WITH_CONSENT);
     expect(context.activeWalletChains).toEqual(chains);
     expect(walletContext.mode).toBe('wallet');
     if (walletContext.mode !== 'wallet') throw new Error('Expected wallet context');
@@ -192,7 +235,7 @@ describe('AgentV2WalletSession semantic capabilities', () => {
     });
     session.update(host);
 
-    expect(session.buildContext().capabilities.features.includes('walletDirectory')).toBe(expected);
+    expect(session.buildContext(WITH_CONSENT).capabilities.features.includes('walletDirectory')).toBe(expected);
     if (expected) {
       expect(session.buildWalletDirectory('2026-08-20T00:00:00.000Z')).toMatchObject({
         status: 'complete',
@@ -214,7 +257,7 @@ describe('AgentV2WalletSession semantic capabilities', () => {
     host.accounts[0].label = label;
     session.update(host);
 
-    expect(session.buildContext().capabilities.features).not.toContain('walletDirectory');
+    expect(session.buildContext(WITH_CONSENT).capabilities.features).not.toContain('walletDirectory');
   });
 
   it('withdraws wallet query when the catalog digest does not match', () => {
@@ -223,7 +266,7 @@ describe('AgentV2WalletSession semantic capabilities', () => {
     session.updateFeatureCapabilities(featureCapabilities('0'.repeat(64)));
 
     expect(session.isWalletQueryAvailable()).toBe(false);
-    expect(session.buildContext().context).not.toHaveProperty('timeZone');
+    expect(session.buildContext(WITH_CONSENT).context).not.toHaveProperty('timeZone');
   });
 
   it.each([
@@ -243,7 +286,7 @@ describe('AgentV2WalletSession semantic capabilities', () => {
       session.update({ ...hostContext(), platform, client, uiCapabilities: hostUiCapabilities(platform) });
       session.updateFeatureCapabilities(featureCapabilities());
 
-      const { capabilities, walletContext } = session.buildContext();
+      const { capabilities, walletContext } = session.buildContext(WITH_CONSENT);
 
       expect(capabilities.supportedActions).toEqual(supportedActions);
       expect(walletContext.mode).toBe('wallet');
@@ -270,8 +313,8 @@ describe('AgentV2WalletSession semantic capabilities', () => {
     classic.updateFeatureCapabilities(featureCapabilities());
     ios.updateFeatureCapabilities(featureCapabilities());
 
-    const classicContext = classic.buildContext();
-    const iosContext = ios.buildContext();
+    const classicContext = classic.buildContext(WITH_CONSENT);
+    const iosContext = ios.buildContext(WITH_CONSENT);
 
     expect(iosContext.capabilities).toEqual(classicContext.capabilities);
     expect(ios.isWalletQueryAvailable()).toBe(classic.isWalletQueryAvailable());
@@ -305,7 +348,7 @@ describe('AgentV2WalletSession semantic capabilities', () => {
     host.accounts[0].accountType = isViewOnly ? 'viewOnly' : 'regular';
     host.assetCatalog = [];
     session.update(host);
-    const context = session.buildContext();
+    const context = session.buildContext(WITH_CONSENT);
     expect(context.capabilities.supportedActions.includes('stake')).toBe(expected);
     expect(JSON.stringify(context)).not.toMatch(/stakingOffers|stakingYieldOffers|staking\.offer\.read/);
   });
@@ -332,7 +375,7 @@ describe('AgentV2WalletSession semantic capabilities', () => {
       host.swapAssetCatalog = swapAssetCatalog().slice(0, catalogSize);
       session.update(host);
 
-      const { capabilities, walletContext } = session.buildContext();
+      const { capabilities, walletContext } = session.buildContext(WITH_CONSENT);
       expect(capabilities.supportedActions.includes('swap')).toBe(expected);
       expect(walletContext.mode).toBe('wallet');
       if (walletContext.mode !== 'wallet') throw new Error('Expected wallet context');
@@ -357,7 +400,7 @@ describe('AgentV2WalletSession semantic capabilities', () => {
       session.update(host);
       session.updateFeatureCapabilities(featureCapabilities());
 
-      const { capabilities, walletContext } = session.buildContext();
+      const { capabilities, walletContext } = session.buildContext(WITH_CONSENT);
 
       expect(session.isWalletQueryAvailable()).toBe(true);
       expect(capabilities.supportedActions).toEqual(supportedActions);
@@ -373,7 +416,7 @@ describe('AgentV2WalletSession semantic capabilities', () => {
     host.accounts[0].state = 'deleted';
     session.update(host);
 
-    const { capabilities, walletContext } = session.buildContext();
+    const { capabilities, walletContext } = session.buildContext(WITH_CONSENT);
 
     expect(capabilities.features).not.toContain('walletDirectory');
     expect(capabilities.supportedActions).toEqual(['openDapp']);
@@ -753,7 +796,7 @@ function featureCapabilities(
   digest = contractManifest.walletFilterCatalogSha256,
 ): AgentFeatureCapabilitiesResponseV2 {
   return {
-    protocolVersion: 3,
+    protocolVersion: 4,
     walletQuery: {
       status: 'available',
       filterCatalog: { version: 1, digest, requiresClientTimeZone: true },
@@ -773,7 +816,7 @@ function hostContext(): AgentV2HostContextSnapshot {
     activeNetwork: 'ton',
     isTestnet: false,
     assetCatalog: [{
-      slug: 'toncoin',
+      tokenId: 'ton:native',
       chain: 'ton',
       symbol: 'TON',
       decimals: 9,
@@ -789,7 +832,7 @@ function hostContext(): AgentV2HostContextSnapshot {
       chains: ['ton', 'tron'],
       addresses: { ton: 'EQ-public-address', tron: 'T-public-address' },
       holdings: [{
-        asset: { slug: 'toncoin', chain: 'ton', symbol: 'TON', decimals: 9 },
+        asset: { tokenId: 'ton:native', chain: 'ton', symbol: 'TON', decimals: 9 },
         balance: '10',
       }],
     }],
@@ -799,8 +842,8 @@ function hostContext(): AgentV2HostContextSnapshot {
 
 function swapAssetCatalog(): NonNullable<AgentV2HostContextSnapshot['swapAssetCatalog']> {
   return [
-    { slug: 'toncoin', chain: 'ton', symbol: 'TON', name: 'Toncoin', decimals: 9, priceUsd: '3' },
-    { slug: 'usdton', chain: 'ton', symbol: 'USDT', name: 'Tether USD', decimals: 6, priceUsd: '1' },
+    { tokenId: 'ton:native', chain: 'ton', symbol: 'TON', name: 'Toncoin', decimals: 9, priceUsd: '3' },
+    { tokenId: TON_USDT_TOKEN_ID, chain: 'ton', symbol: 'USDT', name: 'Tether USD', decimals: 6, priceUsd: '1' },
   ];
 }
 

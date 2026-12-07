@@ -2,6 +2,7 @@ import Dependencies
 import Foundation
 import LocalAuthentication
 import NativeEnclave
+import Security
 import WalletContext
 
 private let authSupportLog = Log("AuthSupport")
@@ -12,11 +13,26 @@ public enum AuthMethod: String, Sendable, Hashable, CaseIterable {
 }
 
 public enum AuthSessionKind: Sendable {
+    /// Spent by the operation that asked for it, moments later, so a grant left unspent lapses.
     case oneShot
+
+    /// Counted like `oneShot`, but carried through screens the user paces and spent at their end.
+    /// No deadline fits a person's pace, so it lives until it is spent or the app locks.
+    case userPacedFlow
+
+    /// Granted for a span rather than for a count.
     case reusable
 
     var isLong: Bool {
         self == .reusable
+    }
+
+    /// How long a counted grant may sit unspent before it is swept; `Int64.max` is no deadline.
+    var shortSessionLifetimeMs: Int64 {
+        switch self {
+        case .userPacedFlow: .max
+        case .oneShot, .reusable: EnclaveManager.defaultShortSessionLifetimeMs
+        }
     }
 }
 
@@ -45,9 +61,9 @@ public protocol AuthSupportProtocol {
     static var shouldOfferBiometricRecovery: Bool { get }
     static func rememberedToken() async -> EnclaveToken?
     static func invalidateSessions() async
-    static func setPasscode(_ passcode: String) async throws -> EnclaveToken
+    static func setPasscode(_ passcode: String, sessionKind: AuthSessionKind) async throws -> EnclaveToken
     static func changePasscode(to newPasscode: String, using authorizationToken: EnclaveToken) async throws
-    static func enableBiometrics(using authorizationToken: EnclaveToken) async throws -> EnclaveToken
+    static func enableBiometrics(using authorizationToken: EnclaveToken, sessionKind: AuthSessionKind) async throws -> EnclaveToken
     static func disableBiometrics(using authorizationToken: EnclaveToken) async throws
     static func recoverBiometrics(using authorizationToken: EnclaveToken, shouldEnable: Bool) async throws
     static func authorizeWithPasscode(
@@ -85,11 +101,15 @@ public struct AuthCooldownError: Error {
 
 public enum AuthSupportError: LocalizedError {
     case authAlreadyConfigured
+    /// The key that opens the passcode credential is gone, so no passcode can unlock this device's wallets
+    case walletDataMissing
 
     public var errorDescription: String? {
         switch self {
         case .authAlreadyConfigured:
             return lang("Authentication is already configured")
+        case .walletDataMissing:
+            return lang("$enclave_data_missing_title")
         }
     }
 }
@@ -220,12 +240,16 @@ final class AuthSupportImpl: AuthSupportProtocol {
         }
     }
 
-    static func setPasscode(_ passcode: String) async throws -> EnclaveToken {
+    static func setPasscode(_ passcode: String, sessionKind: AuthSessionKind) async throws -> EnclaveToken {
         try validatePasscodeSetup(
             hasEncryptedAccounts: accountsSupportAppLock,
             loadStoredAccounts: { try KeychainHelper.loadAccounts() }
         )
-        let session = try await setupAuth(authType: .passcode, passcode: passcode)
+        let session = try await setupAuth(
+            authType: .passcode,
+            passcode: passcode,
+            shortSessionLifetimeMs: sessionKind.shortSessionLifetimeMs
+        )
         biometricRecovery.withLock { $0 = BiometricRecoveryState() }
         failedLoginAttempts = 0
         lastFailedAttempt = .distantPast
@@ -257,17 +281,19 @@ final class AuthSupportImpl: AuthSupportProtocol {
             currentToken: authorizationToken,
             newAuthType: .passcode,
             passcode: newPasscode,
-            shouldReplace: false
+            shouldReplace: false,
+            sessionKind: .oneShot
         )
     }
 
-    static func enableBiometrics(using authorizationToken: EnclaveToken) async throws -> EnclaveToken {
+    static func enableBiometrics(using authorizationToken: EnclaveToken, sessionKind: AuthSessionKind) async throws -> EnclaveToken {
         do {
             let session = try await migrateAuth(
                 currentToken: authorizationToken,
                 newAuthType: .biometric,
                 passcode: nil,
-                shouldReplace: false
+                shouldReplace: false,
+                sessionKind: sessionKind
             )
             AuthSupportLegacy.clearBiometricArtifacts()
             biometricRecovery.withLock { $0 = BiometricRecoveryState() }
@@ -421,12 +447,14 @@ final class AuthSupportImpl: AuthSupportProtocol {
 
     private static func setupAuth(
         authType: AuthType,
-        passcode: String?
+        passcode: String?,
+        shortSessionLifetimeMs: Int64
     ) async throws -> SessionResult {
         do {
             return try await EnclaveManager.shared.setupAuth(
                 authType: authType,
                 passcode: passcode,
+                shortSessionLifetimeMs: shortSessionLifetimeMs,
                 replacingOrphanedAuth: true
             )
         } catch EnclaveError.authAlreadyConfigured {
@@ -439,13 +467,15 @@ final class AuthSupportImpl: AuthSupportProtocol {
         currentToken: EnclaveToken,
         newAuthType: AuthType,
         passcode: String?,
-        shouldReplace: Bool
+        shouldReplace: Bool,
+        sessionKind: AuthSessionKind
     ) async throws -> SessionResult {
         try await EnclaveManager.shared.migrateAuth(
             currentToken: currentToken,
             newAuthType: newAuthType,
             passcode: passcode,
-            shouldReplace: shouldReplace
+            shouldReplace: shouldReplace,
+            shortSessionLifetimeMs: sessionKind.shortSessionLifetimeMs
         )
     }
 
@@ -454,20 +484,34 @@ final class AuthSupportImpl: AuthSupportProtocol {
         sessionKind: AuthSessionKind,
         usageCount: Int
     ) async throws -> EnclaveToken? {
-        if AuthSupportLegacy.needsMigration() {
-            return try await AuthSupportLegacy.authorizeWithPasscode(
-                passcode,
+        try await surfaceMissingWalletData {
+            if AuthSupportLegacy.needsMigration() {
+                return try await AuthSupportLegacy.authorizeWithPasscode(
+                    passcode,
+                    sessionKind: sessionKind,
+                    usageCount: usageCount
+                )
+            }
+
+            return try await authorizeEnclave(
+                authType: .passcode,
                 sessionKind: sessionKind,
-                usageCount: usageCount
+                usageCount: usageCount,
+                passcode: passcode
             )
         }
+    }
 
-        return try await authorizeEnclave(
-            authType: .passcode,
-            sessionKind: sessionKind,
-            usageCount: usageCount,
-            passcode: passcode
-        )
+    /// The enclave reports a missing data key as `errSecItemNotFound`. It is neither a wrong passcode nor a
+    /// temporary keychain failure, so the unlock screen explains it and offers to remove the wallets.
+    static func surfaceMissingWalletData(
+        _ authorize: () async throws -> EnclaveToken?
+    ) async throws -> EnclaveToken? {
+        do {
+            return try await authorize()
+        } catch EnclaveError.keychainError(errSecItemNotFound) {
+            throw AuthSupportError.walletDataMissing
+        }
     }
 
     private static func authorizeEnclave(
@@ -480,6 +524,7 @@ final class AuthSupportImpl: AuthSupportProtocol {
             authType: authType,
             isLong: sessionKind.isLong,
             usageCount: usageCount,
+            shortSessionLifetimeMs: sessionKind.shortSessionLifetimeMs,
             remember: shouldRememberAuthentication,
             passcode: passcode
         )

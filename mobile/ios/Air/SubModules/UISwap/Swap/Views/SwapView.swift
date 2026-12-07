@@ -38,16 +38,6 @@ struct SwapView: View {
                         )
                         .transition(.opacity)
                     case .cex(let swapType):
-                        if let cexEstimate = swapModel.estimateState.cexEstimate,
-                           let providerName = cexEstimate.providerName {
-                            SwapCexProviderInfoView(
-                                providerName: providerName,
-                                termsOfUseUrl: cexEstimate.termsOfUseUrl,
-                                privacyPolicyUrl: cexEstimate.privacyPolicyUrl,
-                                amlKycPolicyUrl: cexEstimate.amlKycPolicyUrl
-                            )
-                                .transition(.opacity)
-                        }
                         SwapCexDetailsView(
                             inputModel: swapModel.input,
                             swapEstimate: swapModel.estimateState.cexEstimate,

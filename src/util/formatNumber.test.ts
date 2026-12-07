@@ -1,8 +1,10 @@
 import { WHOLE_PART_DELIMITER } from '../config';
+import { Big } from '../lib/big.js';
 import {
   formatCompactCurrency,
   formatCompactNumber,
   formatCurrency,
+  formatCurrencyExact,
   formatCurrencyExtended,
   formatNumber,
   formatPercent,
@@ -69,6 +71,22 @@ describe('formatNumber', () => {
       }
     },
   );
+
+  describe('Rounding mode: Big.roundUp (Rounds away from zero.)', () => {
+    const testCases = [
+      [0.001234, 2, '0.0013'],
+      [0.999, 2, '1'],
+      [1.2345, 2, '1.24'],
+      [0.1234567, 4, '0.1235'],
+      [5.671, 0, '6'],
+    ] as const;
+
+    for (const [input, fractionDigits, expected] of testCases) {
+      test(`${input} => ${expected}`, () => {
+        expect(formatNumber(input, fractionDigits, undefined, undefined, Big.roundUp)).toBe(expected);
+      });
+    }
+  });
 
   describe('Zero count subscript', () => {
     const testCases = [
@@ -229,5 +247,14 @@ describe('formatSignedPercent', () => {
 
   test('leaves zero unsigned', () => {
     expect(formatSignedPercent(0)).toBe('0%');
+  });
+});
+
+describe('formatCurrencyExact', () => {
+  test('groups thousands and keeps every fraction digit', () => {
+    expect(formatCurrencyExact('12500.123456789', 'USDT')).toBe(`12${WHOLE_PART_DELIMITER}500.123456789 USDT`);
+    expect(formatCurrencyExact('0.00000099', 'BTC')).toBe('0.00000099 BTC');
+    expect(formatCurrencyExact('.5', 'USDT')).toBe('0.5 USDT');
+    expect(formatCurrencyExact('-12500.5', 'USDT')).toBe(`-12${WHOLE_PART_DELIMITER}500.5 USDT`);
   });
 });

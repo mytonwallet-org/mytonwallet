@@ -45,7 +45,7 @@ export interface AgentV2HydrationControllerDependencies {
     cursor?: string,
   ) => Promise<AgentV2MutationResult<AgentV2ThreadHydration> | undefined>;
   getState: () => AgentV2MessagesState;
-  isConsentAccepted: () => boolean;
+  isConsentKnown: () => boolean;
   isChatVisible: () => boolean;
   loadAvailability: () => Promise<unknown>;
   loadUserQuota: () => Promise<unknown>;
@@ -108,7 +108,7 @@ export function createAgentV2HydrationController(
   function handleUpdate(update: AgentV2ClientUpdate) {
     if (isDisposed) return;
     if (update.kind === 'runtimeReady') {
-      if (dependencies.isConsentAccepted()) void hydrate(false, true);
+      if (dependencies.isConsentKnown()) void hydrate(false, true);
       return;
     }
     if (
@@ -225,8 +225,8 @@ export function createAgentV2HydrationController(
   }
 
   function pickStarterHints() {
-    // Before consent, or while the history has not loaded yet, the read of the history picks them
-    if (isDisposed || !dependencies.isConsentAccepted() || !dependencies.getState().hasHydratedHistory) return;
+    // Before the consent is read, or while the history has not loaded yet, the read of the history picks them
+    if (isDisposed || !dependencies.isConsentKnown() || !dependencies.getState().hasHydratedHistory) return;
     showStarterHints(takeStarterHintsPick(), () => true);
   }
 
@@ -331,12 +331,18 @@ export function createAgentV2HydrationController(
         || newestPage.thread.revision < latest.thread.revision) return;
 
       const knownSourceIds = new Set(latest.messages.map(({ id }) => latest.sourceIdByMessageId[id]));
+      // A sent message shows its files from the device until its copy in the history brings the server's
+      const localFileSourceIds = new Set(latest.messages
+        .filter(({ attachments }) => attachments?.some(({ urlExpiresAt }) => urlExpiresAt === undefined))
+        .map(({ id }) => latest.sourceIdByMessageId[id]));
       const pageMessages = [...pages].reverse().flatMap(({ messages }) => messages);
       const messages = pageMessages.filter(({ id }) => !knownSourceIds.has(id));
       dependencies.dispatch({
         kind: 'latestMessagesReceived',
         thread: newestPage.thread,
-        entries: dependencies.stream.mapPersistedMessageEntries(messages),
+        entries: dependencies.stream.mapPersistedMessageEntries(
+          pageMessages.filter(({ id }) => !knownSourceIds.has(id) || localFileSourceIds.has(id)),
+        ),
         sourceIds: pageMessages.map(({ id }) => id),
       });
       completedLatestRefreshCount = Math.max(completedLatestRefreshCount, requestedCount);

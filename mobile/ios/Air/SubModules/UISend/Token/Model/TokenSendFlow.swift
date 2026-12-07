@@ -3,12 +3,12 @@ import WalletContext
 import WalletCore
 
 struct TokenSendAsset: Equatable, Hashable, Sendable {
-    let slug: String
+    let tokenId: String
     let chain: ApiChain
     let tokenAddress: String?
 
     init(_ token: ApiToken) {
-        self.slug = token.slug
+        self.tokenId = token.tokenId
         self.chain = token.chain
         self.tokenAddress = token.tokenAddress
     }

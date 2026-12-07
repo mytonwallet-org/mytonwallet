@@ -19,15 +19,13 @@ struct StakingConfirmHeaderView: ConfirmationContent {
     var tokenAmount: TokenAmount
     
     var body: some View {
-        VStack(spacing: 0) {
-            iconView
-                .zIndex(1)
-                .padding(.bottom, 16)
-            amountView
-                .padding(.bottom, 12)
+        ConfirmationHero {
+            ConfirmationAssetIcons([.token(tokenAmount.token)])
+        } title: {
+            ConfirmationAmountTitle(tokenAmount, shouldShowPlus: mode == .claim || mode == .unstake)
+        } caption: {
             toView
         }
-        .padding(.bottom, 12)
     }
 
     var compactRepresentation: some View {
@@ -43,11 +41,21 @@ struct StakingConfirmHeaderView: ConfirmationContent {
                 chainVerticalOffset: 0
             )
         } label: {
-            Text(compactAction + " ")
-                .textStyle(.body)
-                + Text(tokenAmount.formatted(.defaultAdaptive))
-                .textStyle(.bodyEmphasized, content: .technical)
+            makeCompactLabel(.body, emphasized: .bodyEmphasized)
         }
+    }
+
+    var toastRepresentation: some View {
+        SuccessToastSummary(Text(tokenAmount.formatted(.defaultAdaptive, roundHalfUp: false)).textStyle(.successToast, content: .technical)) {
+            SuccessToastAssets([.token(tokenAmount.token)])
+        }
+    }
+
+    private func makeCompactLabel(_ regular: WTextStyle, emphasized: WTextStyle) -> Text {
+        Text(compactAction + " ")
+            .textStyle(regular)
+            + Text(tokenAmount.formatted(.defaultAdaptive, roundHalfUp: false))
+            .textStyle(emphasized, content: .technical)
     }
 
     private var compactAction: String {
@@ -59,27 +67,6 @@ struct StakingConfirmHeaderView: ConfirmationContent {
         case .claim:
             lang("Claim")
         }
-    }
-    
-    @ViewBuilder
-    var iconView: some View {
-        TokenHeroView(token: tokenAmount.token, size: 60)
-    }
-    
-    @ViewBuilder
-    var amountView: some View {
-        let showPlus = mode == .claim || mode == .unstake
-        let isLargeAmount = abs(tokenAmount.doubleValue) >= 10
-        AmountText(
-            amount: tokenAmount,
-            format: .init(preset: .defaultAdaptive, showPlus: showPlus, showMinus: false),
-            integerFont: .compactRounded(ofSize: 34, weight: .bold),
-            fractionFont: .compactRounded(ofSize: 28, weight: .bold),
-            symbolFont: .compactRounded(ofSize: 28, weight: .bold),
-            integerColor: UIColor.label,
-            fractionColor: isLargeAmount ? .air.secondaryLabel : UIColor.label,
-            symbolColor: .air.secondaryLabel
-        )
     }
     
     @ViewBuilder

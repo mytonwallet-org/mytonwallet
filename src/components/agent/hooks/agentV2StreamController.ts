@@ -235,6 +235,8 @@ export function createAgentV2StreamController(
       case 'runActivityChanged':
       case 'availabilityChanged':
       case 'userQuotaChanged':
+      case 'supportChanged':
+      case 'supportEventsState':
         break;
       default:
         assertUnreachable(update);
@@ -317,17 +319,21 @@ export function createAgentV2StreamController(
 
   function mapPersistedMessage(message: AgentV2HydratedMessage): AgentMessage {
     if (message.role === 'operator') {
-      const { name, avatarUrl } = message.author!;
+      const { operatorId, name, avatarUrl } = message.author!;
       return {
         id: getMessageId(message.id),
-        text: message.text!,
+        // An operator's reply shows without the blank lines and spaces typed around it, as Telegram trims a message. A
+        // reply of files alone comes without text.
+        text: message.text?.trim() ?? '',
         isOutgoing: false,
         isComplete: true,
         timestamp: new Date(message.createdAt).getTime(),
         operator: {
+          operatorId,
           name,
           ...(avatarUrl ? { avatarUrl } : {}),
         },
+        ...(message.attachments ? { attachments: message.attachments } : {}),
         ...(message.feedback ? { feedback: message.feedback } : {}),
       };
     }
@@ -364,6 +370,7 @@ export function createAgentV2StreamController(
       } : {}),
       ...(message.content?.kind === 'markdown' && message.content.links?.length
         ? { links: message.content.links } : {}),
+      ...(message.attachments ? { attachments: message.attachments } : {}),
       ...(message.actions?.length ? { actions: message.actions } : {}),
       ...(Object.keys(actionPresentations).length ? { actionPresentations } : {}),
       // A stopped answer offers no suggestions

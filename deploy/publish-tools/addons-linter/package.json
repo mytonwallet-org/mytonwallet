@@ -1,0 +1,7 @@
+{
+  "name": "publish-tools-addons-linter",
+  "private": true,
+  "dependencies": {
+    "addons-linter": "10.17.0"
+  }
+}

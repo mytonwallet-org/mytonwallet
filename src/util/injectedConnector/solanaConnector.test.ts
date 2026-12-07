@@ -142,22 +142,39 @@ describe('registerSolanaInjectedWallet', () => {
       expect(signed.bytes).toBe(SIGNED);
     });
 
-    it('signs every transaction in `signAllTransactions` one at a time', async () => {
+    it('signs every transaction in `signAllTransactions` as one batch', async () => {
       const wallet = createWallet();
+      const otherUnsigned = new Uint8Array([3]);
+      const otherSigned = new Uint8Array([4]);
+      jest.mocked(wallet.features['solana:signTransaction'].signTransaction)
+        .mockResolvedValue([{ signedTransaction: SIGNED }, { signedTransaction: otherSigned }]);
       registerSolanaInjectedWallet(wallet);
       await window.solana.connect({});
 
       const signed = await window.solana.signAllTransactions([
         new FakeVersionedTransaction(UNSIGNED),
-        new FakeVersionedTransaction(UNSIGNED),
+        new FakeLegacyTransaction(otherUnsigned),
       ]);
 
-      expect(wallet.features['solana:signTransaction'].signTransaction).toHaveBeenCalledTimes(2);
-      expect(signed).toHaveLength(2);
-      signed.forEach((tx) => {
-        expect(tx).toBeInstanceOf(FakeVersionedTransaction);
-        expect(tx.bytes).toBe(SIGNED);
-      });
+      expect(wallet.features['solana:signTransaction'].signTransaction).toHaveBeenCalledTimes(1);
+      expect(wallet.features['solana:signTransaction'].signTransaction).toHaveBeenCalledWith(
+        { account: ACCOUNT, transaction: UNSIGNED },
+        { account: ACCOUNT, transaction: otherUnsigned },
+      );
+      expect(signed[0]).toBeInstanceOf(FakeVersionedTransaction);
+      expect(signed[0].bytes).toBe(SIGNED);
+      expect(signed[1]).toBeInstanceOf(FakeLegacyTransaction);
+      expect(signed[1].bytes).toBe(otherSigned);
+    });
+
+    it('rejects `signAllTransactions` when the wallet signs fewer transactions', async () => {
+      registerSolanaInjectedWallet(createWallet());
+      await window.solana.connect({});
+
+      await expect(window.solana.signAllTransactions([
+        new FakeVersionedTransaction(UNSIGNED),
+        new FakeVersionedTransaction(UNSIGNED),
+      ])).rejects.toThrow('Transaction was not signed');
     });
 
     it('rejects signing before connect', async () => {

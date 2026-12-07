@@ -1,4 +1,5 @@
 import type { ApiBaseCurrency, ApiCurrencyRates, ApiTokenWithPrice } from '../api/types';
+import type { RoundingMode } from '../lib/big.js';
 
 import { CURRENCIES, DEFAULT_PRICE_CURRENCY, WHOLE_PART_DELIMITER } from '../config';
 import { Big } from '../lib/big.js';
@@ -7,6 +8,11 @@ import { calculateTokenPrice } from './calculatePrice';
 import { toDecimal } from './decimals';
 import { toNativeDigits } from './nativeDigits';
 import withCache from './withCache';
+
+/** A value the app doesn't know */
+export const MISSING_VALUE = '—';
+/** The symbol of the currency prices are quoted in, which Futures shows dollars with */
+export const PRICE_CURRENCY_SYMBOL = getShortCurrencySymbol(DEFAULT_PRICE_CURRENCY);
 
 // Suffixes for the compact notation used by market metrics (7_580_000_000 -> 7.58B). The `$amount_*`
 // i18n keys are not reused here: in several languages they stand for other magnitudes (`万` is 10⁴).
@@ -34,6 +40,7 @@ export const formatNumber = withCache((
   fractionDigits = 2,
   noTruncate?: boolean,
   noZeroCountSubscript?: boolean,
+  roundingMode: RoundingMode = noTruncate ? Big.roundHalfUp : Big.roundDown,
 ) => {
   let bigValue = new Big(value);
 
@@ -44,7 +51,7 @@ export const formatNumber = withCache((
 
   // `toPrecision` requires a positive digit count; `0` is used for cheap-asset amounts
   const method = bigValue.lt(1) && fractionDigits >= 1 ? 'toPrecision' : 'round';
-  let formatted = bigValue[method](fractionDigits, noTruncate ? Big.roundHalfUp : Big.roundDown)
+  let formatted = bigValue[method](fractionDigits, roundingMode)
     .toString()
     // Remove extra zeros after rounding to the specified accuracy
     .replace(/(\.\d*?)0+$/, '$1')
@@ -64,8 +71,9 @@ export function formatCurrency(
   fractionDigits?: number,
   noTruncate?: boolean,
   noZeroCountSubscript?: boolean,
+  roundingMode?: RoundingMode,
 ) {
-  const formatted = formatNumber(value, fractionDigits, noTruncate, noZeroCountSubscript);
+  const formatted = formatNumber(value, fractionDigits, noTruncate, noZeroCountSubscript, roundingMode);
   return addCurrency(formatted, currency);
 }
 
@@ -87,17 +95,21 @@ export function formatCurrencySimple(value: number | bigint | string, currency: 
   return addCurrency(value, currency);
 }
 
-export function formatCompactNumber(value: number) {
-  const unit = COMPACT_UNITS.find(({ threshold }) => Math.abs(value) >= threshold);
-  if (!unit) {
-    return toNativeDigits(formatNumber(value));
-  }
-
-  return toNativeDigits(`${formatNumber(new Big(value).div(unit.threshold))}${unit.suffix}`);
+export function formatCurrencyExact(value: string, currency: string) {
+  return addCurrency(applyThousandsGrouping(value), currency);
 }
 
-export function formatCompactCurrency(value: number, currency: string) {
-  return addCurrency(formatCompactNumber(value), currency);
+export function formatCompactNumber(value: number, fractionDigits?: number) {
+  const unit = COMPACT_UNITS.find(({ threshold }) => Math.abs(value) >= threshold);
+  if (!unit) {
+    return toNativeDigits(formatNumber(value, fractionDigits));
+  }
+
+  return toNativeDigits(`${formatNumber(new Big(value).div(unit.threshold), fractionDigits)}${unit.suffix}`);
+}
+
+export function formatCompactCurrency(value: number, currency: string, fractionDigits?: number) {
+  return addCurrency(formatCompactNumber(value, fractionDigits), currency);
 }
 
 function addCurrency(value: number | string, currency: string) {
@@ -117,7 +129,7 @@ export function getShortCurrencySymbol(currency?: ApiBaseCurrency) {
 
 function applyThousandsGrouping(str: string) {
   const [wholePart, fractionPart = ''] = str.split('.');
-  const groupedWhole = wholePart.replace(/\B(?=(\d{3})+(?!\d))/g, `$&${WHOLE_PART_DELIMITER}`);
+  const groupedWhole = (wholePart || '0').replace(/\B(?=(\d{3})+(?!\d))/g, `$&${WHOLE_PART_DELIMITER}`);
 
   return [groupedWhole, fractionPart].filter(Boolean).join('.');
 }

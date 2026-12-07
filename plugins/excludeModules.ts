@@ -1,6 +1,6 @@
 import type { Plugin } from 'vite';
 
-const EXCLUDED_ID_PREFIX = '\0mtw-excluded:';
+const EXCLUDED_ID_PREFIX = '\0mw-excluded:';
 
 /**
  * Replaces every import matching `pattern` with a module that throws when evaluated.
@@ -12,7 +12,7 @@ const EXCLUDED_ID_PREFIX = '\0mtw-excluded:';
  */
 export function excludeModules(pattern: RegExp) {
   return {
-    name: 'mtw:exclude-modules',
+    name: 'mw:exclude-modules',
 
     // The `.js` suffix keeps loaders keyed on the original extension, such as the JSON one, off the stub
     resolveId(source: string) {

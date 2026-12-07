@@ -170,11 +170,17 @@ public final class UniversalSearchScreenViewController: UIViewController {
     }
 
     private func updateResultsBottomInset() {
-        let safeAreaBottom = view.safeAreaInsets.bottom
+        resultsViewController.setBottomContentInset(
+            Self.resultsBottomInset(safeAreaBottom: view.safeAreaInsets.bottom, keyboardOverlap: keyboardOverlap)
+        )
+    }
+
+    /// What keeps results clear of the search field and of a docked keyboard below it, beyond the bottom safe area
+    public static func resultsBottomInset(safeAreaBottom: CGFloat, keyboardOverlap: CGFloat) -> CGFloat {
         let keyboardInset = max(0, keyboardOverlap - safeAreaBottom)
         let fieldInset = keyboardInset == 0 && safeAreaBottom == 0
             ? Metrics.restingResultsBottomSafeArea
             : Metrics.resultsBottomSafeArea
-        resultsViewController.setBottomContentInset(fieldInset + keyboardInset)
+        return fieldInset + keyboardInset
     }
 }

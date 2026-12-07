@@ -37,7 +37,7 @@ jest.mock('../../common/accounts', () => ({
 }));
 
 jest.mock('../../methods/tokens', () => ({
-  buildTokenSlug: jest.fn(),
+  buildTokenId: jest.fn(),
 }));
 
 jest.mock('./util/account', () => ({
@@ -100,7 +100,7 @@ const LATE_ACTIVITY = {
   id: '0xlate-indexed',
   timestamp: NEWEST_ACTIVITY_TIMESTAMP + SEC,
   kind: 'transaction',
-  slug: getChainConfig('bnb').nativeToken.slug,
+  tokenId: getChainConfig('bnb').nativeToken.tokenId,
 } as ApiActivity;
 const FAST_CATCH_UP_DURATION = 59 * 2 * SEC;
 const CATCH_UP_TAIL_DELAYS = [
@@ -193,8 +193,8 @@ describe('EVM polling', () => {
   it('keeps a sent cross-chain balance deducted through stale socket and poll snapshots', async () => {
     jest.useFakeTimers();
     const accountId = 'pending-stream-mainnet';
-    const ethereumSlug = getChainConfig('ethereum').nativeToken.slug;
-    const arbitrumSlug = getChainConfig('arbitrum').nativeToken.slug;
+    const ethereumTokenId = getChainConfig('ethereum').nativeToken.tokenId;
+    const arbitrumTokenId = getChainConfig('arbitrum').nativeToken.tokenId;
     const onUpdate = jest.fn<void, Parameters<OnApiUpdate>>();
     const account: ApiAccountWithChain<'ethereum'> = {
       type: 'bip39', byChain: { ethereum: { address: ADDRESS, index: 0 } },
@@ -205,11 +205,11 @@ describe('EVM polling', () => {
     initTransfer(onUpdate);
     const stop = startActivePolling('ethereum', accountId, account, (update) => {
       onUpdate(update.type === 'updateBalances' ? applyPendingBalances(update) : update);
-    }, jest.fn(), { [ethereumSlug]: 1000 });
+    }, jest.fn(), { [ethereumTokenId]: 1000 });
     const emit = getBalanceStreamInstance().onUpdate.mock.calls[0][0] as (
       balances: Record<string, bigint>, source: 'poll' | 'socket',
     ) => void;
-    const observed = { [ethereumSlug]: 5000n, [arbitrumSlug]: 1000n };
+    const observed = { [ethereumTokenId]: 5000n, [arbitrumTokenId]: 1000n };
 
     try {
       emit(observed, 'poll');
@@ -217,7 +217,7 @@ describe('EVM polling', () => {
         accountId, toAddress: '0x0000000000000000000000000000000000000001', amount: 200n, realFee: 10n,
       });
       expect(onUpdate).toHaveBeenCalledWith({
-        type: 'updateBalances', accountId, chain: 'arbitrum', balances: { [arbitrumSlug]: 790n },
+        type: 'updateBalances', accountId, chain: 'arbitrum', balances: { [arbitrumTokenId]: 790n },
       });
 
       for (const source of ['socket', 'poll'] as const) {
@@ -225,17 +225,17 @@ describe('EVM polling', () => {
         emit(observed, source);
         await flushPromises();
         expect(onUpdate).toHaveBeenCalledWith({
-          type: 'updateBalances', accountId, chain: 'arbitrum', balances: { [arbitrumSlug]: 790n },
+          type: 'updateBalances', accountId, chain: 'arbitrum', balances: { [arbitrumTokenId]: 790n },
         });
         expect(onUpdate).toHaveBeenCalledWith({
-          type: 'updateBalances', accountId, chain: 'ethereum', balances: { [ethereumSlug]: 5000n },
+          type: 'updateBalances', accountId, chain: 'ethereum', balances: { [ethereumTokenId]: 5000n },
         });
       }
 
       onUpdate.mockClear();
-      emit({ [arbitrumSlug]: 950n }, 'socket');
+      emit({ [arbitrumTokenId]: 950n }, 'socket');
       expect(onUpdate).toHaveBeenCalledWith({
-        type: 'updateBalances', accountId, chain: 'arbitrum', balances: { [arbitrumSlug]: 950n },
+        type: 'updateBalances', accountId, chain: 'arbitrum', balances: { [arbitrumTokenId]: 950n },
       });
     } finally {
       stop();
@@ -287,7 +287,7 @@ describe('EVM polling', () => {
       chain: 'bnb',
       accountId: '0-mainnet',
       mainActivities: [],
-      bySlug: {},
+      byTokenId: {},
     }));
   });
 
@@ -337,7 +337,7 @@ describe('EVM polling', () => {
       id: '0xkept',
       timestamp: 1_773_000_000_000,
       kind: 'transaction',
-      slug: getChainConfig('bnb').nativeToken.slug,
+      tokenId: getChainConfig('bnb').nativeToken.tokenId,
     } as ApiActivity;
     mockedGetTokenActivitySlice.mockResolvedValue({ activities: [activity], hasMore: false });
 
@@ -378,7 +378,7 @@ describe('EVM polling', () => {
       balances: Record<string, bigint>,
       source: 'poll' | 'socket',
     ) => void;
-    balanceUpdate({ bnb: 1n }, 'socket');
+    balanceUpdate({ 'bnb:native': 1n }, 'socket');
     await flushPromises();
 
     expect(mockedGetTokenActivitySlice).toHaveBeenCalled();
@@ -389,7 +389,7 @@ describe('EVM polling', () => {
       id: '0xactivity',
       timestamp: 1_773_000_000_000,
       kind: 'transaction',
-      slug: getChainConfig('bnb').nativeToken.slug,
+      tokenId: getChainConfig('bnb').nativeToken.tokenId,
     } as ApiActivity;
     mockedGetTokenActivitySlice.mockResolvedValue({ activities: [activity], hasMore: false });
 
@@ -418,14 +418,14 @@ describe('EVM polling', () => {
   });
 
   it('records the newest-activity timestamp by emitting the native-token slice in the initial dispatch', async () => {
-    // Regression guard: an empty `bySlug` would leave `newestActivitiesBySlug` unset, so the next
+    // Regression guard: an empty `byTokenId` would leave `newestActivitiesByTokenId` unset, so the next
     // launch would re-run the timestamp-less initial fetch instead of an incremental one.
-    const nativeSlug = getChainConfig('bnb').nativeToken.slug;
+    const nativeTokenId = getChainConfig('bnb').nativeToken.tokenId;
     const activity = {
       id: '0xactivity',
       timestamp: 1_773_000_000_000,
       kind: 'transaction',
-      slug: nativeSlug,
+      tokenId: nativeTokenId,
     } as ApiActivity;
     mockedGetTokenActivitySlice.mockResolvedValue({ activities: [activity], hasMore: false });
 
@@ -445,13 +445,13 @@ describe('EVM polling', () => {
     expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({
       type: 'initialActivities',
       chain: 'bnb',
-      bySlug: { [nativeSlug]: [activity] },
+      byTokenId: { [nativeTokenId]: [activity] },
     }));
   });
 
-  it('emits an empty bySlug for a wallet with no activity so the reducer dedup guard holds', async () => {
+  it('emits an empty byTokenId for a wallet with no activity so the reducer dedup guard holds', async () => {
     // An empty wallet keeps `newestConfirmedActivityTimestamp` undefined and re-runs the initial
-    // load on every catch-up; a `{ [nativeSlug]: [] }` payload would have one key and defeat the
+    // load on every catch-up; a `{ [nativeTokenId]: [] }` payload would have one key and defeat the
     // reducer's empty-update short-circuit (which requires zero keys), re-rendering on every poll.
     mockedGetTokenActivitySlice.mockResolvedValue({ activities: [], hasMore: false });
 
@@ -468,20 +468,20 @@ describe('EVM polling', () => {
 
     await flushPromises();
 
-    expect(getInitialActivitiesUpdate(onUpdate)?.bySlug).toEqual({});
+    expect(getInitialActivitiesUpdate(onUpdate)?.byTokenId).toEqual({});
   });
 
-  it('omits the native slug when the initial page has no native-coin activity', async () => {
+  it('omits the native tokenId when the initial page has no native-coin activity', async () => {
     // A token-only first page must not write a native key: an empty native slice would both leave
     // the persisted marker unset (so the timestamp-less fetch repeats next launch) and falsely mark
     // the native history as fully loaded.
-    const nativeSlug = getChainConfig('bnb').nativeToken.slug;
-    const tokenSlug = 'bnb-0xtoken';
+    const nativeTokenId = getChainConfig('bnb').nativeToken.tokenId;
+    const tokenId = 'bnb-0xtoken';
     const activity = {
       id: '0xtoken-activity',
       timestamp: 1_773_000_000_000,
       kind: 'transaction',
-      slug: tokenSlug,
+      tokenId,
     } as ApiActivity;
     mockedGetTokenActivitySlice.mockResolvedValue({ activities: [activity], hasMore: false });
 
@@ -499,24 +499,24 @@ describe('EVM polling', () => {
     await flushPromises();
 
     const update = getInitialActivitiesUpdate(onUpdate);
-    expect(update?.bySlug).toEqual({ [tokenSlug]: [activity] });
-    expect(update?.bySlug).not.toHaveProperty(nativeSlug);
+    expect(update?.byTokenId).toEqual({ [tokenId]: [activity] });
+    expect(update?.byTokenId).not.toHaveProperty(nativeTokenId);
   });
 
-  it('records the newest timestamp per slug when the feed mixes native and token activities', async () => {
-    const nativeSlug = getChainConfig('bnb').nativeToken.slug;
-    const tokenSlug = 'bnb-0xtoken';
+  it('records the newest timestamp per tokenId when the feed mixes native and token activities', async () => {
+    const nativeTokenId = getChainConfig('bnb').nativeToken.tokenId;
+    const tokenId = 'bnb-0xtoken';
     const tokenActivity = {
       id: '0xtoken-activity',
       timestamp: 1_773_000_010_000,
       kind: 'transaction',
-      slug: tokenSlug,
+      tokenId,
     } as ApiActivity;
     const nativeActivity = {
       id: '0xnative-activity',
       timestamp: 1_773_000_000_000,
       kind: 'transaction',
-      slug: nativeSlug,
+      tokenId: nativeTokenId,
     } as ApiActivity;
     // `getTokenActivitySlice` returns activities sorted newest-first.
     mockedGetTokenActivitySlice.mockResolvedValue({ activities: [tokenActivity, nativeActivity], hasMore: false });
@@ -534,9 +534,9 @@ describe('EVM polling', () => {
 
     await flushPromises();
 
-    expect(getInitialActivitiesUpdate(onUpdate)?.bySlug).toEqual({
-      [tokenSlug]: [tokenActivity],
-      [nativeSlug]: [nativeActivity],
+    expect(getInitialActivitiesUpdate(onUpdate)?.byTokenId).toEqual({
+      [tokenId]: [tokenActivity],
+      [nativeTokenId]: [nativeActivity],
     });
   });
 
@@ -545,7 +545,7 @@ describe('EVM polling', () => {
       id: '0xactivity',
       timestamp: 1_773_000_000_000,
       kind: 'transaction',
-      slug: getChainConfig('bnb').nativeToken.slug,
+      tokenId: getChainConfig('bnb').nativeToken.tokenId,
     } as ApiActivity;
     mockedGetTokenActivitySlice.mockResolvedValue({ activities: [activity], hasMore: false });
 
@@ -569,20 +569,20 @@ describe('EVM polling', () => {
     // Regression guard for the cursor-overshoot: a merged CEX swap can carry a backend timestamp
     // newer than the on-chain leg. The next poll's min_mined_at must come from the raw leg, otherwise
     // an on-chain tx whose timestamp falls between the leg and the swap is skipped forever.
-    const nativeSlug = getChainConfig('bnb').nativeToken.slug;
+    const nativeTokenId = getChainConfig('bnb').nativeToken.tokenId;
     const startTimestamp = 1_773_000_000_000;
     const onChainLeg = {
       id: '0xleg',
       timestamp: 1_773_000_010_000,
       kind: 'transaction',
-      slug: nativeSlug,
+      tokenId: nativeTokenId,
     } as ApiActivity;
     const mergedSwap = {
       id: 'backend-swap',
       timestamp: 1_773_000_020_000, // newer than the on-chain leg
       kind: 'swap',
-      from: nativeSlug,
-      to: 'ton-toncoin',
+      from: nativeTokenId,
+      to: 'ton:native',
     } as ApiActivity;
 
     mockedGetTokenActivitySlice.mockResolvedValue({ activities: [onChainLeg], hasMore: false });
@@ -598,14 +598,14 @@ describe('EVM polling', () => {
       },
     } as ApiAccountWithChain<'bnb'>;
 
-    startActivePolling('bnb', '0-mainnet', account, onUpdate, onUpdatingStatusChange, { bnb: startTimestamp });
+    startActivePolling('bnb', '0-mainnet', account, onUpdate, onUpdatingStatusChange, { 'bnb:native': startTimestamp });
 
     const balanceUpdate = getBalanceStreamInstance().onUpdate.mock.calls[0][0] as (
       balances: Record<string, bigint>,
       source: 'poll' | 'socket',
     ) => void;
 
-    balanceUpdate({ bnb: 1n }, 'poll');
+    balanceUpdate({ 'bnb:native': 1n }, 'poll');
     await flushPromises();
 
     // The merged swap is shown in the feed...
@@ -616,7 +616,7 @@ describe('EVM polling', () => {
     }));
 
     // ...but the cursor stays on the raw leg, so the next poll resumes from it, not the swap.
-    balanceUpdate({ bnb: 2n }, 'poll');
+    balanceUpdate({ 'bnb:native': 2n }, 'poll');
     await flushPromises();
 
     const lastSliceCall = mockedGetTokenActivitySlice.mock.calls.at(-1)!;
@@ -628,7 +628,7 @@ describe('EVM polling', () => {
       id: '0xnft-activity',
       timestamp: 1_773_000_000_000,
       kind: 'transaction',
-      slug: 'bnb-0xnft-collection',
+      tokenId: 'bnb-0xnft-collection',
       nft: {} as ApiNft,
     } as ApiActivity;
     mockedGetTokenActivitySlice.mockResolvedValueOnce({ activities: [nftActivity], hasMore: false });
@@ -646,8 +646,8 @@ describe('EVM polling', () => {
 
     await flushPromises();
 
-    // NFT-only page: bySlug stays empty, so the native history isn't falsely marked as loaded.
-    expect(getInitialActivitiesUpdate(onUpdate)?.bySlug).toEqual({});
+    // NFT-only page: byTokenId stays empty, so the native history isn't falsely marked as loaded.
+    expect(getInitialActivitiesUpdate(onUpdate)?.byTokenId).toEqual({});
 
     // The newest-activity marker is still set from the fallback, so the next catch-up polls
     // incrementally (`since` defined) instead of repeating the full initial load (`since` undefined).
@@ -661,7 +661,7 @@ describe('EVM polling', () => {
       balances: Record<string, bigint>,
       source: 'poll' | 'socket',
     ) => void;
-    balanceUpdate({ bnb: 1n }, 'poll');
+    balanceUpdate({ 'bnb:native': 1n }, 'poll');
 
     await flushPromises();
 
@@ -691,7 +691,7 @@ describe('EVM polling', () => {
       balances: Record<string, bigint>,
       source: 'poll' | 'socket',
     ) => void;
-    balanceUpdate({ bnb: 1n }, 'poll');
+    balanceUpdate({ 'bnb:native': 1n }, 'poll');
 
     await flushPromises();
 
@@ -709,7 +709,7 @@ describe('EVM polling', () => {
       id: '0xactivity',
       timestamp: 1_773_000_000_000,
       kind: 'transaction',
-      slug: getChainConfig('bnb').nativeToken.slug,
+      tokenId: getChainConfig('bnb').nativeToken.tokenId,
     } as ApiActivity;
     mockedGetTokenActivitySlice.mockResolvedValueOnce({ activities: [activity], hasMore: false });
     const account = { type: 'view', byChain: { bnb: { address: ADDRESS, index: 0 } } } as ApiAccountWithChain<'bnb'>;
@@ -757,7 +757,7 @@ describe('EVM polling', () => {
       id: '0xfirst',
       timestamp: 1_773_000_000_000,
       kind: 'transaction',
-      slug: getChainConfig('bnb').nativeToken.slug,
+      tokenId: getChainConfig('bnb').nativeToken.tokenId,
     } as ApiActivity;
     mockedGetTokenActivitySlice
       .mockResolvedValueOnce({ activities: [], hasMore: false })
@@ -780,7 +780,7 @@ describe('EVM polling', () => {
         balances: Record<string, bigint>,
         source: 'poll' | 'socket',
       ) => void;
-      balanceUpdate({ bnb: 1n }, 'socket');
+      balanceUpdate({ 'bnb:native': 1n }, 'socket');
       await flushPromises();
 
       expect(mockedGetTokenActivitySlice).toHaveBeenCalledTimes(1);
@@ -812,7 +812,7 @@ describe('EVM polling', () => {
         type: 'view', byChain: { bnb: { address: ADDRESS, index: 0 } },
       };
       stop = startActivePolling('bnb', '0-mainnet', account, onUpdate, jest.fn(), {
-        [getChainConfig('bnb').nativeToken.slug]: NEWEST_ACTIVITY_TIMESTAMP,
+        [getChainConfig('bnb').nativeToken.tokenId]: NEWEST_ACTIVITY_TIMESTAMP,
       });
       emitBalanceUpdate = getBalanceStreamInstance().onUpdate.mock.calls[0][0];
     });
@@ -843,7 +843,7 @@ describe('EVM polling', () => {
         id: '0xlate-indexed',
         timestamp: NEWEST_ACTIVITY_TIMESTAMP + SEC,
         kind: 'transaction',
-        slug: getChainConfig('bnb').nativeToken.slug,
+        tokenId: getChainConfig('bnb').nativeToken.tokenId,
       } as ApiActivity;
       mockedGetTokenActivitySlice.mockResolvedValueOnce({ activities: [activity], hasMore: false });
       await jest.advanceTimersByTimeAsync(1);

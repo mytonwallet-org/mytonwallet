@@ -67,7 +67,15 @@ struct RenewDomainAuthHeader: ConfirmationContent {
     let snapshot: RenewDomainConfirmationSnapshot
     
     var body: some View {
-        NftPreviewSection(nfts: snapshot.nfts, maxItems: 3, maxRows: 3)
+        ConfirmationHero {
+            ConfirmationAssetIcons(snapshot.nfts.map { ConfirmationAsset.nft($0) })
+        } title: {
+            if snapshot.nfts.count == 1 {
+                ConfirmationTitle(nftName: compactSubject)
+            } else {
+                ConfirmationTitle(compactSubject, emphasized: String(snapshot.nfts.count))
+            }
+        }
     }
 
     @ViewBuilder

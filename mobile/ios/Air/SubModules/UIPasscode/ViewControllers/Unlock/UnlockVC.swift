@@ -518,10 +518,14 @@ extension UnlockVC: PasscodeScreenViewDelegate {
             let enclaveToken: EnclaveToken?
             let unexpectedError: (any Error)?
             let shouldOfferBiometricRecovery = biometricPassAllowed && AuthSupport.shouldOfferBiometricRecovery
+            // The recovery offer waits on the user before anything reads the grant, so it cannot run a one-shot deadline.
+            let sessionKind: AuthSessionKind = shouldOfferBiometricRecovery && self.authSessionKind == .oneShot
+                ? .userPacedFlow
+                : self.authSessionKind
             do {
                 enclaveToken = try await AuthSupport.authorizeWithPasscode(
                     passcode,
-                    sessionKind: self.authSessionKind,
+                    sessionKind: sessionKind,
                     extraUsages: self.extraAuthUsages + (shouldOfferBiometricRecovery ? 1 : 0)
                 )
                 unexpectedError = nil
@@ -544,7 +548,7 @@ extension UnlockVC: PasscodeScreenViewDelegate {
                 passcodeScreenView.isUserInteractionEnabled = true
                 passcodeScreenView.passcodeInputView.currentPasscode = ""
                 if let unexpectedError {
-                    showAlert(error: unexpectedError)
+                    showUnexpectedErrorAlert(unexpectedError)
                 } else {
                     passcodeScreenView.wrongPassFeedback()
                     Haptics.play(.error)
@@ -660,6 +664,64 @@ extension UnlockVC: PasscodeScreenViewDelegate {
         }
     }
 
+    /// `showAlert(error:)` presents through `present`, which this screen ignores
+    private func showUnexpectedErrorAlert(_ error: any Error) {
+        if case AuthSupportError.walletDataMissing = error {
+            showWalletDataMissingAlert()
+            return
+        }
+        let alert = alert(
+            title: (error as? DisplayError)?.title ?? lang("Error"),
+            text: error.localizedDescription,
+            button: lang("OK"),
+            buttonStyle: .default
+        )
+        super.present(alert, animated: true, completion: nil)
+    }
+
+    private func showWalletDataMissingAlert() {
+        let alert = alert(
+            title: lang("$enclave_data_missing_title"),
+            text: L10n.enclaveDataMissingMessage(supportLink: "@\(SUPPORT_USERNAME)"),
+            button: lang("Export Logs"),
+            buttonStyle: .default,
+            buttonPressed: { [weak self] in
+                self?.exportLogs()
+            },
+            secondaryButton: lang("OK"),
+            secondaryButtonPressed: nil,
+            preferPrimary: true
+        )
+        super.present(alert, animated: true) { [weak self] in
+            guard let self else { return }
+            self.showsSignOutWhenEmpty = self.onSignOutRequested != nil
+            self.passcodeScreenView.setShowsSignOutWhenEmpty(self.showsSignOutWhenEmpty, animated: true)
+        }
+    }
+
+    private func exportLogs() {
+        Task { @MainActor [weak self] in
+            do {
+                let logs = try await SupportDiagnostics.prepareLogsExportFile()
+                self?.presentLogs(logs)
+            } catch {
+                self?.showUnexpectedErrorAlert(
+                    DisplayError(text: lang("Couldn't prepare logs for export. Please try again."))
+                )
+            }
+        }
+    }
+
+    private func presentLogs(_ logs: URL) {
+        let activityViewController = UIActivityViewController(activityItems: [logs], applicationActivities: nil)
+        if let popover = activityViewController.popoverPresentationController {
+            popover.sourceView = view
+            popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 0, height: 0)
+            popover.permittedArrowDirections = []
+        }
+        super.present(activityViewController, animated: true, completion: nil)
+    }
+
     @MainActor
     private func completeAuthorization(enclaveToken: EnclaveToken) {
         animateSuccess()
@@ -692,7 +754,9 @@ extension UnlockVC: PasscodeScreenViewDelegate {
     }
 
     func onAuthenticated(taskDone: Bool, enclaveToken: EnclaveToken) {
+        // Once authenticated there is no going back: the back and close buttons go together, as the bar animates them
         navigationItem.setHidesBackButton(true, animated: true)
+        navigationItem.setRightBarButton(nil, animated: true)
         Haptics.prepare(.success)
         if taskDone == false && (isBeingDismissed || view.superview == nil || viewStartedDismissing)  {
             return
@@ -704,7 +768,6 @@ extension UnlockVC: PasscodeScreenViewDelegate {
             wasBackSwipeToDismissAllowed = navigationController?.isBackSwipeToDismissAllowed ?? true
             authorizationNavigationController?.allowBackSwipeToDismiss(false)
             authorizationNavigationController?.isModalInPresentation = true
-            navigationItem.rightBarButtonItem?.isEnabled = false
             onAuthTask(enclaveToken) {
                 DispatchQueue.main.async { [weak self] in
                     self?.onAuthenticated(taskDone: true, enclaveToken: enclaveToken)

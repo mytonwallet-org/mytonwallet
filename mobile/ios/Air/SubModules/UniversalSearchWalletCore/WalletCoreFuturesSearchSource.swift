@@ -52,7 +52,7 @@ public struct WalletCoreFuturesSearchSource: UniversalSearchSource {
 
     public init() {
         self.init(loader: {
-            await MainActor.run { WalletCoreFuturesSearchSource.entries(market: PerpsStore.shared.market) }
+            await MainActor.run { WalletCoreFuturesSearchSource.entries(market: PerpsStore.shared.isSupported ? PerpsStore.shared.market : nil) }
         })
     }
 
@@ -118,7 +118,10 @@ public struct WalletCoreFuturesPositionSearchSource: UniversalSearchSource {
 
     public init() {
         self.init(loader: { accountID in
-            await MainActor.run { WalletCoreFuturesPositionSearchSource.heldAssetIDs(PerpsStore.shared.snapshots[accountID]) }
+            await MainActor.run {
+                let store = PerpsStore.shared
+                return store.isSupported ? WalletCoreFuturesPositionSearchSource.heldAssetIDs(store.snapshots[accountID]) : []
+            }
         })
     }
 

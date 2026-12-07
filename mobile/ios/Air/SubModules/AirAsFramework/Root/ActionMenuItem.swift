@@ -55,7 +55,7 @@ private struct ActionMenuIconBackground: View {
     }
 
     private var sharedContent: some View {
-        Image.airBundle(item.actionMenuBackgroundAssetName)
+        Image.airBundle(item.toolbarItem.actionMenuBackgroundAssetName)
             .resizable()
             .renderingMode(.original)
             .frame(width: 67, height: 67)
@@ -71,11 +71,11 @@ private struct ActionMenuGlyph: View {
     let item: SplitHomeActionItem
 
     var body: some View {
-        Image.airBundle(item.actionMenuGlyphAssetName)
+        Image.airBundle(item.toolbarItem.actionMenuGlyphAssetName)
             .resizable()
             .renderingMode(.original)
             .aspectRatio(contentMode: .fit)
-            .frame(width: item.actionMenuGlyphSize.width, height: item.actionMenuGlyphSize.height)
+            .frame(width: item.toolbarItem.actionMenuGlyphSize.width, height: item.toolbarItem.actionMenuGlyphSize.height)
             .blendMode(.plusLighter)
     }
 }
@@ -90,42 +90,6 @@ extension SplitHomeActionItem {
         case .send: "home_sheet_action_send"
         case .earn: "home_sheet_action_earn"
         case .scan: "home_sheet_action_scan"
-        }
-    }
-
-    var actionMenuBackgroundAssetName: String {
-        switch self {
-        case .buy: "ActionMenuBuyBackground"
-        case .deposit: "ActionMenuFundBackground"
-        case .swap: "ActionMenuTradeBackground"
-        case .sell: "ActionMenuSellBackground"
-        case .send: "ActionMenuSendBackground"
-        case .earn: "ActionMenuEarnBackground"
-        case .scan: "ActionMenuScanBackground"
-        }
-    }
-
-    var actionMenuGlyphAssetName: String {
-        switch self {
-        case .buy: "ActionMenuBuyGlyph"
-        case .deposit: "ActionMenuFundGlyph"
-        case .swap: "ActionMenuTradeGlyph"
-        case .sell: "ActionMenuSellGlyph"
-        case .send: "ActionMenuSendGlyph"
-        case .earn: "ActionMenuEarnGlyph"
-        case .scan: "ActionMenuScanGlyph"
-        }
-    }
-
-    var actionMenuGlyphSize: CGSize {
-        switch self {
-        case .buy: CGSize(width: 41, height: 37)
-        case .deposit: CGSize(width: 28, height: 34)
-        case .swap: CGSize(width: 35, height: 42)
-        case .sell: CGSize(width: 24, height: 40)
-        case .send: CGSize(width: 28, height: 34)
-        case .earn: CGSize(width: 36.002, height: 35.1)
-        case .scan: CGSize(width: 33.841, height: 33.841)
         }
     }
 }

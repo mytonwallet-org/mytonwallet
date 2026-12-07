@@ -1,4 +1,4 @@
-import type { ApiAddressInfo, ApiBalanceBySlug, ApiNetwork, UTXOChain } from '../../types';
+import type { ApiAddressInfo, ApiBalanceByTokenId, ApiNetwork, UTXOChain } from '../../types';
 import type { UtxoAddressInfo, UtxoTransaction } from './types';
 import { ApiCommonError } from '../../types';
 
@@ -27,7 +27,7 @@ export async function fetchAccountAssets(
   network: ApiNetwork,
   address: string,
   sendUpdateTokens: NoneToVoidFunction,
-): Promise<ApiBalanceBySlug> {
+): Promise<ApiBalanceByTokenId> {
   const nativeToken = getNativeToken(chain);
 
   await updateTokens(
@@ -40,7 +40,7 @@ export async function fetchAccountAssets(
   const balance = await getWalletBalance(chain, network, address);
 
   return {
-    [nativeToken.slug]: balance,
+    [nativeToken.tokenId]: balance,
   };
 }
 

@@ -93,7 +93,7 @@ public final class ActivityPreviewViewModel: WalletCoreData.EventsObserver, Send
                 ids.prefix(requestedCount).compactMap { id in
                     guard let activity = activitiesById?[id] else { return nil }
                     let tokens: [ApiToken?] = switch activity {
-                    case .transaction(let tx): [token(tx.slug)]
+                    case .transaction(let tx): [token(tx.tokenId)]
                     case .swap(let swap): [token(swap.from), token(swap.to)]
                     }
                     return Row(
@@ -182,6 +182,10 @@ public final class ActivityPreviewViewModel: WalletCoreData.EventsObserver, Send
         case .nftsChanged(let accountId) where accountId == self.accountId:
             HomeTrace.record("activities.event", "preview=\(ObjectIdentifier(self)) \(event.homeTraceDescription ?? "")")
             refreshAndEnsureRequestedCount()
+
+        case .activityTitlesChanged:
+            // A row's title changes while its activity stays the same, which the presentation doesn't compare
+            delegate?.activityPreviewViewModelChanged()
 
         case .homeActivityVisibleItemsLimitChanged:
             Task { [weak self] in
@@ -303,7 +307,7 @@ public final class ActivityPreviewViewModel: WalletCoreData.EventsObserver, Send
             requestedCount: requestedCount,
             baseCurrency: TokenStore.baseCurrency,
             baseCurrencyRate: TokenStore.baseCurrencyRate,
-            token: { TokenStore.getToken(slugOrAddress: $0) },
+            token: { TokenStore.getToken(tokenIdOrAddress: $0) },
             resolveNft: { NftStore.nftWithStoredTelegramGiftLottie(accountId: accountId, nft: $0) }
         )
         let presentationChanged = presentation != nextPresentation

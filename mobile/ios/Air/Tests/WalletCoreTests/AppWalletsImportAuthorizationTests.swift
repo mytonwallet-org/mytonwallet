@@ -1,5 +1,6 @@
 #if DEBUG && targetEnvironment(simulator)
 
+import CryptoKit
 import Foundation
 import Testing
 @testable import NativeEnclave
@@ -101,13 +102,13 @@ private enum RestoreAuthSupport: AuthSupportProtocol {
         )
     }
 
-    static func setPasscode(_ passcode: String) async throws -> EnclaveToken {
+    static func setPasscode(_ passcode: String, sessionKind: AuthSessionKind) async throws -> EnclaveToken {
         state.isConfigured = true
         state.setupCount += 1
         return try await state.sessions.createSession(
             authType: .passcode,
             isLong: false,
-            masterKey: Data(repeating: 7, count: 32)
+            masterKey: SymmetricKey(data: Data(repeating: 7, count: 32))
         ).token
     }
 
@@ -117,7 +118,7 @@ private enum RestoreAuthSupport: AuthSupportProtocol {
             authType: .passcode,
             isLong: sessionKind == .reusable,
             usageCount: 1 + extraUsages,
-            masterKey: Data(repeating: 7, count: 32)
+            masterKey: SymmetricKey(data: Data(repeating: 7, count: 32))
         ).token
     }
 
@@ -134,7 +135,7 @@ private enum RestoreAuthSupport: AuthSupportProtocol {
     }
 
     static func changePasscode(to: String, using: EnclaveToken) async throws { throw UnexpectedCall.unused }
-    static func enableBiometrics(using: EnclaveToken) async throws -> EnclaveToken { throw UnexpectedCall.unused }
+    static func enableBiometrics(using: EnclaveToken, sessionKind: AuthSessionKind) async throws -> EnclaveToken { throw UnexpectedCall.unused }
     static func disableBiometrics(using: EnclaveToken) async throws { throw UnexpectedCall.unused }
     static func authorizeWithBiometrics(sessionKind: AuthSessionKind, extraUsages: Int) async throws -> EnclaveToken? {
         throw UnexpectedCall.unused

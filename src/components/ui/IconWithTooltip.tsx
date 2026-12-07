@@ -2,9 +2,11 @@ import type { FC, TeactNode } from '../../lib/teact/teact';
 import React, {
   memo, useEffect, useRef,
 } from '../../lib/teact/teact';
+import { setExtraStyles } from '../../lib/teact/teact-dom';
 
 import type { EmojiIcon } from './Emoji';
 
+import { requestMutation } from '../../lib/fasterdom/fasterdom';
 import buildClassName from '../../util/buildClassName';
 import { stopEvent } from '../../util/domEvents';
 import { IS_TOUCH_ENV, REM } from '../../util/windowEnvironment';
@@ -54,9 +56,7 @@ const IconWithTooltip: FC<OwnProps> = ({
 
   const iconRef = useRef<HTMLDivElement>();
   const tooltipRef = useRef<HTMLDivElement>();
-
-  const tooltipStyle = useRef<string>();
-  const arrowStyle = useRef<string>();
+  const arrowRef = useRef<HTMLDivElement>();
 
   const closeTimerRef = useRef<number | undefined>();
 
@@ -78,15 +78,19 @@ const IconWithTooltip: FC<OwnProps> = ({
   }, [isOpen, close, handleClickOutside]);
 
   useEffect(() => {
-    if (!iconRef.current || !tooltipRef.current) return;
+    const icon = iconRef.current;
+    const container = tooltipContainerRef.current;
+    const tooltip = tooltipRef.current;
+    const arrow = arrowRef.current;
+    if (!icon || !container || !tooltip || !arrow) return;
 
     const {
       top, left, width, height: iconHeight,
-    } = iconRef.current.getBoundingClientRect();
+    } = icon.getBoundingClientRect();
     const {
       width: tooltipWidth,
       height: tooltipHeight,
-    } = tooltipRef.current.getBoundingClientRect();
+    } = tooltip.getBoundingClientRect();
 
     const tooltipCenter = (window.innerWidth - tooltipWidth) / 2;
     const arrowPosition = left - tooltipCenter + width / 2 - ARROW_WIDTH / 2;
@@ -107,14 +111,12 @@ const IconWithTooltip: FC<OwnProps> = ({
       ? tooltipHeight - ARROW_WIDTH / 2 - 1
       : -ARROW_WIDTH / 2 + 1;
 
-    const tooltipVerticalStyle = `top: ${tooltipTop}px;`;
-    const tooltipHorizontalStyle = `left: ${tooltipCenter - horizontalOffset}px;`;
-    const arrowHorizontalStyle = `left: ${arrowPosition + horizontalOffset}px;`;
-    const arrowVerticalStyle = `top: ${arrowTop}px;`;
-
-    tooltipStyle.current = `${tooltipVerticalStyle} ${tooltipHorizontalStyle}`;
-    arrowStyle.current = `${arrowVerticalStyle} ${arrowHorizontalStyle}`;
-  }, [shouldRender, direction]);
+    // Nothing re-renders the tooltip after it opens, so its position goes straight to the DOM
+    requestMutation(() => {
+      setExtraStyles(container, { top: `${tooltipTop}px`, left: `${tooltipCenter - horizontalOffset}px` });
+      setExtraStyles(arrow, { top: `${arrowTop}px`, left: `${arrowPosition + horizontalOffset}px` });
+    });
+  }, [shouldRender, direction, tooltipContainerRef]);
 
   function startCloseTimer() {
     closeTimerRef.current = window.setTimeout(() => close(), CLOSE_TIMER_DELAY);
@@ -180,7 +182,6 @@ const IconWithTooltip: FC<OwnProps> = ({
           <div
             ref={tooltipContainerRef}
             className={buildClassName(styles.container, styles[direction])}
-            style={tooltipStyle.current}
             onMouseEnter={canHoverOnTooltip ? clearCloseTimer : undefined}
             onMouseLeave={canHoverOnTooltip ? startCloseTimer : close}
             onClick={handleTooltipClick}
@@ -191,7 +192,7 @@ const IconWithTooltip: FC<OwnProps> = ({
             >
               {message}
             </div>
-            <div className={styles.arrow} style={arrowStyle.current} />
+            <div ref={arrowRef} className={styles.arrow} />
           </div>
         </Portal>
       )}

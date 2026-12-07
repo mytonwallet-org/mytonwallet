@@ -33,6 +33,18 @@ struct SwapConfirmHeaderView: ConfirmationContent {
         }
     }
 
+    var toastRepresentation: some View {
+        SuccessToastSummary(
+            Text(fromAmount.formatted(.defaultAdaptive, roundHalfUp: false))
+                .textStyle(.successToast, content: .technical)
+            + Text(verbatim: " ") + Text(Image(systemName: "arrow.right")) + Text(verbatim: " ")
+            + Text(toAmount.formatted(.defaultAdaptive, roundHalfUp: false))
+                .textStyle(.successToast, content: .technical)
+        ) {
+            SuccessToastAssets([.token(fromAmount.token), .token(toAmount.token)])
+        }
+    }
+
     private var compactSummary: some View {
         CompactActionSummary {
             WUIIconViewToken(
@@ -47,11 +59,11 @@ struct SwapConfirmHeaderView: ConfirmationContent {
             )
         } label: {
             HStack(spacing: 4) {
-                Text(fromAmount.formatted(.defaultAdaptive))
+                Text(fromAmount.formatted(.defaultAdaptive, roundHalfUp: false))
                     .textStyle(.bodyEmphasized, content: .technical)
                 Image(systemName: "arrow.right")
                     .textStyle(.footnoteEmphasized, content: .technical)
-                Text(toAmount.formatted(.defaultAdaptive))
+                Text(toAmount.formatted(.defaultAdaptive, roundHalfUp: false))
                     .textStyle(.bodyEmphasized, content: .technical)
                 WUIIconViewToken(
                     token: toAmount.token,

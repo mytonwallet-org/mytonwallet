@@ -288,7 +288,10 @@ final class InAppBrowserVC: WViewController, InAppBrowserPageDelegate {
                 }
             } else {
                 applyTitle(navigationBar: navigationBar, title: title, explorerTitle: explorerTitle)
-                navigationBar.titleLabel.isHidden = titleIsNil
+                // A stack view counts every animated `isHidden = true`, so a single `false` does not show the label again
+                if navigationBar.titleLabel.isHidden != titleIsNil {
+                    navigationBar.titleLabel.isHidden = titleIsNil
+                }
                 navigationBar.titleLabel.alpha = titleIsNil ? 0 : 1
                 navigationBar.titleLabel.transform = titleIsNil ? .identity.scaledBy(x: 0.4, y: 0.4) : .identity
             }
@@ -297,7 +300,9 @@ final class InAppBrowserVC: WViewController, InAppBrowserPageDelegate {
             let subtitle: String? = pageState.url.isSubproject ? nil : host
             let subtitleIsNil = subtitle?.nilIfEmpty == nil
             navigationBar.subtitleLabel.text = subtitle
-            navigationBar.subtitleLabel.isHidden = subtitleIsNil
+            if navigationBar.subtitleLabel.isHidden != subtitleIsNil {
+                navigationBar.subtitleLabel.isHidden = subtitleIsNil
+            }
             navigationBar.subtitleLabel.alpha = subtitleIsNil ? 0 : 1
 
             let canGoBack = pageState.canGoBack

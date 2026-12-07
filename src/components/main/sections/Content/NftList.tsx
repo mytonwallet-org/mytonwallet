@@ -5,8 +5,7 @@ import type { ApiNft } from '../../../../api/types';
 import type { AppTheme } from '../../../../global/types';
 import type { LoadMoreDirection } from '../../../../global/types';
 
-import { requestMeasure, requestMutation } from '../../../../lib/fasterdom/fasterdom';
-import { forceMeasure } from '../../../../lib/fasterdom/stricterdom';
+import { requestForcedReflow, requestMeasure, requestMutation } from '../../../../lib/fasterdom/fasterdom';
 import buildClassName from '../../../../util/buildClassName';
 import { getDnsExpirationDate } from '../../../../util/dns';
 import { REM } from '../../../../util/windowEnvironment';
@@ -74,6 +73,10 @@ function NftList({
   scrollContainerSelector,
 }: OwnProps) {
   const containerRef = useRef<HTMLDivElement>();
+  // The list changes its width only with the window or the layout around it, while the other dependencies of
+  // the sizing effect change with every loaded page and scroll. Those runs reuse the width measured last, which
+  // keeps them free of a forced layout.
+  const measuredWidthRef = useRef<{ width: number; layoutKey: string }>();
   const { isPortrait, isLandscape } = useDeviceScreen();
   const { width } = useWindowSize(); // Handle window resize to fix cell size
 
@@ -159,12 +162,22 @@ function NftList({
     const container = containerRef.current;
     if (!container) return undefined;
 
-    const computeStyles = (el: HTMLElement) => {
-      const containerWidth = el.offsetWidth;
+    const layoutKey = `${width}:${isActive}:${isWidget}`;
+
+    let isCurrent = true;
+    const measure = (shouldMeasureWidth = false) => {
+      if (!isCurrent) return undefined;
+
+      const measured = measuredWidthRef.current;
+      const containerWidth = !shouldMeasureWidth && measured?.layoutKey === layoutKey
+        ? measured.width
+        : container.offsetWidth;
       // Cell may be inside a hidden ancestor (e.g., a freshly added collection tab while the user
       // is still viewing another collection) - `width=0` produces invalid styles. Skip until the
       // `ResizeObserver` fires when the cell becomes visible.
       if (containerWidth === 0) return undefined;
+
+      measuredWidthRef.current = { width: containerWidth, layoutKey };
 
       const nftWidth = Math.floor((containerWidth - INNER_PADDING - (nftsPerRow - 1) * COLUMNS_GAP_SIZE) / nftsPerRow);
       const rowHeight = nftWidth + TEXT_DATA_HEIGHT;
@@ -180,44 +193,33 @@ function NftList({
         ? LOADING_ROW_HEIGHT + ROWS_GAP_SIZE
         : 0;
 
-      return {
+      const styles = {
         height: `${rowCount * rowHeight + gapCount * ROWS_GAP_SIZE + loadingExtra}px`,
         '--row-gap-size': `${ROWS_GAP_SIZE}px`,
         '--cell-width': `${nftWidth}px`,
         '--cell-height': `${rowHeight}px`,
       };
+
+      return () => {
+        if (isCurrent) setExtraStyles(container, styles);
+      };
     };
 
-    // Initial pass: stay synchronous so `InfiniteScroll`'s preload effect (which runs immediately
-    // after) sees the final `scrollHeight` and doesn't fire a spurious `loadMoreBackwards` -
-    // that would shift viewport off index 0 and leave an empty placeholder for the first NFT
-    forceMeasure(() => {
-      const el = containerRef.current;
-      if (!el) return;
+    // Measure after the other layout effects and size the list in this frame, before InfiniteScroll checks its height.
+    requestForcedReflow(measure);
 
-      const styles = computeStyles(el);
-      if (styles) setExtraStyles(el, styles);
-    });
-
-    // Subsequent passes via `ResizeObserver` run outside fasterdom phases - split measure/mutate
     const observer = new ResizeObserver(() => {
       requestMeasure(() => {
-        const el = containerRef.current;
-        if (!el) return;
-
-        const styles = computeStyles(el);
-        if (!styles) return;
-
-        requestMutation(() => {
-          if (!containerRef.current) return;
-          setExtraStyles(containerRef.current, styles);
-        });
+        const write = measure(true);
+        if (write) requestMutation(write);
       });
     });
-
     observer.observe(container);
 
-    return () => observer.disconnect();
+    return () => {
+      isCurrent = false;
+      observer.disconnect();
+    };
   }, [
     addresses.length, isActive, isWidget, isLoading, nftsPerRow,
     viewportIndex, viewportNftAddresses?.length, width,

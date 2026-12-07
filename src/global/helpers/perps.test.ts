@@ -7,6 +7,7 @@ import {
   getIsPerpsAccountDisabled,
   getPerpsErrorCode,
   getPerpsErrorDetails,
+  getPerpsErrorKey,
   getPerpsFractionAmount,
   isPerpsAmountEqual,
 } from './perps';
@@ -77,7 +78,7 @@ describe('buildPerpsDraft', () => {
   ])('pays %s from the Hyperliquid balance the user chose', (_, trade) => {
     expect(buildPerpsDraft({ ...BASE_TRADE, ...trade, fundingSource: 'balance' }))
       .toMatchObject({ funding: 'balance' });
-    expect(buildPerpsDraft({ ...BASE_TRADE, ...trade, fundingSource: 'wallet' })).not.toHaveProperty('funding');
+    expect(buildPerpsDraft({ ...BASE_TRADE, ...trade, fundingSource: 'bridge' })).not.toHaveProperty('funding');
   });
 
   it('closes the whole position', () => {
@@ -94,6 +95,31 @@ describe('getPerpsErrorCode', () => {
     [new Error('Wallet is unavailable.'), 'PerpsUnavailable'],
   ])('reads %s as %s', (error, code) => {
     expect(getPerpsErrorCode(error)).toBe(code);
+  });
+});
+
+describe('getPerpsErrorKey', () => {
+  it.each([
+    ['PerpsOrderNotPlaced: [HL_EXCHANGE_ERROR] Insufficient balance', 'PerpsOrderNotPlaced'],
+    ['Insufficient liquidity', 'Insufficient liquidity'],
+    ['Pair not found', 'Invalid Pair'],
+    ['Too small amount', '$swap_too_small_amount'],
+    ['No swap quote available', '$swap_quote_unavailable'],
+    ['Swap routers are unavailable', '$swap_service_unavailable'],
+  ])('shows the specific message for %s', (message, key) => {
+    expect(getPerpsErrorKey(getPerpsErrorCode(new Error(message)))).toBe(key);
+  });
+
+  it('reads a Hyperliquid refusal as a rejected order', () => {
+    expect(getPerpsErrorKey('[HL_EXCHANGE_ERROR] Invalid nonce: duplicate nonce 1795355339367'))
+      .toBe('PerpsOrderRejected');
+    expect(getPerpsErrorKey('PerpsWithdrawalRejected: [HL_EXCHANGE_ERROR] Insufficient balance'))
+      .toBe('PerpsWithdrawalRejected');
+  });
+
+  it('names what the user\'s region leaves when the backend refuses by region', () => {
+    expect(getPerpsErrorKey('PerpsRegionCloseOnly')).toBe('PerpsRegionCloseOnly');
+    expect(getPerpsErrorKey('PerpsRegionRestricted')).toBe('PerpsRegionRestricted');
   });
 });
 
@@ -183,8 +209,8 @@ describe('findPerpsReceiptPosition', () => {
   it.each([
     ['the size after the fill in another notation', '0.20', position],
     ['another size', '0.21', undefined],
-  ])('compares the position with %s', (_, positionSize, expected) => {
-    const fill = { positionSize } as ApiPerpsFill;
+  ])('compares the position with %s', (_, sizeAfter, expected) => {
+    const fill = { sizeAfter } as ApiPerpsFill;
 
     expect(findPerpsReceiptPosition(operation, quote, snapshot, fill)).toBe(expected);
   });

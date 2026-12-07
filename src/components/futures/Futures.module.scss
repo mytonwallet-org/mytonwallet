@@ -1,8 +1,6 @@
 @use "../../styles/mixins";
 
 .root {
-  @include mixins.defaultAccent();
-
   @include mixins.respond-above(xs) {
     overflow: hidden;
     border-radius: var(--border-radius-default);
@@ -39,12 +37,23 @@
   gap: 1rem;
 
   min-height: 0;
-  padding: var(--header-height) 0.75rem calc(var(--bottombar-height) + var(--body-end-gap, 1rem));
+  padding: var(--header-height) 0.75rem calc(var(--bottombar-height) + max(1rem, var(--home-toolbar-inset, 0rem)));
 
   @include mixins.respond-above(xs) {
     padding-inline-start: 1rem;
 
     @include mixins.adapt-padding-to-scrollbar(1rem);
+  }
+}
+
+.fullWidthBody {
+  @include mixins.respond-below(xs) {
+    @include mixins.adapt-padding-to-scrollbar(0.75rem);
+  }
+
+  @include mixins.respond-above(xs) {
+    scrollbar-gutter: auto;
+    padding-inline: 0;
   }
 }
 
@@ -119,55 +128,6 @@
   flex-shrink: 0;
 }
 
-.operationBanner {
-  display: flex;
-  align-items: flex-start;
-}
-
-.operationBannerText {
-  cursor: var(--custom-cursor, pointer);
-
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: 0.125rem;
-
-  min-width: 0;
-  padding: 0.75rem 0 0.75rem 1rem;
-  border: none;
-
-  text-align: start;
-
-  background: none;
-}
-
-.operationBannerTitle {
-  font-size: 0.9375rem;
-  font-weight: 600;
-  line-height: 1.25rem;
-  color: var(--color-black);
-}
-
-.operationBannerMessage {
-  font-size: 0.8125rem;
-  line-height: 1.125rem;
-  color: var(--color-gray-2);
-}
-
-.operationBannerHide {
-  cursor: var(--custom-cursor, pointer);
-
-  flex-shrink: 0;
-
-  padding: 0.75rem;
-  border: none;
-
-  font-size: 1rem;
-  color: var(--color-gray-3);
-
-  background: none;
-}
-
 .description {
   white-space: pre-line;
 }
@@ -177,6 +137,10 @@
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
+}
+
+.descriptionToggleable {
+  cursor: var(--custom-cursor, pointer);
 }
 
 .descriptionToggle {

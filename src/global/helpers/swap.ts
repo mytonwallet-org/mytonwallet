@@ -22,8 +22,8 @@ export function getSwapEstimateInputKey(currentSwap: GlobalState['currentSwap'])
   const amountKey = currentSwap.inputSource === SwapInputSource.In ? 'amountIn' : 'amountOut';
 
   return JSON.stringify([
-    currentSwap.tokenInSlug,
-    currentSwap.tokenOutSlug,
+    currentSwap.tokenInId,
+    currentSwap.tokenOutId,
     currentSwap.slippage,
     currentSwap.inputSource,
     currentSwap.isMaxAmount,
@@ -44,8 +44,8 @@ export function isSwapEstimateInputEqual(global1: GlobalState, global2: GlobalSt
 export function isSwapFormFilled({ currentSwap }: GlobalState) {
   const amountKey = currentSwap.inputSource === SwapInputSource.In ? 'amountIn' : 'amountOut';
 
-  return currentSwap.tokenInSlug
-    && currentSwap.tokenOutSlug
+  return currentSwap.tokenInId
+    && currentSwap.tokenOutId
     && Number(currentSwap[amountKey] ?? '0') > 0; // The backend fails if the amount is "0", "0.0", etc
 }
 
@@ -55,8 +55,8 @@ export function doesSwapChangeRequireEstimation(globalBefore: GlobalState, globa
 
 export function doesSwapChangeRequireEstimationReset(globalBefore: GlobalState, globalAfter: GlobalState) {
   return !isSwapFormFilled(globalAfter)
-    || globalBefore.currentSwap.tokenInSlug !== globalAfter.currentSwap.tokenInSlug
-    || globalBefore.currentSwap.tokenOutSlug !== globalAfter.currentSwap.tokenOutSlug;
+    || globalBefore.currentSwap.tokenInId !== globalAfter.currentSwap.tokenInId
+    || globalBefore.currentSwap.tokenOutId !== globalAfter.currentSwap.tokenOutId;
 }
 
 /**
@@ -107,10 +107,10 @@ export function getUsableSwapHint(global: GlobalState, hint?: ApiSwapHint) {
   if (hint?.type === 'oneToOneOffer' || hint?.type === 'oneToOneUnavailable') return undefined;
   if (hint?.type !== 'intermediate') return hint;
 
-  const { tokenInSlug, tokenOutSlug } = global.currentSwap;
-  const isUsable = Boolean(global.swapTokenInfo.bySlug[hint.token])
-    && hint.token !== tokenInSlug
-    && hint.token !== tokenOutSlug;
+  const { tokenInId, tokenOutId } = global.currentSwap;
+  const isUsable = Boolean(global.swapTokenInfo.byTokenId[hint.token])
+    && hint.token !== tokenInId
+    && hint.token !== tokenOutId;
 
   return isUsable ? hint : undefined;
 }

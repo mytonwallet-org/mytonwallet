@@ -1,7 +1,7 @@
 import React, { memo } from '../../lib/teact/teact';
 import { getActions, withGlobal } from '../../global';
 
-import type { ApiCardsInfo, ApiMtwCardType } from '../../api/types';
+import type { ApiCardsInfo, ApiMwCardType } from '../../api/types';
 import type { Theme } from '../../global/types';
 import { MintCardState } from '../../global/types';
 
@@ -39,7 +39,7 @@ interface StateProps {
   state?: MintCardState;
   error?: string;
   theme: Theme;
-  selectedCardType?: ApiMtwCardType;
+  selectedCardType?: ApiMwCardType;
 }
 
 function MintCardModal({

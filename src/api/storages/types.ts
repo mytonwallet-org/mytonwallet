@@ -1,3 +1,5 @@
+import type { ApiAddonStorageKey } from '../types/addons';
+
 export enum StorageType {
   IndexedDb,
   LocalStorage,
@@ -32,8 +34,10 @@ export interface Storage {
   getMany?(keys: string[]): Promise<AnyLiteral>;
 }
 
-export type StorageKey = 'layerzeroSwaps'
+export type StorageKey = ApiAddonStorageKey
+  | 'layerzeroSwaps'
   | 'accounts'
+  | 'operations'
   | 'stateVersion'
   | 'currentAccountId'
   | 'clientId'
@@ -66,5 +70,8 @@ export type StorageKey = 'layerzeroSwaps'
   | 'agentConversationId'
   | 'agentV2DeviceIdentity'
   | 'agentV2Consent'
+  | 'agentV2SupportPushToken'
+  | 'agentV2SupportPushRegisteredToken'
+  | 'agentV2SupportPushConfirmedToken'
   // For Headless
   | 'headlessBalanceSnapshots';

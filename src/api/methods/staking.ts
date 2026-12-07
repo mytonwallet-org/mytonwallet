@@ -15,7 +15,7 @@ import { areDeepEqual } from '../../util/areDeepEqual';
 import { bigintDivideToNumber } from '../../util/bigint';
 import { fromDecimal } from '../../util/decimals';
 import { logDebugError } from '../../util/logs';
-import { getChainBySlug, getNativeToken } from '../../util/tokens';
+import { getChainByTokenId, getNativeToken } from '../../util/tokens';
 import chains from '../chains';
 import { doesAccountHaveChain, fetchStoredAccount, fetchStoredWallet } from '../common/accounts';
 import { callBackendGet } from '../common/backend';
@@ -33,7 +33,7 @@ export function initStaking() {}
 
 /** The chain a staking state belongs to, and its staking implementation, both keyed by the state's token. */
 function resolveStaking(state: ApiStakingState) {
-  const chain = getChainBySlug(state.tokenSlug);
+  const chain = getChainByTokenId(state.tokenId);
   const staking = chains[chain]?.staking;
   if (!staking) {
     throw new Error(`Staking is not supported for ${chain}`);
@@ -93,7 +93,7 @@ export async function submitStake(
     fromAddress,
     fee: realFee ?? 0n,
     type: 'stake',
-    slug: state.tokenSlug,
+    tokenId: state.tokenId,
     ...result.localActivityParams,
   }]);
   staking.poll(accountId);
@@ -229,7 +229,7 @@ export async function submitForeignUnstake(
       amount: 0n,
       fromAddress,
       toAddress,
-      slug: getNativeToken(chain).slug,
+      tokenId: getNativeToken(chain).tokenId,
       fee: bigintDivideToNumber(draft.realFee, draft.transfers.length),
     }),
   ));

@@ -8,6 +8,7 @@ import { AppState } from '../../types';
 import { MW_CARDS_COLLECTION, TELEGRAM_GIFTS_SUPER_COLLECTION } from '../../../config';
 import { callApi, callApiWithThrow } from '../../../api';
 import { persistCache } from '../../cache';
+import { getUpdateStartedAt, setUpdateStartedAt } from '../../helpers/updatingStatus';
 import { addActionHandler, getGlobal, setGlobal } from '../../index';
 import { applyOutgoingNftFromActivity } from '../../reducers';
 
@@ -43,6 +44,7 @@ function makeGlobal(currentAccountId: string): GlobalState {
       orderedAccountIds: accountIds,
     },
     pushNotifications: { enabledAccounts: [] },
+    auth: {},
   } as unknown as GlobalState;
 }
 
@@ -283,6 +285,83 @@ describe('updateNfts api update', () => {
   );
 });
 
+describe('updateAccountDomainData api update', () => {
+  const ACCOUNT_ID = '0-ton-mainnet';
+  const OTHER_NFT = 'EQAglL_g6q2AhMK_BT9jN1F-8jBlv2pOI30vRkPluU9kcXgV';
+  const STORED_DOMAIN = 'EQBDMXqg2YcGmMnn5_bXG63y-hh_YNV0dx-ylx-vL3v_WZt4';
+  const NEW_DOMAIN = 'EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs';
+
+  function makeNft(address: string, partial: Partial<ApiNft> = {}): ApiNft {
+    return {
+      chain: 'ton',
+      interface: 'default',
+      index: 0,
+      address,
+      isOnSale: false,
+      metadata: {},
+      ...partial,
+    };
+  }
+
+  function makeGlobalWithNfts() {
+    const global = makeGlobal(ACCOUNT_ID);
+    global.byAccountId[ACCOUNT_ID].nfts = {
+      byAddress: {
+        [OTHER_NFT]: makeNft(OTHER_NFT, { name: 'Gift' }),
+        [STORED_DOMAIN]: makeNft(STORED_DOMAIN, { name: 'stored.ton', isUnverified: true }),
+      },
+      orderedAddresses: [OTHER_NFT, STORED_DOMAIN],
+    };
+    return global;
+  }
+
+  function dispatchDomainData(global: GlobalState, nfts: ApiNft[]) {
+    getApiUpdateHandler()(global, {}, {
+      type: 'updateAccountDomainData',
+      accountId: ACCOUNT_ID,
+      expirationByAddress: { [STORED_DOMAIN]: 1_800_000_000_000 },
+      linkedAddressByAddress: { [STORED_DOMAIN]: 'UQDYzZmfsrGzhObKJUw4gzdeIxEai3jAFbiGKGwxvxHinf4K' },
+      nfts: Object.fromEntries(nfts.map((nft) => [nft.address, nft])),
+    });
+    const [updatedGlobal] = (setGlobal as jest.Mock).mock.calls.at(-1)!;
+    return (updatedGlobal as GlobalState).byAccountId[ACCOUNT_ID].nfts!;
+  }
+
+  beforeEach(() => {
+    (setGlobal as jest.Mock).mockClear();
+  });
+
+  it('replaces a refreshed domain as a whole and keeps the other NFTs in place', () => {
+    const nfts = dispatchDomainData(makeGlobalWithNfts(), [makeNft(STORED_DOMAIN, { name: 'stored.ton' })]);
+
+    expect(nfts.byAddress![STORED_DOMAIN].isUnverified).toBeUndefined();
+    expect(nfts.byAddress![OTHER_NFT].name).toBe('Gift');
+    expect(nfts.orderedAddresses).toEqual([OTHER_NFT, STORED_DOMAIN]);
+  });
+
+  it('appends a new domain after the stored NFTs', () => {
+    const nfts = dispatchDomainData(makeGlobalWithNfts(), [
+      makeNft(NEW_DOMAIN, { name: 'new.ton' }),
+      makeNft(STORED_DOMAIN, { name: 'stored.ton' }),
+    ]);
+
+    expect(nfts.byAddress![NEW_DOMAIN].name).toBe('new.ton');
+    expect(nfts.orderedAddresses).toEqual([OTHER_NFT, STORED_DOMAIN, NEW_DOMAIN]);
+  });
+
+  it('keeps the expirations and linked addresses that come with the domains', () => {
+    const nfts = dispatchDomainData(makeGlobalWithNfts(), [
+      makeNft(STORED_DOMAIN, { name: 'stored.ton' }),
+      makeNft(NEW_DOMAIN, { name: 'new.ton' }),
+    ]);
+
+    expect(nfts.dnsExpiration).toEqual({ [STORED_DOMAIN]: 1_800_000_000_000 });
+    expect(nfts.linkedAddressByAddress).toEqual({
+      [STORED_DOMAIN]: 'UQDYzZmfsrGzhObKJUw4gzdeIxEai3jAFbiGKGwxvxHinf4K',
+    });
+  });
+});
+
 describe('removeAccounts api update', () => {
   beforeEach(() => {
     (setGlobal as jest.Mock).mockClear();
@@ -412,10 +491,10 @@ describe('migrateLegacyCoreApplication api update', () => {
     const account = { title: 'My testnet savings', type: 'mnemonic' as const, byChain: { ton: { address: 'kQtest' } } };
     global.accounts!.byId['0-ton-testnet'] = account;
     global.currentAccountId = '0-ton-testnet';
-    global.settings.byAccountId['0-ton-testnet'] = { pinnedSlugs: ['custom-token'] };
+    global.settings.byAccountId['0-ton-testnet'] = { pinnedItemIds: ['custom-token'] };
     const { actions, updatedGlobal } = await dispatch(global);
     expect(updatedGlobal.accounts!.byId['0-ton-testnet']).toEqual(account);
-    expect(updatedGlobal.settings.byAccountId['0-ton-testnet']?.pinnedSlugs).toEqual(['custom-token']);
+    expect(updatedGlobal.settings.byAccountId['0-ton-testnet']?.pinnedItemIds).toEqual(['custom-token']);
     expect(actions.switchAccount).not.toHaveBeenCalled();
     expect(updatedGlobal.isLegacyCoreMigrationCompleted).toBe(true);
   });
@@ -425,7 +504,7 @@ describe('migrateLegacyCoreApplication api update', () => {
     const current = { title: 'Selected wallet', type: 'mnemonic' as const, byChain: { ton: { address: 'EQother' } } };
     global.accounts!.byId['2-ton-mainnet'] = current;
     global.currentAccountId = '2-ton-mainnet';
-    global.settings.byAccountId['2-ton-mainnet'] = { pinnedSlugs: ['custom-token'] };
+    global.settings.byAccountId['2-ton-mainnet'] = { pinnedItemIds: ['custom-token'] };
 
     const { actions, updatedGlobal } = await dispatch(global, {
       type: 'migrateLegacyCoreApplication', currentAccountId: '0-ton-testnet',
@@ -439,7 +518,7 @@ describe('migrateLegacyCoreApplication api update', () => {
     expect(updatedGlobal.accounts!.byId['2-ton-mainnet']).toEqual(current);
     expect(updatedGlobal.currentAccountId).toBe('2-ton-mainnet');
     expect(updatedGlobal.settings.isTestnet).toBe(false);
-    expect(updatedGlobal.settings.byAccountId['2-ton-mainnet']?.pinnedSlugs).toEqual(['custom-token']);
+    expect(updatedGlobal.settings.byAccountId['2-ton-mainnet']?.pinnedItemIds).toEqual(['custom-token']);
     expect(actions.switchAccount).not.toHaveBeenCalled();
     expect(actions.afterSignIn).not.toHaveBeenCalled();
     expect(persistCache).toHaveBeenCalled();
@@ -548,6 +627,19 @@ describe('updateConfig api update', () => {
     return updatedGlobal as GlobalState;
   }
 
+  it('closes an open Futures screen and trade when the next config omits the feature', () => {
+    const global = {
+      ...makeGlobalWithRestrictions(), isFuturesEnabled: true, isFuturesOpen: true,
+      perps: { navigation: { screen: 'position' }, trade: { step: 'review' }, openedActivity: 'fill' },
+    } as unknown as GlobalState;
+    const updated = dispatchUpdateConfig(global);
+    expect(updated.isFuturesEnabled).toBeFalsy();
+    expect(updated.isFuturesOpen).toBeFalsy();
+    expect(updated.perps).toMatchObject({
+      navigation: { screen: 'home' }, trade: undefined, openedActivity: undefined,
+    });
+  });
+
   it.each([false, undefined])('stores the Agent support flag and clears a cached true with %s', (isEnabled) => {
     const update = {
       type: 'updateConfig' as const,
@@ -632,5 +724,60 @@ describe('updateAccount api update', () => {
     const [updatedGlobal] = (setGlobal as jest.Mock).mock.calls.at(-1)!;
     expect((updatedGlobal as GlobalState).accounts!.byId[ACCOUNT_ID].byChain.ton)
       .toEqual({ address: 'UQ1', version: 'W5' });
+  });
+});
+
+describe('updatingStatus api update', () => {
+  const ACCOUNT_ID = '0-ton-mainnet';
+
+  beforeEach(() => {
+    (setGlobal as jest.Mock).mockClear();
+  });
+
+  function dispatchStatus(
+    global: GlobalState, kind: 'balance' | 'activities', isUpdating: boolean, accountId = ACCOUNT_ID,
+  ) {
+    getApiUpdateHandler()(global, {}, { type: 'updatingStatus', kind, accountId, isUpdating });
+  }
+
+  it('leaves the global state as it is while a ready account updates', () => {
+    const global = makeGlobal(ACCOUNT_ID);
+    global.byAccountId[ACCOUNT_ID] = { isAppReady: true };
+
+    [true, false, true, false].forEach((isUpdating) => {
+      dispatchStatus(global, 'balance', isUpdating);
+      dispatchStatus(global, 'activities', isUpdating);
+    });
+
+    expect(setGlobal).not.toHaveBeenCalled();
+  });
+
+  it('marks the app ready once the first balance update ends', () => {
+    const global = makeGlobal(ACCOUNT_ID);
+
+    dispatchStatus(global, 'balance', true);
+    dispatchStatus(global, 'balance', false);
+
+    expect(setGlobal).toHaveBeenCalledTimes(1);
+    expect((setGlobal as jest.Mock).mock.calls[0][0].byAccountId[ACCOUNT_ID].isAppReady).toBe(true);
+  });
+
+  it('starts afresh an account added with the id of a removed one that reported a late update', () => {
+    const accountId = '1-ton-mainnet';
+    const now = jest.spyOn(Date, 'now');
+    const global = makeGlobal(ACCOUNT_ID);
+
+    // The SDK reports the start of an update after the account has been removed
+    now.mockReturnValue(1_000);
+    dispatchStatus(global, 'balance', true, accountId);
+
+    global.accounts!.byId[accountId] = global.accounts!.byId[ACCOUNT_ID];
+    now.mockReturnValue(5_000);
+    dispatchStatus(global, 'balance', true, accountId);
+
+    expect(getUpdateStartedAt(accountId, 'balance')).toBe(5_000);
+
+    now.mockRestore();
+    setUpdateStartedAt(accountId, 'balance', undefined);
   });
 });

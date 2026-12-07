@@ -10,10 +10,10 @@ import { getSigner } from './util/signer';
 import { toRawAddress } from './util/tonCore';
 import { fetchStoredChainAccount } from '../../common/accounts';
 import { fetchStoredWallet } from '../../common/accounts';
+import { getStoredBackendAuthToken } from '../../common/backendAuth';
 import { createMfaRequest } from '../../common/mfa';
-import { getTokenBySlug } from '../../common/tokens';
+import { getTokenById } from '../../common/tokens';
 import { bytesToHex } from '../../common/utils';
-import { getStoredBackendAuthToken } from '../../methods/other';
 import { signTransfers } from './transfer';
 
 const mfaRefillQuotes = new Map<string, { amount: bigint }>();
@@ -70,7 +70,7 @@ export async function signDappTransfers(
     stateInit: stateInitBase64 ? Cell.fromBase64(stateInitBase64) : undefined,
     hints: {
       tokenAddress: payload?.type === 'tokens:transfer'
-        ? getTokenBySlug(payload.slug)?.tokenAddress
+        ? getTokenById(payload.tokenId)?.tokenAddress
         : undefined,
     },
   }));

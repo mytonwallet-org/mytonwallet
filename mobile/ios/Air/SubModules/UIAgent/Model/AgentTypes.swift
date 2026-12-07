@@ -102,10 +102,17 @@ enum AgentSupportState: Equatable, Sendable {
     }
 }
 
+/// The rating of a closed support request that the line of its closing asks for: the one chosen, nil until then
+struct AgentSupportRatingPrompt: Equatable, Sendable {
+    var value: ApiAgentV2AnswerFeedback?
+}
+
 enum AgentSupportEvent: Equatable, Sendable {
     case supportRequested
     case operatorJoined(ApiAgentV2OperatorAuthor)
     case supportClosed(ApiAgentV2SupportClosedReason)
+    /// Support asked for the app's logs, which shows as a card that offers to share them
+    case logsRequested(ApiAgentV2OperatorAuthor)
 
     var text: String {
         switch self {
@@ -113,11 +120,18 @@ enum AgentSupportEvent: Equatable, Sendable {
         case .operatorJoined(let author): L10n.agentSupportOperatorJoined(name: author.name)
         case .supportClosed(.operator): lang("$agent_support_closed_operator")
         case .supportClosed(.inactivity): lang("$agent_support_closed_inactivity")
+        case .supportClosed(.user): lang("$agent_support_closed_user")
+        case .logsRequested: lang("$agent_support_logs_requested")
         }
     }
 
     var isOperatorJoined: Bool {
         if case .operatorJoined = self { return true }
+        return false
+    }
+
+    var isLogsRequest: Bool {
+        if case .logsRequested = self { return true }
         return false
     }
 }
@@ -151,6 +165,10 @@ struct AgentMessage {
     var isEditingDisabled = false
     /// The author shows over the answer, as in a chat an operator has joined
     var shouldShowAuthor = false
+    /// The next message of the same run follows it, as Telegram merges a sender's messages: no tail, close to it
+    var isContinuedInRun = false
+    /// It follows a message of its run
+    var isContinuingRun = false
     var answerBlocks: [AgentMessageBlock]? = nil
     var text: String
     var timestamp: Date
@@ -165,6 +183,14 @@ struct AgentMessage {
     var canRate = false
     var feedback: ApiAgentV2AnswerFeedback? = nil
     var newsPost = false
+    /// The pictures, videos and logs of a message to or from support
+    var attachments: [AgentSupportAttachment] = []
+    /// How the files of a message to support upload, while they do and once they failed
+    var attachmentUpload: AgentAttachmentUploadState? = nil
+    /// How a request of support for the app's logs offers to share them
+    var logsRequestState: AgentLogsRequestState = .hidden
+    /// The rating the line of the closing of the chat's latest request asks for
+    var supportRating: AgentSupportRatingPrompt? = nil
 
     init(
         id: AgentItemID = UUID(),
@@ -227,6 +253,17 @@ struct AgentMessage {
         return false
     }
 
+}
+
+/// How a request of support for the app's logs offers to share them
+enum AgentLogsRequestState: Equatable, Sendable {
+    /// Support can no longer take them
+    case hidden
+    case shareable
+    /// Being prepared or sent
+    case sharing
+    /// Sent already: the button stays, done, so the card keeps its height as the logs land under it
+    case shared
 }
 
 struct AgentTypingIndicator {

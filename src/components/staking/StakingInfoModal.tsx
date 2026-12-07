@@ -29,7 +29,7 @@ interface OwnProps {
 }
 
 interface StateProps {
-  tokenSlug?: string;
+  tokenId?: string;
   accountId?: string;
   accountTitle?: string;
   hasMultipleAccounts?: boolean;
@@ -38,7 +38,7 @@ interface StateProps {
 
 function StakingInfoModal({
   isOpen,
-  tokenSlug,
+  tokenId,
   accountId,
   accountTitle,
   hasMultipleAccounts,
@@ -49,7 +49,7 @@ function StakingInfoModal({
 
   const [isSelectorOpen, openSelector, closeSelector] = useFlag();
 
-  const withBackground = tokenSlug !== TONCOIN.slug;
+  const withBackground = tokenId !== TONCOIN.tokenId;
 
   useEffect(() => {
     if (isOpen) {
@@ -110,15 +110,20 @@ function StakingInfoModal({
   );
 }
 
-export default memo(withGlobal<OwnProps>((global): StateProps => {
-  const accountId = selectCurrentAccountId(global);
-  const stakingState = accountId ? selectAccountStakingState(global, accountId) : undefined;
+export default memo(withGlobal<OwnProps>(
+  (global): StateProps => {
+    const accountId = selectCurrentAccountId(global);
+    const stakingState = accountId ? selectAccountStakingState(global, accountId) : undefined;
 
-  return {
-    tokenSlug: stakingState?.tokenSlug,
-    accountId,
-    accountTitle: selectCurrentAccount(global)?.title,
-    hasMultipleAccounts: selectHasMultipleAccounts(global),
-    byAccountId: global.byAccountId,
-  };
-})(StakingInfoModal));
+    return {
+      tokenId: stakingState?.tokenId,
+      accountId,
+      accountTitle: selectCurrentAccount(global)?.title,
+      hasMultipleAccounts: selectHasMultipleAccounts(global),
+      byAccountId: global.byAccountId,
+    };
+  },
+  // Every price tick replaces `byAccountId`, so the closed modal follows no updates. A closing modal keeps the props it
+  // had while open.
+  (global, { isOpen }) => Boolean(isOpen),
+)(StakingInfoModal));

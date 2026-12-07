@@ -113,6 +113,8 @@ function buildSeriesChartParams(
 
   const params: LovelyChartParams = {
     title,
+    // The plot is named by the title in the app's language, not by the chart's English summary of its data
+    ariaLabel: title,
     type,
     labelType: LABEL_TYPE_BY_DENSITY[response.density] ?? 'day',
     dateLocale: buildDateLocale(lang),
@@ -187,7 +189,7 @@ function getDisplayName(lang: LangFn, dataset: ApiPortfolioHistoryDataset) {
   return lang('Asset %asset%', { asset: String(dataset.assetId) }) as string;
 }
 
-function buildDateLocale(lang: LangFn): LovelyChartParams['dateLocale'] {
+export function buildDateLocale(lang: LangFn): LovelyChartParams['dateLocale'] {
   return {
     months: lang('$chart_months_short').split(',').map((s) => s.trim()),
     weekDays: lang('$chart_week_days').split(',').map((s) => s.trim()),

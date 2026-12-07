@@ -8,7 +8,9 @@ Is it all ok?: 全部確認都 OK?
 Connect Wallet: 連接錢包
 Confirm Connection: 確認連接
 Confirm Unlinking: 確認解除綁定
-Please switch to the Telegram account connected to your wallet.: 請切換到已連接你錢包的 Telegram 帳戶。
+Wrong Telegram Account: Telegram 帳戶錯誤
+Switch to the Telegram account connected to your wallet and try again.:
+  請切換到與你的錢包連結的 Telegram 帳戶，然後重試
 My Telegram Account: 我的 Telegram 帳戶
 Without username: 無使用者名稱
 My Wallet: 我的錢包

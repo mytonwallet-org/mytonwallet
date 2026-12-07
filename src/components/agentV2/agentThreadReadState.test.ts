@@ -163,7 +163,7 @@ describe('agentThreadReadState', () => {
     const messages = [
       buildMessage(1, true), { ...buildMessage(2, false), supportEvent: { code: 'support_requested' as const } },
       buildMessage(3, false), { ...buildMessage(4, false), supportEvent: { code: 'operator_joined' as const } },
-      { ...buildMessage(5, false), operator: { name: 'Anna' } },
+      { ...buildMessage(5, false), operator: { operatorId: 'operator-id', name: 'Anna' } },
     ];
 
     expect(readState.findAgentThreadFirstUnreadMessage(messages, 3, 2)).toEqual({ messageId: 5, position: 2 });
@@ -207,6 +207,7 @@ describe('agentThreadReadState', () => {
     readState.markAgentThreadAnswerCompleted('a');
     readState.markAgentThreadShown('b');
     localStorage.setItem('mytonwallet-agent-last-thread', 'a');
+    localStorage.setItem('mytonwallet-agent-mypulse-news-view', 'digests');
 
     expect(readState.getIsAgentThreadUnread(buildThread('a', 2))).toBe(true);
     expect(localStorage.getItem('mytonwallet-agent-last-thread')).toBe('a');
@@ -215,6 +216,7 @@ describe('agentThreadReadState', () => {
     resetLocalState();
     readState.markAgentThreadHidden('b');
     expect(localStorage.getItem('mytonwallet-agent-last-thread')).toBeNull();
+    expect(localStorage.getItem('mytonwallet-agent-mypulse-news-view')).toBeNull();
     expect(localStorage.getItem('mytonwallet-agent-thread-read-state')).toBeNull();
     expect(readState.getIsAgentThreadUnread(buildThread('a', 2))).toBe(false);
     expect(loadReadState().getIsAgentThreadUnread(buildThread('a', 2))).toBe(false);

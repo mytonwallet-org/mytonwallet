@@ -4,7 +4,7 @@ interface OwnProps {
   className?: string;
 }
 
-/** The headset that marks support in the chat, its header and the chat list */
+/** The headset of Contact Support among the starter hints and in the chat menu */
 function AgentSupportIcon({ className }: OwnProps) {
   return (
     <svg

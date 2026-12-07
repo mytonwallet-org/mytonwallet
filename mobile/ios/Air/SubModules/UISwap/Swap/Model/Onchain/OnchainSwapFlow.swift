@@ -51,34 +51,18 @@ import WalletContext
             swapType: swapType,
             account: account
         )
-        if result.cexEstimate != nil {
-            let estimatedAmounts = result.cexEstimate.map {
-                SwapInputModel.Estimate(
-                    changedFrom: result.changedFrom,
-                    fromAmount: $0.fromAmount,
-                    toAmount: $0.toAmount
-                )
-            }
-            return SwapEstimateUpdate(
-                changedFrom: result.changedFrom,
-                estimatedAmounts: estimatedAmounts,
-                backendMaxAmount: nil,
-                stateUpdate: result
-            )
+        let amounts: SwapInputModel.Estimate?
+        if let dex = result.dexEstimate {
+            amounts = .init(changedFrom: result.changedFrom, fromAmount: dex.fromAmount, toAmount: dex.toAmount)
+        } else if let cex = result.cexEstimate {
+            amounts = .init(changedFrom: result.changedFrom, fromAmount: cex.fromAmount, toAmount: cex.toAmount)
+        } else {
+            amounts = nil
         }
-        let estimatedAmounts = result.dexEstimate.map {
-            SwapInputModel.Estimate(
-                changedFrom: result.changedFrom,
-                fromAmount: $0.fromAmount,
-                toAmount: $0.toAmount
-            )
-        }
-        let backendMaxAmount = input.isMaxAmount ? result.dexEstimate.map {
-            TokenAmount($0.fromAmount.bigintAmount(decimals: input.selling.token.decimals), input.selling.token).roundedForSwap.amount
-        } : nil
+        let backendMaxAmount = input.isMaxAmount ? amounts?.fromAmount.bigintAmount(decimals: input.selling.token.decimals) : nil
         return SwapEstimateUpdate(
             changedFrom: result.changedFrom,
-            estimatedAmounts: estimatedAmounts,
+            estimatedAmounts: amounts,
             backendMaxAmount: backendMaxAmount,
             stateUpdate: result
         )

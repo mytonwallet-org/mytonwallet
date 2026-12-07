@@ -27,6 +27,15 @@ public final class AgentSuggestionButton: UIButton {
     private static let arrowImage = UIImage(named: "AgentFollowupArrow", in: AirBundle, compatibleWith: nil)?
         .withRenderingMode(.alwaysOriginal)
 
+    /// The color the pill's gradients run into after the Agent's blue: the Agent's purple, or the green of support
+    public var tint: AgentSuggestionTint = .agent {
+        didSet {
+            guard tint != oldValue else { return }
+            capsuleView.tint = tint
+            updateColors()
+        }
+    }
+
     public var maximumNumberOfLines = 1 {
         didSet {
             guard maximumNumberOfLines != oldValue else { return }
@@ -76,8 +85,13 @@ public final class AgentSuggestionButton: UIButton {
         }
     }
 
+    /// The same state set again leaves the pill as it is, so one out of sight while its question grows into a bubble
+    /// stays out of sight
     public override var isEnabled: Bool {
-        didSet { alpha = isEnabled ? 1 : 0.5 }
+        didSet {
+            guard isEnabled != oldValue else { return }
+            alpha = isEnabled ? 1 : 0.5
+        }
     }
 
     public init() {
@@ -109,6 +123,8 @@ public final class AgentSuggestionButton: UIButton {
         arrowView.image = Self.arrowImage
         arrowView.contentMode = .scaleAspectFit
         arrowView.isAccessibilityElement = false
+        // The icon keeps the title's colour under an alert, as the title's gradient does
+        arrowView.tintAdjustmentMode = .normal
         capsuleView.addSubview(arrowView)
         setContentHuggingPriority(.required, for: .horizontal)
         setContentCompressionResistancePriority(.required, for: .vertical)
@@ -156,6 +172,18 @@ public final class AgentSuggestionButton: UIButton {
             cgContext.endTransparencyLayer()
         }
         return (image, capsuleView.layer.convert(titleGradient.frame, to: view.layer))
+    }
+
+    /// The icon before the title, in the title's colour, and its frame in `view`; nil for a pill without one
+    public func makeIconPicture(in view: UIView) -> (image: UIImage, frame: CGRect)? {
+        layoutIfNeeded()
+        guard hasIcon, !arrowView.isHidden, !arrowView.bounds.isEmpty else { return nil }
+        let format = UIGraphicsImageRendererFormat.preferred()
+        format.opaque = false
+        let image = UIGraphicsImageRenderer(bounds: arrowView.bounds, format: format).image { context in
+            arrowView.layer.render(in: context.cgContext)
+        }
+        return (image, arrowView.convert(arrowView.bounds, to: view))
     }
 
     public static func width(for title: String, showsArrow: Bool = false) -> CGFloat {
@@ -249,8 +277,9 @@ public final class AgentSuggestionButton: UIButton {
     }
 
     private func updateColors() {
-        AgentSuggestionAppearance.configureTitleGradient(titleGradient, for: traitCollection)
-        arrowView.tintColor = AgentSuggestionAppearance.titleGradientColors(for: traitCollection).first.map(UIColor.init(cgColor:))
+        AgentSuggestionAppearance.configureTitleGradient(titleGradient, for: traitCollection, tint: tint)
+        arrowView.tintColor = AgentSuggestionAppearance.titleGradientColors(for: traitCollection, tint: tint).first
+            .map(UIColor.init(cgColor:))
     }
 
     @objc private func handleGlassTap() {
@@ -287,23 +316,36 @@ public final class AgentSuggestionButton: UIButton {
     }
 }
 
+/// The color a suggestion's gradients run into after the Agent's blue
+public enum AgentSuggestionTint: Sendable {
+    /// The Agent's purple
+    case agent
+    /// The green of support, for Contact Support
+    case support
+
+    /// The end of the title's gradient, deeper in the light theme, where it stands on white
+    fileprivate func titleEndHex(isDark: Bool) -> String {
+        switch self {
+        case .agent: isDark ? "#C48CEE" : "#7D2EBA"
+        case .support: isDark ? "#6FD08B" : "#138A36"
+        }
+    }
+
+    /// The end of the glow and the ring's accent
+    fileprivate var accentHex: String {
+        switch self {
+        case .agent: "#B656FF"
+        case .support: "#34C759"
+        }
+    }
+}
+
 @MainActor
 public enum AgentSuggestionAppearance {
-    public static func titleGradientColors(for traitCollection: UITraitCollection) -> [CGColor] {
-        let colors: [UIColor]
-        if traitCollection.userInterfaceStyle == .dark {
-            colors = [
-                UIColor(hex: "#6DADE6"),
-                UIColor(hex: "#5EB6D4"),
-                UIColor(hex: "#C48CEE"),
-            ]
-        } else {
-            colors = [
-                UIColor(hex: "#005DAF"),
-                UIColor(hex: "#007BA5"),
-                UIColor(hex: "#7D2EBA"),
-            ]
-        }
+    public static func titleGradientColors(for traitCollection: UITraitCollection, tint: AgentSuggestionTint = .agent) -> [CGColor] {
+        let isDark = traitCollection.userInterfaceStyle == .dark
+        let colors = (isDark ? ["#6DADE6", "#5EB6D4"] : ["#005DAF", "#007BA5"])
+            .map { UIColor(hex: $0) } + [UIColor(hex: tint.titleEndHex(isDark: isDark))]
         return colors.map { $0.resolvedColor(with: traitCollection).cgColor }
     }
 
@@ -316,19 +358,22 @@ public enum AgentSuggestionAppearance {
         return color.cgColor
     }
 
-    public static func backgroundGradientColors(for traitCollection: UITraitCollection) -> [CGColor] {
+    public static func backgroundGradientColors(
+        for traitCollection: UITraitCollection,
+        tint: AgentSuggestionTint = .agent
+    ) -> [CGColor] {
         let colors: [UIColor]
         if traitCollection.userInterfaceStyle == .dark {
             colors = [
                 UIColor(hex: "#0088FF").withAlphaComponent(0.096),
                 UIColor(hex: "#00BEFF").withAlphaComponent(0.144),
-                UIColor(hex: "#B656FF").withAlphaComponent(0.096),
+                UIColor(hex: tint.accentHex).withAlphaComponent(0.096),
             ]
         } else {
             colors = [
                 UIColor(hex: "#0088FF").withAlphaComponent(0.048),
                 UIColor(hex: "#00BEFF").withAlphaComponent(0.12),
-                UIColor(hex: "#B656FF").withAlphaComponent(0.048),
+                UIColor(hex: tint.accentHex).withAlphaComponent(0.048),
             ]
         }
         return colors.map(\.cgColor)
@@ -342,11 +387,22 @@ public enum AgentSuggestionAppearance {
         ]
     }
 
-    public static let borderGradientColors = ["#00BEFF", "#00BEFF", "#0088FF", "#B656FF", "#00BEFF"]
-        .map { UIColor(hex: $0).withAlphaComponent(0.5).cgColor }
+    /// The ring's conic gradient: the dark theme's five stops, or the light theme's nine
+    public static func borderGradientColors(isDark: Bool, tint: AgentSuggestionTint = .agent) -> [CGColor] {
+        if isDark {
+            return ["#00BEFF", "#00BEFF", "#0088FF", tint.accentHex, "#00BEFF"]
+                .map { UIColor(hex: $0).withAlphaComponent(0.5).cgColor }
+        }
+        return ["#0088FF", "#00BEFF", "#0088FF", "#00BEFF", "#0088FF", "#00BEFF", tint.accentHex, "#00BEFF", "#0088FF"]
+            .map { UIColor(hex: $0).withAlphaComponent(0.6).cgColor }
+    }
 
-    public static func configureTitleGradient(_ layer: CAGradientLayer, for traitCollection: UITraitCollection) {
-        layer.colors = titleGradientColors(for: traitCollection)
+    public static func configureTitleGradient(
+        _ layer: CAGradientLayer,
+        for traitCollection: UITraitCollection,
+        tint: AgentSuggestionTint = .agent
+    ) {
+        layer.colors = titleGradientColors(for: traitCollection, tint: tint)
         layer.locations = [0, 0.39547, 1]
         layer.endPoint = CGPoint(x: 1.28324, y: 0.5)
     }
@@ -364,6 +420,13 @@ public final class AgentSuggestionBackgroundView: UIView {
     private let borderMaskLayer = CALayer()
     private static let borderWidth: CGFloat = 0.6
     private let fixedCornerRadius: CGFloat?
+    /// The color the glow and the ring run into after the Agent's blue
+    public var tint: AgentSuggestionTint = .agent {
+        didSet {
+            guard tint != oldValue else { return }
+            updateColors()
+        }
+    }
 
     public init(cornerRadius: CGFloat? = nil, cornerCurve: CALayerCornerCurve = .circular) {
         fixedCornerRadius = cornerRadius
@@ -386,7 +449,7 @@ public final class AgentSuggestionBackgroundView: UIView {
         borderGradientLayer.type = .conic
         borderGradientLayer.startPoint = CGPoint(x: 0.5, y: 0.5)
         borderGradientLayer.locations = [0, 0.14425, 0.38464, 0.75, 1]
-        borderGradientLayer.colors = AgentSuggestionAppearance.borderGradientColors
+        borderGradientLayer.colors = AgentSuggestionAppearance.borderGradientColors(isDark: true)
         borderMaskLayer.borderColor = UIColor.black.cgColor
         borderMaskLayer.borderWidth = Self.borderWidth
         borderMaskLayer.cornerCurve = cornerCurve
@@ -474,7 +537,8 @@ public final class AgentSuggestionBackgroundView: UIView {
             for: traitCollection
         )
         backgroundGradientLayer.colors = AgentSuggestionAppearance.backgroundGradientColors(
-            for: traitCollection
+            for: traitCollection,
+            tint: tint
         )
         backgroundSheenLayer.colors = AgentSuggestionAppearance.sheenGradientColors(
             for: traitCollection
@@ -483,9 +547,7 @@ public final class AgentSuggestionBackgroundView: UIView {
         borderGradientLayer.locations = isDark
             ? [0, 0.14425, 0.38464, 0.75, 1]
             : [0, 0.13, 0.25, 0.375, 0.5, 0.63, 0.75, 0.88, 1]
-        borderGradientLayer.colors = isDark ? AgentSuggestionAppearance.borderGradientColors
-            : ["#0088FF", "#00BEFF", "#0088FF", "#00BEFF", "#0088FF", "#00BEFF", "#B656FF", "#00BEFF", "#0088FF"]
-                .map { UIColor(hex: $0).withAlphaComponent(0.6).cgColor }
+        borderGradientLayer.colors = AgentSuggestionAppearance.borderGradientColors(isDark: isDark, tint: tint)
         setNeedsLayout()
     }
 }

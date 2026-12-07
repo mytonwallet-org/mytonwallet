@@ -20,12 +20,21 @@ export type ApiSwapDefaultsRequest = {
   /** Account chains in UI order, including the user's manual ordering. */
   accountChains: ApiChain[];
   network: ApiNetwork;
-  balancesUsdBySlug: Record<string, number>;
+  balancesUsdByTokenId: Record<string, number>;
 };
 
 export type ApiSwapDefaults = {
   tokenIn?: ApiToken;
   tokenOut?: ApiToken;
+};
+
+export type ApiSwapNativeFeeOptions = {
+  /** The network fee the backend quoted, which is the expected cost of the swap call alone */
+  quotedFee: bigint;
+  /** Absent when the native coin is sold */
+  tokenAddress?: string;
+  needsApprove?: boolean;
+  needsBatch?: boolean;
 };
 
 export type ApiBuildOnchainSwapTransferOptions = {

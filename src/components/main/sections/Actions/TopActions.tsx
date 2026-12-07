@@ -15,7 +15,7 @@ import {
   selectDefaultOffRampChain,
   selectDefaultOnRampChain,
   selectHasAccountAddresses,
-  selectIsCurrentAccountViewMode,
+  selectIsCurrentAccountReadOnly,
   selectIsOffRampAllowed,
   selectIsStakingDisabled,
   selectIsSwapDisabled,
@@ -27,7 +27,7 @@ import getTestId from '../../../../util/getTestId';
 import { vibrate } from '../../../../util/haptics';
 import { getIsActiveStakingState, getIsNewStakeAllowed, getStakingStateStatus } from '../../../../util/staking';
 import { SWIPE_DISABLED_CLASS_NAME } from '../../../../util/swipeController';
-import { getChainBySlug } from '../../../../util/tokens';
+import { getChainByTokenId } from '../../../../util/tokens';
 import { IS_TOUCH_ENV } from '../../../../util/windowEnvironment';
 import { ANIMATED_STICKERS_PATHS } from '../../../ui/helpers/animatedAssets';
 import { STAKING_TAB_TEXT_VARIANTS } from './helpers/stakingLabels';
@@ -55,7 +55,7 @@ interface ActionButtonProps {
 
 interface OwnProps {
   /** Not taken from the global state, so a screen fading out keeps its own actions */
-  tokenSlug?: string;
+  tokenId?: string;
   isActive?: boolean;
   className?: string;
 }
@@ -70,7 +70,7 @@ interface StateProps {
   onRampChain?: ApiChain;
   receiveChain?: ApiChain;
   /** Set on a token screen whose token can be bought and sold through the swap */
-  tradeTokenSlug?: string;
+  tradeTokenId?: string;
   hasTradeTokenBalance?: boolean;
   stakingStatus: StakingStateStatus;
   theme: Theme;
@@ -78,7 +78,7 @@ interface StateProps {
 }
 
 function TopActions({
-  tokenSlug,
+  tokenId,
   isViewMode,
   hasAddresses,
   isSwapDisabled,
@@ -87,7 +87,7 @@ function TopActions({
   isOffRampDisabled,
   onRampChain,
   receiveChain,
-  tradeTokenSlug,
+  tradeTokenId,
   hasTradeTokenBalance,
   stakingStatus,
   theme,
@@ -109,18 +109,18 @@ function TopActions({
   const lang = useLang();
   const appTheme = useAppTheme(theme);
   const stickerPaths = ANIMATED_STICKERS_PATHS[appTheme];
-  const accentColor = accentColorIndex ? ACCENT_COLORS[appTheme][accentColorIndex] : undefined;
+  const accentColor = accentColorIndex !== undefined ? ACCENT_COLORS[appTheme][accentColorIndex] : undefined;
 
   const containerRef = useRef<HTMLDivElement>();
   useHorizontalScroll({ containerRef, shouldPreventDefault: true });
 
-  const isBuyShown = Boolean(tradeTokenSlug) || !isOnRampDisabled;
-  const isSellShown = tradeTokenSlug ? hasTradeTokenBalance : !isOffRampDisabled;
+  const isBuyShown = Boolean(tradeTokenId) || !isOnRampDisabled;
+  const isSellShown = tradeTokenId ? hasTradeTokenBalance : !isOffRampDisabled;
 
   const handleBuyClick = useLastCallback(() => {
-    if (tradeTokenSlug) {
+    if (tradeTokenId) {
       vibrate();
-      startTokenTrade({ tokenSlug: tradeTokenSlug, direction: 'buy' });
+      startTokenTrade({ tokenId: tradeTokenId, direction: 'buy' });
       return;
     }
 
@@ -137,8 +137,8 @@ function TopActions({
 
   const handleTradeClick = useLastCallback(() => {
     vibrate();
-    if (tradeTokenSlug) {
-      startTokenSwap({ tokenSlug: tradeTokenSlug });
+    if (tradeTokenId) {
+      startTokenSwap({ tokenId: tradeTokenId });
     } else {
       startSwap();
     }
@@ -152,8 +152,8 @@ function TopActions({
   const handleSellClick = useLastCallback(() => {
     vibrate();
 
-    if (tradeTokenSlug) {
-      startTokenTrade({ tokenSlug: tradeTokenSlug, direction: 'sell' });
+    if (tradeTokenId) {
+      startTokenTrade({ tokenId: tradeTokenId, direction: 'sell' });
     } else {
       openOffRampWidgetModal();
     }
@@ -165,8 +165,8 @@ function TopActions({
   });
 
   // Home shares its action ids with the portrait header, a token screen has its own
-  function getActionTestId(homeId?: string, tokenId?: string) {
-    const id = tokenSlug ? tokenId : homeId;
+  function getActionTestId(homeId?: string, tokenScreenId?: string) {
+    const id = tokenId ? tokenScreenId : homeId;
 
     return isActive && id ? getTestId(id) : undefined;
   }
@@ -220,7 +220,7 @@ function TopActions({
         tgsUrl={stickerPaths.iconSend}
         previewUrl={stickerPaths.preview.iconSend}
         accentColor={accentColor}
-        testId={getActionTestId('header_action_send')}
+        testId={getActionTestId('header_action_send', 'token_send')}
         onClick={handleSendClick}
       />
       {!isSwapDisabled && (
@@ -229,7 +229,7 @@ function TopActions({
           tgsUrl={stickerPaths.iconSwap}
           previewUrl={stickerPaths.preview.iconSwap}
           accentColor={accentColor}
-          testId={getActionTestId('header_action_swap')}
+          testId={getActionTestId('header_action_swap', 'token_swap')}
           onClick={handleTradeClick}
         />
       )}
@@ -240,7 +240,7 @@ function TopActions({
           tgsUrl={stickerPaths[stakingStatus !== 'inactive' ? 'iconEarnPurple' : 'iconEarn']}
           previewUrl={stickerPaths.preview[stakingStatus !== 'inactive' ? 'iconEarnPurple' : 'iconEarn']}
           accentColor={stakingStatus === 'inactive' ? accentColor : undefined}
-          testId={getActionTestId('header_action_earn')}
+          testId={getActionTestId('header_action_earn', 'token_earn')}
           onClick={handleEarnClick}
         />
       )}
@@ -250,19 +250,19 @@ function TopActions({
 
 export default memo(
   withGlobal<OwnProps>(
-    (global, { tokenSlug }): StateProps => {
+    (global, { tokenId }): StateProps => {
       const accountId = selectCurrentAccountId(global);
       const stakingState = accountId ? selectAccountStakingState(global, accountId) : undefined;
-      const tokenChain = tokenSlug ? getChainBySlug(tokenSlug) : undefined;
+      const tokenChain = tokenId ? getChainByTokenId(tokenId) : undefined;
       const receiveChain = getIsSupportedChain(tokenChain) ? tokenChain : undefined;
-      const tokenStakingState = accountId && tokenSlug !== undefined
-        ? selectAccountStakingStateForToken(global, accountId, tokenSlug)
+      const tokenStakingState = accountId && tokenId !== undefined
+        ? selectAccountStakingStateForToken(global, accountId, tokenId)
         : undefined;
       const isEarnHidden = selectIsStakingDisabled(global)
-        || (tokenSlug !== undefined && !tokenStakingState)
+        || (tokenId !== undefined && !tokenStakingState)
         || Boolean(
           tokenStakingState
-          && !getIsNewStakeAllowed(tokenSlug)
+          && !getIsNewStakeAllowed(tokenId)
           && !getIsActiveStakingState(tokenStakingState),
         );
 
@@ -271,14 +271,14 @@ export default memo(
       const isSwapDisabled = selectIsSwapDisabled(global);
 
       // On a token screen, Buy and Sell trade that token; LP tokens and tokens the swap does not know stay with the card widgets
-      const canTradeToken = tokenSlug !== undefined
+      const canTradeToken = tokenId !== undefined
         && !isSwapDisabled
-        && global.tokenInfo.bySlug[tokenSlug]?.type !== 'lp_token'
-        && Boolean(global.swapTokenInfo.bySlug[tokenSlug]);
-      const tradeTokenSlug = canTradeToken ? tokenSlug : undefined;
+        && global.tokenInfo.byTokenId[tokenId]?.type !== 'lp_token'
+        && Boolean(global.swapTokenInfo.byTokenId[tokenId]);
+      const tradeTokenId = canTradeToken ? tokenId : undefined;
 
       return {
-        isViewMode: selectIsCurrentAccountViewMode(global),
+        isViewMode: selectIsCurrentAccountReadOnly(global),
         hasAddresses: accountId ? selectHasAccountAddresses(global, accountId) : false,
         isSwapDisabled,
         isEarnHidden,
@@ -286,9 +286,9 @@ export default memo(
         isOffRampDisabled: !selectIsOffRampAllowed(global, selectDefaultOffRampChain(global)),
         onRampChain,
         receiveChain,
-        tradeTokenSlug,
-        hasTradeTokenBalance: tradeTokenSlug
-          ? selectCurrentAccountTokenBalance(global, tradeTokenSlug) > 0n
+        tradeTokenId,
+        hasTradeTokenBalance: tradeTokenId
+          ? selectCurrentAccountTokenBalance(global, tradeTokenId) > 0n
           : undefined,
         stakingStatus: stakingState ? getStakingStateStatus(stakingState) : 'inactive',
         theme: global.settings.theme,

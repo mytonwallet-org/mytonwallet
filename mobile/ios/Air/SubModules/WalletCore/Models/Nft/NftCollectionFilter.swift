@@ -1,6 +1,6 @@
 //
 //  NftCollectionFilter.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by nikstar on 03.07.2025.
 //

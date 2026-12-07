@@ -41,6 +41,9 @@ class BaseAgentModel {
 
     private var orderedItemIDs: [AgentItemID] = []
     private var itemsByID: [AgentItemID: AgentTimelineItem] = [:]
+    /// The notice that support never asks for the recovery phrase or keys, after the row that was last as it was
+    /// placed, or first in a chat that had none
+    private var supportSafetyNotice: (message: AgentMessage, afterItemID: AgentItemID?)?
     private(set) var userMessageRevision = 0
     /// How many questions the chat has taken, edits included, for its screen to tell whether an action sent one
     private(set) var sentQuestionCount = 0
@@ -156,15 +159,28 @@ class BaseAgentModel {
         backend.isSupportRequestVisible
     }
 
+    var isMenuSupportRequestVisible: Bool {
+        backend.isMenuSupportRequestVisible
+    }
+
     var canRequestSupport: Bool {
         backend.canRequestSupport
     }
+
+    /// A discussion whose first question waits for its thread to be created
+    var isAwaitingDiscussionThread: Bool {
+        backend.isAwaitingDiscussionThread
+    }
+
+    /// The support request the chat is taking in as it is sent: it goes to support, which has no typing row for it to
+    /// wait for, as a message does once support has the chat
+    private(set) var sendingSupportRequestID: AgentItemID?
 
     /// Sends the request for a support operator as the user's message, when the chat can; returns whether it went
     @discardableResult
     func requestSupport(source: ApiAgentV2EntryPoint.SupportRequestSource) -> Bool {
         guard backend.canRequestSupport else { return false }
-        send(text: lang("$agent_support_request_message"), source: .supportRequest(source))
+        send(text: AgentSupportRequest.messageText, source: .supportRequest(source))
         return true
     }
 
@@ -193,8 +209,10 @@ class BaseAgentModel {
     }
 
     /// A question can be sent with `draftText`, now or to wait for the answer being written; an edit can't wait
-    func canSendMessage(draftText: String?, isEditing: Bool = false) -> Bool {
-        (isEditing ? backend.canSendMessages : backend.canAcceptMessages) && Self.normalizedText(from: draftText) != nil
+    /// With `hasAttachments`, a message to support can go with no text
+    func canSendMessage(draftText: String?, isEditing: Bool = false, hasAttachments: Bool = false) -> Bool {
+        (isEditing ? backend.canSendMessages : backend.canAcceptMessages)
+            && (Self.normalizedText(from: draftText) != nil || hasAttachments && !isEditing)
     }
 
     /// The rows that stay at the chat's end, after the answer being written: the questions that wait for it, and those
@@ -272,9 +290,11 @@ class BaseAgentModel {
     func send(
         text rawText: String?,
         editingMessageID: AgentItemID? = nil,
-        source: AgentBackendSendSource = .composer
+        source: AgentBackendSendSource = .composer,
+        attachments: [AgentSupportOutgoingAttachment] = []
     ) {
-        guard let text = Self.normalizedText(from: rawText) else { return }
+        let attachments = editingMessageID == nil ? attachments : []
+        guard let text = Self.normalizedText(from: rawText) ?? (attachments.isEmpty ? nil : "") else { return }
         if let editingMessageID,
            case .message(let message)? = itemsByID[editingMessageID], message.isEditingDisabled { return }
         releaseTypingIndicator()
@@ -297,24 +317,32 @@ class BaseAgentModel {
             return
         }
 
-        let message = AgentMessage(
+        var message = AgentMessage(
             role: .user,
             text: text,
             isStreaming: false
         )
+        if !attachments.isEmpty {
+            message.attachments = attachments.map(\.displayAttachment)
+            message.attachmentUpload = AgentAttachmentUploadState(waiting: message.attachments)
+            message.isEditingDisabled = true
+        }
         sentQuestionCount += 1
         // A question sent while an answer is written, or before its discussion's thread exists, waits at the chat's end
         if !source.isSupportRequest, backend.queuesNextQuestion {
             appendingWaitingMessageID = message.id
         }
         beginTypingIndicatorReveal(for: message.id)
+        if source.isSupportRequest { sendingSupportRequestID = message.id }
         appendMessage(message, animated: true)
+        sendingSupportRequestID = nil
         appendingWaitingMessageID = nil
         backend.didSendUserMessage(
             text,
             userMessageID: message.id,
             source: source,
-            editContext: nil
+            editContext: nil,
+            attachments: attachments
         )
         cancelPendingTypingIndicatorReveal()
     }
@@ -322,6 +350,7 @@ class BaseAgentModel {
     func clearChat(animated: Bool = true) {
         guard backend.canClearConversation else { return }
         backend.clearConversation()
+        supportSafetyNotice = nil
         replaceTimeline(with: [], animated: animated)
         backend.loadHints(animated: animated)
     }
@@ -332,6 +361,18 @@ class BaseAgentModel {
 
     func rateMessage(messageID: AgentItemID, feedback: ApiAgentV2AnswerFeedback?) async -> Bool {
         await backend.rateMessage(messageID: messageID, feedback: feedback)
+    }
+
+    var canCloseSupport: Bool {
+        backend.canCloseSupport
+    }
+
+    func closeSupport() async -> Bool {
+        await backend.closeSupport()
+    }
+
+    func rateSupport(_ value: ApiAgentV2AnswerFeedback) async -> Bool {
+        await backend.rateSupport(value)
     }
 
     func loadOlderMessages() async -> Bool {
@@ -579,7 +620,7 @@ class BaseAgentModel {
                 typingIndicatorHold = nil
             }
         }
-        let timelineItems = timelineItemsByInsertingDateMessages(into: items)
+        let timelineItems = timelineItemsByInsertingDateMessages(into: itemsByInsertingSupportSafetyNotice(into: items))
         orderedItemIDs = timelineItems.map(\.id)
         itemsByID = Dictionary(uniqueKeysWithValues: timelineItems.map { ($0.id, $0) })
         userMessageRevision += 1
@@ -632,13 +673,34 @@ class BaseAgentModel {
         }
     }
 
+    var hasSupportSafetyNotice: Bool {
+        supportSafetyNotice != nil
+    }
+
+    /// Shows `text` after the chat's last message or support event, where it stays as later messages come
+    func placeSupportSafetyNotice(text: String) {
+        let items = baseTimelineItems
+        let anchor = items.last { item in
+            guard case .message(let message) = item else { return false }
+            return message.role != .system || message.supportEvent != nil
+        }
+        let timestamp = if case .message(let message)? = anchor { message.timestamp } else { Date() }
+        supportSafetyNotice = (
+            AgentMessage(role: .system, text: text, isStreaming: false, timestamp: timestamp),
+            anchor?.id
+        )
+        setTimeline(items, animated: true)
+    }
+
     func setTimeline(
         _ baseItems: [AgentTimelineItem],
         animated: Bool,
         reconfigureItemIDs: [AgentItemID] = []
     ) {
         let previousFollowupMessageID = followupMessageID
-        let timelineItems = timelineItemsByInsertingDateMessages(into: baseItems)
+        let timelineItems = timelineItemsByInsertingDateMessages(
+            into: itemsByInsertingSupportSafetyNotice(into: baseItems)
+        )
         orderedItemIDs = timelineItems.map(\.id)
         itemsByID = Dictionary(uniqueKeysWithValues: timelineItems.map { ($0.id, $0) })
         userMessageRevision += 1
@@ -655,6 +717,20 @@ class BaseAgentModel {
     static func normalizedText(from text: String?) -> String? {
         let trimmedText = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmedText.isEmpty ? nil : trimmedText
+    }
+
+    private func itemsByInsertingSupportSafetyNotice(into baseItems: [AgentTimelineItem]) -> [AgentTimelineItem] {
+        guard let notice = supportSafetyNotice else { return baseItems }
+        var items = baseItems.filter { $0.id != notice.message.id }
+        let index: Int
+        if let afterItemID = notice.afterItemID {
+            guard let anchorIndex = items.firstIndex(where: { $0.id == afterItemID }) else { return items }
+            index = anchorIndex + 1
+        } else {
+            index = 0
+        }
+        items.insert(.message(notice.message), at: index)
+        return items
     }
 
     private func timelineItemsByInsertingDateMessages(into baseItems: [AgentTimelineItem]) -> [AgentTimelineItem] {

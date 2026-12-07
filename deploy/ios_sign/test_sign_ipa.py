@@ -1,5 +1,6 @@
 import os
 import plistlib
+import shutil
 import stat
 import subprocess
 import sys
@@ -19,6 +20,7 @@ VERSION = '26.11.2'
 BUILD = '10000010'
 WIDGET = 'PlugIns/AirWidgetExtension_Preview.appex'
 NOTIFICATION = 'PlugIns/MyTonWalletNotificationServiceExtension_Preview.appex'
+PROFILE_GROUPS = ['group.org.mytonwallet.app.preview', 'group.org.mytonwallet.app.preview.keychain']
 # Like rcodesign 0.29.0, verify refuses anything that is not a Mach-O file. The PEM blocks each --pem-file
 # carries are logged while the files still exist, since the script removes them on exit.
 FAKE_RCODESIGN = '''#!/bin/sh
@@ -66,14 +68,14 @@ class SignIpaTest(unittest.TestCase):
         with open(self.path('pems')) as file:
             return [line.strip() for line in file]
 
-    def profile(self, name, identifier):
+    def profile(self, name, identifier, groups=PROFILE_GROUPS):
         payload = self.path(f'{name}.plist')
         with open(payload, 'wb') as file:
             plistlib.dump({'Name': name, 'Entitlements': {
                 'application-identifier': f'TEAM.{identifier}', 'com.apple.developer.team-identifier': 'TEAM',
                 'get-task-allow': False, 'beta-reports-active': True, 'aps-environment': 'production',
                 'com.apple.developer.associated-domains': '*',
-                'com.apple.security.application-groups': ['group.org.mytonwallet.app.preview'],
+                'com.apple.security.application-groups': groups,
             }}, file)
         signed = self.path(f'{name}.mobileprovision')
         subprocess.run(['openssl', 'smime', '-sign', '-binary', '-nodetach', '-outform', 'der', '-in', payload,
@@ -81,12 +83,13 @@ class SignIpaTest(unittest.TestCase):
                        check=True, capture_output=True)
         return signed
 
-    def bundle(self, root, relative, identifier, executable, mode=0o755, build=BUILD):
+    def bundle(self, root, relative, identifier, executable, mode=0o755, build=BUILD, **info):
         directory = os.path.join(root, relative)
         os.makedirs(directory, exist_ok=True)
         with open(os.path.join(directory, 'Info.plist'), 'wb') as file:
             plistlib.dump({'CFBundleIdentifier': identifier, 'CFBundleExecutable': executable,
-                           'CFBundleShortVersionString': VERSION, 'CFBundleVersion': build}, file, fmt=plistlib.FMT_BINARY)
+                           'CFBundleShortVersionString': VERSION, 'CFBundleVersion': build, **info},
+                          file, fmt=plistlib.FMT_BINARY)
         binary = os.path.join(directory, executable)
         os.makedirs(os.path.dirname(binary), exist_ok=True)
         with open(binary, 'wb') as file:
@@ -117,6 +120,17 @@ class SignIpaTest(unittest.TestCase):
         info.type = kind
         info.linkname = target
         return info
+
+    def entitlements_dir(self, name, groups):
+        directory = self.path('entitlements')
+        shutil.copytree(os.path.join(REPO, 'mobile/ios/App/Entitlements'), directory)
+        target = os.path.join(directory, name)
+        with open(target, 'rb') as file:
+            entitlements = plistlib.load(file)
+        entitlements['com.apple.security.application-groups'] = groups
+        with open(target, 'wb') as file:
+            plistlib.dump(entitlements, file)
+        return directory
 
     def run_script(self, archive, **overrides):
         env = dict(os.environ, P12_PATH=self.path('cert.p12'), P12_PASSWORD_FILE=self.path('password'), TEAM_ID='TEAM',
@@ -158,6 +172,36 @@ class SignIpaTest(unittest.TestCase):
         self.assertEqual(1, result.returncode)
         self.assertIn('is issued for TEAM.org.mytonwallet.app.preview, not TEAM.org.mytonwallet.app.preview.AirWidget',
                       result.stderr)
+        self.assertFalse(os.path.exists(self.path('calls')))
+
+    def test_refuses_an_app_without_its_wallet_keychain_group(self):
+        directory = self.entitlements_dir('MyTonWallet_Preview.entitlements', ['group.org.mytonwallet.app.preview'])
+
+        result = self.run_script(self.app_tar(), ENTITLEMENTS_DIR=directory)
+
+        self.assertEqual(1, result.returncode)
+        self.assertIn('is not signed with group.org.mytonwallet.app.preview.keychain', result.stderr)
+        self.assertFalse(os.path.exists(self.path('calls')))
+
+    def test_refuses_an_app_joining_another_wallet_keychain_group(self):
+        groups = ['group.org.mytonwallet.app.preview.keychain', 'group.org.mytonwallet.app.keychain']
+        directory = self.entitlements_dir('MyTonWallet_Preview.entitlements', groups)
+        profile = self.profile('app', 'org.mytonwallet.app.preview', groups)
+
+        result = self.run_script(self.app_tar(), ENTITLEMENTS_DIR=directory, APP_PROFILE=profile)
+
+        self.assertEqual(1, result.returncode)
+        self.assertIn('must not join group.org.mytonwallet.app.keychain', result.stderr)
+        self.assertFalse(os.path.exists(self.path('calls')))
+
+    def test_refuses_an_extension_joining_the_wallet_keychain_group(self):
+        directory = self.entitlements_dir('AirWidgetExtension_Preview.entitlements',
+                                          ['group.org.mytonwallet.app.preview.keychain'])
+
+        result = self.run_script(self.app_tar(), ENTITLEMENTS_DIR=directory)
+
+        self.assertEqual(1, result.returncode)
+        self.assertIn('widget must not join group.org.mytonwallet.app.preview.keychain', result.stderr)
         self.assertFalse(os.path.exists(self.path('calls')))
 
     def test_refuses_a_bundle_that_lost_its_executable_bit(self):

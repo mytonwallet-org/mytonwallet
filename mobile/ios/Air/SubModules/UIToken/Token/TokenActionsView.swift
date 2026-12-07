@@ -1,6 +1,6 @@
 //
 //  TokenActionsView.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by Sina on 11/11/24.
 //
@@ -182,13 +182,13 @@ class TokenActionsView: WTouchPassStackView {
         AppActions.showReceive(
             accountContext: accountContext,
             chain: token?.chain,
-            buyingToken: token?.slug
+            buyingToken: token?.tokenId
         )
     }
 
     func sendPressed() {
         AppActions.showSend(accountContext: accountContext, prefilledValues: .init(
-            token: token?.slug
+            token: token?.tokenId
         ))
     }
 
@@ -196,7 +196,7 @@ class TokenActionsView: WTouchPassStackView {
         Task {
             await AppActions.showSwap(
                 accountContext: accountContext,
-                defaultSellingToken: token?.slug,
+                defaultSellingToken: token?.tokenId,
                 defaultBuyingToken: nil,
                 defaultSellingAmount: nil,
                 push: nil
@@ -205,6 +205,6 @@ class TokenActionsView: WTouchPassStackView {
     }
 
     func earnPressed() {
-        AppActions.showEarn(accountContext: accountContext, tokenSlug: token?.slug)
+        AppActions.showEarn(accountContext: accountContext, tokenId: token?.tokenId)
     }
 }

@@ -7,6 +7,8 @@ dist-air
 dist-mfa
 dist-portfolio
 dist-agent
+dist-headless
+dist-agents
 *.LICENSE.txt
 MyTonWallet-chrome.zip
 MyTonWallet-firefox.zip
@@ -44,6 +46,8 @@ AGENTS.md
 .xcodebuildmcp/
 .build
 /worktrees/
+# Local Maestro state left from before the suite moved to tests/maestro/
+/maestro/
 /.local/
 /.derived-data/
 /artifacts/

@@ -4,10 +4,10 @@ import QuartzCore
 import UIKit
 
 enum NftDetailsPerformance {
-    static let signposter = OSSignposter(subsystem: "com.mytonwallet.air", category: "NftDetails")
+    static let signposter = OSSignposter(subsystem: "io.mywallet.air", category: "NftDetails")
 
     #if DEBUG
-    private static let logger = Logger(subsystem: "com.mytonwallet.air", category: "NftDetails")
+    private static let logger = Logger(subsystem: "io.mywallet.air", category: "NftDetails")
 
     @inline(__always)
     fileprivate static func log(_ message: () -> String) {

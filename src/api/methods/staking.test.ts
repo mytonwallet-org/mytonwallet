@@ -48,8 +48,8 @@ import { checkStakeDraft, submitStake, submitStakingClaimOrUnlock, submitUnstake
 
 const ACCOUNT_ID = '0-ton-mainnet';
 
-function buildState(tokenSlug: string) {
-  return { type: 'liquid', tokenSlug } as unknown as ApiStakingState;
+function buildState(tokenId: string) {
+  return { type: 'liquid', tokenId } as unknown as ApiStakingState;
 }
 
 describe('staking chain routing', () => {
@@ -61,23 +61,23 @@ describe('staking chain routing', () => {
   it('routes to the chain named by the staking state, not to the first staking chain in the registry', async () => {
     mockSolanaCheckStakeDraft.mockResolvedValue({ realFee: 1n });
 
-    await checkStakeDraft(ACCOUNT_ID, 1n, buildState('solana-abc'));
+    await checkStakeDraft(ACCOUNT_ID, 1n, buildState('solana:EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'));
 
     expect(mockSolanaCheckStakeDraft).toHaveBeenCalledTimes(1);
     expect(mockTonCheckStakeDraft).not.toHaveBeenCalled();
   });
 
-  it('routes a native token slug to its chain', async () => {
+  it('routes a native token tokenId to its chain', async () => {
     mockTonCheckStakeDraft.mockResolvedValue({ realFee: 1n });
 
-    await checkStakeDraft(ACCOUNT_ID, 1n, buildState('toncoin'));
+    await checkStakeDraft(ACCOUNT_ID, 1n, buildState('ton:native'));
 
     expect(mockTonCheckStakeDraft).toHaveBeenCalledTimes(1);
     expect(mockSolanaCheckStakeDraft).not.toHaveBeenCalled();
   });
 
   it('rejects when the state names a chain without staking', async () => {
-    await expect(checkStakeDraft(ACCOUNT_ID, 1n, buildState('tron-xyz')))
+    await expect(checkStakeDraft(ACCOUNT_ID, 1n, buildState('tron:native')))
       .rejects.toThrow('Staking is not supported for tron');
   });
 });
@@ -85,25 +85,25 @@ describe('staking chain routing', () => {
 describe.each([
   {
     action: 'stake',
-    submit: () => submitStake(ACCOUNT_ID, undefined, 1n, buildState('toncoin')),
+    submit: () => submitStake(ACCOUNT_ID, undefined, 1n, buildState('ton:native')),
     mockSubmit: mockTonSubmitStake,
   },
   {
     action: 'unstake',
-    submit: () => submitUnstake(ACCOUNT_ID, undefined, 1n, buildState('toncoin')),
+    submit: () => submitUnstake(ACCOUNT_ID, undefined, 1n, buildState('ton:native')),
     mockSubmit: mockTonSubmitUnstake,
   },
   {
     action: 'claim',
     submit: () => submitStakingClaimOrUnlock(
-      ACCOUNT_ID, undefined, { type: 'jetton', tokenSlug: 'toncoin' } as ApiJettonStakingState,
+      ACCOUNT_ID, undefined, { type: 'jetton', tokenId: 'ton:native' } as ApiJettonStakingState,
     ),
     mockSubmit: mockTonSubmitTokenStakingClaim,
   },
   {
     action: 'unlock',
     submit: () => submitStakingClaimOrUnlock(
-      ACCOUNT_ID, undefined, { type: 'ethena', tokenSlug: 'toncoin' } as ApiEthenaStakingState,
+      ACCOUNT_ID, undefined, { type: 'ethena', tokenId: 'ton:native' } as ApiEthenaStakingState,
     ),
     mockSubmit: mockTonSubmitUnstakeEthenaLocked,
   },

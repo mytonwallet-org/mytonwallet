@@ -46,30 +46,31 @@ public struct AccountSwitcherConfiguration: Equatable, Sendable {
     }
 }
 
-public enum AccountSwitcherAccountSupport: Equatable, Sendable {
-    case receive
-    case send
-    case swap
-    case earn
-    case walletConnectPay
-    case perps
+public struct AccountSwitcherAccountSupport: Equatable, Sendable {
+    public let id: String
+    let isSupported: @MainActor @Sendable (MAccount) -> Bool
+
+    public init(id: String, isSupported: @escaping @MainActor @Sendable (MAccount) -> Bool) {
+        self.id = id
+        self.isSupported = isSupported
+    }
 
     @MainActor
     func isSupported(by account: MAccount) -> Bool {
-        switch self {
-        case .receive:
-            account.supportsReceive
-        case .send:
-            account.supportsSend
-        case .swap:
-            account.supportsSwap
-        case .earn:
-            account.supportsEarn
-        case .walletConnectPay:
-            account.supportsWalletConnectPay
-        case .perps:
-            account.network == .mainnet && account.byChain["arbitrum"] != nil && !account.isView && !account.isHardware
-        }
+        isSupported(account)
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.id == rhs.id
+    }
+
+    public static let receive = Self(id: "receive") { $0.supportsReceive }
+    public static let send = Self(id: "send") { $0.supportsSend }
+    public static let swap = Self(id: "swap") { $0.supportsSwap }
+    public static let earn = Self(id: "earn") { $0.supportsEarn }
+    public static let walletConnectPay = Self(id: "walletConnectPay") { $0.supportsWalletConnectPay }
+    public static let perps = Self(id: "perps") {
+        $0.network == .mainnet && $0.byChain["arbitrum"] != nil && !$0.isView && !$0.isHardware
     }
 }
 
@@ -142,9 +143,13 @@ public final class AccountSwitcher {
         guard let selectedAccountId, isEnabled else {
             return ContextMenuConfiguration(rootPage: ContextMenuPage(items: []), backdrop: .dimmed(alpha: 0.18))
         }
+        return Self.makeMenu(accounts: switchableAccounts, selectedAccountId: selectedAccountId) { [weak self] in self?.onSelect($0) }
+    }
 
-        let items: [ContextMenuItem] = switchableAccounts.map { account in
-            .custom(makeMenuRow(account: account, selectedAccountId: selectedAccountId))
+    /// The same menu for a screen that offers accounts from a control of its own
+    public static func makeMenu(accounts: [MAccount], selectedAccountId: String?, onSelect: @escaping (String) -> Void) -> ContextMenuConfiguration {
+        let items: [ContextMenuItem] = accounts.map { account in
+            .custom(makeMenuRow(account: account, selectedAccountId: selectedAccountId, onSelect: onSelect))
         }
 
         return ContextMenuConfiguration(
@@ -154,14 +159,14 @@ public final class AccountSwitcher {
         )
     }
 
-    private func makeMenuRow(account: MAccount, selectedAccountId: String) -> ContextMenuCustomRow {
+    private static func makeMenuRow(account: MAccount, selectedAccountId: String?, onSelect: @escaping (String) -> Void) -> ContextMenuCustomRow {
         .swiftUI(
             id: account.id,
             preferredWidth: menuWidth,
             sizing: .fixed(height: menuRowHeight),
-            interaction: .selectable(handler: { [weak self] in
+            interaction: .selectable(handler: {
                 guard account.id != selectedAccountId else { return }
-                self?.onSelect(account.id)
+                onSelect(account.id)
             })
         ) { _ in
             AccountSwitcherMenuRow(

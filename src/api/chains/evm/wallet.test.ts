@@ -6,7 +6,7 @@ import type { ZerionPosition, ZerionPositionsResponse } from './types';
 import { getChainConfig, getChainsByStandard } from '../../../util/chain';
 import { fetchWithRetry } from '../../../util/fetch';
 import { getEvmProvider } from './util/client';
-import { updateTokensFetchedTogether } from '../../common/tokens';
+import { tokenRepository } from '../../db';
 import { getZerionChainByApiChain } from './constants';
 import { fetchAccountAssets, fetchCrosschainAccountAssets, getErc20Balance, getWalletBalance } from './wallet';
 
@@ -24,14 +24,8 @@ jest.mock('./util/client', () => ({
   getEvmProvider: jest.fn(),
 }));
 
-jest.mock('../../common/tokens', () => ({
-  buildTokenSlug: jest.fn((chain: string, address: string) => `${chain}-${address}`),
-  updateTokensFetchedTogether: jest.fn((tokens: { chain: string; slug?: string; tokenAddress?: string }[]) => (
-    Promise.resolve(tokens.map((token) => ({
-      ...token,
-      slug: token.tokenAddress ? `${token.chain}-${token.tokenAddress}` : token.slug,
-    })))
-  )),
+jest.mock('../../db', () => ({
+  tokenRepository: { bulkPut: jest.fn().mockResolvedValue(undefined) },
 }));
 
 const mockedFetch = jest.mocked(fetchWithRetry);
@@ -39,6 +33,7 @@ const mockedGetEvmProvider = jest.mocked(getEvmProvider);
 const mockedSend = jest.fn();
 
 beforeEach(() => {
+  jest.mocked(tokenRepository.bulkPut).mockClear();
   mockedSend.mockReset().mockRejectedValue(new Error('RPC unavailable'));
   mockedGetEvmProvider.mockReset()
     .mockReturnValue({ send: mockedSend } as unknown as ReturnType<typeof getEvmProvider>);
@@ -215,7 +210,7 @@ describe('fetchAccountAssets provenance', () => {
     const result = await fetchAccountAssets('bnb', NETWORK, ADDRESS_B, jest.fn());
 
     expect(result.asOf).toBeUndefined();
-    expect(result.blockBySlug).toEqual({});
+    expect(result.blockByTokenId).toEqual({});
   });
 
   it('reports no instant when the stated one sits beyond the tolerated clock skew', async () => {
@@ -288,12 +283,12 @@ describe('fetchAccountAssets position blocks', () => {
 
     const result = await fetchAccountAssets('ethereum', NETWORK, ADDRESS_A, jest.fn(), { isCrossChain });
 
-    expect(result.blockBySlug).toEqual({
-      [getChainConfig('ethereum').nativeToken.slug]: 100,
-      [`ethereum-${ADDRESS_B}`]: 101,
+    expect(result.blockByTokenId).toEqual({
+      [getChainConfig('ethereum').nativeToken.tokenId]: 100,
+      [`ethereum:${ADDRESS_B}`]: 101,
       ...(isCrossChain && {
-        [getChainConfig('base').nativeToken.slug]: 200,
-        [`base-${ADDRESS_B}`]: 201,
+        [getChainConfig('base').nativeToken.tokenId]: 200,
+        [`base:${ADDRESS_B}`]: 201,
       }),
     });
   });
@@ -309,10 +304,10 @@ describe('fetchAccountAssets position blocks', () => {
 
     const result = await fetchAccountAssets('ethereum', NETWORK, ADDRESS_A, jest.fn());
 
-    expect(result.blockBySlug).toEqual({});
+    expect(result.blockByTokenId).toEqual({});
   });
 
-  it('clears the block when a later position overwrites the same slug without a valid block', async () => {
+  it('clears the block when a later position overwrites the same tokenId without a valid block', async () => {
     const firstPosition = buildPosition('ethereum', 'token', 100, ADDRESS_B);
     const laterPosition = buildPosition('ethereum', 'token', 0, ADDRESS_B);
     laterPosition.attributes.quantity.int = '2000';
@@ -323,8 +318,8 @@ describe('fetchAccountAssets position blocks', () => {
 
     const result = await fetchAccountAssets('ethereum', NETWORK, ADDRESS_A, jest.fn());
 
-    expect(result.balances[`ethereum-${ADDRESS_B}`]).toBe(2000n);
-    expect(result.blockBySlug).not.toHaveProperty(`ethereum-${ADDRESS_B}`);
+    expect(result.balances[`ethereum:${ADDRESS_B}`]).toBe(2000n);
+    expect(result.blockByTokenId).not.toHaveProperty(`ethereum:${ADDRESS_B}`);
   });
 });
 
@@ -342,10 +337,10 @@ describe('fetchAccountAssets native RPC balances', () => {
 
     const result = await fetchAccountAssets('ethereum', NETWORK, ADDRESS_A, jest.fn());
 
-    expect(result.balances[getChainConfig('ethereum').nativeToken.slug]).toBe(2000n);
-    expect(result.blockBySlug).toEqual({
-      [getChainConfig('ethereum').nativeToken.slug]: 105,
-      [`ethereum-${ADDRESS_B}`]: 101,
+    expect(result.balances[getChainConfig('ethereum').nativeToken.tokenId]).toBe(2000n);
+    expect(result.blockByTokenId).toEqual({
+      [getChainConfig('ethereum').nativeToken.tokenId]: 105,
+      [`ethereum:${ADDRESS_B}`]: 101,
     });
     expect(mockedSend.mock.calls).toEqual([
       ['eth_blockNumber', []],
@@ -366,9 +361,9 @@ describe('fetchAccountAssets native RPC balances', () => {
 
     const result = await fetchAccountAssets('ethereum', NETWORK, ADDRESS_A, jest.fn());
 
-    const { slug } = getChainConfig('ethereum').nativeToken;
-    expect(result.balances[slug]).toBe(1000n);
-    expect(result.blockBySlug?.[slug]).toBe(100);
+    const { tokenId } = getChainConfig('ethereum').nativeToken;
+    expect(result.balances[tokenId]).toBe(1000n);
+    expect(result.blockByTokenId?.[tokenId]).toBe(100);
   });
 
   it.each(['none', 'rejection', 'invalid balance', 'invalid block'])(
@@ -393,7 +388,7 @@ describe('fetchAccountAssets native RPC balances', () => {
       mockedFetch.mockResolvedValue(positionsResponse({
         ...EMPTY_RESPONSE,
         data: EVM_CHAINS.map((chain) => buildPosition(
-          getZerionChainByApiChain(chain), getChainConfig(chain).nativeToken.slug, 100,
+          getZerionChainByApiChain(chain), getChainConfig(chain).zerionNativeAssetId!, 100,
         )),
       }));
 
@@ -401,10 +396,10 @@ describe('fetchAccountAssets native RPC balances', () => {
 
       expect(EVM_CHAINS).toHaveLength(11);
       EVM_CHAINS.forEach((chain, index) => {
-        const { slug } = getChainConfig(chain).nativeToken;
+        const { tokenId } = getChainConfig(chain).nativeToken;
         const shouldFallback = chain === 'base' && failure !== 'none';
-        expect(result.balances[slug]).toBe(shouldFallback ? 1000n : BigInt(2000 + index));
-        expect(result.blockBySlug?.[slug]).toBe(shouldFallback ? 100 : 105 + index);
+        expect(result.balances[tokenId]).toBe(shouldFallback ? 1000n : BigInt(2000 + index));
+        expect(result.blockByTokenId?.[tokenId]).toBe(shouldFallback ? 100 : 105 + index);
         const isBalanceRead = !(chain === 'base' && (failure === 'rejection' || failure === 'invalid block'));
         expect(mockedGetEvmProvider).toHaveBeenCalledWith(NETWORK, chain);
         expect(sendByChain[chain]?.mock.calls).toEqual([
@@ -429,7 +424,7 @@ describe('fetchAccountAssets native RPC balances', () => {
       mockedFetch.mockResolvedValue(positionsResponse({
         ...EMPTY_RESPONSE,
         data: EVM_CHAINS.map((chain) => buildPosition(
-          getZerionChainByApiChain(chain), getChainConfig(chain).nativeToken.slug, 100,
+          getZerionChainByApiChain(chain), getChainConfig(chain).zerionNativeAssetId!, 100,
         )),
       }));
 
@@ -445,9 +440,9 @@ describe('fetchAccountAssets native RPC balances', () => {
       expect(hasSettled).toBe(true);
       const result = await pending;
       EVM_CHAINS.forEach((chain, index) => {
-        const { slug } = getChainConfig(chain).nativeToken;
-        expect(result.balances[slug]).toBe(chain === 'base' ? 1000n : BigInt(2000 + index));
-        expect(result.blockBySlug?.[slug]).toBe(chain === 'base' ? 100 : 105 + index);
+        const { tokenId } = getChainConfig(chain).nativeToken;
+        expect(result.balances[tokenId]).toBe(chain === 'base' ? 1000n : BigInt(2000 + index));
+        expect(result.blockByTokenId?.[tokenId]).toBe(chain === 'base' ? 100 : 105 + index);
       });
     } finally {
       jest.useRealTimers();
@@ -485,7 +480,7 @@ describe('fetchAccountAssets native RPC balances', () => {
     rpc.resolve('0x69');
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(updateTokensFetchedTogether).not.toHaveBeenCalled();
+    expect(tokenRepository.bulkPut).not.toHaveBeenCalled();
   });
 });
 

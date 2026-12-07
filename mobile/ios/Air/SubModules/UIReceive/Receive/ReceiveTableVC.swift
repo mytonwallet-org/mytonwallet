@@ -49,7 +49,7 @@ final class ReceiveTableVC: WViewController, WSegmentedControllerContent, UIColl
         if isUtxoChain(chain) {
             return L10n.sendOnlyChainNoTokens(symbol: chain.nativeToken.symbol)
         }
-        if let token = preferredBuyingToken.flatMap(TokenStore.getToken(slug:)),
+        if let token = preferredBuyingToken.flatMap(TokenStore.getToken(tokenId:)),
            token.chain == chain, !token.isNative, !token.symbol.isEmpty {
             return L10n.sendOnlyChainAndToken(symbol: chain.nativeToken.symbol, tokenSymbol: token.symbol, chain: chain.title)
         }
@@ -116,6 +116,7 @@ final class ReceiveTableVC: WViewController, WSegmentedControllerContent, UIColl
             var content = UIListContentConfiguration.groupedHeader()
             content.text = title
             cell.contentConfiguration = content
+            cell.accessibilityIdentifier = "receive_address_title"
         }
 
         let addressRegistration = AddressCell.makeRegistration(address: address, chain: chain)
@@ -218,13 +219,13 @@ final class ReceiveTableVC: WViewController, WSegmentedControllerContent, UIColl
 
     private func showBuyWithCrypto() async {
         let buyingToken = preferredBuyingToken
-            .flatMap(TokenStore.getToken(slug:))
+            .flatMap(TokenStore.getToken(tokenId:))
             .flatMap { $0.chain == chain ? $0 : nil } ?? chain.nativeToken
         // Keep the destination account chosen in Receive.
         await AppActions.showSwap(
             accountContext: $account,
             defaultSellingToken: nil,
-            defaultBuyingToken: buyingToken.slug,
+            defaultBuyingToken: buyingToken.tokenId,
             defaultSellingAmount: nil,
             defaultBuyingAmount: nil,
             push: true,

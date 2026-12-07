@@ -92,6 +92,8 @@ export interface ChainConfig {
   title: string;
   /** The standard of the chain, e.g. `ethereum` for EVM chains */
   chainStandard?: ApiChain;
+  /** External Zerion fallback identifier, independent of the wallet token identity */
+  zerionNativeAssetId?: string;
   /** Whether the chain supports domain names that resolve to regular addresses */
   isDnsSupported: boolean;
   /** Whether My Wallet supports purchasing crypto in that blockchain with a bank card in Russia */
@@ -149,13 +151,20 @@ export interface ChainConfig {
   doesSupportPushNotifications: boolean;
   /** A random but valid address for checking transfer fees */
   feeCheckAddress: string;
-  /** The slug of the USDT token in this chain, if it has USDT */
-  usdtSlug: Record<ApiNetwork, string | undefined>;
-  usdcSlug?: Record<ApiNetwork, string | undefined>;
-  /** The token slugs of this chain added to new accounts by default. */
-  defaultEnabledSlugs: Record<ApiNetwork, string[]>;
-  /** The token slugs of this chain supported by the crosschain (CEX) swap mechanism. */
-  crosschainSwapSlugs: string[];
+  /** Whether a token deposit to an exchange can go through the gasless relayer, its fee taken in the token on top */
+  isCexDepositGaslessSupported?: boolean;
+  /**
+   * Whether a transfer can cost dollars in fees, as a TRC-20 transfer that burns TRX for energy does. Paying defaults to
+   * a token in another chain when one can.
+   */
+  hasHighTransferFees?: boolean;
+  /** The tokenId of the USDT token in this chain, if it has USDT */
+  usdtTokenId: Record<ApiNetwork, string | undefined>;
+  usdcTokenId?: Record<ApiNetwork, string | undefined>;
+  /** The token tokenIds of this chain added to new accounts by default. */
+  defaultEnabledTokenIds: Record<ApiNetwork, string[]>;
+  /** The token tokenIds of this chain supported by the crosschain (CEX) swap mechanism. */
+  crosschainSwapTokenIds: string[];
   /**
    * The tokens to fill the token cache until it's loaded from the backend.
    * Should include the tokens from the above lists, and the staking tokens.
@@ -286,15 +295,15 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     shouldShowScamWarningIfNotEnoughGas: false,
     doesSupportPushNotifications: true,
     feeCheckAddress: 'UQBE5NzPPnfb6KAy7Rba2yQiuUnihrfcFw96T-p5JtZjAl_c',
-    usdtSlug: {
-      mainnet: TON_USDT_MAINNET.slug,
-      testnet: TON_USDT_TESTNET.slug,
+    usdtTokenId: {
+      mainnet: TON_USDT_MAINNET.tokenId,
+      testnet: TON_USDT_TESTNET.tokenId,
     },
-    defaultEnabledSlugs: {
-      mainnet: [TONCOIN.slug],
-      testnet: [TONCOIN.slug],
+    defaultEnabledTokenIds: {
+      mainnet: [TONCOIN.tokenId],
+      testnet: [TONCOIN.tokenId],
     },
-    crosschainSwapSlugs: [TONCOIN.slug, TON_USDT_MAINNET.slug],
+    crosschainSwapTokenIds: [TONCOIN.tokenId, TON_USDT_MAINNET.tokenId],
     tokenInfo: [
       TONCOIN,
       TON_USDT_MAINNET,
@@ -395,15 +404,16 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     shouldShowScamWarningIfNotEnoughGas: true,
     doesSupportPushNotifications: false,
     feeCheckAddress: 'TW2LXSebZ7Br1zHaiA2W1zRojDkDwjGmpw',
-    usdtSlug: {
-      mainnet: TRC20_USDT_MAINNET.slug,
-      testnet: TRC20_USDT_TESTNET.slug,
+    hasHighTransferFees: true,
+    usdtTokenId: {
+      mainnet: TRC20_USDT_MAINNET.tokenId,
+      testnet: TRC20_USDT_TESTNET.tokenId,
     },
-    defaultEnabledSlugs: {
-      mainnet: [TRX.slug],
-      testnet: [TRX.slug],
+    defaultEnabledTokenIds: {
+      mainnet: [TRX.tokenId],
+      testnet: [TRX.tokenId],
     },
-    crosschainSwapSlugs: [TRX.slug, TRC20_USDT_MAINNET.slug],
+    crosschainSwapTokenIds: [TRX.tokenId, TRC20_USDT_MAINNET.tokenId],
     tokenInfo: [
       TRX,
       TRC20_USDT_MAINNET,
@@ -450,19 +460,20 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     canImportTokens: false,
     shouldShowScamWarningIfNotEnoughGas: false,
     feeCheckAddress: '35YT7tt9edJbroEKaC3T3XY4cLNWKtVzmyTEfW8LHPEA',
-    usdtSlug: {
-      mainnet: SOLANA_USDT_MAINNET.slug,
+    isCexDepositGaslessSupported: true,
+    usdtTokenId: {
+      mainnet: SOLANA_USDT_MAINNET.tokenId,
       testnet: undefined,
     },
-    usdcSlug: {
-      mainnet: SOLANA_USDC_MAINNET.slug,
+    usdcTokenId: {
+      mainnet: SOLANA_USDC_MAINNET.tokenId,
       testnet: undefined,
     },
-    defaultEnabledSlugs: {
-      mainnet: [SOLANA.slug],
-      testnet: [SOLANA.slug],
+    defaultEnabledTokenIds: {
+      mainnet: [SOLANA.tokenId],
+      testnet: [SOLANA.tokenId],
     },
-    crosschainSwapSlugs: [SOLANA.slug, SOLANA_USDT_MAINNET.slug],
+    crosschainSwapTokenIds: [SOLANA.tokenId, SOLANA_USDT_MAINNET.tokenId],
     tokenInfo: [
       SOLANA,
       SOLANA_USDT_MAINNET,
@@ -505,6 +516,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     },
   },
   ethereum: {
+    zerionNativeAssetId: 'eth',
     title: 'Ethereum',
     chainStandard: 'ethereum',
     shouldUsePendingBalances: true,
@@ -528,19 +540,19 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     canImportTokens: false,
     shouldShowScamWarningIfNotEnoughGas: false,
     feeCheckAddress: EVM_FEE_CHECK_ADDRESS,
-    usdtSlug: {
-      mainnet: ETH_USDT_MAINNET.slug,
-      testnet: ETH_USDT_MAINNET.slug,
+    usdtTokenId: {
+      mainnet: ETH_USDT_MAINNET.tokenId,
+      testnet: ETH_USDT_MAINNET.tokenId,
     },
-    usdcSlug: {
-      mainnet: ETH_USDC_MAINNET.slug,
+    usdcTokenId: {
+      mainnet: ETH_USDC_MAINNET.tokenId,
       testnet: undefined,
     },
-    defaultEnabledSlugs: {
-      mainnet: [ETH.slug],
-      testnet: [ETH.slug],
+    defaultEnabledTokenIds: {
+      mainnet: [ETH.tokenId],
+      testnet: [ETH.tokenId],
     },
-    crosschainSwapSlugs: [ETH.slug, ETH_USDT_MAINNET.slug],
+    crosschainSwapTokenIds: [ETH.tokenId, ETH_USDT_MAINNET.tokenId],
     tokenInfo: [
       ETH,
       ETH_USDT_MAINNET,
@@ -573,6 +585,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     isNftSupported: true,
   },
   base: {
+    zerionNativeAssetId: 'base',
     title: 'Base',
     chainStandard: 'ethereum',
     shouldUsePendingBalances: true,
@@ -596,19 +609,19 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     canImportTokens: false,
     shouldShowScamWarningIfNotEnoughGas: false,
     feeCheckAddress: EVM_FEE_CHECK_ADDRESS,
-    usdtSlug: {
-      mainnet: BASE_USDT_MAINNET.slug,
-      testnet: BASE_USDT_MAINNET.slug,
+    usdtTokenId: {
+      mainnet: BASE_USDT_MAINNET.tokenId,
+      testnet: BASE_USDT_MAINNET.tokenId,
     },
-    usdcSlug: {
-      mainnet: BASE_USDC_MAINNET.slug,
+    usdcTokenId: {
+      mainnet: BASE_USDC_MAINNET.tokenId,
       testnet: undefined,
     },
-    defaultEnabledSlugs: {
-      mainnet: [BASE.slug],
-      testnet: [BASE.slug],
+    defaultEnabledTokenIds: {
+      mainnet: [BASE.tokenId],
+      testnet: [BASE.tokenId],
     },
-    crosschainSwapSlugs: [BASE.slug],
+    crosschainSwapTokenIds: [BASE.tokenId],
     tokenInfo: [BASE, BASE_USDT_MAINNET, BASE_USDC_MAINNET],
     explorers: [{
       id: 'basescan',
@@ -637,6 +650,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     isNftSupported: true,
   },
   bnb: {
+    zerionNativeAssetId: 'bnb',
     title: 'BNB',
     chainStandard: 'ethereum',
     shouldUsePendingBalances: true,
@@ -660,15 +674,15 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     canImportTokens: false,
     shouldShowScamWarningIfNotEnoughGas: false,
     feeCheckAddress: EVM_FEE_CHECK_ADDRESS,
-    usdtSlug: {
-      mainnet: BSC_USDT_MAINNET.slug,
-      testnet: BSC_USDT_MAINNET.slug,
+    usdtTokenId: {
+      mainnet: BSC_USDT_MAINNET.tokenId,
+      testnet: BSC_USDT_MAINNET.tokenId,
     },
-    defaultEnabledSlugs: {
-      mainnet: [BNB.slug],
-      testnet: [BNB.slug],
+    defaultEnabledTokenIds: {
+      mainnet: [BNB.tokenId],
+      testnet: [BNB.tokenId],
     },
-    crosschainSwapSlugs: [BNB.slug],
+    crosschainSwapTokenIds: [BNB.tokenId],
     tokenInfo: [BNB, BSC_USDT_MAINNET],
     explorers: [{
       id: 'bsctrace',
@@ -697,6 +711,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     isNftSupported: true,
   },
   polygon: {
+    zerionNativeAssetId: 'pol',
     title: 'Polygon',
     chainStandard: 'ethereum',
     shouldUsePendingBalances: true,
@@ -720,15 +735,15 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     canImportTokens: false,
     shouldShowScamWarningIfNotEnoughGas: false,
     feeCheckAddress: EVM_FEE_CHECK_ADDRESS,
-    usdtSlug: {
+    usdtTokenId: {
       mainnet: '',
       testnet: '',
     },
-    defaultEnabledSlugs: {
-      mainnet: [POLYGON.slug],
-      testnet: [POLYGON.slug],
+    defaultEnabledTokenIds: {
+      mainnet: [POLYGON.tokenId],
+      testnet: [POLYGON.tokenId],
     },
-    crosschainSwapSlugs: [POLYGON.slug],
+    crosschainSwapTokenIds: [POLYGON.tokenId],
     tokenInfo: [POLYGON],
     explorers: [{
       id: 'polygonscan',
@@ -757,6 +772,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     isNftSupported: true,
   },
   arbitrum: {
+    zerionNativeAssetId: 'arb',
     title: 'Arbitrum',
     chainStandard: 'ethereum',
     shouldUsePendingBalances: true,
@@ -780,19 +796,19 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     canImportTokens: false,
     shouldShowScamWarningIfNotEnoughGas: false,
     feeCheckAddress: EVM_FEE_CHECK_ADDRESS,
-    usdtSlug: {
+    usdtTokenId: {
       mainnet: '',
       testnet: '',
     },
-    usdcSlug: {
-      mainnet: ARBITRUM_USDC_MAINNET.slug,
+    usdcTokenId: {
+      mainnet: ARBITRUM_USDC_MAINNET.tokenId,
       testnet: undefined,
     },
-    defaultEnabledSlugs: {
-      mainnet: [ARBITRUM.slug],
-      testnet: [ARBITRUM.slug],
+    defaultEnabledTokenIds: {
+      mainnet: [ARBITRUM.tokenId],
+      testnet: [ARBITRUM.tokenId],
     },
-    crosschainSwapSlugs: [ARBITRUM.slug],
+    crosschainSwapTokenIds: [ARBITRUM.tokenId],
     tokenInfo: [ARBITRUM, ARBITRUM_USDC_MAINNET],
     explorers: [{
       id: 'arbiscan',
@@ -821,6 +837,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     isNftSupported: true,
   },
   optimism: {
+    zerionNativeAssetId: 'op',
     title: 'Optimism',
     chainStandard: 'ethereum',
     shouldUsePendingBalances: true,
@@ -844,15 +861,15 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     canImportTokens: false,
     shouldShowScamWarningIfNotEnoughGas: false,
     feeCheckAddress: EVM_FEE_CHECK_ADDRESS,
-    usdtSlug: {
+    usdtTokenId: {
       mainnet: '',
       testnet: '',
     },
-    defaultEnabledSlugs: {
-      mainnet: [OPTIMISM.slug],
-      testnet: [OPTIMISM.slug],
+    defaultEnabledTokenIds: {
+      mainnet: [OPTIMISM.tokenId],
+      testnet: [OPTIMISM.tokenId],
     },
-    crosschainSwapSlugs: [OPTIMISM.slug],
+    crosschainSwapTokenIds: [OPTIMISM.tokenId],
     tokenInfo: [OPTIMISM],
     explorers: [{
       id: 'optimismscan',
@@ -881,6 +898,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     isNftSupported: true,
   },
   monad: {
+    zerionNativeAssetId: 'mon',
     title: 'Monad',
     chainStandard: 'ethereum',
     shouldUsePendingBalances: true,
@@ -904,15 +922,15 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     canImportTokens: false,
     shouldShowScamWarningIfNotEnoughGas: false,
     feeCheckAddress: EVM_FEE_CHECK_ADDRESS,
-    usdtSlug: {
+    usdtTokenId: {
       mainnet: '',
       testnet: '',
     },
-    defaultEnabledSlugs: {
-      mainnet: [MONAD.slug],
-      testnet: [MONAD.slug],
+    defaultEnabledTokenIds: {
+      mainnet: [MONAD.tokenId],
+      testnet: [MONAD.tokenId],
     },
-    crosschainSwapSlugs: [MONAD.slug],
+    crosschainSwapTokenIds: [MONAD.tokenId],
     tokenInfo: [MONAD],
     explorers: [{
       id: 'monadscan',
@@ -941,6 +959,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     isNftSupported: false,
   },
   avalanche: {
+    zerionNativeAssetId: 'ava',
     title: 'Avalanche',
     chainStandard: 'ethereum',
     shouldUsePendingBalances: true,
@@ -964,15 +983,15 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     canImportTokens: false,
     shouldShowScamWarningIfNotEnoughGas: false,
     feeCheckAddress: EVM_FEE_CHECK_ADDRESS,
-    usdtSlug: {
-      mainnet: AVALANCHE_USDT_MAINNET.slug,
-      testnet: AVALANCHE_USDT_MAINNET.slug,
+    usdtTokenId: {
+      mainnet: AVALANCHE_USDT_MAINNET.tokenId,
+      testnet: AVALANCHE_USDT_MAINNET.tokenId,
     },
-    defaultEnabledSlugs: {
-      testnet: [AVALANCHE.slug],
-      mainnet: [AVALANCHE.slug],
+    defaultEnabledTokenIds: {
+      testnet: [AVALANCHE.tokenId],
+      mainnet: [AVALANCHE.tokenId],
     },
-    crosschainSwapSlugs: [AVALANCHE.slug],
+    crosschainSwapTokenIds: [AVALANCHE.tokenId],
     tokenInfo: [AVALANCHE, AVALANCHE_USDT_MAINNET],
     explorers: [{
       id: 'snowtrace',
@@ -1001,6 +1020,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     isNftSupported: false,
   },
   hyperliquid: {
+    zerionNativeAssetId: 'hyperliquid',
     title: 'Hyperliquid',
     chainStandard: 'ethereum',
     shouldUsePendingBalances: true,
@@ -1023,19 +1043,19 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     canImportTokens: false,
     shouldShowScamWarningIfNotEnoughGas: false,
     feeCheckAddress: EVM_FEE_CHECK_ADDRESS,
-    usdtSlug: {
+    usdtTokenId: {
       mainnet: undefined,
       testnet: undefined,
     },
-    usdcSlug: {
-      mainnet: HYPERLIQUID_USDC_MAINNET.slug,
+    usdcTokenId: {
+      mainnet: HYPERLIQUID_USDC_MAINNET.tokenId,
       testnet: undefined,
     },
-    defaultEnabledSlugs: {
-      mainnet: [HYPERLIQUID.slug],
-      testnet: [HYPERLIQUID.slug],
+    defaultEnabledTokenIds: {
+      mainnet: [HYPERLIQUID.tokenId],
+      testnet: [HYPERLIQUID.tokenId],
     },
-    crosschainSwapSlugs: [HYPERLIQUID.slug, HYPERLIQUID_USDC_MAINNET.slug],
+    crosschainSwapTokenIds: [HYPERLIQUID.tokenId, HYPERLIQUID_USDC_MAINNET.tokenId],
     tokenInfo: [HYPERLIQUID, HYPERLIQUID_USDC_MAINNET],
     explorers: [{
       id: 'hyperevmscan',
@@ -1068,6 +1088,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     isNftSupported: false,
   },
   robinhood: {
+    zerionNativeAssetId: 'robinhood',
     title: 'Robinhood',
     chainStandard: 'ethereum',
     shouldUsePendingBalances: true,
@@ -1091,15 +1112,15 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     canImportTokens: false,
     shouldShowScamWarningIfNotEnoughGas: false,
     feeCheckAddress: EVM_FEE_CHECK_ADDRESS,
-    usdtSlug: {
+    usdtTokenId: {
       mainnet: undefined,
       testnet: undefined,
     },
-    defaultEnabledSlugs: {
-      mainnet: [ROBINHOOD.slug],
-      testnet: [ROBINHOOD.slug],
+    defaultEnabledTokenIds: {
+      mainnet: [ROBINHOOD.tokenId],
+      testnet: [ROBINHOOD.tokenId],
     },
-    crosschainSwapSlugs: [ROBINHOOD.slug],
+    crosschainSwapTokenIds: [ROBINHOOD.tokenId],
     tokenInfo: [ROBINHOOD],
     explorers: [{
       id: 'blockscout',
@@ -1128,6 +1149,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     isNftSupported: false,
   },
   arc: {
+    zerionNativeAssetId: 'arc',
     title: 'Arc',
     chainStandard: 'ethereum',
     shouldUsePendingBalances: true,
@@ -1151,15 +1173,15 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     canImportTokens: false,
     shouldShowScamWarningIfNotEnoughGas: false,
     feeCheckAddress: EVM_FEE_CHECK_ADDRESS,
-    usdtSlug: {
+    usdtTokenId: {
       mainnet: undefined,
       testnet: undefined,
     },
-    defaultEnabledSlugs: {
-      mainnet: [ARC.slug],
-      testnet: [ARC.slug],
+    defaultEnabledTokenIds: {
+      mainnet: [ARC.tokenId],
+      testnet: [ARC.tokenId],
     },
-    crosschainSwapSlugs: [ARC.slug],
+    crosschainSwapTokenIds: [ARC.tokenId],
     tokenInfo: [ARC],
     explorers: [{
       id: 'arcscan',
@@ -1209,16 +1231,16 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     canImportTokens: false,
     shouldShowScamWarningIfNotEnoughGas: false,
     feeCheckAddress: 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq',
-    usdtSlug: {
+    usdtTokenId: {
       mainnet: undefined,
       testnet: undefined,
     },
     doesSupportPushNotifications: false,
-    defaultEnabledSlugs: {
-      mainnet: [BITCOIN.slug],
-      testnet: [BITCOIN.slug],
+    defaultEnabledTokenIds: {
+      mainnet: [BITCOIN.tokenId],
+      testnet: [BITCOIN.tokenId],
     },
-    crosschainSwapSlugs: [BITCOIN.slug],
+    crosschainSwapTokenIds: [BITCOIN.tokenId],
     tokenInfo: [BITCOIN],
     explorers: [{
       id: 'mempool',
@@ -1258,16 +1280,16 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     canImportTokens: false,
     shouldShowScamWarningIfNotEnoughGas: false,
     feeCheckAddress: 'ltc1qw508d6qejxtdg4y5r3zarvary0c5xw7kgmn4n9',
-    usdtSlug: {
+    usdtTokenId: {
       mainnet: undefined,
       testnet: undefined,
     },
     doesSupportPushNotifications: false,
-    defaultEnabledSlugs: {
-      mainnet: [LITECOIN.slug],
-      testnet: [LITECOIN.slug],
+    defaultEnabledTokenIds: {
+      mainnet: [LITECOIN.tokenId],
+      testnet: [LITECOIN.tokenId],
     },
-    crosschainSwapSlugs: [LITECOIN.slug],
+    crosschainSwapTokenIds: [LITECOIN.tokenId],
     tokenInfo: [LITECOIN],
     explorers: [{
       id: 'blockchair',
@@ -1308,16 +1330,16 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     canImportTokens: false,
     shouldShowScamWarningIfNotEnoughGas: false,
     feeCheckAddress: 'qrny4xkwvwvsxertkd2nue70wmc5s98kru7m2q7vk6',
-    usdtSlug: {
+    usdtTokenId: {
       mainnet: undefined,
       testnet: undefined,
     },
     doesSupportPushNotifications: false,
-    defaultEnabledSlugs: {
-      mainnet: [BITCOINCASH.slug],
-      testnet: [BITCOINCASH.slug],
+    defaultEnabledTokenIds: {
+      mainnet: [BITCOINCASH.tokenId],
+      testnet: [BITCOINCASH.tokenId],
     },
-    crosschainSwapSlugs: [BITCOINCASH.slug],
+    crosschainSwapTokenIds: [BITCOINCASH.tokenId],
     tokenInfo: [BITCOINCASH],
     explorers: [{
       id: 'blockchair',
@@ -1357,16 +1379,16 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     canImportTokens: false,
     shouldShowScamWarningIfNotEnoughGas: false,
     feeCheckAddress: 'D596YFweJQuHY1BbjazZYmAbt8jJPbKehC',
-    usdtSlug: {
+    usdtTokenId: {
       mainnet: undefined,
       testnet: undefined,
     },
     doesSupportPushNotifications: false,
-    defaultEnabledSlugs: {
-      mainnet: [DOGECOIN.slug],
-      testnet: [DOGECOIN.slug],
+    defaultEnabledTokenIds: {
+      mainnet: [DOGECOIN.tokenId],
+      testnet: [DOGECOIN.tokenId],
     },
-    crosschainSwapSlugs: [DOGECOIN.slug],
+    crosschainSwapTokenIds: [DOGECOIN.tokenId],
     tokenInfo: [DOGECOIN],
     explorers: [{
       id: 'blockchair',
@@ -1406,16 +1428,16 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     canImportTokens: false,
     shouldShowScamWarningIfNotEnoughGas: false,
     feeCheckAddress: 't1HxutHFt2Sejz7fs92wFVAbsFM7NDjsBG6',
-    usdtSlug: {
+    usdtTokenId: {
       mainnet: undefined,
       testnet: undefined,
     },
     doesSupportPushNotifications: false,
-    defaultEnabledSlugs: {
-      mainnet: [ZCASH.slug],
-      testnet: [ZCASH.slug],
+    defaultEnabledTokenIds: {
+      mainnet: [ZCASH.tokenId],
+      testnet: [ZCASH.tokenId],
     },
-    crosschainSwapSlugs: [ZCASH.slug],
+    crosschainSwapTokenIds: [ZCASH.tokenId],
     tokenInfo: [ZCASH],
     explorers: [{
       id: 'blockchair',
@@ -1542,56 +1564,56 @@ export const getChainsSupportingNft = /* #__PURE__ */ withCache((): ReadonlySet<
   );
 });
 
-export const getTrustedUsdtSlugs = /* #__PURE__ */ withCache((): ReadonlySet<string> => {
+export const getTrustedUsdtTokenIds = /* #__PURE__ */ withCache((): ReadonlySet<string> => {
   return new Set(
-    Object.values(CHAIN_CONFIG).flatMap(({ usdtSlug }) => {
+    Object.values(CHAIN_CONFIG).flatMap(({ usdtTokenId }) => {
       return compact([
-        usdtSlug.mainnet,
-        usdtSlug.testnet,
+        usdtTokenId.mainnet,
+        usdtTokenId.testnet,
       ]);
     }),
   );
 });
 
 /** The USDT and USDC variants of every chain, which the Buy / Sell asset picker groups as stablecoins */
-export const getStablecoinSlugs = /* #__PURE__ */ withCache((): ReadonlySet<string> => {
+export const getStablecoinTokenIds = /* #__PURE__ */ withCache((): ReadonlySet<string> => {
   return new Set(
-    Object.values(CHAIN_CONFIG).flatMap(({ usdtSlug, usdcSlug }) => {
+    Object.values(CHAIN_CONFIG).flatMap(({ usdtTokenId, usdcTokenId }) => {
       return compact([
-        usdtSlug.mainnet,
-        usdtSlug.testnet,
-        usdcSlug?.mainnet,
-        usdcSlug?.testnet,
+        usdtTokenId.mainnet,
+        usdtTokenId.testnet,
+        usdcTokenId?.mainnet,
+        usdcTokenId?.testnet,
       ]);
     }),
   );
 });
 
-export const getDefaultEnabledSlugs = /* #__PURE__ */ withCache((network: ApiNetwork): ReadonlySet<string> => {
+export const getDefaultEnabledTokenIds = /* #__PURE__ */ withCache((network: ApiNetwork): ReadonlySet<string> => {
   // The TON-forward Gram brand defaults to TON tokens even though it supports every chain, matching Air
-  // (`ApiToken.defaultSlugs`). It also spares the legacy wallet.ton.org accounts, whose TON-native mnemonic cannot
+  // (`ApiToken.defaultTokenIds`). It also spares the legacy wallet.ton.org accounts, whose TON-native mnemonic cannot
   // derive foreign addresses, zero-balance rows they can never use: `updateBalances` (`global/reducers/misc.ts`)
-  // seeds every default slug and empty wallets render them all.
+  // seeds every default tokenId and empty wallets render them all.
   const chainConfigs = IS_GRAM_WALLET ? [CHAIN_CONFIG.ton] : Object.values(CHAIN_CONFIG);
 
   return new Set(
-    chainConfigs.flatMap((chainConfig) => chainConfig.defaultEnabledSlugs[network]),
+    chainConfigs.flatMap((chainConfig) => chainConfig.defaultEnabledTokenIds[network]),
   );
 });
 
 /**
  * The chains a wallet that holds nothing shows: there are no balances to sort or filter by, so it offers everything
- * it supports to receive the first funds in. Keyed on the build like `getDefaultEnabledSlugs` - the Gram brand is
+ * it supports to receive the first funds in. Keyed on the build like `getDefaultEnabledTokenIds` - the Gram brand is
  * TON-forward, so its empty wallets list TON alone.
  */
 export const getAllSupportedVisibleChains = /* #__PURE__ */ withCache((): ReadonlySet<ApiChain> => {
   return new Set(IS_GRAM_WALLET ? [TONCOIN.chain] : getSupportedChains());
 });
 
-export const getSlugsSupportingCexSwap = /* #__PURE__ */ withCache((): ReadonlySet<string> => {
+export const getTokenIdsSupportingCexSwap = /* #__PURE__ */ withCache((): ReadonlySet<string> => {
   return new Set(
     Object.values(CHAIN_CONFIG)
-      .flatMap((chainConfig) => chainConfig.crosschainSwapSlugs),
+      .flatMap((chainConfig) => chainConfig.crosschainSwapTokenIds),
   );
 });
 
@@ -1607,5 +1629,5 @@ export const getTokenInfo = /* #__PURE__ */ withCache((): Readonly<Record<string
     return chainConfig.tokenInfo.map((token) => ({ ...commonToken, ...token }));
   });
 
-  return buildCollectionByKey(allTokens, 'slug');
+  return buildCollectionByKey(allTokens, 'tokenId');
 });

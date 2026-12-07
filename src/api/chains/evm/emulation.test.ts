@@ -6,9 +6,9 @@ import type { AlchemyAssetChange } from './types';
 
 import { getChainConfig } from '../../../util/chain';
 import { fetchJson } from '../../../util/fetch';
+import { buildTokenId } from '../../../util/tokenId';
 import { updateTokensMetadataByAddress } from './util/metadata';
-import { getTokenBySlug } from '../../common/tokens';
-import { buildTokenSlug } from '../../methods';
+import { getTokenById } from '../../common/tokens';
 import { parseTokenOperation, parseTransactionForPreview } from './emulation';
 
 jest.mock('../../../util/fetch', () => ({ fetchJson: jest.fn() }));
@@ -17,10 +17,7 @@ jest.mock('./util/client', () => ({ getEvmProvider: jest.fn() }));
 jest.mock('../../common/helpers', () => ({ updateActivityMetadata: (activity: unknown) => activity }));
 jest.mock('../../common/tokens', () => ({
   ...jest.requireActual('../../common/tokens'),
-  getTokenBySlug: jest.fn(),
-}));
-jest.mock('../../methods', () => ({
-  buildTokenSlug: jest.requireActual('../../common/tokens').buildTokenSlug,
+  getTokenById: jest.fn(),
 }));
 
 const WALLET = '0x11a43b91414b2c7083888d8f4e963988ddee12a3';
@@ -33,9 +30,9 @@ const OTHER_RECIPIENT = '0x3333333333333333333333333333333333333333';
 const ETH_AMOUNT = 2_000_000_000_000_000n;
 const USDC_AMOUNT = 5_400_000n;
 const USDT_AMOUNT = 3_000_000n;
-const nativeSlug = getChainConfig('ethereum').nativeToken.slug;
-const usdcSlug = buildTokenSlug('ethereum', USDC);
-const usdtSlug = buildTokenSlug('ethereum', USDT);
+const nativeTokenId = getChainConfig('ethereum').nativeToken.tokenId;
+const usdcTokenId = buildTokenId('ethereum', USDC);
+const usdtTokenId = buildTokenId('ethereum', USDT);
 
 function change(overrides: Partial<AlchemyAssetChange['changes'][number]> = {}): AlchemyAssetChange['changes'][number] {
   return {
@@ -70,7 +67,7 @@ async function preview(changes: AlchemyAssetChange['changes'], walletAddress: st
 
 beforeEach(() => {
   jest.clearAllMocks();
-  jest.mocked(getTokenBySlug).mockReturnValue({ slug: usdcSlug, decimals: 6 } as never);
+  jest.mocked(getTokenById).mockReturnValue({ tokenId: usdcTokenId, decimals: 6 } as never);
 });
 
 describe.each([WALLET, getAddress(WALLET)])('EVM previews for wallet %s', (walletAddress) => {
@@ -83,7 +80,7 @@ describe.each([WALLET, getAddress(WALLET)])('EVM previews for wallet %s', (walle
         fromAddress: getAddress(WALLET),
         toAddress: getAddress(ROUTER),
         amount: -ETH_AMOUNT,
-        slug: nativeSlug,
+        tokenId: nativeTokenId,
         isIncoming: false,
       }],
     });
@@ -111,7 +108,7 @@ describe.each([WALLET, getAddress(WALLET)])('EVM previews for wallet %s', (walle
 
     expect(result).toMatchObject({
       isSwap: true,
-      swap: { from: nativeSlug, fromAmount: '0.002', to: usdcSlug, toAmount: '5.4' },
+      swap: { from: nativeTokenId, fromAmount: '0.002', to: usdcTokenId, toAmount: '5.4' },
     });
   });
 
@@ -125,7 +122,7 @@ describe.each([WALLET, getAddress(WALLET)])('EVM previews for wallet %s', (walle
 
     expect(result.transfers[0].isDangerous).toBe(false);
     expect(result.emulation?.activities).toEqual([
-      expect.objectContaining({ kind: 'transaction', amount: -ETH_AMOUNT, slug: nativeSlug }),
+      expect.objectContaining({ kind: 'transaction', amount: -ETH_AMOUNT, tokenId: nativeTokenId }),
     ]);
   });
 
@@ -145,15 +142,15 @@ describe.each([WALLET, getAddress(WALLET)])('EVM previews for wallet %s', (walle
     expect(result.transfers).toEqual([expect.objectContaining({ isDangerous: false })]);
     expect(result.emulation?.activities).toEqual([
       expect.objectContaining({
-        id: '0', kind: 'transaction', amount: -USDC_AMOUNT, slug: usdcSlug, isIncoming: false,
+        id: '0', kind: 'transaction', amount: -USDC_AMOUNT, tokenId: usdcTokenId, isIncoming: false,
         fromAddress: getAddress(WALLET), toAddress: RECIPIENT, normalizedAddress: RECIPIENT,
       }),
       expect.objectContaining({
-        id: '1', kind: 'transaction', amount: -ETH_AMOUNT, slug: nativeSlug, isIncoming: false,
+        id: '1', kind: 'transaction', amount: -ETH_AMOUNT, tokenId: nativeTokenId, isIncoming: false,
         fromAddress: getAddress(WALLET), toAddress: getAddress(ROUTER), normalizedAddress: getAddress(ROUTER),
       }),
       expect.objectContaining({
-        id: '2', kind: 'transaction', amount: -USDT_AMOUNT, slug: usdtSlug, isIncoming: false,
+        id: '2', kind: 'transaction', amount: -USDT_AMOUNT, tokenId: usdtTokenId, isIncoming: false,
         fromAddress: getAddress(WALLET), toAddress: OTHER_RECIPIENT, normalizedAddress: OTHER_RECIPIENT,
       }),
     ]);
@@ -175,11 +172,11 @@ describe.each([WALLET, getAddress(WALLET)])('EVM previews for wallet %s', (walle
     expect(result.transfers).toEqual([expect.objectContaining({ isDangerous: false })]);
     expect(result.emulation?.activities).toEqual([
       expect.objectContaining({
-        id: '0', kind: 'transaction', amount: USDC_AMOUNT, slug: usdcSlug, isIncoming: true,
+        id: '0', kind: 'transaction', amount: USDC_AMOUNT, tokenId: usdcTokenId, isIncoming: true,
         fromAddress: getAddress(ROUTER), toAddress: getAddress(WALLET), normalizedAddress: getAddress(ROUTER),
       }),
       expect.objectContaining({
-        id: '1', kind: 'transaction', amount: USDT_AMOUNT, slug: usdtSlug, isIncoming: true,
+        id: '1', kind: 'transaction', amount: USDT_AMOUNT, tokenId: usdtTokenId, isIncoming: true,
         fromAddress: RECIPIENT, toAddress: getAddress(WALLET), normalizedAddress: RECIPIENT,
       }),
     ]);
@@ -234,7 +231,7 @@ describe.each([WALLET, getAddress(WALLET)])('EVM previews for wallet %s', (walle
 
     expect(result.transfers).toEqual([expect.objectContaining({ isDangerous: false })]);
     expect(result.emulation?.activities).toEqual([
-      expect.objectContaining({ kind: 'transaction', amount: -ETH_AMOUNT, slug: nativeSlug, isIncoming: false }),
+      expect.objectContaining({ kind: 'transaction', amount: -ETH_AMOUNT, tokenId: nativeTokenId, isIncoming: false }),
     ]);
   });
 });
@@ -290,7 +287,7 @@ it('sums sent-only token transfers to the same normalized recipient into one saf
   expect(result.transfers).toEqual([expect.objectContaining({ isDangerous: false })]);
   expect(result.emulation?.activities).toEqual([
     expect.objectContaining({
-      kind: 'transaction', amount: -1_001_000_000n, slug: usdcSlug,
+      kind: 'transaction', amount: -1_001_000_000n, tokenId: usdcTokenId,
       fromAddress: getAddress(WALLET), toAddress: getAddress(ROUTER), isIncoming: false,
     }),
   ]);

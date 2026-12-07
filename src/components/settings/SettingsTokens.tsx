@@ -6,7 +6,7 @@ import { getActions } from '../../global';
 import type { ApiBaseCurrency } from '../../api/types';
 import { SettingsState, type UserToken } from '../../global/types';
 
-import { getAssetAmountPrecision } from '../../util/assetPrecision';
+import { getAssetAmountFractionDigits } from '../../util/assetPrecision';
 import { bigintMultiplyToNumber } from '../../util/bigint';
 import buildClassName from '../../util/buildClassName';
 import { toDecimal } from '../../util/decimals';
@@ -14,7 +14,7 @@ import { stopEvent } from '../../util/domEvents';
 import { formatCurrency, getShortCurrencySymbol } from '../../util/formatNumber';
 import getDeterministicRandom from '../../util/getDeterministicRandom';
 import getTestId from '../../util/getTestId';
-import { buildCollectionByKey } from '../../util/iteratees';
+import { getTokenItemId } from '../../util/tokens';
 import { getIsRwaStockToken, getTokenName } from '../../util/tokens';
 
 import useInfiniteScroll from '../../hooks/useInfiniteScroll';
@@ -39,7 +39,7 @@ const SCROLL_CONTAINER_SELECTOR = '.custom-scroll';
 interface OwnProps {
   isActive?: boolean;
   tokens?: UserToken[];
-  pinnedSlugs?: string[];
+  pinnedItemIds?: string[];
   baseCurrency: ApiBaseCurrency;
   isSensitiveDataHidden?: true;
   areTokenNamesLocalized?: boolean;
@@ -51,7 +51,7 @@ function SettingsTokens({
   baseCurrency,
   isSensitiveDataHidden,
   areTokenNamesLocalized,
-  pinnedSlugs,
+  pinnedItemIds,
 }: OwnProps) {
   const {
     openSettingsWithState,
@@ -62,21 +62,21 @@ function SettingsTokens({
 
   const [tokenToDelete, setTokenToDelete] = useState<UserToken | undefined>();
 
-  const tokenSlugs = useMemo(() => tokens?.map(({ slug }) => slug), [tokens]);
-  const tokensBySlug = useMemo(
-    () => (tokens ? buildCollectionByKey(tokens, 'slug') : undefined),
+  const tokenIds = useMemo(() => tokens?.map(getTokenItemId), [tokens]);
+  const tokensByTokenId = useMemo(
+    () => (tokens ? Object.fromEntries(tokens.map((token) => [getTokenItemId(token), token])) : undefined),
     [tokens],
   );
 
-  const [viewportSlugs, getMore] = useInfiniteScroll({
-    listIds: tokenSlugs,
+  const [viewportTokenIds, getMore] = useInfiniteScroll({
+    listIds: tokenIds,
     isActive,
   });
 
   const viewportIndex = useMemo(() => (
-    viewportSlugs && tokenSlugs ? tokenSlugs.indexOf(viewportSlugs[0]) : -1
-  ), [tokenSlugs, viewportSlugs]);
-  const visibleCount = viewportSlugs?.length ?? 0;
+    viewportTokenIds && tokenIds ? tokenIds.indexOf(viewportTokenIds[0]) : -1
+  ), [tokenIds, viewportTokenIds]);
+  const visibleCount = viewportTokenIds?.length ?? 0;
   const currentContainerHeight = visibleCount > 0 && viewportIndex >= 0
     ? (viewportIndex + visibleCount) * TOKEN_HEIGHT_REM
     : undefined;
@@ -107,7 +107,7 @@ function SettingsTokens({
     e: React.MouseEvent | React.TouchEvent | React.KeyboardEvent,
   ) => {
     stopEvent(e);
-    toggleTokenVisibility({ slug: token.slug, shouldShow: Boolean(token.isDisabled) });
+    toggleTokenVisibility({ tokenId: getTokenItemId(token), shouldShow: Boolean(token.isDisabled) });
   });
 
   const handleTokenKeyDown = useLastCallback((token: UserToken, e: React.KeyboardEvent) => {
@@ -123,14 +123,14 @@ function SettingsTokens({
 
   function renderToken(token: UserToken, indexInViewport: number) {
     const {
-      symbol, amount, price, slug, isDisabled,
+      symbol, amount, price, isDisabled,
     } = token;
 
     const globalIndex = viewportIndex + indexInViewport;
     const topOffset = globalIndex * TOKEN_HEIGHT_REM;
 
     const totalAmount = bigintMultiplyToNumber(amount, price);
-    const isPinned = pinnedSlugs?.includes(slug);
+    const isPinned = pinnedItemIds?.includes(getTokenItemId(token));
     const tokenName = getTokenName(lang, token, areTokenNamesLocalized);
 
     const isDeleteButtonVisible = amount === 0n;
@@ -141,14 +141,14 @@ function SettingsTokens({
 
     return (
       <div
-        key={slug}
+        key={getTokenItemId(token)}
         tabIndex={0}
         role="button"
         aria-label={ariaLabel}
         aria-pressed={!isDisabled}
         style={`top: ${topOffset}rem`}
         className={buildClassName(styles.item, styles.item_token, TOKEN_ITEM_CLASS)}
-        data-testid={getTestId(`assets_token_switch_${slug}`)}
+        data-testid={getTestId(`assets_token_switch_${getTokenItemId(token)}`)}
         onKeyDown={(e) => handleTokenKeyDown(token, e)}
         onClick={(e) => handleTokenVisibility(token, e)}
       >
@@ -174,7 +174,7 @@ function SettingsTokens({
                 text={formatCurrency(
                   toDecimal(amount, token.decimals),
                   symbol,
-                  getAssetAmountPrecision(token),
+                  getAssetAmountFractionDigits(token, toDecimal(amount, token.decimals)),
                 )}
               />
             </SensitiveData>
@@ -214,7 +214,7 @@ function SettingsTokens({
 
         <InfiniteScroll
           className={styles.tokenList}
-          items={viewportSlugs}
+          items={viewportTokenIds}
           itemSelector={TOKEN_ITEM_SELECTOR}
           withAbsolutePositioning
           scrollContainerClosest={SCROLL_CONTAINER_SELECTOR}
@@ -222,7 +222,7 @@ function SettingsTokens({
           style={containerStyle}
           onLoadMore={getMore}
         >
-          {viewportSlugs?.map((slug, i) => renderToken(tokensBySlug![slug], i))}
+          {viewportTokenIds?.map((tokenId, i) => renderToken(tokensByTokenId![tokenId], i))}
         </InfiniteScroll>
       </div>
 

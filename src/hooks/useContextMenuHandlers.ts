@@ -1,4 +1,4 @@
-import { type ElementRef, useEffect, useState } from '../lib/teact/teact';
+import { type ElementRef, type StateHookSetter, useEffect, useState } from '../lib/teact/teact';
 import { addExtraClass, removeExtraClass } from '../lib/teact/teact-dom';
 
 import type { IAnchorPosition } from '../global/types';
@@ -12,6 +12,9 @@ import useLastCallback from './useLastCallback';
 const LONG_TAP_DURATION_MS = 200;
 const IOS_PWA_CONTEXT_MENU_DELAY_MS = 100;
 
+// `IS_TOUCH_ENV` is fixed at load, so the hook order never changes
+const useLongTapContextMenu: typeof useTouchContextMenu = IS_TOUCH_ENV ? useTouchContextMenu : () => {};
+
 interface OwnProps {
   elementRef: ElementRef<HTMLElement>;
   isMenuDisabled?: boolean;
@@ -20,13 +23,8 @@ interface OwnProps {
   shouldDisablePropagation?: boolean;
 }
 
-const useContextMenuHandlers = ({
-  elementRef,
-  isMenuDisabled,
-  shouldDisableOnLink,
-  shouldDisableOnLongTap,
-  shouldDisablePropagation,
-}: OwnProps) => {
+export default function useContextMenuHandlers(props: OwnProps) {
+  const { isMenuDisabled, shouldDisableOnLink } = props;
   const [isContextMenuOpen, setIsContextMenuOpen] = useState(false);
   const [contextMenuAnchor, setContextMenuAnchor] = useState<IAnchorPosition | undefined>(undefined);
   const [contextMenuTarget, setContextMenuTarget] = useState<HTMLElement | undefined>(undefined);
@@ -71,15 +69,45 @@ const useContextMenuHandlers = ({
     setContextMenuAnchor(undefined);
   });
 
+  useLongTapContextMenu(
+    props,
+    isContextMenuOpen,
+    contextMenuAnchor,
+    setIsContextMenuOpen,
+    setContextMenuAnchor,
+    setIsContextMenuFromPointer,
+  );
+
+  return {
+    isContextMenuOpen,
+    contextMenuAnchor,
+    contextMenuTarget,
+    isContextMenuFromPointer,
+    handleBeforeContextMenu,
+    handleContextMenu,
+    handleContextMenuClose,
+    handleContextMenuHide,
+  };
+}
+
+function useTouchContextMenu(
+  {
+    elementRef, isMenuDisabled, shouldDisableOnLink, shouldDisableOnLongTap, shouldDisablePropagation,
+  }: OwnProps,
+  isContextMenuOpen: boolean,
+  contextMenuAnchor: IAnchorPosition | undefined,
+  setIsContextMenuOpen: StateHookSetter<boolean>,
+  setContextMenuAnchor: StateHookSetter<IAnchorPosition | undefined>,
+  setIsContextMenuFromPointer: StateHookSetter<boolean>,
+) {
   const handleTouchMove = useLastCallback((e: TouchEvent) => {
     if (isContextMenuOpen) {
       stopEvent(e);
     }
   });
 
-  // Support context menu on touch devices
   useEffect(() => {
-    if (isMenuDisabled || !IS_TOUCH_ENV || shouldDisableOnLongTap) {
+    if (isMenuDisabled || shouldDisableOnLongTap) {
       return undefined;
     }
 
@@ -173,19 +201,6 @@ const useContextMenuHandlers = ({
     };
   }, [
     contextMenuAnchor, isMenuDisabled, shouldDisableOnLongTap, elementRef, shouldDisableOnLink,
-    shouldDisablePropagation,
+    shouldDisablePropagation, handleTouchMove, setIsContextMenuOpen, setContextMenuAnchor, setIsContextMenuFromPointer,
   ]);
-
-  return {
-    isContextMenuOpen,
-    contextMenuAnchor,
-    contextMenuTarget,
-    isContextMenuFromPointer,
-    handleBeforeContextMenu,
-    handleContextMenu,
-    handleContextMenuClose,
-    handleContextMenuHide,
-  };
-};
-
-export default useContextMenuHandlers;
+}

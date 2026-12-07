@@ -1,20 +1,29 @@
-import type { ApiActivity, ApiActivityReconciliationReason, ApiSwapActivity } from '../../types';
+import type {
+  ApiActivity, ApiActivityPerpsDeposit, ApiActivityReconciliationReason, ApiSwapActivity, ApiTransactionActivity,
+} from '../../types';
 
 import { Big } from '../../../lib/big.js';
-import { getIsBackendSwapId, getIsTxIdLocal, parseTxId } from '../../../util/activities';
+import {
+  getIsBackendSwapId, getIsPerpsDepositSwap, getIsTxIdLocal, isSwapRow, parseTxId,
+} from '../../../util/activities';
 import { sortActivities } from '../../../util/activities/order';
+import { getRelayableCexDepositHash } from '../../../util/swap/cexDepositFee';
 
 /**
  * One swap the wallet knows about is represented up to three times: the local row created at submit
  * (`<backendId>::local`), the backend history row (`<backendId>::backend-swap`) and the actions of the blockchain
  * trace. The swap row is canonical; a chain activity belongs to it when they share an explicit hash (the normalized
- * external message hash or a trace/transaction hash). Nothing else (amounts, addresses, timing) is ever compared.
+ * external message hash or a trace/transaction hash), and the transfer of a Futures deposit also when it names the
+ * swap in `extra.perpsDeposit.backendSwapId`. Nothing else (amounts, addresses, timing) is ever compared.
  */
 
 export type SwapProjectionWindow = {
   fromTime: number;
   toTime: number;
 };
+
+/** The exchange ended without a credit and, as far as it says, without a refund */
+const PERPS_DEPOSIT_FAILED_CEX_STATUSES = new Set(['failed', 'expired', 'overdue']);
 
 const STATUS_RANK: Record<ApiActivity['status'], number> = {
   pending: 1,
@@ -42,6 +51,21 @@ export function preserveActivityStatusProgress<T extends ApiActivity>(
     merged = { ...incoming, etaSeconds: existing.etaSeconds };
   }
 
+  // The chain already told who paid the fee of this CEX deposit, and the backend row brings its estimate back
+  if (existing.kind === 'swap' && incoming.kind === 'swap' && isSameReadCexDeposit(existing, incoming)) {
+    merged = {
+      ...incoming,
+      // A row that names no deposit yet must not erase the hash the next merge recognizes this fee by
+      ...(!getRelayableCexDepositHash(incoming) && {
+        hashes: existing.hashes,
+        transactionIds: { ...incoming.transactionIds, outgoing: existing.transactionIds.outgoing },
+      }),
+      networkFee: existing.networkFee,
+      shouldLoadDetails: undefined,
+      extra: { ...incoming.extra, isGasless: existing.extra?.isGasless },
+    };
+  }
+
   // The source-chain receipt is not the settlement of a LI.FI swap. Its status may have been
   // projected into a cached row by an older client; a fresh backend swap row corrects it.
   if (incoming.kind === 'swap' && incoming.lifi && getIsBackendSwapId(incoming.id)) {
@@ -62,6 +86,8 @@ export function preserveActivityStatusProgress<T extends ApiActivity>(
     return { ...merged, status: existing.status, toAmount: existing.toAmount, layerzero: existing.layerzero };
   }
 
+  if (isEarlierViewOfSettledSwap(existing, merged)) return existing as T;
+
   if (STATUS_RANK[existing.status] <= STATUS_RANK[incoming.status]) return merged;
   if (existing.kind === 'swap' && merged.kind === 'swap' && existing.cex && merged.cex) {
     merged = { ...merged, cex: { ...merged.cex, status: existing.cex.status } };
@@ -69,21 +95,45 @@ export function preserveActivityStatusProgress<T extends ApiActivity>(
   return { ...merged, status: existing.status };
 }
 
+function isSameReadCexDeposit(existing: ApiSwapActivity, incoming: ApiSwapActivity) {
+  const hash = getRelayableCexDepositHash(existing);
+  const incomingHash = getRelayableCexDepositHash(incoming);
+
+  // A row fetched before the backend recorded the deposit names no hash yet
+  return existing.extra?.isGasless !== undefined && hash !== undefined && (!incomingHash || incomingHash === hash);
+}
+
+/**
+ * A DEX summary takes its status and received amount from the chain legs it hides, not from the backend row. Once
+ * it is completed, a row that is still in progress or knows only part of those legs is an earlier view of it.
+ * The same legs projected again without their loaded details must not replace the actual fees either.
+ */
+export function isEarlierViewOfSettledSwap(existing: ApiActivity, incoming: ApiActivity) {
+  if (existing.id !== incoming.id || !isLegSettledSwapRow(existing) || !isLegSettledSwapRow(incoming)) return false;
+  if (existing.status !== 'completed') return false;
+  if (incoming.extra?.reconciliation?.reason === 'ton-partial-failure-deaggregated') return false;
+
+  const knownLegIds = new Set(existing.extra?.reconciliation?.hiddenSourceActionIds);
+  if (!knownLegIds.size) return false;
+  if (STATUS_RANK[incoming.status] < STATUS_RANK[existing.status]) return true;
+
+  const incomingLegIds = incoming.extra?.reconciliation?.hiddenSourceActionIds ?? [];
+  return incomingLegIds.every((id) => knownLegIds.has(id)) && (
+    incomingLegIds.length < knownLegIds.size
+    || (!existing.shouldLoadDetails && incoming.shouldLoadDetails === true)
+  );
+}
+
+/** The provider or the bridge settles the other swap rows, so their backend status is the authority */
+function isLegSettledSwapRow(activity: ApiActivity): activity is ApiSwapActivity {
+  return isSwapRow(activity) && !activity.cex && !activity.lifi && !activity.layerzero;
+}
+
 /** EVM hex identifiers are case-insensitive; TON base64 hashes are not, so only hex is lowercased. */
 export function normalizeIdentifier(value: string | undefined) {
   const trimmed = value?.trim();
   if (!trimmed) return undefined;
   return /^(0x)?[\da-f]{40,}$/iu.test(trimmed) ? trimmed.toLowerCase() : trimmed;
-}
-
-/**
- * A swap row stands for a whole exchange made through the built-in swap: the backend history row, or the local row
- * `swapSubmit` creates for it. A local swap predicted for a dapp transaction is a chain action like any other.
- */
-export function isSwapRow(activity: ApiActivity): activity is ApiSwapActivity {
-  if (activity.kind !== 'swap') return false;
-  if (getIsBackendSwapId(activity.id)) return true;
-  return getIsTxIdLocal(activity.id) && activity.extra?.reconciliation?.reason === 'local-intent';
 }
 
 export function getSwapRowBackendId(swap: ApiSwapActivity) {
@@ -101,13 +151,13 @@ function getChainActivityKeys(activity: ApiActivity) {
 
 /**
  * Projects a slice of chain activities against the swap rows that may represent them. Matched chain activities are
- * hidden under their swap row; a swap row is emitted when its timestamp falls inside `window` or when a chain
- * activity of the slice belongs to it. The result is sorted.
+ * hidden under their swap row. A history `window` also admits rows created inside it; without a window a row needs
+ * an identified source in the slice. The result is sorted.
  */
 export function projectSwapActivities(
   activities: readonly ApiActivity[],
   swapRows: readonly ApiSwapActivity[],
-  window: SwapProjectionWindow,
+  window?: SwapProjectionWindow,
 ): ApiActivity[] {
   const swapRowById = new Map(swapRows.map((swap) => [swap.id, swap]));
   const swapIdsByKey = new Map<string, Set<string>>();
@@ -117,6 +167,10 @@ export function projectSwapActivities(
     }
   }
 
+  const depositSwapIdByBackendId = new Map(swapRows.filter(getIsPerpsDepositSwap).map((swap) => {
+    return [getSwapRowBackendId(swap), swap.id];
+  }));
+
   const matchedBySwapId = new Map<string, ApiActivity[]>();
   const chainActivities: ApiActivity[] = [];
   for (const activity of activities) {
@@ -124,6 +178,9 @@ export function projectSwapActivities(
     chainActivities.push(activity);
 
     const swapIds = new Set(getChainActivityKeys(activity).flatMap((key) => [...(swapIdsByKey.get(key) ?? [])]));
+    // The transfer of a Futures deposit names its swap, which may carry no hash of that transfer
+    const namedSwapId = depositSwapIdByBackendId.get(activity.extra?.perpsDeposit?.backendSwapId ?? '');
+    if (namedSwapId) swapIds.add(namedSwapId);
     // A chain activity claimed by several swap rows stays visible until the backend makes ownership unambiguous
     if (swapIds.size !== 1) continue;
     const [swapId] = swapIds;
@@ -132,10 +189,20 @@ export function projectSwapActivities(
 
   const projectedSwaps: ApiSwapActivity[] = [];
   const hiddenById = new Map<string, ApiActivity>();
+  const depositById = new Map<string, ApiActivity>();
   for (const swap of swapRows) {
     const sources = matchedBySwapId.get(swap.id) ?? [];
-    const isInWindow = swap.timestamp >= window.fromTime && swap.timestamp <= window.toTime;
+    const isInWindow = window && swap.timestamp >= window.fromTime && swap.timestamp <= window.toTime;
     if (!sources.length && !isInWindow) continue;
+
+    // A Futures deposit is the other way round: the transfer is the activity, and its swap is what stays hidden
+    if (getIsPerpsDepositSwap(swap)) {
+      projectedSwaps.push(hidePerpsDepositSwap(swap, sources));
+      for (const source of sources) {
+        if (isPerpsDepositTransfer(source)) depositById.set(source.id, attachPerpsDeposit(source, swap));
+      }
+      continue;
+    }
 
     // A DEX route that failed in part is not summarized: the summary leaves the feed and the actions stay raw
     if (!swap.cex && !swap.lifi && !swap.layerzero && sources.some(hasFailed)) {
@@ -156,7 +223,9 @@ export function projectSwapActivities(
 
   return sortActivities([
     ...projectedSwaps,
-    ...chainActivities.map((activity) => hiddenById.get(activity.id) ?? clearSwapProjection(activity)),
+    ...chainActivities.map((activity) => (
+      hiddenById.get(activity.id) ?? depositById.get(activity.id) ?? clearSwapProjection(activity)
+    )),
   ]);
 }
 
@@ -185,7 +254,8 @@ export function reconcileActivityUpdate(
 ): ActivityUpdateReconciliation {
   const incoming = uniqueById([...(pending ?? []), ...confirmed]);
   const incomingIds = new Set(incoming.map(({ id }) => id));
-  const held = uniqueById([...previous, ...context]).filter(({ id }) => !incomingIds.has(id));
+  const known = uniqueById([...previous, ...context]);
+  const held = known.filter(({ id }) => !incomingIds.has(id));
   const swapRows = uniqueSwapRows([...incoming.filter(isSwapRow), ...held.filter(isSwapRow)]);
   const incomingChainRows = incoming.filter((activity) => !isSwapRow(activity));
   const heldVisibleChainRows = held.filter((activity) => !isSwapRow(activity) && activity.shouldHide !== true);
@@ -204,23 +274,41 @@ export function reconcileActivityUpdate(
 
   const previousById = new Map(previous.map((activity) => [activity.id, activity]));
   const previousIdByNextId = new Map(Object.entries(replacedIds).map(([previousId, nextId]) => [nextId, previousId]));
+  // The projection below sees no hidden leg the platform holds, so a DEX summary comes out of it knowing only the
+  // legs of this update. It is merged with the version the platform holds, or with itself as it arrived.
+  const knownVersionById = new Map([...incoming, ...known].map((activity) => [activity.id, activity]));
+  // An enriched incoming summary can already know the settled legs while the stored version is still pending.
+  for (const activity of incoming.filter(isLegSettledSwapRow)) {
+    knownVersionById.set(activity.id, preserveActivityStatusProgress(knownVersionById.get(activity.id), activity));
+  }
   const projected = projectSwapActivities(chainRows, swapRows, { fromTime: 0, toTime: Infinity })
     .map((activity) => preserveActivityStatusProgress(
       previousById.get(previousIdByNextId.get(activity.id) ?? activity.id),
       activity,
+    ))
+    .map((activity) => (
+      isLegSettledSwapRow(activity)
+        ? preserveActivityStatusProgress(knownVersionById.get(activity.id), activity)
+        : activity
     ));
   const projectedById = new Map(projected.map((activity) => [activity.id, activity]));
   const project = (activity: ApiActivity) => projectedById.get(activity.id) ?? activity;
 
+  const deposits = getLabeledPerpsDeposits([...previous, ...incoming, ...context]);
+  const label = (rows: ApiActivity[]) => labelPerpsDepositActivities(rows, deposits);
+
   return {
-    confirmedActivities: confirmed.map(project),
-    pendingActivities: pending?.map(project),
-    upsert: projected.filter((activity) => {
+    confirmedActivities: label(confirmed.map(project)),
+    pendingActivities: pending && label(pending.map(project)),
+    upsert: label(projected.filter((activity) => {
       if (incomingIds.has(activity.id)) return true;
-      return isSwapRow(activity)
-        ? Boolean(activity.extra?.reconciliation?.hiddenSourceActionIds.length) || activity.shouldHide === true
-        : activity.shouldHide === true;
-    }),
+      if (activity === knownVersionById.get(activity.id)) return false;
+      if (isSwapRow(activity)) {
+        return Boolean(activity.extra?.reconciliation?.hiddenSourceActionIds.length) || activity.shouldHide === true;
+      }
+      // A held transfer of a Futures deposit is sent again when its swap says something new about it
+      return activity.shouldHide === true || Boolean(activity.extra?.perpsDeposit);
+    })),
     removeIds: unique([...Object.keys(replacedIds), ...retiredLocalIds]),
     replacedIds,
   };
@@ -406,6 +494,189 @@ function getSettledToAmount(swap: ApiSwapActivity, legs: readonly ApiSwapActivit
     if (leg.from === swap.to) total = total.minus(leg.fromAmount);
   }
   return total.gt(0) ? total.toString() : undefined;
+}
+
+/**
+ * The swap the backend keeps for a Futures deposit never shows: what it says is written on the transfer. A platform
+ * that holds the hidden row polls it like any pending swap, and the transfer names it in `backendSwapId` for one
+ * that no longer does.
+ */
+function hidePerpsDepositSwap(swap: ApiSwapActivity, sources: readonly ApiActivity[]): ApiSwapActivity {
+  return {
+    ...swap,
+    shouldHide: true,
+    extra: {
+      ...swap.extra,
+      reconciliation: {
+        operationId: `swap:${getSwapRowBackendId(swap)}`,
+        sourceActionIds: [swap.id, ...sources.map(({ id }) => id)],
+        hiddenSourceActionIds: [],
+        reason: 'cex-swap',
+      },
+    },
+  };
+}
+
+/**
+ * The transfer that pays for the deposit. The other rows of its trace are left as the chain reports them, and so is a
+ * row that is hidden.
+ */
+function isPerpsDepositTransfer(activity: ApiActivity): activity is ApiTransactionActivity {
+  return activity.kind === 'transaction' && !activity.isIncoming && activity.shouldHide !== true;
+}
+
+/** Writes what the swap of a Futures deposit says on the transfer */
+function attachPerpsDeposit(transfer: ApiTransactionActivity, swap: ApiSwapActivity): ApiTransactionActivity {
+  const { cex } = swap;
+  if (!cex) return transfer;
+
+  return writePerpsDeposit(transfer, {
+    backendSwapId: getSwapRowBackendId(swap),
+    swapId: cex.transactionId,
+    depositAddress: cex.payinAddress,
+    ...(cex.payinExtraId && { depositMemo: cex.payinExtraId }),
+    status: getPerpsDepositStatus(swap),
+  });
+}
+
+/**
+ * The transfer of a Futures deposit with what is known of the deposit written on it. The transfer keeps the status
+ * the chain gave it, which is not the deposit's: the deposit is pending while `extra.perpsDeposit` says so. The two
+ * meet at the ends. A deposit the exchange gave up makes the transfer read as failed, since it bought nothing, and a
+ * transfer the chain failed never reached the exchange, so its deposit has failed whatever the exchange still waits
+ * for. A transfer that already says all of it is returned as it came.
+ */
+function writePerpsDeposit(transfer: ApiTransactionActivity, deposit: ApiActivityPerpsDeposit): ApiTransactionActivity {
+  const perpsDeposit: ApiActivityPerpsDeposit = transfer.status === 'failed' && deposit.status === 'pending'
+    ? { ...deposit, status: 'failed' }
+    : deposit;
+  const status = perpsDeposit.status === 'failed' || perpsDeposit.status === 'refunded' ? 'failed' : transfer.status;
+  const current = transfer.extra?.perpsDeposit;
+
+  if (
+    transfer.type === 'perps_deposit' && transfer.status === status && current
+    && current.backendSwapId === perpsDeposit.backendSwapId
+    && current.swapId === perpsDeposit.swapId && current.depositAddress === perpsDeposit.depositAddress
+    && current.depositMemo === perpsDeposit.depositMemo && current.status === perpsDeposit.status
+  ) {
+    return transfer;
+  }
+
+  return {
+    ...transfer,
+    type: 'perps_deposit',
+    status,
+    extra: { ...transfer.extra, perpsDeposit },
+  };
+}
+
+function getPerpsDepositStatus({ status, cex }: ApiSwapActivity): ApiActivityPerpsDeposit['status'] {
+  if (cex?.status === 'refunded') return 'refunded';
+  if (status === 'failed' || status === 'expired' || (cex && PERPS_DEPOSIT_FAILED_CEX_STATUSES.has(cex.status))) {
+    return 'failed';
+  }
+  if (status === 'completed' || cex?.status === 'finished') return 'completed';
+  return 'pending';
+}
+
+/** A Futures deposit paid through NEAR Intents, named by one hash of its transfer */
+export type PerpsDepositSource = {
+  hash: string;
+  /** Unknown for a deposit that is only known by its hash */
+  swap?: ApiActivityPerpsDeposit;
+};
+
+/**
+ * A Near Intents perps deposit is the origin transfer the backend already named with `depositTxHash`.
+ * That value is one hash of the trace: the normalized message hash the wallet knew at submit, or the
+ * included transaction (`trace_id`) the chain activity is named by. The rows of a trace carry both,
+ * and a hash on any of them names the whole trace, the same way a Near Intents swap row claims every
+ * chain row that shares one of its hashes. A row already hidden under a swap keeps that projection.
+ * A labeled row also gets the swap of its deposit, where a source names it, and a row named by the journal alone
+ * takes the swap the backend keeps from a source that names it.
+ */
+export function labelPerpsDepositActivities(
+  activities: readonly ApiActivity[],
+  deposits: readonly PerpsDepositSource[],
+): ApiActivity[] {
+  const swapByHash = new Map<string, ApiActivityPerpsDeposit | undefined>();
+  for (const { hash, swap } of deposits) {
+    const key = normalizeIdentifier(hash);
+    if (key) swapByHash.set(key, pickFullerDeposit(swap, swapByHash.get(key)));
+  }
+
+  if (!swapByHash.size) return activities as ApiActivity[];
+
+  // A row that shares one known hash contributes the rest of its trace, so the message hash stored at
+  // submit reaches the transaction the activity id is built from, and the other way round.
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const activity of activities) {
+      if (activity.kind !== 'transaction') continue;
+      const keys = activityTraceHashes(activity);
+      if (!keys.some((key) => swapByHash.has(key))) continue;
+      const swap = findSwap(keys, swapByHash);
+      for (const key of keys) {
+        // A known hash is revisited only to learn what another hash of its trace says more of
+        if (swapByHash.has(key) && pickFullerDeposit(swapByHash.get(key), swap) === swapByHash.get(key)) continue;
+        swapByHash.set(key, swap);
+        grew = true;
+      }
+    }
+  }
+
+  const matchedIds = new Set(activities.flatMap((activity) => (
+    isPerpsDepositCandidate(activity) && activityTraceHashes(activity).some((key) => swapByHash.has(key))
+      ? [activity.id]
+      : []
+  )));
+
+  if (!matchedIds.size) return activities as ApiActivity[];
+
+  return activities.map((activity) => {
+    if (activity.kind !== 'transaction' || !matchedIds.has(activity.id)) return activity;
+    const perpsDeposit = findSwap(activityTraceHashes(activity), swapByHash);
+    if (perpsDeposit) return writePerpsDeposit(activity, perpsDeposit);
+    return activity.type === 'perps_deposit' ? activity : { ...activity, type: 'perps_deposit' };
+  });
+}
+
+function findSwap(keys: readonly string[], swapByHash: ReadonlyMap<string, ApiActivityPerpsDeposit | undefined>) {
+  return keys.map((key) => swapByHash.get(key)).reduce(pickFullerDeposit, undefined);
+}
+
+/**
+ * Of two things known about one deposit, the one that names the swap the backend keeps says more: the journal names
+ * the exchange alone. Otherwise the first holds.
+ */
+function pickFullerDeposit(first?: ApiActivityPerpsDeposit, second?: ApiActivityPerpsDeposit) {
+  if (!first || !second) return first ?? second;
+  return !first.backendSwapId && second.backendSwapId ? second : first;
+}
+
+/** The hashes one trace row already carries: its message, its root transaction and its own id. */
+function activityTraceHashes(activity: ApiActivity) {
+  return unique([
+    activity.traceId,
+    activity.externalMsgHashNorm,
+    parseTxId(activity.id).hash,
+  ].map(normalizeIdentifier));
+}
+
+/** A row the journal alone has named still takes the swap that a row of its trace names */
+function isPerpsDepositCandidate(activity: ApiActivity): activity is ApiTransactionActivity {
+  return isPerpsDepositTransfer(activity)
+    && (activity.type !== 'perps_deposit' || !activity.extra?.perpsDeposit?.backendSwapId);
+}
+
+/** The deposits the rows already labeled stand for, so that a row that replaces one of them takes its place */
+function getLabeledPerpsDeposits(activities: readonly ApiActivity[]): PerpsDepositSource[] {
+  return activities.flatMap((activity) => (
+    activity.kind === 'transaction' && activity.type === 'perps_deposit'
+      ? getChainActivityKeys(activity).map((hash) => ({ hash, swap: activity.extra?.perpsDeposit }))
+      : []
+  ));
 }
 
 function clearSwapProjection(activity: ApiActivity): ApiActivity {

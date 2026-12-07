@@ -2,7 +2,7 @@ import type {
   ApiAccountWithChain,
   ApiActivity,
   ApiActivityTimestamps,
-  ApiBalanceBySlug,
+  ApiBalanceByTokenId,
   ApiChain,
   ApiNetwork,
   EVMChain,
@@ -11,12 +11,12 @@ import type {
 } from '../../types';
 
 import { parseAccountId } from '../../../util/account';
-import { getActivityTokenSlugs } from '../../../util/activities';
+import { getActivityTokenIds } from '../../../util/activities';
 import { getChainConfig, getSupportedChains } from '../../../util/chain';
 import { compact } from '../../../util/iteratees';
 import { logDebugError } from '../../../util/logs';
 import { pause } from '../../../util/schedulers';
-import { getChainBySlug } from '../../../util/tokens';
+import { getChainByTokenId } from '../../../util/tokens';
 import { fetchEvmWallet } from './util/account';
 import { inactiveWallets } from './util/inactiveWallets';
 import { NftStream } from './util/nftStream';
@@ -313,12 +313,12 @@ function setupBalancePolling(
       inactiveWallets.forget(network, chain, address);
     }
 
-    const crosschainAssetsByChain = new Map<ApiChain, ApiBalanceBySlug>();
+    const crosschainAssetsByChain = new Map<ApiChain, ApiBalanceByTokenId>();
 
     const knownChains = getSupportedChains();
 
-    for (const [slug, balance] of Object.entries(balances)) {
-      const assetChain = getChainBySlug(slug);
+    for (const [tokenId, balance] of Object.entries(balances)) {
+      const assetChain = getChainByTokenId(tokenId);
 
       if (!knownChains.includes(assetChain)) {
         continue;
@@ -326,7 +326,7 @@ function setupBalancePolling(
 
       crosschainAssetsByChain.set(assetChain, {
         ...crosschainAssetsByChain.get(assetChain),
-        [slug]: balance,
+        [tokenId]: balance,
       });
     }
 
@@ -428,7 +428,7 @@ async function loadInitialActivities(
         accountId,
         mainActivities: [],
         mainHistoryHasMore: false,
-        bySlug: {},
+        byTokenId: {},
       });
 
       return {};
@@ -456,27 +456,27 @@ async function loadInitialActivities(
         txCallbacks.runCallbacks(activity);
       });
 
-    // Record the newest activity of every token slug, not just the native one. A token- or
+    // Record the newest activity of every token tokenId, not just the native one. A token- or
     // swap-led wallet can have no native-coin activity on its first page, so a native-only marker
     // would stay unset and make every launch repeat the full initial fetch instead of an
-    // incremental poll. An empty wallet still yields an empty `bySlug`, so the reducer's
+    // incremental poll. An empty wallet still yields an empty `byTokenId`, so the reducer's
     // empty-update guard short-circuits.
     const result: ApiActivityTimestamps = {};
-    const bySlug: Record<string, ApiActivity[]> = {};
+    const byTokenId: Record<string, ApiActivity[]> = {};
     for (const activity of activities) {
-      for (const slug of getActivityTokenSlugs(activity)) {
-        (bySlug[slug] ??= []).push(activity);
-        result[slug] ??= activity.timestamp; // `activities` is sorted newest-first
+      for (const tokenId of getActivityTokenIds(activity)) {
+        (byTokenId[tokenId] ??= []).push(activity);
+        result[tokenId] ??= activity.timestamp; // `activities` is sorted newest-first
       }
     }
 
-    // `getActivityTokenSlugs` returns no slugs for NFT transfers, so a first page made entirely of
+    // `getActivityTokenIds` returns no tokenIds for NFT transfers, so a first page made entirely of
     // NFT activity leaves `result` empty and `newestConfirmedActivityTimestamp` stuck at `undefined`,
     // forcing every subsequent poll to repeat this expensive initial load. Stamp a native-token
-    // fallback timestamp (without touching `bySlug`) so that doesn't happen, mirroring the
+    // fallback timestamp (without touching `byTokenId`) so that doesn't happen, mirroring the
     // unconditional stamp in `loadNewActivities`.
     if (!Object.keys(result).length && activities.length) {
-      result[getChainConfig(chain).nativeToken.slug] = activities[0].timestamp;
+      result[getChainConfig(chain).nativeToken.tokenId] = activities[0].timestamp;
     }
 
     onUpdate({
@@ -485,7 +485,7 @@ async function loadInitialActivities(
       accountId,
       mainActivities: activities,
       mainHistoryHasMore,
-      bySlug,
+      byTokenId,
     });
 
     return result;
@@ -497,7 +497,7 @@ async function loadInitialActivities(
       chain,
       accountId,
       mainActivities: [],
-      bySlug: {},
+      byTokenId: {},
     });
     throw err;
   }
@@ -529,11 +529,11 @@ async function loadNewActivities(
   // anchoring the cursor on it would push `min_mined_at` past a genuine on-chain tx whose timestamp
   // falls in between, so that tx is never fetched on the next poll and silently misses the live feed.
   // Tron keeps its cursor on the raw slice for the same reason; the merge below is display-only.
-  result[getChainConfig(chain).nativeToken.slug] = rawActivities[0].timestamp;
+  result[getChainConfig(chain).nativeToken.tokenId] = rawActivities[0].timestamp;
 
   // Merge cross-chain CEX swaps so a freshly polled swap leg is shown as a swap, not a plain
   // transfer, consistent with the initial load and the shared pagination path.
-  const activities = await swapReplaceActivities(accountId, rawActivities, undefined, true);
+  const activities = await swapReplaceActivities(accountId, rawActivities, undefined, true, undefined, 'live');
 
   activities
     .slice()

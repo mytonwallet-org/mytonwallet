@@ -1,6 +1,6 @@
 //
 //  SignDataPayload.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by nikstar on 29.09.2025.
 //

@@ -10,7 +10,7 @@ import UIComponents
 final class HomePreparedContentTests: XCTestCase {
     func testRetainedTokenContentKeepsBadgeReadableAfterWidthChanges() throws {
         let content = WalletTokenContentView(frame: CGRect(x: 0, y: 0, width: 400, height: 60))
-        let balance = MTokenBalance(tokenSlug: "Ethena USDe Staking", balance: 7, isStaking: false)
+        let balance = MTokenBalance(tokenId: "Ethena USDe Staking", balance: 7, isStaking: false)
         for width in [400.0, 240.0, 400.0] {
             content.frame.size.width = width
             content.configure(with: balance, animated: false,
@@ -49,7 +49,7 @@ final class HomePreparedContentTests: XCTestCase {
 
     func testPreparedTokenContentCanMoveBetweenReusableCells() {
         let content = WalletTokenContentView(frame: CGRect(x: 0, y: 0, width: 320, height: 60))
-        let balance = MTokenBalance(tokenSlug: "prepared-test-token", balance: 7, isStaking: false)
+        let balance = MTokenBalance(tokenId: "prepared-test-token", balance: 7, isStaking: false)
         content.configure(with: balance, animated: false, badgeContent: nil,
                           stakingAccessoryContent: nil, isMultichain: false, isPinned: false)
         let outgoing = WalletTokenCell(frame: content.frame)
@@ -92,7 +92,7 @@ final class HomePreparedContentTests: XCTestCase {
         cell.prepareForReuse()
         XCTAssertNil(prepared.superview)
 
-        cell.configure(with: MTokenBalance(tokenSlug: "reuse-test-token", balance: 1, isStaking: false),
+        cell.configure(with: MTokenBalance(tokenId: "reuse-test-token", balance: 1, isStaking: false),
                        animated: false, badgeContent: nil, stakingAccessoryContent: nil,
                        isMultichain: false, isPinned: false)
         let ordinary = try XCTUnwrap(cell.contentView.subviews.first { $0 is WalletTokenContentView })

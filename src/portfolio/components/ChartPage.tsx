@@ -1,3 +1,4 @@
+import type { LovelyChartInstance } from 'lovely-chart';
 import LovelyChart from 'lovely-chart';
 import React, { memo, useEffect, useRef } from '../../lib/teact/teact';
 
@@ -44,15 +45,23 @@ function ChartPage({ netWorthData, pnlCumulativeData, pnlData, baseCurrency }: O
 
   useEffect(() => {
     const assignColor = createColorAssigner();
+    const charts: LovelyChartInstance[] = [];
     if (netWorthRef.current) {
-      renderChart(netWorthRef.current, netWorthData, baseCurrency, 'Portfolio Value', 'area', assignColor);
+      charts.push(
+        renderChart(netWorthRef.current, netWorthData, baseCurrency, 'Portfolio Value', 'area', assignColor),
+      );
     }
     if (NEW_CHARTS_ENABLED && pnlCumulativeRef.current) {
-      renderChart(pnlCumulativeRef.current, pnlCumulativeData, baseCurrency, 'Total P&L', 'line', assignColor);
+      charts.push(
+        renderChart(pnlCumulativeRef.current, pnlCumulativeData, baseCurrency, 'Total P&L', 'line', assignColor),
+      );
     }
     if (NEW_CHARTS_ENABLED && pnlRef.current) {
-      renderChart(pnlRef.current, pnlData, baseCurrency, 'Daily P&L', 'bar', assignColor);
+      charts.push(renderChart(pnlRef.current, pnlData, baseCurrency, 'Daily P&L', 'bar', assignColor));
     }
+
+    // Charts observe `<html>` and `window` until destroyed, which keeps them and their detached containers alive
+    return () => charts.forEach((chart) => chart.destroy());
   }, [netWorthData, pnlCumulativeData, pnlData, baseCurrency]);
 
   return (
@@ -77,7 +86,7 @@ function renderChart(
   titlePrefix: string,
   chartType: 'area' | 'line' | 'bar',
   assignColor: ColorAssigner,
-) {
+): LovelyChartInstance {
   container.innerHTML = '';
 
   const currencySymbol = SHORT_CURRENCY_SYMBOL_MAP[baseCurrency as keyof typeof SHORT_CURRENCY_SYMBOL_MAP]
@@ -102,7 +111,7 @@ function renderChart(
       values: ds.points.map((p: number[]) => (!shouldClampDust || p[1] >= MIN_VALUE ? p[1] : 0)),
     }));
 
-    new LovelyChart(container, {
+    return new LovelyChart(container, {
       title,
       type: chartType,
       labelType: 'day',
@@ -121,7 +130,7 @@ function renderChart(
     const labels = data.points.map((p: number[]) => p[0] * 1000);
     const values = data.points.map((p: number[]) => p[1]);
 
-    new LovelyChart(container, {
+    return new LovelyChart(container, {
       title,
       type: chartType,
       labelType: 'day',

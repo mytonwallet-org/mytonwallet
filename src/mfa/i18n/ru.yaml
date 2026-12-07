@@ -8,7 +8,9 @@ Is it all ok?: Всё верно?
 Connect Wallet: Подключить кошелёк
 Confirm Connection: Подтвердить подключение
 Confirm Unlinking: Подтвердить отвязку
-Please switch to the Telegram account connected to your wallet.: Переключитесь на аккаунт Telegram, подключённый к вашему кошельку.
+Wrong Telegram Account: Неверный аккаунт Telegram
+Switch to the Telegram account connected to your wallet and try again.:
+  Переключитесь на аккаунт Telegram, подключённый к вашему кошельку, и попробуйте снова
 My Telegram Account: Мой аккаунт Telegram
 Without username: Без username
 My Wallet: Мой кошелёк

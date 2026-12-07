@@ -15,6 +15,8 @@ import MenuBackdrop from './MenuBackdrop';
 interface Props<T extends string> {
   items: DropdownItem<T>[];
   rootRef?: ElementRef<HTMLDivElement>;
+  /** Neither a right click nor a long press opens the menu */
+  isMenuDisabled?: boolean;
   onItemClick: (value: T) => void;
   withBackdrop?: boolean;
   /**
@@ -40,6 +42,7 @@ interface Props<T extends string> {
 export default function WithContextMenu<T extends string>({
   items,
   rootRef,
+  isMenuDisabled,
   onItemClick,
   withBackdrop,
   layout: layoutOverrides,
@@ -66,6 +69,7 @@ export default function WithContextMenu<T extends string>({
     handleContextMenuHide,
   } = useContextMenuHandlers({
     elementRef: buttonRef,
+    isMenuDisabled,
     shouldDisablePropagation: true,
   });
 

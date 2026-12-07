@@ -57,7 +57,7 @@ const FUNDED_BALANCE = fromDecimal('20', TONCOIN.decimals);
 const STAKING_STATE: ApiLiquidStakingState = {
   id: 'liquid',
   type: 'liquid',
-  tokenSlug: TONCOIN.slug,
+  tokenId: TONCOIN.tokenId,
   annualYield: 4,
   yieldType: 'APY',
   balance: 0n,
@@ -143,12 +143,13 @@ describe('StakingInitial restake amount', () => {
       currencyRates: INITIAL_STATE.currencyRates,
       stakingState: STAKING_STATE,
       states: [STAKING_STATE],
-      tokenBySlug: { [TONCOIN.slug]: TON_TOKEN },
+      tokenByTokenId: { [TONCOIN.tokenId]: TON_TOKEN },
       tokens: [{
         ...TONCOIN,
         amount: balance,
         price: TONCOIN.priceUsd,
         change24h: 0,
+        percentChange24h: 0,
         totalValue: '0',
       }],
       restakeAmount,

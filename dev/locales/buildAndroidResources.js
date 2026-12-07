@@ -3,6 +3,7 @@ const path = require('path');
 const yaml = require('js-yaml');
 
 const { convertI18nYamlToJson } = require('./convertI18nYamlToJson');
+const { readLangPackYaml } = require('./langPackSources');
 
 const ROOT_DIR = path.resolve(__dirname, '../..');
 const I18N_DIR = path.resolve(ROOT_DIR, 'src/i18n');
@@ -83,10 +84,7 @@ function writeI18nJsonAssets(locales) {
   }
 
   for (const locale of locales) {
-    const yamlPath = ['yaml', 'yml']
-      .map((extension) => path.resolve(I18N_DIR, `${locale}.${extension}`))
-      .find((filePath) => fs.existsSync(filePath));
-    const jsonContent = convertI18nYamlToJson(fs.readFileSync(yamlPath, 'utf8'));
+    const jsonContent = convertI18nYamlToJson(readLangPackYaml(I18N_DIR, locale));
     fs.writeFileSync(path.resolve(APP_I18N_ASSETS_DIR, `${locale}.json`), jsonContent, 'utf8');
   }
 }
@@ -113,19 +111,16 @@ function renderStringsXml(locale, localeMap, fallbackMap) {
 
 function loadLocales() {
   const localeFiles = fs.readdirSync(I18N_DIR)
-    .filter((fileName) => fileName.endsWith('.yaml') || fileName.endsWith('.yml'))
-    .map((fileName) => ({
-      locale: fileName.replace(/\.(yaml|yml)$/i, ''),
-      filePath: path.resolve(I18N_DIR, fileName),
-    }));
+    .filter((fileName) => fileName.endsWith('.yaml'))
+    .map((fileName) => ({ locale: fileName.replace(/\.yaml$/i, '') }));
 
   if (!localeFiles.length) {
     throw new Error(`No locale files found in ${I18N_DIR}`);
   }
 
   const perLocale = {};
-  for (const { locale, filePath } of localeFiles) {
-    perLocale[locale] = yaml.load(fs.readFileSync(filePath, 'utf8')) || {};
+  for (const { locale } of localeFiles) {
+    perLocale[locale] = yaml.load(readLangPackYaml(I18N_DIR, locale)) || {};
   }
 
   return {

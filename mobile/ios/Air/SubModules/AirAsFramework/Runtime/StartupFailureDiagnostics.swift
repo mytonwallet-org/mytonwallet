@@ -225,6 +225,10 @@ enum StartupFailureDiagnostics {
             return "Database failure"
         case .bridgeFailure:
             return "Bridge failure"
+        case .keychainUnavailable:
+            return "Keychain unavailable"
+        case .keychainLocked:
+            return "Keychain locked"
         case .unknown:
             return "Unknown"
         }

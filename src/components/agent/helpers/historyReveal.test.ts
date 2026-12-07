@@ -26,6 +26,28 @@ describe('planHistoryReveal', () => {
     expect(plan.leavingPlaceholders).toEqual([]);
   });
 
+  it('lets a clear message, as an answer, take no placeholder, so the questions keep their own', () => {
+    // The skeleton's two questions, with an answer under each question on screen
+    const placeholders = [
+      { left: 220, top: 640, width: 172, height: 50 },
+      { left: 220, top: 400, width: 172, height: 50 },
+    ];
+    const plan = planHistoryReveal(placeholders, [
+      { frame: { left: 8, top: 700, width: 300, height: 80 }, isOutgoing: false, isClear: true },
+      { frame: { left: 250, top: 640, width: 140, height: 40 }, isOutgoing: true },
+      { frame: { left: 8, top: 500, width: 300, height: 120 }, isOutgoing: false, isClear: true },
+      { frame: { left: 250, top: 440, width: 140, height: 40 }, isOutgoing: true },
+    ], LIST);
+
+    expect(plan.sources).toEqual([
+      undefined,
+      { frame: placeholders[0], placeholderIndex: 0 },
+      undefined,
+      { frame: placeholders[1], placeholderIndex: 1 },
+    ]);
+    expect(plan.leavingPlaceholders).toEqual([]);
+  });
+
   it('grows the messages beyond the placeholders out of ones made up on their sides, over the column\'s top', () => {
     const placeholder = { left: 8, top: 560, width: 340, height: 220 };
     const plan = planHistoryReveal([placeholder], [
@@ -36,7 +58,7 @@ describe('planHistoryReveal', () => {
       { frame: { left: 8, top: 500, width: 200, height: 80 }, isOutgoing: false },
     ], LIST);
 
-    expect(plan.sources.map(({ frame }) => frame)).toEqual([
+    expect(plan.sources.map((source) => source?.frame)).toEqual([
       placeholder,
       // 184 px tall, out of sight over the column's top at 0, 16 px from the user's side
       { left: 400 - 16 - 140, top: -184, width: 140, height: 184 },
@@ -45,7 +67,7 @@ describe('planHistoryReveal', () => {
       // 16 px from the Agent's side
       { left: 16, top: -378 - 10 - 184, width: 200, height: 184 },
     ]);
-    expect(plan.sources.slice(1).every(({ placeholderIndex }) => placeholderIndex === undefined)).toBe(true);
+    expect(plan.sources.slice(1).every((source) => source?.placeholderIndex === undefined)).toBe(true);
   });
 
   it('makes up a question\'s placeholder on the left and an answer\'s on the right in a right-to-left layout', () => {
@@ -54,7 +76,7 @@ describe('planHistoryReveal', () => {
       { frame: { left: 8, top: 500, width: 200, height: 80 }, isOutgoing: false },
     ], { ...LIST, isRtl: true });
 
-    expect(plan.sources.map(({ frame }) => frame.left)).toEqual([16, 400 - 16 - 200]);
+    expect(plan.sources.map((source) => source?.frame.left)).toEqual([16, 400 - 16 - 200]);
   });
 
   it('moves the placeholders no message takes up above the column, each above the last and none of them down', () => {

@@ -67,7 +67,7 @@ struct WalletConnectPayMerchantHeaderView: View {
                 .textStyle(.calloutEmphasized)
                 .frame(minHeight: 22)
             if let customToken, let customTokenBalance {
-                Text(TokenAmount(customTokenBalance, customToken).formatted(.defaultAdaptive))
+                Text(TokenAmount(customTokenBalance, customToken).formatted(.defaultAdaptive, roundHalfUp: false))
                     .textStyle(.supporting, content: .technical)
                     .opacity(0.75)
             } else if let balance = accountContext.balance {
@@ -161,6 +161,7 @@ private struct WalletConnectPayHeaderLine: Shape {
 struct WalletConnectPayPaymentHeaderView: View {
     var merchant: WcPayMerchant
     var paymentInfo: WcPayPaymentInfo?
+    var paymentOptions: [WcPayPaymentOption] = []
 
     var body: some View {
         VStack(spacing: 16) {
@@ -168,7 +169,7 @@ struct WalletConnectPayPaymentHeaderView: View {
 
             if let amount {
                 VStack(spacing: 8) {
-                    WalletConnectPayLargeAmountText(amount: amount)
+                    WalletConnectPayLargeAmountText(amount: amount, token: amount.isFiat ? nil : amountToken)
 
                     if let baseCurrencyText {
                         Text(baseCurrencyText)
@@ -191,7 +192,8 @@ struct WalletConnectPayPaymentHeaderView: View {
                 value: value,
                 decimals: amount.fiatAmount?.decimals ?? amount.display.decimals,
                 symbol: amount.fiatAmount?.currency?.sign ?? amount.display.assetSymbol,
-                forceCurrencyToRight: amount.fiatAmount?.currency?.forceCurrencyToRight ?? true
+                forceCurrencyToRight: amount.fiatAmount?.currency?.forceCurrencyToRight ?? true,
+                isFiat: amount.fiatAmount != nil
             )
         }
         return nil
@@ -199,6 +201,17 @@ struct WalletConnectPayPaymentHeaderView: View {
 
     private var baseCurrencyText: String? {
         formattedPayBaseCurrencyEquivalent(paymentInfo?.amount?.fiatAmount)
+    }
+
+    private var amountToken: ApiToken? {
+        guard let display = paymentInfo?.amount?.display else { return nil }
+        let tokenIds = Set(paymentOptions.compactMap { option in
+            option.display.assetSymbol == display.assetSymbol && option.display.networkName == display.networkName
+                ? option.tokenId
+                : nil
+        })
+        guard tokenIds.count == 1, let tokenId = tokenIds.first else { return nil }
+        return TokenStore.getToken(tokenId: tokenId)
     }
 }
 
@@ -213,24 +226,18 @@ struct WalletConnectPayAuthHeaderView: ConfirmationContent {
     var accountContext: AccountContext
 
     var body: some View {
-        VStack(spacing: 16) {
+        ConfirmationHero {
             WalletConnectPayMerchantIcon(iconUrl: merchant.iconUrl)
-
-            VStack(spacing: 12) {
-                if let amount = walletConnectPaySelectedPaymentAmount(
-                    paymentContext: paymentContext,
-                    accountContext: accountContext
-                ) {
-                    WalletConnectPayAmountLine(amount: amount)
-                }
-
-                WalletConnectPayMerchantLine(prefix: lang("Send to"), merchant: merchant)
+        } title: {
+            if let amount = walletConnectPaySelectedPaymentAmount(
+                paymentContext: paymentContext,
+                accountContext: accountContext
+            ) {
+                WalletConnectPayAmountLine(amount: amount)
             }
+        } caption: {
+            WalletConnectPayMerchantLine(prefix: lang("Send to"), merchant: merchant)
         }
-        .frame(maxWidth: .infinity)
-        .multilineTextAlignment(.center)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 33)
     }
 
     var compactRepresentation: some View {
@@ -240,7 +247,7 @@ struct WalletConnectPayAuthHeaderView: ConfirmationContent {
                 .clipShape(.rect(cornerRadius: 5))
         } label: {
             if let selectedAmount {
-                Text(compactAmount(selectedAmount.amount)).textStyle(.bodyEmphasized, content: .technical)
+                Text(compactAmount(selectedAmount)).textStyle(.bodyEmphasized, content: .technical)
                     + Text(" \(lang("to")) ").textStyle(.body)
                     + Text(merchant.name).textStyle(.bodyEmphasized)
             } else {
@@ -257,14 +264,17 @@ struct WalletConnectPayAuthHeaderView: ConfirmationContent {
         )
     }
 
-    private func compactAmount(_ amount: WalletConnectPayHeaderAmount) -> String {
-        AnyDecimalAmount(
-            abs(amount.value),
-            decimals: amount.decimals,
-            symbol: amount.symbol,
-            forceCurrencyToRight: amount.forceCurrencyToRight
+    private func compactAmount(_ selectedAmount: WalletConnectPaySelectedPaymentAmount) -> String {
+        let amount = selectedAmount.amount
+        return formattedPayTokenAmount(
+            AnyDecimalAmount(
+                abs(amount.value),
+                decimals: amount.decimals,
+                symbol: amount.symbol,
+                forceCurrencyToRight: amount.forceCurrencyToRight
+            ),
+            token: selectedAmount.token
         )
-        .formatted(.defaultAdaptive)
     }
 }
 
@@ -378,7 +388,7 @@ struct WalletConnectPayAmountLine: View {
     var body: some View {
         let hasIcon = amount.token != nil || amount.iconUrl?.nilIfEmpty != nil
         AmountIconRow(
-            text: WalletConnectPayLargeAmountText(amount: amount.amount).attributedText,
+            text: WalletConnectPayLargeAmountText(amount: amount.amount, token: amount.token).attributedText,
             showsIcon: showsIcon && hasIcon
         ) {
             WalletConnectPayTokenIcon(
@@ -527,10 +537,12 @@ struct WalletConnectPayHeaderAmount {
     var decimals: Int
     var symbol: String
     var forceCurrencyToRight: Bool
+    var isFiat: Bool = false
 }
 
 struct WalletConnectPayLargeAmountText: View {
     var amount: WalletConnectPayHeaderAmount
+    var token: ApiToken? = nil
 
     var body: some View {
         Text(attributedText).lineLimit(1)
@@ -543,8 +555,13 @@ struct WalletConnectPayLargeAmountText: View {
             symbol: amount.symbol,
             forceCurrencyToRight: amount.forceCurrencyToRight
         )
+        let format: DecimalAmountFormatStyle<AnyDecimalBackingType> = if let token, token.decimals == amount.decimals {
+            .init(maxDecimals: token.amountDecimals(for: amount.value), roundHalfUp: false)
+        } else {
+            .init(preset: .baseCurrencyEquivalent, roundHalfUp: amount.isFiat)
+        }
         return decimalAmount.formatAttributed(
-            format: .init(preset: .baseCurrencyEquivalent),
+            format: format,
             integerFont: .compactRounded(ofSize: 34, weight: .bold),
             fractionFont: .compactRounded(ofSize: 28, weight: .bold),
             symbolFont: .compactRounded(ofSize: 28, weight: .bold),
@@ -568,13 +585,24 @@ func formattedPayAmount(value: BigInt, display: WcPayAmountDisplay, fiatAmount: 
         return formatted
     }
 
-    return AnyDecimalAmount(value, decimals: display.decimals, symbol: display.assetSymbol, forceCurrencyToRight: true)
-        .formatted(.defaultAdaptive)
+    return formattedPayTokenAmount(
+        AnyDecimalAmount(value, decimals: display.decimals, symbol: display.assetSymbol, forceCurrencyToRight: true),
+        token: nil
+    )
 }
 
-func formattedPayOptionAmount(_ option: WcPayPaymentOption) -> String {
-    AnyDecimalAmount(option.amountValue, decimals: option.display.decimals, symbol: option.display.assetSymbol, forceCurrencyToRight: true)
-        .formatted(.defaultAdaptive)
+func formattedPayOptionAmount(_ option: WcPayPaymentOption, token: ApiToken?) -> String {
+    formattedPayTokenAmount(
+        AnyDecimalAmount(option.amountValue, decimals: option.display.decimals, symbol: option.display.assetSymbol, forceCurrencyToRight: true),
+        token: token
+    )
+}
+
+private func formattedPayTokenAmount(_ amount: AnyDecimalAmount, token: ApiToken?) -> String {
+    guard let token, token.decimals == amount.decimals else {
+        return amount.formatted(.defaultAdaptive, roundHalfUp: false)
+    }
+    return amount.formatted(nil, maxDecimals: token.amountDecimals(for: amount.amount), roundHalfUp: false)
 }
 
 func formattedPayBaseCurrencyEquivalent(
@@ -649,7 +677,7 @@ enum WalletConnectPayPreviewData {
         "fiatAmount": {
           "value": "12345678",
           "decimals": 2,
-          "slug": "USD"
+          "tokenId": "USD"
         }
       }
     }

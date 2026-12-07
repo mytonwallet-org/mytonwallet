@@ -667,7 +667,8 @@ def main():
 
     # Look for both JSON and YAML files
     json_files = list(input_dir.glob("*.json"))
-    yaml_files = list(input_dir.glob("*.yaml"))
+    # A folder keeps the texts of code some trees leave out, which join the same locale
+    yaml_files = list(input_dir.glob("*.yaml")) + list(input_dir.glob("*/*.yaml"))
     yml_files = list(input_dir.glob("*.yml"))
 
     all_files = json_files + yaml_files + yml_files

@@ -60,10 +60,10 @@ extension SettingsItem.Identifier {
         case .language: "settings_item_language"
         case .security: "settings_item_security"
         case .walletVersions: "settings_item_wallet_versions"
-        case .tips: "settings_item_mtw_features"
+        case .tips: "settings_item_mw_features"
         case .helpCenter: "settings_item_help_center"
         case .support: "settings_item_ask_a_question"
-        case .about: "settings_item_about_mtw"
+        case .about: "settings_item_about_mw"
         case .useResponsibly: "settings_item_use_responsibility"
         case .portfolio: "settings_item_portfolio"
         }

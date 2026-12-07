@@ -8,10 +8,10 @@ struct StakingTokenPresentationTests {
     @Test
     func `empty MY staking does not expose Earn or an accessory`() {
         let data = makeStakingData(balance: 0, unclaimedRewards: 0, annualYield: 0)
-        let base = data.stakingTokenPresentation(tokenSlug: MYCOIN_SLUG, isStaking: false)
+        let base = data.stakingTokenPresentation(tokenId: MYCOIN_TOKEN_ID, isStaking: false)
 
-        #expect(!data.isEarnAvailable(forTokenSlug: MYCOIN_SLUG))
-        #expect(!data.isEarnAvailable(forTokenSlug: STAKED_MYCOIN_SLUG))
+        #expect(!data.isEarnAvailable(forTokenId: MYCOIN_TOKEN_ID))
+        #expect(!data.isEarnAvailable(forTokenId: STAKED_MYCOIN_TOKEN_ID))
         #expect(base?.accessory == nil)
         #expect(base?.badge == nil)
     }
@@ -21,8 +21,8 @@ struct StakingTokenPresentationTests {
         let data = makeStakingData(balance: 0, unclaimedRewards: 0, annualYield: 0)
 
         #expect(!data.hasStakingPosition())
-        #expect(!data.hasStakingPosition(forTokenSlug: MYCOIN_SLUG))
-        #expect(!data.hasStakingPosition(forTokenSlug: STAKED_MYCOIN_SLUG))
+        #expect(!data.hasStakingPosition(forTokenId: MYCOIN_TOKEN_ID))
+        #expect(!data.hasStakingPosition(forTokenId: STAKED_MYCOIN_TOKEN_ID))
     }
 
     @Test
@@ -36,9 +36,9 @@ struct StakingTokenPresentationTests {
         )
 
         #expect(rewards.hasStakingPosition())
-        #expect(rewards.hasStakingPosition(forTokenSlug: MYCOIN_SLUG))
+        #expect(rewards.hasStakingPosition(forTokenId: MYCOIN_TOKEN_ID))
         #expect(unstaking.hasStakingPosition())
-        #expect(unstaking.hasStakingPosition(forTokenSlug: MYCOIN_SLUG))
+        #expect(unstaking.hasStakingPosition(forTokenId: MYCOIN_TOKEN_ID))
     }
 
     @Test
@@ -46,9 +46,9 @@ struct StakingTokenPresentationTests {
         let data = makeStakingData(balance: 1, unclaimedRewards: 0, annualYield: 0)
 
         #expect(data.hasMycoinStakeOrRewards)
-        #expect(data.isEarnAvailable(forTokenSlug: MYCOIN_SLUG))
+        #expect(data.isEarnAvailable(forTokenId: MYCOIN_TOKEN_ID))
         #expect(data.hasStakingPosition())
-        #expect(data.hasStakingPosition(forTokenSlug: STAKED_MYCOIN_SLUG))
+        #expect(data.hasStakingPosition(forTokenId: STAKED_MYCOIN_TOKEN_ID))
     }
 
     @Test
@@ -56,16 +56,16 @@ struct StakingTokenPresentationTests {
         let data = makeStakingData(balance: 0, unclaimedRewards: 1, annualYield: 0)
 
         #expect(data.hasMycoinStakeOrRewards)
-        #expect(data.isEarnAvailable(forTokenSlug: STAKED_MYCOIN_SLUG))
+        #expect(data.isEarnAvailable(forTokenId: STAKED_MYCOIN_TOKEN_ID))
     }
 
     @Test
     func `zero APY MY position uses inactive accessory only on staking representations`() {
         let data = makeStakingData(balance: 1, unclaimedRewards: 0, annualYield: 0)
 
-        let base = data.stakingTokenPresentation(tokenSlug: MYCOIN_SLUG, isStaking: false)
-        let stakingRow = data.stakingTokenPresentation(tokenSlug: MYCOIN_SLUG, isStaking: true)
-        let stakedToken = data.stakingTokenPresentation(tokenSlug: STAKED_MYCOIN_SLUG, isStaking: false)
+        let base = data.stakingTokenPresentation(tokenId: MYCOIN_TOKEN_ID, isStaking: false)
+        let stakingRow = data.stakingTokenPresentation(tokenId: MYCOIN_TOKEN_ID, isStaking: true)
+        let stakedToken = data.stakingTokenPresentation(tokenId: STAKED_MYCOIN_TOKEN_ID, isStaking: false)
 
         #expect(base?.accessory == nil)
         #expect(stakingRow?.accessory == .inactive)
@@ -77,14 +77,14 @@ struct StakingTokenPresentationTests {
     @Test
     func `empty positive APY staking uses a disabled badge without an accessory on the base token`() {
         let data = makeStakingData(
-            tokenSlug: TON_USDE_SLUG,
+            tokenId: TON_USDE_TOKEN_ID,
             balance: 0,
             unclaimedRewards: 0,
             annualYield: 12
         )
 
-        let base = data.stakingTokenPresentation(tokenSlug: TON_USDE_SLUG, isStaking: false)
-        let stakingRow = data.stakingTokenPresentation(tokenSlug: TON_USDE_SLUG, isStaking: true)
+        let base = data.stakingTokenPresentation(tokenId: TON_USDE_TOKEN_ID, isStaking: false)
+        let stakingRow = data.stakingTokenPresentation(tokenId: TON_USDE_TOKEN_ID, isStaking: true)
 
         #expect(base?.accessory == nil)
         #expect(base?.badge?.isActive == false)
@@ -94,15 +94,15 @@ struct StakingTokenPresentationTests {
     @Test
     func `positive APY position uses active accessory on staking row and staked token`() {
         let data = makeStakingData(
-            tokenSlug: TON_USDE_SLUG,
+            tokenId: TON_USDE_TOKEN_ID,
             balance: 1,
             unclaimedRewards: 0,
             annualYield: 12
         )
 
-        let base = data.stakingTokenPresentation(tokenSlug: TON_USDE_SLUG, isStaking: false)
-        let stakingRow = data.stakingTokenPresentation(tokenSlug: TON_USDE_SLUG, isStaking: true)
-        let stakedToken = data.stakingTokenPresentation(tokenSlug: TON_TSUSDE_SLUG, isStaking: false)
+        let base = data.stakingTokenPresentation(tokenId: TON_USDE_TOKEN_ID, isStaking: false)
+        let stakingRow = data.stakingTokenPresentation(tokenId: TON_USDE_TOKEN_ID, isStaking: true)
+        let stakedToken = data.stakingTokenPresentation(tokenId: TON_TSUSDE_TOKEN_ID, isStaking: false)
 
         #expect(base?.accessory == nil)
         #expect(base?.badge == nil)
@@ -115,28 +115,28 @@ struct StakingTokenPresentationTests {
     @Test
     func `Earn availability requires matching staking state`() {
         let data = makeStakingData(
-            tokenSlug: TON_USDE_SLUG,
+            tokenId: TON_USDE_TOKEN_ID,
             balance: 0,
             unclaimedRewards: 0,
             annualYield: 12
         )
 
-        #expect(data.isEarnAvailable(forTokenSlug: TON_USDE_SLUG))
-        #expect(data.isEarnAvailable(forTokenSlug: TON_TSUSDE_SLUG))
-        #expect(!data.isEarnAvailable(forTokenSlug: "unknown-token"))
+        #expect(data.isEarnAvailable(forTokenId: TON_USDE_TOKEN_ID))
+        #expect(data.isEarnAvailable(forTokenId: TON_TSUSDE_TOKEN_ID))
+        #expect(!data.isEarnAvailable(forTokenId: "unknown-token"))
     }
 
     private func makeStakingData(
-        tokenSlug: String = MYCOIN_SLUG,
+        tokenId: String = MYCOIN_TOKEN_ID,
         balance: BigInt,
         unclaimedRewards: BigInt,
         unstakeRequestAmount: BigInt? = nil,
         annualYield: Double
     ) -> MStakingData {
-        let stateId = tokenSlug == TON_USDE_SLUG ? "ethena" : MYCOIN_STAKING_POOL
+        let stateId = tokenId == TON_USDE_TOKEN_ID ? "ethena" : MYCOIN_STAKING_POOL
         let state = ApiStakingState.jetton(ApiStakingStateJetton(
             id: stateId,
-            tokenSlug: tokenSlug,
+            tokenId: tokenId,
             annualYield: MDouble(annualYield),
             yieldType: .apy,
             balance: balance,

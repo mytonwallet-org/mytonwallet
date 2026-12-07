@@ -24,7 +24,7 @@ struct TokenEntityLocalizedNameTests {
     ])
     func subtitlesAvoidRepeatingTheTitleAndNetwork(name: String, symbol: String, network: String, expected: String) {
         guard #available(iOS 18.4, *) else { return }
-        let entity = TokenEntity(tokenSlug: "example", name: name, symbol: symbol, chainRawValue: "eth",
+        let entity = TokenEntity(tokenId: "example", name: name, symbol: symbol, chainRawValue: "ethereum",
                                  chainTitle: network, tokenAddress: nil, decimals: 6, searchableKeywords: [])
         #expect(entity.attributeSet.contentDescription == expected)
     }
@@ -45,13 +45,13 @@ struct TokenEntityLocalizedNameTests {
     @Test
     func tokenQueriesSupportNamesSymbolsMultiwordAndTyposWithoutAPrice() {
         let solana = ApiChain.solana.nativeToken
-        let ethereumUSDT = ApiToken(slug: "eth-usdt", name: "Tether USD", symbol: "USDT", decimals: 6, chain: .ethereum)
-        let tonUSDT = ApiToken(slug: "ton-usdt", name: "Tether USD", symbol: "USDT", decimals: 6, chain: .ton)
+        let ethereumUSDT = ApiToken(tokenId: "eth-usdt", name: "Tether USD", symbol: "USDT", decimals: 6, chain: .ethereum)
+        let tonUSDT = ApiToken(tokenId: "ton-usdt", name: "Tether USD", symbol: "USDT", decimals: 6, chain: .ton)
         let tokens = [solana, ethereumUSDT, tonUSDT]
         for query in ["solana", "SOL", "solna"] {
-            #expect(TokenSearchMetadata.matchingTokens(query, tokens: tokens).first?.slug == solana.slug)
+            #expect(TokenSearchMetadata.matchingTokens(query, tokens: tokens).first?.tokenId == solana.tokenId)
         }
-        #expect(TokenSearchMetadata.matchingTokens("eth usdt", tokens: tokens).first?.slug == ethereumUSDT.slug)
+        #expect(TokenSearchMetadata.matchingTokens("eth usdt", tokens: tokens).first?.tokenId == ethereumUSDT.tokenId)
     }
 
     @Test
@@ -59,7 +59,7 @@ struct TokenEntityLocalizedNameTests {
         guard #available(iOS 18.4, *) else { return }
 
         let token = ApiToken(
-            slug: "usdt",
+            tokenId: "usdt",
             name: "Tether USD",
             localizedName: "تتر",
             symbol: "USDT",
@@ -78,7 +78,7 @@ struct TokenEntityLocalizedNameTests {
     @Test
     func coldMetadataPreservesAliasesAndExactContractMatching() throws {
         guard #available(iOS 18.4, *) else { return }
-        let token = ApiToken(slug: "ethereum-example", name: "Example", localizedName: "مثال", symbol: "EX", decimals: 6,
+        let token = ApiToken(tokenId: "ethereum-example", name: "Example", localizedName: "مثال", symbol: "EX", decimals: 6,
                              chain: .ethereum, tokenAddress: "0x123456789abcdef", keywords: ["alias"])
         let entity = try JSONDecoder().decode(TokenEntity.self, from: JSONEncoder().encode(TokenEntity(token: token)))
         for query in ["مثال", "alias", "EX ethereum", "0x123456789abcdef"] {

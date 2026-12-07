@@ -125,16 +125,22 @@ describe('getViewAccountUrl', () => {
 
 describe('getViewTokenUrl', () => {
   it('should address a token by its chain and contract address', () => {
-    expect(getViewTokenUrl({ chain: 'ton', slug: 'ton-eqaisixsrb', tokenAddress: TEST_TON_ADDRESS }))
+    expect(
+      getViewTokenUrl({
+        chain: 'ton', tokenId: 'ton:EQAIsixsrb93f9kDyplo_bK5OdgW5r0WCcIJZdGOUG1B282S', tokenAddress: TEST_TON_ADDRESS,
+      }),
+    )
       .toBe(`https://my.tt/token/ton/${TEST_TON_ADDRESS}`);
   });
 
-  it('should address a native coin by its slug', () => {
-    expect(getViewTokenUrl({ chain: 'ton', slug: 'toncoin' })).toBe('https://my.tt/token/toncoin');
+  it('should address a native coin by its tokenId', () => {
+    expect(getViewTokenUrl({ chain: 'ton', tokenId: 'ton:native' })).toBe('https://my.tt/token/ton:native');
   });
 
   it('should add the testnet parameter', () => {
-    expect(getViewTokenUrl({ chain: 'ton', slug: 'toncoin' }, true)).toBe('https://my.tt/token/toncoin?testnet=true');
+    expect(getViewTokenUrl({ chain: 'ton', tokenId: 'ton:native' }, true)).toBe(
+      'https://my.tt/token/ton:native?testnet=true',
+    );
   });
 });
 

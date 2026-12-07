@@ -1,5 +1,6 @@
 import type {
   ApiPerpsActivityHistory,
+  ApiPerpsDepositAsset,
   ApiPerpsFill,
   ApiPerpsGetAssetsResult,
   ApiPerpsListedAsset,
@@ -302,6 +303,21 @@ export function setPerpsTrade(global: GlobalState, trade: PerpsTradeState): Glob
   return updatePerps(global, { trade });
 }
 
+/** Replaces the Near Intents deposit list. A selected token that left the list returns the form to the wallet. */
+export function setPerpsDepositAssets(global: GlobalState, assets: ApiPerpsDepositAsset[]): GlobalState {
+  const selected = global.perps.trade?.depositTokenId;
+  const keepsSelection = !selected || assets.some((asset) => asset.tokenId === selected);
+
+  if (keepsSelection && global.perps.depositAssets && areDeepEqual(global.perps.depositAssets, assets)) {
+    return global;
+  }
+
+  const next = updatePerps(global, { depositAssets: assets });
+  if (keepsSelection || !next.perps.trade) return next;
+
+  return updatePerpsTrade(next, { depositTokenId: undefined });
+}
+
 export function clearPerpsTrade(global: GlobalState): GlobalState {
   return global.perps.trade ? updatePerps(global, { trade: undefined }) : global;
 }
@@ -419,7 +435,12 @@ export function updatePerpsOperation(global: GlobalState, operation: ApiPerpsOpe
     [operation.id]: operation,
   };
   const resolved = Object.values(operations)
-    .filter((value) => value.state === 'completed' || value.state === 'failed' || value.acknowledgedAt !== undefined)
+    .filter((value) =>
+      value.state === 'completed'
+      || value.state === 'failed'
+      || value.state === 'unknown'
+      || value.acknowledgedAt !== undefined,
+    )
     .sort((a, b) => b.createdAt - a.createdAt);
   for (const value of resolved.slice(20)) delete operations[value.id];
 

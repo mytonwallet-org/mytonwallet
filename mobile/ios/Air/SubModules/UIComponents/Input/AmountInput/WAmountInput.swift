@@ -21,6 +21,9 @@ public class WAmountInput: UITextField {
         }
     }
     
+    /// Typing or pasting that would make the amount greater is rejected; deleting is not
+    public var maximumValue: BigInt?
+
     public var integerFont: UIFont? = nil
     public var fractionFont: UIFont? = nil
     public var error = false
@@ -165,7 +168,7 @@ extension WAmountInput: UITextFieldDelegate {
 
         let replacementContainsSeparator = convertedInput.contains { $0 == "." || $0 == "," }
         let existingTextOutsideEditedRange = (currentText as NSString).replacingCharacters(in: range, with: "")
-        if replacementContainsSeparator && existingTextOutsideEditedRange.contains(".") {
+        if replacementContainsSeparator && (maximumFractionDigits == 0 || existingTextOutsideEditedRange.contains(".")) {
             changed()
             return false
         }
@@ -180,6 +183,10 @@ extension WAmountInput: UITextFieldDelegate {
             if afterDecimalsCount > maximumFractionDigits {
                 return false // can't have more digits after . !!
             }
+        }
+        if !string.isEmpty, let maximumValue,
+           normalizedAmountValue(newString, digits: maximumFractionDigits) > maximumValue {
+            return false
         }
 
         if newString.isEmpty {

@@ -7,7 +7,9 @@ import WalletContext
 enum AgentSkeletonReveal {
     enum Row {
         case line
-        case bubble(isOutgoing: Bool)
+        case bubble
+        /// Fades in at once, in place of an answer's lines if it stands for one
+        case fade
     }
 
     static let duration: CFTimeInterval = 0.36
@@ -21,7 +23,7 @@ enum AgentSkeletonReveal {
         collectionView.layoutIfNeeded()
         let curve = AgentComposerMetrics.makeTelegramCurve()
         let now = CACurrentMediaTime()
-        var remaining = placeholders.sorted { $0.frame.minY > $1.frame.minY }
+        var remaining = placeholders.filter(\.isOutgoing).sorted { $0.frame.minY > $1.frame.minY }
         var sourceTop = collectionView.bounds.maxY - collectionView.adjustedContentInset.bottom
         var targetTop = collectionView.bounds.minY
         for cell in collectionView.visibleCells.sorted(by: { $0.frame.maxY > $1.frame.maxY }) {
@@ -29,22 +31,20 @@ enum AgentSkeletonReveal {
             switch kind {
             case .line:
                 fadeContents(of: cell, now: now, delay: duration)
-            case .bubble(let isOutgoing):
-                let targetView = (cell as? AgentMessageCell)?.skeletonRevealView
-                    ?? (cell as? AgentNewsPostCell)?.newsView.bubbleView
-                    ?? (cell as? AgentNewsFeedCardCell)?.newsView.bubbleView
-                    ?? (cell as? AgentNewsDigestCardCell)?.bubbleView
-                    ?? cell.contentView
+            case .fade:
+                fadeContents(of: cell, now: now, delay: 0)
+            case .bubble:
+                let targetView = (cell as? AgentMessageCell)?.skeletonRevealView ?? cell.contentView
                 let target = targetView.convert(targetView.bounds, to: collectionView)
                 guard target.width > 0, target.height > 0 else { continue }
                 let source: CGRect
                 if !remaining.isEmpty {
-                    // Two consecutive answers must not exchange places to match the placeholder's sender.
+                    // Take the user's bubble placeholders in visual order, even when the messages don't alternate.
                     source = collectionView.convert(remaining.removeFirst().frame, from: nil)
                 } else {
                     let width = min(target.width, collectionView.bounds.width * 0.86)
                     source = CGRect(
-                        x: isOutgoing != isRightToLeft ? collectionView.bounds.maxX - 16 - width : 16,
+                        x: isRightToLeft ? 16 : collectionView.bounds.maxX - 16 - width,
                         y: sourceTop - 184, width: width, height: 184
                     )
                 }
@@ -70,7 +70,8 @@ enum AgentSkeletonReveal {
             }
         }
 
-        // Surplus loading rows move out above the real column, instead of lying beneath growing answers.
+        // Surplus loading bubbles move out above the real column, instead of lying beneath growing answers. Surplus
+        // answers' lines go with the skeleton.
         for placeholder in remaining {
             let source = collectionView.convert(placeholder.frame, from: nil)
             let target = CGRect(x: source.minX, y: targetTop - AgentVCLayout.rowSpacing - source.height,
@@ -79,8 +80,7 @@ enum AgentSkeletonReveal {
             let bubble = AgentBubbleBackgroundView()
             bubble.translatesAutoresizingMaskIntoConstraints = true
             bubble.isUserInteractionEnabled = false
-            bubble.configure(direction: placeholder.isOutgoing ? .outgoing : .incoming,
-                             fillColor: .air.agentBubbleFill, showsTail: true)
+            bubble.configure(direction: .outgoing, fillColor: .air.agentBubbleFill, showsTail: true)
             bubble.frame = target
             collectionView.addSubview(bubble)
             bubble.layoutIfNeeded()

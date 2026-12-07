@@ -10,8 +10,8 @@ jest.mock('../api/storages/extension', () => ({
 
 it('configures extension storage before the first popup initializes the API', async () => {
   jest.resetModules();
-  const previousStorageGlobals = Reflect.get(globalThis, '__mtwStorageGlobals');
-  Reflect.deleteProperty(globalThis, '__mtwStorageGlobals');
+  const previousStorageGlobals = Reflect.get(globalThis, '__mwStorageGlobals');
+  Reflect.deleteProperty(globalThis, '__mwStorageGlobals');
 
   try {
     const { default: extensionStorage } = await import('../api/storages/extension');
@@ -25,9 +25,9 @@ it('configures extension storage before the first popup initializes the API', as
     expect(extensionStorage.clear).not.toHaveBeenCalled();
   } finally {
     if (previousStorageGlobals === undefined) {
-      Reflect.deleteProperty(globalThis, '__mtwStorageGlobals');
+      Reflect.deleteProperty(globalThis, '__mwStorageGlobals');
     } else {
-      Reflect.set(globalThis, '__mtwStorageGlobals', previousStorageGlobals);
+      Reflect.set(globalThis, '__mwStorageGlobals', previousStorageGlobals);
     }
   }
 });

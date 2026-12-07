@@ -8,7 +8,7 @@ import { STARS_SYMBOL, TOKEN_CUSTOM_STYLES } from '../../config';
 import buildClassName from '../../util/buildClassName';
 import { toDecimal } from '../../util/decimals';
 import { formatCurrency } from '../../util/formatNumber';
-import { findNativeToken, getChainBySlug } from '../../util/tokens';
+import { findNativeToken, getChainByTokenId } from '../../util/tokens';
 
 import styles from './Fee.module.scss';
 
@@ -19,17 +19,17 @@ const PRECISION_PREFIX: Record<FeePrecision, string> = {
   lessThan: '<\u202F',
 };
 const STARS_TOKEN: FeeToken = {
-  slug: '__stars__',
+  tokenId: '__stars__',
   symbol: STARS_SYMBOL,
   decimals: 0,
 };
 const UNKNOWN_TOKEN: FeeToken = {
-  slug: '__unknown__',
+  tokenId: '__unknown__',
   symbol: '',
   decimals: 0,
 };
 
-export type FeeToken = Pick<ApiToken, 'slug' | 'symbol' | 'decimals'>;
+export type FeeToken = Pick<ApiToken, 'tokenId' | 'symbol' | 'decimals'>;
 
 type FeeListTerm = {
   tokenType: keyof FeeTerms;
@@ -58,7 +58,7 @@ function Fee({
   termClassName,
   symbolClassName,
 }: OwnProps) {
-  const nativeToken = findNativeToken(getChainBySlug(token.slug)) ?? UNKNOWN_TOKEN;
+  const nativeToken = findNativeToken(getChainByTokenId(token.tokenId)) ?? UNKNOWN_TOKEN;
   const content: TeactNode[] = [PRECISION_PREFIX[precision]];
 
   convertTermsObjectToList(terms).forEach(({ tokenType, amount }, index) => {
@@ -67,7 +67,7 @@ function Fee({
     }
 
     const currentToken = tokenType === 'stars' ? STARS_TOKEN : tokenType === 'native' ? nativeToken : token;
-    const icon = shouldPreferIcons ? TOKEN_CUSTOM_STYLES[currentToken.slug]?.fontIcon : undefined;
+    const icon = shouldPreferIcons ? TOKEN_CUSTOM_STYLES[currentToken.tokenId]?.fontIcon : undefined;
 
     if (typeof amount === 'bigint') {
       amount = toDecimal(amount, currentToken.decimals);

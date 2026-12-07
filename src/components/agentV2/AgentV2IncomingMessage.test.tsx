@@ -1,7 +1,6 @@
 import React from '../../lib/teact/teact';
 import TeactDOM from '../../lib/teact/teact-dom';
 
-import type { AgentV2LiveAction } from '../../api/agentV2/protocol/types';
 import type { AgentMessage } from '../../global/types';
 
 import { pause, waitFor } from '../../util/schedulers';
@@ -232,47 +231,6 @@ describe('AgentV2IncomingMessage', () => {
     renderAnswer(false);
     await pause(250);
     expect(root.querySelector('[data-agent-followup-id]')).toBeNull();
-  });
-
-  it('takes the tail away while suggestions hang from the answer and gives it back once they go', async () => {
-    const action = { id: 'send', kind: 'send', title: 'Review transfer' } as AgentV2LiveAction;
-    function renderAnswer(props: { isLatest?: boolean; areFollowupsHeld?: boolean; hasActions?: boolean } = {}) {
-      const { isLatest = true, areFollowupsHeld = false, hasActions = false } = props;
-      TeactDOM.render(
-        <MessageBubble
-          message={{ ...message(), ...(hasActions && { actions: [action] }) }}
-          isDisabled={false}
-          isLatest={isLatest}
-          areFollowupsHeld={areFollowupsHeld}
-        />,
-        root,
-      );
-    }
-    const getIsTailless = () => root.querySelector('.bubble.incoming')!.classList.contains('tailless');
-
-    renderAnswer();
-    await pause(20);
-    expect(root.querySelector('[data-agent-followup-id]')).not.toBeNull();
-    expect(getIsTailless()).toBe(true);
-
-    // A tapped suggestion starts a run, which takes the suggestions away before the question comes
-    renderAnswer({ areFollowupsHeld: true });
-    await pause(20);
-    expect(getIsTailless()).toBe(false);
-
-    renderAnswer();
-    await pause(20);
-    expect(getIsTailless()).toBe(true);
-
-    // A new question takes them away as well
-    renderAnswer({ isLatest: false });
-    await pause(20);
-    expect(getIsTailless()).toBe(false);
-
-    // Action buttons hang from the bubble's body and leave the tail in place
-    renderAnswer({ hasActions: true });
-    await pause(20);
-    expect(getIsTailless()).toBe(false);
   });
 
   it('shows inactive suggestions as pressable ones, which a press does not send until they are active', async () => {

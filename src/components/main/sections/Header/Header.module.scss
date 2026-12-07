@@ -1,160 +1,26 @@
-@use "../../../../styles/mixins";
-
-@use "../../../../styles/scssVariables" as v;
-
-$landscapeActionsGap: 0.75rem;
-// Matches the width of `.button` in `actionButtons/Buttons.module.scss`
-$landscapeActionsButtonWidth: 1.5rem;
-
 .header {
+  position: relative;
   z-index: var(--z-header);
 
-  @include mixins.respond-below(xs) {
-    position: fixed;
-    top: 0;
-    inset-inline-start: 0;
-    width: 100%;
-
-    &::before {
-      content: '';
-
-      position: absolute;
-      top: 0;
-      bottom: 0;
-      inset-inline-start: 0;
-
-      width: 100%;
-
-      @include mixins.transition('background-color 300ms ease-out');
-    }
-
-    :global(html.is-electron) & {
-      top: var(--electron-header-height);
-    }
-
-    @include mixins.separatorBottom();
-
-    &::after {
-      opacity: 0;
-
-      @include mixins.transition('opacity 200ms');
-    }
-
-    &.isScrolled {
-      &::before {
-        background-color: var(--color-background-tab-bar);
-        backdrop-filter: var(--filter-blur-bar);
-      }
-
-      &::after {
-        opacity: 1;
-      }
-    }
-
-    // Fix for Opera, dead zone of 37 pixels in extension window on Windows
-    :global(html.is-windows.is-opera.is-extension) & {
-      padding-top: 1.875rem;
-    }
-  }
-
-  @include mixins.respond-above(xs) {
-    position: relative;
-    margin-bottom: 0.75rem;
-    border-radius: var(--border-radius-default);
-    background-color: var(--color-background-first);
-  }
-}
-
-.headerInner {
-  position: relative;
-
-  max-width: v.$portraitContentMaxWidth;
-  height: calc(#{v.$portraitHeaderHeight} + var(--safe-area-top, 0px));
-  margin: 0 auto;
-  padding-top: var(--safe-area-top);
-
-  @include mixins.respond-above(xs) {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-
-    height: auto;
-    padding: 0 0.8125rem;
-  }
-}
-
-.withActions {
-  justify-content: space-between;
-}
-
-.landscapeActions {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr minmax(0, auto) 1fr;
   flex-shrink: 0;
-  gap: $landscapeActionsGap;
+  gap: 0.5rem;
   align-items: center;
-  justify-content: flex-start;
 
-  height: $landscapeActionsButtonWidth;
+  margin-bottom: 0.75rem;
+  padding: 0 1rem;
+  border-radius: var(--border-radius-default);
+
+  background-color: var(--color-background-first);
 }
 
-.landscapeActionsEnd {
-  justify-content: flex-end;
-}
-
-.landscapeActionsButtons1 {
-  width: $landscapeActionsButtonWidth;
-}
-
-.landscapeActionsButtons2 {
-  width: calc($landscapeActionsButtonWidth * 2 + $landscapeActionsGap);
-}
-
-.landscapeActionsButtons3 {
-  width: calc($landscapeActionsButtonWidth * 3 + $landscapeActionsGap * 2);
-}
-
-.portraitActionsRight {
-  position: absolute;
-  z-index: 1;
-  top: calc(0.75rem + var(--safe-area-top, 0px));
-  inset-inline-end: calc(1rem + var(--safe-area-inline-end, 0px));
-
+.actions {
   display: flex;
   gap: 1rem;
   align-items: center;
-
-  width: fit-content;
-  height: 1.5rem;
 }
 
-.openLink {
-  display: inline-flex;
-  gap: 0.375rem;
-  align-items: center;
-
-  height: 2rem;
-  padding-block: 0;
-  padding-inline: 0.5rem 0.75rem;
-  border-radius: var(--border-radius-default);
-
-  font-size: 1rem;
-  font-weight: 700;
-  line-height: 2rem;
-  color: var(--color-accent-button-text);
-  text-decoration: none !important;
-
-  background-color: var(--color-accent-button-background);
-
-  &:hover,
-  &:focus-visible {
-    color: var(--color-accent-button-text-hover);
-    background: var(--color-accent-button-background-hover);
-  }
-
-  @include mixins.transition('color 200ms, background-color 200ms');
-}
-
-.mtLogo {
-  width: 1.25rem;
-  height: 1.25rem;
+.actionsEnd {
+  justify-content: flex-end;
 }

@@ -31,6 +31,7 @@ struct ContextMenuRowPresentation {
     let accessory: Accessory
     var accessibilityIdentifier: String? = nil
     var animatedIcon: ContextMenuAnimatedIconProvider? = nil
+    var trailingToggle: ContextMenuRowToggle? = nil
 }
 
 final class ContextMenuScrollView: UIScrollView {
@@ -217,6 +218,17 @@ final class ContextMenuRowView: UIControl {
     private let animatedIconView: (any ContextMenuAnimatedIconView)?
     private let badgeView = UIImageView()
     private let accessoryView = UIImageView()
+    private let toggleButton = UIButton(type: .custom)
+    private var isToggleOn: Bool
+    /// Whether the row takes touches itself rather than through the page's selection. A row with a switch keeps
+    /// taking them on the switch.
+    private var isDirectInteractionEnabled = true
+
+    private static let toggleWidth: CGFloat = 36.0
+    private static let toggleSpacing: CGFloat = 4.0
+    /// How far a switch's touch area reaches past its glyph
+    private static let toggleHitOutset: CGFloat = 6.0
+    private static let offAlpha: CGFloat = 0.45
 
     init(
         presentation: ContextMenuRowPresentation,
@@ -227,6 +239,7 @@ final class ContextMenuRowView: UIControl {
         self.style = style
         self.sourceUserInterfaceLayoutDirection = sourceUserInterfaceLayoutDirection
         self.animatedIconView = presentation.icon?.resolvedImage == nil ? nil : presentation.animatedIcon?()
+        self.isToggleOn = presentation.trailingToggle?.isOn ?? true
 
         super.init(frame: .zero)
 
@@ -261,6 +274,13 @@ final class ContextMenuRowView: UIControl {
         }
         self.addSubview(self.badgeView)
         self.addSubview(self.accessoryView)
+        if presentation.trailingToggle != nil {
+            // The label names what a tap does, so the selected state would contradict it
+            self.toggleButton.accessibilityTraits = .button
+            self.toggleButton.addTarget(self, action: #selector(self.toggleTapped), for: .touchUpInside)
+            self.addSubview(self.toggleButton)
+            self.updateToggle()
+        }
 
         self.titleLabel.text = presentation.title
         self.subtitleLabel.text = presentation.subtitle
@@ -292,14 +312,62 @@ final class ContextMenuRowView: UIControl {
 
     override var isHighlighted: Bool {
         didSet {
-            let alpha: CGFloat = self.presentation.isEnabled ? (self.isHighlighted ? 0.82 : 1.0) : 0.5
-            self.titleLabel.alpha = alpha
-            self.subtitleLabel.alpha = alpha
-            self.iconView.alpha = alpha
-            self.animatedIconView?.alpha = alpha
-            self.badgeView.alpha = alpha
-            self.accessoryView.alpha = alpha
+            self.updateContentAlpha()
         }
+    }
+
+    private func updateContentAlpha() {
+        var alpha: CGFloat = self.presentation.isEnabled ? (self.isHighlighted ? 0.82 : 1.0) : 0.5
+        if !self.isToggleOn {
+            alpha *= Self.offAlpha
+        }
+        self.titleLabel.alpha = alpha
+        self.subtitleLabel.alpha = alpha
+        self.iconView.alpha = alpha
+        self.animatedIconView?.alpha = alpha
+        self.badgeView.alpha = alpha
+        self.accessoryView.alpha = alpha
+    }
+
+    /// Whether `point`, in the row's coordinates, falls on the row's switch
+    func checkPointOnToggle(_ point: CGPoint) -> Bool {
+        self.presentation.trailingToggle != nil
+            && self.toggleButton.frame.insetBy(dx: -Self.toggleHitOutset, dy: -Self.toggleHitOutset).contains(point)
+    }
+
+    /// A row with a switch keeps taking touches on the switch while the page's selection takes the rest
+    func setDirectInteractionEnabled(_ isEnabled: Bool) {
+        self.isDirectInteractionEnabled = isEnabled
+        self.isUserInteractionEnabled = isEnabled || self.presentation.trailingToggle != nil
+    }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if self.checkPointOnToggle(point), !self.isHidden, self.alpha > 0.01, self.isUserInteractionEnabled {
+            return self.toggleButton
+        }
+        return self.isDirectInteractionEnabled ? super.hitTest(point, with: event) : nil
+    }
+
+    @objc private func toggleTapped() {
+        guard let toggle = self.presentation.trailingToggle, toggle.onChange(!self.isToggleOn) else {
+            return
+        }
+        self.isToggleOn.toggle()
+        ContextMenuHaptics.playSelectionChange()
+        UIView.animate(withDuration: 0.2, delay: 0.0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+            self.updateToggle()
+        }
+    }
+
+    private func updateToggle() {
+        guard let toggle = self.presentation.trailingToggle else {
+            return
+        }
+        let icon = self.isToggleOn ? toggle.onIcon : toggle.offIcon
+        self.toggleButton.setImage(icon?.resolvedImage?.withRenderingMode(.alwaysTemplate), for: .normal)
+        self.toggleButton.isSelected = self.isToggleOn
+        self.toggleButton.accessibilityLabel = self.isToggleOn ? toggle.onAccessibilityLabel : toggle.offAccessibilityLabel
+        self.updateContentAlpha()
     }
 
     func measuredSize(maxWidth: CGFloat) -> CGSize {
@@ -343,12 +411,19 @@ final class ContextMenuRowView: UIControl {
         self.animatedIconView?.frame = self.iconView.frame
 
         let accessorySize = CGSize(width: 13.0, height: 13.0)
+        let toggleSpan = self.presentation.trailingToggle == nil ? 0.0 : Self.toggleWidth + Self.toggleSpacing
+        if self.presentation.trailingToggle != nil {
+            let toggleX = isRightToLeft
+                ? self.style.rowSideInset - Self.toggleSpacing
+                : size.width - self.style.rowSideInset + Self.toggleSpacing - Self.toggleWidth
+            self.toggleButton.frame = CGRect(x: toggleX, y: 0.0, width: Self.toggleWidth, height: size.height)
+        }
         let textFrame: CGRect
         if isRightToLeft {
             let titleRight = self.reservesIconSpace
                 ? size.width - self.style.iconSideInset - self.reservedIconWidth - self.style.iconSpacing
                 : size.width - self.style.plainTitleSideInset
-            var leftLimit = self.style.rowSideInset
+            var leftLimit = self.style.rowSideInset + toggleSpan
             if self.presentation.accessory == .disclosure {
                 self.accessoryView.frame = CGRect(
                     x: self.style.rowSideInset,
@@ -377,7 +452,7 @@ final class ContextMenuRowView: UIControl {
             let titleX = self.reservesIconSpace
                 ? (self.style.iconSideInset + self.reservedIconWidth + self.style.iconSpacing)
                 : self.style.plainTitleSideInset
-            var rightLimit = size.width - self.style.rowSideInset
+            var rightLimit = size.width - self.style.rowSideInset - toggleSpan
             if self.presentation.accessory == .disclosure {
                 self.accessoryView.frame = CGRect(
                     x: size.width - self.style.rowSideInset - accessorySize.width,
@@ -432,6 +507,7 @@ final class ContextMenuRowView: UIControl {
         self.iconView.tintColor = primaryColor
         self.animatedIconView?.tintColor = primaryColor
         self.accessoryView.tintColor = ContextMenuVisuals.secondaryTextColor(for: self.traitCollection)
+        self.toggleButton.tintColor = ContextMenuVisuals.secondaryTextColor(for: self.traitCollection)
     }
 
     func playIconAnimation() {
@@ -457,6 +533,10 @@ final class ContextMenuRowView: UIControl {
 
         if let badgeImage = self.badgeView.image {
             width += badgeImage.size.width + 8.0
+        }
+
+        if self.presentation.trailingToggle != nil {
+            width += Self.toggleWidth + Self.toggleSpacing
         }
 
         if self.presentation.accessory == .disclosure {

@@ -1,6 +1,8 @@
 import { getActions } from '../../../global';
 
-import usePerpsPolling, { PERPS_REFRESH_INTERVAL } from './usePerpsPolling';
+import { PERPS_REFRESH_INTERVAL } from '../helpers/perpsRefresh';
+
+import usePolling from '../../../hooks/usePolling';
 
 /**
  * Refreshes the positions of the current account while a screen shows them and the app is in the foreground.
@@ -14,7 +16,7 @@ import usePerpsPolling, { PERPS_REFRESH_INTERVAL } from './usePerpsPolling';
 export default function usePerpsSnapshotPolling(isActive?: boolean, shouldLoadOnce?: boolean, accountId?: string) {
   const { loadPerpsSnapshot } = getActions();
 
-  usePerpsPolling(
+  usePolling(
     loadPerpsSnapshot,
     isActive,
     shouldLoadOnce ? undefined : PERPS_REFRESH_INTERVAL,

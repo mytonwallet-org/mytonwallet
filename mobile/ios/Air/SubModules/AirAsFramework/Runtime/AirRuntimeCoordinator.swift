@@ -5,6 +5,9 @@ import UIDapp
 import UIInAppBrowser
 import UIComponents
 import UIAgent
+#if DEBUG
+import UIQRScan
+#endif
 import UniversalSearchFeature
 import WalletContext
 import WalletCore
@@ -26,6 +29,7 @@ final class AirRuntimeCoordinator: NSObject {
     private var startupImportError: Error?
 
     #if DEBUG
+    private var isProviderTermsResetPending = false
     @AppStorage("debug_displayLogOverlay") private var displayLogOverlayEnabled = false
     #endif
 
@@ -52,8 +56,11 @@ final class AirRuntimeCoordinator: NSObject {
         StartupTrace.mark("splash.inAppBrowserSupport.start")
         Api.prepare(on: RootStateCoordinator.shared.rootHostViewController)
         StartupTrace.mark("splash.api.prepare")
+        OperationsActivityController.shared.start()
+        OperationResultToasts.shared.start()
         #if DEBUG
         setDisplayLogOverlayEnabled(displayLogOverlayEnabled)
+        DemoBubble.start()
         #endif
     }
 
@@ -169,16 +176,16 @@ final class AirRuntimeCoordinator: NSObject {
             Task {
                 await openReceive(accountId: accountId, chain: chain)
             }
-        case let .openToken(accountId, tokenSlug):
+        case let .openToken(accountId, tokenId):
             Task {
-                await openToken(accountId: accountId, tokenSlug: tokenSlug)
+                await openToken(accountId: accountId, tokenId: tokenId)
             }
-        case let .sendToken(accountId, recipient, tokenSlug, amount, comment):
+        case let .sendToken(accountId, recipient, tokenId, amount, comment):
             Task {
                 await sendToken(
                     accountId: accountId,
                     recipient: recipient,
-                    tokenSlug: tokenSlug,
+                    tokenId: tokenId,
                     amount: amount,
                     comment: comment
                 )
@@ -206,11 +213,11 @@ final class AirRuntimeCoordinator: NSObject {
         AppActions.showReceive(accountContext: AccountContext(source: .current), chain: chain)
     }
 
-    private func openToken(accountId: String?, tokenSlug: String) async {
+    private func openToken(accountId: String?, tokenId: String) async {
         guard await activateAccountIfNeeded(accountId: accountId) != nil else { return }
-        var token = TokenStore.getToken(slug: tokenSlug) ?? ApiChain.allCases.first(where: { $0.nativeToken.slug == tokenSlug })?.nativeToken
+        var token = TokenStore.getToken(tokenId: tokenId) ?? ApiChain.allCases.first(where: { $0.nativeToken.tokenId == tokenId })?.nativeToken
         if token == nil, #available(iOS 18.4, *) {
-            token = await TokenSpotlightStore.shared.entities().first { $0.id == tokenSlug }?.apiTokenFallback
+            token = await TokenSpotlightStore.shared.entities().first { $0.id == tokenId }?.apiTokenFallback
         }
         guard let token else { return }
         AppActions.showToken(accountSource: .current, token: token, isInModal: false)
@@ -219,7 +226,7 @@ final class AirRuntimeCoordinator: NSObject {
     private func sendToken(
         accountId: String?,
         recipient: AirSendTokenRecipient?,
-        tokenSlug: String?,
+        tokenId: String?,
         amount: Double?,
         comment: String?
     ) async {
@@ -228,8 +235,8 @@ final class AirRuntimeCoordinator: NSObject {
         let accountContext = accountId == nil
             ? AccountContext(source: .current)
             : AccountContext(accountId: account.id)
-        let selectedToken = tokenSlug
-            .flatMap(TokenStore.getToken(slug:))
+        let selectedToken = tokenId
+            .flatMap(TokenStore.getToken(tokenId:))
             .flatMap { account.supports(chain: $0.chain) ? $0 : nil }
         let recipientToken = tokenForRecipient(recipient, senderAccount: account, selectedToken: selectedToken, accountContext: accountContext)
         let amountToken = selectedToken ?? amount.flatMap { _ in bestToken(accountContext: accountContext) }
@@ -244,7 +251,7 @@ final class AirRuntimeCoordinator: NSObject {
             prefilledValues: SendPrefilledValues(
                 address: address,
                 amount: amountValue,
-                token: prefilledToken?.slug,
+                token: prefilledToken?.tokenId,
                 commentOrMemo: comment?.nilIfEmpty
             )
         )
@@ -327,12 +334,12 @@ final class AirRuntimeCoordinator: NSObject {
 
     private func bestToken(accountContext: AccountContext) -> ApiToken? {
         let account = accountContext.account
-        let tokenSlug = accountContext.walletTokenPresentation.visible
+        let tokenId = accountContext.walletTokenPresentation.visible
             .first(where: { !$0.isStaking })?
-            .tokenSlug
-            ?? ApiToken.defaultSlugs(forNetwork: account.network, account: account).first
-            ?? TONCOIN_SLUG
-        return TokenStore.getToken(slug: tokenSlug)
+            .tokenId
+            ?? ApiToken.defaultTokenIds(forNetwork: account.network, account: account).first
+            ?? TONCOIN_TOKEN_ID
+        return TokenStore.getToken(tokenId: tokenId)
     }
 }
 
@@ -362,6 +369,12 @@ extension AirRuntimeCoordinator: WalletContextDelegate {
         }
         if isReady {
             StartupTrace.markOnce("wallet.ready", details: "source=AirRuntimeCoordinator")
+            #if DEBUG
+            if isProviderTermsResetPending {
+                isProviderTermsResetPending = false
+                AppStorageHelper.resetProviderTerms()
+            }
+            #endif
             flushPendingActionsIfPossible()
             presentStartupImportErrorIfNeeded()
             if !didSchedulePushPermissionRequest {
@@ -416,6 +429,41 @@ extension AirRuntimeCoordinator: DeeplinkNavigator {
             }
             return
         }
+        #if DEBUG
+        if case .e2eResetProviderTerms = deeplink {
+            if source == .generic {
+                // The settings store has no database until the wallet is ready on a cold start.
+                if isWalletReady {
+                    AppStorageHelper.resetProviderTerms()
+                } else {
+                    isProviderTermsResetPending = true
+                }
+            }
+            return
+        }
+        if case .e2eScanResult(let data) = deeplink {
+            if source == .generic {
+                E2EScanInjection.pendingText = data
+            }
+            return
+        }
+        if case .e2eSendToken(let accountReference, let tokenId, let amount, let recipient, let comment) = deeplink {
+            guard source == .generic else { return }
+            // Waits in the queue below until the accounts it may name by index are loaded
+            if isWalletReady, isAppUnlocked {
+                handle(systemAction: .sendToken(
+                    accountId: accountReference.map { resolveE2EAccountId($0) },
+                    recipient: recipient.map {
+                        AirSendTokenRecipient(kind: .rawAddressOrDomain, addressOrDomain: $0, chain: nil, accountId: nil)
+                    },
+                    tokenId: tokenId,
+                    amount: amount,
+                    comment: comment
+                ))
+                return
+            }
+        }
+        #endif
         if let requestLink = deeplink.tonConnectRequestLink {
             TonConnectTrace.record("deeplink \(TonConnectTrace.describeLink(requestLink)) walletReady=\(isWalletReady) unlocked=\(isAppUnlocked)")
         }
@@ -442,7 +490,7 @@ extension AirRuntimeCoordinator: DeeplinkNavigator {
                 AppActions.showSend(accountContext: accountContext, prefilledValues: SendPrefilledValues(
                     address: address,
                     amount: amount,
-                    token: token,
+                    token: token.map(TokenStore.resolveTokenLink),
                     jetton: jetton,
                     commentOrMemo: comment,
                     binaryPayload: binaryPayload,
@@ -457,20 +505,26 @@ extension AirRuntimeCoordinator: DeeplinkNavigator {
 
             case .swap(from: let from, to: let to, amountIn: let amountIn):
                 Task {
-                    await AppActions.showSwap(accountContext: accountContext, defaultSellingToken: from, defaultBuyingToken: to, defaultSellingAmount: amountIn, push: nil)
+                    await AppActions.showSwap(
+                        accountContext: accountContext,
+                        defaultSellingToken: from.map(TokenStore.resolveTokenLink),
+                        defaultBuyingToken: to.map(TokenStore.resolveTokenLink),
+                        defaultSellingAmount: amountIn,
+                        push: nil
+                    )
                 }
 
             case .buyWithCard:
                 AppActions.showBuyWithCard(accountContext: accountContext, chain: nil, push: nil)
 
             case .sellOnCard:
-                AppActions.showSell(accountContext: accountContext, tokenSlug: nil)
+                AppActions.showSell(accountContext: accountContext, tokenId: nil)
 
             case .sell(let cell):
                 handleSell(cell)
 
             case .stake:
-                AppActions.showEarn(accountContext: accountContext, tokenSlug: nil)
+                AppActions.showEarn(accountContext: accountContext, tokenId: nil)
 
             case .multisend:
                 AppActions.showMultisend()
@@ -487,11 +541,11 @@ extension AirRuntimeCoordinator: DeeplinkNavigator {
             case .url(let url, let title, let injectDappConnect):
                 AppActions.openInBrowser(url, title: title, injectDappConnect: injectDappConnect)
 
-            case .send(chain: _, address: let address, amount: let amount, comment: let comment, binaryPayload: let binaryPayload, tokenSlug: let tokenSlug, stateInit: let stateInit):
+            case .send(chain: _, address: let address, amount: let amount, comment: let comment, binaryPayload: let binaryPayload, tokenId: let tokenId, stateInit: let stateInit):
                 AppActions.showSend(accountContext: accountContext, prefilledValues: SendPrefilledValues(
                     address: address,
                     amount: amount,
-                    token: tokenSlug,
+                    token: tokenId.map(TokenStore.resolveTokenLink),
                     commentOrMemo: comment,
                     binaryPayload: binaryPayload,
                     stateInit: stateInit,
@@ -510,8 +564,8 @@ extension AirRuntimeCoordinator: DeeplinkNavigator {
                     AppActions.showExplore()
                 }
 
-            case .tokenSlug(slug: let slug):
-                AppActions.showTokenBySlug(slug)
+            case .tokenId(tokenId: let tokenId):
+                AppActions.showTokenByTokenId(TokenStore.resolveTokenLink(tokenId))
 
             case .tokenAddress(chain: let chain, tokenAddress: let tokenAddress):
                 AppActions.showTokenByAddress(chain: chain, tokenAddress: tokenAddress)
@@ -528,7 +582,7 @@ extension AirRuntimeCoordinator: DeeplinkNavigator {
             case .settings(let section):
                 AppActions.showSettings(section: section)
 
-            case .e2eUnlock:
+            case .e2eUnlock, .e2eResetProviderTerms, .e2eScanResult, .e2eSendToken:
                 break
             }
         } else {
@@ -541,6 +595,16 @@ extension AirRuntimeCoordinator: DeeplinkNavigator {
             nextDeeplink = (deeplink, source)
         }
     }
+
+    #if DEBUG
+    private func resolveE2EAccountId(_ reference: String) -> String {
+        let orderedAccountIds = Array(AccountStore.orderedAccountIds)
+        if AccountStore.accountsById[reference] == nil, let index = Int(reference), orderedAccountIds.indices.contains(index) {
+            return orderedAccountIds[index]
+        }
+        return reference
+    }
+    #endif
 
     func handleNotification(_ notification: UNNotification) {
         guard isWalletReady, isAppUnlocked else {
@@ -560,25 +624,25 @@ extension AirRuntimeCoordinator: DeeplinkNavigator {
             return
         }
 
-        var slug: String?
+        var tokenId: String?
         var chain: ApiChain?
         if let normalizedCode = deeplinkSellData.baseCurrencyCode?.lowercased() {
             if normalizedCode == "gram" || normalizedCode == "ton" || normalizedCode == "toncoin" {
-                slug = TONCOIN_SLUG
+                tokenId = TONCOIN_TOKEN_ID
                 chain = .ton
-            } else if let token = TokenStore.getToken(slug: normalizedCode) {
-                slug = token.slug
+            } else if let token = TokenStore.getToken(tokenId: LegacyTokenReference.resolve(normalizedCode)) {
+                tokenId = token.tokenId
                 chain = token.chain
             }
         }
-        guard let slug, let chain else {
+        guard let tokenId, let chain else {
             AppActions.showError(error: DisplayError(text: lang("$unsupported_deeplink_parameter")))
             return
         }
 
         var amount: BigInt?
         if let baseCurrencyAmount = deeplinkSellData.baseCurrencyAmount?.nilIfEmpty,
-           let token = TokenStore.getToken(slug: slug) {
+           let token = TokenStore.getToken(tokenId: tokenId) {
             let parsedAmount = amountValue(baseCurrencyAmount, digits: token.decimals)
             if parsedAmount == 0 {
                 log.error("Unable to parse amount '\(baseCurrencyAmount)'")
@@ -597,13 +661,17 @@ extension AirRuntimeCoordinator: DeeplinkNavigator {
             mode: .sellToMoonpay,
             address: address,
             amount: amount,
-            token: slug,
+            token: tokenId,
             commentOrMemo: depositWalletAddressTag
         ))
     }
 
     @MainActor private func _handleNotification(_ notification: UNNotification) async throws {
         let payload = PushNotificationPayload(userInfo: notification.request.content.userInfo)
+        if let threadId = payload.agentSupportThreadId {
+            AppActions.showAgentThread(threadId: threadId)
+            return
+        }
         let accountId = payload.address.flatMap { address in
             AccountStore.orderedAccounts.first { $0.getAddress(chain: payload.chain) == address }?.id
         }
@@ -622,15 +690,20 @@ extension AirRuntimeCoordinator: DeeplinkNavigator {
         case .jettonTx:
             if payload.chain.isSupported, let txId = payload.txId {
                 AppActions.showAnyAccountTx(accountId: accountId, chain: payload.chain, txId: txId, showError: false)
-            } else if let slug = payload.slug {
+            } else if let tokenId = payload.tokenId {
                 try await AccountStore.activateAccount(accountId: accountId)
-                AppActions.showTokenBySlug(slug)
+                AppActions.showTokenByTokenId(tokenId)
             }
         case .staking:
             if let stakingId = payload.stakingId {
                 try await AccountStore.activateAccount(accountId: accountId)
-                AppActions.showEarn(accountContext: AccountContext(accountId: accountId), tokenSlug: stakingId)
+                AppActions.showEarn(accountContext: AccountContext(accountId: accountId), tokenId: stakingId)
             }
+        case .mfaRecovery:
+            let context = AccountContext(accountId: accountId)
+            guard context.account.type == .mnemonic else { return }
+            try await AccountStore.activateAccount(accountId: accountId)
+            AppActions.showMfaRecovery(accountContext: context)
         case .expiringDns:
             try await AccountStore.activateAccount(accountId: accountId)
             if let domainAddress = payload.domainAddress {

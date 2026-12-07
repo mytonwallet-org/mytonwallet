@@ -125,11 +125,11 @@ public final class AccountContext: Sendable {
     public var stakingData: MStakingData? {
         stakingStore.stakingData(accountId: accountId)
     }
-    public func getStakingTokenPresentation(tokenSlug: String, isStaking: Bool) -> StakingTokenPresentation? {
-        stakingData?.stakingTokenPresentation(tokenSlug: tokenSlug, isStaking: isStaking)
+    public func getStakingTokenPresentation(tokenId: String, isStaking: Bool) -> StakingTokenPresentation? {
+        stakingData?.stakingTokenPresentation(tokenId: tokenId, isStaking: isStaking)
     }
-    public func isEarnAvailable(forTokenSlug tokenSlug: String) -> Bool {
-        account.supportsEarn && stakingData?.isEarnAvailable(forTokenSlug: tokenSlug) == true
+    public func isEarnAvailable(forTokenId tokenId: String) -> Bool {
+        account.supportsEarn && stakingData?.isEarnAvailable(forTokenId: tokenId) == true
     }
     public var savedAddresses: SavedAddresses {
         savedAddressesStore.for(accountId: accountId)

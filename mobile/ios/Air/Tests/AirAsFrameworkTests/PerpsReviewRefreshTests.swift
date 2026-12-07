@@ -16,6 +16,8 @@ import WalletResources
 final class PerpsReviewRefreshTests: XCTestCase {
     private static let accountId = "wallet"
     private static let assetId = "hyperliquid:hl:BTC"
+    private var preparedDrafts: [ApiPerpsDraft] = []
+    private var reviewStore: PerpsStore?
 
     override func invokeTest() {
         withDependencies {
@@ -37,31 +39,70 @@ final class PerpsReviewRefreshTests: XCTestCase {
     }
 
     func testRefreshForTheReviewedPositionAndOperationReplacesTheQuote() async throws {
-        let state = try await confirmExpiredClose(refreshedKind: "close", refreshedAccountId: Self.accountId)
+        let state = try await confirmExpiredClose()
         XCTAssertEqual(state.data.status, .ready)
-        XCTAssertEqual(state.data.notice, lang("PerpsReviewUpdated"))
+        XCTAssertTrue(state.data.arePricesUpdated)
+        XCTAssertEqual(state.data.price, PerpsFormatting.money("2100"))
         XCTAssertTrue(state.canConfirm)
     }
 
     func testRefreshForAnotherOperationKeepsTheReviewedQuote() async throws {
-        let state = try await confirmExpiredClose(refreshedKind: "reduce", refreshedAccountId: Self.accountId)
-        XCTAssertNil(state.data.notice)
+        let state = try await confirmExpiredClose { $0.kind = "reduce" }
+        XCTAssertFalse(state.data.arePricesUpdated)
         XCTAssertEqual(state.data.mode.operation, .close)
-        XCTAssertEqual(state.data.status, .unavailable(lang("PerpsPositionChanged")))
+        XCTAssertEqual(state.data.status, .positionChanged)
         XCTAssertFalse(state.canConfirm)
     }
 
     func testRefreshForAnotherPositionKeepsTheReviewedQuote() async throws {
-        let state = try await confirmExpiredClose(refreshedKind: "close", refreshedAccountId: "other-wallet")
-        XCTAssertNil(state.data.notice)
-        XCTAssertEqual(state.data.positionID, Self.accountId + "/" + Self.assetId)
-        XCTAssertEqual(state.data.status, .unavailable(lang("PerpsPositionChanged")))
+        let state = try await confirmExpiredClose { $0.accountId = "other-wallet" }
+        XCTAssertFalse(state.data.arePricesUpdated)
+        XCTAssertEqual(state.data.price, PerpsFormatting.money("2050"))
+        XCTAssertEqual(state.data.status, .positionChanged)
         XCTAssertFalse(state.canConfirm)
     }
 
-    /// Opens the close review of a position with an expired quote, confirms it and returns the review state
-    /// once the refresh has answered, with the identity of the data the user reviewed.
-    private func confirmExpiredClose(refreshedKind: String, refreshedAccountId: String) async throws
+    func testRefreshAfterThePositionSizeChangesBlocksConfirmation() async throws {
+        let state = try await confirmExpiredClose { $0.previousSize = "0.25" }
+        XCTAssertEqual(state.data.status, .positionChanged)
+        XCTAssertFalse(state.canConfirm)
+    }
+
+    func testAnotherSlippageReviewsTheOrderAgainWithoutTellingThatPricesUpdated() async throws {
+        let state = try await confirmExpiredClose({ $0.slippage = 0.05 }, act: { $0.onSlippageChange(0.05) })
+        XCTAssertEqual(preparedDrafts.map(\.slippage), [nil, 0.05])
+        XCTAssertEqual(state.data.slippage, 0.05)
+        XCTAssertFalse(state.data.arePricesUpdated)
+        XCTAssertEqual(state.data.status, .ready)
+        XCTAssertEqual(reviewStore?.slippage, 0.05)
+    }
+
+    func testAQuoteAskedForEarlierDoesNotReplaceTheOneOfTheLastSlippage() async throws {
+        let state = try await confirmExpiredClose(prepares: 3, delay: { $0.slippage == 0.01 ? .milliseconds(300) : .zero }, act: { state in
+            state.onSlippageChange(0.01)
+            // The first request leaves before the second one is made
+            try await Task.sleep(for: .milliseconds(50))
+            state.onSlippageChange(0.005)
+        })
+        XCTAssertEqual(preparedDrafts.map(\.slippage), [nil, 0.01, 0.005])
+        XCTAssertEqual(state.data.slippage, 0.005)
+        XCTAssertEqual(state.data.status, .ready)
+    }
+
+    func testPositionConflictReportedByTheSDKBlocksTheReview() async throws {
+        let state = try await confirmExpiredClose { _ in
+            throw SdkError.apiReturnedError(error: "PerpsPositionExists", data: nil)
+        }
+        XCTAssertEqual(state.data.status, .positionChanged)
+        XCTAssertFalse(state.canConfirm)
+    }
+
+    /// Opens the close review of a position with an expired quote, confirms it, or does `act` instead, and returns the
+    /// review state once the refresh has answered, with the identity of the data the user reviewed.
+    /// Waits for `prepares` quotes in all, each of which answers after `delay`.
+    private func confirmExpiredClose(_ change: @escaping (inout ApiPerpsQuote) throws -> Void = { _ in }, prepares: Int = 2,
+                                     delay: @escaping (ApiPerpsDraft) -> Duration = { _ in .zero },
+                                     act: @escaping (PerpsOrderReviewState) async throws -> Void = { $0.confirm() }) async throws
         -> PerpsOrderReviewState {
         let db = try DatabaseQueue()
         try makeMigrator().migrate(db)
@@ -73,9 +114,10 @@ final class PerpsReviewRefreshTests: XCTestCase {
 
         let market = try market()
         let snapshot = try snapshot()
-        let initial = try quote(kind: "close", accountId: Self.accountId, expiresAt: 0)
-        let refreshed = try quote(kind: refreshedKind, accountId: refreshedAccountId, expiresAt: 4_000_000_000_000)
+        let initial = try expiredCloseQuote()
         var prepared = 0
+        var answered = 0
+        var drafts: [ApiPerpsDraft] = []
         var client = PerpsClient()
         client.supported = { true }
         client.marketSnapshot = { market }
@@ -85,12 +127,23 @@ final class PerpsReviewRefreshTests: XCTestCase {
         client.assetDetail = { _, _, _ in throw PerpsError.invalidResponse }
         client.prepare = { _, draft in
             prepared += 1
+            drafts.append(draft)
             XCTAssertEqual(draft.close, true)
-            return prepared == 1 ? initial : refreshed
+            defer { answered += 1 }
+            if prepared == 1 { return initial }
+            try await Task.sleep(for: delay(draft))
+            var refreshed = initial
+            refreshed.slippage = draft.slippage ?? initial.slippage
+            refreshed.id = "refreshed"
+            refreshed.markPrice = "2100"
+            refreshed.expiresAt = 4_000_000_000_000
+            try change(&refreshed)
+            return refreshed
         }
         let store = PerpsStore(client: client, load: { [] }, save: { _ in },
                                loadDismissedStatuses: { [] }, saveDismissedStatuses: { _ in })
         await store.refresh(accountId: Self.accountId)
+        reviewStore = store
 
         return try await withDependencies {
             $0.accountStore = accounts
@@ -107,7 +160,7 @@ final class PerpsReviewRefreshTests: XCTestCase {
             let position = try XCTUnwrap(navigation.topViewController as? PerpsPositionVC)
             try await waitUntil(window) { position.viewIfLoaded?.window != nil && navigation.transitionCoordinator == nil }
             let close = try XCTUnwrap(descendants(position.view).compactMap { $0 as? WButton }
-                .first { $0.accessibilityIdentifier == "perps.position.close" })
+                .first { $0.accessibilityIdentifier == "futures_position_close" })
             close.sendActions(for: .touchUpInside)
             try await waitUntil(window) { position.presentedViewController != nil }
             defer { position.dismiss(animated: false) }
@@ -118,11 +171,14 @@ final class PerpsReviewRefreshTests: XCTestCase {
             let state = try XCTUnwrap(review.children.compactMap { $0 as? UIHostingController<PerpsOrderReviewView> }
                 .first?.rootView.state)
             XCTAssertEqual(state.data.mode.operation, .close)
-            XCTAssertEqual(state.data.positionID, Self.accountId + "/" + Self.assetId)
+            XCTAssertEqual(state.data.price, PerpsFormatting.money("2050"))
             XCTAssertTrue(state.canConfirm)
 
-            state.confirm()
-            try await waitUntil(window) { prepared == 2 && state.pendingRequestID == nil }
+            try await act(state)
+            try await waitUntil(window) { answered == prepares && state.pendingRequestID == nil && state.data.status != .loading }
+            // The last answer reaches the screen, or is left out, after it returns
+            await Task.yield()
+            preparedDrafts = drafts
             return state
         }
     }
@@ -158,13 +214,13 @@ final class PerpsReviewRefreshTests: XCTestCase {
         """.utf8))
     }
 
-    private func quote(kind: String, accountId: String, expiresAt: Int64) throws -> ApiPerpsQuote {
+    private func expiredCloseQuote() throws -> ApiPerpsQuote {
         try JSONDecoder().decode(ApiPerpsQuote.self, from: Data("""
-        {"id":"\(kind)-\(accountId)-\(expiresAt)","accountId":"\(accountId)","assetId":"\(Self.assetId)",
-         "kind":"\(kind)","side":"long","leverage":10,"inputAmount":"0","collateral":"0","previousCollateral":"100",
+        {"id":"initial","accountId":"\(Self.accountId)","assetId":"\(Self.assetId)",
+         "kind":"close","side":"long","leverage":10,"inputAmount":"0","collateral":"0","previousCollateral":"100",
          "size":"0","previousSize":"0.5","notional":"0","previousNotional":"1000","markPrice":"2050",
          "entryPrice":"2000","equity":"125","profitLoss":"25","paymentAmount":"0","bridgeFee":"0",
-         "expiresAt":\(expiresAt),"createdAt":0}
+         "expiresAt":0,"createdAt":0,"slippage":0.02}
         """.utf8))
     }
 }

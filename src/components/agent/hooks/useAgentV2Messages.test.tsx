@@ -15,13 +15,16 @@ import type {
   AgentV2MutationResult,
   AgentV2ResolvedAction,
   AgentV2RunResult,
+  AgentV2StarterHintEntryPoint,
   AgentV2StarterHints,
 } from '../../../api/agentV2/types';
 import type { LangFn } from '../../../hooks/useLang';
-import type { AgentV2StarterHintEntryPoint } from './agentV2RunController';
+import type { AgentOutgoingAttachment } from '../../agentV2/agentSupportAttachments';
+import { ApiCommonError } from '../../../api/types';
 
 import { buildAgentV2HostContext } from '../../../global/agentV2/buildHostContext';
 import { buildAgentBuiltinDapps } from '../../../global/agentV2/builtinDapps';
+import { startAgentV2HostContextSync } from '../../../global/agentV2/hostContextSync';
 import {
   agentThreadListListeners,
   dropAgentV2BackgroundQueue,
@@ -35,16 +38,22 @@ import {
   publishAgentV2Update,
 } from '../../../util/agentV2Updates';
 import { parseDeeplinkTransferParams, processDeeplink } from '../../../util/deeplink';
-import { openUrl } from '../../../util/openUrl';
+import { openUrl, reserveTab } from '../../../util/openUrl';
 import { pause, waitFor } from '../../../util/schedulers';
+import { openSite } from '../../../util/sites';
 import { callApi } from '../../../api';
 import { hostUiCapabilities } from '../../../api/agentV2/testing/hostUiCapabilities';
+import { prepareAgentSupportLogs } from '../../agentV2/agentSupportAttachments';
 import { getCanRequestAgentV2SupportFromList, requestAgentV2Support } from '../../agentV2/useAgentSuggestions';
-import { openSite } from '../../explore/helpers/utils';
 import * as agentV2RunController from './agentV2RunController';
 import useAgentV2Messages, { type AgentV2ChatTarget, type UseAgentV2MessagesResult } from './useAgentV2Messages';
 
 import Transition from '../../ui/Transition';
+
+const TON_USDT_TOKEN_ID = 'ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs';
+const TON_USDT_PARAM = encodeURIComponent(TON_USDT_TOKEN_ID);
+
+const SUPPORT_POLLING_INTERVAL_MS = 15_000;
 
 const mockOpenReceiveModal = jest.fn();
 const mockSetSwapAmountIn = jest.fn();
@@ -53,6 +62,7 @@ const mockStartStaking = jest.fn();
 const mockStartSwap = jest.fn();
 const mockStartTransfer = jest.fn();
 const mockShowError = jest.fn();
+const mockReloadExploreCatalog = jest.fn();
 const mockSwitchToWallet = jest.fn();
 const FRAGMENT_SITE = {
   url: 'https://fragment.com/',
@@ -60,27 +70,48 @@ const FRAGMENT_SITE = {
   canBeRestricted: true,
   isExternal: false,
 };
-let mockExploreSites = [FRAGMENT_SITE];
+let mockExploreSites: (typeof FRAGMENT_SITE)[] | undefined = [FRAGMENT_SITE];
 let mockIsLimitedRegion = false;
 let mockIsAgentSupportEnabled = true;
-let mockAccountState: { balances?: { bySlug: Record<string, bigint> } } = {};
+let mockAccountState: { balances?: { byTokenId: Record<string, bigint> } } = {};
 let mockHasTokenInfo = false;
-let mockSwapTokensBySlug: Record<string, { slug: string }> = {};
+let mockSwapTokensByTokenId: Record<string, { tokenId: string }> = {};
 
-jest.mock('../../../api', () => ({ callApi: jest.fn() }));
+jest.mock('../../../global/initAgentV2HostContext', () => ({ initAgentV2HostContext: () => Promise.resolve() }));
+jest.mock('../../../api', () => {
+  const callApi = jest.fn();
+  // The SDK's refusals reach the caller, as the transport's failures do through `callApi`
+  return { callApi, callApiWithThrow: jest.fn((...args: unknown[]) => callApi(...args)) };
+});
 jest.mock('../../../util/deeplink', () => ({
   ...jest.requireActual('../../../util/deeplink'), processDeeplink: jest.fn(), parseDeeplinkTransferParams: jest.fn(),
 }));
-jest.mock('../../../util/openUrl', () => ({ openUrl: jest.fn() }));
-jest.mock('../../explore/helpers/utils', () => ({
-  ...jest.requireActual('../../explore/helpers/utils'),
+jest.mock('../../../util/openUrl', () => ({
+  ...jest.requireActual('../../../util/openUrl'),
+  openUrl: jest.fn(),
+  reserveTab: jest.fn(),
+}));
+jest.mock('../../../util/sites', () => ({
+  ...jest.requireActual('../../../util/sites'),
   openSite: jest.fn(),
 }));
+jest.mock('../../../global/helpers/exploreCatalog', () => ({
+  reloadExploreCatalog: (...args: unknown[]) => mockReloadExploreCatalog(...args),
+}));
 jest.mock('../../../global/agentV2/builtinDapps', () => ({ buildAgentBuiltinDapps: jest.fn(() => []) }));
+// The app's logs come from the SDK and the disk, which the tests have none of
+jest.mock('../../agentV2/agentSupportAttachments', () => ({
+  ...jest.requireActual('../../agentV2/agentSupportAttachments'),
+  prepareAgentSupportLogs: jest.fn(),
+}));
 jest.mock('../../../global/agentV2/buildHostContext', () => {
   // The hook reads the snapshot through the memoized selector, which the tests stub as the builder
   const buildAgentV2HostContext = jest.fn();
-  return { buildAgentV2HostContext, selectAgentV2HostContext: buildAgentV2HostContext };
+  return {
+    buildAgentV2HostContext, selectAgentV2HostContext: buildAgentV2HostContext,
+    selectAgentV2ActiveAccountId: () => buildAgentV2HostContext()?.activeAccountId,
+    buildAgentV2HostAuthority: buildAgentV2HostContext, clearAgentV2HostContextCache: jest.fn(),
+  };
 });
 jest.mock('../../../global', () => ({
   ...jest.requireActual('../../../global'),
@@ -91,11 +122,11 @@ jest.mock('../../../global', () => ({
     }) => ({ tokenInfo, settings, currencyRates, stakingDefault }))(
       jest.requireActual<typeof import('../../../global/initialState')>('../../../global/initialState').INITIAL_STATE,
     )),
-    exploreData: { sites: mockExploreSites },
+    exploreData: mockExploreSites && { sites: mockExploreSites },
     restrictions: { isLimitedRegion: mockIsLimitedRegion, isAgentSupportEnabled: mockIsAgentSupportEnabled },
     currentAccountId: '0-mainnet',
     byAccountId: { '0-mainnet': mockAccountState },
-    swapTokenInfo: { bySlug: mockSwapTokensBySlug },
+    swapTokenInfo: { byTokenId: mockSwapTokensByTokenId },
     // `Transition` reads the animation level
     ...(!mockHasTokenInfo && { settings: { animationLevel: 0 } }),
   }),
@@ -151,6 +182,7 @@ const buildAgentV2HostContextMock = jest.mocked(buildAgentV2HostContext);
 const processDeeplinkMock = jest.mocked(processDeeplink);
 const openUrlMock = jest.mocked(openUrl);
 const openSiteMock = jest.mocked(openSite);
+const reserveTabMock = jest.mocked(reserveTab);
 const lang = Object.assign(
   (key: string) => key === '$agent_error_conversation_updated'
     ? 'The conversation was updated. Please try the request again.'
@@ -220,19 +252,24 @@ describe('useAgentV2Messages', () => {
     mockStartSwap.mockReset();
     mockStartTransfer.mockReset();
     mockShowError.mockReset();
+    mockReloadExploreCatalog.mockReset();
+    mockReloadExploreCatalog.mockResolvedValue({ categories: [], sites: [] });
     mockSwitchToWallet.mockReset();
-    mockAccountState = { balances: { bySlug: {} } };
+    mockAccountState = { balances: { byTokenId: {} } };
     mockHasTokenInfo = false;
-    mockSwapTokensBySlug = Object.fromEntries(['toncoin', 'usdton', 'trx'].map((slug) => [slug, { slug }]));
+    mockSwapTokensByTokenId = Object.fromEntries(
+      ['ton:native', TON_USDT_TOKEN_ID, 'tron:native'].map((tokenId) => [tokenId, { tokenId }]),
+    );
     mockExploreSites = [FRAGMENT_SITE];
     mockIsLimitedRegion = false;
     mockIsAgentSupportEnabled = true;
     jest.mocked(parseDeeplinkTransferParams).mockReset();
-    jest.mocked(parseDeeplinkTransferParams).mockReturnValue({ tokenSlug: 'toncoin', amount: 500000000n });
+    jest.mocked(parseDeeplinkTransferParams).mockReturnValue({ tokenId: 'ton:native', amount: 500000000n });
     processDeeplinkMock.mockReset();
     processDeeplinkMock.mockResolvedValue(true);
     openUrlMock.mockReset();
     openSiteMock.mockReset();
+    reserveTabMock.mockReset();
     buildAgentV2HostContextMock.mockReset();
     buildAgentV2HostContextMock.mockReturnValue(hostContext());
     callApiMock.mockReset();
@@ -244,13 +281,13 @@ describe('useAgentV2Messages', () => {
           return Promise.resolve(isConsentAccepted);
         case 'getAgentV2DefaultThread':
           return Promise.resolve({ ok: true, value: {
-            protocolVersion: 3,
+            protocolVersion: 4,
             thread: { ...threadSummary(threadRevision), id: defaultThreadId },
             created: false,
           } });
         case 'createAgentV2Thread':
           return (createThreadPromise ?? Promise.resolve()).then(() => ({ ok: true, value: {
-            protocolVersion: 3,
+            protocolVersion: 4,
             thread: {
               ...threadSummary(threadRevision),
               id: defaultThreadId,
@@ -356,19 +393,49 @@ describe('useAgentV2Messages', () => {
   it('keeps snapshot synchronization while the outgoing layout unmounts its chat after the incoming one', async () => {
     const incomingRoot = document.createElement('div');
     document.body.appendChild(incomingRoot);
-    TeactDOM.render(<Harness />, root);
-    TeactDOM.render(<Harness />, incomingRoot);
-    expect(await waitFor(() => (
-      callApiMock.mock.calls.filter(([method, active]) => method === 'setAgentV2ChatActive' && active === true)
-        .length === 2
-    ), 10, 20)).toBe(true);
+    try {
+      TeactDOM.render(<Harness />, root);
+      TeactDOM.render(<Harness />, incomingRoot);
+      expect(await waitFor(() => (
+        callApiMock.mock.calls.filter(([method, active]) => method === 'setAgentV2ChatActive' && active === true)
+          .length === 2
+      ), 10, 20)).toBe(true);
 
-    TeactDOM.render(undefined, root);
-    expect(callApiMock).toHaveBeenLastCalledWith('setAgentV2ChatActive', true);
-
-    TeactDOM.render(undefined, incomingRoot);
-    incomingRoot.remove();
+      TeactDOM.render(undefined, root);
+      expect(callApiMock).not.toHaveBeenCalledWith('setAgentV2ChatActive', false);
+      callApiMock.mockClear();
+      publishAgentV2Update({ kind: 'runtimeReady', generation: 106 });
+      expect(await waitFor(() => (
+        callApiMock.mock.calls.some(([method, active]) => method === 'setAgentV2ChatActive' && active === true)
+      ), 10, 20)).toBe(true);
+    } finally {
+      TeactDOM.render(undefined, incomingRoot);
+      incomingRoot.remove();
+    }
     expect(callApiMock).toHaveBeenLastCalledWith('setAgentV2ChatActive', false);
+  });
+
+  it('sends the wallet changed while no chat was shown before the shown chat asks the SDK to sync it', async () => {
+    const stopSync = startAgentV2HostContextSync({
+      getCurrent: () => ({ generation: 1, isReady: true }),
+      subscribe: () => () => undefined,
+    });
+    try {
+      expect(callApiMock).not.toHaveBeenCalledWith('updateAgentV2HostContext', expect.anything());
+      buildAgentV2HostContextMock.mockReturnValue({ ...hostContext(), currencyRate: '2' });
+      callApiMock.mockClear();
+
+      TeactDOM.render(<Harness />, root);
+      expect(await waitFor(() => (
+        callApiMock.mock.calls.some(([method, active]) => method === 'setAgentV2ChatActive' && active === true)
+      ), 10, 20)).toBe(true);
+      const methods = callApiMock.mock.calls.map(([method]) => method);
+      expect(methods.indexOf('updateAgentV2HostContext')).toBeGreaterThanOrEqual(0);
+      expect(methods.indexOf('updateAgentV2HostContext')).toBeLessThan(methods.indexOf('setAgentV2ChatActive'));
+      expect(callApiMock).toHaveBeenCalledWith('updateAgentV2HostContext', { ...hostContext(), currencyRate: '2' });
+    } finally {
+      stopSync();
+    }
   });
 
   it('keeps a chat on its thread while another thread changes', async () => {
@@ -505,7 +572,13 @@ describe('useAgentV2Messages', () => {
     expect(await waitFor(() => callApiMock.mock.calls.some(([method]) => method === 'createAgentV2Thread'), 10, 20))
       .toBe(true);
     const question = result!.messages.at(-1)!;
-    expect(question).toMatchObject({ text: '$agent_support_request_message', isOutgoing: true });
+    expect(question).toMatchObject({ text: '$agent_support_contact_message', isOutgoing: true });
+    // The request waits for an operator from the chat's first frame, with no Agent analyzing it
+    expect(result!.activity).toBeUndefined();
+    expect(result!.isRunForSupport).toBe(true);
+    expect(result!.support).toEqual({ state: 'waiting' });
+    // The thread being created is the chat's, which Delete removes from the server
+    expect(await waitFor(() => result?.hasThreadId === true, 10, 20)).toBe(true);
 
     publishAgentV2Update({
       kind: 'userQuotaChanged',
@@ -519,7 +592,7 @@ describe('useAgentV2Messages', () => {
       'startAgentV2Run', {
         threadId: REPLACEMENT_THREAD_ID,
         expectedThreadRevision: 5,
-        input: { kind: 'append', text: '$agent_support_request_message' },
+        input: { kind: 'append', text: '$agent_support_contact_message' },
         entryPoint: { kind: 'supportRequest', source: 'starterHint' },
       },
     ]]);
@@ -537,7 +610,8 @@ describe('useAgentV2Messages', () => {
         author: { operatorId: 'operator-id', name: 'Alice' },
       },
       {
-        ...base, id: ASSISTANT_MESSAGE_ID, role: 'operator', text: 'Hello **there**',
+        // An operator's reply shows without the blank lines and spaces typed around it
+        ...base, id: ASSISTANT_MESSAGE_ID, role: 'operator', text: '\n\n  Hello **there**  \n',
         author: { operatorId: 'operator-id', name: 'Alice', avatarUrl }, feedback: 'like',
       },
       { ...base, id: SECOND_ASSISTANT_MESSAGE_ID, role: 'event', code: 'support_closed', reason: 'operator' },
@@ -549,7 +623,7 @@ describe('useAgentV2Messages', () => {
       { text: '', isOutgoing: false, supportEvent: { code: 'operator_joined', operatorName: 'Alice' } },
       {
         text: 'Hello **there**', isOutgoing: false, isComplete: true, feedback: 'like',
-        operator: { name: 'Alice', avatarUrl },
+        operator: { operatorId: 'operator-id', name: 'Alice', avatarUrl },
       },
       { text: '', isOutgoing: false, supportEvent: { code: 'support_closed', reason: 'operator' } },
     ]);
@@ -569,6 +643,19 @@ describe('useAgentV2Messages', () => {
       ['setAgentV2MessageFeedback', THREAD_ID, ASSISTANT_MESSAGE_ID, 'dislike'],
     ]);
     expect(callApiMock).not.toHaveBeenCalledWith('startAgentV2Run', expect.anything());
+  });
+
+  it('shows support waiting while a chat whose support has closed asks for it again', async () => {
+    hydratedMessages = [persistedUserMessage(), persistedAssistantTextMessage()];
+    threadSupport = { state: 'closed' };
+    startRunResponses = [new Promise(() => undefined)];
+    TeactDOM.render(<Harness />, root);
+    expect(await waitFor(() => result?.messages.length === 2 && result.isInputDisabled === false, 10, 20)).toBe(true);
+    expect(result!.support).toEqual({ state: 'closed' });
+
+    expect(result!.requestSupport('menu')).toBe(true);
+    expect(await waitFor(() => result?.isRunForSupport === true, 10, 20)).toBe(true);
+    expect(result!.support).toEqual({ state: 'waiting' });
   });
 
   it('exposes the latest support summary and blocks regeneration during handoff', async () => {
@@ -684,22 +771,457 @@ describe('useAgentV2Messages', () => {
     },
   );
 
-  it('does not request support in a thread without consent', async () => {
+  it('requests support in a thread without consent', async () => {
     isConsentAccepted = false;
-    const thread = threadSummary(5);
     TeactDOM.render(
-      <TargetHarness target={{ kind: 'thread', threadId: THREAD_ID }} initialThread={thread} hasConsent={false} />,
+      <TargetHarness target={{ kind: 'thread', threadId: THREAD_ID }} hasConsent={false} />,
       root,
     );
-    expect(await waitFor(() => result?.isConsentAccepted === false, 10, 20)).toBe(true);
-    publishAgentV2Update({ kind: 'threadChanged', threadId: THREAD_ID, thread });
-    expect(await waitFor(() => result?.thread?.id === THREAD_ID, 10, 20)).toBe(true);
+    expect(await waitFor(() => result?.isInitialLoadComplete === true && !result.isInputDisabled, 10, 20)).toBe(true);
 
-    expect(result!.canRequestSupport).toBe(false);
-    expect(result!.requestSupport('header')).toBe(false);
+    expect(result!.canRequestSupport).toBe(true);
+    expect(result!.requestSupport('menu')).toBe(true);
+    expect(await waitFor(() => callApiMock.mock.calls.some(([method]) => method === 'startAgentV2Run'), 10, 20))
+      .toBe(true);
+    expect(callApiMock).toHaveBeenCalledWith('startAgentV2Run', expect.objectContaining({
+      threadId: THREAD_ID, entryPoint: { kind: 'supportRequest', source: 'menu' },
+    }));
+  });
+
+  it('keeps support files offered when a check of them does not reach the SDK', async () => {
+    threadSupport = { state: 'operator' };
+    const statuses: (string | undefined)[] = ['available', undefined];
+    const defaultImplementation = callApiMock.getMockImplementation()!;
+    callApiMock.mockImplementation((...args) => (args[0] === 'getAgentV2SupportAttachmentsStatus'
+      ? Promise.resolve(statuses.shift()) as never
+      : defaultImplementation(...args)));
+    const renderChat = (isActive: boolean) => TeactDOM.render(
+      <TargetHarness target={{ kind: 'thread', threadId: THREAD_ID }} isActive={isActive} />,
+      root,
+    );
+
+    renderChat(true);
+    expect(await waitFor(() => result?.canAttachToSupport === true, 10, 100)).toBe(true);
+    renderChat(false);
+    renderChat(true);
+    expect(await waitFor(() => statuses.length === 0, 10, 100)).toBe(true);
     await pause(50);
-    expect(result!.messages).toEqual([]);
-    expect(callApiMock).not.toHaveBeenCalledWith('startAgentV2Run', expect.anything());
+
+    expect(result!.canAttachToSupport).toBe(true);
+  });
+
+  it('goes on uploading the files of a message after its chat is left, and sends the message', async () => {
+    const ATTACHMENT_ID = '66666666-6666-4666-8666-666666666666';
+    Object.assign(URL, { createObjectURL: jest.fn(() => 'blob:renewed'), revokeObjectURL: jest.fn() });
+    threadSupport = { state: 'operator' };
+    let resolveUpload!: (value: { attachmentId: string }) => void;
+    const defaultImplementation = callApiMock.getMockImplementation()!;
+    callApiMock.mockImplementation((...args) => (args[0] === 'uploadAgentV2SupportAttachment'
+      ? new Promise((resolve) => {
+        resolveUpload = resolve;
+      }) as never
+      : defaultImplementation(...args)));
+    TeactDOM.render(<Harness />, root);
+    expect(await waitFor(() => result?.isInputDisabled === false, 10, 20)).toBe(true);
+    // Jsdom's `Blob` reads its bytes only through `FileReader`
+    const blob = Object.assign(new Blob(['photo'], { type: 'image/jpeg' }), {
+      arrayBuffer: () => Promise.resolve(new TextEncoder().encode('photo').buffer),
+    });
+    result!.sendMessage('', undefined, [{
+      kind: 'image', mime: 'image/jpeg', fileName: 'photo.jpg', blob,
+      display: { id: 'local', kind: 'image', mime: 'image/jpeg', byteSize: blob.size, url: 'blob:photo' },
+    }]);
+    expect(await waitFor(() => Boolean(resolveUpload), 10, 20)).toBe(true);
+
+    TeactDOM.render(undefined, root);
+    await pause(20);
+    resolveUpload({ attachmentId: ATTACHMENT_ID });
+
+    expect(await waitFor(() => callApiMock.mock.calls.some(([method]) => method === 'startAgentV2Run'), 10, 20))
+      .toBe(true);
+    expect(callApiMock).toHaveBeenCalledWith('startAgentV2Run', expect.objectContaining({
+      input: { kind: 'append', text: '', attachmentIds: [ATTACHMENT_ID] },
+    }));
+  });
+
+  it('sends no logs shared under a wallet the user switched from while they were prepared', async () => {
+    Object.assign(URL, { revokeObjectURL: jest.fn() });
+    threadSupport = { state: 'operator' };
+    let resolveLogs!: (archive: AgentOutgoingAttachment) => void;
+    jest.mocked(prepareAgentSupportLogs).mockReturnValue(new Promise((resolve) => {
+      resolveLogs = resolve;
+    }));
+    TeactDOM.render(<Harness />, root);
+    expect(await waitFor(() => result?.isInputDisabled === false, 10, 20)).toBe(true);
+
+    const isShared = result!.shareSupportLogs();
+    buildAgentV2HostContextMock.mockReturnValue(hostContext('account-two'));
+    publishAgentV2Update({ kind: 'walletAuthorityChanged' });
+    const blob = new Blob(['logs'], { type: 'application/zip' });
+    resolveLogs({
+      kind: 'logs', mime: 'application/zip', fileName: 'logs.zip', blob,
+      display: { id: 'local', kind: 'logs', mime: 'application/zip', byteSize: blob.size, url: 'blob:logs' },
+    });
+
+    expect(await isShared).toBe(false);
+    await pause(20);
+    expect(result!.messages.some(({ attachments }) => attachments?.length)).toBe(false);
+    expect(callApiMock).not.toHaveBeenCalledWith('uploadAgentV2SupportAttachment', expect.anything());
+  });
+
+  describe('a message the SDK refuses without consent', () => {
+    const CONSENT_REQUIRED = Object.assign(new Error('Agent V2 consent is required'), { code: 'consent_required' });
+    // The chat consumes a refusal only after it sets up, so the refusal is handled from the start
+    const refuseRun = (): Promise<never> => {
+      const refusal = Promise.reject(CONSENT_REQUIRED);
+      refusal.catch(() => undefined);
+      return refusal;
+    };
+    const countRuns = (method: string) => callApiMock.mock.calls.filter(([name]) => name === method).length;
+
+    async function renderSupportChat(requestConsent: () => Promise<boolean>) {
+      isConsentAccepted = false;
+      threadSupport = { state: 'waiting' };
+      TeactDOM.render(
+        <TargetHarness
+          target={{ kind: 'thread', threadId: THREAD_ID }}
+          hasConsent={false}
+          requestConsent={requestConsent}
+        />,
+        root,
+      );
+      expect(await waitFor(() => result?.isInitialLoadComplete === true && !result.isInputDisabled, 10, 100))
+        .toBe(true);
+    }
+
+    it.each([false, true])('asks for consent and sends it anew once given: consent known=%s', async (isKnown) => {
+      const consent = createDeferred<boolean>();
+      const requestConsent = jest.fn(() => (isKnown ? Promise.resolve(true) : consent.promise));
+      // The run sent anew stays on its way, so that no read of the history after its answer replaces the message
+      startRunResponses = [refuseRun(), new Promise(() => undefined)];
+      await renderSupportChat(requestConsent);
+
+      result!.sendMessage('Hello');
+      expect(await waitFor(() => requestConsent.mock.calls.length === 1, 10, 100)).toBe(true);
+      if (!isKnown) {
+        await pause(50);
+        expect(countRuns('startAgentV2Run')).toBe(1);
+        consent.resolve(true);
+      }
+      expect(await waitFor(() => countRuns('startAgentV2Run') === 2
+        && result!.messages.some(({ text }) => text === 'Hello'), 10, 100)).toBe(true);
+      const [first, second] = callApiMock.mock.calls.filter(([method]) => method === 'startAgentV2Run');
+      expect(first[1]).toMatchObject({ threadId: THREAD_ID, input: { kind: 'append', text: 'Hello' } });
+      expect(second[1]).toEqual(first[1]);
+      expect(second[1]).not.toHaveProperty('clientRunId');
+      expect(countRuns('retryAgentV2Run')).toBe(0);
+      expect(result!.messages.filter(({ text }) => text === 'Hello')).toHaveLength(1);
+      expect(result!.messages.some(({ error }) => error)).toBe(false);
+      expect(result!.withdrawnMessage).toBeUndefined();
+    });
+
+    it('takes the message back to the field when the user does not allow the Agent', async () => {
+      startRunResponses = [refuseRun()];
+      await renderSupportChat(() => Promise.resolve(false));
+      const messageCount = result!.messages.length;
+
+      result!.sendMessage('Hello');
+      expect(await waitFor(() => result?.withdrawnMessage !== undefined, 10, 100)).toBe(true);
+      await pause(50);
+      expect(result!.withdrawnMessage).toEqual({ text: 'Hello' });
+      expect(result!.messages).toHaveLength(messageCount);
+      expect(result!.isRunActive).toBe(false);
+      expect(result!.messages.some(({ error }) => error)).toBe(false);
+      expect(countRuns('startAgentV2Run')).toBe(1);
+    });
+
+    it.each([
+      { isAsked: false, hasQueue: false }, { isAsked: true, hasQueue: false },
+      { isAsked: false, hasQueue: true }, { isAsked: true, hasQueue: true },
+    ])(
+      'keeps messages refused in a left chat unsent, and their Retry asks for consent there again: %o',
+      async ({ isAsked, hasQueue }) => {
+        // A sheet that closes as the chat goes declines what it asked, as no one decides on it
+        const asked = createDeferred<boolean>();
+        let askCount = 0;
+        const requestConsent = jest.fn(() => {
+          askCount += 1;
+          return isAsked && askCount === 1 ? asked.promise : Promise.resolve(true);
+        });
+        const first = createDeferred<AgentV2RunResult>();
+        startRunResponses = [first.promise];
+        await renderSupportChat(requestConsent);
+        result!.sendMessage('Hello');
+        expect(await waitFor(() => countRuns('startAgentV2Run') === 1, 10, 100)).toBe(true);
+        if (hasQueue) {
+          result!.sendMessage('Are you there?');
+          expect(await waitFor(() => result?.messages.at(-1)?.text === 'Are you there?', 10, 100)).toBe(true);
+        }
+
+        // Support closes before the first message is taken, and the user leaves the chat
+        threadSupport = { state: 'closed' };
+        if (isAsked) {
+          first.reject(CONSENT_REQUIRED);
+          expect(await waitFor(() => requestConsent.mock.calls.length === 1, 10, 100)).toBe(true);
+          TeactDOM.render(undefined, root);
+          asked.resolve(false);
+        } else {
+          TeactDOM.render(undefined, root);
+          first.reject(CONSENT_REQUIRED);
+        }
+        await pause(60);
+        expect(requestConsent).toHaveBeenCalledTimes(isAsked ? 1 : 0);
+        expect(countRuns('startAgentV2Run')).toBe(1);
+        requestConsent.mockClear();
+
+        result = undefined;
+        startRunResponses = [refuseRun(), new Promise(() => undefined)];
+        TeactDOM.render(
+          <TargetHarness
+            target={{ kind: 'thread', threadId: THREAD_ID }}
+            hasConsent={false}
+            requestConsent={requestConsent}
+          />,
+          root,
+        );
+        expect(await waitFor(() => result?.failedQueueFailureId !== undefined, 10, 100)).toBe(true);
+        expect(result!.messages.slice(hasQueue ? -3 : -2).map(({ text }) => text))
+          .toEqual(hasQueue ? ['Hello', 'Are you there?', ''] : ['Hello', '']);
+        expect(result!.messages.at(-1)).toMatchObject({ isRetryAvailable: true });
+        expect(result!.withdrawnMessage).toBeUndefined();
+
+        result!.retryMessage(result!.failedQueueFailureId!);
+        expect(await waitFor(() => (
+          requestConsent.mock.calls.length === 1 && countRuns('startAgentV2Run') === 3
+        ), 10, 100)).toBe(true);
+        expect(callApiMock.mock.calls.filter(([method]) => method === 'startAgentV2Run')[2][1]).toMatchObject({
+          threadId: THREAD_ID, input: { kind: 'append', text: 'Hello' },
+        });
+      },
+    );
+
+    it('keeps a message refused in a hidden chat unsent, and its Retry sends it once the chat shows', async () => {
+      const requestConsent = jest.fn(() => Promise.resolve(true));
+      const first = createDeferred<AgentV2RunResult>();
+      startRunResponses = [first.promise];
+      await renderSupportChat(requestConsent);
+      result!.sendMessage('Hello');
+      expect(await waitFor(() => countRuns('startAgentV2Run') === 1, 10, 100)).toBe(true);
+
+      // Another chat covers this one, and support closes before its message is taken
+      const renderChat = (isActive: boolean) => TeactDOM.render(
+        <TargetHarness
+          target={{ kind: 'thread', threadId: THREAD_ID }}
+          isActive={isActive}
+          hasConsent={false}
+          requestConsent={requestConsent}
+        />,
+        root,
+      );
+      renderChat(false);
+      threadSupport = { state: 'closed' };
+      first.reject(CONSENT_REQUIRED);
+      expect(await waitFor(() => result?.failedQueueFailureId !== undefined, 10, 100)).toBe(true);
+      expect(requestConsent).not.toHaveBeenCalled();
+      expect(result!.messages.slice(-2).map(({ text }) => text)).toEqual(['Hello', '']);
+
+      renderChat(true);
+      startRunResponses = [new Promise(() => undefined)];
+      result!.retryMessage(result!.failedQueueFailureId!);
+      expect(await waitFor(() => countRuns('startAgentV2Run') === 2, 10, 100)).toBe(true);
+    });
+
+    it('keeps the first message of a chat left twice before the SDK refused it', async () => {
+      const requestConsent = jest.fn(() => Promise.resolve(true));
+      const first = createDeferred<AgentV2RunResult>();
+      const second = createDeferred<AgentV2RunResult>();
+      startRunResponses = [first.promise, second.promise];
+      await renderSupportChat(requestConsent);
+      result!.sendMessage('Hello');
+      expect(await waitFor(() => countRuns('startAgentV2Run') === 1, 10, 100)).toBe(true);
+
+      // The chat opens again, sends another message and is left again, all before the first one's fate is known
+      TeactDOM.render(undefined, root);
+      result = undefined;
+      const renderChat = () => TeactDOM.render(
+        <TargetHarness
+          target={{ kind: 'thread', threadId: THREAD_ID }}
+          hasConsent={false}
+          requestConsent={requestConsent}
+        />,
+        root,
+      );
+      renderChat();
+      expect(await waitFor(() => (
+        result?.isInitialLoadComplete === true && !result.isInputDisabled
+      ), 10, 100)).toBe(true);
+      result!.sendMessage('Are you there?');
+      expect(await waitFor(() => countRuns('startAgentV2Run') === 2, 10, 100)).toBe(true);
+      TeactDOM.render(undefined, root);
+      threadSupport = { state: 'closed' };
+      first.reject(CONSENT_REQUIRED);
+      second.reject(CONSENT_REQUIRED);
+      await pause(60);
+
+      result = undefined;
+      renderChat();
+      expect(await waitFor(() => result?.failedQueueFailureId !== undefined, 10, 100)).toBe(true);
+      await pause(60);
+      // Both messages wait unsent, the first one too, which the chat left first still held
+      expect(result!.messages.slice(-3).map(({ text }) => text)).toEqual(['Hello', 'Are you there?', '']);
+      expect(result!.messages.at(-1)).toMatchObject({ isRetryAvailable: true });
+    });
+
+    it('takes the message back to the field with the questions queued behind it, asking only once', async () => {
+      const requestConsent = jest.fn(() => Promise.resolve(false));
+      const first = createDeferred<AgentV2RunResult>();
+      startRunResponses = [first.promise];
+      await renderSupportChat(requestConsent);
+      const messageCount = result!.messages.length;
+      result!.sendMessage('First question');
+      expect(await waitFor(() => countRuns('startAgentV2Run') === 1, 10, 100)).toBe(true);
+      result!.sendMessage('Second question');
+      expect(await waitFor(() => result?.messages.at(-1)?.text === 'Second question', 10, 100)).toBe(true);
+
+      first.reject(CONSENT_REQUIRED);
+      expect(await waitFor(() => result?.withdrawnMessage !== undefined, 10, 100)).toBe(true);
+      await pause(50);
+      expect(result!.withdrawnMessage).toEqual({ text: 'First question\nSecond question' });
+      expect(requestConsent).toHaveBeenCalledTimes(1);
+      expect(countRuns('startAgentV2Run')).toBe(1);
+      expect(result!.messages).toHaveLength(messageCount);
+      expect(result!.isRunActive).toBe(false);
+    });
+
+    it('sends a retried message anew rather than retrying its run', async () => {
+      const requestConsent = jest.fn(() => Promise.resolve(true));
+      await renderSupportChat(requestConsent);
+      const failed = createDeferred<AgentV2RunResult>();
+      startRunResponses = [failed.promise, new Promise(() => undefined)];
+      result!.sendMessage('Hello');
+      publishAgentV2Update({
+        kind: 'runFailed', clientRunId: CLIENT_RUN_ID, threadId: THREAD_ID, code: 'network_error', retryable: true,
+      });
+      failed.resolve({ clientRunId: CLIENT_RUN_ID, state: 'failed' });
+      expect(await waitFor(() => result?.isRunActive === false
+        && result.messages.some(({ isRetryAvailable }) => isRetryAvailable), 10, 100)).toBe(true);
+
+      retryRunResponse = refuseRun();
+      result!.retryAdmission();
+      expect(await waitFor(() => countRuns('startAgentV2Run') === 2
+        && result!.messages.some(({ text }) => text === 'Hello'), 10, 100)).toBe(true);
+      expect(callApiMock).toHaveBeenCalledWith('retryAgentV2Run', CLIENT_RUN_ID);
+      expect(requestConsent).toHaveBeenCalledTimes(1);
+      expect(callApiMock.mock.calls.filter(([method]) => method === 'startAgentV2Run')[1][1]).toMatchObject({
+        threadId: THREAD_ID, input: { kind: 'append', text: 'Hello' },
+      });
+      expect(result!.messages.filter(({ text }) => text === 'Hello')).toHaveLength(1);
+    });
+
+    it('lets the SDK handle a revision change after the user allows the Agent', async () => {
+      await renderSupportChat(() => Promise.resolve(true));
+      const initial = createDeferred<AgentV2RunResult>();
+      const allowed = createDeferred<AgentV2RunResult>();
+      startRunResponses = [initial.promise, allowed.promise];
+
+      result!.sendMessage('Hello');
+      expect(await waitFor(() => countRuns('startAgentV2Run') === 1, 10, 100)).toBe(true);
+      initial.reject(CONSENT_REQUIRED);
+      expect(await waitFor(() => countRuns('startAgentV2Run') === 2, 10, 100)).toBe(true);
+
+      // The SDK starts the admitted run with the newer revision.
+      threadRevision = 7;
+      publishAgentV2Update({
+        kind: 'runStarted', ...routing(), threadRevision, inputMessageId: INPUT_MESSAGE_ID,
+      });
+      allowed.resolve({
+        clientRunId: CLIENT_RUN_ID, runId: RUN_ID, inputMessageId: INPUT_MESSAGE_ID, state: 'completed',
+      });
+      expect(await waitFor(() => result?.isRunActive === false, 10, 100)).toBe(true);
+      expect(callApiMock.mock.calls.filter(([method]) => method === 'startAgentV2Run').map(([, command]) => command))
+        .toEqual([5, 5].map((expectedThreadRevision) => expect.objectContaining({
+          expectedThreadRevision, input: { kind: 'append', text: 'Hello' },
+        })));
+      expect(result!.messages.filter(({ text }) => text === 'Hello')).toHaveLength(1);
+      expect(result!.messages.some(({ failureText, error }) => failureText || error)).toBe(false);
+    });
+
+    it('takes a retried message back to the field with its limit when the user does not allow the Agent', async () => {
+      await renderSupportChat(() => Promise.resolve(false));
+      const messageCount = result!.messages.length;
+      const failed = createDeferred<AgentV2RunResult>();
+      startRunResponses = [failed.promise];
+      result!.sendMessage('Hello');
+      // A limit holds the message, and offers Retry once it has reset
+      publishAgentV2Update({
+        kind: 'runFailed', clientRunId: CLIENT_RUN_ID, threadId: THREAD_ID, code: 'rate_limited', retryable: true,
+        resetAt: Date.now() + 30,
+      });
+      failed.resolve({ clientRunId: CLIENT_RUN_ID, state: 'failed' });
+      expect(await waitFor(() => result?.isRunActive === false && result.composerStatus !== undefined, 10, 100))
+        .toBe(true);
+      await pause(50);
+      result!.refreshExpiredComposerStatus();
+      expect(await waitFor(() => result?.composerStatus?.mode === 'informational'
+        && result.composerStatus.clientRunId === CLIENT_RUN_ID, 10, 100)).toBe(true);
+
+      retryRunResponse = refuseRun();
+      result!.retryAdmission();
+      expect(await waitFor(() => result?.withdrawnMessage !== undefined && !result.isRunActive, 10, 100)).toBe(true);
+      expect(result!.withdrawnMessage).toEqual({ text: 'Hello' });
+      expect(result!.messages).toHaveLength(messageCount);
+      expect(result!.composerStatus).toBeUndefined();
+
+      // Nothing is left to retry, and the text the user sends again is the only message
+      result!.retryAdmission();
+      result!.sendMessage('Hello');
+      expect(await waitFor(() => countRuns('startAgentV2Run') === 2
+        && result!.messages.some(({ text }) => text === 'Hello'), 10, 100)).toBe(true);
+      await pause(50);
+      expect(countRuns('retryAgentV2Run')).toBe(1);
+      expect(result!.messages.filter(({ text }) => text === 'Hello')).toHaveLength(1);
+      expect(result!.messages.some(({ error }) => error)).toBe(false);
+    });
+  });
+
+  it.each([REPLACEMENT_THREAD_ID, undefined])('handles an existing support refusal: %s', async (
+    supportThreadId,
+  ) => {
+    const support = createDeferred<AgentV2RunResult>();
+    startRunResponses = [support.promise];
+    const onSupportTicketOpenElsewhere = jest.fn();
+    TeactDOM.render(
+      <TargetHarness
+        target={{ kind: 'thread', threadId: THREAD_ID }}
+        onSupportTicketOpenElsewhere={onSupportTicketOpenElsewhere}
+      />,
+      root,
+    );
+    expect(await waitFor(() => result?.isInputDisabled === false, 10, 20)).toBe(true);
+    expect(result!.requestSupport('menu')).toBe(true);
+    expect(await waitFor(() => result?.messages.at(-1)?.text === '$agent_support_contact_message', 10, 20)).toBe(true);
+    result!.sendMessage('Queued question');
+    expect(await waitFor(() => result?.queuedMessageCount === 1, 10, 20)).toBe(true);
+
+    publishAgentV2Update({
+      kind: 'runFailed', clientRunId: CLIENT_RUN_ID, threadId: THREAD_ID,
+      code: 'support_ticket_open_elsewhere', retryable: false, supportThreadId,
+    });
+    support.resolve({ clientRunId: CLIENT_RUN_ID, state: 'failed' });
+    expect(await waitFor(() => result?.isRunActive === false, 10, 20)).toBe(true);
+    await pause(50);
+
+    if (supportThreadId) {
+      expect(onSupportTicketOpenElsewhere).toHaveBeenCalledWith(supportThreadId);
+      expect(result!.messages.some(({ error }) => error?.code === 'support_ticket_open_elsewhere')).toBe(false);
+      expect(mockShowError).not.toHaveBeenCalled();
+    } else {
+      expect(onSupportTicketOpenElsewhere).not.toHaveBeenCalled();
+      expect(result!.messages.find(({ error }) => error?.code === 'support_ticket_open_elsewhere'))
+        .toMatchObject({ error: { code: 'support_ticket_open_elsewhere', retryable: false } });
+    }
+    expect(result!.messages.some(({ text }) => text === '$agent_support_contact_message')).toBe(false);
+    expect(result!.messages.filter(({ text }) => text === 'Queued question')).toHaveLength(1);
   });
 
   it.each([false, true])('replaces a failed support request without offering Retry: transport failure=%s', async (
@@ -710,8 +1232,8 @@ describe('useAgentV2Messages', () => {
     TeactDOM.render(<Harness />, root);
     expect(await waitFor(() => result?.isInputDisabled === false, 10, 20)).toBe(true);
 
-    expect(result!.requestSupport('header')).toBe(true);
-    expect(await waitFor(() => result?.messages.at(-1)?.text === '$agent_support_request_message', 10, 20)).toBe(true);
+    expect(result!.requestSupport('menu')).toBe(true);
+    expect(await waitFor(() => result?.messages.at(-1)?.text === '$agent_support_contact_message', 10, 20)).toBe(true);
     const question = result!.messages.at(-1)!;
     if (isTransportFailure) {
       support.reject(new Error('Connection interrupted'));
@@ -726,13 +1248,13 @@ describe('useAgentV2Messages', () => {
     expect(result!.messages.at(-1)).toMatchObject({ error: { code: 'network_error', retryable: false } });
     expect(result!.messages.at(-1)?.isRetryAvailable).toBeFalsy();
 
-    expect(result!.requestSupport('header')).toBe(true);
+    expect(result!.requestSupport('menu')).toBe(true);
     expect(await waitFor(() => result?.messages.at(-1)?.isOutgoing === true
       && result.messages.at(-1)?.id !== question.id
       && callApiMock.mock.calls.filter(([method]) => method === 'startAgentV2Run').length === 2, 10, 20)).toBe(true);
     expect(result!.messages).not.toContainEqual(question);
     expect(result!.messages.some(({ error }) => error)).toBe(false);
-    expect(result!.messages.filter(({ text }) => text === '$agent_support_request_message')).toHaveLength(1);
+    expect(result!.messages.filter(({ text }) => text === '$agent_support_contact_message')).toHaveLength(1);
   });
 
   it.each(['append', 'regenerate'] as const)(
@@ -752,7 +1274,7 @@ describe('useAgentV2Messages', () => {
       held.resolve({ clientRunId: CLIENT_RUN_ID, state: 'failed' });
       expect(await waitFor(() => result?.isRunActive === false && result.isSendDisabled, 10, 20)).toBe(true);
 
-      expect(result!.requestSupport('header')).toBe(true);
+      expect(result!.requestSupport('menu')).toBe(true);
       publishAgentV2Update({
         kind: 'runFailed', clientRunId: NEXT_CLIENT_RUN_ID, threadId: THREAD_ID, code: 'network_error', retryable: true,
       });
@@ -761,13 +1283,13 @@ describe('useAgentV2Messages', () => {
       expect(result!.messages.filter(({ error }) => error?.code === 'network_error')).toHaveLength(1);
       expect(result!.messages.at(-1)?.isRetryAvailable).toBeFalsy();
 
-      expect(result!.requestSupport('header')).toBe(true);
+      expect(result!.requestSupport('menu')).toBe(true);
       expect(await waitFor(() => result?.isRunActive === true
         && callApiMock.mock.calls.filter(([method]) => method === 'startAgentV2Run').length === 3, 10, 20))
         .toBe(true);
       expect(result!.messages.some(({ error }) => error?.code === 'network_error')).toBe(false);
       if (kind === 'append') expect(result!.messages.filter(({ text }) => text === 'Held question')).toHaveLength(1);
-      expect(result!.messages.filter(({ text }) => text === '$agent_support_request_message')).toHaveLength(1);
+      expect(result!.messages.filter(({ text }) => text === '$agent_support_contact_message')).toHaveLength(1);
     },
   );
 
@@ -776,7 +1298,10 @@ describe('useAgentV2Messages', () => {
       code,
     ) => {
       jest.useFakeTimers({
-        doNotFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance'],
+        doNotFake: [
+          'setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance',
+          'queueMicrotask',
+        ],
       });
       const held = createDeferred<AgentV2RunResult>();
       const support = createDeferred<AgentV2RunResult>();
@@ -799,7 +1324,7 @@ describe('useAgentV2Messages', () => {
       held.resolve({ clientRunId: CLIENT_RUN_ID, state: 'failed' });
       expect(await waitFor(() => result?.isRunActive === false && result.isSendDisabled, 10, 20)).toBe(true);
 
-      expect(result!.requestSupport('header')).toBe(true);
+      expect(result!.requestSupport('menu')).toBe(true);
       publishAgentV2Update({
         kind: 'runFailed', clientRunId: NEXT_CLIENT_RUN_ID, threadId: THREAD_ID, code: 'network_error', retryable: true,
       });
@@ -818,7 +1343,7 @@ describe('useAgentV2Messages', () => {
         && callApiMock.mock.calls.some(([method]) => method === 'retryAgentV2Run'), 10, 20))
         .toBe(true);
       expect(callApiMock).toHaveBeenCalledWith('retryAgentV2Run', CLIENT_RUN_ID);
-      expect(result!.messages.some(({ text }) => text === '$agent_support_request_message')).toBe(false);
+      expect(result!.messages.some(({ text }) => text === '$agent_support_contact_message')).toBe(false);
       expect(result!.messages.some(({ text }) => text === 'Held question')).toBe(true);
     },
   );
@@ -826,19 +1351,36 @@ describe('useAgentV2Messages', () => {
   describe('support history polling', () => {
     let visibilityState: DocumentVisibilityState;
     let visibilitySpy: jest.SpyInstance;
+    let timeoutSpy: jest.SpyInstance;
+    let clearTimeoutSpy: jest.SpyInstance;
 
     beforeEach(() => {
       mockIsAgentSupportEnabled = false;
       threadSupport = { state: 'waiting' };
       visibilityState = 'visible';
       visibilitySpy = jest.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibilityState);
-      jest.useFakeTimers({
-        doNotFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout'],
+      const browserWindow: Window = window;
+      const setRealTimeout = browserWindow.setTimeout.bind(browserWindow);
+      const clearRealTimeout = browserWindow.clearTimeout.bind(browserWindow);
+      jest.useFakeTimers({ doNotFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'queueMicrotask'] });
+      const setFakeTimeout = browserWindow.setTimeout.bind(browserWindow);
+      const clearFakeTimeout = browserWindow.clearTimeout.bind(browserWindow);
+      // Rendering and test waits use real time; the support polling deadlines use the fake clock
+      timeoutSpy = jest.spyOn(browserWindow, 'setTimeout').mockImplementation((handler, delay, ...args) => (
+        delay !== undefined && delay >= SUPPORT_POLLING_INTERVAL_MS
+          ? setFakeTimeout(handler, delay, ...args)
+          : setRealTimeout(handler, delay, ...args)
+      ));
+      clearTimeoutSpy = jest.spyOn(browserWindow, 'clearTimeout').mockImplementation((timeout) => {
+        clearFakeTimeout(timeout);
+        clearRealTimeout(timeout);
       });
     });
 
     afterEach(() => {
       TeactDOM.render(undefined, root);
+      timeoutSpy.mockRestore();
+      clearTimeoutSpy.mockRestore();
       jest.useRealTimers();
       visibilitySpy.mockRestore();
     });
@@ -888,49 +1430,66 @@ describe('useAgentV2Messages', () => {
       expect(result!.messages).toBe(shownMessages);
     });
 
-    it('gates polling by visibility, active runs and support closure, and refreshes on return', async () => {
-      TeactDOM.render(<Harness />, root);
-      expect(await waitFor(() => result?.isInitialLoadComplete === true, 10, 20)).toBe(true);
-      expect(await waitFor(() => jest.getTimerCount() > 0, 10, 20)).toBe(true);
-      const initialRequests = countLatestHistoryRequests();
-      visibilityState = 'hidden';
-      document.dispatchEvent(new Event('visibilitychange'));
-      window.dispatchEvent(new Event('focus'));
-      await jest.advanceTimersByTimeAsync(30_000);
-      expect(countLatestHistoryRequests()).toBe(initialRequests);
+    it.each(['beforeHistory', 'afterHistory'] as const)(
+      'gates polling by visibility, active runs and support closure, and refreshes on return with ready %s',
+      async (readyOrder) => {
+        TeactDOM.render(<Harness />, root);
+        expect(await waitFor(() => result?.isInitialLoadComplete === true, 10, 20)).toBe(true);
+        expect(await waitFor(() => jest.getTimerCount() > 0, 10, 20)).toBe(true);
+        publishAgentV2Update({ kind: 'supportEventsState', isOpen: true });
+        const initialRequests = countLatestHistoryRequests();
+        visibilityState = 'hidden';
+        document.dispatchEvent(new Event('visibilitychange'));
+        window.dispatchEvent(new Event('focus'));
+        await jest.advanceTimersByTimeAsync(30_000);
+        expect(countLatestHistoryRequests()).toBe(initialRequests);
 
-      visibilityState = 'visible';
-      document.dispatchEvent(new Event('visibilitychange'));
-      expect(await waitFor(() => countLatestHistoryRequests() === initialRequests + 1, 10, 20)).toBe(true);
-      await pause(20);
-      window.dispatchEvent(new Event('focus'));
-      expect(await waitFor(() => countLatestHistoryRequests() === initialRequests + 2, 10, 20)).toBe(true);
-      await pause(20);
+        const defaultImplementation = callApiMock.getMockImplementation()!;
+        const pendingHistory = createDeferred<unknown>();
+        callApiMock.mockImplementation((...args) => (
+          args[0] === 'getAgentV2Messages' && !args[2]
+            ? pendingHistory.promise as never : defaultImplementation(...args)
+        ));
+        visibilityState = 'visible';
+        document.dispatchEvent(new Event('visibilitychange'));
+        expect(await waitFor(() => countLatestHistoryRequests() === initialRequests + 1, 10, 20)).toBe(true);
+        if (readyOrder === 'beforeHistory') publishAgentV2Update({ kind: 'supportEventsState', isOpen: true });
+        callApiMock.mockImplementation(defaultImplementation);
+        pendingHistory.resolve(await defaultImplementation('getAgentV2Messages', THREAD_ID));
+        await pause(20);
+        if (readyOrder === 'afterHistory') publishAgentV2Update({ kind: 'supportEventsState', isOpen: true });
+        await jest.advanceTimersByTimeAsync(0);
+        await pause(20);
+        expect(countLatestHistoryRequests()).toBe(initialRequests + 1);
+        window.dispatchEvent(new Event('focus'));
+        expect(await waitFor(() => countLatestHistoryRequests() === initialRequests + 2, 10, 20)).toBe(true);
+        await pause(20);
 
-      publishAgentV2Update({ kind: 'runStarted', ...routing(), threadRevision: 6, inputMessageId: INPUT_MESSAGE_ID });
-      expect(await waitFor(() => result?.isRunActive === true, 10, 20)).toBe(true);
-      window.dispatchEvent(new Event('focus'));
-      await jest.advanceTimersByTimeAsync(15_000);
-      expect(countLatestHistoryRequests()).toBe(initialRequests + 2);
+        publishAgentV2Update({ kind: 'runStarted', ...routing(), threadRevision: 6, inputMessageId: INPUT_MESSAGE_ID });
+        expect(await waitFor(() => result?.isRunActive === true, 10, 20)).toBe(true);
+        window.dispatchEvent(new Event('focus'));
+        await jest.advanceTimersByTimeAsync(15_000);
+        expect(countLatestHistoryRequests()).toBe(initialRequests + 2);
 
-      publishAgentV2Update({
-        kind: 'messageCompleted', ...routing(), messageId: INPUT_MESSAGE_ID, finishReason: 'delivered_to_support',
-      });
-      expect(countLatestHistoryRequests()).toBe(initialRequests + 3);
-      threadRevision = 7;
-      threadSupport = { state: 'closed' };
-      publishAgentV2Update({
-        kind: 'threadChanged', threadId: THREAD_ID, thread: { ...threadSummary(7), support: threadSupport },
-      });
-      expect(await waitFor(() => result?.support?.state === 'closed', 10, 20)).toBe(true);
-      // The closure reads the newest history once for the closing event, then polling stops
-      expect(await waitFor(() => countLatestHistoryRequests() === initialRequests + 4, 10, 20)).toBe(true);
-      window.dispatchEvent(new Event('focus'));
-      await jest.advanceTimersByTimeAsync(30_000);
-      expect(countLatestHistoryRequests()).toBe(initialRequests + 4);
-    });
+        publishAgentV2Update({
+          kind: 'messageCompleted', ...routing(), messageId: INPUT_MESSAGE_ID, finishReason: 'delivered_to_support',
+        });
+        expect(await waitFor(() => countLatestHistoryRequests() === initialRequests + 3, 10, 20)).toBe(true);
+        threadRevision = 7;
+        threadSupport = { state: 'closed' };
+        publishAgentV2Update({
+          kind: 'threadChanged', threadId: THREAD_ID, thread: { ...threadSummary(7), support: threadSupport },
+        });
+        expect(await waitFor(() => result?.support?.state === 'closed', 10, 20)).toBe(true);
+        // The closure reads the newest history once for the closing event, then polling stops
+        expect(await waitFor(() => countLatestHistoryRequests() === initialRequests + 4, 10, 20)).toBe(true);
+        window.dispatchEvent(new Event('focus'));
+        await jest.advanceTimersByTimeAsync(30_000);
+        expect(countLatestHistoryRequests()).toBe(initialRequests + 4);
+      },
+    );
 
-    it('does not poll while history is loading', async () => {
+    it('catches up within fifteen seconds when ready arrives during history loading', async () => {
       TeactDOM.render(<Harness />, root);
       expect(await waitFor(() => result?.isInitialLoadComplete === true, 10, 20)).toBe(true);
       expect(await waitFor(() => jest.getTimerCount() > 0, 10, 20)).toBe(true);
@@ -943,12 +1502,58 @@ describe('useAgentV2Messages', () => {
       publishAgentV2Update({ kind: 'runtimeReady', generation: 109 });
       expect(await waitFor(() => countLatestHistoryRequests() === initialRequests + 1, 10, 20)).toBe(true);
       expect(await waitFor(() => result?.isInputDisabled === true, 10, 20)).toBe(true);
-
-      window.dispatchEvent(new Event('focus'));
-      await jest.advanceTimersByTimeAsync(15_000);
+      publishAgentV2Update({ kind: 'supportEventsState', isOpen: true });
+      await jest.advanceTimersByTimeAsync(14_999);
       expect(countLatestHistoryRequests()).toBe(initialRequests + 1);
+      callApiMock.mockImplementation(defaultImplementation);
       pendingHistory.resolve(await defaultImplementation('getAgentV2Messages', THREAD_ID));
       expect(await waitFor(() => result?.isInitialLoadComplete === true, 10, 20)).toBe(true);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(countLatestHistoryRequests()).toBe(initialRequests + 2);
+    });
+
+    it('releases the support stream when chat deletion begins', async () => {
+      TeactDOM.render(<Harness />, root);
+      expect(await waitFor(() => result?.isInitialLoadComplete === true, 10, 20)).toBe(true);
+      expect(callApiMock).toHaveBeenCalledWith('setAgentV2SupportEventsRequested', expect.any(String), true);
+      await result!.cancelPendingRequests();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(callApiMock).toHaveBeenCalledWith('setAgentV2SupportEventsRequested', expect.any(String), false);
+      const requestCount = callApiMock.mock.calls
+        .filter(([method]) => method === 'setAgentV2SupportEventsRequested').length;
+      await jest.advanceTimersByTimeAsync(60_000);
+      expect(callApiMock.mock.calls.filter(([method]) => method === 'setAgentV2SupportEventsRequested'))
+        .toHaveLength(requestCount);
+    });
+
+    it('follows support without consent, reading its history every 15 seconds with the stream closed', async () => {
+      // The SDK opens no support stream without consent, so the chat reads support replies from its history
+      isConsentAccepted = false;
+      TeactDOM.render(<Harness />, root);
+      expect(await waitFor(() => result?.isInitialLoadComplete === true, 10, 20)).toBe(true);
+      expect(callApiMock).toHaveBeenCalledWith('setAgentV2SupportEventsRequested', expect.any(String), true);
+      expect(callApiMock).not.toHaveBeenCalledWith('setAgentV2SupportEventsRequested', expect.any(String), false);
+      const initialRequests = countLatestHistoryRequests();
+
+      await jest.advanceTimersByTimeAsync(14_999);
+      expect(countLatestHistoryRequests()).toBe(initialRequests);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(await waitFor(() => countLatestHistoryRequests() === initialRequests + 1, 10, 20)).toBe(true);
+    });
+
+    it('does not reread support history on wallet context changes', async () => {
+      TeactDOM.render(<Harness />, root);
+      expect(await waitFor(() => result?.isInitialLoadComplete === true, 10, 20)).toBe(true);
+      publishAgentV2Update({ kind: 'supportEventsState', isOpen: true });
+      const initialRequests = countLatestHistoryRequests();
+      const subscriptionCount = callApiMock.mock.calls
+        .filter(([method]) => method === 'setAgentV2SupportEventsRequested').length;
+      publishAgentV2Update({ kind: 'walletContextChanged' });
+      await jest.advanceTimersByTimeAsync(1000);
+      await pause(20);
+      expect(countLatestHistoryRequests()).toBe(initialRequests);
+      expect(callApiMock.mock.calls.filter(([method]) => method === 'setAgentV2SupportEventsRequested'))
+        .toHaveLength(subscriptionCount);
     });
 
     it('refreshes when returning to the chat and stops when it leaves the screen or unmounts', async () => {
@@ -1073,7 +1678,7 @@ describe('useAgentV2Messages', () => {
 
   it.each(['waiting', 'operator'] as const)('refreshes support %s immediately after a run', async (state) => {
     jest.useFakeTimers({
-      doNotFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout'],
+      doNotFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout', 'queueMicrotask'],
     });
     jest.setSystemTime(new Date('2026-08-07T10:01:00.000Z'));
     hydratedMessages = [];
@@ -1369,7 +1974,9 @@ describe('useAgentV2Messages', () => {
     expect(callApiMock).not.toHaveBeenCalledWith('startAgentV2Run', expect.anything());
   });
 
-  it.each([true, false])('loads a thread before consent only when it is a news discussion: %s', async (isNews) => {
+  it.each([true, false])('loads a thread and its history before consent, a news discussion or not: %s', async (
+    isNews,
+  ) => {
     isConsentAccepted = false;
     if (isNews) {
       createdThreadNews = { eventId: 7, headline: 'Server headline', publishedAt: '2026-10-21T10:00:00.000Z' };
@@ -1378,16 +1985,17 @@ describe('useAgentV2Messages', () => {
     const target: AgentV2ChatTarget = { kind: 'thread', threadId: THREAD_ID, ...(isNews && { isNews }) };
     TeactDOM.render(<TargetHarness target={target} />, root);
 
-    expect(await waitFor(() => result?.isConsentAccepted !== undefined, 10, 20)).toBe(true);
-    expect(result!.isConsentAccepted).toBe(isNews);
+    expect(await waitFor(() => result?.isInitialLoadComplete === true, 10, 20)).toBe(true);
     if (isNews) {
-      expect(await waitFor(() => result?.isInitialLoadComplete === true, 10, 20)).toBe(true);
       expect(result!.messages).toMatchObject([{ isNewsPost: true }]);
       expect(getStarterHintsCalls()).toHaveLength(0);
     } else {
-      await pause(50);
+      expect(result!.messages.some(({ text }) => text === 'Persisted request')).toBe(true);
     }
-    expect(callApiMock.mock.calls.some(([method]) => method === 'getAgentV2Messages')).toBe(isNews);
+    expect(callApiMock).toHaveBeenCalledWith('getAgentV2Messages', THREAD_ID);
+    // The Agent's limits need the consent, so the chat leaves them unread
+    expect(callApiMock).not.toHaveBeenCalledWith('getAgentV2Availability');
+    expect(callApiMock).not.toHaveBeenCalledWith('getAgentV2UserQuota');
     expect(callApiMock).not.toHaveBeenCalledWith('createAgentV2Thread', expect.anything());
     expect(callApiMock).not.toHaveBeenCalledWith('startAgentV2Run', expect.anything());
   });
@@ -1420,9 +2028,8 @@ describe('useAgentV2Messages', () => {
 
     isConsentAccepted = true;
     TeactDOM.render(<TargetHarness target={target} hasConsent onThreadResolved={onThreadResolved} />, root);
-    result!.checkConsentAgain();
     await pause(50);
-    expect(await waitFor(() => result?.isConsentAccepted === true && result.isInitialLoadComplete, 10, 20)).toBe(true);
+    expect(await waitFor(() => result?.isConsentKnown === true && result.isInitialLoadComplete, 10, 20)).toBe(true);
     publishAgentV2Update({ kind: 'runtimeReady', generation: 201 });
     await pause(50);
     expect(result!.historyFailure).toBeUndefined();
@@ -1435,14 +2042,19 @@ describe('useAgentV2Messages', () => {
     expect(onThreadResolved).not.toHaveBeenCalled();
   });
 
-  it.each(withDiscussions([
-    { shouldRequestSupport: false }, { shouldRequestSupport: true },
-  ]))('offers support in a deferred discussion: %o', async ({ discussion, shouldRequestSupport }) => {
+  it.each(withDiscussions((['menu'] as const).flatMap((source) => [
+    { shouldRequestSupport: false, source, hasConsent: true },
+    { shouldRequestSupport: true, source, hasConsent: true },
+    { shouldRequestSupport: false, source, hasConsent: false },
+  ])))('offers support in a deferred discussion: %o', async ({
+    discussion, shouldRequestSupport, source, hasConsent,
+  }) => {
+    isConsentAccepted = hasConsent;
     hydratedMessages = [{ ...persistedAssistantTextMessage(), newsPost: true }];
     TeactDOM.render(
       <TargetHarness
         target={buildDeferredTarget(discussion)}
-        hasConsent
+        hasConsent={hasConsent}
         shouldRequestSupport={shouldRequestSupport}
       />,
       root,
@@ -1456,8 +2068,8 @@ describe('useAgentV2Messages', () => {
     expect(result!.isSendDisabled).toBe(false);
     expect(result!.isSupportRequestVisible).toBe(true);
     expect(result!.canRequestSupport).toBe(true);
-    expect(result!.requestSupport('header')).toBe(true);
-    expect(result!.requestSupport('header')).toBe(false);
+    expect(result!.requestSupport(source)).toBe(true);
+    expect(result!.requestSupport(source)).toBe(false);
     expect(await waitFor(() => result?.thread?.id === THREAD_ID
       && callApiMock.mock.calls.some(([method]) => method === 'startAgentV2Run'), 10, 20)).toBe(true);
     expect(discussion === 'news' ? result!.thread?.news : result!.thread?.digest)
@@ -1469,8 +2081,8 @@ describe('useAgentV2Messages', () => {
     expect(callApiMock.mock.calls.filter(([method]) => method === 'startAgentV2Run')).toEqual([[
       'startAgentV2Run', {
         threadId: THREAD_ID, expectedThreadRevision: 5,
-        input: { kind: 'append', text: '$agent_support_request_message' },
-        entryPoint: { kind: 'supportRequest', source: 'header' },
+        input: { kind: 'append', text: '$agent_support_contact_message' },
+        entryPoint: { kind: 'supportRequest', source },
       },
     ]]);
   });
@@ -1486,7 +2098,7 @@ describe('useAgentV2Messages', () => {
       TeactDOM.render(<TargetHarness target={buildDeferredTarget(discussion)} hasConsent />, root);
       expect(await waitFor(() => result?.isSendDisabled === false, 10, 20)).toBe(true);
       expect(result!.canRequestSupport).toBe(true);
-      expect(result!.requestSupport('header')).toBe(true);
+      expect(result!.requestSupport('menu')).toBe(true);
       if (failure === 'creation') creation.reject(new Error('Thread creation failed'));
       else creation.resolve();
       expect(await waitFor(() => result?.historyFailure !== undefined, 10, 20)).toBe(true);
@@ -1506,7 +2118,7 @@ describe('useAgentV2Messages', () => {
       createThreadPromise = creation.promise;
       TeactDOM.render(<TargetHarness target={buildDeferredTarget(discussion)} hasConsent />, root);
       expect(await waitFor(() => result?.canRequestSupport === true, 10, 20)).toBe(true);
-      expect(result!.requestSupport('header')).toBe(true);
+      expect(result!.requestSupport('menu')).toBe(true);
       buildAgentV2HostContextMock.mockReturnValue(hostContext('account-two'));
       publishAgentV2Update({ kind: 'walletAuthorityChanged' });
       if (shouldSwitchBack) {
@@ -1550,7 +2162,7 @@ describe('useAgentV2Messages', () => {
       TeactDOM.render(<TargetHarness target={buildDeferredTarget(discussion)} hasConsent />, root);
       expect(await waitFor(() => result?.canRequestSupport === true, 10, 20)).toBe(true);
       shouldHoldAdmission = boundary === 'admission';
-      expect(result!.requestSupport('header')).toBe(true);
+      expect(result!.requestSupport('menu')).toBe(true);
       if (boundary !== 'creation') {
         creation.resolve();
         expect(await waitFor(() => callApiMock.mock.calls.some(([method]) => method === 'getAgentV2Messages'), 10, 20))
@@ -1560,7 +2172,7 @@ describe('useAgentV2Messages', () => {
         history.resolve();
         await historyReturned.promise;
         expect(await waitFor(() => hasAdmissionStarted && result?.messages.some(({ isOutgoing, text }) => (
-          isOutgoing && text === '$agent_support_request_message'
+          isOutgoing && text === '$agent_support_contact_message'
         )) === true, 10, 20)).toBe(true);
       }
       TeactDOM.render(undefined, root);
@@ -1579,8 +2191,8 @@ describe('useAgentV2Messages', () => {
       expect(callApiMock.mock.calls.filter(([method]) => method === 'startAgentV2Run')).toEqual([[
         'startAgentV2Run', {
           threadId: THREAD_ID, expectedThreadRevision: 5,
-          input: { kind: 'append', text: '$agent_support_request_message' },
-          entryPoint: { kind: 'supportRequest', source: 'header' },
+          input: { kind: 'append', text: '$agent_support_contact_message' },
+          entryPoint: { kind: 'supportRequest', source: 'menu' },
         },
       ]]);
       expect(getAgentV2LocalState().backgroundQueues.size).toBe(0);
@@ -2022,7 +2634,7 @@ describe('useAgentV2Messages', () => {
     await pause(50);
     if (reopen === 'pending') {
       TeactDOM.render(<TargetHarness target={target} hasConsent />, root);
-      expect(await waitFor(() => result?.isConsentAccepted === true, 10, 20)).toBe(true);
+      expect(await waitFor(() => result?.isConsentKnown === true, 10, 20)).toBe(true);
     }
     creation.resolve();
     expect(await waitFor(() => hasRequestedHistory, 10, 20)).toBe(true);
@@ -2096,7 +2708,7 @@ describe('useAgentV2Messages', () => {
     const receiverTarget: AgentV2ChatTarget = isThreadTarget
       ? { kind: 'thread', threadId: THREAD_ID, isNews: true } : target;
     TeactDOM.render(<TargetHarness target={receiverTarget} hasConsent />, root);
-    expect(await waitFor(() => result?.isConsentAccepted === true, 10, 20)).toBe(true);
+    expect(await waitFor(() => result?.isConsentKnown === true, 10, 20)).toBe(true);
     if (!isThreadTarget) creation.resolve();
     expect(await waitFor(() => (
       historyReads >= 2 && result?.thread?.id === THREAD_ID && result.isInitialLoadComplete
@@ -2235,7 +2847,7 @@ describe('useAgentV2Messages', () => {
         hasConsent
         onThreadResolved={onObservedThreadResolved}
       />, root);
-    expect(await waitFor(() => result?.isConsentAccepted === true, 10, 20)).toBe(true);
+    expect(await waitFor(() => result?.isConsentKnown === true, 10, 20)).toBe(true);
     await pause(50);
     expect(result!.hasPendingQuestion).toBe(false);
     expect(result!.isSendDisabled).toBe(true);
@@ -2329,7 +2941,7 @@ describe('useAgentV2Messages', () => {
     TeactDOM.render(
       <TargetHarness target={buildDeferredTarget(discussion)} hasConsent onThreadResolved={onThreadResolved} />, root,
     );
-    expect(await waitFor(() => result?.isConsentAccepted === true, 10, 20)).toBe(true);
+    expect(await waitFor(() => result?.isConsentKnown === true, 10, 20)).toBe(true);
     await pause(50);
     expect(result!.hasPendingQuestion).toBe(false);
     expect(result!.isSendDisabled).toBe(true);
@@ -2407,7 +3019,7 @@ describe('useAgentV2Messages', () => {
       document.body.appendChild(receiverRoot);
       try {
         TeactDOM.render(<TargetHarness target={buildDeferredTarget(discussion)} hasConsent />, receiverRoot);
-        expect(await waitFor(() => result?.isConsentAccepted === true, 10, 20)).toBe(true);
+        expect(await waitFor(() => result?.isConsentKnown === true, 10, 20)).toBe(true);
         await pause(50);
         expect(result!.hasPendingQuestion).toBe(false);
         expect(result!.isSendDisabled).toBe(false);
@@ -2422,7 +3034,7 @@ describe('useAgentV2Messages', () => {
     TeactDOM.render(undefined, root);
     await pause(50);
     TeactDOM.render(<TargetHarness target={buildDeferredTarget(discussion)} hasConsent />, root);
-    expect(await waitFor(() => result?.isConsentAccepted === true, 10, 20)).toBe(true);
+    expect(await waitFor(() => result?.isConsentKnown === true, 10, 20)).toBe(true);
     await pause(50);
     expect(result!.hasPendingQuestion).toBe(false);
 
@@ -2478,7 +3090,7 @@ describe('useAgentV2Messages', () => {
     TeactDOM.render(<TargetHarness target={target} hasConsent />, root);
     expect(await waitFor(() => result?.isSendDisabled === false, 10, 20)).toBe(true);
     if (isHeaderSupportRequest) {
-      expect(result!.requestSupport('header')).toBe(true);
+      expect(result!.requestSupport('menu')).toBe(true);
       expect(callApiMock.mock.calls.some(([method]) => method === 'createAgentV2Thread')).toBe(true);
     } else {
       result!.sendMessage('Question of a deleted discussion');
@@ -2503,7 +3115,7 @@ describe('useAgentV2Messages', () => {
       const followerTarget = deletedBy === 'feed'
         ? { ...(discussion === 'news' ? NEWS_TARGET : DIGEST_TARGET) } : buildDeferredTarget(discussion);
       TeactDOM.render(<TargetHarness target={followerTarget} hasConsent />, root);
-      expect(await waitFor(() => result?.isConsentAccepted === true, 10, 20)).toBe(true);
+      expect(await waitFor(() => result?.isConsentKnown === true, 10, 20)).toBe(true);
       await pause(50);
       expect(result!.isSendDisabled).toBe(true);
       expect(result!.messages.filter(({ isOutgoing }) => isOutgoing)).toEqual(isHeaderSupportRequest ? [] : [
@@ -2578,7 +3190,7 @@ describe('useAgentV2Messages', () => {
     // The feed has marked the discussion with its thread, so it opens without deferring
     const feedTarget = { ...(discussion === 'news' ? NEWS_TARGET : DIGEST_TARGET) };
     TeactDOM.render(<TargetHarness target={feedTarget} hasConsent />, root);
-    expect(await waitFor(() => result?.isConsentAccepted === true, 10, 20)).toBe(true);
+    expect(await waitFor(() => result?.isConsentKnown === true, 10, 20)).toBe(true);
     await pause(50);
     expect(result!.isSendDisabled).toBe(true);
     expect(result!.messages.filter(({ isOutgoing }) => isOutgoing)).toEqual([
@@ -2620,7 +3232,7 @@ describe('useAgentV2Messages', () => {
     TeactDOM.render(undefined, root);
     await pause(50);
     TeactDOM.render(<TargetHarness target={buildDeferredTarget(discussion)} hasConsent />, root);
-    expect(await waitFor(() => result?.isConsentAccepted === true, 10, 20)).toBe(true);
+    expect(await waitFor(() => result?.isConsentKnown === true, 10, 20)).toBe(true);
     await pause(50);
     void result!.cancelPendingRequests();
     TeactDOM.render(undefined, root);
@@ -2636,7 +3248,7 @@ describe('useAgentV2Messages', () => {
     await pause(50);
 
     TeactDOM.render(<TargetHarness target={buildDeferredTarget(discussion)} hasConsent />, root);
-    expect(await waitFor(() => result?.isConsentAccepted === true, 10, 20)).toBe(true);
+    expect(await waitFor(() => result?.isConsentKnown === true, 10, 20)).toBe(true);
     await pause(50);
     expect(result!.isSendDisabled).toBe(true);
     expect(result!.messages.filter(({ isOutgoing }) => isOutgoing)).toEqual([
@@ -2689,7 +3301,7 @@ describe('useAgentV2Messages', () => {
         await pause(50);
       }
       TeactDOM.render(<TargetHarness target={target} hasConsent />, receiverRoot);
-      expect(await waitFor(() => result?.isConsentAccepted === true, 10, 20)).toBe(true);
+      expect(await waitFor(() => result?.isConsentKnown === true, 10, 20)).toBe(true);
       await pause(50);
       if (shouldMountFirst) {
         TeactDOM.render(undefined, root);
@@ -2769,7 +3381,7 @@ describe('useAgentV2Messages', () => {
     await pause(50);
     if (shouldCloseReceiver) {
       TeactDOM.render(<TargetHarness target={target} hasConsent />, root);
-      expect(await waitFor(() => result?.isConsentAccepted === true, 10, 20)).toBe(true);
+      expect(await waitFor(() => result?.isConsentKnown === true, 10, 20)).toBe(true);
       await pause(50);
       TeactDOM.render(undefined, root);
       await pause(50);
@@ -2956,8 +3568,9 @@ describe('useAgentV2Messages', () => {
     expect(callApiMock).not.toHaveBeenCalledWith('startAgentV2Run', expect.anything());
   });
 
-  it('shows a digest\'s post from the feed at once and keeps its place as the saved post comes', async () => {
-    createdThreadDigest = DIGEST;
+  it('shows a digest\'s post from the feed at once and keeps it, and its place, as the saved post comes', async () => {
+    // The thread lists other headlines, and the post keeps them as the feed showed them
+    createdThreadDigest = { ...DIGEST, top: [{ eventId: 8, headline: 'Another headline' }] };
     hydratedMessages = [{ ...persistedAssistantTextMessage(), newsPost: true }];
     const createThread = createDeferred<void>();
     createThreadPromise = createThread.promise;
@@ -3213,7 +3826,7 @@ describe('useAgentV2Messages', () => {
     clearThreadResponse = {
       ok: true,
       value: {
-        protocolVersion: 3,
+        protocolVersion: 4,
         thread: { ...threadSummary(6), news: createdThreadNews, messageCount: 0 },
         duplicate: false,
       },
@@ -3459,7 +4072,7 @@ describe('useAgentV2Messages', () => {
     startRunResponses = [createDeferred<AgentV2RunResult>().promise];
     clearThreadResponse = {
       ok: true,
-      value: { protocolVersion: 3, thread: { ...threadSummary(6), news: createdThreadNews }, duplicate: false },
+      value: { protocolVersion: 4, thread: { ...threadSummary(6), news: createdThreadNews }, duplicate: false },
     };
     TeactDOM.render(<TargetHarness target={{ kind: 'news', news: { eventId: 7, locale: 'en' } }} />, root);
     expect(await waitFor(() => result?.thread?.id === THREAD_ID && result.isInputDisabled === false, 10, 20))
@@ -3590,7 +4203,7 @@ describe('useAgentV2Messages', () => {
     TeactDOM.render(<Harness />, root);
     expect(await waitFor(() => countConsentReads() === 1, 10, 20)).toBe(true);
     await pause(20);
-    expect(result!.isConsentAccepted).toBeUndefined();
+    expect(result!.isConsentKnown).toBeUndefined();
     expect(callApiMock).not.toHaveBeenCalledWith('getAgentV2Messages', expect.anything());
 
     consent.answer = true;
@@ -3603,34 +4216,14 @@ describe('useAgentV2Messages', () => {
   it('loads as allowed without reading the consent the chat list has read', async () => {
     TeactDOM.render(<TargetHarness target={{ kind: 'thread', threadId: THREAD_ID }} hasConsent />, root);
     expect(await waitFor(() => result?.isInitialLoadComplete === true, 10, 20)).toBe(true);
-    expect(result!.isConsentAccepted).toBe(true);
+    expect(result!.isConsentKnown).toBe(true);
     expect(callApiMock).not.toHaveBeenCalledWith('getAgentV2Consent');
-  });
-
-  it('loads a new chat whose consent read says no once the Agent is allowed, and sends its question then', async () => {
-    isConsentAccepted = false;
-    const target = { kind: 'new' as const };
-    TeactDOM.render(<TargetHarness target={target} initialMessage="What is TON?" hasConsent={false} />, root);
-    expect(await waitFor(() => result?.isConsentAccepted === false, 10, 20)).toBe(true);
-    await pause(20);
-    expect(callApiMock).not.toHaveBeenCalledWith('startAgentV2Run', expect.anything());
-
-    // Allow stores the consent and tells the chat
-    isConsentAccepted = true;
-    TeactDOM.render(<TargetHarness target={target} initialMessage="What is TON?" hasConsent />, root);
-    result!.checkConsentAgain();
-    expect(await waitFor(() => callApiMock.mock.calls.some(([method]) => method === 'startAgentV2Run'), 10, 20))
-      .toBe(true);
-    expect(result!.isConsentAccepted).toBe(true);
-    expect(callApiMock.mock.calls.find(([method]) => method === 'startAgentV2Run')![1]).toMatchObject({
-      input: { kind: 'append', text: 'What is TON?' },
-    });
   });
 
   it('does not activate snapshot synchronization on recovery without consent', async () => {
     isConsentAccepted = false;
     TeactDOM.render(<Harness />, root);
-    expect(await waitFor(() => result?.isConsentAccepted === false, 10, 20)).toBe(true);
+    expect(await waitFor(() => result?.isInitialLoadComplete === true, 10, 20)).toBe(true);
     callApiMock.mockClear();
 
     publishAgentV2Update({ kind: 'runtimeReady', generation: 106 });
@@ -3675,7 +4268,7 @@ describe('useAgentV2Messages', () => {
       ), 10, 20)).toBe(true);
       await pause(20);
       expect(result!.hints).toBeUndefined();
-      expect(getStarterHintsCalls()).toEqual([['getAgentV2StarterHints']]);
+      expect(getStarterHintsCalls()).toEqual([['getAgentV2StarterHints', undefined, expect.any(Object), false]]);
       return;
     }
     expect(await waitFor(() => Boolean(result?.hints?.length), 10, 20)).toBe(true);
@@ -3684,7 +4277,7 @@ describe('useAgentV2Messages', () => {
       id: 'staking.yield', langCode: 'en', title: '$agent_hint_staking_yield_title', subtitle: '',
       prompt: '$agent_hint_staking_yield_prompt',
     }]);
-    expect(getStarterHintsCalls()).toEqual([['getAgentV2StarterHints']]);
+    expect(getStarterHintsCalls()).toEqual([['getAgentV2StarterHints', undefined, expect.any(Object), false]]);
 
     const hint = result!.hints![0];
     result!.sendHint(hint);
@@ -3746,11 +4339,11 @@ describe('useAgentV2Messages', () => {
     hydratedMessages = [];
     starterHints = STAKING_STARTER_HINTS;
     mockHasTokenInfo = true;
-    mockAccountState = amount === undefined ? {} : { balances: { bySlug: { toncoin: amount } } };
+    mockAccountState = amount === undefined ? {} : { balances: { byTokenId: { 'ton:native': amount } } };
     TeactDOM.render(<Harness />, root);
     expect(await waitFor(() => Boolean(result?.hints?.length), 10, 20)).toBe(true);
     expect(getStarterHintsCalls()).toEqual([
-      walletState ? ['getAgentV2StarterHints', walletState] : ['getAgentV2StarterHints'],
+      ['getAgentV2StarterHints', walletState, expect.any(Object), false],
     ]);
   });
 
@@ -4089,28 +4682,31 @@ describe('useAgentV2Messages', () => {
     });
   });
 
-  it('sends a message again once when support has moved the thread on', async () => {
+  it('keeps a message the runtime sent support once more and shows the operator replies before it', async () => {
     threadSupport = { state: 'operator' };
     TeactDOM.render(<Harness />, root);
     expect(await waitFor(() => result?.isInputDisabled === false && result.messages.length === 1, 10, 20)).toBe(true);
-    let resolveResend!: (value: AgentV2RunResult) => void;
-    const historyRequestsByRun: number[] = [];
-    mockStartRuns(() => {
-      threadRevision = 6;
-      return conflictRun('conflicted-run');
-    }, () => new Promise((resolve) => {
-      resolveResend = resolve;
-    }), historyRequestsByRun);
+    let resolveRun!: (value: AgentV2RunResult) => void;
+    startRunResponses = [new Promise((resolve) => {
+      resolveRun = resolve;
+    })];
 
     result!.sendMessage('Question for support');
-    expect(await waitFor(() => Boolean(resolveResend) && result?.isInputDisabled === true, 10, 20)).toBe(true);
-    await pause(20);
-    expect(selectOutgoingTexts()).toEqual(['Persisted request', 'Question for support']);
-    expect(result!.messages.some(({ failureText, error }) => failureText || error)).toBe(false);
-
-    publishAgentV2Update({ kind: 'runStarted', ...routing(), threadRevision: 7, inputMessageId: INPUT_MESSAGE_ID });
+    expect(await waitFor(() => Boolean(resolveRun) && result?.isInputDisabled === true, 10, 20)).toBe(true);
+    // The runtime reports only the run its second request started
     threadRevision = 7;
-    hydratedMessages = [persistedUserMessage(), {
+    threadSupport = { state: 'operator', lastOperatorMessageAt: '2026-08-07T10:00:01.000Z' };
+    publishAgentV2Update({ kind: 'runStarted', ...routing(), threadRevision, inputMessageId: INPUT_MESSAGE_ID });
+    publishAgentV2Update({
+      kind: 'threadChanged', ...routing(), thread: { ...threadSummary(threadRevision), support: threadSupport },
+    });
+    publishAgentV2Update({
+      kind: 'messageCompleted', ...routing(), messageId: INPUT_MESSAGE_ID, finishReason: 'delivered_to_support',
+    });
+    expect(await waitFor(() => result?.messages[1]?.shouldCommitMarkdownTail === false, 10, 20)).toBe(true);
+    const question = result!.messages[1];
+    expect(question).toMatchObject({ text: 'Question for support', isOutgoing: true });
+    hydratedMessages = [persistedUserMessage(), persistedOperatorMessage(), {
       id: INPUT_MESSAGE_ID,
       threadId: THREAD_ID,
       role: 'user',
@@ -4118,41 +4714,15 @@ describe('useAgentV2Messages', () => {
       content: { kind: 'markdown', text: 'Question for support' },
       createdAt: '2026-08-07T10:01:00.000Z',
     }];
-    resolveResend({ clientRunId: CLIENT_RUN_ID, runId: RUN_ID, inputMessageId: INPUT_MESSAGE_ID, state: 'completed' });
-    expect(await waitFor(() => result?.isRunActive === false && !result.isInputDisabled, 10, 20)).toBe(true);
-    await pause(20);
+    resolveRun({ clientRunId: CLIENT_RUN_ID, runId: RUN_ID, inputMessageId: INPUT_MESSAGE_ID, state: 'completed' });
+    expect(await waitFor(() => result?.messages.length === 3, 10, 20)).toBe(true);
 
-    const runCalls = callApiMock.mock.calls.filter(([method]) => method === 'startAgentV2Run');
-    expect(runCalls.map(([, command]) => command)).toEqual([
-      expect.objectContaining({ expectedThreadRevision: 5, input: { kind: 'append', text: 'Question for support' } }),
-      expect.objectContaining({ expectedThreadRevision: 6, input: { kind: 'append', text: 'Question for support' } }),
+    expect(callApiMock.mock.calls.filter(([method]) => method === 'startAgentV2Run')).toHaveLength(1);
+    expect(result!.messages.map(({ text }) => text)).toEqual([
+      'Persisted request', 'An operator reply', 'Question for support',
     ]);
-    expect(historyRequestsByRun[1] - historyRequestsByRun[0]).toBe(1);
-    expect(selectOutgoingTexts()).toEqual(['Persisted request', 'Question for support']);
+    expect(result!.messages[2]).toBe(question);
     expect(result!.messages.some(({ failureText, error }) => failureText || error)).toBe(false);
-  });
-
-  it('reports a second revision conflict of a support message without sending it a third time', async () => {
-    threadSupport = { state: 'waiting' };
-    TeactDOM.render(<Harness />, root);
-    expect(await waitFor(() => result?.isInputDisabled === false && result.messages.length === 1, 10, 20)).toBe(true);
-    mockStartRuns(() => {
-      threadRevision = 6;
-      return conflictRun('first-run');
-    }, () => {
-      threadRevision = 7;
-      return conflictRun('second-run');
-    });
-
-    result!.sendMessage('Question for support');
-    expect(await waitFor(() => Boolean(result?.messages.some(({ failureText }) => failureText)), 10, 20)).toBe(true);
-    await pause(20);
-
-    expect(callApiMock.mock.calls.filter(([method]) => method === 'startAgentV2Run')).toHaveLength(2);
-    expect(result!.messages.map(({ text, failureText }) => failureText ?? text)).toEqual([
-      'Persisted request',
-      'The conversation was updated. Please try the request again.',
-    ]);
     expect(result!.isInputDisabled).toBe(false);
   });
 
@@ -4161,10 +4731,10 @@ describe('useAgentV2Messages', () => {
     TeactDOM.render(<Harness />, root);
     expect(await waitFor(() => result?.isInputDisabled === false && result.messages.length === 1, 10, 20)).toBe(true);
     let isHistoryUnavailable = false;
-    mockStartRuns(() => {
+    mockStartRun(() => {
       isHistoryUnavailable = true;
       return conflictRun('conflicted-run');
-    }, () => conflictRun('unexpected-run'));
+    });
     const baseImplementation = callApiMock.getMockImplementation()!;
     callApiMock.mockImplementation((...args) => (isHistoryUnavailable && args[0] === 'getAgentV2Messages'
       ? Promise.resolve({ ok: false, error: { code: 'network_error', retryable: true } }) as never
@@ -4183,6 +4753,7 @@ describe('useAgentV2Messages', () => {
 
   it.each([
     ['a message without support', 'append', undefined],
+    ['a message to support', 'append', { state: 'waiting' as const }],
     ['a message after support closed the thread', 'append', { state: 'closed' as const }],
     ['an edit without support', 'edit', undefined],
     ['a regenerated answer without support', 'regenerate', undefined],
@@ -4197,10 +4768,10 @@ describe('useAgentV2Messages', () => {
       20,
     )).toBe(true);
     const shownTexts = result!.messages.map(({ text }) => text);
-    mockStartRuns(() => {
+    mockStartRun(() => {
       threadRevision = 6;
       return conflictRun('conflicted-run');
-    }, () => conflictRun('unexpected-run'));
+    });
     function countHistoryRequests() {
       return callApiMock.mock.calls.filter(([method]) => method === 'getAgentV2Messages').length;
     }
@@ -4215,25 +4786,18 @@ describe('useAgentV2Messages', () => {
     const runCalls = callApiMock.mock.calls.filter(([method]) => method === 'startAgentV2Run');
     expect(runCalls).toHaveLength(1);
     expect(runCalls[0][1]).toMatchObject({ input: { kind: command } });
-    expect(countHistoryRequests()).toBe(historyRequests + 1);
+    expect(countHistoryRequests()).toBe(historyRequests + (support?.state === 'waiting' ? 2 : 1));
     expect(result!.messages.map(({ text, failureText }) => failureText ?? text)).toEqual([
       ...shownTexts,
       'The conversation was updated. Please try the request again.',
     ]);
   });
 
-  function mockStartRuns(
-    firstRun: () => Promise<AgentV2RunResult | undefined>,
-    secondRun: () => Promise<AgentV2RunResult | undefined>,
-    historyRequestsByRun: number[] = [],
-  ) {
+  function mockStartRun(startRun: () => Promise<AgentV2RunResult | undefined>) {
     const baseImplementation = callApiMock.getMockImplementation()!;
-    const runs = [firstRun, secondRun];
-    callApiMock.mockImplementation((...args) => {
-      if (args[0] !== 'startAgentV2Run') return baseImplementation(...args);
-      historyRequestsByRun.push(callApiMock.mock.calls.filter(([method]) => method === 'getAgentV2Messages').length);
-      return runs.shift()!() as never;
-    });
+    callApiMock.mockImplementation((...args) => (
+      args[0] === 'startAgentV2Run' ? startRun() as never : baseImplementation(...args)
+    ));
   }
 
   // The runtime reports a failed admission before the run settles
@@ -4246,10 +4810,6 @@ describe('useAgentV2Messages', () => {
       retryable: true,
     });
     return Promise.resolve<AgentV2RunResult>({ clientRunId, state: 'failed' });
-  }
-
-  function selectOutgoingTexts() {
-    return result!.messages.filter(({ isOutgoing }) => isOutgoing).map(({ text }) => text);
   }
 
   it('blocks clear, send and retry commands while a thread clear is pending', async () => {
@@ -4340,7 +4900,7 @@ describe('useAgentV2Messages', () => {
     )).toBe(true);
     clearThreadResponse = {
       ok: true,
-      value: { protocolVersion: 3, thread: { ...threadSummary(7), id: THREAD_ID }, duplicate: false },
+      value: { protocolVersion: 4, thread: { ...threadSummary(7), id: THREAD_ID }, duplicate: false },
     };
     result!.clearChat();
 
@@ -4873,6 +5433,42 @@ describe('useAgentV2Messages', () => {
       expect(getStartedTexts()).toEqual(['Question', 'Next question']);
     });
 
+    it('sends a captioned photo queued in a chat left and opened again with its photo', async () => {
+      const ATTACHMENT_ID = '66666666-6666-4666-8666-666666666666';
+      Object.assign(URL, { createObjectURL: jest.fn(() => 'blob:renewed'), revokeObjectURL: jest.fn() });
+      const defaultImplementation = callApiMock.getMockImplementation()!;
+      callApiMock.mockImplementation((...args) => (args[0] === 'uploadAgentV2SupportAttachment'
+        ? Promise.resolve({ attachmentId: ATTACHMENT_ID }) as never
+        : defaultImplementation(...args)));
+      const first = deferRun();
+      await startAnswer([first.promise, new Promise(() => undefined)]);
+      // Jsdom's `Blob` reads its bytes only through `FileReader`
+      const blob = Object.assign(new Blob(['photo'], { type: 'image/jpeg' }), {
+        arrayBuffer: () => Promise.resolve(new TextEncoder().encode('photo').buffer),
+      });
+      result!.sendMessage('Caption', undefined, [{
+        kind: 'image', mime: 'image/jpeg', fileName: 'photo.jpg', blob,
+        display: { id: 'local', kind: 'image', mime: 'image/jpeg', byteSize: blob.size, url: 'blob:photo' },
+      }]);
+      expect(await waitFor(() => result?.messages.at(-1)?.text === 'Caption', 10, 20)).toBe(true);
+
+      TeactDOM.render(undefined, root);
+      result = undefined;
+      TeactDOM.render(<Harness />, root);
+      expect(await waitFor(() => (
+        result?.isInitialLoadComplete === true && result.messages.at(-1)?.text === 'Caption'
+      ), 10, 20)).toBe(true);
+      expect(result!.messages.at(-1)?.attachments).toEqual([expect.objectContaining({ url: 'blob:renewed' })]);
+
+      publishAgentV2Update({
+        kind: 'messageCompleted', ...routing(), messageId: ASSISTANT_MESSAGE_ID, finishReason: 'complete',
+      });
+      first.resolve(runResult('completed'));
+      expect(await waitFor(() => getStartedTexts().length === 2, 10, 20)).toBe(true);
+      expect(callApiMock.mock.calls.filter(([method]) => method === 'startAgentV2Run').at(-1)![1])
+        .toMatchObject({ input: { kind: 'append', text: 'Caption', attachmentIds: [ATTACHMENT_ID] } });
+    });
+
     it('sends the question a limit held back first at the reset, as Retry does, then the queue', async () => {
       const retried = deferRun();
       retryRunResponse = retried.promise;
@@ -4902,9 +5498,9 @@ describe('useAgentV2Messages', () => {
       const support = deferRun();
       startRunResponses = [support.promise, new Promise(() => undefined)];
 
-      expect(result!.requestSupport('header')).toBe(true);
+      expect(result!.requestSupport('menu')).toBe(true);
       expect(await waitFor(() => getStartedTexts().length === 2
-        && result!.messages.some(({ text }) => text === '$agent_support_request_message'), 10, 20)).toBe(true);
+        && result!.messages.some(({ text }) => text === '$agent_support_contact_message'), 10, 20)).toBe(true);
       expect(result!.messages).toContainEqual(heldQuestion);
 
       publishAgentV2Update({
@@ -4922,11 +5518,11 @@ describe('useAgentV2Messages', () => {
       resetQuota(resetAt);
       expect(await waitFor(() => countRetries() === 1, 10, 20)).toBe(true);
       expect(callApiMock).toHaveBeenCalledWith('retryAgentV2Run', CLIENT_RUN_ID);
-      expect(getStartedTexts()).toEqual(['Question', '$agent_support_request_message']);
+      expect(getStartedTexts()).toEqual(['Question', '$agent_support_contact_message']);
 
       retried.resolve(runResult('completed'));
       expect(await waitFor(() => getStartedTexts().length === 3, 10, 20)).toBe(true);
-      expect(getStartedTexts()).toEqual(['Question', '$agent_support_request_message', 'Next question']);
+      expect(getStartedTexts()).toEqual(['Question', '$agent_support_contact_message', 'Next question']);
       expect(countRetries()).toBe(1);
     });
 
@@ -4937,7 +5533,7 @@ describe('useAgentV2Messages', () => {
       const support = deferRun();
       const question = deferRun();
       startRunResponses = [support.promise, question.promise, new Promise(() => undefined)];
-      expect(result!.requestSupport('header')).toBe(true);
+      expect(result!.requestSupport('menu')).toBe(true);
       threadRevision = 6;
       publishAgentV2Update({
         kind: 'runStarted', ...routing(), clientRunId: NEXT_CLIENT_RUN_ID,
@@ -4950,7 +5546,7 @@ describe('useAgentV2Messages', () => {
       threadSupport = { state: 'waiting' };
       hydratedMessages = [persistedUserMessage(), {
         ...persistedUserMessage(), id: SECOND_USER_MESSAGE_ID,
-        content: { kind: 'markdown', text: '$agent_support_request_message' },
+        content: { kind: 'markdown', text: '$agent_support_contact_message' },
       }];
       publishAgentV2Update({
         kind: 'threadChanged', threadId: THREAD_ID, thread: { ...threadSummary(6), support: threadSupport },
@@ -4979,7 +5575,7 @@ describe('useAgentV2Messages', () => {
       result!.retryAdmission();
       await pause(40);
       expect(countRetries()).toBe(0);
-      expect(getStartedTexts()).toEqual(['Question', '$agent_support_request_message', 'Question', 'Q2']);
+      expect(getStartedTexts()).toEqual(['Question', '$agent_support_contact_message', 'Question', 'Q2']);
       expect(result!.messages.filter(({ text }) => text === 'Q2')).toMatchObject([{ id: queuedQuestion.id }]);
       expect(result!.messages.some(({ error }) => error?.code === 'thread_revision_conflict')).toBe(false);
     });
@@ -4998,7 +5594,7 @@ describe('useAgentV2Messages', () => {
       });
       const support = deferRun();
       startRunResponses = [support.promise, new Promise(() => undefined)];
-      expect(result!.requestSupport('header')).toBe(true);
+      expect(result!.requestSupport('menu')).toBe(true);
       expect(await waitFor(() => getStartedTexts().length === 2, 10, 20)).toBe(true);
       publishAgentV2Update({
         kind: 'runFailed', clientRunId: NEXT_CLIENT_RUN_ID, threadId: THREAD_ID,
@@ -5014,7 +5610,7 @@ describe('useAgentV2Messages', () => {
       expect(await waitFor(() => result?.isInitialLoadComplete === true && result.queuedMessageCount === 1, 10, 20))
         .toBe(true);
       expect(result!.messages.filter(({ text }) => text === 'Question')).toHaveLength(1);
-      expect(result!.messages.some(({ text }) => text === '$agent_support_request_message')).toBe(false);
+      expect(result!.messages.some(({ text }) => text === '$agent_support_contact_message')).toBe(false);
       expect(result!.messages.some(({ error }) => error?.code === 'network_error')).toBe(false);
 
       expect(result!.composerStatus).toMatchObject({ kind: 'userQuota', clientRunId: CLIENT_RUN_ID });
@@ -5026,7 +5622,7 @@ describe('useAgentV2Messages', () => {
 
       questionRetry.resolve(runResult('completed'));
       expect(await waitFor(() => getStartedTexts().length === 3, 10, 20)).toBe(true);
-      expect(getStartedTexts()).toEqual(['Question', '$agent_support_request_message', 'Next question']);
+      expect(getStartedTexts()).toEqual(['Question', '$agent_support_contact_message', 'Next question']);
       expect(countRetries()).toBe(1);
     });
 
@@ -5730,7 +6326,7 @@ describe('useAgentV2Messages', () => {
     expect(await waitFor(() => countHydrations() > hydrations, 10, 20)).toBe(true);
     await pause(20);
     expect(getFeedback()).toBeUndefined();
-    settleRequests[0]({ ok: true, value: { protocolVersion: 3, feedback: 'dislike' } });
+    settleRequests[0]({ ok: true, value: { protocolVersion: 4, feedback: 'dislike' } });
     expect(await supersededRating).toBeUndefined();
     expect(getFeedback()).toBeUndefined();
     settleRequests[1]({ ok: false, error: { code: 'network_error', retryable: true } });
@@ -5740,7 +6336,7 @@ describe('useAgentV2Messages', () => {
 
     const savedRating = result!.rateMessage(answer.id, 'like');
     expect(await waitFor(() => settleRequests.length === 3, 10, 20)).toBe(true);
-    settleRequests[2]({ ok: true, value: { protocolVersion: 3, feedback: 'like' } });
+    settleRequests[2]({ ok: true, value: { protocolVersion: 4, feedback: 'like' } });
     const checkRating = (await savedRating)!;
     expect(checkRating()).toBe(true);
 
@@ -5750,7 +6346,7 @@ describe('useAgentV2Messages', () => {
     hydratedMessages = [];
     clearThreadResponse = {
       ok: true,
-      value: { protocolVersion: 3, thread: { ...threadSummary(threadRevision + 1), id: THREAD_ID }, duplicate: false },
+      value: { protocolVersion: 4, thread: { ...threadSummary(threadRevision + 1), id: THREAD_ID }, duplicate: false },
     };
     result!.clearChat();
     expect(await waitFor(() => result?.messages.length === 0, 10, 20)).toBe(true);
@@ -6483,7 +7079,7 @@ describe('useAgentV2Messages', () => {
     expect(message.actionPresentations?.[action.id]).toEqual(sendPresentation());
     resolvedAction = {
       kind: 'sendForm',
-      url: 'mtw://send/ton:EQ-mom-private?token=toncoin&amount=500000000',
+      url: 'mtw://send/ton:EQ-mom-private?token=ton%3Anative&amount=500000000',
     };
 
     result!.activateAction(message.id, action);
@@ -6495,16 +7091,16 @@ describe('useAgentV2Messages', () => {
     expect(resolveCall).toBeGreaterThan(synchronizeCall);
     expect(callApiMock).toHaveBeenCalledWith('resolveAgentV2Action', ASSISTANT_MESSAGE_ID, action.id);
     expect(parseDeeplinkTransferParams).toHaveBeenCalledWith(
-      'mtw://send/ton:EQ-mom-private?token=toncoin&amount=500000000', expect.anything(),
+      'mtw://send/ton:EQ-mom-private?token=ton%3Anative&amount=500000000', expect.anything(),
     );
     expect(mockStartTransfer).toHaveBeenCalledWith({
-      tokenSlug: 'toncoin', amount: 500000000n, shouldRequireFreshAuth: true,
+      tokenId: 'ton:native', amount: 500000000n, shouldRequireFreshAuth: true,
     });
     expect(processDeeplinkMock).not.toHaveBeenCalled();
   });
 
   it('opens Send without an amount through the direct Open Send action', async () => {
-    jest.mocked(parseDeeplinkTransferParams).mockReturnValue({ tokenSlug: 'gram' });
+    jest.mocked(parseDeeplinkTransferParams).mockReturnValue({ tokenId: 'ton:native' });
     resolvedAction = {
       kind: 'sendForm',
       url: 'mtw://send/ton:EQ-defi-private?token=gram',
@@ -6535,20 +7131,20 @@ describe('useAgentV2Messages', () => {
     await pause(20);
 
     expect(callApiMock).toHaveBeenCalledWith('resolveAgentV2Action', ASSISTANT_MESSAGE_ID, action.id);
-    expect(mockStartTransfer).toHaveBeenCalledWith({ tokenSlug: 'gram', shouldRequireFreshAuth: true });
+    expect(mockStartTransfer).toHaveBeenCalledWith({ tokenId: 'ton:native', shouldRequireFreshAuth: true });
     expect(processDeeplinkMock).not.toHaveBeenCalled();
   });
 
   it.each([
-    [{ toncoin: 5_000_000_000n }, { amount: 5_000_000_000n }],
+    [{ 'ton:native': 5_000_000_000n }, { amount: 5_000_000_000n }],
     [{}, {}],
   ])('fills Send with the balance of an asset the agent was asked to send in full: %o', async (
-    bySlug,
+    byTokenId,
     expectedAmount,
   ) => {
-    mockAccountState = { balances: { bySlug } };
-    jest.mocked(parseDeeplinkTransferParams).mockReturnValue({ toAddress: 'EQ-mom-private', tokenSlug: 'toncoin' });
-    resolvedAction = { kind: 'sendForm', url: 'mtw://send/ton:EQ-mom-private?token=toncoin', isMaxAmount: true };
+    mockAccountState = { balances: { byTokenId } };
+    jest.mocked(parseDeeplinkTransferParams).mockReturnValue({ toAddress: 'EQ-mom-private', tokenId: 'ton:native' });
+    resolvedAction = { kind: 'sendForm', url: 'mtw://send/ton:EQ-mom-private?token=ton%3Anative', isMaxAmount: true };
     actionPresentationPromise = Promise.resolve(sendFormPresentation());
     TeactDOM.render(<Harness />, root);
     await pause(20);
@@ -6564,12 +7160,12 @@ describe('useAgentV2Messages', () => {
     await pause(20);
 
     expect(mockStartTransfer).toHaveBeenCalledWith({
-      toAddress: 'EQ-mom-private', tokenSlug: 'toncoin', ...expectedAmount, shouldRequireFreshAuth: true,
+      toAddress: 'EQ-mom-private', tokenId: 'ton:native', ...expectedAmount, shouldRequireFreshAuth: true,
     });
   });
 
   it.each([
-    [false, '$dont_have_required_token', { toAddress: 'EQ-mom-private', tokenSlug: 'usdton' }],
+    [false, '$dont_have_required_token', { toAddress: 'EQ-mom-private', tokenId: TON_USDT_TOKEN_ID }],
     [true, '$dont_have_required_token', undefined],
     [false, '$unknown_token_address', undefined],
     [true, '$unknown_token_address', undefined],
@@ -6580,11 +7176,11 @@ describe('useAgentV2Messages', () => {
     error,
     expectedTransfer,
   ) => {
-    mockAccountState = areBalancesLoaded ? { balances: { bySlug: {} } } : {};
+    mockAccountState = areBalancesLoaded ? { balances: { byTokenId: {} } } : {};
     jest.mocked(parseDeeplinkTransferParams).mockReturnValue({
-      toAddress: 'EQ-mom-private', tokenSlug: 'toncoin', error,
+      toAddress: 'EQ-mom-private', tokenId: 'ton:native', error,
     });
-    resolvedAction = { kind: 'sendForm', url: 'mtw://send/ton:EQ-mom-private?token=usdton' };
+    resolvedAction = { kind: 'sendForm', url: `mtw://send/ton:EQ-mom-private?token=${TON_USDT_PARAM}` };
     actionPresentationPromise = Promise.resolve(sendFormPresentation());
     TeactDOM.render(<Harness />, root);
     await pause(20);
@@ -6619,11 +7215,12 @@ describe('useAgentV2Messages', () => {
       name: 'Open DApp',
       action: openDappAction(),
       resolved: { kind: 'openDapp', url: FRAGMENT_SITE.url } satisfies AgentV2ResolvedAction,
-      verify: () => expect(openSiteMock).toHaveBeenCalledWith(
-        FRAGMENT_SITE.url,
-        FRAGMENT_SITE.isExternal,
-        FRAGMENT_SITE.name,
-      ),
+      verify: () => {
+        expect(openSiteMock).toHaveBeenCalledWith(
+          FRAGMENT_SITE.url, FRAGMENT_SITE.isExternal, FRAGMENT_SITE.name, undefined,
+        );
+        expect(mockReloadExploreCatalog).not.toHaveBeenCalled();
+      },
     },
   ])('dispatches a resolved $name action after an explicit click', async ({ action, resolved, verify }) => {
     TeactDOM.render(<Harness />, root);
@@ -6655,7 +7252,149 @@ describe('useAgentV2Messages', () => {
     result!.activateAction(result!.messages.at(-1)!.id, action);
     await pause(20);
 
+    expect(mockReloadExploreCatalog).toHaveBeenCalledTimes(sites.length ? 0 : 1);
     expect(openSiteMock).not.toHaveBeenCalled();
+    expect(mockShowError).toHaveBeenCalledWith({ error: 'This action is no longer available.' });
+  });
+
+  it('loads the Explore catalog when it lacks the DApp, then opens the DApp from the arrived catalog', async () => {
+    TeactDOM.render(<Harness />, root);
+    await pause(20);
+    const action = openDappAction();
+    publishAction(action);
+    await pause(20);
+    resolvedAction = { kind: 'openDapp', url: FRAGMENT_SITE.url } satisfies AgentV2ResolvedAction;
+    // The store keeps its copy, as when a newer request or another language replaces the one that arrived
+    mockExploreSites = [];
+    mockReloadExploreCatalog.mockResolvedValue({ categories: [], sites: [FRAGMENT_SITE] });
+
+    result!.activateAction(result!.messages.at(-1)!.id, action);
+    await pause(20);
+
+    expect(mockReloadExploreCatalog).toHaveBeenCalledTimes(1);
+    expect(openSiteMock).toHaveBeenCalledWith(
+      FRAGMENT_SITE.url, FRAGMENT_SITE.isExternal, FRAGMENT_SITE.name, undefined,
+    );
+    expect(mockShowError).not.toHaveBeenCalled();
+  });
+
+  it('opens a DApp the Explore catalog lacks in a tab reserved at the click', async () => {
+    TeactDOM.render(<Harness />, root);
+    await pause(20);
+    const action = openDappAction();
+    publishAction(action);
+    await pause(20);
+    resolvedAction = { kind: 'openDapp', url: FRAGMENT_SITE.url } satisfies AgentV2ResolvedAction;
+    mockExploreSites = [];
+    mockReloadExploreCatalog.mockResolvedValue({ categories: [], sites: [FRAGMENT_SITE] });
+    const tab = { navigate: jest.fn(), release: jest.fn() };
+    reserveTabMock.mockReturnValue(tab);
+
+    result!.activateAction(result!.messages.at(-1)!.id, action);
+    expect(reserveTabMock).toHaveBeenCalledTimes(1);
+    await pause(20);
+
+    expect(openSiteMock).toHaveBeenCalledWith(FRAGMENT_SITE.url, FRAGMENT_SITE.isExternal, FRAGMENT_SITE.name, tab);
+  });
+
+  it('closes the reserved tab when the loaded Explore catalog still lacks the DApp', async () => {
+    TeactDOM.render(<Harness />, root);
+    await pause(20);
+    const action = openDappAction();
+    publishAction(action);
+    await pause(20);
+    resolvedAction = { kind: 'openDapp', url: FRAGMENT_SITE.url } satisfies AgentV2ResolvedAction;
+    mockExploreSites = [];
+    const tab = { navigate: jest.fn(), release: jest.fn() };
+    reserveTabMock.mockReturnValue(tab);
+
+    result!.activateAction(result!.messages.at(-1)!.id, action);
+    await pause(20);
+
+    expect(openSiteMock).not.toHaveBeenCalled();
+    expect(tab.release).toHaveBeenCalledTimes(1);
+    expect(mockShowError).toHaveBeenCalledWith({ error: 'This action is no longer available.' });
+  });
+
+  it.each([
+    ['the Explore catalog fails to load', undefined, undefined],
+    ['the action turns out inactive', { categories: [], sites: [FRAGMENT_SITE] }, { kind: 'inactive' }],
+  ] as const)('closes the reserved tab when %s', async (_name, catalog, resolved) => {
+    TeactDOM.render(<Harness />, root);
+    await pause(20);
+    const action = openDappAction();
+    publishAction(action);
+    await pause(20);
+    resolvedAction = resolved ?? { kind: 'openDapp', url: FRAGMENT_SITE.url } satisfies AgentV2ResolvedAction;
+    mockExploreSites = [];
+    mockReloadExploreCatalog.mockResolvedValue(catalog);
+    const tab = { navigate: jest.fn(), release: jest.fn() };
+    reserveTabMock.mockReturnValue(tab);
+
+    result!.activateAction(result!.messages.at(-1)!.id, action);
+    await pause(20);
+
+    expect(openSiteMock).not.toHaveBeenCalled();
+    expect(tab.release).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['is in the Explore catalog', FRAGMENT_SITE.url],
+    ['opens in the in-app browser', 'https://tonviewer.com/'],
+  ])('does not reserve a tab for a DApp that %s', async (_name, url) => {
+    TeactDOM.render(<Harness />, root);
+    await pause(20);
+    const action = openDappAction(url);
+    publishAction(action);
+    await pause(20);
+    resolvedAction = { kind: 'openDapp', url } satisfies AgentV2ResolvedAction;
+
+    result!.activateAction(result!.messages.at(-1)!.id, action);
+    await pause(20);
+
+    expect(reserveTabMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['no catalog was loaded', undefined],
+    ['the loaded catalog lacks the DApp', []],
+  ])('reports a connection error when the Explore catalog fails to load and %s', async (_name, sites) => {
+    TeactDOM.render(<Harness />, root);
+    await pause(20);
+    const action = openDappAction();
+    publishAction(action);
+    await pause(20);
+    resolvedAction = { kind: 'openDapp', url: FRAGMENT_SITE.url } satisfies AgentV2ResolvedAction;
+    mockExploreSites = sites;
+    mockReloadExploreCatalog.mockResolvedValue(undefined);
+
+    result!.activateAction(result!.messages.at(-1)!.id, action);
+    await pause(20);
+
+    expect(mockReloadExploreCatalog).toHaveBeenCalledTimes(1);
+    expect(openSiteMock).not.toHaveBeenCalled();
+    expect(mockShowError).toHaveBeenCalledWith({ error: ApiCommonError.ServerError });
+  });
+
+  it('does nothing when the wallet changes while the Explore catalog loads for a DApp', async () => {
+    TeactDOM.render(<Harness />, root);
+    await pause(20);
+    const action = openDappAction();
+    publishAction(action);
+    await pause(20);
+    resolvedAction = { kind: 'openDapp', url: FRAGMENT_SITE.url } satisfies AgentV2ResolvedAction;
+    mockExploreSites = [];
+    mockReloadExploreCatalog.mockImplementation(() => {
+      buildAgentV2HostContextMock.mockReturnValue(hostContext('account-two'));
+      return Promise.resolve({ categories: [], sites: [FRAGMENT_SITE] });
+    });
+
+    result!.activateAction(result!.messages.at(-1)!.id, action);
+    await pause(20);
+
+    expect(mockReloadExploreCatalog).toHaveBeenCalledTimes(1);
+    expect(openSiteMock).not.toHaveBeenCalled();
+    expect(mockShowError).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -6679,8 +7418,12 @@ describe('useAgentV2Messages', () => {
     result!.activateAction(result!.messages.at(-1)!.id, action);
     await pause(20);
 
-    if (shouldOpen) expect(processDeeplinkMock).toHaveBeenCalledWith(url);
-    else expect(processDeeplinkMock).not.toHaveBeenCalled();
+    if (shouldOpen) {
+      expect(processDeeplinkMock).toHaveBeenCalledWith(url);
+      expect(mockReloadExploreCatalog).not.toHaveBeenCalled();
+    } else {
+      expect(processDeeplinkMock).not.toHaveBeenCalled();
+    }
     expect(openSiteMock).not.toHaveBeenCalled();
     expect(openUrlMock).not.toHaveBeenCalled();
   });
@@ -6708,9 +7451,9 @@ describe('useAgentV2Messages', () => {
       action: swapAction('source'),
       resolved: {
         kind: 'openSwap',
-        url: 'https://my.tt/swap?in=toncoin&out=usdton&amount=10',
-        tokenInSlug: 'toncoin',
-        tokenOutSlug: 'usdton',
+        url: `https://my.tt/swap?in=ton%3Anative&out=${TON_USDT_PARAM}&amount=10`,
+        tokenInId: 'ton:native',
+        tokenOutId: TON_USDT_TOKEN_ID,
         amount: '10',
         amountSide: 'source',
       } satisfies AgentV2ResolvedAction,
@@ -6721,9 +7464,9 @@ describe('useAgentV2Messages', () => {
       action: swapAction('destination'),
       resolved: {
         kind: 'openSwap',
-        url: 'https://my.tt/swap?in=usdton&out=toncoin&amountOut=10',
-        tokenInSlug: 'usdton',
-        tokenOutSlug: 'toncoin',
+        url: `https://my.tt/swap?in=${TON_USDT_PARAM}&out=ton%3Anative&amountOut=10`,
+        tokenInId: TON_USDT_TOKEN_ID,
+        tokenOutId: 'ton:native',
         amount: '10',
         amountSide: 'destination',
       } satisfies AgentV2ResolvedAction,
@@ -6734,15 +7477,15 @@ describe('useAgentV2Messages', () => {
       action: {
         ...swapAction('source'),
         sourceAsset: undefined,
-        destinationAsset: { slug: 'trx', chain: 'tron', symbol: 'TRX', decimals: 6 },
+        destinationAsset: { tokenId: 'tron:native', chain: 'tron', symbol: 'TRX', decimals: 6 },
         amount: undefined,
-        url: 'https://my.tt/swap?out=trx',
+        url: 'https://my.tt/swap?out=tron%3Anative',
       },
       resolved: {
         kind: 'openSwap',
-        url: 'https://my.tt/swap?out=trx',
-        tokenInSlug: undefined,
-        tokenOutSlug: 'trx',
+        url: 'https://my.tt/swap?out=tron%3Anative',
+        tokenInId: undefined,
+        tokenOutId: 'tron:native',
         amount: undefined,
         amountSide: undefined,
       } satisfies AgentV2ResolvedAction,
@@ -6760,8 +7503,8 @@ describe('useAgentV2Messages', () => {
     expect(callApiMock).toHaveBeenCalledWith('resolveAgentV2Action', ASSISTANT_MESSAGE_ID, action.id);
     expect(mockSwitchToWallet).not.toHaveBeenCalled();
     expect(mockStartSwap).toHaveBeenCalledWith({
-      tokenInSlug: resolved.tokenInSlug,
-      tokenOutSlug: resolved.tokenOutSlug,
+      tokenInId: resolved.tokenInId,
+      tokenOutId: resolved.tokenOutId,
       amountIn: resolved.amountSide === 'source' ? resolved.amount : undefined,
     });
     if (resolved.amountSide === 'destination') {
@@ -6776,16 +7519,16 @@ describe('useAgentV2Messages', () => {
     const action = {
       ...swapAction('source'),
       sourceAsset: undefined,
-      destinationAsset: { slug: 'trx', chain: 'tron', symbol: 'TRX', decimals: 6 },
+      destinationAsset: { tokenId: 'tron:native', chain: 'tron', symbol: 'TRX', decimals: 6 },
       amount: undefined,
-      url: 'https://my.tt/swap?out=trx',
+      url: 'https://my.tt/swap?out=tron%3Anative',
     };
-    resolvedAction = { kind: 'openSwap', url: action.url, tokenOutSlug: 'trx' };
+    resolvedAction = { kind: 'openSwap', url: action.url, tokenOutId: 'tron:native' };
     TeactDOM.render(<Harness />, root);
     await pause(20);
     publishAction(action);
     await pause(20);
-    delete mockSwapTokensBySlug.trx;
+    delete mockSwapTokensByTokenId['tron:native'];
 
     result!.activateAction(result!.messages.at(-1)!.id, action);
     await pause(20);
@@ -6799,7 +7542,7 @@ describe('useAgentV2Messages', () => {
   it('rejects a resolved Swap when current wallet eligibility has not reached the runtime yet', async () => {
     const action = swapAction('source');
     resolvedAction = {
-      kind: 'openSwap', url: action.url, tokenInSlug: 'toncoin', tokenOutSlug: 'usdton',
+      kind: 'openSwap', url: action.url, tokenInId: 'ton:native', tokenOutId: TON_USDT_TOKEN_ID,
       amount: '10', amountSide: 'source',
     };
     TeactDOM.render(<Harness />, root);
@@ -6822,10 +7565,10 @@ describe('useAgentV2Messages', () => {
     const resolved = {
       kind: 'openStaking',
       productId: 'liquid',
-      tokenSlug: 'toncoin',
+      tokenId: 'ton:native',
       amount: { kind: 'exact', value: '10' },
     } satisfies AgentV2ResolvedAction;
-    const deeplink = 'mtw://stake?product=liquid&asset=toncoin&amount=10';
+    const deeplink = 'mtw://stake?product=liquid&asset=ton%3Anative&amount=10';
     TeactDOM.render(<Harness />, root);
     await pause(20);
     publishAction(action);
@@ -6844,9 +7587,9 @@ describe('useAgentV2Messages', () => {
     const action = swapAction('source');
     resolvedAction = {
       kind: 'openSwap',
-      url: 'https://my.tt/swap?in=toncoin&out=usdton&amount=10',
-      tokenInSlug: 'toncoin',
-      tokenOutSlug: 'usdton',
+      url: `https://my.tt/swap?in=ton%3Anative&out=${TON_USDT_PARAM}&amount=10`,
+      tokenInId: 'ton:native',
+      tokenOutId: TON_USDT_TOKEN_ID,
       amount: '10',
       amountSide: 'source',
     } satisfies AgentV2ResolvedAction;
@@ -6859,7 +7602,9 @@ describe('useAgentV2Messages', () => {
     await pause(20);
 
     expect(callApiMock).toHaveBeenCalledWith('resolveAgentV2Action', ASSISTANT_MESSAGE_ID, action.id);
-    expect(mockStartSwap).toHaveBeenCalledWith({ tokenInSlug: 'toncoin', tokenOutSlug: 'usdton', amountIn: '10' });
+    expect(mockStartSwap).toHaveBeenCalledWith({
+      tokenInId: 'ton:native', tokenOutId: TON_USDT_TOKEN_ID, amountIn: '10',
+    });
     expect(callApiMock.mock.calls.filter(([method]) => method === 'updateAgentV2HostContext')).toHaveLength(0);
   });
 
@@ -6984,7 +7729,7 @@ describe('useAgentV2Messages', () => {
     actionPresentationPromise = Promise.resolve(sendPresentation());
     resolvedAction = {
       kind: 'sendForm',
-      url: 'mtw://send/ton:EQ-mom-private?token=toncoin&amount=500000000',
+      url: 'mtw://send/ton:EQ-mom-private?token=ton%3Anative&amount=500000000',
     } satisfies AgentV2ResolvedAction;
     hasAuthorityChanged = true;
     TeactDOM.render(<Harness />, root);
@@ -6997,10 +7742,10 @@ describe('useAgentV2Messages', () => {
     await pause(20);
 
     expect(parseDeeplinkTransferParams).toHaveBeenCalledWith(
-      'mtw://send/ton:EQ-mom-private?token=toncoin&amount=500000000', expect.anything(),
+      'mtw://send/ton:EQ-mom-private?token=ton%3Anative&amount=500000000', expect.anything(),
     );
     expect(mockStartTransfer).toHaveBeenCalledWith({
-      tokenSlug: 'toncoin', amount: 500000000n, shouldRequireFreshAuth: true,
+      tokenId: 'ton:native', amount: 500000000n, shouldRequireFreshAuth: true,
     });
     expect(processDeeplinkMock).not.toHaveBeenCalled();
   });
@@ -7048,15 +7793,15 @@ describe('useAgentV2Messages', () => {
     publishAgentV2Update({ kind: 'walletAuthorityChanged' });
     resolveSend({
       kind: 'sendForm',
-      url: 'mtw://send/ton:EQ-mom-private?token=toncoin&amount=500000000',
+      url: 'mtw://send/ton:EQ-mom-private?token=ton%3Anative&amount=500000000',
     });
     await pause(20);
 
     expect(parseDeeplinkTransferParams).toHaveBeenCalledWith(
-      'mtw://send/ton:EQ-mom-private?token=toncoin&amount=500000000', expect.anything(),
+      'mtw://send/ton:EQ-mom-private?token=ton%3Anative&amount=500000000', expect.anything(),
     );
     expect(mockStartTransfer).toHaveBeenCalledWith({
-      tokenSlug: 'toncoin', amount: 500000000n, shouldRequireFreshAuth: true,
+      tokenId: 'ton:native', amount: 500000000n, shouldRequireFreshAuth: true,
     });
     expect(processDeeplinkMock).not.toHaveBeenCalled();
   });
@@ -7086,7 +7831,7 @@ describe('useAgentV2Messages', () => {
     hasAuthorityChanged = true;
     resolveSend({
       kind: 'sendForm',
-      url: 'mtw://send/ton:EQ-mom-private?token=toncoin&amount=500000000',
+      url: 'mtw://send/ton:EQ-mom-private?token=ton%3Anative&amount=500000000',
     });
     await pause(20);
 
@@ -7120,7 +7865,7 @@ describe('useAgentV2Messages', () => {
     hasAuthorityChanged = true;
     resolveSend({
       kind: 'sendForm',
-      url: 'mtw://send/ton:EQ-mom-private?token=toncoin&amount=500000000',
+      url: 'mtw://send/ton:EQ-mom-private?token=ton%3Anative&amount=500000000',
     });
     await pause(20);
 
@@ -7150,7 +7895,7 @@ describe('useAgentV2Messages', () => {
     publishAgentV2Update({ kind: 'runtimeReady', generation: 98 });
     resolveSend({
       kind: 'sendForm',
-      url: 'mtw://send/ton:EQ-mom-private?token=toncoin&amount=500000000',
+      url: 'mtw://send/ton:EQ-mom-private?token=ton%3Anative&amount=500000000',
     });
     await pause(20);
 
@@ -7195,7 +7940,7 @@ describe('useAgentV2Messages', () => {
 
   it('ignores a stale hydration after a newer runtime hydration settles', async () => {
     TeactDOM.render(<Harness />, root);
-    expect(await waitFor(() => result?.isConsentAccepted === true, 10, 20)).toBe(true);
+    expect(await waitFor(() => result?.isConsentKnown === true, 10, 20)).toBe(true);
     expect(await waitFor(() => Boolean(result?.messages.some(({ text }) => (
       text === 'Persisted request'
     ))), 10, 20)).toBe(true);
@@ -7225,7 +7970,7 @@ describe('useAgentV2Messages', () => {
 
   it('rehydrates an accepted conversation when a new runtime becomes ready', async () => {
     TeactDOM.render(<Harness />, root);
-    expect(await waitFor(() => result?.isConsentAccepted === true, 10, 20)).toBe(true);
+    expect(await waitFor(() => result?.isConsentKnown === true, 10, 20)).toBe(true);
     expect(await waitFor(() => (
       callApiMock.mock.calls.some(([method]) => method === 'getAgentV2Messages')
     ), 10, 20)).toBe(true);
@@ -7694,8 +8439,8 @@ describe('useAgentV2Messages', () => {
 
   function TargetHarness({
     target, initialThread, initialMessage, initialHintEntryPoint, shouldRequestSupport = false,
-    onInitialMessageSent, onThreadResolved, onThreadNotFound, isActive = true,
-    hasConsent, isUnreadStateUnknown = false,
+    onInitialMessageSent, onThreadResolved, onThreadNotFound, onSupportTicketOpenElsewhere, isActive = true,
+    hasConsent, requestConsent, isUnreadStateUnknown = false,
   }: {
     target: AgentV2ChatTarget;
     initialThread?: AgentThreadSummaryV2;
@@ -7705,14 +8450,16 @@ describe('useAgentV2Messages', () => {
     onInitialMessageSent?: NoneToVoidFunction;
     onThreadResolved?: (threadId: string) => void;
     onThreadNotFound?: NoneToVoidFunction;
+    onSupportTicketOpenElsewhere?: (threadId: string) => void;
     isActive?: boolean;
     hasConsent?: boolean;
+    requestConsent?: () => Promise<boolean>;
     isUnreadStateUnknown?: boolean;
   }) {
     result = useAgentV2Messages({
       isActive, lang, target, initialThread, initialMessage, initialHintEntryPoint, shouldRequestSupport,
-      onInitialMessageSent, onThreadResolved, onThreadNotFound,
-      hasConsent, isUnreadStateUnknown,
+      onInitialMessageSent, onThreadResolved, onThreadNotFound, onSupportTicketOpenElsewhere,
+      hasConsent, requestConsent, isUnreadStateUnknown,
     });
     return <div />;
   }
@@ -7788,7 +8535,7 @@ function successfulClear(revision: number): AgentV2MutationResult<AgentThreadCle
   return {
     ok: true,
     value: {
-      protocolVersion: 3,
+      protocolVersion: 4,
       thread: threadSummary(revision),
       duplicate: false,
     },
@@ -7852,7 +8599,7 @@ function exactStakeAction(): Extract<AgentV2LiveAction, { kind: 'stake' }> {
     },
     productId: 'liquid',
     asset: {
-      slug: 'toncoin', chain: 'ton', symbol: 'TON', name: 'Toncoin', decimals: 9,
+      tokenId: 'ton:native', chain: 'ton', symbol: 'TON', name: 'Toncoin', decimals: 9,
     },
     amount: { kind: 'exact', value: '10' },
     localDraftRequired: false,
@@ -7871,18 +8618,18 @@ function swapAction(side: 'source' | 'destination'): Extract<AgentV2LiveAction, 
     labelCode: 'open_swap',
     title: 'Review prepared action',
     effect: 'open_swap',
-    url: 'https://my.tt/swap?in=toncoin&out=usdton&amount=10',
+    url: `https://my.tt/swap?in=ton%3Anative&out=${TON_USDT_PARAM}&amount=10`,
     contextBinding: {
       sessionId: '99999999-9999-4999-8999-999999999999',
       revision: 1,
       activeAccountRef: 'current',
     },
     sourceAsset: isSource
-      ? { slug: 'toncoin', chain: 'ton', symbol: 'TON' }
-      : { slug: 'usdton', chain: 'ton', symbol: 'USDT' },
+      ? { tokenId: 'ton:native', chain: 'ton', symbol: 'TON' }
+      : { tokenId: TON_USDT_TOKEN_ID, chain: 'ton', symbol: 'USDT' },
     destinationAsset: isSource
-      ? { slug: 'usdton', chain: 'ton', symbol: 'USDT' }
-      : { slug: 'toncoin', chain: 'ton', symbol: 'TON' },
+      ? { tokenId: TON_USDT_TOKEN_ID, chain: 'ton', symbol: 'USDT' }
+      : { tokenId: 'ton:native', chain: 'ton', symbol: 'TON' },
     amount: { value: '10', valueType: 'decimal', side },
     localDraftRequired: false,
     requiresConfirmation: false,
@@ -7902,21 +8649,21 @@ function sendFormAction(): Extract<AgentV2LiveAction, { kind: 'send'; effect: 'o
       activeAccountRef: 'current',
       activeNetwork: 'ton',
     },
-    asset: { slug: 'gram', chain: 'ton' },
+    asset: { tokenId: 'ton:native', chain: 'ton' },
     recipient: { kind: 'savedAddress', addressRef: 'address-defi' },
     localDraftRequired: false,
     requiresConfirmation: false,
   };
 }
 
-function openDappAction(): Extract<AgentV2LiveAction, { kind: 'openDapp' }> {
+function openDappAction(url = FRAGMENT_SITE.url): Extract<AgentV2LiveAction, { kind: 'openDapp' }> {
   return {
     id: '77777777-7777-4777-8777-777777777777',
     schemaVersion: 1,
     kind: 'openDapp',
     labelCode: 'open_external_link',
     title: 'Review prepared action',
-    url: FRAGMENT_SITE.url,
+    url,
     requiresConfirmation: true,
   };
 }
@@ -8032,7 +8779,7 @@ function hostContext(accountId = 'account-one'): AgentV2HostContextSnapshot {
       chains: ['ton'],
       addresses: { ton: 'EQ-public' },
       holdings: [{
-        asset: { slug: 'toncoin', chain: 'ton', symbol: 'TON', decimals: 9 },
+        asset: { tokenId: 'ton:native', chain: 'ton', symbol: 'TON', decimals: 9 },
         balance: '10',
       }],
     }],

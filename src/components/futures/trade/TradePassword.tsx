@@ -2,7 +2,7 @@ import React, { memo } from '../../../lib/teact/teact';
 import { getActions } from '../../../global';
 
 import type { ApiPerpsMarketAsset } from '../../../api/types';
-import type { PerpsTradeState } from '../../../global/types';
+import type { PerpsCurrency, PerpsTradeState } from '../../../global/types';
 
 import { getDoesUsePinPad } from '../../../util/biometrics';
 import buildClassName from '../../../util/buildClassName';
@@ -24,9 +24,12 @@ interface OwnProps {
   isActive: boolean;
   trade: PerpsTradeState;
   asset?: ApiPerpsMarketAsset;
+  currency: PerpsCurrency;
 }
 
-function TradePassword({ isActive, trade, asset }: OwnProps) {
+function TradePassword({
+  isActive, trade, asset, currency,
+}: OwnProps) {
   const {
     submitPerpsTrade, submitPerpsWithdrawal, submitPerpsBalanceWithdrawal, setPerpsTradeStep, cancelPerpsTrade,
   } = getActions();
@@ -44,7 +47,7 @@ function TradePassword({ isActive, trade, asset }: OwnProps) {
     } else if (isBalanceWithdrawal) {
       submitPerpsBalanceWithdrawal({ enclaveToken });
     } else {
-      submitPerpsTrade({ enclaveToken });
+      submitPerpsTrade({ enclaveToken, quoteId: quote?.id });
     }
   });
 
@@ -56,7 +59,7 @@ function TradePassword({ isActive, trade, asset }: OwnProps) {
 
   function renderSummary() {
     if (isBalanceWithdrawal) {
-      return balanceWithdrawal && <BalanceWithdrawalSummary withdrawal={balanceWithdrawal} />;
+      return balanceWithdrawal && <BalanceWithdrawalSummary withdrawal={balanceWithdrawal} isAuthorizing />;
     }
 
     if (isWithdrawal) {
@@ -65,7 +68,7 @@ function TradePassword({ isActive, trade, asset }: OwnProps) {
 
     return quote && quote.kind !== 'unchanged' && (
       <>
-        <PositionSummary quote={quote} asset={asset} hasIcon isLabelHidden />
+        <PositionSummary quote={quote} asset={asset} currency={currency} hasIcon isLabelHidden />
         <p className={styles.operation}>
           {getOperationTitle(lang, quote.kind)}{' '}
           <span className={buildClassName(styles.operationLabel, quote.side === 'short' && styles.operationLabelShort)}>
@@ -80,9 +83,16 @@ function TradePassword({ isActive, trade, asset }: OwnProps) {
 
   return (
     <>
-      {!getDoesUsePinPad() && <ModalHeader title={lang('Confirm')} onClose={cancelPerpsTrade} />}
+      {!getDoesUsePinPad() && (
+        <ModalHeader
+          title={lang('Confirm')}
+          onClose={cancelPerpsTrade}
+          onBackButtonClick={isBalanceWithdrawal ? handleBack : undefined}
+        />
+      )}
       {/* Every order and withdrawal needs a fresh password or biometrics, as on iOS */}
       <PasswordForm
+        key={quote?.id ?? trade.id}
         isActive={isActive}
         noAutoConfirm
         noAnimatedIcon

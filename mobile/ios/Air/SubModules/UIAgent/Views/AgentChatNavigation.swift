@@ -25,8 +25,8 @@ extension AgentChatNavigationHandoff where Self: UIViewController {
     }
 }
 
-/// The header's capsules morphing between two Agent screens through a push or a pop between them, such as from the
-/// News feed into a news item's discussion, as the root header's capsules morph into a chat's
+/// The header's capsules morphing between two Agent screens through a push or a pop between them, as the root header's
+/// capsules morph into a chat's
 @MainActor
 public enum AgentChatHeaderMorph {
     public typealias Runner = @MainActor (
@@ -104,10 +104,7 @@ enum AgentChatNavigation {
     static let buttonSize = WGlassButtonMetrics.size
     static let threadsButtonIdentifier = "agent_threads_button"
     static let menuButtonIdentifier = "agent_menu_button"
-    static let digestSettingsButtonIdentifier = "agent_digest_settings_button"
-    static let supportButtonIdentifier = "agent_support_button"
-    /// The headset as large as the "…" glyph beside it looks
-    private static let supportIconSize: CGFloat = 22
+    static let closeButtonIdentifier = "agent_close_button"
 
     /// The back chevron of the button that returns to the chat list, drawn as the "…" button's glyph is. It points
     /// toward the leading edge, so it turns around in right-to-left layouts.
@@ -140,12 +137,15 @@ enum AgentChatNavigation {
     }
 
     /// Replaces the system back button of a pushed screen with the threads button, the back chevron on glass that
-    /// returns to the chat list; a stack's root keeps the system navigation
+    /// returns to the chat list; a stack's root keeps the system navigation, or the leading button its host gave it, as
+    /// the close button of a discussion beside the News feed
     static func installThreadsButton(in viewController: UIViewController) {
         let navigationItem = viewController.navigationItem
         guard let navigationController = viewController.navigationController,
               navigationController.viewControllers.first !== viewController else {
-            navigationItem.leftBarButtonItem = nil
+            if findButton(in: navigationItem.leftBarButtonItem)?.accessibilityIdentifier == threadsButtonIdentifier {
+                navigationItem.leftBarButtonItem = nil
+            }
             navigationItem.hidesBackButton = false
             return
         }
@@ -175,42 +175,21 @@ enum AgentChatNavigation {
         return makeItem(with: circle)
     }
 
-    /// The chat's headset before its "…" button, which offers Contact Support
-    static func makeSupportItem(primaryAction: UIAction?) -> UIBarButtonItem {
-        let circle = makeButton(image: AgentSupportIcon.makeImage(size: supportIconSize), primaryAction: primaryAction)
-        circle.button.accessibilityLabel = lang("$agent_support_contact")
-        circle.button.accessibilityIdentifier = supportButtonIdentifier
-        return makeItem(with: circle)
-    }
-
-    /// Enables or dims a glyph button made here: on glass the button doesn't dim by itself
-    static func setGlyphButtonEnabled(_ button: UIButton, isEnabled: Bool) {
-        guard button.isEnabled != isEnabled || button.configuration?.baseForegroundColor != glyphColor(isEnabled) else {
-            return
-        }
-        button.isEnabled = isEnabled
-        button.configuration?.baseForegroundColor = glyphColor(isEnabled)
-    }
-
-    private static func glyphColor(_ isEnabled: Bool) -> UIColor {
-        isEnabled ? .label : .tertiaryLabel
-    }
-
-    /// The News feed's trailing bell, which opens the digest and notifications sheet
-    static func makeDigestSettingsItem(primaryAction: UIAction) -> UIBarButtonItem {
-        let image = UIImage(systemName: "bell", withConfiguration: WGlassButtonMetrics.symbolConfiguration)
+    /// The leading close button on glass of a chat a host shows on its own, as a discussion beside the News feed
+    static func makeCloseItem(primaryAction: UIAction) -> UIBarButtonItem {
+        let image = UIImage(systemName: "xmark", withConfiguration: WGlassButtonMetrics.symbolConfiguration)
         let circle = makeButton(image: image, primaryAction: primaryAction)
-        circle.button.accessibilityLabel = lang("$agent_digest_settings_title")
-        circle.button.accessibilityIdentifier = digestSettingsButtonIdentifier
+        circle.button.accessibilityLabel = lang("Close")
+        circle.button.accessibilityIdentifier = closeButtonIdentifier
         return makeItem(with: circle)
     }
 
-    /// The glass circle of an item made by `installThreadsButton` or `makeMenuItem`
+    /// The glass circle of an item made by `installThreadsButton`, `makeMenuItem` or `makeCloseItem`
     static func findCircle(in item: UIBarButtonItem?) -> AgentGlassCircleButton? {
         item?.customView?.subviews.first as? AgentGlassCircleButton
     }
 
-    /// The button inside the glass circle of an item made by `installThreadsButton` or `makeMenuItem`
+    /// The button inside the glass circle of an item made by `installThreadsButton`, `makeMenuItem` or `makeCloseItem`
     static func findButton(in item: UIBarButtonItem?) -> UIButton? {
         findCircle(in: item)?.button
     }
@@ -325,13 +304,13 @@ final class AgentChatBackSwipe {
         let isRightToLeft = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
         var candidate = view.hitTest(point, with: nil)
         while let current = candidate, current !== view {
-            if let scrollView = current as? UIScrollView,
-               scrollView.contentSize.width > scrollView.bounds.width + 0.5 {
+            if let scrollView = current as? UIScrollView {
                 let inset = scrollView.adjustedContentInset
+                let scrollableWidth = scrollView.contentSize.width + inset.left + inset.right
                 let canScrollBack = isRightToLeft
                     ? scrollView.contentOffset.x < scrollView.contentSize.width - scrollView.bounds.width + inset.right - 0.5
                     : scrollView.contentOffset.x > -inset.left + 0.5
-                if canScrollBack { return false }
+                if scrollableWidth > scrollView.bounds.width + 0.5, canScrollBack { return false }
             }
             candidate = current.superview
         }

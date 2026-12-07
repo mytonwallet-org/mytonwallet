@@ -10,8 +10,8 @@ import type {
 import { Big } from '../../lib/big.js';
 import { getChainConfig } from '../../util/chain';
 import { omit } from '../../util/iteratees';
-import { getSwapItemSlug } from './swap';
-import { getTokenBySlug } from './tokens';
+import { getSwapItemTokenId } from './swap';
+import { getTokenById } from './tokens';
 
 type AssetSelection = Pick<ApiSwapEstimateRequest, 'from' | 'to'>;
 type ExecutionQuote = {
@@ -41,8 +41,8 @@ const MAX_EXECUTION_QUOTES = 100;
 const EXECUTION_QUOTE_TTL = 5 * 60 * 1000;
 
 export function normalizeSwapAssetSelection<T extends AssetSelection>(request: T) {
-  const source = getTokenBySlug(getSwapItemSlug(request.from));
-  const destination = getTokenBySlug(getSwapItemSlug(request.to));
+  const source = getTokenById(getSwapItemTokenId(request.from));
+  const destination = getTokenById(getSwapItemTokenId(request.to));
   if (!source || !destination || source.chain === destination.chain
     || getChainConfig(source.chain).chainStandard !== 'ethereum'
     || getChainConfig(destination.chain).chainStandard !== 'ethereum') {
@@ -58,8 +58,8 @@ export function rememberSwapExecutionQuote(
 ): ApiSwapDexEstimateResponse {
   const { vtNativeFeeBudget, ...publicEstimate } = estimate;
   if (estimate.dexRouterLabel !== 'layerzero') return publicEstimate;
-  const sourceToken = getTokenBySlug(getSwapItemSlug(request.from));
-  const destinationToken = getTokenBySlug(getSwapItemSlug(request.to));
+  const sourceToken = getTokenById(getSwapItemTokenId(request.from));
+  const destinationToken = getTokenById(getSwapItemTokenId(request.to));
   if (!sourceToken || !destinationToken || !vtNativeFeeBudget
     || sourceToken.chain !== estimate.chain || sourceToken.chain === destinationToken.chain) {
     throw new Error('Ambiguous execution quote assets or missing budget');

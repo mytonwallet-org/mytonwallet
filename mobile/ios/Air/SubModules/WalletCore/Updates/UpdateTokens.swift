@@ -17,7 +17,7 @@ extension ApiUpdate {
         public var kind: Kind
         public var tokens: [String: ApiToken]
         public var isIncomplete: Bool?
-        public var unpricedSlugs: [String]?
-        public var removedSlugs: [String]?
+        public var unpricedTokenIds: [String]?
+        public var removedTokenIds: [String]?
     }
 }

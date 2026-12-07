@@ -6,9 +6,110 @@ import Testing
 
 @MainActor
 struct AccountBannersTests {
+    @Test func dismissSystemUpdateAcrossAllWalletsAndReloads() throws {
+        let suiteName = "SystemUpdateTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let version = OperatingSystemVersion(majorVersion: 18, minorVersion: 7, patchVersion: 6)
+        let offer = banner("offer")
+        try withDependencies {
+            $0[AccountSettingsStore.self] = AccountSettingsStore()
+            $0.systemUpdateNotice = SystemUpdateNotice(version: version, platform: .ios, defaults: defaults)
+        } operation: {
+            let first = AccountConfig(accountId: "first").banners
+            let second = AccountConfig(accountId: "second").banners
+            let notice = try #require(first.home.first)
+            #expect(notice.infoBanner?.actionButton.onClickAction == .openSystemUpdate)
+            first.replace(home: [offer], staking: [])
+            second.replace(home: [offer], staking: [])
+            #expect(first.home == [notice, offer])
+            #expect(second.home == [notice, offer])
+
+            first.dismissHome(id: offer.id)
+            #expect(first.home == [notice, offer])
+            first.dismissHome(id: notice.id)
+            #expect(first.home == [offer])
+            #expect(second.home == [offer])
+
+            first.replace(home: [], staking: [])
+            first.replace(home: [offer], staking: [])
+            #expect(first.home == [offer])
+        }
+
+        let reloadedDefaults = try #require(UserDefaults(suiteName: suiteName))
+        withDependencies {
+            $0[AccountSettingsStore.self] = AccountSettingsStore()
+            $0.systemUpdateNotice = SystemUpdateNotice(version: version, platform: .ios, defaults: reloadedDefaults)
+        } operation: {
+            for accountId in ["first", "second", "new-wallet"] {
+                let banners = AccountConfig(accountId: accountId).banners
+                banners.replace(home: [offer], staking: [])
+                #expect(banners.home == [offer])
+            }
+        }
+    }
+
+    @Test func showSystemUpdateOnlyBelowPlatformSecurityBaselines() throws {
+        let suiteName = "SystemUpdateTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let cases: [(SystemUpdateNotice.Platform, Int, Int, Int, Bool)] = [
+            (.ios, 16, 7, 14, true),
+            (.ios, 16, 7, 15, false),
+            (.ios, 16, 7, 16, false),
+            (.ios, 17, 7, 2, true),
+            (.ipados, 16, 7, 15, false),
+            (.ipados, 17, 7, 9, true),
+            (.ipados, 17, 7, 10, false),
+            (.ipados, 17, 7, 11, false),
+            (.ios, 18, 6, 2, true),
+            (.ios, 18, 7, 6, true),
+            (.ios, 18, 7, 7, false),
+            (.ios, 18, 7, 12, false),
+            (.ipados, 18, 7, 6, true),
+            (.ipados, 18, 7, 7, false),
+            (.macos, 13, 7, 7, true),
+            (.macos, 13, 7, 8, false),
+            (.macos, 14, 7, 7, true),
+            (.macos, 14, 7, 8, false),
+            (.macos, 15, 6, 0, true),
+            (.macos, 15, 6, 1, false),
+            (.ios, 26, 0, 0, false),
+            (.ipados, 26, 0, 0, false),
+            (.macos, 26, 0, 0, false),
+            (.ios, 27, 0, 0, false),
+            (.macos, 27, 0, 0, false),
+        ]
+        for (platform, major, minor, patch, shouldShow) in cases {
+            withDependencies {
+                $0[AccountSettingsStore.self] = AccountSettingsStore()
+                $0.systemUpdateNotice = SystemUpdateNotice(
+                    version: .init(majorVersion: major, minorVersion: minor, patchVersion: patch),
+                    platform: platform, defaults: defaults
+                )
+            } operation: {
+                let banners = AccountConfig(accountId: "first").banners.home
+                #expect(!banners.isEmpty == shouldShow, "\(platform.rawValue) \(major).\(minor).\(patch)")
+            }
+        }
+    }
+
+    @Test func hideSystemUpdateOnPatchedIos16() throws {
+        let suiteName = "SystemUpdateTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        withDependencies {
+            $0[AccountSettingsStore.self] = AccountSettingsStore()
+            $0.systemUpdateNotice = SystemUpdateNotice(version: .init(majorVersion: 16, minorVersion: 7, patchVersion: 15), defaults: defaults)
+        } operation: {
+            #expect(AccountConfig(accountId: "first").banners.home.isEmpty)
+        }
+    }
+
     @Test func submittedProvidersHideOnlyTheirLinkedHomeOfferUntilTheyDisappear() {
         withDependencies {
             $0[AccountSettingsStore.self] = AccountSettingsStore()
+            $0.systemUpdateNotice = .testValue
         } operation: {
             let state = AccountConfig(accountId: "first").banners
             let first = banner("first", link: "home")
@@ -45,6 +146,7 @@ struct AccountBannersTests {
         let staking = [banner("provider", link: "home")]
         withDependencies {
             $0[AccountSettingsStore.self] = store
+            $0.systemUpdateNotice = .testValue
         } operation: {
             let firstAccount = AccountConfig(accountId: "first").banners
             let secondAccount = AccountConfig(accountId: "second").banners
@@ -70,6 +172,7 @@ struct AccountBannersTests {
         await reloaded.use(db: db)
         withDependencies {
             $0[AccountSettingsStore.self] = reloaded
+            $0.systemUpdateNotice = .testValue
         } operation: {
             let firstAccount = AccountConfig(accountId: "first").banners
             let secondAccount = AccountConfig(accountId: "second").banners

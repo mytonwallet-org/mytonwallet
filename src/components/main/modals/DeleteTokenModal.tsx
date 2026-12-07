@@ -41,7 +41,7 @@ function DeleteTokenModal({ token, onClose }: OwnProps) {
 
   const handleDeleteToken = useLastCallback(() => {
     handleClose();
-    deleteToken({ slug: token!.slug });
+    deleteToken({ tokenId: token!.tokenId });
   });
 
   return (
