@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const yaml = require('js-yaml');
 const { i18nDir } = require('./config');
+const { readLangPackYaml } = require('./langPackSources');
 
 const outputFilePath = path.resolve(__dirname, 'output.yaml');
 const srcDir = './src';
@@ -45,8 +46,7 @@ function findMissingTranslations(langKeys, i18nDir) {
 
   localeFiles.forEach((file) => {
     const lang = path.basename(file, '.yaml');
-    const filePath = path.join(i18nDir, file);
-    const translations = yaml.load(fs.readFileSync(filePath, 'utf8')) || {};
+    const translations = yaml.load(readLangPackYaml(i18nDir, lang)) || {};
 
     langKeys.forEach((key) => {
       if (!translations[key]) {

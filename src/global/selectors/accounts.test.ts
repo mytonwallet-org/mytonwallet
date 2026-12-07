@@ -61,7 +61,7 @@ describe('selectIsContentListOpen', () => {
     expect(getIsOpen({
       activeContentTab: ContentTab.Activity,
       activityReturnContentTab: ContentTab.Assets,
-      currentTokenSlug: 'toncoin',
+      currentTokenId: 'ton:native',
     })).toBe(true);
   });
 
@@ -69,7 +69,7 @@ describe('selectIsContentListOpen', () => {
     expect(getIsOpen({
       activeContentTab: ContentTab.Activity,
       activityReturnContentTab: ContentTab.Overview,
-      currentTokenSlug: 'toncoin',
+      currentTokenId: 'ton:native',
     })).toBe(false);
   });
 

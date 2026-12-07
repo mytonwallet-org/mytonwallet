@@ -11,7 +11,7 @@
     android:name="android.hardware.camera"
     android:required="false" />
   <application
-    android:name=".MTWApplication"
+    android:name=".MWApplication"
     android:allowBackup="false"
     android:icon="@mipmap/ic_launcher"
     android:label="@string/app_name"
@@ -93,11 +93,11 @@
     </provider>
 
     <activity
-      android:name="org.mytonwallet.app_air.airasframework.MainWindow"
+      android:name="io.mywallet.app_air.airasframework.MainWindow"
       android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|locale|layoutDirection|density|keyboardHidden"
       android:exported="true"
       android:launchMode="singleTop"
-      android:theme="@style/Theme.MyTonWalletAir" />
+      android:theme="@style/Theme.MyWalletAir" />
 
     <receiver
       android:name="org.mytonwallet.app_air.widgets.actionsWidget.ActionsWidget"
@@ -130,18 +130,18 @@
       android:configChanges="orientation|screenSize|uiMode"
       android:exported="true"
       android:launchMode="singleTop"
-      android:theme="@style/Theme.MyTonWalletAir">
+      android:theme="@style/Theme.MyWalletAir">
       <intent-filter>
         <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
       </intent-filter>
     </activity>
 
     <activity
-      android:name="org.mytonwallet.app_air.airasframework.WidgetConfigurationWindow"
+      android:name="io.mywallet.app_air.airasframework.WidgetConfigurationWindow"
       android:configChanges="orientation|screenSize|uiMode"
       android:exported="false"
       android:launchMode="singleTop"
-      android:theme="@style/Theme.MyTonWalletAir" />
+      android:theme="@style/Theme.MyWalletAir" />
 
     <activity
       android:name="com.google.mlkit.vision.codescanner.internal.GmsBarcodeScanningDelegateActivity"

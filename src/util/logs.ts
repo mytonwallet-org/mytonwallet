@@ -11,6 +11,9 @@ export interface Log {
 }
 
 const MAX_LOG_LENGTH = 999;
+// An argument keeps its start within this many characters: a failure that quotes a whole request, hundreds of
+// addresses long, would otherwise make a few entries megabytes each, more than a log export can carry
+const MAX_LOG_ARG_LENGTH = 10000;
 const logs: Log[] = [];
 
 // Both the app and the worker keep their own buffer of this size, and a failure the UI retries on a timer
@@ -37,7 +40,7 @@ export function errorReplacer(_: string, value: any) {
 
 export function addLog(log: Omit<Log, 'time' | 'repeats'>) {
   const time = Date.now();
-  const args = log.args.map((arg) => JSON.stringify(arg, errorReplacer));
+  const args = log.args.map((arg) => limitLogArg(JSON.stringify(arg, errorReplacer)));
   const key = [log.level, log.message, ...log.args.map((arg, i) => toFoldSignature(arg, args[i]))].join('\u0000');
   const anchor = foldAnchors.get(key);
 
@@ -64,6 +67,12 @@ export function addLog(log: Omit<Log, 'time' | 'repeats'>) {
   // eviction below reads that order as age.
   foldAnchors.delete(key);
   foldAnchors.set(key, { entry, time });
+}
+
+function limitLogArg(serialized: string) {
+  // `JSON.stringify` gives `undefined` for an `undefined` argument, despite its type
+  if (serialized === undefined || serialized.length <= MAX_LOG_ARG_LENGTH) return serialized;
+  return `${serialized.slice(0, MAX_LOG_ARG_LENGTH)}…[${serialized.length - MAX_LOG_ARG_LENGTH} chars truncated]`;
 }
 
 /**

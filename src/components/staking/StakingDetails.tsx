@@ -5,6 +5,7 @@ import type { UserToken } from '../../global/types';
 
 import { SHORT_FRACTION_DIGITS } from '../../config';
 import { Big } from '../../lib/big.js';
+import { getAssetAmountFractionDigits } from '../../util/assetPrecision';
 import buildClassName from '../../util/buildClassName';
 import { toDecimal } from '../../util/decimals';
 import { formatCurrency, formatNumber, getShortCurrencySymbol } from '../../util/formatNumber';
@@ -51,8 +52,12 @@ function StakingDetails({
         annualEarnings.mul(token.price), getShortCurrencySymbol(baseCurrency), SHORT_FRACTION_DIGITS,
       )}`;
     }
-    return `+\u202F${formatCurrency(annualEarnings, symbol, SHORT_FRACTION_DIGITS)}`;
-  }, [annualEarnings, isBaseCurrency, token?.price, baseCurrency, symbol]);
+    return `+\u202F${formatCurrency(
+      annualEarnings,
+      symbol,
+      getAssetAmountFractionDigits(token ?? {}, annualEarnings.toString()),
+    )}`;
+  }, [annualEarnings, isBaseCurrency, token, baseCurrency, symbol]);
 
   return (
     <section className={styles.detailsSection}>

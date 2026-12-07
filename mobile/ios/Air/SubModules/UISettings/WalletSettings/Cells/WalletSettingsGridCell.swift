@@ -124,9 +124,9 @@ private struct _Content: View {
     var body: some View {
         WithPerceptionTracking {
             VStack(spacing: layoutGeometry.vStackSpacing) {
-                MtwCard(aspectRatio: SMALL_CARD_RATIO)
+                MwCard(aspectRatio: SMALL_CARD_RATIO)
                     .background {
-                        MtwCardBackground(nft: accountContext.nft, hideBorder: true, resolution: .thumbnail)
+                        MwCardBackground(nft: accountContext.nft, hideBorder: true, resolution: .thumbnail)
                     }
                     .overlay {
                         _BalanceView(accountContext: accountContext, onClearHighlight: onClearHighlight)
@@ -145,7 +145,7 @@ private struct _Content: View {
                         }
                     }
                     .clipShape(.containerRelative)
-                    .mtwCardSelection(isSelected: accountContext.isCurrent, cornerRadius: 12, lineWidth: layoutGeometry.borderWidth)
+                    .mwCardSelection(isSelected: accountContext.isCurrent, cornerRadius: 12, lineWidth: layoutGeometry.borderWidth)
                     .containerShape(.rect(cornerRadius: 12))
                     .scaleEffect(model.isHighlighted && model.isSelected != nil ? 0.95 : 1)
                     .animation(.smooth(duration: 0.25), value: model.isHighlighted)
@@ -197,7 +197,7 @@ private struct _BalanceView: View {
     
     var body: some View {
         WithPerceptionTracking {
-            MtwCardBalanceView(
+            MwCardBalanceView(
                 balance: accountContext.balance,
                 style: .grid,
                 onSensitiveDataReveal: onClearHighlight
@@ -207,7 +207,7 @@ private struct _BalanceView: View {
                 .padding(.trailing, 5)
                 .padding(.bottom, 6)
                 .sourceAtop {
-                    MtwCardBalanceGradient(nft: accountContext.nft)
+                    MwCardBalanceGradient(nft: accountContext.nft)
                 }
         }
     }
@@ -219,6 +219,6 @@ private struct GridAddressLine: View {
     var nft: ApiNft?
     
     var body: some View {
-        MtwCardAddressLine(addressLine: addressLine, style: .card, gradient: MtwCardCenteredGradient(nft: nft))
+        MwCardAddressLine(addressLine: addressLine, style: .card, gradient: MwCardCenteredGradient(nft: nft))
     }
 }

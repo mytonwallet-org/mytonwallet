@@ -347,7 +347,37 @@ public final class SwapVC: WViewController, WSensitiveDataProtocol {
         }
 
         guard let route = swapModel.continueRoute() else { return }
-        execute(route)
+        if case .authorizeDiesel = route {
+            execute(route)
+            return
+        }
+        guard let documents = cexProviderDocuments, !AppStorageHelper.areProviderTermsAccepted(documents.terms) else {
+            execute(route)
+            return
+        }
+        present(makeProviderTermsAlert(
+            documents: documents,
+            onContinue: { [weak self] in
+                // Estimates keep updating while the alert is open: the form may have become invalid, or the swap
+                // may have moved to another provider
+                guard let self,
+                      cexProviderDocuments?.providerName == documents.providerName,
+                      let route = swapModel.continueRoute() else { return }
+                execute(route)
+            },
+            onCancel: {}
+        ), animated: true)
+    }
+
+    private var cexProviderDocuments: ProviderDocuments? {
+        guard let estimate = swapModel.estimateState.cexEstimate else { return nil }
+        return ProviderDocuments(
+            providerName: estimate.resolvedProviderName,
+            termsOfUseUrl: URL.sanitizedHttpUrl(from: estimate.termsOfUseUrl),
+            privacyPolicyUrl: URL.sanitizedHttpUrl(from: estimate.privacyPolicyUrl),
+            amlKycPolicyUrl: URL.sanitizedHttpUrl(from: estimate.amlKycPolicyUrl),
+            isAmlScreeningOnly: estimate.cexLabel.isAmlScreeningOnly
+        )
     }
 
     private func execute(_ route: SwapRoute) {
@@ -499,7 +529,7 @@ extension SwapVC: SwapModelDelegate {
 extension SwapVC: TokenSelectionVCDelegate {
     public func didSelect(token: MTokenBalance) {
         dismiss(animated: true)
-        if let newToken = TokenStore.tokens[token.tokenSlug] {
+        if let newToken = TokenStore.tokens[token.tokenId] {
             didSelectToken(newToken)
         }
     }
@@ -524,8 +554,8 @@ extension SwapVC: TokenSelectionVCDelegate {
         switch side {
         case .selling:
             swapTokenSelectionVC = TokenSelectionVC(
-                forceAvailable: swapModel.input.sellingToken?.slug,
-                disabledTokenSlug: tradeModel?.token.slug,
+                forceAvailable: swapModel.input.sellingToken?.tokenId,
+                disabledTokenId: tradeModel?.token.tokenId,
                 otherSymbolOrMinterAddress: nil,
                 showOnlyMyAssets: tradeModel != nil,
                 myAssetsDisplayMode: .swap,
@@ -538,11 +568,11 @@ extension SwapVC: TokenSelectionVCDelegate {
             )
         case .buying:
             swapTokenSelectionVC = TokenSelectionVC(
-                forceAvailable: swapModel.input.buyingToken?.slug,
-                disabledTokenSlug: tradeModel?.token.slug,
-                extraWalletTokenSlugs: ApiChain.allCases
+                forceAvailable: swapModel.input.buyingToken?.tokenId,
+                disabledTokenId: tradeModel?.token.tokenId,
+                extraWalletTokenIds: ApiChain.allCases
                     .filter(\.isOnchainSwapSupported)
-                    .map(\.nativeToken.slug),
+                    .map(\.nativeToken.tokenId),
                 otherSymbolOrMinterAddress: nil,
                 myAssetsDisplayMode: .swap,
                 title: lang(tradeModel == nil ? "You Buy" : "You Receive"),
@@ -578,11 +608,10 @@ private extension SwapVC {
         configureNavigationItemWithTransparentBackground()
         addCloseNavigationItemIfNeeded()
         weak var settingsButton: UIButton?
-        let settings = TradeInfoMenu.barButton(accessibilityIdentifier: "tokenTrade.settings") { [weak self] in
+        let settings = TradeInfoMenu.barButton(accessibilityIdentifier: "swap_settings") { [weak self] in
             guard let self else { return nil }
             return TokenTradeMenu.configuration(model: model,
-                showSlippage: { [weak self] in self?.showTradeSlippage(sourceView: settingsButton) },
-                showProvider: { [weak self] in self?.showTradeProvider() })
+                showSlippage: { [weak self] in self?.showTradeSlippage(sourceView: settingsButton) })
         }
         let button = settings.button
         settingsButton = button
@@ -620,45 +649,6 @@ private extension SwapVC {
             navigationController.popoverPresentationController?.delegate = self
         }
         present(navigationController, animated: true)
-    }
-
-    func showTradeProvider() {
-        guard let estimate = swapModel.estimateState.cexEstimate,
-              let provider = estimate.providerName else { return }
-        let termsUrl = URL.sanitizedHttpUrl(from: estimate.termsOfUseUrl)
-        let privacyUrl = URL.sanitizedHttpUrl(from: estimate.privacyPolicyUrl)
-        let amlUrl = URL.sanitizedHttpUrl(from: estimate.amlKycPolicyUrl)
-        let terms = termsUrl.map { _ in lang("$swap_cex_terms_of_use") }
-        let policy = privacyUrl.map { _ in lang("$swap_cex_privacy_policy") }
-        let aml = amlUrl.map { _ in L10n.swapCexAmlKycPolicyWithProvider(provider: provider) }
-        let message: String
-        if let terms, let policy, let aml {
-            message = L10n.swapCexLegalMessageWithAml(terms: terms, policy: policy, aml: aml)
-        } else if let terms, let policy {
-            message = L10n.swapCexLegalMessage(terms: terms, policy: policy)
-        } else {
-            message = langJoin([terms, policy, aml].compactMap { $0 }, .and)
-        }
-
-        var actions: [WAlertAction] = []
-        for (title, url) in [
-            (lang("Terms of Use"), termsUrl),
-            (lang("Privacy Policy"), privacyUrl),
-            (lang("AML/KYC Policy"), amlUrl),
-        ] {
-            guard let url else { continue }
-            actions.append(WAlertAction(title: title) {
-                AppActions.openInBrowser(url, title: nil, injectDappConnect: false)
-            })
-        }
-        actions.append(WAlertAction(title: lang("OK")))
-        let alert = WAlertController(
-            title: L10n.crossChainExchangeProvidedByProvider(provider: provider),
-            message: message.nilIfEmpty,
-            actions: actions
-        )
-        view.endEditing(true)
-        present(alert, animated: true)
     }
 }
 

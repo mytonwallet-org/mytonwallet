@@ -13,39 +13,48 @@ import android.os.Bundle
 import android.widget.RemoteViews
 import androidx.core.graphics.toColorInt
 import androidx.core.net.toUri
+import io.mywallet.app_air.walletbasecontext.APP_SCHEME
+import io.mywallet.app_air.walletbasecontext.WBaseStorage
+import io.mywallet.app_air.walletbasecontext.logger.Logger
+import io.mywallet.app_air.walletbasecontext.models.MBaseCurrency
+import io.mywallet.app_air.walletbasecontext.utils.ApplicationContextHolder
+import io.mywallet.app_air.walletbasecontext.utils.MHistoryTimePeriod
+import io.mywallet.app_air.walletbasecontext.utils.formatDateAndTime
+import io.mywallet.app_air.walletbasecontext.utils.formatTime
+import io.mywallet.app_air.walletbasecontext.utils.signSpace
+import io.mywallet.app_air.walletbasecontext.utils.toString
+import io.mywallet.app_air.walletsdk.methods.SDKApiMethod
+import io.mywallet.app_air.widgets.R
+import io.mywallet.app_air.widgets.utils.BackgroundUtils
+import io.mywallet.app_air.widgets.utils.ChartUtils
+import io.mywallet.app_air.widgets.utils.DeeplinkUtils
+import io.mywallet.app_air.widgets.utils.FontUtils
+import io.mywallet.app_air.widgets.utils.ImageUtils
+import io.mywallet.app_air.widgets.utils.TextUtils
+import io.mywallet.app_air.widgets.utils.colorWithAlpha
+import io.mywallet.app_air.widgets.utils.dp
 import java.util.Date
 import java.util.LinkedList
 import java.util.Queue
 import kotlin.math.absoluteValue
 import org.json.JSONArray
 import org.json.JSONObject
-import org.mytonwallet.app_air.walletbasecontext.APP_SCHEME
-import org.mytonwallet.app_air.walletbasecontext.WBaseStorage
-import org.mytonwallet.app_air.walletbasecontext.logger.Logger
-import org.mytonwallet.app_air.walletbasecontext.models.MBaseCurrency
-import org.mytonwallet.app_air.walletbasecontext.utils.ApplicationContextHolder
-import org.mytonwallet.app_air.walletbasecontext.utils.MHistoryTimePeriod
-import org.mytonwallet.app_air.walletbasecontext.utils.formatDateAndTime
-import org.mytonwallet.app_air.walletbasecontext.utils.formatTime
-import org.mytonwallet.app_air.walletbasecontext.utils.signSpace
-import org.mytonwallet.app_air.walletbasecontext.utils.toString
-import org.mytonwallet.app_air.walletsdk.methods.SDKApiMethod
-import org.mytonwallet.app_air.widgets.R
-import org.mytonwallet.app_air.widgets.utils.BackgroundUtils
-import org.mytonwallet.app_air.widgets.utils.ChartUtils
-import org.mytonwallet.app_air.widgets.utils.DeeplinkUtils
-import org.mytonwallet.app_air.widgets.utils.FontUtils
-import org.mytonwallet.app_air.widgets.utils.ImageUtils
-import org.mytonwallet.app_air.widgets.utils.TextUtils
-import org.mytonwallet.app_air.widgets.utils.colorWithAlpha
-import org.mytonwallet.app_air.widgets.utils.dp
 
+// The launcher binds placed widgets to this class name, so the class stays in the `org.mytonwallet` package
 class PriceWidget : AppWidgetProvider() {
     companion object {
         const val DEFAULT_TOKEN_ASSET_ID = "TON"
         const val DEFAULT_TOKEN_SYMBOL = "GRAM"
         const val DEFAULT_COLOR = "#0088cc"
-        private const val TONCOIN_SLUG = "toncoin"
+        private const val TONCOIN_TOKEN_ID = "ton:native"
+        private const val LEGACY_TONCOIN_SLUG = "toncoin"
+
+        /**
+         * A widget configured before the token identity migration keeps the old slug until the app runs again. The
+         * widget only needs to recognise Toncoin, whose icon and symbol it draws itself; other slugs pass through.
+         */
+        internal fun configTokenId(tokenId: String, slug: String): String =
+            tokenId.ifEmpty { if (slug == LEGACY_TONCOIN_SLUG) TONCOIN_TOKEN_ID else slug }
     }
 
     data class Config(
@@ -126,12 +135,12 @@ class PriceWidget : AppWidgetProvider() {
             }
         val tokenSymbol: String?
             get() {
-                if (tokenSlug == TONCOIN_SLUG) return DEFAULT_TOKEN_SYMBOL
+                if (tokenId == TONCOIN_TOKEN_ID) return DEFAULT_TOKEN_SYMBOL
                 return token?.optString("symbol") ?: DEFAULT_TOKEN_SYMBOL
             }
-        val tokenSlug: String?
+        val tokenId: String?
             get() {
-                return token?.optString("slug")
+                return token?.let { configTokenId(it.optString("tokenId"), it.optString("slug")) }
             }
         val assetId: String?
             get() {
@@ -358,7 +367,7 @@ class PriceWidget : AppWidgetProvider() {
         }
         ImageUtils.loadBitmapFromUrl(
             context,
-            if (config.tokenSlug == TONCOIN_SLUG) {
+            if (config.tokenId == TONCOIN_TOKEN_ID) {
                 null
             } else {
                 config.token?.optString("image", "")
@@ -406,7 +415,7 @@ class PriceWidget : AppWidgetProvider() {
             context,
             views,
             R.id.container,
-            "$APP_SCHEME://token/${config.tokenSlug}",
+            "$APP_SCHEME://token/${config.tokenId}",
             PriceWidget::class.java,
             appWidgetId
         )
@@ -430,10 +439,10 @@ class PriceWidget : AppWidgetProvider() {
             null
         }
 
-        if (config.tokenSlug == TONCOIN_SLUG) {
+        if (config.tokenId == TONCOIN_TOKEN_ID) {
             views.setImageViewResource(
                 R.id.image_symbol,
-                org.mytonwallet.app_air.icons.R.drawable.ic_token_gram
+                io.mywallet.app_air.icons.R.drawable.ic_token_gram
             )
         } else {
             image?.let {

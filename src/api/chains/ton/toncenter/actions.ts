@@ -21,7 +21,7 @@ import type {
   CallContractAction,
   ContractDeployAction,
   DexDepositLiquidityAction,
-  DexSlug,
+  DexId,
   DexWithdrawLiquidityAction,
   DnsAction,
   JettonBurnAction,
@@ -65,6 +65,7 @@ import { fixIpfsUrl, getProxiedLottieUrl } from '../../../../util/fetch';
 import { omitUndefined } from '../../../../util/iteratees';
 import { logDebugError } from '../../../../util/logs';
 import safeExec from '../../../../util/safeExec';
+import { buildTokenId } from '../../../../util/tokenId';
 import {
   buildMwCardsNftMetadata,
   getIsFragmentGift,
@@ -80,7 +81,7 @@ import {
   getNftSuperCollectionsByCollectionAddress,
 } from '../../../common/addresses';
 import { updateActivityMetadata } from '../../../common/helpers';
-import { buildTokenSlug, getTokenBySlug } from '../../../common/tokens';
+import { getTokenById } from '../../../common/tokens';
 import {
   EXCESS_OP_CODES,
   JettonStakingOpCode,
@@ -343,7 +344,7 @@ function parseTonTransfer(action: TonTransferAction, options: ParseOptions): Par
 
   const activity: ApiTransactionActivity = {
     ...parseCommonFields(action, options, source, destination, value),
-    slug: TONCOIN.slug,
+    tokenId: TONCOIN.tokenId,
     comment,
     encryptedComment,
   };
@@ -394,7 +395,7 @@ function parseCallContract(action: CallContractAction, options: ParseOptions): P
 
   const activity: ApiTransactionActivity = {
     ...common,
-    slug: TONCOIN.slug,
+    tokenId: TONCOIN.tokenId,
     type,
     nft,
     shouldHide,
@@ -413,7 +414,9 @@ function parseCallContract(action: CallContractAction, options: ParseOptions): P
 function parseContractDeploy(action: ContractDeployAction, options: ParseOptions): ParsedAction {
   const { details: { source, destination } } = action;
 
-  if (!source) {
+  // `source` is missing when the wallet itself is deployed. `destination` is missing for Telegram Wallet
+  // (`tg_wallet`) internal deploys, e.g. opcode 0xeba19948 sent along with `change_wallet_key`.
+  if (!source || !destination) {
     return { action, activities: [] };
   }
 
@@ -421,7 +424,7 @@ function parseContractDeploy(action: ContractDeployAction, options: ParseOptions
 
   const activity: ApiTransactionActivity = {
     ...parseCommonFields(action, options, source, destination),
-    slug: TONCOIN.slug,
+    tokenId: TONCOIN.tokenId,
     type: 'contractDeploy',
     shouldLoadDetails: false,
     fee: 0n,
@@ -453,7 +456,7 @@ function parseJettonTransfer(action: JettonTransferAction, options: ParseOptions
   const comment = (!isEncrypted && details.comment) || undefined;
   const encryptedComment = (isEncrypted && details.comment) || undefined;
   const tokenAddress = addressBook[details.asset].user_friendly;
-  const slug = buildTokenSlug('ton', tokenAddress);
+  const tokenId = buildTokenId('ton', tokenAddress);
   const isOurSwapFee = !isIncoming && isOurSwapFeePayload(forwardPayload);
 
   let type: ApiTransactionType;
@@ -473,7 +476,7 @@ function parseJettonTransfer(action: JettonTransferAction, options: ParseOptions
 
   const activity: ApiTransactionActivity = {
     ...common,
-    slug,
+    tokenId,
     comment,
     encryptedComment,
     shouldHide: isOurSwapFee,
@@ -502,7 +505,7 @@ function parseJettonMint(action: JettonMintAction, options: ParseOptions): Parse
   } = action;
 
   const tokenAddress = addressBook[details.asset].user_friendly;
-  const slug = buildTokenSlug('ton', tokenAddress);
+  const tokenId = buildTokenId('ton', tokenAddress);
 
   let commonFields: ReturnType<typeof parseCommonFields>;
   let type: ApiTransactionType = 'mint';
@@ -528,7 +531,7 @@ function parseJettonMint(action: JettonMintAction, options: ParseOptions): Parse
 
   const activity: ApiTransactionActivity = {
     ...commonFields,
-    slug,
+    tokenId,
     type,
   };
 
@@ -542,11 +545,11 @@ function parseJettonBurn(action: JettonBurnAction, options: ParseOptions): Parse
   const { network } = options;
   const { details, details: { owner, owner_jetton_wallet: jettonWallet, amount } } = action;
 
-  const slug = buildTokenSlug('ton', toBase64Address(details.asset, true, network));
+  const tokenId = buildTokenId('ton', toBase64Address(details.asset, true, network));
 
   const activity: ApiTransactionActivity = {
     ...parseCommonFields(action, options, owner, jettonWallet, amount),
-    slug,
+    tokenId,
     type: 'burn',
   };
 
@@ -604,7 +607,7 @@ function parseNftTransfer(action: NftTransferAction, options: ParseOptions): Par
   const activity: ApiTransactionActivity = {
     ...parseCommonFields(action, options, oldOwner ?? rawNftAddress, newOwner),
     shouldHide,
-    slug: TONCOIN.slug,
+    tokenId: TONCOIN.tokenId,
     nft,
     comment: (forwardPayload && safeReadComment(forwardPayload)) || undefined,
     shouldReload: (isMetadataMissing && RAW_NFT_COLLECTIONS_TO_RELOAD_METADATA.has(action.details.nft_collection))
@@ -655,7 +658,7 @@ function parseNftMint(action: NftMintAction, options: ParseOptions): ParsedActio
 
   const activity: ApiTransactionActivity = {
     ...parseCommonFields(action, options, owner, rawNftAddress),
-    slug: TONCOIN.slug,
+    tokenId: TONCOIN.tokenId,
     nft,
     type: 'mint',
     shouldReload: (isMetadataMissing && RAW_NFT_COLLECTIONS_TO_RELOAD_METADATA.has(action.details.nft_collection))
@@ -678,7 +681,7 @@ function parseStakeDeposit(action: StakeDepositAction, options: ParseOptions): P
 
   const activity: ApiTransactionActivity = {
     ...parseCommonFields(action, options, holder, pool, amount),
-    slug: TONCOIN.slug,
+    tokenId: TONCOIN.tokenId,
     type: 'stake',
   };
 
@@ -706,7 +709,7 @@ function parseStakeWithdrawal(action: StakeWithdrawalAction, options: ParseOptio
 
   const activity: ApiTransactionActivity = {
     ...parseCommonFields(action, fixedOptions, pool, holder, amount),
-    slug: TONCOIN.slug,
+    tokenId: TONCOIN.tokenId,
     type: 'unstake',
     shouldLoadDetails: details.provider === 'tonstakers' && !details.payout_nft,
   };
@@ -723,7 +726,7 @@ function parseStakeWithdrawalRequest(action: StakeWithdrawalRequestAction, optio
 
   const activity: ApiTransactionActivity = {
     ...parseCommonFields(action, options, holder, pool, 0), // TODO (actions) Replace to real fee
-    slug: TONCOIN.slug,
+    tokenId: TONCOIN.tokenId,
     type: 'unstakeRequest',
   };
 
@@ -768,16 +771,16 @@ function parseJettonSwap(action: SwapAction, options: ParseOptions): ParsedActio
   const isWallet = (rawAddress: string) => addressBook[rawAddress]?.user_friendly === walletAddress;
 
   if (fromTokenAddress && fromTokenAddress !== STON_PTON_ADDRESS) {
-    from = buildTokenSlug('ton', fromTokenAddress);
+    from = buildTokenId('ton', fromTokenAddress);
   } else {
-    from = TONCOIN.slug;
+    from = TONCOIN.tokenId;
     if (isWallet(fromSource)) toncoinChange = -BigInt(fromAmount);
   }
 
   if (toTokenAddress && toTokenAddress !== STON_PTON_ADDRESS) {
-    to = buildTokenSlug('ton', toTokenAddress);
+    to = buildTokenId('ton', toTokenAddress);
   } else {
-    to = TONCOIN.slug;
+    to = TONCOIN.tokenId;
     if (isWallet(toDestination)) toncoinChange = BigInt(toAmount);
   }
 
@@ -846,7 +849,7 @@ function parseDns(action: DnsAction, options: ParseOptions): ParsedAction {
 
   const activity: ApiTransactionActivity = {
     ...parseCommonFields(action, options, source, asset, 0), // TODO (actions) Replace to real fee
-    slug: TONCOIN.slug,
+    tokenId: TONCOIN.tokenId,
     type,
     nft,
   };
@@ -873,7 +876,7 @@ function parseNftPutOnAuction(action: NftPutOnAuctionAction, options: ParseOptio
 
   const activity: ApiTransactionActivity = {
     ...parseCommonFields(action, options, details.owner, details.auction_address),
-    slug: TONCOIN.slug,
+    tokenId: TONCOIN.tokenId,
     type: 'nftAuctionStart',
     nft,
   };
@@ -897,7 +900,7 @@ function parseNftCancelAuction(action: NftCancelAuctionAction, options: ParseOpt
 
   const activity: ApiTransactionActivity = {
     ...parseCommonFields(action, options, details.owner, details.auction_address),
-    slug: TONCOIN.slug,
+    tokenId: TONCOIN.tokenId,
     type: 'nftAuctionCancel',
     nft,
   };
@@ -930,7 +933,7 @@ function parseAuctionBid(action: AuctionBidAction, options: ParseOptions): Parse
 
   const activity: ApiTransactionActivity = {
     ...parseCommonFields(action, options, bidder, auction, details.amount),
-    slug: TONCOIN.slug,
+    tokenId: TONCOIN.tokenId,
     type: 'auctionBid',
     nft,
   };
@@ -959,7 +962,7 @@ export function parseLiquidityDeposit(action: DexDepositLiquidityAction, options
   const activities: ApiTransactionActivity[] = [{
     ...partialExtended,
     amount: -BigInt(details.amount_1 ?? 0n),
-    slug: getAssetSlug(addressBook, details.asset_1),
+    tokenId: getAssetTokenId(addressBook, details.asset_1),
   }];
 
   // eslint-disable-next-line no-null/no-null
@@ -969,11 +972,11 @@ export function parseLiquidityDeposit(action: DexDepositLiquidityAction, options
       ...partialExtended,
       id,
       amount: -BigInt(details.amount_2),
-      slug: getAssetSlug(addressBook, details.asset_2),
+      tokenId: getAssetTokenId(addressBook, details.asset_2),
     });
   }
 
-  const toncoinChange = activities.find(({ slug }) => slug === TONCOIN.slug)?.amount;
+  const toncoinChange = activities.find(({ tokenId }) => tokenId === TONCOIN.tokenId)?.amount;
 
   return {
     action,
@@ -1003,17 +1006,17 @@ function parseLiquidityWithdraw(action: DexWithdrawLiquidityAction, options: Par
     {
       ...partialExtended,
       amount: BigInt(details.amount_1),
-      slug: getAssetSlug(addressBook, details.asset_1),
+      tokenId: getAssetTokenId(addressBook, details.asset_1),
     },
     {
       ...partialExtended,
       id: additionalId,
       amount: BigInt(details.amount_2),
-      slug: getAssetSlug(addressBook, details.asset_2),
+      tokenId: getAssetTokenId(addressBook, details.asset_2),
     },
   ];
 
-  const toncoinChange = activities.find(({ slug }) => slug === TONCOIN.slug)?.amount;
+  const toncoinChange = activities.find(({ tokenId }) => tokenId === TONCOIN.tokenId)?.amount;
 
   return {
     action,
@@ -1022,8 +1025,8 @@ function parseLiquidityWithdraw(action: DexWithdrawLiquidityAction, options: Par
   };
 }
 
-function getAssetSlug(addressBook: AddressBook, rawAddress?: string | null) {
-  return rawAddress ? buildTokenSlug('ton', addressBook[rawAddress].user_friendly) : TONCOIN.slug;
+function getAssetTokenId(addressBook: AddressBook, rawAddress?: string | null) {
+  return rawAddress ? buildTokenId('ton', addressBook[rawAddress].user_friendly) : TONCOIN.tokenId;
 }
 
 function parseCommonFields(
@@ -1180,7 +1183,7 @@ export function parseToncenterNft(
     const isScam = (isScamByModeration ?? collectionMetadata?.is_scam) || hasScamLink;
     const isNsfw = isNsfwByModeration ?? collectionMetadata?.is_nsfw;
     const isHidden = extra?.render_type === 'hidden' || isScam;
-    // A non-string `value` breaks the UI, and the MyTonWallet card traits are read as strings too
+    // A non-string `value` breaks the UI, and the My Wallet card traits are read as strings too
     const attributes = Array.isArray(extra?.attributes)
       ? extra.attributes.filter((attribute): attribute is ApiNftAttribute => typeof attribute?.value === 'string')
       : undefined;
@@ -1237,8 +1240,8 @@ export function parseToncenterNft(
 
 function parseToncenterJetton(rawAddress: string, metadata: MetadataMap): ApiToken | undefined {
   const tokenAddress = toBase64Address(rawAddress, true);
-  const slug = buildTokenSlug('ton', tokenAddress);
-  const token = getTokenBySlug(slug);
+  const tokenId = buildTokenId('ton', tokenAddress);
+  const token = getTokenById(tokenId);
 
   if (token) {
     return token;
@@ -1252,7 +1255,7 @@ function parseToncenterJetton(rawAddress: string, metadata: MetadataMap): ApiTok
 
   return {
     tokenAddress,
-    slug,
+    tokenId,
     chain: 'ton',
     name: jettonMetadata.name!,
     symbol: jettonMetadata.symbol!,
@@ -1300,7 +1303,7 @@ export function parseActionActivityId(id: string) {
   return { traceId, startLt, actionId };
 }
 
-function convertDexId(toncenterDex: DexSlug | undefined): ApiSwapDexLabel | undefined {
+function convertDexId(toncenterDex: DexId | undefined): ApiSwapDexLabel | undefined {
   switch (toncenterDex) {
     case 'dedust':
       return 'dedust';

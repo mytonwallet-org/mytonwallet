@@ -46,11 +46,16 @@ final class AgentSuggestionMorph {
         cornerCurve: .continuous
     )
     private let fillView = UIView()
+    /// The background's corners, each turning from the pill's into the bubble's
+    private let backgroundMaskLayer = CAShapeLayer()
     /// The bubble's tail, which hangs out of the background
     let tailLayer = CAShapeLayer()
     /// How far the tail has grown out of its corner, from `collapsedScale` to 1
     private(set) var tailScale = AgentBubbleBackgroundView.TailMorph.collapsedScale
     let titleView: UIImageView
+    /// The pill's icon before its title, as Contact Support's headphones, which goes with the title and fades with it
+    private let iconView: UIImageView?
+    private let startIconOffset: CGPoint?
     let textView = UIImageView()
     private weak var hiddenBubble: UIView?
     private(set) var isFinished = false
@@ -95,12 +100,14 @@ final class AgentSuggestionMorph {
         guard !UIAccessibility.isReduceMotionEnabled, container is UIWindow || container.window != nil else { return nil }
         let morph: AgentSuggestionMorph
         switch source.kind {
-        case .suggestion(let title, let titleFrame, let titleFontSize):
+        case .suggestion(let title, let titleFrame, let titleFontSize, let icon, let tint):
             morph = AgentSuggestionMorph(
                 frame: source.frame,
                 title: title,
                 titleFrame: titleFrame,
                 titleFontSize: titleFontSize,
+                icon: icon,
+                tint: tint,
                 isFromText: false,
                 duration: duration,
                 container: container,
@@ -130,6 +137,8 @@ final class AgentSuggestionMorph {
         title: UIImage,
         titleFrame: CGRect,
         titleFontSize: CGFloat,
+        icon: (image: UIImage, frame: CGRect)? = nil,
+        tint: AgentSuggestionTint = .agent,
         isFromText: Bool,
         duration: CFTimeInterval,
         container: UIView,
@@ -147,23 +156,31 @@ final class AgentSuggestionMorph {
         )
         self.titleFontSize = titleFontSize
         titleView = UIImageView(image: title)
+        iconView = icon.map { UIImageView(image: $0.image) }
+        let isLeadingOnRight = container.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        startIconOffset = icon.map { icon in
+            CGPoint(
+                x: isLeadingOnRight ? frame.maxX - icon.frame.maxX : icon.frame.minX - frame.minX,
+                y: icon.frame.minY - frame.minY
+            )
+        }
+        pillView.tint = tint
         morphView.isUserInteractionEnabled = false
         morphView.isAccessibilityElement = false
-        backgroundView.clipsToBounds = true
         // The bubble's corners are circular arcs, which the morph's end matches exactly
-        backgroundView.layer.cornerCurve = .circular
-        backgroundView.layer.cornerRadius = AgentSuggestionButton.height / 2
+        backgroundMaskLayer.actions = ["path": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        backgroundView.layer.mask = backgroundMaskLayer
         fillView.alpha = 0
         textView.alpha = 0
         tailLayer.isHidden = true
         pillView.isHidden = isFromText
         backgroundView.addSubview(pillView)
         backgroundView.addSubview(fillView)
-        for view in [backgroundView, titleView, textView] {
+        for view in [backgroundView, titleView, textView] + [iconView].compactMap({ $0 }) {
             morphView.addSubview(view)
         }
         morphView.layer.insertSublayer(tailLayer, above: backgroundView.layer)
-        for view in [titleView, textView] {
+        for view in [titleView, textView] + [iconView].compactMap({ $0 }) {
             if let blur = WBlurredContentView.makeGaussianBlurFilter() {
                 view.layer.filters = [blur]
             }
@@ -210,10 +227,9 @@ final class AgentSuggestionMorph {
         backgroundView.frame = morphView.bounds
         pillView.frame = backgroundView.bounds
         fillView.frame = backgroundView.bounds
-        let endRadius = cell?.bubbleBackgroundView.bodyCornerRadius ?? AgentBubbleBackgroundView.CornerRadii.standAlone.topLeft
-        backgroundView.layer.cornerRadius = min(
-            AgentSuggestionButton.height / 2 + (endRadius - AgentSuggestionButton.height / 2) * progress,
-            frame.height / 2
+        let cornerRadii = getCornerRadii(
+            to: cell?.bubbleBackgroundView.bodyCornerRadii ?? .standAlone,
+            at: progress
         )
         if let fill = cell?.bubbleBackgroundView.bodyFill {
             fillView.backgroundColor = fill
@@ -228,11 +244,19 @@ final class AgentSuggestionMorph {
         let textScale = target.fontSize / titleFontSize
         let titleScale = 1 + (textScale - 1) * progress
         place(titleView, size: titleView.image?.size ?? .zero, scale: titleScale, offset: offset, in: frame.size)
+        if let iconView, let startIconOffset {
+            let iconOffset = CGPoint(
+                x: offset.x + (startIconOffset.x - startTitleOffset.x) * titleScale,
+                y: offset.y + (startIconOffset.y - startTitleOffset.y) * titleScale
+            )
+            place(iconView, size: iconView.image?.size ?? .zero, scale: titleScale, offset: iconOffset, in: frame.size)
+        }
         place(textView, size: target.textSize, scale: titleScale / textScale, offset: offset, in: frame.size)
         pillView.alpha = 1 - shift
         // Around the field's text, the bubble's fill comes in as it grows, by the morph's middle
         fillView.alpha = isFromText ? Self.getShare(of: progress, in: 0...0.5) : shift
         titleView.alpha = 1 - shift
+        iconView?.alpha = 1 - shift
         textView.alpha = shift
         // Halfway through, both are as much out of focus, and by its end the text is sharp
         titleBlurRadius = Self.crossfadeBlurRadius * shift
@@ -240,14 +264,37 @@ final class AgentSuggestionMorph {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         titleView.layer.setValue(titleBlurRadius, forKeyPath: Self.blurRadiusKeyPath)
+        iconView?.layer.setValue(titleBlurRadius, forKeyPath: Self.blurRadiusKeyPath)
         textView.layer.setValue(textBlurRadius, forKeyPath: Self.blurRadiusKeyPath)
         placeTail(target.tail, growth: Self.getShare(of: progress, in: Self.tailGrowth), in: frame.size)
+        backgroundMaskLayer.frame = backgroundView.bounds
+        backgroundMaskLayer.path = AgentBubbleBackgroundView.roundedPath(in: backgroundView.bounds, radii: cornerRadii).cgPath
         CATransaction.commit()
 
         // The real bubble takes over at the end, at once: two translucent bubbles would show lighter than either
         if isEnd {
             finish()
         }
+    }
+
+    /// The background's corners `progress` into the morph, as they turn from the pill's into the bubble's `end`. From the
+    /// field's text, a corner the bubble turns toward the messages of its run beside it has the bubble's radius all the
+    /// way, as the fill grows around the text.
+    private func getCornerRadii(
+        to end: AgentBubbleBackgroundView.CornerRadii,
+        at progress: CGFloat
+    ) -> AgentBubbleBackgroundView.CornerRadii {
+        let start = AgentSuggestionButton.height / 2
+        let standAlone = AgentBubbleBackgroundView.CornerRadii.standAlone.topLeft
+        func interpolate(_ end: CGFloat) -> CGFloat {
+            isFromText && end < standAlone ? end : start + (end - start) * progress
+        }
+        return AgentBubbleBackgroundView.CornerRadii(
+            topLeft: interpolate(end.topLeft),
+            topRight: interpolate(end.topRight),
+            bottomRight: interpolate(end.bottomRight),
+            bottomLeft: interpolate(end.bottomLeft)
+        )
     }
 
     private func updateTarget(from cell: AgentMessageCell) {

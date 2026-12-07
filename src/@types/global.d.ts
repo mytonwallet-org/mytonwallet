@@ -156,6 +156,11 @@ interface Element {
   };
 }
 
+interface ParentNode {
+  // https://dom.spec.whatwg.org/#dom-parentnode-movebefore
+  moveBefore?(node: Node, child: Node | undefined): void;
+}
+
 interface HTMLElement {
   mozRequestFullScreen?: () => Promise<void>;
   webkitEnterFullscreen?: () => Promise<void>;
@@ -209,3 +214,8 @@ interface FileSystemSyncAccessHandle {
 type FilesystemReadWriteOptions = {
   at: number;
 };
+
+// Vite's `import.meta.glob`, the one part of `vite/client` the app uses
+interface ImportMeta {
+  glob<T>(pattern: string | string[], options: { eager: true }): Record<string, T>;
+}

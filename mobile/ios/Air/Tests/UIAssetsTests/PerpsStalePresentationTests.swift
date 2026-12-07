@@ -63,7 +63,7 @@ struct PerpsStalePresentationTests {
     @Test func stalePositionValuesKeepTheirAutoLayoutSize() throws {
         try withDependencies { $0.context = .live } operation: {
             let cell = PerpsPositionCell(frame: CGRect(x: 0, y: 0, width: 370, height: 60))
-            let row = PerpsPositionRowDisplayData(id: "btc", token: .TONCOIN, directionAndLeverage: "Long 2x",
+            let row = PerpsPositionRowDisplayData(id: "btc", token: .TONCOIN, detail: "Long 2x",
                 value: "$123.45", profitLoss: .init("+$1 (1%)"))
             cell.configure(row, isStale: true)
             cell.layoutIfNeeded()

@@ -11,13 +11,13 @@ public final class WalletCoreSearchEntityRegistry {
     public func store(tokens: [ApiToken], accountID: String) {
         var accountTokens = tokensByAccountID[accountID] ?? [:]
         for token in tokens {
-            accountTokens[token.slug] = token
+            accountTokens[token.tokenId] = token
         }
         tokensByAccountID[accountID] = accountTokens
     }
 
-    public func token(accountID: String, slug: String) -> ApiToken? {
-        tokensByAccountID[accountID]?[slug]
+    public func token(accountID: String, tokenId: String) -> ApiToken? {
+        tokensByAccountID[accountID]?[tokenId]
     }
 
     public func tokens(accountID: String) -> [ApiToken] {

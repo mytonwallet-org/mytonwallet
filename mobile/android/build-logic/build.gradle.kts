@@ -2,7 +2,7 @@ plugins {
     `kotlin-dsl`
 }
 
-group = "org.mytonwallet.buildlogic"
+group = "io.mywallet.buildlogic"
 
 java {
     sourceCompatibility = JavaVersion.VERSION_17
@@ -23,7 +23,7 @@ dependencies {
 gradlePlugin {
     plugins {
         register("androidLibrary") {
-            id = "org.mytonwallet.android.library"
+            id = "io.mywallet.android.library"
             implementationClass = "AndroidLibraryConventionPlugin"
         }
     }

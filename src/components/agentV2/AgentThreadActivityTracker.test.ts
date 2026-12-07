@@ -96,7 +96,7 @@ function buildRunActivity(threadId: string, runId: string, code: string, status:
   return bindRunUpdate(threadId, runId, {
     kind: 'runActivityChanged',
     event: {
-      type: 'run_activity', protocolVersion: 3, runId, sequence: 1, code, status,
+      type: 'run_activity', protocolVersion: 4, runId, sequence: 1, code, status,
     },
   });
 }

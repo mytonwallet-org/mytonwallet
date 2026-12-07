@@ -10,21 +10,23 @@ export const TRADE_CATEGORIES: { value: TradeCategory; title: string }[] = [
   { value: 'tokens', title: 'Tokens' },
 ];
 
-/** "Pay With" lists the owned tokens only, and the category tabs appear once there are more than this many */
+/** The category tabs of "Pay With" appear once it lists more than this many tokens */
 export const MIN_OWNED_TOKENS_FOR_CATEGORIES = 5;
 
 interface BuildTradeSectionsInput<T extends TokenType> {
   direction: TradeDirection;
   category: TradeCategory;
   /** The token being bought or sold, which cannot be its own counterpart */
-  screenTokenSlug?: string;
-  /** The account tokens; those without a balance are left out */
+  screenTokenId?: string;
+  /** The account tokens; those without a balance are left out unless `shouldListEmptyTokens` */
   userTokens: T[];
+  /** The account tokens without a balance stay, below the funded ones */
+  shouldListEmptyTokens?: boolean;
   /** The popular swap tokens, or every match when searching */
   popularTokens: T[];
   /** Every swap token, the source of the stablecoin section, or every match when searching */
   swapTokens: T[];
-  isStablecoin: (slug: string) => boolean;
+  isStablecoin: (tokenId: string) => boolean;
   /** The lists are search matches: every match is listed, in the order of the search ranking */
   isSearch?: boolean;
 }
@@ -46,28 +48,35 @@ interface TradeSections<T extends TokenType> {
 export function buildTradeSections<T extends TokenType>({
   direction,
   category,
-  screenTokenSlug,
+  screenTokenId,
   userTokens,
+  shouldListEmptyTokens,
   popularTokens,
   swapTokens,
   isStablecoin,
   isSearch,
 }: BuildTradeSectionsInput<T>): TradeSections<T> {
   const byName = (a: T, b: T) => a.name.localeCompare(b.name);
-  const owned = userTokens.filter((token) => token.amount > 0n && token.slug !== screenTokenSlug);
+  const owned = userTokens.filter((token) => (
+    (shouldListEmptyTokens || token.amount > 0n) && token.tokenId !== screenTokenId
+  ));
   if (!isSearch) {
-    owned.sort((a, b) => Number(b.totalValue) - Number(a.totalValue) || byName(a, b));
+    owned.sort((a, b) => (
+      Number(b.amount > 0n) - Number(a.amount > 0n)
+      || Number(b.totalValue) - Number(a.totalValue)
+      || byName(a, b)
+    ));
   }
 
-  const excludedSlugs = new Set(owned.map((token) => token.slug));
-  if (screenTokenSlug) {
-    excludedSlugs.add(screenTokenSlug);
+  const excludedTokenIds = new Set(owned.map((token) => token.tokenId));
+  if (screenTokenId) {
+    excludedTokenIds.add(screenTokenId);
   }
 
   const my = category === 'fiat'
     ? []
     : category === 'stablecoins'
-      ? owned.filter((token) => isStablecoin(token.slug))
+      ? owned.filter((token) => isStablecoin(token.tokenId))
       : owned;
 
   if (direction === 'buy') {
@@ -75,11 +84,11 @@ export function buildTradeSections<T extends TokenType>({
   }
 
   const stablecoins = category === 'all' || category === 'stablecoins'
-    ? swapTokens.filter((token) => isStablecoin(token.slug) && !excludedSlugs.has(token.slug))
+    ? swapTokens.filter((token) => isStablecoin(token.tokenId) && !excludedTokenIds.has(token.tokenId))
     : [];
   const tokens = category === 'all' || category === 'tokens'
     ? popularTokens.filter((token) => (
-      !excludedSlugs.has(token.slug) && (category === 'tokens' || !isStablecoin(token.slug))
+      !excludedTokenIds.has(token.tokenId) && (category === 'tokens' || !isStablecoin(token.tokenId))
     ))
     : [];
   if (!isSearch) {

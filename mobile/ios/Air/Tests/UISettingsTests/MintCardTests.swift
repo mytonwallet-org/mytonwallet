@@ -13,7 +13,7 @@ struct MintCardTests {
     }
 
     private var token: ApiToken {
-        ApiToken(slug: "test-mycoin", name: "MyTonWallet Coin", symbol: "MY", decimals: 9, chain: .ton, tokenAddress: "test-address")
+        ApiToken(tokenId: "test-mycoin", name: "My Wallet Coin", symbol: "MY", decimals: 9, chain: .ton, tokenAddress: "test-address")
     }
 
     @Test
@@ -266,7 +266,7 @@ struct MintCardTests {
     @Test
     func purchaseTracksSelectionAndCannotRepeatWhileSubmitting() {
         let view = MintCardView(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
-        var purchases: [ApiMtwCardType] = []
+        var purchases: [ApiMwCardType] = []
         view.onUpgrade = { purchases.append($0) }
         #expect(!view.upgradeButton.isEnabled)
         view.configure(cardsInfo: DebugPromotionPreset.cardMintingCardsInfo, token: token)
@@ -294,7 +294,7 @@ struct MintCardTests {
         let view = MintCardView(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         view.configure(cardsInfo: nil, token: token)
         view.select(offset: 2, animated: false)
-        var purchases: [ApiMtwCardType] = []
+        var purchases: [ApiMwCardType] = []
         view.onUpgrade = { purchases.append($0) }
         #expect(!view.upgradeButton.isEnabled)
         view.upgradeButton.sendActions(for: .touchUpInside)

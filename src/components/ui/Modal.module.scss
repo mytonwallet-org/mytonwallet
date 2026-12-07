@@ -170,8 +170,7 @@
   left: 0;
 }
 
-// Compact modals opt out of the shared layer and paint their own tint here (see `Modal.tsx`).
-// It lives inside the compact modal's stacking context, so it dims the larger modal stacked underneath.
+// A modal with its own backdrop dims the modal underneath
 .backdropTint {
   opacity: 0;
   background-color: var(--color-tint);
@@ -560,6 +559,18 @@
   .footer {
     // Matches the reduced end padding of `.transitionContent`, so the background reaches the scrollbar
     margin-inline-end: min(0px, calc(var(--scrollbar-width) - 1rem));
+  }
+
+  &:has(.transitionSlide:not(:global(.Transition_slide-inactive)) > .transitionFullWidth) {
+    scrollbar-gutter: auto;
+
+    > .transitionSlide {
+      padding-inline-end: var(--scrollbar-width);
+    }
+
+    .transitionFullWidth {
+      margin-inline-end: calc(-1 * var(--scrollbar-width));
+    }
   }
 }
 

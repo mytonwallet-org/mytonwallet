@@ -2,9 +2,8 @@ import type { BlockTag } from 'ethers';
 import { Contract, isError } from 'ethers';
 
 import type { QueryParams } from '../../../util/fetch';
-import type { FetchedToken } from '../../common/tokens';
 import type {
-  ApiAddressInfo, ApiBalanceBySlug, ApiNetwork, ApiTokenWithMaybePrice, EVMChain, StampedBalances,
+  ApiAddressInfo, ApiBalanceByTokenId, ApiNetwork, ApiTokenWithMaybePrice, EVMChain, StampedBalances,
 } from '../../types';
 import type {
   AlchemyGetAssetTransfersResponse,
@@ -20,6 +19,7 @@ import { buildRequestUrl, fetchJson, fetchWithRetry, isNegativeCacheableStatus }
 import { compact } from '../../../util/iteratees';
 import { logDebugError } from '../../../util/logs';
 import { withTimeout } from '../../../util/schedulers';
+import { buildTokenId } from '../../../util/tokenId';
 import withCacheAsync from '../../../util/withCacheAsync';
 import { getEvmProvider } from './util/client';
 import { inactiveWallets } from './util/inactiveWallets';
@@ -27,7 +27,7 @@ import { getZerionFungibleImplementation, isZerionNativeFungible } from './util/
 import { untrackableRegistry } from './util/untrackable';
 import { getKnownAddressInfo } from '../../common/addresses';
 import { getIsNegVerdictCacheEnabled } from '../../common/cache';
-import { buildTokenSlug, updateTokensFetchedTogether } from '../../common/tokens';
+import { updateFetchedTokens } from '../../common/tokens';
 import { ApiServerError } from '../../errors';
 import { isValidAddress } from './address';
 import { EVM_RPC_URLS, getApiChainByZerionChain, getEvmApiUrl, getZerionChainByApiChain } from './constants';
@@ -97,14 +97,14 @@ export async function fetchAssetsByAddresses(
   assets
     .filter((e) => e?.name)
     .forEach((e) => {
-      const slug = buildTokenSlug(chain, e.address);
+      const tokenId = buildTokenId(chain, e.address);
 
       tokenEntities.push({
         priceUsd: undefined,
         percentChange24h: undefined,
         name: e.name,
         symbol: e.symbol,
-        slug,
+        tokenId,
         decimals: e.decimals,
         chain,
         image: e.logo,
@@ -292,10 +292,10 @@ async function fetchAccountAssetsUncoalesced(
   const rpcNativeBalances = await raceWithAbortSignal(nativeBalancesPromise, signal);
   throwIfAborted(signal);
 
-  const tokenEntities: FetchedToken[] = [];
-  const slugPairs: Record<string, bigint> = {};
+  const tokenEntities: Omit<ApiTokenWithMaybePrice, 'tokenId'>[] = [];
+  const tokenIdPairs: Record<string, bigint> = {};
   const nativeBalances: Record<string, bigint> = {};
-  const blockBySlug: Record<string, number> = {};
+  const blockByTokenId: Record<string, number> = {};
 
   const positions = response.data
     .filter((e) =>
@@ -344,17 +344,17 @@ async function fetchAccountAssetsUncoalesced(
       isNativeZerionAsset(balanceChain, zerionBalanceChain, e),
     );
 
-    const nativeSlug = getChainConfig(balanceChain).nativeToken.slug;
+    const nativeTokenId = getChainConfig(balanceChain).nativeToken.tokenId;
 
     const rpcBalance = rpcNativeBalances[index];
     if (rpcBalance) {
-      nativeBalances[nativeSlug] = rpcBalance.balance;
-      blockBySlug[nativeSlug] = rpcBalance.block;
+      nativeBalances[nativeTokenId] = rpcBalance.balance;
+      blockByTokenId[nativeTokenId] = rpcBalance.block;
     } else {
-      nativeBalances[nativeSlug] = BigInt(nativeAsset?.attributes.quantity.int ?? 0);
+      nativeBalances[nativeTokenId] = BigInt(nativeAsset?.attributes.quantity.int ?? 0);
       const nativeBlock = nativeAsset?.attributes.updated_at_block;
       if (typeof nativeBlock === 'number' && Number.isFinite(nativeBlock) && nativeBlock > 0) {
-        blockBySlug[nativeSlug] = nativeBlock;
+        blockByTokenId[nativeTokenId] = nativeBlock;
       }
     }
 
@@ -367,23 +367,23 @@ async function fetchAccountAssetsUncoalesced(
     });
   }
 
-  const tokens = await updateTokensFetchedTogether(tokenEntities, {
+  const tokens = await updateFetchedTokens(tokenEntities, {
     signal,
     sendUpdate: sendUpdateTokens,
     shouldSendUpdate: true,
   });
   positions.forEach(({ e }, i) => {
-    const { slug } = tokens[i];
-    slugPairs[slug] = BigInt(e.attributes.quantity.int ?? 0);
+    const { tokenId } = tokens[i];
+    tokenIdPairs[tokenId] = BigInt(e.attributes.quantity.int ?? 0);
     const block = e.attributes.updated_at_block;
     if (typeof block === 'number' && Number.isFinite(block) && block > 0) {
-      blockBySlug[slug] = block;
+      blockByTokenId[tokenId] = block;
     } else {
-      delete blockBySlug[slug];
+      delete blockByTokenId[tokenId];
     }
   });
 
-  return { balances: { ...slugPairs, ...nativeBalances }, asOf, blockBySlug };
+  return { balances: { ...tokenIdPairs, ...nativeBalances }, asOf, blockByTokenId };
 }
 
 async function fetchNativeBalance(chain: EVMChain, network: ApiNetwork, address: string) {
@@ -414,13 +414,13 @@ async function fetchNativeBalance(chain: EVMChain, network: ApiNetwork, address:
 }
 
 // An untrackable address genuinely has no positions; return the same converged-empty shape a
-// normal empty wallet produces (native slug present at 0) so the balance poller emits a zero
+// normal empty wallet produces (native tokenId present at 0) so the balance poller emits a zero
 // update instead of leaving the previous balances stale (an empty {} yields no update at all).
-function buildEmptyEvmBalances(chain: EVMChain, isCrossChain?: boolean): ApiBalanceBySlug {
+function buildEmptyEvmBalances(chain: EVMChain, isCrossChain?: boolean): ApiBalanceByTokenId {
   const chainsForNative = (isCrossChain ? getChainsByStandard(chain) : [chain]) as EVMChain[];
-  const balances: ApiBalanceBySlug = {};
+  const balances: ApiBalanceByTokenId = {};
   for (const balanceChain of chainsForNative) {
-    balances[getChainConfig(balanceChain).nativeToken.slug] = 0n;
+    balances[getChainConfig(balanceChain).nativeToken.tokenId] = 0n;
   }
   return balances;
 }

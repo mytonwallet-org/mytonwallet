@@ -17,14 +17,14 @@ import styles from './Market.module.scss';
 
 interface OwnProps {
   token: MarketToken;
-  onClick: (slug: string) => void;
+  onClick: (tokenId: string) => void;
 }
 
 function MoverCard({ token, onClick }: OwnProps) {
-  const { slug, token: apiToken, name, priceText, change, sparkline, tintColor, withChainIcon } = token;
+  const { tokenId, token: apiToken, name, priceText, change, sparkline, tintColor, withChainIcon } = token;
 
   const handleClick = useLastCallback(() => {
-    onClick(slug);
+    onClick(tokenId);
   });
 
   // The tint paints the card background and the chart, at different opacities per theme

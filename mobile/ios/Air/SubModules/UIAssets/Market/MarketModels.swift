@@ -10,7 +10,7 @@ struct MarketToken: Hashable, Identifiable, Sendable {
     let fallbackChange: Double
     let chart: Chart?
 
-    var id: String { token.slug }
+    var id: String { token.tokenId }
     var name: String { token.displayName(strippingLabelWhenShown: true) }
     var price: Double? { token.price ?? fallbackPrice.map { $0 * TokenStore.baseCurrencyRate } }
     var change: Double { token.percentChange24h ?? fallbackChange }
@@ -117,14 +117,14 @@ enum MarketSectionBuilder {
         storeTokens: [String: ApiToken]
     ) -> MarketToken {
         let token: ApiToken
-        if var storedToken = storeTokens[asset.slug] {
+        if var storedToken = storeTokens[asset.tokenId] {
             storedToken.localizedName = asset.name
             storedToken.image = storedToken.image?.nilIfEmpty ?? asset.image.nilIfEmpty
             storedToken.label = storedToken.label?.nilIfEmpty ?? asset.label?.nilIfEmpty
             token = storedToken
         } else {
             token = ApiToken(
-                slug: asset.slug,
+                tokenId: asset.tokenId,
                 name: asset.name,
                 localizedName: asset.name,
                 symbol: asset.symbol,

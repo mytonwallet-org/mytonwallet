@@ -96,12 +96,9 @@ final class AgentPinnedReplyScrollTests: XCTestCase {
             let button = try XCTUnwrap(replyCell.getFollowupButton(controlID: "followup:\(index)"))
             let sentCount = chat.backend.sentTexts.count
 
-            XCTAssertFalse(replyCell.bubbleBackgroundView.showsTail, "\(title): the suggestions hang in place of the tail")
             button.sendActions(for: .touchUpInside)
-            // The suggestions go, and the answer's tail grows back out of its corner rather than being set at once
-            let answerBubble = replyCell.bubbleBackgroundView
-            try await chat.waitUntil { _ in answerBubble.showsTail }
-            XCTAssertTrue(answerBubble.isTailMorphing, "\(title): the answer's tail grows back")
+            // The suggestions go, and the answer, which stands without a bubble, has no tail to grow back
+            XCTAssertFalse(replyCell.bubbleBackgroundView.showsTail, "\(title): the answer has no tail")
             XCTAssertEqual(chat.backend.sentTexts.count, sentCount + 1)
             XCTAssertEqual(chat.backend.sentTexts.last, title)
             let morph = try XCTUnwrap(chat.controller.suggestionMorph, "\(title): the suggestion turns into its question")
@@ -1018,6 +1015,31 @@ final class AgentPinnedReplyScrollTests: XCTestCase {
         XCTAssertTrue(chat.controller.scrollToBottomButton.isButtonVisible)
     }
 
+    func testSupportLeavingTheChatStillBringsUpItsLastMessage() async throws {
+        let chat = try await makeChat()
+        chat.backend.supportState = .operator(nil)
+        chat.appendOperatorReply()
+        try await chat.waitForStableLayout()
+
+        chat.backend.supportState = .closed
+        chat.appendOperatorReply()
+        try await chat.waitForStableLayout()
+        XCTAssertEqual(try chat.getLatestRowBottomGap(), 0, accuracy: 1)
+        XCTAssertFalse(chat.controller.scrollToBottomButton.isButtonVisible)
+    }
+
+    func testSupportReplyGoingPastTheScreenLetsAPinnedQuestionGo() async throws {
+        let chat = try await makeChat()
+        try await chat.sendAndWaitForTypingIndicator()
+        XCTAssertNotNil(chat.controller.pinnedUserMessageID)
+
+        chat.backend.supportState = .waiting
+        chat.appendOperatorReply(sentenceCount: 60)
+        try await chat.waitForStableLayout()
+        XCTAssertNil(chat.controller.pinnedUserMessageID)
+        XCTAssertEqual(try chat.getLatestRowBottomGap(), 0, accuracy: 1)
+    }
+
     func testSupportTakingAPinnedQuestionKeepsItsPlaceUntilTheNextSend() async throws {
         let chat = try await makeChat()
         try await chat.sendAndWaitForTypingIndicator()
@@ -1444,6 +1466,22 @@ final class AgentPinnedReplyScrollTests: XCTestCase {
         try await checkQuestionOpeningStaysPinned(inTabBar: true)
     }
 
+    /// A short reply of an operator keeps the operator's name whole between the avatar and the badge: the bubble widens
+    /// for it rather than the name giving way to the text's width
+    func testShortOperatorReplyShowsTheOperatorsWholeName() async throws {
+        let chat = try await makeChat(historyCount: 2)
+        var reply = AgentMessage(role: .assistant, text: "a", isStreaming: false)
+        reply.author = .operator(ApiAgentV2OperatorAuthor(operatorId: "alex", name: "Alex Operator"))
+        reply.shouldShowAuthor = true
+        reply.isPlainText = true
+        chat.backend.context?.append(.message(reply), animated: false)
+        try await chat.waitForStableLayout()
+        let name = try XCTUnwrap(descendants(of: chat.collectionView).compactMap { $0 as? UILabel }.first {
+            $0.text == "Alex Operator" && $0.window != nil
+        })
+        XCTAssertEqual(name.bounds.width, ceil(name.intrinsicContentSize.width), accuracy: 1, "The name shows whole")
+    }
+
     private func checkQuestionOpeningStaysPinned(inTabBar: Bool) async throws {
         _ = WalletResourcesBundle.bundle.load()
         let client = FakeAgentV2Client(shouldCompleteRun: true, blockedHydrationAttempt: 1)
@@ -1789,8 +1827,8 @@ private struct PinnedReplyChat {
 
     /// A reply of support's at the chat's end, long enough to take a few lines
     /// A reply an operator writes, as the chat shows it: plain text under the operator's name
-    func appendOperatorReply() {
-        let text = String(repeating: "The operator checks the transfer and answers here. ", count: 4)
+    func appendOperatorReply(sentenceCount: Int = 4) {
+        let text = String(repeating: "The operator checks the transfer and answers here. ", count: sentenceCount)
         var reply = AgentMessage(role: .assistant, text: text, isStreaming: false)
         reply.author = .operator(ApiAgentV2OperatorAuthor(operatorId: "alex", name: "Alex"))
         reply.shouldShowAuthor = true

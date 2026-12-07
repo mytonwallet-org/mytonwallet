@@ -67,7 +67,7 @@ import {
 import { DappProtocolType } from '../../types';
 import { CHAIN } from './types';
 
-import { IS_AIR_APP, IS_EXTENSION, SSE_BRIDGE_URL } from '../../../../config';
+import { IS_AIR_APP, IS_EXTENSION, SSE_BRIDGE_URL, STON_PTON_TOKEN_ID } from '../../../../config';
 import { parseAccountId } from '../../../../util/account';
 import { areDeepEqual } from '../../../../util/areDeepEqual';
 import { bigintDivideToNumber } from '../../../../util/bigint';
@@ -84,7 +84,7 @@ import { logDebug, logDebugError } from '../../../../util/logs';
 import { generateUuidV7 } from '../../../../util/random';
 import safeExec from '../../../../util/safeExec';
 import { pause } from '../../../../util/schedulers';
-import { getMaxMessagesInTransaction } from '../../../../util/ton/transfer';
+import { getMaxMessagesInTransaction, isTokenTransferPayload } from '../../../../util/ton/transfer';
 import { tonConnectGetDeviceInfo } from '../../../../util/tonConnectEnvironment';
 import { safeParseUrl } from '../../../../util/url';
 import { registerMfaRefillQuote } from '../../../chains/ton/dapp';
@@ -112,6 +112,7 @@ import { getKnownAddressInfo } from '../../../common/addresses';
 import { createDappPromise } from '../../../common/dappPromises';
 import { isUpdaterAlive } from '../../../common/helpers';
 import { getMfaRequest } from '../../../common/mfa';
+import { getTokenById, tokensPreload } from '../../../common/tokens';
 import { bytesToHex, hexToBytes } from '../../../common/utils';
 import { ApiServerError, ApiUserRejectsError } from '../../../errors';
 import { callHook } from '../../../hooks';
@@ -539,7 +540,7 @@ class TonConnectAdapter implements DappProtocolAdapter<DappProtocolType.TonConne
 
       const uniqueId = getDappConnectionUniqueId(request);
 
-      await deleteDapp(accountId, url, uniqueId);
+      await deleteDapp(accountId, url, uniqueId, true);
 
       this.onUpdate({ type: 'updateDapps' });
     } catch (err) {
@@ -673,6 +674,14 @@ class TonConnectAdapter implements DappProtocolAdapter<DappProtocolType.TonConne
         this.supportsDedustSwap,
         demand,
       );
+
+      // Air renders from its native token store, which this cache does not mirror right after a cold start
+      if (!IS_AIR_APP && await hasUncachedToken(transactionsForRequest)) {
+        throw new BadRequestError(
+          ApiTransactionDraftError.InsufficientBalance,
+          ApiTransactionDraftError.InsufficientBalance,
+        );
+      }
 
       if (checkResult.mfaRefill) {
         // The refill is a visible transfer here; only distribute the wallet's actual network fee among the rows.
@@ -1267,12 +1276,12 @@ class TonConnectAdapter implements DappProtocolAdapter<DappProtocolType.TonConne
     }
   }
 
-  async closeRemoteConnection(accountId: string, dapp: StoredDappConnection): Promise<void> {
-    const sseDapp = this.sseDapps.find((d) => d.url === dapp.url && d.accountId === accountId);
-    if (!sseDapp) return;
+  async closeRemoteConnection(_accountId: string, dapp: StoredDappConnection): Promise<void> {
+    const { sse } = dapp;
+    if (!sse) return;
 
-    const { secretKey, clientId: walletClientId, appClientId } = sseDapp;
-    const lastOutputId = sseDapp.lastOutputId + 1;
+    const { secretKey, clientId: walletClientId, appClientId } = sse;
+    const lastOutputId = sse.lastOutputId + 1;
 
     const response: DisconnectEvent = {
       event: 'disconnect',
@@ -1736,6 +1745,27 @@ async function prepareTransactionForRequest(
       };
     },
   ));
+}
+
+// Classic shows a token amount in the units of the cached token, so a token missing there cannot be shown.
+// The cache may still be loading from storage right after the start.
+async function hasUncachedToken(transactions: ApiDappTransfer[]) {
+  const tokenIds = transactions.flatMap(({ payload }) => (
+    (isTokenTransferPayload(payload) || payload?.type === 'tokens:burn') && payload.tokenId !== STON_PTON_TOKEN_ID
+      ? [payload.tokenId]
+      : []
+  ));
+  function isUncached(tokenId: string) {
+    return !getTokenById(tokenId);
+  }
+
+  if (!tokenIds.some(isUncached)) {
+    return false;
+  }
+
+  await tokensPreload.promise;
+
+  return tokenIds.some(isUncached);
 }
 
 function transformUnifiedConnectResultToTonConnect(

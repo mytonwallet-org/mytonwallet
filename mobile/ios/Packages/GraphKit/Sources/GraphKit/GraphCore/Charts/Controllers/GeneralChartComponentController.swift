@@ -260,48 +260,25 @@ class GeneralChartComponentController: ChartThemeContainer {
 // MARK: - Helpers
     var prevoiusHorizontalStrideInterval: Int = -1
     var previousHorizontalLabelScaleType: ChartScaleType?
+    var horizontalLabelWidths: [ChartScaleType: CGFloat] = [:]
     func updateHorizontalLimitLabels(horizontalScalesRenderer: HorizontalScalesRenderer,
                                      horizontalRange: ClosedRange<CGFloat>,
                                      scaleType: ChartScaleType,
                                      forceUpdate: Bool,
                                      animated: Bool) {
-        let labelScaleType = ChartScaleType.axisLabelScaleType(
-            requested: scaleType,
+        guard let (strideInterval, labelScaleType, labels) = ChartScaleType.axisLabels(
+            axisValues: chartsCollection.axisValues,
             horizontalRange: horizontalRange,
-            axisValues: chartsCollection.axisValues
-        )
-        let scaleTimeInterval = ChartScaleType.axisScaleTimeInterval(
             requested: scaleType,
-            axisValues: chartsCollection.axisValues
-        )
-            
-        let numberOfItems = horizontalRange.distance / CGFloat(scaleTimeInterval)
-        let maximumNumberOfItems = max(1, chartFrame().width / labelScaleType.minimumAxisXDistance)
-        let tempStride = max(1, Int((numberOfItems / maximumNumberOfItems).rounded(.up)))
-        var strideInterval = 1
-        while strideInterval < tempStride {
-            strideInterval *= 2
-        }
-        
-        if forceUpdate
-            || ((strideInterval != prevoiusHorizontalStrideInterval || labelScaleType != previousHorizontalLabelScaleType)
-                && strideInterval > 0) {
-            var labels: [LinesChartLabel] = []
-            for index in stride(from: chartsCollection.axisValues.count - 1, to: -1, by: -strideInterval).reversed() {
-                let date = chartsCollection.axisValues[index]
-                let timestamp = date.timeIntervalSince1970
-                if timestamp <= 24 {
-                    labels.append(LinesChartLabel(value: CGFloat(timestamp),
-                                                  text: "\(Int(timestamp)):00"))
-                } else {
-                    labels.append(LinesChartLabel(value: CGFloat(timestamp),
-                                                  text: axisLabel(for: date, scaleType: labelScaleType)))
-                }
-            }
-            prevoiusHorizontalStrideInterval = strideInterval
-            previousHorizontalLabelScaleType = labelScaleType
-            horizontalScalesRenderer.setup(labels: labels, animated: animated)
-        }
+            chartWidth: chartFrame().width,
+            minimumDistance: nil,
+            previous: forceUpdate ? nil : (prevoiusHorizontalStrideInterval, previousHorizontalLabelScaleType),
+            labelWidths: &horizontalLabelWidths,
+            text: axisLabel(for:scaleType:)
+        ) else { return }
+        prevoiusHorizontalStrideInterval = strideInterval
+        previousHorizontalLabelScaleType = labelScaleType
+        horizontalScalesRenderer.setup(labels: labels, animated: animated)
     }
     
     var verticalLimitsNumberFormatter: NumberFormatter = BaseConstants.chartNumberFormatter

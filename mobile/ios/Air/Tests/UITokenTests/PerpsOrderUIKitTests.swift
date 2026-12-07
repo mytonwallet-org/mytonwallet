@@ -19,10 +19,10 @@ struct PerpsOrderUIKitTests {
                 currentLeverage: 5, change: .reduce)
         }
         var requests: [PerpsOrderRequest] = []
-        let content = PerpsOrderView(state: .init(data: data, onRequest: { requests.append($0) }), selectLeverage: {})
+        let content = PerpsOrderView(state: .init(data: data, onRequest: { requests.append($0) }), selectFunding: {}, selectLeverage: {})
         content.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
         content.layoutIfNeeded()
-        let conversion = try #require(descendants(content).first { $0.accessibilityIdentifier == "perps.order.conversion" } as? TradeConversionControl)
+        let conversion = try #require(descendants(content).first { $0.accessibilityIdentifier == "futures_order_conversion" } as? TradeConversionControl)
         #expect(!conversion.isUserInteractionEnabled)
         #expect(conversion.accessibilityTraits == .staticText)
         #expect(conversion.accessibilityValue == "0.025 ETH")
@@ -46,7 +46,7 @@ struct PerpsOrderUIKitTests {
         data.status = .ready
         var request: PerpsOrderRequest?
         let state = PerpsOrderState(data: data) { request = $0 }
-        let content = PerpsOrderView(state: state, selectLeverage: {})
+        let content = PerpsOrderView(state: state, selectFunding: {}, selectLeverage: {})
         let controller = UIViewController()
         controller.view = content
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width, height: 480))
@@ -90,7 +90,7 @@ struct PerpsOrderUIKitTests {
             currentAmount: "$100", currentLeverage: 5, liquidationPrice: "$1 500")
         data.positionSize = "$500"
         let state = PerpsOrderState(data: data, onRequest: { _ in })
-        let content = PerpsOrderView(state: state, selectLeverage: {})
+        let content = PerpsOrderView(state: state, selectFunding: {}, selectLeverage: {})
         let controller = UIViewController()
         controller.view = content
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 740))
@@ -103,13 +103,13 @@ struct PerpsOrderUIKitTests {
         let amount = content.amountField
         let initialAmountPosition = amount.layer.position
         let initialConversionPosition = content.conversion.layer.position
-        let current = try #require(descendants(content).first { $0.accessibilityIdentifier == "perps.order.current" } as? UIControl)
+        let current = try #require(descendants(content).first { $0.accessibilityIdentifier == "futures_order_current" } as? UIControl)
         if percentage == 0 {
             amount.selectedTextRange = amount.textRange(from: amount.endOfDocument, to: amount.endOfDocument)
             amount.insertText("0")
         } else {
             let fraction = try #require(descendants(content).first {
-                $0.accessibilityIdentifier == "perps.order.fraction.\(percentage)"
+                $0.accessibilityIdentifier == "futures_order_fraction_\(percentage)"
             } as? UIControl)
             fraction.sendActions(for: .touchUpInside)
         }
@@ -137,7 +137,7 @@ struct PerpsOrderUIKitTests {
         data.positionSize = "$500"
         var request: PerpsOrderRequest?
         let state = PerpsOrderState(data: data, onRequest: { request = $0 })
-        let content = PerpsOrderView(state: state, selectLeverage: {})
+        let content = PerpsOrderView(state: state, selectFunding: {}, selectLeverage: {})
         let controller = UIViewController()
         controller.view = content
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 640))
@@ -150,8 +150,8 @@ struct PerpsOrderUIKitTests {
         let initialCardHeight = content.amountCard.bounds.height
         let initialPaymentPosition = content.method.layer.position
         let views = descendants(content)
-        let current = try #require(views.first { $0.accessibilityIdentifier == "perps.order.current" } as? UIControl)
-        let notice = try #require(views.first { $0.accessibilityIdentifier == "perps.order.unavailable" } as? NativeTradeNoticeView)
+        let current = try #require(views.first { $0.accessibilityIdentifier == "futures_order_current" } as? UIControl)
+        let notice = try #require(views.first { $0.accessibilityIdentifier == "futures_order_unavailable" } as? NativeTradeNoticeView)
         let presence = try #require(notice.superview?.superview as? TradePresenceView)
         state.editAmount(.init(text: "125"))
         if isDelayed { try await Task.sleep(for: .milliseconds(100)) }
@@ -209,14 +209,14 @@ struct PerpsOrderUIKitTests {
         var data = order(amount: "10")
         let reason = "You already have a position in this market. Edit that position instead."
         data.status = .unavailable(reason)
-        let content = PerpsOrderView(state: .init(data: data, onRequest: { _ in }), selectLeverage: {})
+        let content = PerpsOrderView(state: .init(data: data, onRequest: { _ in }), selectFunding: {}, selectLeverage: {})
         content.frame = CGRect(x: 0, y: 0, width: 320, height: 480)
         content.layoutIfNeeded()
-        let notice = try #require(descendants(content).first { $0.accessibilityIdentifier == "perps.order.unavailable" } as? NativeTradeNoticeView)
+        let notice = try #require(descendants(content).first { $0.accessibilityIdentifier == "futures_order_unavailable" } as? NativeTradeNoticeView)
         notice.superview?.layoutIfNeeded()
         #expect(notice.bounds.height >= notice.sizeThatFits(CGSize(width: notice.bounds.width, height: .greatestFiniteMagnitude)).height)
         #expect(descendants(notice).contains { $0.accessibilityLabel?.contains(reason) == true })
-        let button = try #require(descendants(content).first { $0.accessibilityIdentifier == "perps.order.review" } as? WButton)
+        let button = try #require(descendants(content).first { $0.accessibilityIdentifier == "futures_order_review" } as? WButton)
         #expect(!button.isEnabled)
         #expect(button.accessibilityLabel != reason)
     }
@@ -232,7 +232,7 @@ struct PerpsOrderUIKitTests {
         data.positionSize = "$74.75"
         data.paymentAmount = "3.01"
         data.status = .unavailable(reason)
-        let content = PerpsOrderView(state: .init(data: data, onRequest: { _ in }), selectLeverage: {})
+        let content = PerpsOrderView(state: .init(data: data, onRequest: { _ in }), selectFunding: {}, selectLeverage: {})
         content.frame = CGRect(origin: .zero, size: size)
         content.layoutIfNeeded()
         if size.height < 800 {
@@ -244,8 +244,32 @@ struct PerpsOrderUIKitTests {
         let keypad = content.keypad.convert(content.keypad.bounds, to: content)
         #expect(payment.maxY <= keypad.minY - 88)
         #expect(payment.minY >= 0)
-        let leverage = try #require(descendants(content).first { $0.accessibilityIdentifier == "perps.order.leverage" })
+        let leverage = try #require(descendants(content).first { $0.accessibilityIdentifier == "futures_order_leverage" })
         #expect(leverage.isHidden)
+    }
+
+    @Test(arguments: zip([CGFloat(64), 0], [CGFloat(0), 64]))
+    func scrolledContentStaysInPlaceWhenTheBarAboveItChangesHeight(from: CGFloat, to: CGFloat) throws {
+        var data = order(amount: "15")
+        data.fundingRequirement = fundingRequirement("funds")
+        let content = PerpsOrderView(state: PerpsOrderState(data: data, onRequest: { _ in }), selectFunding: {}, selectLeverage: {})
+        let controller = UIViewController()
+        controller.view = content
+        controller.additionalSafeAreaInsets.top = from
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 600))
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+        let scroll = content.scrollView
+        let maxOffset = scroll.contentSize.height - scroll.bounds.height
+        try #require(maxOffset > -scroll.contentInset.top + 20)
+        scroll.contentOffset.y = -scroll.contentInset.top + 20
+        let payment = content.method.convert(content.method.bounds, to: window)
+
+        controller.additionalSafeAreaInsets.top = to
+        window.layoutIfNeeded()
+        #expect(content.method.convert(content.method.bounds, to: window) == payment)
     }
 
     @Test(arguments: [CGFloat(320), 402])
@@ -253,7 +277,7 @@ struct PerpsOrderUIKitTests {
         var data = order(amount: "15")
         data.fundingRequirement = fundingRequirement("funds")
         let state = PerpsOrderState(data: data, onRequest: { _ in })
-        let content = PerpsOrderView(state: state, selectLeverage: {})
+        let content = PerpsOrderView(state: state, selectFunding: {}, selectLeverage: {})
         let controller = UIViewController()
         controller.view = content
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width, height: 600))
@@ -264,7 +288,7 @@ struct PerpsOrderUIKitTests {
         let field = content.amountField
         field.becomeFirstResponder()
         field.selectedTextRange = field.textRange(from: field.endOfDocument, to: field.endOfDocument)
-        let notice = try #require(descendants(content).first { $0.accessibilityIdentifier == "perps.order.unavailable" } as? NativeTradeNoticeView)
+        let notice = try #require(descendants(content).first { $0.accessibilityIdentifier == "futures_order_unavailable" } as? NativeTradeNoticeView)
 
         data.fundingRequirement = fundingRequirement("eth")
         #expect(state.update(data: data))
@@ -285,9 +309,9 @@ struct PerpsOrderUIKitTests {
         #expect(state.data.input.amount.text == "15")
         let selection = try #require(field.selectedTextRange)
         #expect(field.offset(from: field.beginningOfDocument, to: selection.start) == 2)
-        let leverage = try #require(descendants(content).first { $0.accessibilityIdentifier == "perps.order.leverage" })
+        let leverage = try #require(descendants(content).first { $0.accessibilityIdentifier == "futures_order_leverage" })
         #expect(try #require(leverage.superview?.superview as? TradePresenceView).showsContent)
-        let review = try #require(descendants(content).first { $0.accessibilityIdentifier == "perps.order.review" } as? WButton)
+        let review = try #require(descendants(content).first { $0.accessibilityIdentifier == "futures_order_review" } as? WButton)
         #expect(review.isEnabled)
     }
 
@@ -299,11 +323,11 @@ struct PerpsOrderUIKitTests {
         data.positionSize = "$20"
         data.availableCollateral = .init(text: "100")
         var requests: [PerpsOrderRequest] = []
-        let content = PerpsOrderView(state: .init(data: data, onRequest: { requests.append($0) }), selectLeverage: {})
+        let content = PerpsOrderView(state: .init(data: data, onRequest: { requests.append($0) }), selectFunding: {}, selectLeverage: {})
         content.frame = CGRect(x: 0, y: 0, width: 402, height: 844)
         content.layoutIfNeeded()
         let views = descendants(content)
-        let notice = try #require(views.first { $0.accessibilityIdentifier == "perps.order.unavailable" } as? NativeTradeNoticeView)
+        let notice = try #require(views.first { $0.accessibilityIdentifier == "futures_order_unavailable" } as? NativeTradeNoticeView)
         let presence = try #require(notice.superview?.superview as? TradePresenceView)
         presence.layoutIfNeeded()
         let card = try #require(presence.superview)
@@ -313,11 +337,11 @@ struct PerpsOrderUIKitTests {
         #expect(notice.bounds.height >= 78)
         #expect(notice.configuration?.title == requirement.title)
         #expect(notice.configuration?.message == requirement.message)
-        for id in ["perps.order.leverage", "perps.order.liquidationPrice", "perps.order.positionSize"] {
+        for id in ["futures_order_leverage", "futures_order_liquidation_price", "futures_order_position_size"] {
             let metric = try #require(views.first { $0.accessibilityIdentifier == id })
             #expect(try #require(metric.superview?.superview as? TradePresenceView).showsContent == false)
         }
-        let review = try #require(views.first { $0.accessibilityIdentifier == "perps.order.review" } as? WButton)
+        let review = try #require(views.first { $0.accessibilityIdentifier == "futures_order_review" } as? WButton)
         #expect(!review.isEnabled)
         #expect(review.accessibilityLabel == requirement.buttonTitle)
         let action = try #require(descendants(notice).first { $0.accessibilityLabel == requirement.actionTitle } as? UIButton)
@@ -335,10 +359,10 @@ struct PerpsOrderUIKitTests {
             buttonTitle: copy.title, actionTitle: copy.action, action: .buyUsdc)
         var data = order()
         data.fundingRequirement = requirement
-        let content = PerpsOrderView(state: .init(data: data, onRequest: { _ in }), selectLeverage: {})
+        let content = PerpsOrderView(state: .init(data: data, onRequest: { _ in }), selectFunding: {}, selectLeverage: {})
         content.frame = CGRect(x: 0, y: 0, width: width, height: 844)
         content.layoutIfNeeded()
-        let notice = try #require(descendants(content).first { $0.accessibilityIdentifier == "perps.order.unavailable" } as? NativeTradeNoticeView)
+        let notice = try #require(descendants(content).first { $0.accessibilityIdentifier == "futures_order_unavailable" } as? NativeTradeNoticeView)
         notice.superview?.layoutIfNeeded()
         #expect(notice.configuration?.message == requirement.message)
         #expect(notice.bounds.height >= notice.sizeThatFits(CGSize(width: notice.bounds.width, height: .greatestFiniteMagnitude)).height)
@@ -386,7 +410,7 @@ struct PerpsOrderUIKitTests {
         controller.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
         controller.view.layoutIfNeeded()
         let notice = try #require(descendants(controller.view).first {
-            $0.accessibilityIdentifier == "perps.order.unavailable"
+            $0.accessibilityIdentifier == "futures_order_unavailable"
         } as? NativeTradeNoticeView)
         #expect(notice.configuration?.actionTitle == lang("Retry"))
         let retry = try #require(descendants(notice).first {
@@ -413,7 +437,7 @@ struct PerpsOrderUIKitTests {
         #expect(requests.isEmpty)
         let views = descendants(controller.view)
         if isReview {
-            let review = try #require(views.first { $0.accessibilityIdentifier == "perps.order.review" } as? WButton)
+            let review = try #require(views.first { $0.accessibilityIdentifier == "futures_order_review" } as? WButton)
             review.sendActions(for: .touchUpInside)
         } else {
             let field = try #require(views.compactMap { $0 as? TradeTextField }.first)
@@ -443,7 +467,7 @@ struct PerpsOrderUIKitTests {
 
         #expect(controller.update(data: data, for: refresh))
         let maximum = try #require(descendants(controller.view).first {
-            $0.accessibilityIdentifier == "perps.order.fraction.100"
+            $0.accessibilityIdentifier == "futures_order_fraction_100"
         } as? UIControl)
         maximum.sendActions(for: .touchUpInside)
         #expect(requests.last?.input.fraction == 100)
@@ -472,6 +496,22 @@ struct PerpsOrderUIKitTests {
         #expect(refresh.action == .refreshFunding)
         #expect(refresh.input == data.input)
         #expect(!controller.update(data: data, for: initial))
+    }
+
+    @Test func balanceUpdatesRecheckBlockedFundingAfterTheSheetCloses() {
+        var data = order(amount: "15")
+        data.status = .unavailable("Not enough to pay", isDepositShortfall: true)
+        var requests: [PerpsOrderRequest] = []
+        let controller = PerpsOrderVC(data: data, onRequest: { requests.append($0) })
+
+        controller.setEstimateRefreshSuspended(true)
+        controller.refreshBlockedFunding()
+        controller.refreshBlockedFunding()
+        #expect(requests.isEmpty)
+
+        controller.setEstimateRefreshSuspended(false)
+        #expect(requests.map(\.action) == [.refreshFunding])
+        #expect(requests.first?.input == data.input)
     }
 
     @Test func editingAPositionHasNoAccountSwitcherAndCannotSelectAnotherAccount() async {

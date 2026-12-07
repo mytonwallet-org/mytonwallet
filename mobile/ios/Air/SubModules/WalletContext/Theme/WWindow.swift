@@ -8,7 +8,10 @@
 import UIKit
 
 public final class WWindow: UIWindow, WSensitiveDataProtocol {
-    
+
+    /// Runs when the phone is shaken and no responder in front of the window has taken the shake
+    public var onShake: (() -> Void)?
+
     public override init(windowScene: UIWindowScene) {
         super.init(windowScene: windowScene)
         backgroundColor = .black
@@ -18,6 +21,13 @@ public final class WWindow: UIWindow, WSensitiveDataProtocol {
         fatalError("init(coder:) has not been implemented")
     }
     
+    public override func motionEnded(_ motion: UIEvent.EventSubtype, with event: UIEvent?) {
+        if motion == .motionShake {
+            onShake?()
+        }
+        super.motionEnded(motion, with: event)
+    }
+
     @MainActor
     public func updateTheme() {
         if tintColor != AirTintColor {

@@ -28,13 +28,14 @@ import { assert as originalAssert } from '../../../util/assert';
 import { fromDecimal } from '../../../util/decimals';
 import { omitUndefined } from '../../../util/iteratees';
 import { isSlippageValid } from '../../../util/swap/slippage';
+import { parseTokenId } from '../../../util/tokenId';
 import { getMaxMessagesInTransaction, isTokenTransferPayload } from '../../../util/ton/transfer';
 import { parseKnownTokenTransferPayloadSlice } from './util/metadata';
 import { getSigner } from './util/signer';
 import { areAddressesEqual, resolveTokenWalletAddress, toBase64Address } from './util/tonCore';
 import { fetchStoredChainAccount, fetchStoredWallet } from '../../common/accounts';
 import { patchSwapItem } from '../../common/swap';
-import { getTokenByAddress } from '../../common/tokens';
+import { getTokenById } from '../../common/tokens';
 import { callHook } from '../../hooks';
 import { DEFAULT_DECIMALS, OpCode } from './constants';
 import { insertMintlessPayload } from './tokens';
@@ -80,6 +81,15 @@ function assertPayloadFullyRead(slice: Slice, assert: SwapTransferAssert) {
   assert(slice.remainingBits === 0 && slice.remainingRefs === 0, 'Unexpected extra data in swap payload');
 }
 
+/**
+ * Swap requests and history items name assets by token ID. The TON checks need a jetton master address,
+ * or nothing for Toncoin. An asset on another chain (the far side of a cross-chain swap) resolves to `undefined`.
+ */
+export function resolveTonSwapAsset(tokenId: string): { tokenAddress?: string } | undefined {
+  const asset = parseTokenId(tokenId);
+  return asset?.chain === 'ton' ? { tokenAddress: asset.address } : undefined;
+}
+
 function isSwapFeeAddress(address: Address | string) {
   return SWAP_FEE_ADDRESSES.some((feeAddress) => areAddressesEqual(address, feeAddress));
 }
@@ -88,12 +98,14 @@ function validateDedustUranusMemepadBuyTransfer(
   transfer: TonTransferParams,
   address: string,
   request: ApiSwapBuildTransactionRequest,
+  toTokenAddress: string | undefined,
   assert: SwapTransferAssert,
 ) {
   assert(!transfer.stateInit, 'Uranus memepad buy transfer must not have state init');
   assert(!!transfer.payload, 'Uranus memepad buy transfer payload is missing');
   // `to` comes from the token selected in the UI, not the backend's build response or route/pool address.
-  assert(areAddressesEqual(transfer.toAddress, request.to), 'Uranus memepad buy destination is not the selected token');
+  assert(!!toTokenAddress && areAddressesEqual(transfer.toAddress, toTokenAddress),
+    'Uranus memepad buy destination is not the selected token');
   assert(!!request.toMinAmount, 'Uranus memepad buy minimum amount out is missing');
   assert(!!request.toAmount, 'Uranus memepad buy quoted amount out is missing');
   assert(isSlippageValid(request.slippage), 'Uranus memepad buy slippage is invalid');
@@ -263,8 +275,11 @@ export async function validateDexSwapTransfers(
 
   assert(mainTransfers.length <= maxSplits, 'Too many main transfers');
 
-  // FIXME: TON renaming
-  if (request.from === 'TON') {
+  const fromAsset = resolveTonSwapAsset(request.from);
+  const toAsset = resolveTonSwapAsset(request.to);
+  assert(!!fromAsset, 'Unknown "from" token');
+
+  if (!fromAsset!.tokenAddress) {
     const maxAmount = fromDecimal(request.fromAmount) + MAX_NETWORK_FEE;
     let sumAmount = 0n;
 
@@ -282,7 +297,9 @@ export async function validateDexSwapTransfers(
 
       if (contractInfo?.nativeSwapPayload === 'dedustUranusMemepadBuy') {
         assert(mainTransfers.length === 1, 'Uranus memepad buy must have exactly one main transfer');
-        const buy = validateDedustUranusMemepadBuyTransfer(mainTransfer, address, request, assert);
+        const buy = validateDedustUranusMemepadBuyTransfer(
+          mainTransfer, address, request, toAsset?.tokenAddress, assert,
+        );
         uranusBuyAmount = buy!.amount;
         uranusMinimalAmountOut = buy!.minimalAmountOut;
       }
@@ -298,7 +315,7 @@ export async function validateDexSwapTransfers(
     if (uranusMinimalAmountOut !== undefined) {
       const grossAmount = fromDecimal(request.fromAmount);
       const quotedFee = fromDecimal(request.ourFee ?? '0');
-      // Native Uranus buys have no source-token diesel fee. A third fee would break principal+MTW fee=X.
+      // Native Uranus buys have no source-token diesel fee. A third fee would break principal+My Wallet fee=X.
       assert(Big(request.dieselFee ?? 0).eq(0), 'Uranus memepad buy does not support diesel fee');
       // This is the shipped client's maximum fee policy; backend loyalty discounts may be lower.
       const maxFee = BigInt(Big(grossAmount.toString()).mul(DEFAULT_OUR_SWAP_FEE).div(100).round(0, 0).toString());
@@ -320,15 +337,15 @@ export async function validateDexSwapTransfers(
     }
     return uranusMinimalAmountOut;
   } else {
-    const token = getTokenByAddress(request.from)!;
-    assert(!!token, 'Unknown "from" token');
+    const token = getTokenById(request.from)!;
+    assert(!!token?.tokenAddress, 'Unknown "from" token');
 
     const maxAmount = fromDecimal(request.fromAmount, token.decimals);
     const maxTonAmount = MAX_NETWORK_FEE;
     const tokenAddress = token.tokenAddress!;
 
     const walletAddress = await resolveTokenWalletAddress(network, address, tokenAddress);
-    const isDirectUranusSell = request.to === 'TON' && mainTransfers.length === 1
+    const isDirectUranusSell = !!toAsset && !toAsset.tokenAddress && mainTransfers.length === 1
       && !!mainTransfers[0].payload
       && mainTransfers[0].payload.beginParse().remainingBits >= 32
       && mainTransfers[0].payload.beginParse().preloadUint(32) === DEDUST_URANUS_MEMEPAD_SELL_OPCODE;
@@ -449,8 +466,10 @@ export async function buildOnchainSwapTransfer(
       if (result.emulation.isFallback || !rawTrace || !transferList[0].payload) {
         throw new Error('Uranus memepad swap requires a complete on-chain emulation');
       }
-      const isUranusBuy = request.from === 'TON';
-      const masterAddress = isUranusBuy ? request.to : request.from;
+      // `validateDexSwapTransfers` has already required a TON source and, for a buy, a jetton destination
+      const fromTokenAddress = resolveTonSwapAsset(request.from)!.tokenAddress;
+      const isUranusBuy = !fromTokenAddress;
+      const masterAddress = isUranusBuy ? resolveTonSwapAsset(request.to)!.tokenAddress! : fromTokenAddress;
       const ownerJettonWallet = await resolveTokenWalletAddress(network, address, masterAddress);
       if (isUranusBuy) {
         validateUranusBuyEmulation({
@@ -524,8 +543,12 @@ export async function submitOnchainSwapTransfer(
   try {
     const transferList = parseSwapTransfers(transfers);
 
-    if (historyItem.from !== 'TON') {
-      transferList[0] = await insertMintlessPayload('mainnet', address, historyItem.from, transferList[0]);
+    const fromAsset = resolveTonSwapAsset(historyItem.from);
+    if (!fromAsset) {
+      throw new Error('Unknown "from" token');
+    }
+    if (fromAsset.tokenAddress) {
+      transferList[0] = await insertMintlessPayload('mainnet', address, fromAsset.tokenAddress, transferList[0]);
     }
 
     const result = await submitMultiTransferWithMfa({
@@ -558,9 +581,13 @@ export async function submitOnchainSwapTransfer(
 
     delete result.messages[0].stateInit;
 
+    // The relayer of a W5 gasless swap sends a message of its own to the chain, so the hash of the message
+    // signed here names no transaction and must not become the swap's transaction ID
+    const msgHashNormalized = result.withW5Gasless ? undefined : result.msgHashNormalized;
+
     const updatedSwap: ApiSwapActivity = {
       ...localSwap,
-      externalMsgHashNorm: result.msgHashNormalized,
+      ...(msgHashNormalized && { externalMsgHashNorm: msgHashNormalized }),
       extra: omitUndefined({
         ...localSwap.extra,
         withW5Gasless: result.withW5Gasless,
@@ -574,14 +601,14 @@ export async function submitOnchainSwapTransfer(
     });
 
     await patchSwapItem({
-      address, swapId, authToken, msgHash: result.msgHash, msgHashNormalized: result.msgHashNormalized,
+      address, swapId, authToken, msgHash: result.msgHash, msgHashNormalized,
     });
 
     void callHook('onSwapCreated', accountId, updatedSwap.timestamp - 1);
 
     return {
       activityId: updatedSwap.id,
-      submittedHashes: [result.msgHash, result.msgHashNormalized],
+      submittedHashes: msgHashNormalized ? [result.msgHash, msgHashNormalized] : [result.msgHash],
     };
   } catch (err: any) {
     if (!hasMfa) {

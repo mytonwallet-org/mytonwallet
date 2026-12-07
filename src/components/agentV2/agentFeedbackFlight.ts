@@ -1,3 +1,5 @@
+import { addExtraClass } from '../../lib/teact/teact-dom';
+
 import type { AgentAnswerFeedbackV2 } from '../../api/agentV2/protocol/types';
 import type { Point } from './agentFeedback';
 
@@ -98,7 +100,8 @@ export function startAgentFeedbackFlight(messageId: number, {
 
   waitersByMessageId.set(messageId, new Set());
   requestForcedReflow(() => {
-    const iconRect = getCloudIcon()?.getBoundingClientRect();
+    const cloudIcon = getCloudIcon();
+    const iconRect = cloudIcon?.getBoundingClientRect();
 
     return () => {
       if (isFinished) return;
@@ -117,6 +120,8 @@ export function startAgentFeedbackFlight(messageId: number, {
       const flightIcon = createIcon(reaction, start.size);
       icon = flightIcon;
       applyIconState(flightIcon, start);
+      // The emoji leaves its place in the cloud in the mutation that shows the flying one
+      addExtraClass(cloudIcon!, styles.iconFlown);
       document.body.append(flightIcon.root);
       burstTimeout = window.setTimeout(() => playBurst(reaction, getCenter), BURST_DELAY);
 

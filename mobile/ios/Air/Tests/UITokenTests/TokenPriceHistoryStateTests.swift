@@ -23,7 +23,7 @@ struct TokenPriceHistoryStateTests {
         first.continuation.resume(throwing: Failure.offline)
         #expect(await updates.next() == .failed)
         #expect(fixture.model.historyData == nil)
-        #expect(TokenStore.cachedPriceHistory(tokenSlug: fixture.token.slug, period: .day) == nil)
+        #expect(TokenStore.cachedPriceHistory(tokenId: fixture.token.tokenId, period: .day) == nil)
 
         fixture.model.loadPriceHistory(period: .day)
         #expect(await updates.next() == .loading)
@@ -57,7 +57,7 @@ struct TokenPriceHistoryStateTests {
     func `a cached chart survives a failed refresh`() async throws {
         let fixture = try Fixture()
         defer { fixture.close() }
-        #expect(TokenStore.setPriceHistory(tokenSlug: fixture.token.slug, period: .day,
+        #expect(TokenStore.setPriceHistory(tokenId: fixture.token.tokenId, period: .day,
             history: ApiPriceHistory(points: fixture.history, backfill: nil), baseCurrency: TokenStore.baseCurrency))
         var requests = fixture.requests.makeAsyncIterator()
         var updates = fixture.delegate.updates.makeAsyncIterator()
@@ -152,7 +152,7 @@ struct TokenPriceHistoryStateTests {
         try await Task.sleep(for: .milliseconds(100))
         #expect(fixture.model.historyLoadingState == .loaded)
         #expect(fixture.model.historyData == fixture.history)
-        #expect(TokenStore.cachedPriceHistory(tokenSlug: fixture.token.slug, period: .day) == nil)
+        #expect(TokenStore.cachedPriceHistory(tokenId: fixture.token.tokenId, period: .day) == nil)
     }
 
     private enum Failure: Error { case offline }
@@ -165,7 +165,7 @@ struct TokenPriceHistoryStateTests {
     }
 
     @MainActor private final class Fixture {
-        let token = ApiToken(slug: "test-chart-\(UUID())", name: "Tesla", symbol: "TSLAx", decimals: 8,
+        let token = ApiToken(tokenId: "test-chart-\(UUID())", name: "Tesla", symbol: "TSLAx", decimals: 8,
                              chain: .ton, tokenAddress: "EQ_TEST")
         let history = [[Date.now.timeIntervalSince1970 - 60, 399.0], [Date.now.timeIntervalSince1970, 400.0]]
         let delegate = Delegate()

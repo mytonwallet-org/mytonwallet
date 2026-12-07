@@ -4,8 +4,10 @@ import type { AgentApiChain, AgentToolCall, AgentWalletDataQueryArgs } from './p
 import type { AgentV2HostContextSnapshot, AgentV2HostPosition } from './types';
 import type { WalletQueryMaterializationDependencies } from './walletQueryTypes';
 
+import { TON_USDT_MAINNET } from '../../config';
 import { buildBackendSwapId } from '../../util/activities';
 import { getSupportedChains } from '../../util/chain';
+import { buildTokenId } from '../../util/tokenId';
 import * as cache from '../common/cache';
 import contractManifest from './generated/manifest.json';
 import { hostUiCapabilities } from './testing/hostUiCapabilities';
@@ -14,6 +16,8 @@ import { resolveWalletQueryScope } from './walletQueryScope';
 import { AgentV2WalletSession } from './walletSession';
 
 const NOW = '2026-08-10T12:00:00.000Z';
+/** A non-bounceable spelling, as a host may hold it */
+const TON_NFT_ADDRESS = 'UQAmoQqDz6woBJ1dvwFl14PHdD6CE3eVMd58INFRKp3n9dr1';
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
@@ -119,6 +123,34 @@ describe('wallet query materializer', () => {
     }
   });
 
+  it('names an NFT row by the token ID of its address, never by its position ID', async () => {
+    const source = host();
+    const evmContract = `0x${'ab'.repeat(20)}`;
+    source.accounts[0].positions = [{
+      id: `nft-${TON_NFT_ADDRESS}`, kind: 'nft', chain: 'ton', label: 'TON NFT', valuationStatus: 'not_applicable',
+      nftAddress: TON_NFT_ADDRESS,
+    }, {
+      id: `nft-ethereum:${evmContract}/7`, kind: 'nft', chain: 'ethereum', label: 'EVM NFT',
+      valuationStatus: 'not_applicable', nftAddress: `${evmContract}/7`,
+    }, {
+      id: 'nft-unknown', kind: 'nft', chain: 'ton', label: 'No address', valuationStatus: 'not_applicable',
+    }];
+    const session = new AgentV2WalletSession();
+    session.update(source);
+
+    const result = await runQuery(session, {
+      ...positionsArgs({ riskMode: 'all', visibilityMode: 'all', includeZero: true }),
+      chains: [], positionKinds: ['nft'],
+    });
+
+    if (result.operation !== 'positions.list') throw new Error('Expected positions');
+    expect(result.positions.map((row) => row.asset.tokenId).sort()).toEqual([
+      buildTokenId('ethereum', evmContract),
+      // The host's raw address in its canonical bounceable spelling
+      'ton:EQAmoQqDz6woBJ1dvwFl14PHdD6CE3eVMd58INFRKp3n9Ycw',
+    ].sort());
+  });
+
   it('keeps streamed NFT rows partial and preserves missing sources after refreshing balances', async () => {
     const source = host();
     source.accounts[0].nftLoadedChains = [];
@@ -130,12 +162,13 @@ describe('wallet query materializer', () => {
     };
     source.accounts[0].positions = [{
       id: 'streamed-nft', kind: 'nft', chain: 'ton', label: 'Collectible', valuationStatus: 'not_applicable',
+      nftAddress: TON_NFT_ADDRESS,
     }];
     const session = new AgentV2WalletSession();
     session.update(source);
     const query = positionsArgs({ riskMode: 'all', visibilityMode: 'all', includeZero: false });
     const refreshWalletHoldings = jest.fn().mockResolvedValue(new Map([['main', {
-      byChain: { ton: { toncoin: 2_000_000_000n } }, failedChains: [],
+      byChain: { ton: { 'ton:native': 2_000_000_000n } }, failedChains: [],
     }]]));
     const nfts = await runQuery(session, { ...query, positionKinds: ['nft'] }, { refreshWalletHoldings });
     expect(nfts).toMatchObject({
@@ -194,7 +227,7 @@ describe('wallet query materializer', () => {
       asset: source.assetCatalog![0], quantity: '2', valuationStatus: 'valued', fiatValue: '10',
     }, {
       id: 'nft-1', kind: 'nft', chain: 'ton', label: 'NFT',
-      asset: { slug: 'nft-1', chain: 'ton', symbol: 'NFT', decimals: 0 },
+      asset: { tokenId: 'nft-1', chain: 'ton', symbol: 'NFT', decimals: 0 },
       quantity: '1', valuationStatus: 'valued', fiatValue: '2', visibility: 'hidden',
     }, {
       id: 'vesting-1', kind: 'vesting', chain: 'ton', label: 'Vesting',
@@ -323,15 +356,15 @@ describe('wallet query materializer', () => {
     if (all.operation !== 'positions.list' || safeVisible.operation !== 'positions.list') return;
     expect(all.positions).toEqual(expect.arrayContaining([
       expect.objectContaining({
-        asset: expect.objectContaining({ slug: 'toncoin' }), quantity: '5', availableQuantity: '4.5',
+        asset: expect.objectContaining({ tokenId: 'ton:native' }), quantity: '5', availableQuantity: '4.5',
       }),
-      expect.objectContaining({ asset: expect.objectContaining({ slug: 'zero' }), quantity: '0' }),
+      expect.objectContaining({ asset: expect.objectContaining({ tokenId: 'zero' }), quantity: '0' }),
       expect.objectContaining({
-        asset: expect.objectContaining({ slug: 'spam' }), riskVerdict: 'spam', assetRef: expect.any(String),
+        asset: expect.objectContaining({ tokenId: 'spam' }), riskVerdict: 'spam', assetRef: expect.any(String),
       }),
     ]));
-    expect(all.positions.find(({ asset }) => asset.slug === 'mystery')).not.toHaveProperty('availableQuantity');
-    expect(safeVisible.positions.map(({ asset }) => asset.slug)).toEqual(['toncoin', 'mystery']);
+    expect(all.positions.find(({ asset }) => asset.tokenId === 'mystery')).not.toHaveProperty('availableQuantity');
+    expect(safeVisible.positions.map(({ asset }) => asset.tokenId)).toEqual(['ton:native', 'mystery']);
     expect(safeVisible.policySummary).toEqual({
       riskMode: 'exclude',
       visibilityMode: 'visible',
@@ -348,7 +381,7 @@ describe('wallet query materializer', () => {
     const collectionHash = 'c'.repeat(64);
     source.accounts[0].holdings.push({
       asset: {
-        slug: 'unsafe-held', chain: 'ton', symbol: sensitiveSymbol, name: sensitiveName, decimals: 9,
+        tokenId: 'unsafe-held', chain: 'ton', symbol: sensitiveSymbol, name: sensitiveName, decimals: 9,
       },
       balance: '3',
       fiatValue: '3',
@@ -360,7 +393,7 @@ describe('wallet query materializer', () => {
       chain: 'ton',
       label: positionAddress,
       asset: {
-        slug: 'unsafe-nft', chain: 'ton', symbol: 'SAFE', name: 'Normal NFT', decimals: 0,
+        tokenId: 'unsafe-nft', chain: 'ton', symbol: 'SAFE', name: 'Normal NFT', decimals: 0,
       },
       quantity: '1',
       valuationStatus: 'not_applicable',
@@ -385,7 +418,7 @@ describe('wallet query materializer', () => {
       accountSelector: { kind: 'current' },
       chains: [],
       metric: 'position_value',
-      assetSelectors: [{ slug: 'unsafe-held' }],
+      assetSelectors: [{ tokenId: 'unsafe-held' }],
       range: '3m',
       maxPoints: 64,
     });
@@ -398,16 +431,16 @@ describe('wallet query materializer', () => {
       || portfolio.operation !== 'portfolio.aggregate'
       || valueSeries.operation !== 'value.series'
     ) return;
-    const fungible = positions.positions.find(({ asset }) => asset.slug === 'unsafe-held')!;
-    const nft = positions.positions.find(({ asset }) => asset.slug === 'unsafe-nft')!;
+    const fungible = positions.positions.find(({ asset }) => asset.tokenId === 'unsafe-held')!;
+    const nft = positions.positions.find(({ asset }) => asset.tokenId === 'unsafe-nft')!;
     expect(fungible).toMatchObject({ label: 'Asset', asset: { symbol: 'Asset', name: 'Asset' } });
     expect(nft).toMatchObject({ label: 'Position', collection: 'Collection' });
-    expect(positions.positions.find(({ asset }) => asset.slug === 'zero')).toMatchObject({
+    expect(positions.positions.find(({ asset }) => asset.tokenId === 'zero')).toMatchObject({
       label: 'ZERO', asset: { symbol: 'ZERO' },
     });
     expect(portfolio.aggregates.find(({ label }) => label === 'Asset')).toBeDefined();
     expect(valueSeries.historyAccounts).toEqual([expect.objectContaining({
-      asset: expect.objectContaining({ slug: 'unsafe-held', symbol: 'Asset', name: 'Asset' }),
+      asset: expect.objectContaining({ tokenId: 'unsafe-held', symbol: 'Asset', name: 'Asset' }),
     })]);
     expect(JSON.stringify({ positions, portfolio, valueSeries })).not.toMatch(
       new RegExp(`${sensitiveSymbol}|${sensitiveName}|${positionAddress}|${collectionHash}`, 'u'),
@@ -426,21 +459,24 @@ describe('wallet query materializer', () => {
       riskMode: 'exclude', visibilityMode: 'visible', includeZero: false,
     }), {
       refreshWalletHoldings: () => Promise.resolve(new Map([['main', {
-        byChain: { ton: { toncoin: 5_000_000_000n } },
+        byChain: { ton: { 'ton:native': 5_000_000_000n } },
         failedChains: [],
       }]])),
     });
 
     expect(result.operation).toBe('positions.list');
     if (result.operation !== 'positions.list') return;
-    expect(result.positions.find(({ asset }) => asset.slug === 'toncoin')).toMatchObject({ quantity: '5' });
-    expect(result.positions.find(({ asset }) => asset.slug === 'toncoin')).not.toHaveProperty('availableQuantity');
+    expect(result.positions.find(({ asset }) => asset.tokenId === 'ton:native')).toMatchObject({ quantity: '5' });
+    expect(result.positions.find(({ asset }) => asset.tokenId === 'ton:native')).not.toHaveProperty(
+      'availableQuantity',
+    );
   });
 
   it('projects vesting under its own asset and never substitutes the native token for a missing asset', async () => {
     const source = host();
     const mycoin = {
-      slug: 'ton-eqcfvnlrbn', chain: 'ton', symbol: 'MY', name: 'My Wallet Coin',
+      tokenId: 'ton:EQCFVNlRb-NHHDQfv3Q9xvDXBLJlay855_xREsq5ZDX6KN-w', chain: 'ton',
+      symbol: 'MY', name: 'My Wallet Coin',
       tokenAddress: 'EQ-mycoin-minter', decimals: 9,
     };
     source.accounts[0].positions = [{
@@ -459,7 +495,7 @@ describe('wallet query materializer', () => {
       positionKinds: ['staking', 'vesting'],
     };
     const all = await runQuery(session, args);
-    const byMycoin = await runQuery(session, { ...args, assetSelectors: [{ slug: mycoin.slug }] });
+    const byMycoin = await runQuery(session, { ...args, assetSelectors: [{ tokenId: mycoin.tokenId }] });
 
     expect(all.operation).toBe('positions.list');
     expect(byMycoin.operation).toBe('positions.list');
@@ -551,7 +587,9 @@ describe('wallet query materializer', () => {
     if (result.operation !== 'portfolio.aggregate') throw new Error('Expected portfolio');
     expect(result.total).toEqual({ value: '25.5', baseCurrency: 'USD', unpricedCount: 1 });
     expect(result.allocations).toEqual([
-      expect.objectContaining({ asset: expect.objectContaining({ slug: 'toncoin' }), value: '25.5', percent: '100' }),
+      expect.objectContaining(
+        { asset: expect.objectContaining({ tokenId: 'ton:native' }), value: '25.5', percent: '100' },
+      ),
     ]);
     expect(result.aggregates).toEqual(expect.arrayContaining([
       expect.objectContaining({ groupKind: 'network', label: 'ton', value: '25.5', unpricedCount: 1 }),
@@ -633,7 +671,7 @@ describe('wallet query materializer', () => {
   it('accounts for position and allocation truncation', async () => {
     const source = host();
     const holdings = Array.from({ length: 101 }, (_, index) => ({
-      asset: { slug: `asset-${index}`, chain: 'ton' as const, symbol: `A${index}`, decimals: 9 },
+      asset: { tokenId: `asset-${index}`, chain: 'ton' as const, symbol: `A${index}`, decimals: 9 },
       balance: '1', fiatValue: '1', valuationStatus: 'valued' as const,
     }));
     source.accounts[0] = { ...source.accounts[0], holdings };
@@ -1020,10 +1058,10 @@ describe('wallet query materializer', () => {
       kind: 'swap',
       id: buildBackendSwapId('swap-summary'),
       timestamp: Date.parse(NOW) - 2 * HOUR,
-      from: 'toncoin',
+      from: 'ton:native',
       fromAmount: '1',
       fromAddress: 'EQ-main-private-address',
-      to: 'usdton',
+      to: TON_USDT_MAINNET.tokenId,
       toAmount: '3',
       networkFee: '0.01',
       swapFee: '0',
@@ -1319,13 +1357,13 @@ describe('wallet query materializer', () => {
     await expect(runQuery(session, {
       ...transactionsArgs('list'), accountSelector: { kind: 'current' },
     }, {
-      fetchPastActivities: (accountId, limit, tokenSlug, toTimestamp) => {
+      fetchPastActivities: (accountId, limit, tokenId, toTimestamp) => {
         if (limit === changedLimit) {
           session.update({ ...source, accounts: source.accounts.map((account) => (
             account.accountId === 'savings' ? { ...account, label: 'Changed Savings' } : account
           )) });
         }
-        return readHistory(accountId, limit, tokenSlug, toTimestamp);
+        return readHistory(accountId, limit, tokenId, toTimestamp);
       },
     })).rejects.toMatchObject({ code: 'wallet_context_changed' });
     expect(readHistory.mock.calls.map(([, limit]) => limit)).toEqual(reads);
@@ -1529,7 +1567,7 @@ function createRowCountedHistory(records: ApiActivity[], droppedIndex: number) {
 
 // Paging by `toTimestamp` loses rows that share the boundary timestamp, so every read starts from the newest row
 function createHistorySource(read: (limit: number) => { activities: ApiActivity[]; hasMore: boolean }) {
-  return jest.fn((_accountId: string, limit: number, _tokenSlug?: string, toTimestamp?: number) => (
+  return jest.fn((_accountId: string, limit: number, _tokenId?: string, toTimestamp?: number) => (
     toTimestamp === undefined ? Promise.resolve(read(limit)) : Promise.reject(new Error('Unexpected `toTimestamp`'))
   ));
 }
@@ -1555,7 +1593,7 @@ function transaction(hash: string, timestamp: number, amount: bigint, incoming =
     fromAddress: incoming ? 'EQ-external-counterparty-address' : 'EQ-main-private-address',
     toAddress: incoming ? 'EQ-main-private-address' : 'EQ-external-counterparty-address',
     normalizedAddress: 'EQ-main-private-address',
-    slug: incoming ? 'usdton' : 'toncoin',
+    tokenId: incoming ? TON_USDT_MAINNET.tokenId : 'ton:native',
     isIncoming: incoming,
     status: 'completed',
   };
@@ -1597,15 +1635,15 @@ function host(): AgentV2HostContextSnapshot {
     activeAccountId: 'main',
     activeNetwork: 'ton',
     assetCatalog: [
-      { slug: 'toncoin', chain: 'ton', symbol: 'TON', name: 'Toncoin', decimals: 9 },
-      { slug: 'usdton', chain: 'ton', symbol: 'USDT', name: 'Tether USD', decimals: 6 },
+      { tokenId: 'ton:native', chain: 'ton', symbol: 'TON', name: 'Toncoin', decimals: 9 },
+      { tokenId: TON_USDT_MAINNET.tokenId, chain: 'ton', symbol: 'USDT', name: 'Tether USD', decimals: 6 },
       {
-        slug: 'usdt-ethereum', chain: 'ethereum', symbol: 'USDT', name: 'Tether USD', decimals: 6,
+        tokenId: 'usdt-ethereum', chain: 'ethereum', symbol: 'USDT', name: 'Tether USD', decimals: 6,
         tokenAddress: '0x2222222222222222222222222222222222222222',
       },
-      { slug: 'mystery', chain: 'ton', symbol: 'MYSTERY', decimals: 9 },
-      { slug: 'spam', chain: 'ton', symbol: 'SPAM', decimals: 9 },
-      { slug: 'zero', chain: 'ton', symbol: 'ZERO', decimals: 9 },
+      { tokenId: 'mystery', chain: 'ton', symbol: 'MYSTERY', decimals: 9 },
+      { tokenId: 'spam', chain: 'ton', symbol: 'SPAM', decimals: 9 },
+      { tokenId: 'zero', chain: 'ton', symbol: 'ZERO', decimals: 9 },
     ],
     accounts: [{
       accountId: 'main',
@@ -1617,19 +1655,19 @@ function host(): AgentV2HostContextSnapshot {
       addresses: { ton: 'EQ-main-private-address' },
       portfolioWalletKeys: ['ton:EQ-main-private-address'],
       holdings: [{
-        asset: { slug: 'toncoin', chain: 'ton', symbol: 'TON', decimals: 9 },
+        asset: { tokenId: 'ton:native', chain: 'ton', symbol: 'TON', decimals: 9 },
         balance: '5', availableBalance: '4.5', fiatValue: '25.5', valuationStatus: 'valued',
       }, {
-        asset: { slug: 'mystery', chain: 'ton', symbol: 'MYSTERY', decimals: 9 },
+        asset: { tokenId: 'mystery', chain: 'ton', symbol: 'MYSTERY', decimals: 9 },
         balance: '2', valuationStatus: 'unpriced',
       }, {
-        asset: { slug: 'spam', chain: 'ton', symbol: 'SPAM', decimals: 9 },
+        asset: { tokenId: 'spam', chain: 'ton', symbol: 'SPAM', decimals: 9 },
         balance: '1000000', fiatValue: '999999', valuationStatus: 'valued', riskVerdict: 'spam',
       }, {
-        asset: { slug: 'zero', chain: 'ton', symbol: 'ZERO', decimals: 9 },
+        asset: { tokenId: 'zero', chain: 'ton', symbol: 'ZERO', decimals: 9 },
         balance: '0', valuationStatus: 'unpriced',
       }, {
-        asset: { slug: 'private-only', chain: 'ton', symbol: 'PRIVATE', decimals: 9 },
+        asset: { tokenId: 'private-only', chain: 'ton', symbol: 'PRIVATE', decimals: 9 },
         balance: '1', valuationStatus: 'unpriced', visibility: 'hidden',
       }],
       savedAddresses: [],
@@ -1644,7 +1682,7 @@ function host(): AgentV2HostContextSnapshot {
       chains: ['ton'],
       addresses: { ton: 'EQ-savings-private-address' },
       holdings: [{
-        asset: { slug: 'usdton', chain: 'ton', symbol: 'USDT', decimals: 6 },
+        asset: { tokenId: TON_USDT_MAINNET.tokenId, chain: 'ton', symbol: 'USDT', decimals: 6 },
         balance: '50', fiatValue: '50', valuationStatus: 'valued',
       }],
       savedAddresses: [{
@@ -1661,7 +1699,7 @@ function host(): AgentV2HostContextSnapshot {
       chains: ['ton'],
       addresses: { ton: 'EQ-old-private-address' },
       holdings: [{
-        asset: { slug: 'toncoin', chain: 'ton', symbol: 'TON', decimals: 9 },
+        asset: { tokenId: 'ton:native', chain: 'ton', symbol: 'TON', decimals: 9 },
         balance: '777', fiatValue: '777', valuationStatus: 'valued',
       }],
       savedAddresses: [],

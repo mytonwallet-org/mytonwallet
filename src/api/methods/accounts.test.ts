@@ -5,6 +5,8 @@ import { storage } from '../storages';
 import { activateAccount, deactivateAllAccounts, initAccounts, loadAccountsWalletVersions } from './accounts';
 import { setActivePollingAccount } from './polling';
 
+const mockAddon = { id: 'extra', onAccountSwitch: jest.fn() };
+
 jest.mock('../../config', () => ({
   ...jest.requireActual('../../config'),
   IS_EXTENSION: true,
@@ -20,6 +22,7 @@ jest.mock('../common/accounts', () => ({
 }));
 jest.mock('../common/tokens', () => ({ sendUpdateTokens: jest.fn() }));
 jest.mock('../hooks', () => ({ callHook: jest.fn() }));
+jest.mock('../addons', () => ({ getApiAddon: () => mockAddon }));
 jest.mock('./polling', () => ({ setActivePollingAccount: jest.fn() }));
 jest.mock('../storages', () => ({
   storage: {
@@ -47,6 +50,23 @@ describe('activateAccount', () => {
     jest.mocked(fetchStoredAccounts).mockResolvedValue({ [CURRENT_ACCOUNT_ID]: {} as any });
   });
 
+  it('keeps a newer account switch when a cancelled preview restores the previous wallet', async () => {
+    let activeId = MISSING_ACCOUNT_ID;
+    jest.mocked(getCurrentAccountId).mockImplementation(() => Promise.resolve(activeId));
+    jest.mocked(storage.setItem).mockImplementationOnce((_, id) => {
+      activeId = id as string;
+      return Promise.resolve();
+    });
+
+    await Promise.all([
+      activateAccount('2-ton-mainnet'),
+      activateAccount(CURRENT_ACCOUNT_ID, undefined, undefined, MISSING_ACCOUNT_ID),
+    ]);
+
+    expect(setActivePollingAccount).toHaveBeenCalledTimes(1);
+    expect(activeId).toBe('2-ton-mainnet');
+  });
+
   it('reports an account the worker storage does not have', async () => {
     jest.mocked(fetchMaybeStoredAccount).mockResolvedValue(undefined);
 
@@ -70,6 +90,7 @@ describe('activateAccount', () => {
     await flushDetachedWork();
 
     expect(setActivePollingAccount).toHaveBeenCalledWith(MISSING_ACCOUNT_ID, {}, undefined);
+    expect(mockAddon.onAccountSwitch).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the report readable when there is no account to come back to', async () => {
@@ -107,6 +128,7 @@ describe('activateAccount', () => {
     await flushDetachedWork();
 
     expect(setActivePollingAccount).toHaveBeenCalledWith(MISSING_ACCOUNT_ID, {}, undefined);
+    expect(mockAddon.onAccountSwitch).toHaveBeenCalledTimes(1);
     expect(logDebugError).toHaveBeenCalledWith(
       'activateAccount: failed to inspect the worker account storage',
       MISSING_ACCOUNT_ID,

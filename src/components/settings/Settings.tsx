@@ -5,6 +5,7 @@ import type { ApiTonWalletVersion } from '../../api/chains/ton/types';
 import type { StoredDappConnection } from '../../api/dappProtocols/storage';
 import type { ApiChain, ApiStakingState, ApiWalletWithVersionInfo } from '../../api/types';
 import type { AccountChain, AccountType, GlobalState, UserToken } from '../../global/types';
+import type { SettingsAvailability } from './helpers/settingsAvailability';
 import type { Wallet } from './wallets/SettingsWalletVariants';
 import { SettingsState } from '../../global/types';
 
@@ -28,8 +29,10 @@ import {
   selectCurrentAccountState,
   selectCurrentAccountTokens,
   selectHasPassword,
+  selectIsAgentSupportEntryPointEnabled,
   selectIsCurrentAccountViewMode,
 } from '../../global/selectors';
+import { getAssetAmountFractionDigits } from '../../util/assetPrecision';
 import { getDoesUsePinPad } from '../../util/biometrics';
 import buildClassName from '../../util/buildClassName';
 import { calculateFullBalance } from '../../util/calculateFullBalance';
@@ -37,7 +40,6 @@ import captureEscKeyListener from '../../util/captureEscKeyListener';
 import { toBig, toDecimal } from '../../util/decimals';
 import { formatCurrency, getShortCurrencySymbol } from '../../util/formatNumber';
 import getTestId from '../../util/getTestId';
-import isViewAccount from '../../util/isViewAccount';
 import { MEMO_EMPTY_ARRAY } from '../../util/memo';
 import { openUrl } from '../../util/openUrl';
 import resolveSlideTransitionName from '../../util/resolveSlideTransitionName';
@@ -45,11 +47,12 @@ import { captureControlledSwipe } from '../../util/swipeController';
 import useTelegramMiniAppSwipeToClose from '../../util/telegram/hooks/useTelegramMiniAppSwipeToClose';
 import { getTelegramTipsChannelUrl } from '../../util/url';
 import {
-  IS_DAPP_SUPPORTED,
   IS_ELECTRON,
   IS_TOUCH_ENV,
   IS_WEB,
 } from '../../util/windowEnvironment';
+import { callApi } from '../../api';
+import { getIsSettingAvailable, getIsWalletVersionListed } from './helpers/settingsAvailability';
 
 import { useDeviceScreen } from '../../hooks/useDeviceScreen';
 import useFlag from '../../hooks/useFlag';
@@ -62,6 +65,7 @@ import usePrevious2 from '../../hooks/usePrevious2';
 import useScrolledState from '../../hooks/useScrolledState';
 import { useStateRef } from '../../hooks/useStateRef';
 
+import AgentSupportRequestModal from '../agent/AgentSupportRequestModal';
 import LedgerConnect from '../ledger/LedgerConnect';
 import LedgerSelectWallets from '../ledger/LedgerSelectWallets';
 import LogOutModal from '../main/modals/LogOutModal';
@@ -124,10 +128,12 @@ type StateProps = {
   versions?: ApiWalletWithVersionInfo[];
   isCopyStorageEnabled?: boolean;
   supportAccountsCount?: number;
+  isAgentSupportEntryVisible?: boolean;
   arePushNotificationsAvailable?: boolean;
   isNftBuyingDisabled?: boolean;
   isViewMode: boolean;
   accountType?: AccountType;
+  isTemporaryAccount?: boolean;
   isMultichain: boolean;
   accountChains?: Partial<Record<ApiChain, AccountChain>>;
   stakingStates?: ApiStakingState[];
@@ -158,10 +164,12 @@ function Settings({
   versions,
   isCopyStorageEnabled,
   supportAccountsCount = SUPPORT_ACCOUNTS_COUNT_DEFAULT,
+  isAgentSupportEntryVisible,
   arePushNotificationsAvailable,
   isNftBuyingDisabled,
   isViewMode,
   accountType,
+  isTemporaryAccount,
   isMultichain,
   accountChains,
   stakingStates,
@@ -174,6 +182,8 @@ function Settings({
     toggleTonProxy,
     getDapps,
     openPortfolio,
+    switchToAgent,
+    openAgent,
   } = getActions();
 
   const lang = useLang();
@@ -199,7 +209,7 @@ function Settings({
 
   const shortBaseSymbol = getShortCurrencySymbol(baseCurrency);
 
-  const tonToken = useMemo(() => tokens?.find(({ slug }) => slug === TONCOIN.slug), [tokens]);
+  const tonToken = useMemo(() => tokens?.find(({ tokenId }) => tokenId === TONCOIN.tokenId), [tokens]);
 
   const isPortfolioAvailable = useMemo(() => {
     if (!tokens) return false;
@@ -208,9 +218,13 @@ function Settings({
 
   const wallets = useMemo(() => {
     return versions
-      ?.filter((v) => v.lastTxId || v.version === 'W5' || withAllWalletVersions)
+      ?.filter((v) => withAllWalletVersions || getIsWalletVersionListed(v))
       ?.map((v) => {
-        const tonBalance = formatCurrency(toDecimal(v.balance), tonToken?.symbol ?? '');
+        const tonBalance = formatCurrency(
+          toDecimal(v.balance),
+          tonToken?.symbol ?? '',
+          getAssetAmountFractionDigits(tonToken ?? {}, toDecimal(v.balance)),
+        );
         const balanceInCurrency = formatCurrency(
           toBig(v.balance).mul(tonToken?.price ?? 0).round(tonToken?.decimals),
           shortBaseSymbol,
@@ -227,6 +241,16 @@ function Settings({
         } satisfies Wallet;
       }) ?? [];
   }, [shortBaseSymbol, tonToken, versions, withAllWalletVersions]);
+
+  const availability: SettingsAvailability = {
+    accountType,
+    isTemporaryAccount,
+    isMultichain,
+    isViewMode,
+    hasPassword,
+    hasConnectedApps: dapps.length > 0,
+    hasWalletVersions: wallets.length > 0,
+  };
 
   const handleCloseSettings = useLastCallback(() => {
     closeSettings(undefined, { forceOnHeavyAnimation: true });
@@ -249,6 +273,30 @@ function Settings({
   const handleConnectedDappsOpen = useLastCallback(() => {
     getDapps();
     setSettingsState({ state: SettingsState.Dapps });
+  });
+
+  const [isSupportRequestOpen, openSupportRequest, closeSupportRequest] = useFlag();
+  const [hasAgentConsent, setHasAgentConsent] = useState(false);
+  // A request the config hides while its consent loads does not open the sheet once it comes
+  const supportRequestIdRef = useRef(0);
+  const isActiveRef = useStateRef(isActive);
+
+  // Asks over the settings whether to call an operator, and only Call takes the user to the Agent. The question names
+  // the addresses the operator gets once the user has allowed the Agent. The user may leave the settings before the
+  // consent loads, and then nothing is asked.
+  const handleSupportClick = useLastCallback(() => {
+    const requestId = ++supportRequestIdRef.current;
+    void callApi('getAgentV2Consent').then((isAccepted) => {
+      if (requestId !== supportRequestIdRef.current || !isActiveRef.current) return;
+      // Consent that failed to load may still be given, so the question names the addresses rather than leave them out
+      setHasAgentConsent(isAccepted !== false);
+      openSupportRequest();
+    });
+  });
+
+  const handleSupportConfirm = useLastCallback(() => {
+    switchToAgent();
+    openAgent({ isSupportRequest: true });
   });
 
   const handleOpenPortfolio = useLastCallback(() => {
@@ -362,6 +410,13 @@ function Settings({
   });
 
   useEffect(() => isActive ? captureEscKeyListener(handleBackOrCloseAction) : undefined, [isActive]);
+
+  // A confirmation the config has hidden does not come back when support returns
+  useEffect(() => {
+    if (isAgentSupportEntryVisible) return;
+    supportRequestIdRef.current += 1;
+    closeSupportRequest();
+  }, [closeSupportRequest, isAgentSupportEntryVisible]);
 
   const handleCloseLogOutModal = useLastCallback((shouldCloseSettings: boolean) => {
     closeLogOutModal();
@@ -511,10 +566,7 @@ function Settings({
 
               <i className={buildClassName(styles.iconChevronRight, 'icon-chevron-right')} aria-hidden />
             </div>
-            {/* Passcode and auto-lock belong to the profile rather than to one wallet, so this section keys off
-                the wallet type instead of the signing gate: a wallet whose secret cannot be read must not lose
-                the only way to reach them when it is the only wallet in the profile. */}
-            {hasPassword && !isViewAccount(accountType) && (
+            {getIsSettingAvailable(SettingsState.Security, availability) && (
               <div
                 className={buildClassName(styles.item, styles.itemMenu)}
                 data-testid={getTestId('settings_item_security')}
@@ -544,7 +596,7 @@ function Settings({
 
               <i className={buildClassName(styles.iconChevronRight, 'icon-chevron-right')} aria-hidden />
             </div>
-            {accountType === 'mnemonic' && isMultichain && (
+            {getIsSettingAvailable(SettingsState.WalletVariants, availability) && (
               <div
                 className={buildClassName(styles.item, styles.itemMenu)}
                 data-testid={getTestId('settings_item_subwallets')}
@@ -559,7 +611,7 @@ function Settings({
                 <i className={buildClassName(styles.iconChevronRight, 'icon-chevron-right')} aria-hidden />
               </div>
             )}
-            {accountType === 'mnemonic' && wallets.length > 0 && (
+            {getIsSettingAvailable(SettingsState.WalletVersions, availability) && (
               <div
                 className={buildClassName(styles.item, styles.itemMenu)}
                 data-testid={getTestId('settings_item_wallet_versions')}
@@ -574,7 +626,7 @@ function Settings({
                 <i className={buildClassName(styles.iconChevronRight, 'icon-chevron-right')} aria-hidden />
               </div>
             )}
-            {IS_DAPP_SUPPORTED && !isViewMode && dapps.length > 0 && (
+            {getIsSettingAvailable(SettingsState.Dapps, availability) && (
               <div className={buildClassName(styles.item, styles.itemMenu)} onClick={handleConnectedDappsOpen}>
                 <img className={styles.menuIcon} src={connectedDappsImg} alt={lang('Apps')} />
                 <div className={styles.itemContent}>
@@ -622,7 +674,20 @@ function Settings({
           </p>
 
           <div className={styles.block}>
-            {supportAccountsCount > 0 && (
+            {supportAccountsCount > 0 && (isAgentSupportEntryVisible ? (
+              // Support is an operator in the Agent's chat, which asks before calling one
+              <button
+                type="button"
+                className={buildClassName(styles.item, styles.itemMenu, styles.supportButton)}
+                onClick={handleSupportClick}
+              >
+                <img className={styles.menuIcon} src={supportImg} alt="" />
+                <span className={styles.itemTitle}>{lang('Ask a Question')}</span>
+
+                <i className={buildClassName(styles.iconChevronRight, 'icon-chevron-right')} aria-hidden />
+              </button>
+            ) : (
+              // Without support in the Agent's config, the support bot answers
               <a
                 href={`https://t.me/${SUPPORT_USERNAME}`}
                 target="_blank"
@@ -637,7 +702,7 @@ function Settings({
                   <i className={buildClassName(styles.iconChevronRight, 'icon-chevron-right')} aria-hidden />
                 </div>
               </a>
-            )}
+            ))}
             <a
               href={getHelpCenterUrl(langCode, 'home')}
               target="_blank"
@@ -681,7 +746,7 @@ function Settings({
                 target="_blank"
                 rel="noopener noreferrer"
                 className={buildClassName(styles.item, styles.itemMenu)}
-                data-testid={getTestId('settings_item_mtw_cards_nft')}
+                data-testid={getTestId('settings_item_mw_cards_nft')}
               >
                 <img className={styles.menuIcon} src={mwCardsImg} alt={lang('My Wallet Cards NFT')} />
                 <span className={styles.itemTitle}>{lang('My Wallet Cards NFT')}</span>
@@ -707,7 +772,7 @@ function Settings({
             )}
             <div
               className={buildClassName(styles.item, styles.itemMenu)}
-              data-testid={getTestId('settings_item_about_mtw')}
+              data-testid={getTestId('settings_item_about_mw')}
               onClick={handleAboutOpen}
             >
               <img className={styles.menuIcon} src={aboutImg} alt="" />
@@ -911,6 +976,14 @@ function Settings({
         />
       )}
       <LogOutModal isOpen={isLogOutModalOpened} onClose={handleCloseLogOutModal} />
+      <AgentSupportRequestModal
+        isOpen={isSupportRequestOpen}
+        hasWalletAddresses={hasAgentConsent}
+        isSeparateChat
+        canConfirm
+        onClose={closeSupportRequest}
+        onConfirm={handleSupportConfirm}
+      />
     </div>
   );
 }
@@ -936,10 +1009,12 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
     versions,
     isCopyStorageEnabled,
     supportAccountsCount,
+    isAgentSupportEntryVisible: selectIsAgentSupportEntryPointEnabled(global, 'settings'),
     isNftBuyingDisabled,
     arePushNotificationsAvailable: global.pushNotifications.isAvailable,
     isViewMode: selectIsCurrentAccountViewMode(global),
     accountType: account?.type,
+    isTemporaryAccount: account?.isTemporary,
     isMultichain: Object.keys(account?.byChain ?? {}).length > 1,
     accountChains: account?.byChain,
     stakingStates: currentAccountId ? selectAccountStakingStates(global, currentAccountId) : undefined,

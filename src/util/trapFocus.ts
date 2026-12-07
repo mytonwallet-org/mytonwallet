@@ -1,15 +1,14 @@
+import captureKeyboardListeners from './captureKeyboardListeners';
+
+const FOCUSABLE_SELECTOR = 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
+
+// Tab goes only to the latest trap, so a dialog opened over a modal keeps the focus
 export default function trapFocus(element: HTMLElement) {
-  function handleKeyDown(e: KeyboardEvent) {
-    if (e.key !== 'Tab') {
-      return;
-    }
-
+  function handleTab(e: KeyboardEvent) {
     e.preventDefault();
-    e.stopPropagation();
 
-    const focusableElements = Array.from(
-      element.querySelectorAll<HTMLElement>('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'),
-    );
+    const focusableElements = Array.from(element.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
+      .filter(getIsFocusable);
     if (!focusableElements.length) {
       return;
     }
@@ -31,9 +30,10 @@ export default function trapFocus(element: HTMLElement) {
     focusableElements[newFocusedIndex].focus();
   }
 
-  document.addEventListener('keydown', handleKeyDown, false);
+  return captureKeyboardListeners({ onTab: handleTab });
+}
 
-  return () => {
-    document.removeEventListener('keydown', handleKeyDown, false);
-  };
+// An element that is hidden, such as one on an inactive slide, disabled or inert cannot take the focus
+function getIsFocusable(element: HTMLElement) {
+  return !element.matches(':disabled') && !element.closest('[inert]') && element.getClientRects().length > 0;
 }

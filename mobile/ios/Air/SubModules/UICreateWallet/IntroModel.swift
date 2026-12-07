@@ -1,6 +1,6 @@
 //
 //  IntroNavigation.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by nikstar on 04.09.2025.
 //
@@ -158,7 +158,7 @@ public enum IntroAuthMode: Sendable {
                     case .imported: message = lang("Wallet Imported")
                     case .importedView: message = lang("View Wallet Added")
                     }
-                    AppActions.showToast(style: .large, icon: .symbolImage("plus"), message: message, actionTitle: lang("Set Name")) {
+                    AppActions.showToast(icon: .symbolImage("plus"), message: message, actionTitle: lang("Set Name")) {
                         AppActions.showRenameAccount(accountId: singleAccountId)
                     }
                 }

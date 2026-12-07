@@ -3,15 +3,18 @@ import React, {
 } from '../../../../lib/teact/teact';
 import { getActions, withGlobal } from '../../../../global';
 
-import type { NavigationTab, Theme } from '../../../../global/types';
+import type { AddonId, NavigationTab, Theme } from '../../../../global/types';
 
-import { ANIMATED_STICKER_ICON_SPEED, IS_EXPLORER } from '../../../../config';
-import { selectCurrentAccountSettings } from '../../../../global/selectors';
+import { ANIMATED_STICKER_ICON_SPEED } from '../../../../config';
+import {
+  selectCurrentAccountSettings, selectIsFuturesEnabled,
+} from '../../../../global/selectors';
 import { ACCENT_COLORS } from '../../../../util/accentColor/constants';
 import buildClassName from '../../../../util/buildClassName';
 import buildStyle from '../../../../util/buildStyle';
 import getTestId from '../../../../util/getTestId';
 import { getNavigationTabShift, resolveNavigationTabOrder } from '../../../../util/navigationTabOrder';
+import { getUiAddon, isAddonTab, selectIsAddonEnabled } from '../../../../addons';
 import { ANIMATED_STICKERS_PATHS } from '../../../ui/helpers/animatedAssets';
 
 import useAppTheme from '../../../../hooks/useAppTheme';
@@ -32,31 +35,36 @@ interface StateProps {
   theme: Theme;
   areSettingsOpen?: boolean;
   isAgentOpen?: boolean;
+  isNewsOpen?: boolean;
   isExploreOpen?: boolean;
   isMarketOpen?: boolean;
   isFuturesOpen?: boolean;
+  isAddonOpen?: boolean;
   accentColorIndex?: number;
+  isFuturesEnabled: boolean;
+  isAddonEnabled: boolean;
   navigationTabOrder?: NavigationTab[];
 }
 
-type IconKey = 'iconWallet' | 'iconMarket' | 'iconFutures' | 'iconAgent' | 'iconExplore' | 'iconSettings';
+type IconKey = 'iconWallet' | 'iconMarket' | 'iconNews' | 'iconFutures' | 'iconAgent' | 'iconExplore' | 'iconSettings';
 
 interface TabConfig {
   tab: NavigationTab;
   label: string;
-  iconKey: IconKey;
+  /** None for the addon's tab, which brings its own icons */
+  iconKey?: IconKey;
   onClick: NoneToVoidFunction;
 }
 
 const ICON_SIZE_PX = 38;
 
 function BottomBar({
-  theme, areSettingsOpen, isAgentOpen, isExploreOpen, isMarketOpen, isFuturesOpen, accentColorIndex,
-  navigationTabOrder,
+  theme, areSettingsOpen, isAgentOpen, isNewsOpen, isExploreOpen, isMarketOpen, isFuturesOpen, isAddonOpen,
+  accentColorIndex, isFuturesEnabled, isAddonEnabled, navigationTabOrder,
 }: StateProps) {
   const {
-    switchToWallet, switchToMarket, switchToFutures, switchToAgent, switchToExplore, switchToSettings,
-    setNavigationTabOrder,
+    switchToWallet, switchToMarket, switchToNews, switchToFutures, switchToAddon, switchToAgent, switchToExplore,
+    switchToSettings, setNavigationTabOrder, closeSearch,
   } = getActions();
 
   const lang = useLang();
@@ -65,22 +73,29 @@ function BottomBar({
   const stickerPaths = ANIMATED_STICKERS_PATHS[appTheme];
   const accentColor = accentColorIndex !== undefined ? ACCENT_COLORS[appTheme][accentColorIndex] : undefined;
 
-  const order = useMemo(() => resolveNavigationTabOrder(navigationTabOrder), [navigationTabOrder]);
-  // Settings opens from the header avatar button, which the Explorer header does not have
-  const visibleOrder = useMemo(() => (IS_EXPLORER ? order : order.filter((tab) => tab !== 'settings')), [order]);
+  const order = useMemo(
+    () => resolveNavigationTabOrder(navigationTabOrder, isFuturesEnabled, isAddonEnabled),
+    [navigationTabOrder, isFuturesEnabled, isAddonEnabled],
+  );
+  // Settings opens from the avatar button of the toolbar
+  const visibleOrder = useMemo<NavigationTab[]>(() => order.filter((tab) => tab !== 'settings'), [order]);
   const activeIndex = visibleOrder.indexOf(getActiveTab({
-    isAgentOpen, isExploreOpen, isMarketOpen, isFuturesOpen, areSettingsOpen,
+    isAgentOpen, isNewsOpen, isExploreOpen, isMarketOpen, isFuturesOpen, isAddonOpen, areSettingsOpen,
   }));
 
-  const tabConfigs: Record<NavigationTab, TabConfig> = {
+  const addonTab = getUiAddon()?.tab;
+  const tabConfigs: Record<Exclude<NavigationTab, AddonId>, TabConfig> = {
     wallet: { tab: 'wallet', label: 'Wallet', iconKey: 'iconWallet', onClick: switchToWallet },
     market: { tab: 'market', label: 'Market', iconKey: 'iconMarket', onClick: switchToMarket },
+    news: { tab: 'news', label: 'News', iconKey: 'iconNews', onClick: switchToNews },
     futures: { tab: 'futures', label: 'Futures', iconKey: 'iconFutures', onClick: switchToFutures },
     agent: { tab: 'agent', label: 'Agent', iconKey: 'iconAgent', onClick: switchToAgent },
     explore: { tab: 'explore', label: 'Explore', iconKey: 'iconExplore', onClick: switchToExplore },
     settings: { tab: 'settings', label: 'Settings', iconKey: 'iconSettings', onClick: switchToSettings },
   };
-  const tabs = visibleOrder.map((tab) => tabConfigs[tab]);
+  const tabs = visibleOrder.map<TabConfig>((tab) => (isAddonTab(tab)
+    ? { tab, label: addonTab!.label, onClick: switchToAddon }
+    : tabConfigs[tab]));
 
   // A hidden tab keeps its place in the order, which the landscape bar shows in full
   const handleReorder = useLastCallback((newOrder: NavigationTab[]) => {
@@ -143,7 +158,13 @@ function BottomBar({
   const handleTabClick = useLastCallback((tab: NavigationTab) => {
     if (consumeDragEndClick()) return;
 
-    tabConfigs[tab].onClick();
+    // The tab of the section that a search result opened in leads to its home, not back to the search
+    closeSearch();
+    if (isAddonTab(tab)) {
+      switchToAddon();
+    } else {
+      tabConfigs[tab].onClick();
+    }
   });
 
   // The pill stays with the active tab while tabs move: under the pointer when it is the dragged one
@@ -160,6 +181,8 @@ function BottomBar({
     <div
       className={buildClassName(styles.root, isHidden && styles.hidden)}
       style={rootStyle}
+      // The hidden bar slides off the screen, and its tabs must not stay reachable with the keyboard
+      inert={isHidden}
     >
       <div
         ref={capsuleRef}
@@ -173,7 +196,8 @@ function BottomBar({
         {activeIndex !== -1 && <Pill isDragging={isDragging || isActiveTabDragged} squeeze={squeeze} />}
         {tabs.map(({ tab, label, iconKey }, index) => {
           const isActive = renderedActiveIndex === index;
-          const variant = isActive ? `${iconKey}Solid` as const : iconKey;
+          const variant = isActive ? `${iconKey!}Solid` as const : iconKey!;
+          const addonIcons = iconKey ? undefined : addonTab?.icons[appTheme];
 
           return (
             <TabButton
@@ -184,8 +208,10 @@ function BottomBar({
               shouldAnimateShift={!isSettling}
               shift={getNavigationTabShift(index, drag)}
               label={lang(label)}
-              tgsUrl={stickerPaths[variant]}
-              previewUrl={stickerPaths.preview[variant]}
+              tgsUrl={addonIcons ? (isActive ? addonIcons.solid : addonIcons.icon) : stickerPaths[variant]}
+              previewUrl={addonIcons
+                ? (isActive ? addonIcons.previewSolid : addonIcons.preview)
+                : stickerPaths.preview[variant]}
               accentColor={accentColor}
               onClick={handleTabClick}
             />
@@ -198,17 +224,21 @@ function BottomBar({
 
 export default memo(withGlobal((global): StateProps => {
   const {
-    areSettingsOpen, isAgentOpen, isExploreOpen, isMarketOpen, isFuturesOpen,
+    areSettingsOpen, isAgentOpen, isNewsOpen, isExploreOpen, isMarketOpen, isFuturesOpen, isAddonOpen,
   } = global;
 
   return {
     theme: global.settings.theme,
     areSettingsOpen,
     isAgentOpen,
+    isNewsOpen,
     isExploreOpen,
     isMarketOpen,
     isFuturesOpen,
+    isAddonOpen,
     accentColorIndex: selectCurrentAccountSettings(global)?.accentColorIndex,
+    isFuturesEnabled: selectIsFuturesEnabled(global),
+    isAddonEnabled: selectIsAddonEnabled(global),
     navigationTabOrder: global.settings.navigationTabOrder,
   };
 })(BottomBar));
@@ -265,13 +295,18 @@ const TabButton = memo(({
 });
 
 function getActiveTab({
-  isAgentOpen, isExploreOpen, isMarketOpen, isFuturesOpen, areSettingsOpen,
-}: Pick<StateProps, 'isAgentOpen' | 'isExploreOpen' | 'isMarketOpen' | 'isFuturesOpen' | 'areSettingsOpen'>,
+  isAgentOpen, isNewsOpen, isExploreOpen, isMarketOpen, isFuturesOpen, isAddonOpen, areSettingsOpen,
+}: Pick<StateProps, (
+  'isAgentOpen' | 'isNewsOpen' | 'isExploreOpen' | 'isMarketOpen' | 'isFuturesOpen' | 'isAddonOpen'
+  | 'areSettingsOpen'
+)>,
 ): NavigationTab {
   if (isAgentOpen) return 'agent';
+  if (isNewsOpen) return 'news';
   if (isExploreOpen) return 'explore';
   if (isMarketOpen) return 'market';
   if (isFuturesOpen) return 'futures';
+  if (isAddonOpen) return getUiAddon()!.id;
   if (areSettingsOpen) return 'settings';
 
   return 'wallet';

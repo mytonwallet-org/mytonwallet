@@ -548,7 +548,7 @@ struct NftDetailsPresentationTests {
     }
 
     @Test
-    func reflectionKeepsFourTimesVerticalStretchAtDifferentPageHeights() {
+    func missingGradientPreservesReflectedArtworkAtDifferentPageHeights() {
         let source = CIFilter(name: "CILinearGradient", parameters: [
             "inputPoint0": CIVector(x: 0, y: 0), "inputPoint1": CIVector(x: 0, y: 80),
             "inputColor0": CIColor(red: 0, green: 0, blue: 0),
@@ -556,7 +556,7 @@ struct NftDetailsPresentationTests {
         ])!.outputImage!.cropped(to: CGRect(x: 0, y: 0, width: 100, height: 80))
         let context = CIContext()
         for height: CGFloat in [120, 240] {
-            let reflected = NftDetailsImageProcessor.reflectedBand(from: source, height: height)
+            let reflected = NftDetailsImageProcessor.reflectedBand(from: source, height: height, gradient: nil)
             var rgba = [UInt8](repeating: 0, count: 4)
             context.render(reflected, toBitmap: &rgba, rowBytes: 4,
                 bounds: CGRect(x: 50, y: height - 24, width: 1, height: 1), format: .RGBA8,

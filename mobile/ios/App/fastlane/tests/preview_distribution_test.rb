@@ -1,3 +1,4 @@
+require 'fileutils'
 require 'json'
 require 'minitest/autorun'
 require 'open3'
@@ -105,11 +106,86 @@ class PreviewDistributionTest < Minitest::Test
     ENV.delete('BRILLIANT_API_BASE_URL')
     assert_raises(RuntimeError) { archive_xcargs }
     ENV['BRILLIANT_API_BASE_URL'] = 'https://api-beta.example/path?one=1&two=2'
-    assert_equal ['-skipMacroValidation', 'WIDGET_API_BASE_URL=https://api-beta.example/path?one=1&two=2'], Shellwords.split(archive_xcargs)
+    assert_equal ['-skipMacroValidation', 'CRASHLYTICS_COLLECTION_ENABLED=YES', 'WIDGET_API_BASE_URL=https://api-beta.example/path?one=1&two=2'], Shellwords.split(archive_xcargs)
     ENV['IOS_BUILD_CHANNEL'] = 'main'
-    assert_equal '-skipMacroValidation', archive_xcargs
+    assert_equal ['-skipMacroValidation', 'CRASHLYTICS_COLLECTION_ENABLED=YES'], Shellwords.split(archive_xcargs)
   ensure
     ENV.replace(saved)
+  end
+
+  def signed_ipa(app_groups:, widget_groups:, widget_keychain_groups: [])
+    skip 'codesign is available only on macOS' unless system('which codesign', out: File::NULL)
+    Dir.mktmpdir do |directory|
+      app = File.join(directory, 'Payload', 'App.app')
+      widget = File.join(app, 'PlugIns', 'Widget.appex')
+      FileUtils.mkdir_p(widget)
+      sign_bundle(widget, 'Widget', widget_groups, directory, keychain_groups: widget_keychain_groups)
+      sign_bundle(app, 'App', app_groups, directory)
+      ipa = File.join(directory, 'App.ipa')
+      _, status = Open3.capture2e('zip', '-qry', ipa, 'Payload', chdir: directory)
+      assert status.success?
+      yield ipa
+    end
+  end
+
+  def sign_bundle(bundle, name, groups, directory, keychain_groups: [])
+    FileUtils.cp('/usr/bin/true', File.join(bundle, name))
+    File.write(File.join(bundle, 'Info.plist'), <<~PLIST)
+      <?xml version="1.0" encoding="UTF-8"?>
+      <plist version="1.0"><dict>
+        <key>CFBundleExecutable</key><string>#{name}</string>
+        <key>CFBundleIdentifier</key><string>test.#{name}</string>
+      </dict></plist>
+    PLIST
+    entitlements = File.join(directory, "#{name}.entitlements")
+    File.write(entitlements, <<~PLIST)
+      <?xml version="1.0" encoding="UTF-8"?>
+      <plist version="1.0"><dict>
+        <key>com.apple.security.application-groups</key>
+        <array>#{groups.map { |group| "<string>#{group}</string>" }.join}</array>
+        <key>keychain-access-groups</key>
+        <array>#{keychain_groups.map { |group| "<string>#{group}</string>" }.join}</array>
+      </dict></plist>
+    PLIST
+    output, status = Open3.capture2e('codesign', '--force', '--sign', '-', '--entitlements', entitlements, bundle)
+    assert status.success?, output
+  end
+
+  def test_signed_app_must_carry_its_keychain_group
+    group = 'group.org.mytonwallet.app.keychain'
+    signed_ipa(app_groups: ['group.org.mytonwallet.app', group], widget_groups: ['group.org.mytonwallet.app']) do |ipa|
+      verify_keychain_entitlements!(ipa, 'org.mytonwallet.app')
+      error = assert_raises(RuntimeError) { verify_keychain_entitlements!(ipa, 'io.gramwallet.app') }
+      assert_includes error.message, 'group.io.gramwallet.app.keychain'
+    end
+    signed_ipa(app_groups: ['group.org.mytonwallet.app'], widget_groups: []) do |ipa|
+      error = assert_raises(RuntimeError) { verify_keychain_entitlements!(ipa, 'org.mytonwallet.app') }
+      assert_includes error.message, group
+    end
+  end
+
+  def test_signed_extension_must_stay_out_of_the_keychain_group
+    group = 'group.org.mytonwallet.app.keychain'
+    signed_ipa(app_groups: [group], widget_groups: [group]) do |ipa|
+      error = assert_raises(RuntimeError) { verify_keychain_entitlements!(ipa, 'org.mytonwallet.app') }
+      assert_includes error.message, 'Widget.appex'
+    end
+    signed_ipa(app_groups: [group], widget_groups: [], widget_keychain_groups: [group]) do |ipa|
+      error = assert_raises(RuntimeError) { verify_keychain_entitlements!(ipa, 'org.mytonwallet.app') }
+      assert_includes error.message, 'Widget.appex'
+    end
+  end
+
+  def test_signed_app_must_stay_out_of_other_apps_keychain_groups
+    gram = 'group.io.gramwallet.app.keychain'
+    signed_ipa(app_groups: ['group.org.mytonwallet.app.keychain', gram], widget_groups: []) do |ipa|
+      error = assert_raises(RuntimeError) { verify_keychain_entitlements!(ipa, 'org.mytonwallet.app') }
+      assert_includes error.message, gram
+    end
+  end
+
+  def test_unknown_app_has_no_keychain_group_to_pass_with
+    assert_raises(RuntimeError) { verify_keychain_entitlements!('unused.ipa', 'org.example.unknown') }
   end
 
   def test_upload_from_linux_only_when_flag_is_true

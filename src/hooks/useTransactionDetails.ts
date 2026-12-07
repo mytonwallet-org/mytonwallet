@@ -5,12 +5,12 @@ import type { Account, SavedAddress } from '../global/types';
 
 import { getIsActivityWithHash, getTransactionAmountDisplayMode, parseTxId } from '../util/activities';
 import { getLocalAddressName } from '../util/getLocalAddressName';
-import { getChainBySlug, getNativeToken } from '../util/tokens';
+import { getChainByTokenId, getNativeToken } from '../util/tokens';
 import { getExplorerTransactionUrl } from '../util/url';
 
 interface UseTransactionDetailsOptions {
   transaction?: ApiTransactionActivity;
-  tokensBySlug?: Record<string, ApiTokenWithPrice>;
+  tokensByTokenId?: Record<string, ApiTokenWithPrice>;
   nftsByAddress?: Record<string, ApiNft>;
   accounts?: Record<string, Account>;
   savedAddresses?: SavedAddress[];
@@ -21,7 +21,7 @@ interface UseTransactionDetailsOptions {
 
 export default function useTransactionDetails({
   transaction,
-  tokensBySlug,
+  tokensByTokenId,
   nftsByAddress,
   accounts,
   savedAddresses,
@@ -38,13 +38,13 @@ export default function useTransactionDetails({
     id,
     traceId,
     isIncoming,
-    slug,
+    tokenId,
     nft,
     status,
   } = transaction || {};
 
-  const token = slug ? tokensBySlug?.[slug] : undefined;
-  const chain = token?.chain ?? (slug ? getChainBySlug(slug) : undefined);
+  const token = tokenId ? tokensByTokenId?.[tokenId] : undefined;
+  const chain = token?.chain ?? (tokenId ? getChainByTokenId(tokenId) : undefined);
   const nativeToken = chain ? getNativeToken(chain) : undefined;
   const address = isIncoming ? fromAddress : toAddress;
   const isActivityWithHash = Boolean(transaction && getIsActivityWithHash(transaction));
@@ -77,7 +77,7 @@ export default function useTransactionDetails({
     fee,
     id,
     isIncoming,
-    slug,
+    tokenId,
     nft,
     status,
     token,

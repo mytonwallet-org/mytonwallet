@@ -127,7 +127,7 @@ public class NftsVC: WViewController, WSegmentedControllerContent, Sendable, UIA
         }
         return .init(
             expirationDays: expirationDays,
-            canRenew: !account.isView
+            canRenew: account.supportsSend
         )
     }
 
@@ -738,7 +738,7 @@ extension NftsVC: ReorderableCollectionViewControllerDelegate {
         guard let row = dataSource?.itemIdentifier(for: indexPath) else { return nil }
         guard case .nft(let nftId) = row.value, let displayNft = displayNfts?[nftId] else { return nil }
         
-        MtwCardImagePreloader.preload(displayNft.nft)
+        MwCardImagePreloader.preload(displayNft.nft)
         let menu = UIContextMenuConfiguration(identifier: indexPath as NSCopying, previewProvider: nil) { _ in
             return self.makeNftCellMenu(displayNft: displayNft)
         }
@@ -770,12 +770,12 @@ extension NftsVC: ReorderableCollectionViewControllerDelegate {
                 let isCurrent = mtwCardId == accountSettings.backgroundNft?.metadata?.mtwCardId
                 if isCurrent {
                     items += UIAction(title: lang("Reset Card"), image: UIImage(systemName: "xmark.rectangle")) { _ in
-                        log.info("cardBackground.uiReset source=nftsMenu accountId=\(accountId, .public) nftAddress=\(nft.address, .public) nftChain=\(nft.chain.rawValue, .public) nftMtwId=\(mtwCardId)")
+                        log.info("cardBackground.uiReset source=nftsMenu accountId=\(accountId, .public) nftAddress=\(nft.address, .public) nftChain=\(nft.chain.rawValue, .public) nftMwId=\(mtwCardId)")
                         accountSettings.setBackgroundNft(nil)
                     }
                 } else {
                     items += UIAction(title: lang("Install Card"), image: .airBundle("MenuInstallCard26")) { _ in
-                        log.info("cardBackground.uiInstall source=nftsMenu accountId=\(accountId, .public) nftAddress=\(nft.address, .public) nftChain=\(nft.chain.rawValue, .public) nftMtwId=\(mtwCardId)")
+                        log.info("cardBackground.uiInstall source=nftsMenu accountId=\(accountId, .public) nftAddress=\(nft.address, .public) nftChain=\(nft.chain.rawValue, .public) nftMwId=\(mtwCardId)")
                         accountSettings.setBackgroundNft(nft)
                         accountSettings.setAccentColorNft(nft)
                     }
@@ -807,7 +807,7 @@ extension NftsVC: ReorderableCollectionViewControllerDelegate {
                     }
                 }
             }
-            if !account.isView, nft.isRenewableDns, domains.expirationByAddress[nft.address] != nil {
+            if account.supportsSend, nft.isRenewableDns, domains.expirationByAddress[nft.address] != nil {
                 items += UIAction(title: lang("Renew"), image: .airBundle("MenuRenew26")) { _ in
                     AppActions.showRenewDomain(accountSource: .accountId(accountId), nftsToRenew: [nft.address])
                 }
@@ -1108,7 +1108,7 @@ extension NftsVC {
     }
 
     private var shouldShowRenewalWarning: Bool {
-        guard !account.isView else {
+        guard account.supportsSend else {
             return false
         }
 

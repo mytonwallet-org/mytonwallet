@@ -66,6 +66,8 @@ public struct WalletCoreData {
         case rawBalancesChanged(accountId: String)
         case assetsAndActivityDataUpdated
         case hideTinyTransfersChanged
+        /// Rows already drawn may read differently while their activities stay the same, as an add-on learns more
+        case activityTitlesChanged
         case hideUnverifiedNftsChanged
         case hideNoCostTokensChanged
         case homeActivityVisibleItemsLimitChanged
@@ -118,6 +120,8 @@ public struct WalletCoreData {
         case updatePerpsPositionsUnavailable(ApiUpdate.UpdatePerpsPositionsUnavailable)
         case updatePerpsAssets(ApiUpdate.UpdatePerpsAssets)
         case perpsOperationUpdated(ApiUpdate.PerpsOperationUpdated)
+        case updateOperations(ApiUpdate.UpdateOperations)
+        case addonUpdate(any Sendable)
         case updateCurrencyRates(ApiUpdate.UpdateCurrencyRates)
         case updateStaking(ApiUpdate.UpdateStaking)
         case updateSwapTokens(ApiUpdate.UpdateSwapTokens)
@@ -251,7 +255,10 @@ public struct WalletCoreData {
         let accountIds = Set(AccountStore.accountsById.keys)
         log.info("AccountStore loaded \(accountIds.count) accounts")
         StartupTrace.mark("walletCoreData.accountStore.ready", details: "accounts=\(accountIds.count)")
-        await PerpsStore.shared.loadFromCache(accountIds: accountIds)
+        async let perpsRestore: Void = PerpsStore.shared.loadFromCache(accountIds: accountIds)
+        async let addonsRestore: Void = WalletCoreAddons.restoreCaches(accountIds: accountIds)
+        _ = await (perpsRestore, addonsRestore)
+        StartupTrace.mark("walletCoreData.displayCaches.ready")
         await AccountSettingsStore.liveValue.use(db: db)
         StartupTrace.mark("walletCoreData.accountSettings.ready")
         await AccountConfigStore.liveValue.use()
@@ -259,12 +266,19 @@ public struct WalletCoreData {
         didSucceed = true
     }
 
-    @MainActor public static func startDeferred(db: any DatabaseWriter) async {
+    @MainActor public static func startDeferred(db: any DatabaseWriter) async throws {
         guard hasStartedMinimal else { return }
         guard !hasStartedRemaining else { return }
         hasStartedRemaining = true
         StartupTrace.beginInterval("walletCoreData.startDeferred")
         StartupTrace.mark("walletCoreData.startDeferred.begin")
+        do {
+            try await discardLegacyTokenCaches(db: db)
+        } catch {
+            hasStartedRemaining = false
+            StartupTrace.endInterval("walletCoreData.startDeferred", details: "result=failed")
+            throw error
+        }
         let accountIds = Set(AccountStore.accountsById.keys)
         await runDeferredStartupStep("activityStore") {
             await ActivityStore.use(db: db)
@@ -273,7 +287,7 @@ public struct WalletCoreData {
             await SavedAddressesStore.liveValue.use(db: db)
         }
         await runDeferredStartupStep("tokenStore") {
-            TokenStore.loadFromCache()
+            await TokenStore.start()
         }
         await runDeferredStartupStep("assetsAndActivity") {
             await AssetsAndActivityDataStore.use(db: db)

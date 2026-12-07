@@ -1027,6 +1027,11 @@ export async function submitOnchainSwapTransfer(
   }
 
   if (transaction && JSON.parse(transaction).provider === 'layerzero') {
+    // A VT transfer is signed without a paymaster, so a gasless fee would hide the native coin it spends
+    if (isGasless) {
+      return { error: ApiTransactionError.UnsuccesfulTransfer };
+    }
+
     return submitVtTransfer(chain, network, options, historyAddress, onUpdate);
   }
 
@@ -1045,11 +1050,14 @@ export async function submitOnchainSwapTransfer(
 
     let txHash: string;
 
-    const intent = evmSwapIntents.get(`${accountId}:${swapId}`);
+    const builtIntent = evmSwapIntents.get(`${accountId}:${swapId}`);
 
-    if (!intent) {
+    if (!builtIntent) {
       throw new EvmSwapBindingError('Swap was not built in this session');
     }
+
+    // A paymaster pays gas only, and a gasless fee shows no native part, so a gasless swap sends no native value
+    const intent = isGasless ? { ...builtIntent, maxNativeFee: 0n } : builtIntent;
 
     if (transactionRequest) {
       if (normalizeAddress(transactionRequest.from) !== normalizeAddress(address)) {

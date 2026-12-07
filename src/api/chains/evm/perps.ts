@@ -22,7 +22,7 @@ import { parseAccountId } from '../../../util/account';
 import { logDebugError } from '../../../util/logs';
 import { getEvmProvider } from './util/client';
 import {
-  buildPerpsCctpDepositTx,
+  HYPERLIQUID_BRIDGE_CHAIN_ID,
   PERPS_CCTP_DEPOSIT_CHAIN,
   PERPS_CCTP_EXTENSION_ADDRESS,
 } from '../../common/perps';
@@ -341,4 +341,80 @@ export async function submitPerpsCctpDepositTransfer(
 
     return { error: ApiTransactionError.UnsuccesfulTransfer };
   }
+}
+
+const cctpExtensionInterface = new Interface([
+  `function batchDepositForBurnWithAuth(
+    (
+      uint256 amount,
+      uint256 authValidAfter,
+      uint256 authValidBefore,
+      bytes32 authNonce,
+      uint8 v,
+      bytes32 r,
+      bytes32 s
+    ) _receiveWithAuthorizationData,
+    (
+      uint256 amount,
+      uint32 destinationDomain,
+      bytes32 mintRecipient,
+      bytes32 destinationCaller,
+      uint256 maxFee,
+      uint32 minFinalityThreshold,
+      bytes hookData
+    ) _depositForBurnData
+  )`,
+]);
+
+type CctpPermitValues = {
+  value: string | number;
+  validAfter: string | number;
+  validBefore: string | number;
+  nonce: string;
+};
+
+/**
+ * Encode CctpExtension.batchDepositForBurnWithAuth after signTypedData(deposit.permitData).
+ * Fills `deposit.swap.data` before the client EIP-7702-batches `[swap]`.
+ */
+function buildPerpsCctpDepositTx(params: {
+  from: string;
+  deposit: ApiPerpsCctpDeposit;
+  permitSignature: ApiPerpsExchangeSignature;
+}): ApiEvmSwapTransactionRequest {
+  const { deposit, from, permitSignature } = params;
+
+  if (permitSignature.v !== 27 && permitSignature.v !== 28) {
+    throw new Error('Permit signature v must be 27 or 28');
+  }
+
+  const permitValues = deposit.permitData.values as CctpPermitValues;
+  const { burnCall } = deposit;
+
+  return {
+    from,
+    to: PERPS_CCTP_EXTENSION_ADDRESS,
+    value: '0',
+    chainId: HYPERLIQUID_BRIDGE_CHAIN_ID,
+    data: cctpExtensionInterface.encodeFunctionData('batchDepositForBurnWithAuth', [
+      {
+        amount: BigInt(String(permitValues.value)),
+        authValidAfter: BigInt(String(permitValues.validAfter)),
+        authValidBefore: BigInt(String(permitValues.validBefore)),
+        authNonce: permitValues.nonce,
+        v: permitSignature.v,
+        r: permitSignature.r,
+        s: permitSignature.s,
+      },
+      {
+        amount: BigInt(burnCall.amount),
+        destinationDomain: burnCall.destinationDomain,
+        mintRecipient: burnCall.mintRecipient,
+        destinationCaller: burnCall.destinationCaller,
+        maxFee: BigInt(burnCall.maxFee),
+        minFinalityThreshold: burnCall.minFinalityThreshold,
+        hookData: burnCall.hookData,
+      },
+    ]),
+  };
 }

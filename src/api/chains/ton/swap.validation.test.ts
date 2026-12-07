@@ -4,6 +4,7 @@ import type { ApiAccountWithChain, ApiSwapBuildTransactionRequest } from '../../
 import type { TonTransferParams } from './types';
 
 import { DIESEL_ADDRESSES, SWAP_FEE_ADDRESS, SWAP_FEE_ADDRESSES } from '../../../config';
+import { buildTokenId } from '../../../util/tokenId';
 import { OpCode } from './constants';
 import { validateDexSwapTransfers } from './swap';
 import { getContractInfo } from './wallet';
@@ -27,8 +28,9 @@ const ACCOUNT = {
 
 function buildRequest(overrides: Partial<ApiSwapBuildTransactionRequest> = {}): ApiSwapBuildTransactionRequest {
   return {
-    from: 'TON',
-    to: URANUS_MEME_ADDRESS,
+    // The real request shape: `buildSwapBuildRequest` names both assets by token ID
+    from: 'ton:native',
+    to: buildTokenId('ton', URANUS_MEME_ADDRESS),
     fromAmount: '1',
     fromAddress: USER_ADDRESS,
     toAmount: '1',

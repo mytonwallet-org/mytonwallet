@@ -6,8 +6,8 @@ import type { AlchemyAssetChange } from './types';
 
 import { getChainConfig } from '../../../util/chain';
 import { fetchJson } from '../../../util/fetch';
-import { getTokenBySlug } from '../../common/tokens';
-import { buildTokenSlug } from '../../methods';
+import { buildTokenId } from '../../../util/tokenId';
+import { getTokenById } from '../../common/tokens';
 import { parseTransactionForPreview } from './emulation';
 
 jest.mock('../../../util/fetch', () => ({ fetchJson: jest.fn() }));
@@ -16,10 +16,7 @@ jest.mock('./util/client', () => ({ getEvmProvider: jest.fn() }));
 jest.mock('../../common/helpers', () => ({ updateActivityMetadata: (activity: unknown) => activity }));
 jest.mock('../../common/tokens', () => ({
   ...jest.requireActual('../../common/tokens'),
-  getTokenBySlug: jest.fn(),
-}));
-jest.mock('../../methods', () => ({
-  buildTokenSlug: jest.requireActual('../../common/tokens').buildTokenSlug,
+  getTokenById: jest.fn(),
 }));
 
 const WALLET = getAddress('0x11a43b91414b2c7083888d8f4e963988ddee12a3');
@@ -28,8 +25,8 @@ const USDC = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48';
 const ETH_AMOUNT = 2_000_000_000_000_000n;
 const USDC_AMOUNT = 5_400_000n;
 const NETWORK_FEE = 160_000n * 1_000_000_000n;
-const nativeSlug = getChainConfig('ethereum').nativeToken.slug;
-const usdcSlug = buildTokenSlug('ethereum', USDC);
+const nativeTokenId = getChainConfig('ethereum').nativeToken.tokenId;
+const usdcTokenId = buildTokenId('ethereum', USDC);
 
 function change(overrides: Partial<AlchemyAssetChange['changes'][number]> = {}): AlchemyAssetChange['changes'][number] {
   return {
@@ -55,7 +52,7 @@ function simulation(changes: AlchemyAssetChange['changes']): AlchemyAssetChange 
 
 beforeEach(() => {
   jest.clearAllMocks();
-  jest.mocked(getTokenBySlug).mockReturnValue({ slug: usdcSlug, decimals: 6 } as never);
+  jest.mocked(getTokenById).mockReturnValue({ tokenId: usdcTokenId, decimals: 6 } as never);
 });
 
 describe('EVM preview network fees', () => {
@@ -69,7 +66,7 @@ describe('EVM preview network fees', () => {
 
     expect(result.transfers[0].isDangerous).toBe(false);
     expect(result.emulation?.activities).toEqual([
-      expect.objectContaining({ kind: 'transaction', amount: -ETH_AMOUNT, slug: nativeSlug, fee: NETWORK_FEE }),
+      expect.objectContaining({ kind: 'transaction', amount: -ETH_AMOUNT, tokenId: nativeTokenId, fee: NETWORK_FEE }),
     ]);
     expect(result.emulation?.realFee).toBe(NETWORK_FEE);
   });
@@ -91,7 +88,7 @@ describe('EVM preview network fees', () => {
     expect(result.emulation?.realFee).toBe(NETWORK_FEE);
     expect(result.emulation?.activities).toEqual([
       expect.objectContaining({
-        kind: 'swap', from: nativeSlug, to: usdcSlug, networkFee: '0.00016', transactionIds: {},
+        kind: 'swap', from: nativeTokenId, to: usdcTokenId, networkFee: '0.00016', transactionIds: {},
       }),
     ]);
   });

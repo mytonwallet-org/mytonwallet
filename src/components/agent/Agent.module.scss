@@ -2,7 +2,11 @@
 
 @use "../../styles/mixins";
 
+@use "../../styles/scssVariables" as v;
+
 @use "agentBubble";
+
+@use "agentField";
 
 @use "agentHeader";
 
@@ -18,6 +22,7 @@ $lastAnswerLineSpace: math.max(
   agentBubble.$paddingBlock + agentBubble.$mobileLineHeight,
   agentBubble.$incomingMinHeight - agentBubble.$paddingBlock
 );
+$searchCircleLineHeight: agentField.$barInset + v.$homeToolbarHeight + 0.5rem;
 
 .root {
   @include agentHeader.variables;
@@ -42,6 +47,40 @@ $lastAnswerLineSpace: math.max(
 // More specific selector to override the background of the app slide
 .runtimeRoot.runtimeRoot {
   background-color: var(--agent-background);
+}
+
+// In the wide layout News's feed, and a discussion over it, are a card of their own on the window's background
+.runtimeRoot.runtimeRootNews {
+  @include mixins.respond-above(xs) {
+    background-color: transparent;
+  }
+}
+
+// The same spinner stays on screen through the chunk load and the consent check.
+.runtimeLoading {
+  position: absolute;
+  inset: 0;
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  width: 100%;
+  height: 100%;
+
+  background-color: var(--agent-background);
+
+  @include agentSurface.card-corners;
+}
+
+.runtimeLoadingSpinner {
+  animation: runtime-loading-appear 200ms 400ms backwards;
+}
+
+@keyframes runtime-loading-appear {
+  from {
+    opacity: 0;
+  }
 }
 
 // Positioned, so that it lies over the loading bubbles that come before it
@@ -93,54 +132,10 @@ $lastAnswerLineSpace: math.max(
   :global(html.with-bottombar) & {
     padding-bottom: calc(1rem + var(--bottombar-height));
   }
-}
 
-// The backdrop that the header and what is attached under it share, so the two blur as one bar. The chat sets
-// `--agent-header-accessory-height` as it attaches something.
-.headerBackdrop {
-  pointer-events: none;
-
-  position: absolute;
-  z-index: 3;
-  top: 0;
-  inset-inline-start: 0;
-
-  width: 100%;
-  height: calc(var(--header-padding-top) + var(--header-title-height) + var(--agent-header-accessory-height));
-
-  background-color: var(--agent-background);
-  backdrop-filter: blur(2.5rem);
-  box-shadow: 0 0.025rem 0 0 var(--color-separator-tab-bar);
-
-  @include mixins.transition(background-color 300ms);
-
-  &:global(.is-scrolled) {
-    @supports (backdrop-filter: saturate(180%) blur(20px)) {
-      background-color: var(--agent-background-blur);
-    }
+  :global(html.with-landscape-search-circle) & {
+    padding-bottom: $searchCircleLineHeight;
   }
-
-  @include mixins.respond-above(xs) {
-    box-shadow: 0 0.025rem 0 0 var(--color-separator);
-  }
-}
-
-// What is attached under the header, which stacks on the backdrop they share
-.headerAccessory {
-  position: absolute;
-  z-index: 3;
-  top: calc(var(--header-padding-top) + var(--header-title-height));
-  inset-inline-start: 0;
-
-  display: flex;
-  flex-direction: column;
-
-  width: 100%;
-  height: var(--agent-header-accessory-height);
-}
-
-.messagesUnderHeaderAccessory {
-  padding-top: calc(var(--agent-messages-padding-top) + var(--agent-header-accessory-height));
 }
 
 .messagesOverPlaceholder {
@@ -152,7 +147,7 @@ $lastAnswerLineSpace: math.max(
 }
 
 // A pinned question stays at the top of a short history: its reserve, which ends the list after the messages under
-// its answer, takes the place the spacer would fill
+// its answer, takes the place the spacer would fill. A discussion's post stays at the top until the first question.
 .spacerHeld {
   flex-grow: 0;
 }
@@ -259,7 +254,7 @@ $lastAnswerLineSpace: math.max(
 
 // Without a field, in the microphone's place
 .scrollToBottomWithoutComposer {
-  bottom: 1.25rem;
+  bottom: agentField.$barInset;
 
   :global(html.with-bottombar) & {
     bottom: calc(0.75rem + var(--bottombar-height));
@@ -285,6 +280,11 @@ $lastAnswerLineSpace: math.max(
   :global(html.with-bottombar) & {
     display: block;
   }
+
+  :global(html.with-landscape-search-circle) & {
+    display: block;
+    height: $searchCircleLineHeight;
+  }
 }
 
 // A date line's element holds the line and, while its menu is open on a phone, the tint under it
@@ -293,52 +293,18 @@ $lastAnswerLineSpace: math.max(
   margin-top: 0.625rem;
 }
 
-// A day's line in the news feed stays at the top over the day's posts as they scroll under it, once the feed has been
-// scrolled, 6 px under the header as the capsule on iOS stays. There it fades away once the feed has rested for a
-// second, and it comes back as the feed scrolls again. In the list it stands 14 px from the post above it, as far as
-// the post below it starts under it and as the posts stand apart.
-.dateLineDayHeader {
-  margin-top: 0.875rem;
-}
-
-// A sticky inset counts from the list's content edge, which the list's top padding keeps 16 px under the header
-.messagesStickyDates .dateLineDayHeader {
-  position: sticky;
-  z-index: 1;
-  top: -0.625rem;
-}
-
-.messagesStickyDates:not(.messagesScrolling) .dateSeparatorStuck {
-  pointer-events: none;
-  opacity: 0;
-}
-
-// The day in bold, then the time
+// The day in bold, then the time. On a desktop the capsule takes the size and the colors of the activities' dates.
 .dateSeparator {
-  unicode-bidi: plaintext;
-
-  padding: 0.25rem 0.5rem;
   border-radius: 6.25rem;
-
-  font-size: 0.875rem;
   font-weight: 500;
-  line-height: 1.125rem;
-  // Dates read in the text's own colour on every platform and theme
-  color: var(--color-black);
   white-space: nowrap;
 
-  background: var(--agent-bubble-background);
-}
+  @include agentBubble.service-line;
 
-// A day's capsule in the news feed is a little see-through over a blur of the posts that scroll under it, as on iOS. The
-// capsule fades rather than its line: a line part way through its fade would keep what lies under it from the blur.
-.dateSeparatorDayHeader {
-  backdrop-filter: blur(1.25rem);
-
-  @include mixins.transition(opacity 300ms ease);
-
-  @supports (color: color-mix(in srgb, red 80%, transparent)) {
-    background: color-mix(in srgb, var(--color-activity-gray-background) 80%, transparent);
+  @include mixins.is-not-mobile() {
+    padding-inline: 0.5625rem;
+    font-size: 0.75rem;
+    background: var(--color-activity-gray-background);
   }
 }
 

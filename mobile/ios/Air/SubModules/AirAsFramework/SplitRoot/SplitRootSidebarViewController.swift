@@ -78,7 +78,9 @@ final class SplitRootSidebarViewController: WViewController, WalletCoreData.Even
         observe { [weak self] in
             guard let self else { return }
             let accountId = updateStatusAccountContext.accountId
-            let bannersAccountId = updateStatusAccountContext.config.banners.home.isEmpty ? nil : accountId
+            let hasRecovery = updateStatusAccountContext.account.type == .mnemonic
+                && updateStatusAccountContext.account.getChainInfo(chain: .ton)?.mfaRecovery?.isRunning == true
+            let bannersAccountId = hasRecovery || !updateStatusAccountContext.config.banners.home.isEmpty ? accountId : nil
             let multisigWarningAccountId = updateStatusAccountContext.account.byChain.values.contains { $0.isMultisig == true } ? accountId : nil
             guard self.bannersAccountId != bannersAccountId || self.multisigWarningAccountId != multisigWarningAccountId else { return }
             self.bannersAccountId = bannersAccountId

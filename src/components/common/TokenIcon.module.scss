@@ -117,6 +117,14 @@
   background-color: #000;
 }
 
+.image {
+  @include mixins.transition(opacity 0.3s ease);
+}
+
+.loading {
+  opacity: 0;
+}
+
 .fallbackIcon {
   display: flex;
   align-items: center;

@@ -1,5 +1,5 @@
 import type {
-  ApiBalanceBySlug,
+  ApiBalanceByTokenId,
   ApiBaseCurrency,
   ApiChain,
   ApiCurrencyRates,
@@ -10,6 +10,7 @@ import type { AccountSettings, AccountState, GlobalState, UserToken } from '../t
 import { MYCOIN_MAINNET, MYCOIN_TESTNET, TONCOIN } from '../../config';
 import { calculateTokenPrice } from '../../util/calculatePrice';
 import { toBig } from '../../util/decimals';
+import { sortByLocaleKeys } from '../../util/iteratees';
 import memoize from '../../util/memoize';
 import { round } from '../../util/round';
 import { buildTokenVisibilityOptions, getIsTokenDisabled, sortTokens } from '../../util/tokens';
@@ -21,7 +22,7 @@ import {
   selectCurrentAccountState,
 } from './accounts';
 
-const EMPTY_BALANCES: ApiBalanceBySlug = {};
+const EMPTY_BALANCES: ApiBalanceByTokenId = {};
 
 // The order `selectSortedTokenInfo` produced last. It depends on names and symbols alone, and every price tick
 // replaces the whole `tokenInfo`, so re-sorting thousands of tokens with `localeCompare` costs far more than
@@ -39,26 +40,26 @@ export function getHasConfirmedActivities(activities: AccountState['activities']
 // tokens the account holds are compared here, and when they are the same, the previous `tokenInfo` is returned.
 // The account selectors then get the same argument and reuse their cached result.
 export const selectAccountTokenInfoMemoizedFor = withCache((_accountId: string) => {
-  let lastBalancesBySlug: ApiBalanceBySlug | undefined;
+  let lastBalancesByTokenId: ApiBalanceByTokenId | undefined;
   let lastTokenInfo: GlobalState['tokenInfo'] | undefined;
 
-  return (balancesBySlug: ApiBalanceBySlug | undefined, tokenInfo: GlobalState['tokenInfo']) => {
+  return (balancesByTokenId: ApiBalanceByTokenId | undefined, tokenInfo: GlobalState['tokenInfo']) => {
     if (
       lastTokenInfo
-      && lastBalancesBySlug === balancesBySlug
-      && getIsTokenInfoSliceSame(balancesBySlug, lastTokenInfo, tokenInfo)
+      && lastBalancesByTokenId === balancesByTokenId
+      && getIsTokenInfoSliceSame(balancesByTokenId, lastTokenInfo, tokenInfo)
     ) {
       return lastTokenInfo;
     }
 
-    lastBalancesBySlug = balancesBySlug;
+    lastBalancesByTokenId = balancesByTokenId;
     lastTokenInfo = tokenInfo;
     return tokenInfo;
   };
 });
 
 export const selectAccountTokensMemoizedFor = withCache((accountId: string) => memoize((
-  balancesBySlug: ApiBalanceBySlug,
+  balancesByTokenId: ApiBalanceByTokenId,
   tokenInfo: GlobalState['tokenInfo'],
   accountSettings: AccountSettings = {},
   areTokensWithNoCostHidden: boolean = false,
@@ -66,17 +67,17 @@ export const selectAccountTokensMemoizedFor = withCache((accountId: string) => m
   currencyRates: ApiCurrencyRates,
   hasActivities: boolean = false,
 ) => {
-  const tokensBySlug = tokenInfo.bySlug;
+  const tokensByTokenId = tokenInfo.byTokenId;
   const visibility = buildTokenVisibilityOptions(
-    accountId, balancesBySlug, tokensBySlug, accountSettings, areTokensWithNoCostHidden, hasActivities,
+    accountId, balancesByTokenId, tokensByTokenId, accountSettings, areTokensWithNoCostHidden, hasActivities,
   );
-  const pinnedSlugs = accountSettings.pinnedSlugs ?? [];
+  const pinnedItemIds = accountSettings.pinnedItemIds ?? [];
 
   const tokens = Object
-    .entries(balancesBySlug)
-    .filter(([slug]) => (slug in tokensBySlug && !accountSettings.deletedSlugs?.includes(slug)))
-    .map(([slug, balance]): UserToken => {
-      const token = tokensBySlug[slug];
+    .entries(balancesByTokenId)
+    .filter(([tokenId]) => (tokenId in tokensByTokenId && !accountSettings.deletedTokenIds?.includes(tokenId)))
+    .map(([tokenId, balance]): UserToken => {
+      const token = tokensByTokenId[tokenId];
       const {
         symbol, name, localizedName, image, decimals, precision, cmcSlug, color, chain, tokenAddress, codeHash,
         type, label, keywords, percentChange24h = 0, priceUsd,
@@ -91,7 +92,7 @@ export const selectAccountTokensMemoizedFor = withCache((accountId: string) => m
       return {
         chain,
         symbol,
-        slug,
+        tokenId,
         amount: balance,
         name,
         localizedName,
@@ -101,7 +102,8 @@ export const selectAccountTokensMemoizedFor = withCache((accountId: string) => m
         decimals,
         precision,
         change24h: round(percentChange24h / 100, 4),
-        isDisabled: getIsTokenDisabled(slug, balance, token, visibility),
+        percentChange24h,
+        isDisabled: getIsTokenDisabled(tokenId, balance, token, visibility),
         cmcSlug,
         totalValue,
         color,
@@ -113,7 +115,7 @@ export const selectAccountTokensMemoizedFor = withCache((accountId: string) => m
       };
     });
 
-  return sortTokens(tokens, pinnedSlugs);
+  return sortTokens(tokens, pinnedItemIds);
 }));
 
 export function selectCurrentAccountTokens(global: GlobalState) {
@@ -121,26 +123,26 @@ export function selectCurrentAccountTokens(global: GlobalState) {
   return accountId ? selectAccountTokens(global, accountId) : undefined;
 }
 
-export function selectCurrentAccountTokenBalance(global: GlobalState, slug: string) {
-  return selectCurrentAccountState(global)?.balances?.bySlug[slug] ?? 0n;
+export function selectCurrentAccountTokenBalance(global: GlobalState, tokenId: string) {
+  return selectCurrentAccountState(global)?.balances?.byTokenId[tokenId] ?? 0n;
 }
 
 export function selectCurrentToncoinBalance(global: GlobalState) {
-  return selectCurrentAccountTokenBalance(global, TONCOIN.slug);
+  return selectCurrentAccountTokenBalance(global, TONCOIN.tokenId);
 }
 
 export function selectAccountTokens(global: GlobalState, accountId: string) {
   const accountState = selectAccountState(global, accountId);
-  const balancesBySlug = accountState?.balances?.bySlug;
-  if (!balancesBySlug || !global.tokenInfo) {
+  const balancesByTokenId = accountState?.balances?.byTokenId;
+  if (!balancesByTokenId || !global.tokenInfo) {
     return undefined;
   }
 
   const accountSettings = selectAccountSettings(global, accountId);
   const { areTokensWithNoCostHidden, baseCurrency } = global.settings;
   return selectAccountTokensMemoizedFor(accountId)(
-    balancesBySlug,
-    selectAccountTokenInfoMemoizedFor(accountId)(balancesBySlug, global.tokenInfo),
+    balancesByTokenId,
+    selectAccountTokenInfoMemoizedFor(accountId)(balancesByTokenId, global.tokenInfo),
     accountSettings,
     areTokensWithNoCostHidden,
     baseCurrency,
@@ -149,66 +151,66 @@ export function selectAccountTokens(global: GlobalState, accountId: string) {
   );
 }
 
-export function selectAccountTokenBySlug(global: GlobalState, slug: string) {
+export function selectAccountTokenByTokenId(global: GlobalState, tokenId: string) {
   const accountTokens = selectCurrentAccountTokens(global);
-  return accountTokens?.find((token) => token.slug === slug);
+  return accountTokens?.find((token) => token.tokenId === tokenId);
 }
 
-export function selectToken(global: GlobalState, slug: string) {
-  return global.tokenInfo.bySlug[slug];
+export function selectToken(global: GlobalState, tokenId: string) {
+  return global.tokenInfo.byTokenId[tokenId];
 }
 
-export function selectTokenDetails(global: GlobalState, slug: string) {
-  const details = global.tokenDetails.bySlug[slug];
+export function selectTokenDetails(global: GlobalState, tokenId: string) {
+  const details = global.tokenDetails.byTokenId[tokenId];
   // The description comes localized, so the details in another language stay hidden until they load in the current one
   return details?.langCode === global.settings.langCode ? details : undefined;
 }
 
-export const selectUserTokenMemoized = memoize((global: GlobalState, slug: string): UserToken | undefined => {
-  const apiToken = selectToken(global, slug);
+const buildUserTokenMemoized = memoize(buildUserTokenFromTokenInfo);
+
+export function selectUserTokenMemoized(global: GlobalState, tokenId: string): UserToken | undefined {
+  const apiToken = selectToken(global, tokenId);
   if (!apiToken) return undefined;
 
-  const amount = selectCurrentAccountTokenBalance(global, slug);
-
-  return buildUserTokenFromTokenInfo(
+  return buildUserTokenMemoized(
     apiToken,
-    amount,
+    selectCurrentAccountTokenBalance(global, tokenId),
     global.settings.baseCurrency,
     global.currencyRates,
   );
-});
+}
 
 const selectTokenInfoUserTokensMemoized = memoize((
-  tokensBySlug: GlobalState['tokenInfo']['bySlug'],
-  balancesBySlug: ApiBalanceBySlug,
+  tokensByTokenId: GlobalState['tokenInfo']['byTokenId'],
+  balancesByTokenId: ApiBalanceByTokenId,
   baseCurrency: ApiBaseCurrency,
   currencyRates: ApiCurrencyRates,
 ): UserToken[] => {
-  return selectSortedTokenInfo(tokensBySlug)
+  return selectSortedTokenInfo(tokensByTokenId)
     .map((token) => buildUserTokenFromTokenInfo(
       token,
-      balancesBySlug[token.slug] ?? 0n,
+      balancesByTokenId[token.tokenId] ?? 0n,
       baseCurrency,
       currencyRates,
     ));
 });
 
-function selectSortedTokenInfo(tokensBySlug: GlobalState['tokenInfo']['bySlug']) {
-  const reused = lastSortedTokenInfo && reuseTokenInfoOrder(lastSortedTokenInfo, tokensBySlug);
-  lastSortedTokenInfo = reused ?? Object.values(tokensBySlug).sort(compareTokenInfo);
+function selectSortedTokenInfo(tokensByTokenId: GlobalState['tokenInfo']['byTokenId']) {
+  const reused = lastSortedTokenInfo && reuseTokenInfoOrder(lastSortedTokenInfo, tokensByTokenId);
+  lastSortedTokenInfo = reused ?? sortByLocaleKeys(Object.values(tokensByTokenId), getTokenInfoSortKeys);
 
   return lastSortedTokenInfo;
 }
 
 /** The previous order filled with the current token objects, or undefined once a token is added, removed or renamed */
-function reuseTokenInfoOrder(sorted: ApiTokenWithPrice[], tokensBySlug: GlobalState['tokenInfo']['bySlug']) {
-  if (sorted.length !== Object.keys(tokensBySlug).length) return undefined;
+function reuseTokenInfoOrder(sorted: ApiTokenWithPrice[], tokensByTokenId: GlobalState['tokenInfo']['byTokenId']) {
+  if (sorted.length !== Object.keys(tokensByTokenId).length) return undefined;
 
   const result: ApiTokenWithPrice[] = new Array(sorted.length);
 
   for (let i = 0; i < sorted.length; i++) {
     const previous = sorted[i];
-    const current = tokensBySlug[previous.slug];
+    const current = tokensByTokenId[previous.tokenId];
     if (!current || (current !== previous && (current.name !== previous.name || current.symbol !== previous.symbol))) {
       return undefined;
     }
@@ -226,8 +228,8 @@ export function selectTokenInfoUserTokens(global: GlobalState) {
   }
 
   return selectTokenInfoUserTokensMemoized(
-    global.tokenInfo.bySlug,
-    selectCurrentAccountState(global)?.balances?.bySlug ?? EMPTY_BALANCES,
+    global.tokenInfo.byTokenId,
+    selectCurrentAccountState(global)?.balances?.byTokenId ?? EMPTY_BALANCES,
     global.settings.baseCurrency,
     global.currencyRates,
   );
@@ -235,16 +237,16 @@ export function selectTokenInfoUserTokens(global: GlobalState) {
 
 export function selectMycoin(global: GlobalState) {
   const { isTestnet } = global.settings;
-  return selectToken(global, isTestnet ? MYCOIN_TESTNET.slug : MYCOIN_MAINNET.slug);
+  return selectToken(global, isTestnet ? MYCOIN_TESTNET.tokenId : MYCOIN_MAINNET.tokenId);
 }
 
 export function selectTokenByMinterAddress(global: GlobalState, minter: string) {
-  return Object.values(global.tokenInfo.bySlug).find((token) => token.tokenAddress === minter);
+  return Object.values(global.tokenInfo.byTokenId).find((token) => token.tokenAddress === minter);
 }
 
-const selectHasLocalizedTokenNamesMemoized = memoize((tokensBySlug: GlobalState['tokenInfo']['bySlug']) => {
-  for (const slug in tokensBySlug) {
-    if (tokensBySlug[slug].localizedName) {
+const selectHasLocalizedTokenNamesMemoized = memoize((tokensByTokenId: GlobalState['tokenInfo']['byTokenId']) => {
+  for (const tokenId in tokensByTokenId) {
+    if (tokensByTokenId[tokenId].localizedName) {
       return true;
     }
   }
@@ -253,7 +255,7 @@ const selectHasLocalizedTokenNamesMemoized = memoize((tokensBySlug: GlobalState[
 });
 
 export function selectHasLocalizedTokenNames(global: GlobalState) {
-  return selectHasLocalizedTokenNamesMemoized(global.tokenInfo.bySlug);
+  return selectHasLocalizedTokenNamesMemoized(global.tokenInfo.byTokenId);
 }
 
 export function selectChainTokenWithMaxBalanceSlow(global: GlobalState, chain: ApiChain): UserToken | undefined {
@@ -264,13 +266,15 @@ export function selectChainTokenWithMaxBalanceSlow(global: GlobalState, chain: A
     ), undefined);
 }
 
-function buildUserTokenFromTokenInfo(
+/** A known token as the token lists show it, with an amount and its price and value in the base currency */
+export function buildUserTokenFromTokenInfo(
   token: ApiTokenWithPrice,
   amount: bigint,
   baseCurrency: ApiBaseCurrency,
   currencyRates: ApiCurrencyRates,
 ): UserToken {
   const priceUsd = token.priceUsd ?? 0;
+  const percentChange24h = token.percentChange24h ?? 0;
   const price = priceUsd ? calculateTokenPrice(priceUsd, baseCurrency, currencyRates) : 0;
 
   return {
@@ -278,25 +282,25 @@ function buildUserTokenFromTokenInfo(
     amount,
     price,
     priceUsd,
-    change24h: round((token.percentChange24h ?? 0) / 100, 4),
+    change24h: round(percentChange24h / 100, 4),
+    percentChange24h,
     totalValue: amount > 0n && price ? toBig(amount, token.decimals).mul(price).toString() : '0',
   };
 }
 
-function compareTokenInfo(a: ApiTokenWithPrice, b: ApiTokenWithPrice) {
-  return a.name.trim().toLowerCase().localeCompare(b.name.trim().toLowerCase())
-    || a.symbol.trim().toLowerCase().localeCompare(b.symbol.trim().toLowerCase());
+function getTokenInfoSortKeys({ name, symbol }: ApiTokenWithPrice) {
+  return [name.trim().toLowerCase(), symbol.trim().toLowerCase()];
 }
 
 function getIsTokenInfoSliceSame(
-  balancesBySlug: ApiBalanceBySlug | undefined,
+  balancesByTokenId: ApiBalanceByTokenId | undefined,
   tokenInfo: GlobalState['tokenInfo'],
   otherTokenInfo: GlobalState['tokenInfo'],
 ) {
   if (tokenInfo === otherTokenInfo) return true;
 
-  for (const slug in balancesBySlug) {
-    if (tokenInfo.bySlug[slug] !== otherTokenInfo.bySlug[slug]) return false;
+  for (const tokenId in balancesByTokenId) {
+    if (tokenInfo.byTokenId[tokenId] !== otherTokenInfo.byTokenId[tokenId]) return false;
   }
 
   return true;

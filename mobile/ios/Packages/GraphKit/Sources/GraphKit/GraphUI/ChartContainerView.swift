@@ -311,6 +311,12 @@ public final class ChartContainerView: UIView {
             chartView.zoomStateUpdated = zoomStateChanged
         }
     }
+    /// True once a touched point's details show, false once they close
+    public var detailsVisibilityChanged: ((Bool) -> Void)? {
+        didSet {
+            chartView.detailsVisibilityUpdated = detailsVisibilityChanged
+        }
+    }
     public var visibilityBottomInset: CGFloat {
         get {
             chartView.visibilityBottomInset
@@ -333,6 +339,26 @@ public final class ChartContainerView: UIView {
         }
     }
 
+    /// Off removes the date range above the plot and the space it takes
+    public var showsChartTitle: Bool {
+        get { chartView.showsTitle }
+        set {
+            chartView.showsTitle = newValue
+            invalidateIntrinsicContentSize()
+            setNeedsLayout()
+        }
+    }
+
+    /// The most rows the line toggles may take, scrolling sideways when they need more. Nil wraps them onto as many rows as it takes.
+    public var visibilityMaximumRowCount: Int? {
+        get { chartView.visibilityMaximumRowCount }
+        set {
+            chartView.visibilityMaximumRowCount = newValue
+            invalidateIntrinsicContentSize()
+            setNeedsLayout()
+        }
+    }
+
     private var currentExtractedTheme: ChartTheme {
         ChartTheme.extractedTheme(for: traitCollection.userInterfaceStyle)
     }
@@ -350,7 +376,7 @@ public final class ChartContainerView: UIView {
                 return false
             }
 
-            return self.chartView.blocksBackSwipe(at: point, mainChartLeftSafeInset: 30.0)
+            return self.chartView.tracksHorizontalDrag(at: point, mainChartLeftSafeInset: 30.0)
         }
         addGestureRecognizer(horizontalInteractionBlockerGestureRecognizer)
         chartView.zoomStateUpdated = { [weak self] isPieVisible in
@@ -459,8 +485,15 @@ public final class ChartContainerView: UIView {
             controller: controller,
             displayRange: displayRange,
             visibilityBottomInset: visibilityBottomInset,
-            plotAspectRatio: plotAspectRatio
+            plotAspectRatio: plotAspectRatio,
+            showsTitle: showsChartTitle,
+            visibilityMaximumRowCount: visibilityMaximumRowCount
         )
+    }
+
+    /// The height of the plot and its axis alone, known before the chart has any data
+    public func plotHeight(for width: CGFloat) -> CGFloat {
+        ChartStackSection.mainChartHeight(for: max(0.0, width), plotAspectRatio: plotAspectRatio, showsTitle: showsChartTitle)
     }
 
     public func resetInteraction() {

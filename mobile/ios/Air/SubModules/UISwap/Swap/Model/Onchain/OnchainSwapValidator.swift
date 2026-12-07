@@ -15,7 +15,7 @@ struct OnchainSwapFeeStatus {
     ) -> SwapIssue? {
         let sellingToken = input.sellingToken
         let sellingAmount = input.sellingAmount ?? 0
-        let balanceIn = account.balances[sellingToken.slug] ?? 0
+        let balanceIn = account.balances[sellingToken.tokenId] ?? 0
         if account.supports(chain: sellingToken.chain) {
             if balanceIn < sellingAmount {
                 return .insufficientBalance
@@ -81,8 +81,8 @@ struct OnchainSwapFeeStatus {
         account: SwapAccountSnapshot
     ) -> OnchainSwapFeeStatus {
         let sellingToken = input.sellingToken
-        let nativeToken = TokenStore.tokens[sellingToken.nativeTokenSlug] ?? sellingToken.chain.nativeToken
-        let nativeTokenInBalance = account.balances[nativeToken.slug] ?? 0
+        let nativeToken = TokenStore.tokens[sellingToken.nativeTokenId] ?? sellingToken.chain.nativeToken
+        let nativeTokenInBalance = account.balances[nativeToken.tokenId] ?? 0
         let explainedFee = explainSwapFee(.init(
             swapType: .onChain,
             tokenIn: sellingToken,

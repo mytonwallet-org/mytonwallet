@@ -1,6 +1,6 @@
 //
 //  HomeHeaderViewModel.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by nikstar on 19.11.2025.
 //

@@ -3,7 +3,7 @@ import { useMemo } from '../lib/teact/teact';
 import type { ApiBaseCurrency, ApiCurrencyRates, ApiStakingState } from '../api/types';
 import type { UserToken } from '../global/types';
 
-import { STAKING_SLUG_PREFIX } from '../config';
+import { STAKING_POSITION_ID_PREFIX } from '../config';
 import { calculateTokenPrice } from '../util/calculatePrice';
 import { toBig } from '../util/decimals';
 import { buildCollectionByKey } from '../util/iteratees';
@@ -15,8 +15,8 @@ interface UseTokensWithStakingOptions {
   states?: ApiStakingState[];
   baseCurrency: ApiBaseCurrency;
   currencyRates?: ApiCurrencyRates;
-  pinnedSlugs?: string[];
-  alwaysHiddenSlugs?: string[];
+  pinnedItemIds?: string[];
+  alwaysHiddenItemIds?: string[];
 }
 
 export default function useTokensWithStaking({
@@ -24,21 +24,21 @@ export default function useTokensWithStaking({
   states,
   baseCurrency,
   currencyRates,
-  pinnedSlugs = [],
-  alwaysHiddenSlugs = [],
+  pinnedItemIds = [],
+  alwaysHiddenItemIds = [],
 }: UseTokensWithStakingOptions) {
   const activeStates = useMemo(() => states?.filter(getIsActiveStakingState) ?? [], [states]);
 
   return useMemo((): UserToken[] | undefined => {
     if (!tokens || !currencyRates) return tokens;
 
-    const tokenBySlug = buildCollectionByKey(tokens, 'slug');
+    const tokenByTokenId = buildCollectionByKey(tokens, 'tokenId');
     const result: UserToken[] = [...tokens];
 
     activeStates.forEach((state) => {
-      const token = tokenBySlug[state.tokenSlug];
+      const token = tokenByTokenId[state.tokenId];
       if (token) {
-        const stakingSlug = `${STAKING_SLUG_PREFIX}${state.tokenSlug}`;
+        const stakingTokenId = `${STAKING_POSITION_ID_PREFIX}${state.tokenId}`;
         const stakingAmount = getFullStakingBalance(state);
 
         // Calculate `totalValue` for staking clone based on staking amount and token price
@@ -47,12 +47,12 @@ export default function useTokensWithStaking({
           .mul(price)
           .toString();
 
-        // Staking tokens have their own visibility state based on their slug
-        const isStakingDisabled = alwaysHiddenSlugs.includes(stakingSlug);
+        // Staking tokens have their own visibility state based on their tokenId
+        const isStakingDisabled = alwaysHiddenItemIds.includes(stakingTokenId);
 
         result.push({
           ...token,
-          slug: stakingSlug,
+          positionId: stakingTokenId,
           amount: stakingAmount,
           totalValue: stakingTotalValue,
           isDisabled: isStakingDisabled,
@@ -62,6 +62,6 @@ export default function useTokensWithStaking({
       }
     });
 
-    return sortTokens(result, pinnedSlugs);
-  }, [activeStates, alwaysHiddenSlugs, baseCurrency, currencyRates, pinnedSlugs, tokens]);
+    return sortTokens(result, pinnedItemIds);
+  }, [activeStates, alwaysHiddenItemIds, baseCurrency, currencyRates, pinnedItemIds, tokens]);
 }

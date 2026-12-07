@@ -31,12 +31,12 @@ extension Api {
         return try await bridge.callApi("swapEstimate", accountId, request, decoding: ApiSwapEstimateResponse.self)
     }
     
-    public static func swapGetPairs(symbolOrMinter: String) async throws -> [MPair] {
-        if let pairs = TokenStore.swapPairs[symbolOrMinter] {
+    public static func swapGetPairs(tokenId: String) async throws -> [MPair] {
+        if let pairs = TokenStore.swapPairs[tokenId] {
             return pairs
         }
-        let pairs = try await bridge.callApi("swapGetPairs", symbolOrMinter == "toncoin" ? "TON" : symbolOrMinter, decoding: [MPair].self)
-        TokenStore.swapPairs[symbolOrMinter] = pairs
+        let pairs = try await bridge.callApi("swapGetPairs", tokenId, decoding: [MPair].self)
+        TokenStore.swapPairs[tokenId] = pairs
         return pairs
     }
     
@@ -83,7 +83,7 @@ public struct ApiSwapDefaultsRequest: Encodable, Equatable, Sendable {
     public var tokenOut: ApiToken?
     public var accountChains: [ApiChain]
     public var network: ApiNetwork
-    public var balancesUsdBySlug: [String: Double]
+    public var balancesUsdByTokenId: [String: Double]
 
     @MainActor
     public init(accountContext: AccountContext, tokenIn: ApiToken?, tokenOut: ApiToken?) {
@@ -92,10 +92,10 @@ public struct ApiSwapDefaultsRequest: Encodable, Equatable, Sendable {
         let displayedChains = accountContext.displayedChains.map(\.0)
         accountChains = displayedChains + accountContext.orderedChains.map(\.0).filter { !displayedChains.contains($0) }
         network = accountContext.account.network
-        balancesUsdBySlug = Dictionary(uniqueKeysWithValues:
+        balancesUsdByTokenId = Dictionary(uniqueKeysWithValues:
             (accountContext.walletTokensData?.allTokenBalances ?? [])
                 .filter { !$0.isStaking }
-                .map { ($0.tokenSlug, $0.toUsd ?? 0) }
+                .map { ($0.tokenId, $0.toUsd ?? 0) }
         )
     }
 }
@@ -153,12 +153,12 @@ extension ApiSwapSubmitResult: MfaProtectedActionResult {
 }
 
 public struct ApiSwapCexValidateAddressParams: Encodable, Sendable {
-    public var slug: String
+    public var tokenId: String
     public var address: String
     public var cexLabel: ApiSwapCexLabel?
 
-    public init(slug: String, address: String, cexLabel: ApiSwapCexLabel? = nil) {
-        self.slug = slug
+    public init(tokenId: String, address: String, cexLabel: ApiSwapCexLabel? = nil) {
+        self.tokenId = tokenId
         self.address = address
         self.cexLabel = cexLabel
     }

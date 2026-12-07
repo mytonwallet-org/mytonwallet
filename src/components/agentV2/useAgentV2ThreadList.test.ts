@@ -89,7 +89,7 @@ describe('useAgentV2ThreadList', () => {
       expect(releaseAnswered).not.toHaveBeenCalled();
 
       freshPage.resolve({
-        ok: true, value: { protocolVersion: 3, threads: [{ thread: freshThread }], nextCursor: 'next-page' },
+        ok: true, value: { protocolVersion: 4, threads: [{ thread: freshThread }], nextCursor: 'next-page' },
       });
       expect(await waitFor(() => result.items?.[0].thread.id === freshThread.id && result.hasMore, 10, 100)).toBe(true);
       expect(result.isCacheShown).toBe(false);
@@ -163,7 +163,7 @@ describe('useAgentV2ThreadList', () => {
   });
 
   it('does not bring cached rows back over a fresh empty page on a refresh', async () => {
-    callApiMock.mockResolvedValueOnce({ ok: true, value: { protocolVersion: 3, threads: [] } })
+    callApiMock.mockResolvedValueOnce({ ok: true, value: { protocolVersion: 4, threads: [] } })
       .mockReturnValueOnce(new Deferred<AgentV2MutationResult<AgentThreadListResponseV2>>().promise);
 
     TeactDOM.render(React.createElement(Harness, {}) as VirtualElementComponent, root);
@@ -494,7 +494,7 @@ describe('useAgentV2ThreadList', () => {
     const addedThread = buildThread('added');
     const staleRefresh = new Deferred<AgentV2MutationResult<AgentThreadListResponseV2>>();
     const refreshedList: AgentV2MutationResult<AgentThreadListResponseV2> = {
-      ok: true, value: { protocolVersion: 3, threads: [{ thread }, { thread: addedThread }] },
+      ok: true, value: { protocolVersion: 4, threads: [{ thread }, { thread: addedThread }] },
     };
     callApiMock.mockResolvedValueOnce(buildListResponse(thread))
       .mockReturnValueOnce(staleRefresh.promise)
@@ -520,7 +520,7 @@ describe('useAgentV2ThreadList', () => {
     const pendingPage = new Deferred<AgentV2MutationResult<AgentThreadListResponseV2>>();
     if (isNextPage) {
       callApiMock.mockResolvedValueOnce({
-        ok: true, value: { protocolVersion: 3, threads: [], nextCursor: 'next-page' },
+        ok: true, value: { protocolVersion: 4, threads: [], nextCursor: 'next-page' },
       });
     }
     callApiMock.mockReturnValueOnce(pendingPage.promise);
@@ -549,17 +549,17 @@ function buildThread(id: string): AgentThreadSummaryV2 {
 }
 
 function buildListResponse(thread: AgentThreadSummaryV2): AgentV2MutationResult<AgentThreadListResponseV2> {
-  return { ok: true, value: { protocolVersion: 3, threads: [{ thread }] } };
+  return { ok: true, value: { protocolVersion: 4, threads: [{ thread }] } };
 }
 
 // Only the retry delays are faked. Rendering waits for animation frames, and a frame requested while frames are faked
 // and never run would keep every later render of the file from happening.
 function enableFakeRetryTimers() {
-  jest.useFakeTimers({ doNotFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
+  jest.useFakeTimers({ doNotFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'queueMicrotask'] });
 }
 
 function buildFirstPageWithMore(): AgentV2MutationResult<AgentThreadListResponseV2> {
   return {
-    ok: true, value: { protocolVersion: 3, threads: [{ thread: buildThread('first') }], nextCursor: 'next-page' },
+    ok: true, value: { protocolVersion: 4, threads: [{ thread: buildThread('first') }], nextCursor: 'next-page' },
   };
 }

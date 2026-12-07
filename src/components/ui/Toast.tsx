@@ -1,7 +1,5 @@
-import type { FC } from '../../lib/teact/teact';
-import React, {
-  memo, useEffect, useRef, useState,
-} from '../../lib/teact/teact';
+import type { TeactNode } from '../../lib/teact/teact';
+import React, { useEffect } from '../../lib/teact/teact';
 
 import type { ToastAnimatedIcon } from '../../global/types';
 
@@ -10,8 +8,10 @@ import captureEscKeyListener from '../../util/captureEscKeyListener';
 import { stopEvent } from '../../util/domEvents';
 import { IS_ELECTRON } from '../../util/windowEnvironment';
 
+import useFlag from '../../hooks/useFlag';
 import useLastCallback from '../../hooks/useLastCallback';
 import useShowTransition from '../../hooks/useShowTransition';
+import useTimeout from '../../hooks/useTimeout';
 
 import AnimatedIconWithPreview from './AnimatedIconWithPreview';
 import Portal from './Portal';
@@ -19,99 +19,98 @@ import Portal from './Portal';
 import styles from './Toast.module.scss';
 
 type OwnProps = {
-  containerId?: string;
-  message: string;
+  isOpen: boolean;
+  /** Keeps the toast open until `isOpen` is false, instead of closing it after `DURATION_MS` */
+  isPersistent?: boolean;
+  message: TeactNode;
+  description?: string;
   icon?: string;
   animatedIcon?: ToastAnimatedIcon;
-  isPersistent?: boolean;
+  iconContent?: TeactNode;
   actionText?: string;
   onAction?: NoneToVoidFunction;
-  onDismiss: NoneToVoidFunction;
+  /** Called on a tap, before the toast closes */
+  onClick?: NoneToVoidFunction;
+  /**
+   * Called after the toast closes. A persistent toast calls it when the user closes it, and the owner then sets
+   * `isOpen` to false.
+   */
+  onDismiss?: NoneToVoidFunction;
 };
 
 const DURATION_MS = 5000;
-const ANIMATION_DURATION = 250;
 
-const Toast: FC<OwnProps> = ({
-  icon, animatedIcon, message, containerId, actionText, onAction, onDismiss,
-}) => {
-  const [isOpen, setIsOpen] = useState(true);
-  const timerRef = useRef<number | undefined>();
+function Toast({
+  isOpen, isPersistent, message, description, icon, animatedIcon, iconContent, actionText, onAction, onClick, onDismiss,
+}: OwnProps) {
+  const [isClosed, markClosed] = useFlag();
+  const [isHovered, markHovered, unmarkHovered] = useFlag();
 
-  const withAction = Boolean(onAction);
+  const isShown = isOpen && !isClosed;
+  const hasAction = Boolean(onAction);
+  const hasIconPlace = Boolean(animatedIcon || iconContent);
+  const dismiss = isPersistent ? onDismiss : markClosed;
 
-  const { ref } = useShowTransition({ isOpen });
-
-  const closeAndDismiss = useLastCallback(() => {
-    setIsOpen(false);
-    setTimeout(onDismiss, ANIMATION_DURATION);
+  const { ref, shouldRender } = useShowTransition({
+    isOpen: isShown,
+    withShouldRender: true,
+    onCloseAnimationEnd: isPersistent ? undefined : onDismiss,
   });
 
-  useEffect(() => (isOpen ? captureEscKeyListener(closeAndDismiss) : undefined), [isOpen, closeAndDismiss]);
+  useTimeout(markClosed, isShown && !isPersistent && !isHovered ? DURATION_MS : undefined);
 
-  useEffect(() => {
-    timerRef.current = window.setTimeout(closeAndDismiss, DURATION_MS);
+  useEffect(() => (isShown && dismiss ? captureEscKeyListener(dismiss) : undefined), [isShown, dismiss]);
 
-    return () => {
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
-        timerRef.current = undefined;
-      }
-    };
-  }, [closeAndDismiss]);
-
-  const handleMouseEnter = useLastCallback(() => {
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-      timerRef.current = undefined;
-    }
-  });
-
-  const handleMouseLeave = useLastCallback(() => {
-    timerRef.current = window.setTimeout(closeAndDismiss, DURATION_MS);
+  const handleClick = useLastCallback(() => {
+    onClick?.();
+    dismiss?.();
   });
 
   const handleActionClick = useLastCallback((e: React.MouseEvent) => {
     stopEvent(e);
 
     onAction!();
-    closeAndDismiss();
+    dismiss?.();
   });
+
+  if (!shouldRender) return undefined;
 
   return (
     <Portal
       className={buildClassName(
         styles.container,
         IS_ELECTRON && styles.container_electron,
-        withAction && styles.container_withAction,
+        hasAction && styles.container_withAction,
       )}
-      containerId={containerId}
     >
       <div
         ref={ref}
-        className={styles.toast}
-        onClick={closeAndDismiss}
-        onMouseEnter={handleMouseEnter}
-        onMouseLeave={handleMouseLeave}
+        className={buildClassName(styles.toast, !onClick && !dismiss && styles.toast_static)}
+        onClick={handleClick}
+        onMouseEnter={markHovered}
+        onMouseLeave={unmarkHovered}
       >
-        <div className={buildClassName(styles.content, withAction && styles.content_withAction)}>
+        <div className={buildClassName(styles.content, hasAction && styles.content_withAction)} role="alert">
           {icon && <i className={buildClassName(styles.icon, icon)} aria-hidden />}
-          {animatedIcon && (
-            <span className={styles.animatedIcon} aria-hidden>
-              <span className={styles.animatedIconFrame}>
-                <AnimatedIconWithPreview
-                  tgsUrl={animatedIcon.tgsUrl}
-                  previewUrl={animatedIcon.previewUrl}
-                  size={animatedIcon.size}
-                  nonInteractive
-                  forceOnHeavyAnimation
-                />
+          {hasIconPlace && (
+            <span className={styles.iconPlace} aria-hidden>
+              <span className={styles.iconFrame}>
+                {animatedIcon ? (
+                  <AnimatedIconWithPreview
+                    tgsUrl={animatedIcon.tgsUrl}
+                    previewUrl={animatedIcon.previewUrl}
+                    size={animatedIcon.size}
+                    nonInteractive
+                    forceOnHeavyAnimation
+                  />
+                ) : iconContent}
               </span>
             </span>
           )}
           {message}
+          {description && <span className={styles.description}>{description}</span>}
         </div>
-        {withAction && (
+        {hasAction && (
           <button type="button" className={styles.action} onClick={handleActionClick}>
             {actionText}
           </button>
@@ -119,6 +118,6 @@ const Toast: FC<OwnProps> = ({
       </div>
     </Portal>
   );
-};
+}
 
-export default memo(Toast);
+export default Toast;

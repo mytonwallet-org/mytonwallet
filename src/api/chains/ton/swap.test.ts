@@ -6,6 +6,8 @@ import type { EmulationResponse } from './toncenter/emulation';
 
 import { SWAP_FEE_ADDRESS } from '../../../config';
 import { toDecimal } from '../../../util/decimals';
+import { getSwapTransactionIdRows } from '../../../util/swap/transactionIds';
+import { buildTokenId } from '../../../util/tokenId';
 import honestTrace from './testData/uranusBuyV31EmulateTrace.json';
 import poisonedTrace from './testData/uranusBuyV31Poison10EmulateTrace.json';
 import { JettonOpCode, OpCode } from './constants';
@@ -13,7 +15,8 @@ import { buildOnchainSwapTransfer, submitOnchainSwapTransfer, validateDexSwapTra
 
 const mockResolveTokenAddress = jest.fn();
 const mockResolveTokenWalletAddress = jest.fn();
-const mockGetTokenByAddress = jest.fn();
+const mockGetTokenById = jest.fn();
+const mockInsertMintlessPayload = jest.fn();
 const mockGetContractInfo = jest.fn();
 const mockValidateUranusBuyEmulation = jest.fn();
 
@@ -25,7 +28,10 @@ jest.mock('../../common/accounts', () => ({
 jest.mock('../../common/swap', () => ({ patchSwapItem: jest.fn() }));
 jest.mock('../../common/tokens', () => ({
   ...jest.requireActual('../../common/tokens'),
-  getTokenByAddress: (...args: unknown[]) => mockGetTokenByAddress(...args),
+  getTokenById: (...args: unknown[]) => mockGetTokenById(...args),
+}));
+jest.mock('./tokens', () => ({
+  insertMintlessPayload: (...args: unknown[]) => mockInsertMintlessPayload(...args),
 }));
 jest.mock('../../hooks', () => ({ callHook: jest.fn() }));
 jest.mock('./transfer', () => ({
@@ -51,6 +57,8 @@ const { fetchStoredChainAccount, fetchStoredWallet } = require('../../common/acc
   fetchStoredWallet: jest.Mock;
 };
 // eslint-disable-next-line @typescript-eslint/no-require-imports
+const { patchSwapItem } = require('../../common/swap') as { patchSwapItem: jest.Mock };
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const { checkMultiTransactionDraft, submitMultiTransferWithMfa } = require('./transfer') as {
   checkMultiTransactionDraft: jest.Mock;
   submitMultiTransferWithMfa: jest.Mock;
@@ -71,7 +79,7 @@ describe('buildOnchainSwapTransfer Uranus price verification', () => {
   const options = {
     accountId: '0-mainnet', swapId: 'swap-id', authToken: 'auth-token', enclaveToken: 'enclave-token',
     request: {
-      from: 'TON', to: masterAddress, fromAmount: '1.008827238', fromAddress: userAddress,
+      from: 'ton:native', to: buildTokenId('ton', masterAddress), fromAmount: '1.008827238', fromAddress: userAddress,
       toAmount: '1', toMinAmount: '0.99', slippage: 1, ourFee: '0.008827238', dieselFee: '0',
     },
     transfers: [
@@ -200,19 +208,17 @@ describe('submitOnchainSwapTransfer', () => {
       msgHash: 'raw-boc-hash',
       msgHashNormalized: 'normalized-external-hash',
       messages: [{}],
-      withW5Gasless: true,
     });
   });
 
-  it('keeps local reconciliation metadata after a successful TON submit', async () => {
-    const onUpdate = jest.fn();
+  function makeSubmitOptions(isGasless = false) {
     const localSwap = {
       id: 'swap-id::local',
       kind: 'swap',
       timestamp: 1,
-      from: 'TON',
+      from: 'ton:native',
       fromAmount: '1',
-      to: 'ton-token',
+      to: buildTokenId('ton', TOKEN_ADDRESS),
       toAmount: '2',
       networkFee: '0',
       swapFee: '0',
@@ -229,7 +235,8 @@ describe('submitOnchainSwapTransfer', () => {
         },
       },
     } as const;
-    const options = {
+
+    return {
       accountId: '0-mainnet',
       enclaveToken: 'enclave-token',
       transfers: [{
@@ -237,21 +244,24 @@ describe('submitOnchainSwapTransfer', () => {
         payload: Cell.EMPTY.toBoc().toString('base64'),
         toAddress: 'EQ-destination',
       }],
-      historyItem: { from: 'TON' },
-      isGasless: false,
+      historyItem: { from: 'ton:native' },
+      isGasless,
       authToken: 'auth-token',
       localSwap,
       swapId: 'swap-id',
     } as unknown as ApiSubmitOnchainSwapTransferOptions;
+  }
 
-    const result = await submitOnchainSwapTransfer(options, onUpdate);
+  it('keeps local reconciliation metadata after a successful TON submit', async () => {
+    const onUpdate = jest.fn();
+
+    const result = await submitOnchainSwapTransfer(makeSubmitOptions(), onUpdate);
 
     expect(onUpdate).toHaveBeenLastCalledWith(expect.objectContaining({
       type: 'newLocalActivities',
       activities: [expect.objectContaining({
         externalMsgHashNorm: 'normalized-external-hash',
         extra: expect.objectContaining({
-          withW5Gasless: true,
           reconciliation: expect.objectContaining({
             operationId: 'swap:swap-id',
             reason: 'local-intent',
@@ -259,10 +269,91 @@ describe('submitOnchainSwapTransfer', () => {
         }),
       })],
     }));
+    expect(patchSwapItem).toHaveBeenLastCalledWith(expect.objectContaining({
+      msgHash: 'raw-boc-hash',
+      msgHashNormalized: 'normalized-external-hash',
+    }));
     expect(result).toEqual({
       activityId: 'swap-id::local',
       submittedHashes: ['raw-boc-hash', 'normalized-external-hash'],
     });
+    expect(mockInsertMintlessPayload).not.toHaveBeenCalled();
+  });
+
+  it('names a W5 gasless swap by no hash, because the relayer sends a message of its own', async () => {
+    submitMultiTransferWithMfa.mockImplementation(({ isGasless }: { isGasless?: boolean }) => Promise.resolve({
+      msgHash: 'signed-body-hash',
+      msgHashNormalized: 'relayer-envelope-hash',
+      messages: [{}],
+      withW5Gasless: isGasless,
+    }));
+    const onUpdate = jest.fn();
+
+    const result = await submitOnchainSwapTransfer(makeSubmitOptions(true), onUpdate);
+
+    const [{ activities: [submittedSwap] }] = onUpdate.mock.calls.at(-1);
+    expect(submittedSwap).not.toHaveProperty('externalMsgHashNorm');
+    expect(submittedSwap.extra).toEqual(expect.objectContaining({
+      withW5Gasless: true,
+      reconciliation: expect.objectContaining({ operationId: 'swap:swap-id' }),
+    }));
+    expect(getSwapTransactionIdRows(submittedSwap)).toEqual([]);
+
+    const [patch] = patchSwapItem.mock.calls.at(-1);
+    expect(patch).toEqual(expect.objectContaining({ msgHash: 'signed-body-hash' }));
+    expect(patch.msgHashNormalized).toBeUndefined();
+    expect(result).toEqual({ activityId: 'swap-id::local', submittedHashes: ['signed-body-hash'] });
+  });
+
+  it('names a gasless swap that the wallet sends itself by the hash of its message', async () => {
+    const onUpdate = jest.fn();
+
+    const result = await submitOnchainSwapTransfer(makeSubmitOptions(true), onUpdate);
+
+    const [{ activities: [submittedSwap] }] = onUpdate.mock.calls.at(-1);
+    expect(submittedSwap.externalMsgHashNorm).toBe('normalized-external-hash');
+    expect(getSwapTransactionIdRows(submittedSwap)).toEqual([
+      expect.objectContaining({ hash: 'normalized-external-hash' }),
+    ]);
+    expect(patchSwapItem).toHaveBeenLastCalledWith(expect.objectContaining({
+      msgHashNormalized: 'normalized-external-hash',
+    }));
+    expect(result).toEqual({
+      activityId: 'swap-id::local',
+      submittedHashes: ['raw-boc-hash', 'normalized-external-hash'],
+    });
+  });
+
+  it('adds the mintless payload for a jetton named by its token ID', async () => {
+    const transfer = { amount: '1', payload: Cell.EMPTY.toBoc().toString('base64'), toAddress: 'EQ-destination' };
+    mockInsertMintlessPayload.mockImplementation((_network, _address, _token, message) => Promise.resolve(message));
+
+    await submitOnchainSwapTransfer({
+      accountId: '0-mainnet',
+      enclaveToken: 'enclave-token',
+      transfers: [transfer],
+      historyItem: { from: buildTokenId('ton', TOKEN_ADDRESS), to: 'ton:native' },
+      authToken: 'auth-token',
+      localSwap: { id: 'swap-id::local', timestamp: 1 },
+      swapId: 'swap-id',
+    } as unknown as ApiSubmitOnchainSwapTransferOptions, jest.fn());
+
+    expect(mockInsertMintlessPayload).toHaveBeenCalledWith(
+      'mainnet', 'EQ-wallet', buildTokenId('ton', TOKEN_ADDRESS).slice('ton:'.length), expect.anything(),
+    );
+  });
+
+  it('refuses a source asset that is not a TON token ID', async () => {
+    await expect(submitOnchainSwapTransfer({
+      accountId: '0-mainnet',
+      enclaveToken: 'enclave-token',
+      transfers: [{ amount: '1', payload: Cell.EMPTY.toBoc().toString('base64'), toAddress: 'EQ-destination' }],
+      historyItem: { from: 'TON', to: 'ton:native' },
+      authToken: 'auth-token',
+      localSwap: { id: 'swap-id::local', timestamp: 1 },
+      swapId: 'swap-id',
+    } as unknown as ApiSubmitOnchainSwapTransferOptions, jest.fn())).rejects.toThrow('Unknown "from" token');
+    expect(submitMultiTransferWithMfa).not.toHaveBeenCalled();
   });
 });
 
@@ -271,10 +362,10 @@ describe('validateDexSwapTransfers', () => {
     jest.clearAllMocks();
     mockResolveTokenAddress.mockRejectedValue(new Error('Token wallet is not deployed'));
     mockResolveTokenWalletAddress.mockResolvedValue(TOKEN_WALLET_ADDRESS);
-    mockGetTokenByAddress.mockReturnValue({
+    mockGetTokenById.mockImplementation((tokenId: string) => (tokenId === buildTokenId('ton', TOKEN_ADDRESS) ? {
       decimals: 9,
       tokenAddress: TOKEN_ADDRESS,
-    });
+    } : undefined));
     mockGetContractInfo.mockResolvedValue({
       isSwapAllowed: true,
       codeHash: 'code-hash',
@@ -292,8 +383,10 @@ describe('validateDexSwapTransfers', () => {
       .storeCoins(0n)
       .storeBit(0)
       .endCell();
+    // The real request shape: `buildSwapBuildRequest` names both assets by token ID
     const request = {
-      from: 'ton-token',
+      from: buildTokenId('ton', TOKEN_ADDRESS),
+      to: 'ton:native',
       fromAmount: '1',
     } as ApiSwapBuildTransactionRequest;
     const account = {

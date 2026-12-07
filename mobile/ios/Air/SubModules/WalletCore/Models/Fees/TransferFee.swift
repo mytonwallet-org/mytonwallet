@@ -48,16 +48,16 @@ public struct ExplainedTransferFee: Equatable, Hashable, Codable, Sendable {
 public struct MaxTransferAmountInput {
     /** The wallet balance of the transferred token. Undefined means that it's unknown. */
     var tokenBalance: BigInt?
-    /** The slug of the token that is being transferred */
-    var tokenSlug: String
+    /** The tokenId of the token that is being transferred */
+    var tokenId: String
     /** The full fee terms provided by the API. Undefined means that they're unknown. */
     var fullFee: MFee.FeeTerms?
     /** Whether the full token balance can be transferred despite the fee. */
     var canTransferFullBalance: Bool
 
-    public init(tokenBalance: BigInt? = nil, tokenSlug: String, fullFee: MFee.FeeTerms? = nil, canTransferFullBalance: Bool) {
+    public init(tokenBalance: BigInt? = nil, tokenId: String, fullFee: MFee.FeeTerms? = nil, canTransferFullBalance: Bool) {
         self.tokenBalance = tokenBalance
-        self.tokenSlug = tokenSlug
+        self.tokenId = tokenId
         self.fullFee = fullFee
         self.canTransferFullBalance = canTransferFullBalance
     }
@@ -99,7 +99,7 @@ public func getMaxTransferAmount(_ input: MaxTransferAmountInput) -> BigInt? {
     }
     
     var fee = input.fullFee?.token ?? .zero
-    if isNativeToken(input.tokenSlug) {
+    if isNativeToken(input.tokenId) {
         // When the token is native, both `token` and `native` refer to the same currency, so they should be added
         fee += input.fullFee?.native ?? .zero;
     }
@@ -131,13 +131,13 @@ public func getDieselTokenAmount(diesel: ApiFetchEstimateDieselResult) -> BigInt
     return diesel.status == .starsFee ? .zero : (diesel.amount ?? .zero)
 }
 
-public func getFullTransferFee(_ terms: MFee.FeeTerms?, tokenSlug: String) -> BigInt? {
+public func getFullTransferFee(_ terms: MFee.FeeTerms?, tokenId: String) -> BigInt? {
     guard let terms else {
         return nil
     }
     
     let tokenPart = terms.token ?? .zero
-    let nativePart = isNativeToken(tokenSlug) ? (terms.native ?? .zero) : .zero
+    let nativePart = isNativeToken(tokenId) ? (terms.native ?? .zero) : .zero
     return tokenPart + nativePart
 }
 
@@ -155,7 +155,7 @@ public func convertFee(
     return amount * exampleToAmount / exampleFromAmount
 }
 
-private func isNativeToken(_ tokenSlug: String) -> Bool {
-    guard let chain = getChainBySlug(tokenSlug) else { return false }
-    return chain.nativeToken.slug == tokenSlug
+private func isNativeToken(_ tokenId: String) -> Bool {
+    guard let chain = getChainByTokenId(tokenId) else { return false }
+    return chain.nativeToken.tokenId == tokenId
 }

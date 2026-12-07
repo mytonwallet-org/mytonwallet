@@ -26,7 +26,13 @@ $titleLineHeight: 1.5rem;
   backdrop-filter: blur(2.5rem);
   box-shadow: 0 0.025rem 0 0 var(--color-separator-tab-bar);
 
-  @include mixins.transition(background-color 300ms);
+  @include mixins.transition("background-color 300ms, opacity 300ms ease-out");
+
+  // The chat list shows its header only while the user composes a chat, and fades it as the chats fade
+  &:global(.not-open) {
+    pointer-events: none;
+    opacity: 0;
+  }
 
   &:global(.is-scrolled) {
     @supports (backdrop-filter: saturate(180%) blur(20px)) {
@@ -38,16 +44,6 @@ $titleLineHeight: 1.5rem;
     // The header has square corners: the card alone rounds them in the wide layout, clipping the header with what
     // scrolls under it, so that no second rounded edge lets that show along the corners
     box-shadow: 0 0.025rem 0 0 var(--color-separator);
-  }
-}
-
-// With a panel attached under it, the header draws on the backdrop the two share
-.headerOverBackdrop {
-  &,
-  &:global(.is-scrolled) {
-    background-color: transparent !important;
-    backdrop-filter: none;
-    box-shadow: none;
   }
 }
 
@@ -153,23 +149,16 @@ $titleLineHeight: 1.5rem;
 }
 
 .subtitle {
-  display: flex;
-  gap: 0.25rem;
-  align-items: center;
+  overflow: hidden;
 
   min-width: 0;
   max-width: 100%;
 
   font-size: 0.8125rem;
-  font-weight: 700;
   line-height: 1rem;
-  color: var(--color-accent);
-}
-
-.subtitleIcon {
-  flex: none;
-  width: 0.75rem;
-  height: 0.75rem;
+  color: var(--color-gray-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .titleIcon {
@@ -177,8 +166,7 @@ $titleLineHeight: 1.5rem;
   font-weight: 400;
 }
 
-.titleText,
-.subtitleText {
+.titleText {
   overflow: hidden;
   min-width: 0;
   text-overflow: ellipsis;
@@ -227,25 +215,6 @@ $titleLineHeight: 1.5rem;
     height: 2.25rem;
     border-radius: 0.625rem;
   }
-}
-
-// The support button stands before the dots, as wide as it is tall at every width
-.supportButton {
-  @include mixins.respond-above(xs) {
-    width: 2.25rem;
-  }
-}
-
-// The support headset, as large as the settings' sliders and drawn with as thin a stroke
-.supportIcon {
-  width: 1.5rem;
-  height: 1.5rem;
-  stroke-width: 1.75;
-}
-
-// The news feed's settings, two sliders, 26 px, whose thin lines look as large as Back's arrow
-.settingsIcon {
-  font-size: 1.625rem;
 }
 
 // The chat menu hangs 12 px in from the screen's end, over the header's last 10 px, as in the design

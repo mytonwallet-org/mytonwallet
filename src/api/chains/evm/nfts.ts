@@ -251,12 +251,12 @@ export async function checkNftTransferDraft(
       estimateEvmFee(provider, transaction),
     ]);
 
-    const nativeTokenSlug = getChainConfig(chain).nativeToken.slug;
+    const nativeTokenId = getChainConfig(chain).nativeToken.tokenId;
 
     result.explainedFee = explainApiTransferFee({
       fee,
       realFee: fee,
-      tokenSlug: nativeTokenSlug,
+      tokenId: nativeTokenId,
     });
 
     if (nativeBalance < fee) {

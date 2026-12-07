@@ -20,6 +20,7 @@ private enum Constants {
     static let headerSpacing: CGFloat = 8.0
     static let headerTitleHeight: CGFloat = 28.0
     static let visibilityBottomInset: CGFloat = 16.0
+    static let titlelessChartTopInset: CGFloat = 24.0
 }
 
 private class ChartHeaderButton: UIButton {
@@ -72,7 +73,8 @@ class ChartStackSection: UIView, ChartThemeContainer {
     private var strings: ChartStrings?
     
     var zoomStateUpdated: ((Bool) -> Void)?
-    
+    var detailsVisibilityUpdated: ((Bool) -> Void)?
+
     private var displayRange: Bool = true
 
     var plotAspectRatio: CGFloat? {
@@ -89,6 +91,25 @@ class ChartStackSection: UIView, ChartThemeContainer {
         }
     }
     
+    /// Without its title the chart gives up the space above the plot
+    var showsTitle = true {
+        didSet {
+            titleLabel.isHidden = !showsTitle
+            chartView.chartInsets = Self.chartInsets(showsTitle: showsTitle)
+            invalidateIntrinsicContentSize()
+            setNeedsLayout()
+        }
+    }
+
+    var visibilityMaximumRowCount: Int? {
+        get { visibilityView.maximumRowCount }
+        set {
+            visibilityView.maximumRowCount = newValue
+            invalidateIntrinsicContentSize()
+            setNeedsLayout()
+        }
+    }
+
     private let hapticFeedback = HapticFeedback()
 
     static func preferredHeight(
@@ -96,10 +117,12 @@ class ChartStackSection: UIView, ChartThemeContainer {
         controller: BaseChartController?,
         displayRange: Bool,
         visibilityBottomInset: CGFloat = Constants.visibilityBottomInset,
-        plotAspectRatio: CGFloat? = nil
+        plotAspectRatio: CGFloat? = nil,
+        showsTitle: Bool = true,
+        visibilityMaximumRowCount: Int? = nil
     ) -> CGFloat {
         let resolvedWidth = max(0.0, width)
-        let minimumHeight = mainChartHeight(for: resolvedWidth, plotAspectRatio: plotAspectRatio)
+        let minimumHeight = mainChartHeight(for: resolvedWidth, plotAspectRatio: plotAspectRatio, showsTitle: showsTitle)
             + (displayRange ? Constants.rangeHeight : 0)
 
         guard let controller, controller.drawChartVisibity else {
@@ -112,7 +135,8 @@ class ChartStackSection: UIView, ChartThemeContainer {
         let visibilityHeight = calculateVisiblityHeight(
             width: resolvedWidth,
             items: items,
-            bottomInset: visibilityBottomInset
+            bottomInset: visibilityBottomInset,
+            maximumRowCount: visibilityMaximumRowCount
         )
         guard visibilityHeight > 0.0 else {
             return minimumHeight
@@ -121,15 +145,21 @@ class ChartStackSection: UIView, ChartThemeContainer {
         return minimumHeight + Constants.visibilityTopInset + visibilityHeight
     }
 
-    private static func mainChartHeight(for width: CGFloat, plotAspectRatio: CGFloat?) -> CGFloat {
+    static func mainChartHeight(for width: CGFloat, plotAspectRatio: CGFloat?, showsTitle: Bool) -> CGFloat {
         guard let plotAspectRatio, plotAspectRatio.isFinite, plotAspectRatio > 0 else {
             return Constants.mainChartHeight
         }
-        let insets = ChartView.defaultChartInsets
+        let insets = chartInsets(showsTitle: showsTitle)
         let plotWidth = max(0, width - insets.left - insets.right)
         return min(Constants.mainChartHeight, plotWidth / plotAspectRatio + insets.top + insets.bottom)
     }
-    
+
+    private static func chartInsets(showsTitle: Bool) -> UIEdgeInsets {
+        var insets = ChartView.defaultChartInsets
+        if !showsTitle { insets.top = Constants.titlelessChartTopInset }
+        return insets
+    }
+
     init() {        
         backButton = ChartHeaderButton(
             title: "Zoom Out",
@@ -191,6 +221,14 @@ class ChartStackSection: UIView, ChartThemeContainer {
     }
 
     func blocksBackSwipe(at point: CGPoint, mainChartLeftSafeInset: CGFloat) -> Bool {
+        if visibilityView.isScrollable, visibilityView.frame.contains(point), point.x > visibilityView.frame.minX + mainChartLeftSafeInset {
+            return true
+        }
+        return tracksHorizontalDrag(at: point, mainChartLeftSafeInset: mainChartLeftSafeInset)
+    }
+
+    /// A drag on the plot or range selector belongs to the chart, while the visibility rows scroll on their own
+    func tracksHorizontalDrag(at point: CGPoint, mainChartLeftSafeInset: CGFloat) -> Bool {
         guard bounds.contains(point) else {
             return false
         }
@@ -319,10 +357,12 @@ class ChartStackSection: UIView, ChartThemeContainer {
                 controller: controller,
                 displayRange: displayRange,
                 visibilityBottomInset: visibilityBottomInset,
-                plotAspectRatio: plotAspectRatio
+                plotAspectRatio: plotAspectRatio,
+                showsTitle: showsTitle,
+                visibilityMaximumRowCount: visibilityMaximumRowCount
             )
         )
-        let mainChartHeight = Self.mainChartHeight(for: bounds.width, plotAspectRatio: plotAspectRatio)
+        let mainChartHeight = Self.mainChartHeight(for: bounds.width, plotAspectRatio: plotAspectRatio, showsTitle: showsTitle)
         let visibilityOriginY = mainChartHeight + (displayRange ? Constants.rangeHeight : 0) + Constants.visibilityTopInset
         let visibilityHeight = max(0.0, sectionHeight - visibilityOriginY)
 
@@ -374,7 +414,11 @@ class ChartStackSection: UIView, ChartThemeContainer {
             }
         }
         controller.setDetailsChartVisibleClosure = { [unowned self] visible, animated in
+            let wasVisible = self.chartView.isDetailsViewVisible
             self.chartView.setDetailsChartVisible(visible, animated: animated)
+            if visible != wasVisible {
+                self.detailsVisibilityUpdated?(visible)
+            }
         }
         controller.setDetailsViewPositionClosure = { [unowned self] position in
             self.chartView.detailsViewPosition = position

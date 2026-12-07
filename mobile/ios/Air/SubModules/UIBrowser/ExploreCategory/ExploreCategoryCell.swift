@@ -5,9 +5,16 @@ import WalletContext
 import WalletCore
 
 final class ExploreCategoryCell: UICollectionViewListCell {
+    static let iconSize: CGFloat = 88
+    static let iconCornerRadius: CGFloat = 23
+
     private let iconView = UIImageView()
+    private lazy var iconContainer = makeIconContainer()
+    /// The glass behind the icon, which rows have from iOS 26, and its effect while shown
+    private var iconGlass: (view: UIVisualEffectView, effect: UIVisualEffect)?
     private let titleLabel = UILabel()
     private let telegramView = UIImageView(image: UIImage.airBundle("TelegramLogo20").withRenderingMode(.alwaysTemplate))
+    private lazy var titleStack = UIStackView(arrangedSubviews: [titleLabel, telegramView])
     private let descriptionLabel = UILabel()
     private let openButton = UIButton(type: .system)
     private let separator = UIView()
@@ -23,6 +30,39 @@ final class ExploreCategoryCell: UICollectionViewListCell {
         fatalError("init(coder:) has not been implemented")
     }
 
+    /// Hides the icon's picture, leaving its glass, where the row has one, to show without it
+    var isIconHidden: Bool {
+        get { iconView.isHidden }
+        set { iconView.isHidden = newValue }
+    }
+
+    /// Hides the line under the row, as the list ends without one
+    var isSeparatorHidden: Bool {
+        get { separator.isHidden }
+        set { separator.isHidden = newValue }
+    }
+
+    /// Takes the glass from behind the icon, where rows have one
+    func hideIconGlass() {
+        iconGlass?.view.effect = nil
+    }
+
+    /// Brings the glass back behind the icon over `duration`
+    func showIconGlass(over duration: TimeInterval) {
+        guard let iconGlass else { return }
+        UIView.animate(withDuration: duration) {
+            iconGlass.view.effect = iconGlass.effect
+        }
+    }
+
+    /// The icon's frame in the cell's coordinates
+    var iconFrame: CGRect { iconContainer.convert(iconContainer.bounds, to: self) }
+
+    var iconImage: UIImage? { iconView.image }
+
+    /// The title, description, button and separator beside the icon
+    var detailViews: [UIView] { [titleStack, descriptionLabel, openButton, separator] }
+
     func configure(site: ApiSite, openAction: @escaping () -> Void) {
         self.openAction = openAction
         iconView.kf.setImage(with: URL(string: site.icon))
@@ -37,6 +77,9 @@ final class ExploreCategoryCell: UICollectionViewListCell {
         iconView.kf.cancelDownloadTask()
         iconView.image = nil
         openAction = nil
+        if let iconGlass {
+            iconGlass.view.effect = iconGlass.effect
+        }
     }
 
     private func setupViews() {
@@ -44,28 +87,12 @@ final class ExploreCategoryCell: UICollectionViewListCell {
         backgroundConfiguration = .clear()
         contentView.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20)
 
-        iconView.contentMode = .scaleAspectFill
-        iconView.layer.cornerRadius = 23
-        iconView.layer.cornerCurve = .continuous
-        iconView.clipsToBounds = true
-        let iconContainer: UIView
-        if #available(iOS 26, *), IOS_26_MODE_ENABLED {
-            let glassView = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
-            glassView.cornerConfiguration = .corners(radius: 23)
-            glassView.isUserInteractionEnabled = false
-            glassView.contentView.addStretchedToBounds(subview: iconView)
-            iconContainer = glassView
-        } else {
-            iconContainer = iconView
-        }
-
         titleLabel.applyTextStyle(.body)
         titleLabel.textColor = .label
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         telegramView.contentMode = .scaleAspectFit
         telegramView.tintColor = .air.secondaryLabel.withAlphaComponent(0.5)
         telegramView.isAccessibilityElement = false
-        let titleStack = UIStackView(arrangedSubviews: [titleLabel, telegramView])
         titleStack.spacing = 4
         titleStack.alignment = .center
 
@@ -98,8 +125,8 @@ final class ExploreCategoryCell: UICollectionViewListCell {
             contentView.heightAnchor.constraint(equalToConstant: 114),
             iconContainer.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
             iconContainer.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 13),
-            iconContainer.widthAnchor.constraint(equalToConstant: 88),
-            iconContainer.heightAnchor.constraint(equalToConstant: 88),
+            iconContainer.widthAnchor.constraint(equalToConstant: Self.iconSize),
+            iconContainer.heightAnchor.constraint(equalToConstant: Self.iconSize),
             titleStack.leadingAnchor.constraint(equalTo: iconContainer.trailingAnchor, constant: 14),
             titleStack.trailingAnchor.constraint(lessThanOrEqualTo: margins.trailingAnchor),
             titleStack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 11),
@@ -116,6 +143,21 @@ final class ExploreCategoryCell: UICollectionViewListCell {
             separator.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
             separator.heightAnchor.constraint(equalToConstant: 1 / max(traitCollection.displayScale, 1)),
         ])
+    }
+
+    private func makeIconContainer() -> UIView {
+        iconView.contentMode = .scaleAspectFill
+        iconView.layer.cornerRadius = Self.iconCornerRadius
+        iconView.layer.cornerCurve = .continuous
+        iconView.clipsToBounds = true
+        guard #available(iOS 26, *), IOS_26_MODE_ENABLED else { return iconView }
+        let glassEffect = UIGlassEffect(style: .regular)
+        let glassView = UIVisualEffectView(effect: glassEffect)
+        iconGlass = (glassView, glassEffect)
+        glassView.cornerConfiguration = .corners(radius: .fixed(Self.iconCornerRadius))
+        glassView.isUserInteractionEnabled = false
+        glassView.contentView.addStretchedToBounds(subview: iconView)
+        return glassView
     }
 
     @objc private func openSite() {

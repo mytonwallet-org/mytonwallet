@@ -244,6 +244,7 @@ public class ReceiveVC: WViewController {
             title.textColor = .white
             header.accessibilityElementsHidden = false
             header.accessibilityLabel = title.text
+            header.accessibilityIdentifier = "receive_title"
             header.setContentView(title)
             navigationItem.titleView = header
         }

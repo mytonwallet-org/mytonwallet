@@ -1,6 +1,6 @@
 //
 //  Emulation.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by nikstar on 20.08.2025.
 //

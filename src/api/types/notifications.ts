@@ -32,6 +32,7 @@ export interface ApiSubscribeNotificationsProps {
   platform: NativePlatform;
   langCode: string;
   addresses: ApiNotificationAddress[];
+  replaceAll?: boolean;
 }
 
 export interface ApiUnsubscribeNotificationsProps {

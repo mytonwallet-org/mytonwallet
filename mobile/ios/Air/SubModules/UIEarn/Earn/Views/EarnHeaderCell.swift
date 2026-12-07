@@ -178,8 +178,14 @@ class EarnHeaderCell: UICollectionViewCell {
               let stakingState = stakingConfig.stakingState(stakingData: stakingData),
               let unstakingAt = stakingConfig.unstakeTime(stakingData: stakingData),
               let amnt = stakingState.unstakeRequestAmount, amnt > 0 else { return }
+        if unstakingAt <= Date() {
+            timer?.invalidate()
+            timer = nil
+            earnVC?.stakingStateUpdated()
+            return
+        }
         let time = unstakingAt.remainingFromNow
-        let amount = TokenAmount(amnt, stakingConfig.baseToken).formatted(.none, maxDecimals: 4)
+        let amount = TokenAmount(amnt, stakingConfig.baseToken).formatted(.defaultAdaptive, roundHalfUp: false)
 
         if stakingState.type == .ethena {
             yourBalanceHintLabel.text = L10n.unstakingWhenReceiveWithAmountEthena(amount: amount, time: time)
@@ -201,13 +207,16 @@ class EarnHeaderCell: UICollectionViewCell {
         let canAddStake = supportsEarn && config.canAddStake
         addStakeButton.isEnabled = canAddStake
         addStakeButton.isUserInteractionEnabled = canAddStake
-        unstakeButton.isEnabled = supportsEarn
-        if let stakingState = config.stakingState(stakingData: stakingData) {
+        let stakingState = config.stakingState(stakingData: stakingData)
+        let readyToUnstakeAmount = config.readyToUnstakeAmount(stakingData: stakingData)
+        let isUnstakeable = stakingState.map(getIsStakingUnstakeable(state:)) ?? false
+        unstakeButton.isEnabled = supportsEarn && (readyToUnstakeAmount != nil || isUnstakeable)
+        if let stakingState {
             let stakingBalance = config.fullStakingBalance(stakingData: stakingData) ?? 0
             let tokenAmount = TokenAmount(stakingBalance, token)
             let isLargeAmount = abs(tokenAmount.doubleValue) >= 10
             amountLabel.attributedText = tokenAmount.formatAttributed(
-                format: .init(preset: .defaultAdaptive),
+                format: .init(preset: .defaultAdaptive, roundHalfUp: false),
                 integerFont: .compactRounded(ofSize: 48, weight: .bold),
                 fractionFont: .compactRounded(ofSize: 32, weight: .bold),
                 symbolFont: .compactRounded(ofSize: 32, weight: .bold),
@@ -232,10 +241,12 @@ class EarnHeaderCell: UICollectionViewCell {
                     }
                 } else {
                     timer?.invalidate()
+                    timer = nil
                     yourBalanceHintLabel.text = "\n"
                 }
             } else {
                 timer?.invalidate()
+                timer = nil
                 yourBalanceHintLabel.text = "\n"
             }
             self.earnVC = delegate
@@ -253,9 +264,9 @@ class EarnHeaderCell: UICollectionViewCell {
             indicatorView.startAnimating(animated: true)
             indicatorView.isHidden = false
         }
-        if let readyToUnstakeAmount = config.readyToUnstakeAmount(stakingData: stakingData) {
+        if let readyToUnstakeAmount {
             let amount = TokenAmount(readyToUnstakeAmount, config.baseToken)
-            unstakeButton.setTitle(L10n.unstakeAmount(amount: amount.formatted(.none, maxDecimals: 2)), for: .normal)
+            unstakeButton.setTitle(L10n.unstakeAmount(amount: amount.formatted(.none, maxDecimals: 2, roundHalfUp: false)), for: .normal)
         } else {
             unstakeButton.setTitle(lang("Unstake"), for: .normal)
         }

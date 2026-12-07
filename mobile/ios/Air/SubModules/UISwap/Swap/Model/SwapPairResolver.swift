@@ -38,7 +38,7 @@ func resolveBuyAmountInputMode(
     private let pairModel = SwapPairModel()
 
     func swapType(selling: ApiToken, buying: ApiToken, accountChains: Set<ApiChain>) -> SwapType {
-        getSwapType(from: selling.slug, to: buying.slug, accountChains: accountChains)
+        getSwapType(from: selling.tokenId, to: buying.tokenId, accountChains: accountChains)
     }
 
     func currentBuyAmountInputMode(
@@ -87,13 +87,13 @@ func resolveBuyAmountInputMode(
     var pairState = PairState(isValidPair: true, isReverseProhibited: false)
 
     func updatePair(selling: ApiToken, buying: ApiToken) async throws -> PairState {
-        let pair = (selling.slug, buying.slug)
+        let pair = (selling.tokenId, buying.tokenId)
         guard pair != prevPair else { return pairState }
         // Missing pair metadata must not prevent the estimate from returning a fallback hint.
-        let pairs = (try? await Api.swapGetPairs(symbolOrMinter: selling.swapIdentifier)) ?? []
+        let pairs = (try? await Api.swapGetPairs(tokenId: selling.tokenId)) ?? []
         try Task.checkCancellation()
-        let currentPair = pairs.first(where: { $0.slug == buying.slug })
-        let isWellKnownAllowedPair = selling.slug != buying.slug
+        let currentPair = pairs.first(where: { $0.tokenId == buying.tokenId })
+        let isWellKnownAllowedPair = selling.tokenId != buying.tokenId
             && selling.chain == buying.chain
             && selling.chain.isOnchainSwapSupported
         let nextState = PairState(
@@ -106,13 +106,13 @@ func resolveBuyAmountInputMode(
     }
 
     func cachedIsReverseProhibited(selling: ApiToken, buying: ApiToken) -> Bool? {
-        let pair = (selling.slug, buying.slug)
+        let pair = (selling.tokenId, buying.tokenId)
         if pair == prevPair {
             return pairState.isReverseProhibited
         }
-        guard let pairs = TokenStore.swapPairs[selling.swapIdentifier] else {
+        guard let pairs = TokenStore.swapPairs[selling.tokenId] else {
             return nil
         }
-        return pairs.first(where: { $0.slug == buying.slug })?.isReverseProhibited == true
+        return pairs.first(where: { $0.tokenId == buying.tokenId })?.isReverseProhibited == true
     }
 }

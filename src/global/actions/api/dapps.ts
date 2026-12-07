@@ -3,15 +3,14 @@ import type { GlobalState } from '../../types';
 import { DappConnectState, SignDataState, TransferState } from '../../types';
 
 import { ANIMATION_END_DELAY } from '../../../config';
-import { areDeepEqual } from '../../../util/areDeepEqual';
 import { getDoesUsePinPad } from '../../../util/biometrics';
 import { getDappConnectionUniqueId } from '../../../util/getDappConnectionUniqueId';
 import { getTranslation } from '../../../util/langProvider';
 import { pause } from '../../../util/schedulers';
-import { USER_AGENT_LANG_CODE } from '../../../util/windowEnvironment';
 import { callApi } from '../../../api';
 import { requestAbortDappConnectWalletCreation } from '../../helpers/abortDappConnectWalletCreation';
 import { withEnclaveSessionRelease } from '../../helpers/enclave';
+import { loadExploreCatalog } from '../../helpers/exploreCatalog';
 import { handleDappSignatureResult, prepareDappOperation } from '../../helpers/transfer';
 import { addActionHandler, getGlobal, setGlobal } from '../../index';
 import {
@@ -367,7 +366,7 @@ addActionHandler('apiUpdateDappSendTransaction', async (global, actions, payload
 });
 
 addActionHandler('apiUpdateDappSignData', async (global, actions, payload) => {
-  const { promiseId, dapp, payloadToSign, operationChain, parsedPayloadToSign } = payload;
+  const { promiseId, accountId, dapp, payloadToSign, operationChain, parsedPayloadToSign } = payload;
 
   const isInstalled = await apiUpdateDappOperation(
     payload,
@@ -377,6 +376,7 @@ addActionHandler('apiUpdateDappSignData', async (global, actions, payload) => {
     (global) => updateCurrentDappSignData(global, {
       state: SignDataState.Initial,
       promiseId,
+      accountId,
       dapp,
       operationChain,
       payloadToSign,
@@ -515,15 +515,8 @@ addActionHandler('apiUpdateDappCloseLoading', (global, actions, { connectionType
   setGlobal(global);
 });
 
-addActionHandler('loadExploreSites', async (global, _, { isLandscape, langCode = USER_AGENT_LANG_CODE }) => {
-  const exploreData = await callApi('loadExploreSites', { isLandscape, langCode });
-  global = getGlobal();
-  if (areDeepEqual(exploreData, global.exploreData)) {
-    return;
-  }
-
-  global = { ...global, exploreData };
-  setGlobal(global);
+addActionHandler('loadExploreSites', async (global, _, { isLandscape }) => {
+  await loadExploreCatalog(isLandscape);
 });
 
 addActionHandler('updateDappMfaRequestStatus', async (global, actions) => {

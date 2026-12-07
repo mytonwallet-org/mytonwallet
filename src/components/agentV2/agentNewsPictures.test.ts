@@ -31,6 +31,7 @@ describe('buildAgentNewsPictures', () => {
     expect(pictures.byId['agent-news-feed-3']).toEqual({
       url: 'https://pulse.mytonwallet.org/images/3.jpg',
       title: 'Newest',
+      timestamp: Date.UTC(2026, 9, 21, 11),
       news: {
         eventId: 3,
         headline: 'Newest',

@@ -1,6 +1,7 @@
 import type { TeactNode } from '../../lib/teact/teact';
 import React, { memo } from '../../lib/teact/teact';
 
+import { IS_EXPLORER } from '../../config';
 import buildClassName from '../../util/buildClassName';
 import getDeterministicRandom from '../../util/getDeterministicRandom';
 
@@ -11,6 +12,7 @@ import Skeleton from '../ui/Skeleton';
 import mainStyles from './Main.module.scss';
 import styles from './MainSkeleton.module.scss';
 import bottomBarStyles from './sections/Actions/BottomBar.module.scss';
+import toolbarStyles from './sections/Header/HomeToolbar.module.scss';
 
 interface OwnProps {
   isViewMode: boolean;
@@ -54,11 +56,10 @@ function sizeVar(min: number, max: number, seed: string) {
   return `--size: ${getDeterministicRandom(min, max, seed)}`;
 }
 
-function renderHeader(withOpenLink?: boolean) {
+function renderHeader() {
   return (
     <div className={styles.header}>
       <Skeleton className={styles.headerAccount} />
-      {withOpenLink && <Skeleton className={styles.headerOpenLink} />}
     </div>
   );
 }
@@ -131,7 +132,7 @@ function renderTokenItem(index: number) {
 
 function renderTokens(count: number) {
   return (
-    <div className={styles.tokens}>
+    <div className={styles.tokens} aria-busy="true">
       {Array.from({ length: count }, (_, i) => renderTokenItem(i))}
     </div>
   );
@@ -139,7 +140,7 @@ function renderTokens(count: number) {
 
 function renderNfts() {
   return (
-    <div className={styles.nfts}>
+    <div className={styles.nfts} aria-busy="true">
       {Array.from({ length: OVERVIEW_NFTS_COUNT }, (_, i) => (
         <div key={i}>
           <Skeleton className={styles.nftImage} />
@@ -202,7 +203,7 @@ function renderActivityItem({ id, isOutgoing, withComment }: ActivityItemData) {
 
 function renderActivityList() {
   return (
-    <div className={styles.activityList}>
+    <div className={styles.activityList} aria-busy="true">
       {ACTIVITY_ITEMS.map((group, groupIndex) => (
         <React.Fragment key={groupIndex}>
           <Skeleton className={styles.activityListDate} />
@@ -247,17 +248,12 @@ function MainSkeleton({ isViewMode }: OwnProps) {
   if (isPortrait) {
     return (
       <div className={styles.portraitContainer}>
+        {renderToolbar(true)}
         <div className={styles.head}>
-          {renderHeader(true)}
           {renderCard()}
           {!isViewMode && renderActions()}
         </div>
-        <div className={styles.assets}>
-          {renderTokens(PORTRAIT_TOKENS_COUNT)}
-        </div>
-        <div className={styles.content}>
-          {renderActivityList()}
-        </div>
+        {renderPortraitContent()}
         {renderBottomBar()}
       </div>
     );
@@ -273,19 +269,79 @@ function MainSkeleton({ isViewMode }: OwnProps) {
         {renderOpenInWallet()}
       </div>
       <div className={mainStyles.main}>
-        <div className={buildClassName(styles.overview, 'custom-scroll')}>
-          {renderTopActions(isViewMode)}
-          <div className={styles.overviewRow}>
-            {renderOverviewCell(renderTokens(OVERVIEW_TOKENS_COUNT))}
-            {renderOverviewCell(renderNfts())}
-          </div>
-          <div className={styles.activities}>
-            {renderActivityList()}
-          </div>
+        <div className={mainStyles.mainContent}>
+          {renderLandscapeOverview(isViewMode)}
         </div>
+        {renderToolbar(false)}
       </div>
     </div>
   );
 }
 
 export default memo(MainSkeleton);
+
+/** The card of a wallet that is still opening, in place of the card of the shown wallet */
+export const MainCardSkeleton = memo(() => renderCard());
+
+/** The assets and activities of a wallet that is still opening */
+export const MainContentSkeleton = memo(({ isViewMode }: OwnProps) => {
+  const { isPortrait } = useDeviceScreen();
+
+  return isPortrait ? renderPortraitContent() : renderLandscapeOverview(isViewMode);
+});
+
+/** The tokens of a wallet whose balances have not come yet, and other rows of an icon and two lines on each side */
+export const TokensSkeleton = memo(() => {
+  const { isPortrait } = useDeviceScreen();
+
+  return renderTokens(isPortrait ? PORTRAIT_TOKENS_COUNT : OVERVIEW_TOKENS_COUNT);
+});
+
+/** The collectibles of a wallet whose collectibles have not come yet */
+export const NftsSkeleton = memo(() => renderNfts());
+
+/** The history of a wallet whose history has not come yet */
+export const ActivitiesSkeleton = memo(() => renderActivityList());
+
+// Mirrors `HomeToolbar` with its search field
+function renderToolbar(isPortrait: boolean) {
+  const rowClassName = isPortrait ? toolbarStyles.rowPortrait : toolbarStyles.rowLandscape;
+
+  return (
+    <div className={buildClassName(toolbarStyles.root, isPortrait ? toolbarStyles.portrait : toolbarStyles.landscape)}>
+      {isPortrait && IS_EXPLORER && <Skeleton className={styles.toolbarOpenApp} />}
+      <div className={buildClassName(toolbarStyles.row, rowClassName)}>
+        <Skeleton className={styles.toolbarSearch} />
+        {isPortrait && <Skeleton className={styles.toolbarButton} />}
+      </div>
+    </div>
+  );
+}
+
+function renderPortraitContent() {
+  return (
+    <>
+      <div className={styles.assets}>
+        {renderTokens(PORTRAIT_TOKENS_COUNT)}
+      </div>
+      <div className={styles.content}>
+        {renderActivityList()}
+      </div>
+    </>
+  );
+}
+
+function renderLandscapeOverview(isViewMode: boolean) {
+  return (
+    <div className={buildClassName(styles.overview, 'custom-scroll')}>
+      {renderTopActions(isViewMode)}
+      <div className={styles.overviewRow}>
+        {renderOverviewCell(renderTokens(OVERVIEW_TOKENS_COUNT))}
+        {renderOverviewCell(renderNfts())}
+      </div>
+      <div className={styles.activities}>
+        {renderActivityList()}
+      </div>
+    </div>
+  );
+}

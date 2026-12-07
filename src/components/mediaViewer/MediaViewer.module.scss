@@ -292,6 +292,14 @@ $pictureInfoHeight: 2.6875rem;
   background-color: transparent;
 }
 
+// A video takes the shape it was recorded in, and lets the pointer through to its controls
+.video {
+  pointer-events: auto;
+  width: auto;
+  max-width: min(100vw, 60rem);
+  background-color: #000;
+}
+
 // A caption takes room under a picture on a desktop, as Telegram's does under a photo
 .picture_withCaption {
   max-height: calc(100vh - 12.5rem);

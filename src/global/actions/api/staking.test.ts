@@ -29,13 +29,13 @@ function getHandler(name: string): ActionHandler {
 }
 
 const MY_STATE = {
-  id: 'my-1', type: 'jetton', tokenSlug: MYCOIN_MAINNET.slug, balance: 1n,
+  id: 'my-1', type: 'jetton', tokenId: MYCOIN_MAINNET.tokenId, balance: 1n,
 } as unknown as ApiStakingState;
 const TON_STATE = {
-  id: 'ton-1', type: 'liquid', tokenSlug: TONCOIN.slug, balance: 0n,
+  id: 'ton-1', type: 'liquid', tokenId: TONCOIN.tokenId, balance: 0n,
 } as unknown as ApiStakingState;
 const TON_ALT_STATE = {
-  id: 'ton-2', type: 'nominators', tokenSlug: TONCOIN.slug, balance: 0n,
+  id: 'ton-2', type: 'nominators', tokenId: TONCOIN.tokenId, balance: 0n,
 } as unknown as ApiStakingState;
 
 const FOREIGN_BANNER = {
@@ -85,7 +85,7 @@ describe('startStaking action', () => {
 
   function run(global: GlobalState, payload?: {
     stakingId?: string;
-    tokenSlug?: string;
+    tokenId?: string;
     initialAmount?: bigint | 'all';
   }) {
     store = global;
@@ -94,28 +94,28 @@ describe('startStaking action', () => {
   }
 
   it('rejects a new stake for an explicitly blocked token', () => {
-    const result = run(makeGlobal('ton-1'), { tokenSlug: MYCOIN_MAINNET.slug });
+    const result = run(makeGlobal('ton-1'), { tokenId: MYCOIN_MAINNET.tokenId });
     expect(result.currentStaking.state).not.toBe(StakingState.StakeInitial);
   });
 
-  it('rejects a new stake when a missing tokenSlug resolves to a blocked current position', () => {
+  it('rejects a new stake when a missing tokenId resolves to a blocked current position', () => {
     const result = run(makeGlobal('my-1'));
     expect(result.currentStaking.state).not.toBe(StakingState.StakeInitial);
   });
 
   it('opens the stake form for an allowed token', () => {
-    const result = run(makeGlobal('ton-1'), { tokenSlug: TONCOIN.slug });
+    const result = run(makeGlobal('ton-1'), { tokenId: TONCOIN.tokenId });
     expect(result.currentStaking.state).toBe(StakingState.StakeInitial);
   });
 
   it('opens an available Ethena product with no owned tokens or existing stake', () => {
     const global = makeGlobal('ton-1');
     const ethena = {
-      ...TON_STATE, id: 'ethena', type: 'ethena', tokenSlug: TON_USDE.slug,
+      ...TON_STATE, id: 'ethena', type: 'ethena', tokenId: TON_USDE.tokenId,
       balance: 0n, tokenBalance: 0n, unstakeRequestAmount: 0n,
     } as ApiStakingState;
     global.byAccountId.acc.staking!.stateById!.ethena = ethena;
-    const result = run(global, { stakingId: 'ethena', tokenSlug: TON_USDE.slug });
+    const result = run(global, { stakingId: 'ethena', tokenId: TON_USDE.tokenId });
     expect(result.byAccountId.acc.staking?.stakingId).toBe('ethena');
     expect(result.currentStaking.state).toBe(StakingState.StakeInitial);
   });
@@ -123,7 +123,7 @@ describe('startStaking action', () => {
   it('selects the exact product and preserves an exact amount prefill', () => {
     const result = run(makeGlobal('ton-1'), {
       stakingId: 'ton-2',
-      tokenSlug: TONCOIN.slug,
+      tokenId: TONCOIN.tokenId,
       initialAmount: 10_000_000_000n,
     });
 
@@ -137,7 +137,7 @@ describe('startStaking action', () => {
   it('preserves an all-balance prefill for the exact product', () => {
     const result = run(makeGlobal('ton-1'), {
       stakingId: 'ton-1',
-      tokenSlug: TONCOIN.slug,
+      tokenId: TONCOIN.tokenId,
       initialAmount: 'all',
     });
 
@@ -157,7 +157,7 @@ describe('startStaking action', () => {
   it('rejects a mismatched product and asset pair', () => {
     const result = run(makeGlobal('ton-1'), {
       stakingId: 'ton-1',
-      tokenSlug: MYCOIN_MAINNET.slug,
+      tokenId: MYCOIN_MAINNET.tokenId,
       initialAmount: 1n,
     });
 

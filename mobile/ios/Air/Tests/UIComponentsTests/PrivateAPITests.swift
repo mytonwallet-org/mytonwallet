@@ -29,6 +29,7 @@ struct PrivateAPITests {
         #expect(try #require(PrivateAPI.navigationParallaxTransition.objectClass)
             .instancesRespond(to: PrivateAPI.initWithCurrentOperation.selector))
         #expect(UIScreen.instancesRespond(to: PrivateAPI.displayCornerRadius.selector))
+        #expect(UIScreen.instancesRespond(to: PrivateAPI.exclusionArea.selector))
         #expect(UINavigationItem.instancesRespond(to: PrivateAPI.setBottomPalette.selector))
         #expect(UINavigationController.instancesRespond(to: PrivateAPI.setUsingBuiltinAnimator.selector))
     }

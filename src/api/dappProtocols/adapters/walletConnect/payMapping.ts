@@ -13,7 +13,7 @@ import { CHAIN_IDS, EVM_CHAIN_IDS, SOLANA_CHAIN_IDS } from './types';
 import { parseAccountId } from '../../../../util/account';
 import { checkIsKycUrlAllowed } from '../../../../util/walletConnectPay';
 import { fetchStoredAccount } from '../../../common/accounts';
-import { parseWcPayFiatAmount, resolveWcPayTokenSlug, toWcPayRawAmount } from './payAmount';
+import { parseWcPayFiatAmount, resolveWcPayTokenId, toWcPayRawAmount } from './payAmount';
 
 export async function buildPayAccounts(accountId: string, isFake?: boolean): Promise<string[]> {
   if (isFake) {
@@ -101,7 +101,7 @@ export function mapPayPaymentOption(option: PaymentOption): WcPayPaymentOption {
     id: option.id,
     account: option.account,
     amountValue: option.amount.value,
-    slug: resolveWcPayTokenSlug(rawAmount, chainHint),
+    tokenId: resolveWcPayTokenId(rawAmount, chainHint),
     display: {
       assetSymbol: option.amount.display.assetSymbol,
       assetName: option.amount.display.assetName,

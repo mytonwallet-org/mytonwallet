@@ -14,19 +14,19 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.core.splashscreen.SplashScreen;
 import androidx.webkit.WebViewCompat;
 
-import org.mytonwallet.app_air.airasframework.airLauncher.AirLauncher;
-import org.mytonwallet.app_air.airasframework.airLauncher.LaunchConfig;
+import io.mywallet.app_air.airasframework.airLauncher.AirLauncher;
+import io.mywallet.app_air.airasframework.airLauncher.LaunchConfig;
 
 /*
   Application entry point.
     - Triggers AirLauncher.
     - Only passes deeplink data into active activity and finishes itself if any activities are already open.
-    - Plays splash-screen for MTW Air (This flow may be enhanced later)
+    - Plays splash-screen for My Wallet Air (This flow may be enhanced later)
  */
 public class MainActivity extends BaseActivity {
   @Override
   public void onCreate(Bundle savedInstanceState) {
-    Log.i("MTWAirApplication", "Main Activity Created");
+    Log.i("MWAirApplication", "Main Activity Created");
     boolean shouldAnimateSplash = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
       Build.VERSION.SDK_INT > Build.VERSION_CODES.TIRAMISU;
     SplashScreen splashScreen = shouldAnimateSplash ? SplashScreen.installSplashScreen(this) : null;
@@ -43,7 +43,7 @@ public class MainActivity extends BaseActivity {
 
     AirLauncher airLauncher = AirLauncher.getInstance();
 
-    // Do not let MainActivity open again if MTW Air is already on, just pass deeplink to handle, if required.
+    // Do not let MainActivity open again if My Wallet Air is already on, just pass deeplink to handle, if required.
     if (airLauncher != null && airLauncher.getIsOnTheAir()) {
       airLauncher.handle(activity, getIntent(), isLaunchedByOwnPackage);
       finish();
@@ -53,8 +53,11 @@ public class MainActivity extends BaseActivity {
     makeStatusBarTransparent();
     makeNavigationBarTransparent();
 
-    airLauncher = new AirLauncher(this);
-    AirLauncher.setInstance(airLauncher);
+    // An instance may exist already, started for a widget before any window
+    if (airLauncher == null) {
+      airLauncher = new AirLauncher(this);
+      AirLauncher.setInstance(airLauncher);
+    }
     airLauncher.handle(getIntent(), isLaunchedByOwnPackage);
     if (splashScreen != null) {
       splashScreen.setKeepOnScreenCondition(() -> !AirLauncher.getInstance().getIsOnTheAir());
@@ -82,7 +85,7 @@ public class MainActivity extends BaseActivity {
       new WebView(this).destroy();
       return true;
     } catch (Throwable t) {
-      Log.e("MTWAirApplication", "WebView unavailable", t);
+      Log.e("MWAirApplication", "WebView unavailable", t);
       return false;
     }
   }

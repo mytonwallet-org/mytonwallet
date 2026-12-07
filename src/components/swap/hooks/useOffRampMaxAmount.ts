@@ -8,23 +8,23 @@ interface OffRampMaxAmountInput {
   isActive: boolean;
   accountId?: string;
   chain?: ApiChain;
-  tokenSlug?: string;
+  tokenId?: string;
   balance?: bigint;
 }
 
 /** The most the account can sell to the card, resolved from the network fee while the fiat mode is on */
 export default function useOffRampMaxAmount({
-  isActive, accountId, chain, tokenSlug, balance,
+  isActive, accountId, chain, tokenId, balance,
 }: OffRampMaxAmountInput) {
   const [state, setState] = useState<{ amount?: bigint; isLoading: boolean; hasError?: boolean }>({ isLoading: true });
 
   useEffect(() => {
-    if (!isActive || !accountId || !chain || !tokenSlug || balance === undefined) return undefined;
+    if (!isActive || !accountId || !chain || !tokenId || balance === undefined) return undefined;
 
     let isCancelled = false;
     setState({ isLoading: true });
 
-    resolveOffRampMaxAmount({ accountId, chain, tokenSlug, balance })
+    resolveOffRampMaxAmount({ accountId, chain, tokenId, balance })
       .then((amount) => {
         if (isCancelled) return;
 
@@ -39,7 +39,7 @@ export default function useOffRampMaxAmount({
     return () => {
       isCancelled = true;
     };
-  }, [isActive, accountId, chain, tokenSlug, balance]);
+  }, [isActive, accountId, chain, tokenId, balance]);
 
   return state;
 }

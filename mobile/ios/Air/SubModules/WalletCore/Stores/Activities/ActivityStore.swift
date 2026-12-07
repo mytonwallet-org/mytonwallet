@@ -58,10 +58,10 @@ public actor _ActivityStore: WalletCoreData.EventsObserver {
          */
         var idsMain: [String]?
         /** The record values follow the same rules as `idsMain` */
-        var idsBySlug: [String: [String]]?
-        var newestActivitiesBySlug: [String: ApiActivity]?
+        var idsByTokenId: [String: [String]]?
+        var newestActivitiesByTokenId: [String: ApiActivity]?
         var isMainHistoryEndReached: Bool?
-        var isHistoryEndReachedBySlug: [String: Bool]?
+        var isHistoryEndReachedByTokenId: [String: Bool]?
         var localActivityIds: [String]?
         /** By chain. Doesn't include the local activities */
         var pendingActivityIds: [String: [String]]?
@@ -91,22 +91,22 @@ public actor _ActivityStore: WalletCoreData.EventsObserver {
                 !getIsIdLocal(id) && !getIsActivityPending(activity)
             }
             let persistentIds = Set(persistentById?.keys.map { $0 } ?? [])
-            let persistentIdsBySlug = idsBySlug?.mapValues { ids in
+            let persistentIdsByTokenId = idsByTokenId?.mapValues { ids in
                 unique(ids.filter { persistentIds.contains($0) })
             }
 
             snapshot.byId = persistentById
             snapshot.idsMain = idsMain.map { unique($0.filter { persistentIds.contains($0) }) }
-            snapshot.idsBySlug = persistentIdsBySlug
-            if let persistentById, let persistentIdsBySlug {
-                snapshot.newestActivitiesBySlug = _getNewestActivitiesBySlug(
+            snapshot.idsByTokenId = persistentIdsByTokenId
+            if let persistentById, let persistentIdsByTokenId {
+                snapshot.newestActivitiesByTokenId = _getNewestActivitiesByTokenId(
                     byId: persistentById,
-                    idsBySlug: persistentIdsBySlug,
-                    newestActivitiesBySlug: nil,
-                    tokenSlugs: persistentIdsBySlug.keys
+                    idsByTokenId: persistentIdsByTokenId,
+                    newestActivitiesByTokenId: nil,
+                    tokenIds: persistentIdsByTokenId.keys
                 )
             } else {
-                snapshot.newestActivitiesBySlug = nil
+                snapshot.newestActivitiesByTokenId = nil
             }
             snapshot.localActivityIds = nil
             snapshot.pendingActivityIds = nil
@@ -161,7 +161,7 @@ public actor _ActivityStore: WalletCoreData.EventsObserver {
     // MARK: - Event handling
     
     init(fetchPastActivities: @escaping @Sendable (String, Int, String?, Int64?) async throws -> ApiActivitySliceResult = {
-        try await Api.fetchPastActivities(accountId: $0, limit: $1, tokenSlug: $2, toTimestamp: $3)
+        try await Api.fetchPastActivities(accountId: $0, limit: $1, tokenId: $2, toTimestamp: $3)
     }) {
         self.fetchPastActivities = fetchPastActivities
         // event observer will be added after cache is loaded
@@ -226,8 +226,8 @@ public actor _ActivityStore: WalletCoreData.EventsObserver {
     private func handleInitialActivities(update: ApiUpdate.InitialActivities) {
         log.info("handleInitialActivities \(update.accountId, .public) mainIds=\(update.mainActivities.count)")
         let previousState = getAccountState(update.accountId)
-        addInitialActivities(accountId: update.accountId, mainActivities: update.mainActivities, bySlug: update.bySlug)
-        let allActivities = update.mainActivities + update.bySlug.values.flatMap { $0 }
+        addInitialActivities(accountId: update.accountId, mainActivities: update.mainActivities, byTokenId: update.byTokenId)
+        let allActivities = update.mainActivities + update.byTokenId.values.flatMap { $0 }
         updatePoisoningCache(accountId: update.accountId, activities: allActivities)
         if let chain = update.chain {
             setIsInitialActivitiesLoadedTrue(accountId: update.accountId, chain: chain);
@@ -402,12 +402,12 @@ public actor _ActivityStore: WalletCoreData.EventsObserver {
         
         var hasMore = true
         while hasMore {
-            let result = try await Api.fetchPastActivities(accountId: accountId, limit: limit, tokenSlug: nil, toTimestamp: toTimestamp)
+            let result = try await Api.fetchPastActivities(accountId: accountId, limit: limit, tokenId: nil, toTimestamp: toTimestamp)
             guard shouldHandleActivities(accountId: accountId) else { return }
             let activities = result.activities
             let apiHasMore = result.hasMore
             if activities.isEmpty {
-                updateActivitiesIsHistoryEndReached(accountId: accountId, slug: nil, isReached: true)
+                updateActivitiesIsHistoryEndReached(accountId: accountId, tokenId: nil, isReached: true)
                 break
             }
             let poisoningCache = getPoisoningCache(accountId)
@@ -471,23 +471,23 @@ public actor _ActivityStore: WalletCoreData.EventsObserver {
         var byId = accountState.byId ?? [:]
         
         var fetchedActivities: [ApiActivity] = []
-        var tokenIds = accountState.idsBySlug?[token.slug] ?? []
+        var tokenIds = accountState.idsByTokenId?[token.tokenId] ?? []
         var toTimestamp = tokenIds
             .last(where: { getIsIdSuitableForFetchingTimestamp(activity: byId[$0]) })
             .flatMap { id in byId[id]?.timestamp }
         
         var hasMore = true
         while hasMore {
-            let result = try await fetchPastActivities(accountId, limit, token.slug, toTimestamp)
+            let result = try await fetchPastActivities(accountId, limit, token.tokenId, toTimestamp)
             guard shouldHandleActivities(accountId: accountId) else { return }
             let activities = result.activities
             let apiHasMore = result.hasMore
             if activities.isEmpty {
-                updateActivitiesIsHistoryEndReached(accountId: accountId, slug: token.slug, isReached: true)
+                updateActivitiesIsHistoryEndReached(accountId: accountId, tokenId: token.tokenId, isReached: true)
                 break
             }
             if !apiHasMore {
-                updateActivitiesIsHistoryEndReached(accountId: accountId, slug: token.slug, isReached: true)
+                updateActivitiesIsHistoryEndReached(accountId: accountId, tokenId: token.tokenId, isReached: true)
             }
             let poisoningCache = getPoisoningCache(accountId)
             updatePoisoningCache(accountId: accountId, activities: activities)
@@ -524,20 +524,20 @@ public actor _ActivityStore: WalletCoreData.EventsObserver {
 
         }
         
-        tokenIds = mergeSortedActivityIds(newIds, accountState.idsBySlug?[token.slug] ?? [], byId: byId)
-        var idsBySlug = accountState.idsBySlug ?? [:]
-        idsBySlug[token.slug] = tokenIds
+        tokenIds = mergeSortedActivityIds(newIds, accountState.idsByTokenId?[token.tokenId] ?? [], byId: byId)
+        var idsByTokenId = accountState.idsByTokenId ?? [:]
+        idsByTokenId[token.tokenId] = tokenIds
         
         withAccountState(accountId) {
             $0.byId = byId
-            $0.idsBySlug = idsBySlug
+            $0.idsByTokenId = idsByTokenId
         }
         
-        log.info("[inf] got new ids \(token.slug): \(newIds.count)")
+        log.info("[inf] got new ids \(token.tokenId): \(newIds.count)")
         updatePendingCexSwapRefreshTask()
         
         if shouldLoadWithBudget,
-           getAccountState(accountId).isHistoryEndReachedBySlug?[token.slug] != true {
+           getAccountState(accountId).isHistoryEndReachedByTokenId?[token.tokenId] != true {
             await Task.yield()
             try await fetchTokenActivities(accountId: accountId, limit: limit, token: token, shouldLoadWithBudget: false)
         }
@@ -679,7 +679,7 @@ public actor _ActivityStore: WalletCoreData.EventsObserver {
     }
 
     func getNewestActivityTimestamps(accountId: String) -> [String: Int64]? {
-        getAccountState(accountId).newestActivitiesBySlug?.mapValues(\.timestamp)
+        getAccountState(accountId).newestActivitiesByTokenId?.mapValues(\.timestamp)
     }
     
     private func save(accountId: String) {
@@ -731,12 +731,12 @@ public actor _ActivityStore: WalletCoreData.EventsObserver {
      Used for the initial activities insertion into `global`.
      Token activity IDs are merged because different chains can report the same cross-chain swap token.
      */
-    func addInitialActivities(accountId: String, mainActivities: [ApiActivity], bySlug: [String: [ApiActivity]]) {
+    func addInitialActivities(accountId: String, mainActivities: [ApiActivity], byTokenId: [String: [ApiActivity]]) {
         
         let currentState = getAccountState(accountId)
         
         var byId = currentState.byId ?? [:]
-        let allActivities = mainActivities + bySlug.values.flatMap { $0 }
+        let allActivities = mainActivities + byTokenId.values.flatMap { $0 }
         for activity in allActivities {
             _ = upsertActivity(activity, in: &byId)
         }
@@ -748,21 +748,21 @@ public actor _ActivityStore: WalletCoreData.EventsObserver {
             byId: byId
         )
         
-        var idsBySlug = currentState.idsBySlug ?? [:]
-        let newIdsBySlug = bySlug.mapValues { activities in
+        var idsByTokenId = currentState.idsByTokenId ?? [:]
+        let newIdsByTokenId = byTokenId.mapValues { activities in
             activities.compactMap { byId[$0.id] == nil ? nil : $0.id }
         }
-        for (slug, ids) in newIdsBySlug {
-            idsBySlug[slug] = mergeSortedActivityIds(ids, idsBySlug[slug] ?? [], byId: byId)
+        for (tokenId, ids) in newIdsByTokenId {
+            idsByTokenId[tokenId] = mergeSortedActivityIds(ids, idsByTokenId[tokenId] ?? [], byId: byId)
         }
         
-        let newestActivitiesBySlug = _getNewestActivitiesBySlug(byId: byId, idsBySlug: idsBySlug, newestActivitiesBySlug: currentState.newestActivitiesBySlug, tokenSlugs: newIdsBySlug.keys)
+        let newestActivitiesByTokenId = _getNewestActivitiesByTokenId(byId: byId, idsByTokenId: idsByTokenId, newestActivitiesByTokenId: currentState.newestActivitiesByTokenId, tokenIds: newIdsByTokenId.keys)
         
         withAccountState(accountId) {
             $0.byId = byId
             $0.idsMain = idsMain
-            $0.idsBySlug = idsBySlug
-            $0.newestActivitiesBySlug = newestActivitiesBySlug
+            $0.idsByTokenId = idsByTokenId
+            $0.newestActivitiesByTokenId = newestActivitiesByTokenId
         }
     }
     
@@ -810,17 +810,17 @@ public actor _ActivityStore: WalletCoreData.EventsObserver {
         // Activities from different blockchains arrive separately, which causes the order to be disrupted
         let idsMain = mergeSortedActivityIds(newIds, state.idsMain ?? [], byId: byId)
 
-        var idsBySlug = state.idsBySlug ?? [:]
-        let newIdsBySlug = buildActivityIdsBySlug(activities)
-        for (slug, newIds) in newIdsBySlug {
-            idsBySlug[slug] = mergeSortedActivityIds(newIds, state.idsBySlug?[slug] ?? [], byId: byId)
+        var idsByTokenId = state.idsByTokenId ?? [:]
+        let newIdsByTokenId = buildActivityIdsByTokenId(activities)
+        for (tokenId, newIds) in newIdsByTokenId {
+            idsByTokenId[tokenId] = mergeSortedActivityIds(newIds, state.idsByTokenId?[tokenId] ?? [], byId: byId)
         }
 
-        let newestActivitiesBySlug = _getNewestActivitiesBySlug(
+        let newestActivitiesByTokenId = _getNewestActivitiesByTokenId(
             byId: byId,
-            idsBySlug: idsBySlug,
-            newestActivitiesBySlug: state.newestActivitiesBySlug,
-            tokenSlugs: newIdsBySlug.keys
+            idsByTokenId: idsByTokenId,
+            newestActivitiesByTokenId: state.newestActivitiesByTokenId,
+            tokenIds: newIdsByTokenId.keys
         )
 
         let oldLocalIds = state.localActivityIds ?? []
@@ -828,8 +828,8 @@ public actor _ActivityStore: WalletCoreData.EventsObserver {
         let localActivityIds = Array(Set(oldLocalIds + newLocalIds))
 
         state.idsMain = idsMain
-        state.idsBySlug = idsBySlug
-        state.newestActivitiesBySlug = newestActivitiesBySlug
+        state.idsByTokenId = idsByTokenId
+        state.newestActivitiesByTokenId = newestActivitiesByTokenId
         state.localActivityIds = localActivityIds
         if let chain {
             state.updatePendingActivityIds(activities, chain: chain)
@@ -924,8 +924,7 @@ public actor _ActivityStore: WalletCoreData.EventsObserver {
 
     private func refreshPendingCexSwaps(accountId: String) async {
         let pendingCexSwaps = pendingCexSwapActivities(accountId: accountId)
-        let items = unique(pendingCexSwaps.map { $0.parsedTxId.hash })
-            .map { ApiFetchSwapItem(id: $0, chain: .ton) }
+        let items = pendingCexSwapIds(accountId: accountId).map { ApiFetchSwapItem(id: $0, chain: .ton) }
         guard !items.isEmpty else {
             return
         }
@@ -971,6 +970,10 @@ public actor _ActivityStore: WalletCoreData.EventsObserver {
         for activity in pendingCexSwaps {
             append(activity)
         }
+        // The swap of a Futures deposit says nothing without the transfer it is matched to
+        for activity in byId.values where activity.extra?.perpsDeposit?.isPending == true {
+            append(activity)
+        }
         for activity in byId.values where activity.extra?.reconciliation?.reason == "cex-swap" {
             append(activity)
         }
@@ -984,14 +987,16 @@ public actor _ActivityStore: WalletCoreData.EventsObserver {
                 }
             }
         }
+        // The SDK receives the incoming rows on their own. Here it needs the version the store holds under the same
+        // id: that one knows the chain legs a settled swap summary hides, and the incoming copy may not.
         for activity in priorityActivities {
-            append(activity)
+            append(byId[activity.id] ?? activity)
         }
         for id in state.idsMain ?? [] {
             appendId(id)
         }
-        if let idsBySlug = state.idsBySlug {
-            for tokenIds in idsBySlug.values {
+        if let idsByTokenId = state.idsByTokenId {
+            for tokenIds in idsByTokenId.values {
                 for id in tokenIds {
                     appendId(id)
                 }
@@ -1009,7 +1014,7 @@ public actor _ActivityStore: WalletCoreData.EventsObserver {
     }
 
     private func pendingCexSwapIds(accountId: String) -> [String] {
-        unique(pendingCexSwapActivities(accountId: accountId).map { $0.parsedTxId.hash })
+        getPolledBackendSwapIds((getAccountState(accountId).byId ?? [:]).values)
     }
 
     private func pendingCexSwapActivities(accountId: String) -> [ApiActivity] {
@@ -1088,7 +1093,7 @@ public actor _ActivityStore: WalletCoreData.EventsObserver {
         guard !activityIds.isEmpty else { return [] }
 
         var indexedIds = Set(currentState.idsMain ?? [])
-        for ids in (currentState.idsBySlug ?? [:]).values {
+        for ids in (currentState.idsByTokenId ?? [:]).values {
             indexedIds.formUnion(ids)
         }
         indexedIds.formUnion(currentState.localActivityIds ?? [])
@@ -1096,29 +1101,29 @@ public actor _ActivityStore: WalletCoreData.EventsObserver {
             indexedIds.formUnion(ids)
         }
         let removedIndexedIds = activityIds.filter { indexedIds.contains($0) }
-        let affectedTokenSlugs = getActivityListTokenSlugs(
+        let affectedTokenIds = getActivityListTokenIds(
             activityIds: activityIds,
             byId: currentState.byId ?? [:]
         )
 
-        var idsBySlug = currentState.idsBySlug ?? [:]
-        for tokenSlug in affectedTokenSlugs {
-            if let idsForSlug = idsBySlug[tokenSlug] {
-                idsBySlug[tokenSlug] = idsForSlug.filter { !activityIds.contains($0) }
+        var idsByTokenId = currentState.idsByTokenId ?? [:]
+        for tokenId in affectedTokenIds {
+            if let idsForTokenId = idsByTokenId[tokenId] {
+                idsByTokenId[tokenId] = idsForTokenId.filter { !activityIds.contains($0) }
             }
         }
 
-        let newestActivitiesBySlug = _getNewestActivitiesBySlug(
+        let newestActivitiesByTokenId = _getNewestActivitiesByTokenId(
             byId: currentState.byId ?? [:],
-            idsBySlug: idsBySlug,
-            newestActivitiesBySlug: currentState.newestActivitiesBySlug,
-            tokenSlugs: affectedTokenSlugs
+            idsByTokenId: idsByTokenId,
+            newestActivitiesByTokenId: currentState.newestActivitiesByTokenId,
+            tokenIds: affectedTokenIds
         )
 
         withAccountState(accountId) {
             $0.idsMain = currentState.idsMain?.filter { !activityIds.contains($0) }
-            $0.idsBySlug = idsBySlug
-            $0.newestActivitiesBySlug = newestActivitiesBySlug
+            $0.idsByTokenId = idsByTokenId
+            $0.newestActivitiesByTokenId = newestActivitiesByTokenId
             $0.localActivityIds = currentState.localActivityIds?.filter { !activityIds.contains($0) }
             $0.pendingActivityIds = currentState.pendingActivityIds?.mapValues { ids in
                 ids.filter { !activityIds.contains($0) }
@@ -1169,12 +1174,12 @@ public actor _ActivityStore: WalletCoreData.EventsObserver {
         return nil
     }
     
-    private func updateActivitiesIsHistoryEndReached(accountId: String, slug: String?, isReached: Bool) {
+    private func updateActivitiesIsHistoryEndReached(accountId: String, tokenId: String?, isReached: Bool) {
         withAccountState(accountId) {
-            if let slug {
-                var isHistoryEndReachedBySlug = $0.isHistoryEndReachedBySlug ?? [:]
-                isHistoryEndReachedBySlug[slug] = isReached
-                $0.isHistoryEndReachedBySlug = isHistoryEndReachedBySlug
+            if let tokenId {
+                var isHistoryEndReachedByTokenId = $0.isHistoryEndReachedByTokenId ?? [:]
+                isHistoryEndReachedByTokenId[tokenId] = isReached
+                $0.isHistoryEndReachedByTokenId = isHistoryEndReachedByTokenId
             } else {
                 $0.isMainHistoryEndReached = isReached
             }
@@ -1241,7 +1246,7 @@ public actor _ActivityStore: WalletCoreData.EventsObserver {
 
     private func applyMintedCards(accountId: String, activities: some Collection<ApiActivity>) {
         guard case .minted(let nft) = pendingCardMints.consume(accountId: accountId, activities: activities) else { return }
-        NftStore.applyMintedMtwCard(accountId: accountId, nft: nft)
+        NftStore.applyMintedMwCard(accountId: accountId, nft: nft)
     }
 
     private func applyNftsFromActivities(accountId: String, activities: some Collection<ApiActivity>) {
@@ -1261,7 +1266,7 @@ public actor _ActivityStore: WalletCoreData.EventsObserver {
             guard isNftIncoming else {
                 continue
             }
-            NftStore.applyIncomingMtwCard(accountId: accountId, nft: nft)
+            NftStore.applyIncomingMwCard(accountId: accountId, nft: nft)
             // Buying an NFT is an explicit intent to own it, so it stays visible even if its collection
             // is untrusted
             if transaction.type == .nftTrade {

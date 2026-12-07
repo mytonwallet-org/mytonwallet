@@ -80,6 +80,7 @@ html {
   --device-safe-area-top: var(--safe-area-top);
   --safe-area-right: env(safe-area-inset-right, 0px);
   --safe-area-bottom: env(safe-area-inset-bottom, 0px);
+  --device-safe-area-bottom: var(--safe-area-bottom);
   --safe-area-left: env(safe-area-inset-left, 0px);
   // Logical safe-area insets (swapped under RTL below) so a mirrored edge pairs with the correct device inset
   --safe-area-inline-start: var(--safe-area-left);
@@ -160,6 +161,12 @@ html[lang="fa"] .custom-font {
     background-color: rgba(90, 90, 90, 0);
     // `box-shadow` prevents repaint on macOS when hovering out of scrollable container
     box-shadow: 0 0 1px rgba(255, 255, 255, 0.01);
+  }
+
+  // `scrollbar-color` is inherited, so the hover color would restyle the whole subtree. A nested scroller shows
+  // a thumb only with its own `custom-scroll` class.
+  > * {
+    scrollbar-color: transparent transparent;
   }
 
   &:hover,

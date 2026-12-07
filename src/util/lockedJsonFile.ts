@@ -1,18 +1,27 @@
 import { randomUUID } from 'node:crypto';
-import { chmod, mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, open, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { hostname } from 'node:os';
 
 const LOCK_DIR_SUFFIX = '.lock';
-const LOCK_METADATA_FILE_NAME = 'owner.json';
+const LOCK_OWNER_FILE_NAME = 'owner.json';
+const TAKEOVER_MARKER_SUFFIX = '.takeover';
+/** A holder refreshes its lock this often, so a lock that stopped being refreshed belongs to a stopped process */
+const LOCK_HEARTBEAT_MS = 5_000;
 const LOCK_STALE_MS = 30_000;
+/** How long a lock may lack its owner file: the owner writes it right after creating the lock */
+const LOCK_OWNERLESS_GRACE_MS = 2_000;
+const TAKEOVER_MARKER_STALE_MS = 5_000;
 const LOCK_RETRY_DELAY_MS = 50;
-const LOCK_MAX_ATTEMPTS = 200;
+// Waiters outlast the stale threshold, so a lock whose owner stopped is taken over before they give up
+const LOCK_WAIT_MS = LOCK_STALE_MS + 10_000;
+// The files can hold wallet data, so only the owner may read them
 const PRIVATE_DIR_MODE = 0o700;
 const PRIVATE_FILE_MODE = 0o600;
 
 interface LockedJsonFileStoreOptions {
   filePath: string;
   ownsDirectory?: boolean;
-  replaceValue?(key: string, value: unknown): unknown;
+  replaceValue?(this: any, key: string, value: unknown): unknown;
   reviveValue?(key: string, value: unknown): unknown;
 }
 
@@ -21,6 +30,25 @@ export interface LockedJsonFileStore<T extends Record<string, any>> {
   mutate<TResult>(callback: (data: T) => TResult | Promise<TResult>): Promise<TResult>;
 }
 
+interface LockOwner {
+  /** Unique per acquisition: a lock is only ever removed by the holder of this token or by a takeover naming it */
+  token: string;
+  pid: number;
+  hostname: string;
+}
+
+interface HeldLock {
+  /** Throws when the lock was taken over, which happens only if this process stopped for longer than the stale time */
+  assertHeld(): Promise<void>;
+  release(): Promise<void>;
+}
+
+/**
+ * A JSON file that several processes read and update. `mutate` runs the callback under an exclusive lock: a
+ * directory next to the file, created atomically, holding the owner's token. The holder refreshes the lock while it
+ * works, a lock whose owner died or stopped refreshing is taken over, and a holder that lost its lock fails instead of
+ * writing.
+ */
 export function createLockedJsonFileStore<T extends Record<string, any>>(
   options: LockedJsonFileStoreOptions,
 ): LockedJsonFileStore<T> {
@@ -35,17 +63,17 @@ export function createLockedJsonFileStore<T extends Record<string, any>>(
     mutate<TResult>(callback: (data: T) => TResult | Promise<TResult>) {
       return enqueueOperation(async () => {
         await restrictExistingPermissions();
-        const releaseLock = await acquireFileLock(options.filePath);
+        const lock = await acquireFileLock(options.filePath);
 
         try {
           const data = await readJsonFile<T>(options.filePath, options.reviveValue);
           const result = await callback(data);
 
-          await writeJsonFile(options.filePath, data, options.replaceValue);
+          await writeJsonFile(options.filePath, data, options.replaceValue, () => lock.assertHeld());
 
           return result;
         } finally {
-          await releaseLock();
+          await lock.release();
         }
       });
     },
@@ -78,63 +106,156 @@ async function restrictMode(path: string, mode: number) {
   await chmod(path, mode).catch(() => undefined);
 }
 
-async function acquireFileLock(filePath: string) {
+async function acquireFileLock(filePath: string): Promise<HeldLock> {
   const lockDirPath = `${filePath}${LOCK_DIR_SUFFIX}`;
-  const lockMetadata = JSON.stringify({
-    pid: process.pid,
-    createdAt: Date.now(),
-  });
+  const owner: LockOwner = { token: randomUUID(), pid: process.pid, hostname: hostname() };
+  const deadline = Date.now() + LOCK_WAIT_MS;
 
   await createStoreDirectory(dirnamePath(filePath));
 
-  for (let attempt = 1; attempt <= LOCK_MAX_ATTEMPTS; attempt += 1) {
+  while (true) {
     try {
       await mkdir(lockDirPath, { mode: PRIVATE_DIR_MODE });
-      await writeFile(joinFilePath(lockDirPath, LOCK_METADATA_FILE_NAME), lockMetadata, {
-        encoding: 'utf8',
-        mode: PRIVATE_FILE_MODE,
-      });
-
-      return async () => {
-        try {
-          await rm(lockDirPath, { recursive: true, force: true });
-        } catch (err: any) {
-          if (err?.code !== 'ENOENT') {
-            throw err;
-          }
-        }
-      };
     } catch (err: any) {
       if (err?.code !== 'EEXIST') {
         throw err;
       }
 
-      if (await isStaleLock(lockDirPath)) {
-        await rm(lockDirPath, { recursive: true, force: true });
+      const staleLock = await findStaleLock(lockDirPath);
+      if (staleLock && await takeOverStaleLock(lockDirPath, staleLock.token)) {
         continue;
       }
 
-      if (attempt === LOCK_MAX_ATTEMPTS) {
+      if (Date.now() >= deadline) {
         throw new Error(`Timed out acquiring node-file storage lock for ${filePath}`);
       }
 
       await wait(LOCK_RETRY_DELAY_MS);
+      continue;
     }
-  }
 
-  throw new Error(`Failed to acquire node-file storage lock for ${filePath}`);
+    await writeFile(joinFilePath(lockDirPath, LOCK_OWNER_FILE_NAME), JSON.stringify(owner), {
+      encoding: 'utf8',
+      mode: PRIVATE_FILE_MODE,
+    });
+
+    return holdLock(lockDirPath, owner.token);
+  }
 }
 
-async function isStaleLock(lockDirPath: string) {
+function holdLock(lockDirPath: string, token: string): HeldLock {
+  const heartbeat = setInterval(() => {
+    const now = new Date();
+    utimes(lockDirPath, now, now).catch(() => undefined);
+  }, LOCK_HEARTBEAT_MS);
+  heartbeat.unref?.();
+
+  return {
+    async assertHeld() {
+      if ((await readLockOwner(lockDirPath))?.token !== token) {
+        throw new Error(`Lost the node-file storage lock for ${lockDirPath}`);
+      }
+    },
+
+    async release() {
+      clearInterval(heartbeat);
+
+      // A lock that was taken over belongs to someone else now
+      if ((await readLockOwner(lockDirPath))?.token === token) {
+        await rm(lockDirPath, { recursive: true, force: true });
+      }
+    },
+  };
+}
+
+/**
+ * The lock's token when the lock is stale: its owner stopped refreshing it, its owner process on this host is gone,
+ * or it never got an owner file. `undefined` when the lock is live or gone.
+ */
+async function findStaleLock(lockDirPath: string) {
+  const [age, owner] = await Promise.all([getAge(lockDirPath), readLockOwner(lockDirPath)]);
+
+  if (age === undefined) return undefined;
+
+  const isStale = owner
+    ? age >= LOCK_STALE_MS || !isOwnerProcessAlive(owner)
+    : age >= LOCK_OWNERLESS_GRACE_MS;
+
+  return isStale ? { token: owner?.token } : undefined;
+}
+
+/**
+ * Removes the lock only if it is still the one judged stale. The check and the removal run under a marker directory,
+ * so two processes that both judged the lock stale cannot remove a fresh lock that one of them has just created.
+ * Resolves with whether the lock is gone, so the caller can try to create its own at once.
+ */
+async function takeOverStaleLock(lockDirPath: string, staleToken: string | undefined) {
+  const markerPath = `${lockDirPath}${TAKEOVER_MARKER_SUFFIX}`;
+
   try {
-    const lockStat = await stat(lockDirPath);
-    return Date.now() - lockStat.mtimeMs >= LOCK_STALE_MS;
+    await mkdir(markerPath, { mode: PRIVATE_DIR_MODE });
+  } catch (err: any) {
+    if (err?.code !== 'EEXIST') {
+      throw err;
+    }
+
+    // Another process is taking over; a marker left by a process that died meanwhile expires
+    if ((await getAge(markerPath) ?? 0) >= TAKEOVER_MARKER_STALE_MS) {
+      await rm(markerPath, { recursive: true, force: true });
+    }
+    return false;
+  }
+
+  try {
+    const [age, owner] = await Promise.all([getAge(lockDirPath), readLockOwner(lockDirPath)]);
+    const isSameLock = staleToken !== undefined
+      ? owner?.token === staleToken
+      : !owner && age !== undefined && age >= LOCK_OWNERLESS_GRACE_MS;
+
+    if (isSameLock) {
+      await rm(lockDirPath, { recursive: true, force: true });
+    }
+
+    return isSameLock;
+  } finally {
+    await rm(markerPath, { recursive: true, force: true });
+  }
+}
+
+async function readLockOwner(lockDirPath: string): Promise<LockOwner | undefined> {
+  try {
+    const owner = JSON.parse(await readFile(joinFilePath(lockDirPath, LOCK_OWNER_FILE_NAME), 'utf8'));
+
+    return typeof owner?.token === 'string' ? owner : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function getAge(path: string) {
+  try {
+    return Date.now() - (await stat(path)).mtimeMs;
   } catch (err: any) {
     if (err?.code === 'ENOENT') {
-      return false;
+      return undefined;
     }
 
     throw err;
+  }
+}
+
+/** Only a process on this host can be checked; one in another container or on another machine counts as alive */
+function isOwnerProcessAlive({ pid, hostname: ownerHostname }: LockOwner) {
+  if (ownerHostname !== hostname() || pid === process.pid) {
+    return true;
+  }
+
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err: any) {
+    // `EPERM` means the process exists but belongs to another user
+    return err?.code !== 'ESRCH';
   }
 }
 
@@ -163,7 +284,8 @@ async function readJsonFile<T extends Record<string, any>>(
 async function writeJsonFile(
   filePath: string,
   data: Record<string, any>,
-  replaceValue?: (key: string, value: unknown) => unknown,
+  replaceValue: ((this: any, key: string, value: unknown) => unknown) | undefined,
+  beforeReplace: () => Promise<void>,
 ) {
   const dirPath = dirnamePath(filePath);
 
@@ -174,6 +296,7 @@ async function writeJsonFile(
 
   try {
     await writeSyncedFile(tempFilePath, content);
+    await beforeReplace();
     await rename(tempFilePath, filePath);
   } catch (err) {
     await rm(tempFilePath, { force: true }).catch(() => undefined);

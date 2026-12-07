@@ -63,13 +63,13 @@ enum TokenHistoryLoadingState: Equatable {
         self.tokenVMDelegate = tokenVMDelegate
         self.fetchPriceHistory = fetchPriceHistory
         if DebugTokenInfoMock.preset == .disabled,
-           let cached = TokenStore.cachedTokenDetails(tokenSlug: selectedToken.slug) {
+           let cached = TokenStore.cachedTokenDetails(tokenId: selectedToken.tokenId) {
             self.tokenInfoState = Self.tokenInfoState(details: cached.details)
         } else {
             self.tokenInfoState = .loading
         }
         
-        let cachedHistory = TokenStore.cachedPriceHistory(tokenSlug: selectedToken.slug, period: selectedPeriod)
+        let cachedHistory = TokenStore.cachedPriceHistory(tokenId: selectedToken.tokenId, period: selectedPeriod)
         self.historyData = cachedHistory?.points
         self.backfill = cachedHistory?.backfill
         WalletCoreData.add(eventObserver: self)
@@ -112,14 +112,13 @@ enum TokenHistoryLoadingState: Equatable {
         // state while refreshing the same source; only a genuinely new preset starts loading.
         if presetDidChange {
             if preset == .disabled,
-               let cached = TokenStore.cachedTokenDetails(tokenSlug: selectedToken.slug) {
+               let cached = TokenStore.cachedTokenDetails(tokenId: selectedToken.tokenId) {
                 setTokenInfoState(Self.tokenInfoState(details: cached.details))
             } else {
                 setTokenInfoState(.loading)
             }
         }
-        let slug = selectedToken.slug
-        let asset = selectedToken.swapIdentifier
+        let tokenId = selectedToken.tokenId
         let accountId = accountId
         let selectedToken = selectedToken
         loadTokenDetailsTask = Task { [weak self] in
@@ -131,7 +130,7 @@ enum TokenHistoryLoadingState: Equatable {
                         token: selectedToken
                     )
                 } else {
-                    details = try await Api.fetchTokenDetails(asset: asset, slug: slug)
+                    details = try await Api.fetchTokenDetails(tokenId: tokenId)
                 }
                 guard let self, !Task.isCancelled else { return }
                 setTokenInfoState(Self.tokenInfoState(details: details))
@@ -139,7 +138,7 @@ enum TokenHistoryLoadingState: Equatable {
                 return
             } catch {
                 guard let self, !Task.isCancelled else { return }
-                if preset != .disabled || TokenStore.cachedTokenDetails(tokenSlug: slug) == nil {
+                if preset != .disabled || TokenStore.cachedTokenDetails(tokenId: tokenId) == nil {
                     setTokenInfoState(.error)
                 }
             }
@@ -158,12 +157,12 @@ enum TokenHistoryLoadingState: Equatable {
     
     func loadPriceHistory(period: ApiPriceHistoryPeriod, useCache: Bool = true) {
         loadHistoryTask?.cancel()
-        let cachedHistory = useCache ? TokenStore.cachedPriceHistory(tokenSlug: selectedToken.slug, period: period) : nil
+        let cachedHistory = useCache ? TokenStore.cachedPriceHistory(tokenId: selectedToken.tokenId, period: period) : nil
         historyData = cachedHistory?.points
         backfill = cachedHistory?.backfill
         isHistoryRestored = true
         historyLoadingState = .loading
-        let slug = selectedToken.slug
+        let tokenId = selectedToken.tokenId
         let token = selectedToken
         let currency = TokenStore.baseCurrency
         let fetchPriceHistory = fetchPriceHistory
@@ -181,7 +180,7 @@ enum TokenHistoryLoadingState: Equatable {
                     let response = try await fetchPriceHistory(token, period, currency)
                     guard let self, !Task.isCancelled else { return }
                     let history = response.points
-                    guard TokenStore.setPriceHistory(tokenSlug: slug, period: period, history: response, baseCurrency: currency) else { return }
+                    guard TokenStore.setPriceHistory(tokenId: tokenId, period: period, history: response, baseCurrency: currency) else { return }
                     let shouldUpdatePriceData = isHistoryRestored || historyData != history || backfill != response.backfill
                         || historyData?.isEmpty != false || previousLoadingState != .loaded
                     historyData = history

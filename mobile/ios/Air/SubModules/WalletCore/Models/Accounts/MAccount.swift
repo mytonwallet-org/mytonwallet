@@ -110,7 +110,7 @@ extension MAccount {
     }
     
     public var supportsSend: Bool {
-        !isView
+        !isView && getChainInfo(chain: .ton)?.mfaRecovery?.isRunning != true
     }
 
     public var supportsReceive: Bool {
@@ -118,11 +118,11 @@ extension MAccount {
     }
     
     public var supportsBurn: Bool {
-        !isView
+        supportsSend
     }
     
     public var supportsSwap: Bool {
-        network == .mainnet && !isHardware && !isView && !ConfigStore.shared.shouldRestrictSwaps
+        network == .mainnet && !isHardware && supportsSend && !ConfigStore.shared.shouldRestrictSwaps
     }
 
     public var supportsWalletConnectPay: Bool {
@@ -130,7 +130,35 @@ extension MAccount {
     }
     
     public var supportsEarn: Bool {
-        network == .mainnet && !isView
+        network == .mainnet && supportsSend
+    }
+
+    /// The actions the home screen offers the account
+    @MainActor public var homeActions: [HomeToolbarItem] {
+        if isView {
+            return (supportsReceive ? [.fund] : []) + [.scan]
+        }
+        var actions: [HomeToolbarItem] = [.fund]
+        // Card providers trade real coins, so testnet gets no Buy or Sell. Buying only receives, so it stays while
+        // a recovery stops sending.
+        let isMainnet = network == .mainnet
+        if isMainnet, !ConfigStore.shared.shouldRestrictOnRamp, OnRampCurrencyPolicy.defaultChain(for: self) != nil {
+            actions.append(.buy)
+        }
+        if supportsSend {
+            actions.append(.send)
+            if isMainnet, !ConfigStore.shared.shouldRestrictSell {
+                actions.append(.sell)
+            }
+        }
+        if supportsSwap {
+            actions.append(.trade)
+        }
+        if supportsEarn {
+            actions.append(.earn)
+        }
+        actions.append(.scan)
+        return actions
     }
     
     public var version: String? {

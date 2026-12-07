@@ -161,7 +161,7 @@ describe('TON fallback jetton metadata cache', () => {
 
   it('uses indexed metadata without fetching fallback metadata', async () => {
     const {
-      loadTokenBalances, callToncenterV3, fetchJettonMetadata, updateTokensFetchedTogether,
+      loadTokenBalances, callToncenterV3, fetchJettonMetadata, updateFetchedTokens,
     } = await prepareTest();
     callToncenterV3.mockResolvedValue(INDEXED_RESPONSE);
 
@@ -169,14 +169,14 @@ describe('TON fallback jetton metadata cache', () => {
 
     expect(Object.values(balances)).toEqual([1000n]);
     expect(fetchJettonMetadata).not.toHaveBeenCalled();
-    expect(updateTokensFetchedTogether).toHaveBeenLastCalledWith([
+    expect(updateFetchedTokens).toHaveBeenLastCalledWith([
       expect.objectContaining({ name: 'Indexed Jetton', symbol: 'IDX', decimals: 6 }),
     ], expect.anything());
   });
 
   it('gives indexed metadata priority over a cached fallback', async () => {
     const {
-      loadTokenBalances, callToncenterV3, fetchJettonMetadata, updateTokensFetchedTogether,
+      loadTokenBalances, callToncenterV3, fetchJettonMetadata, updateFetchedTokens,
     } = await prepareTest();
     await loadTokenBalances('mainnet', OWNER_ADDRESS, jest.fn());
     callToncenterV3.mockResolvedValue(INDEXED_RESPONSE);
@@ -184,7 +184,7 @@ describe('TON fallback jetton metadata cache', () => {
     await loadTokenBalances('mainnet', OWNER_ADDRESS, jest.fn());
 
     expect(fetchJettonMetadata).toHaveBeenCalledTimes(1);
-    expect(updateTokensFetchedTogether).toHaveBeenLastCalledWith([
+    expect(updateFetchedTokens).toHaveBeenLastCalledWith([
       expect.objectContaining({ name: 'Indexed Jetton', symbol: 'IDX', decimals: 6 }),
     ], expect.anything());
   });
@@ -395,7 +395,7 @@ async function prepareTest() {
     fetchToken: tokens.fetchToken,
     callToncenterV3,
     fetchJettonMetadata,
-    updateTokensFetchedTogether: jest.spyOn(commonTokens, 'updateTokensFetchedTogether'),
+    updateFetchedTokens: jest.spyOn(commonTokens, 'updateFetchedTokens'),
     tokenAddress: tonCore.toBase64Address(JETTON_ADDRESS, true, 'mainnet'),
     toBase64Address: tonCore.toBase64Address,
   };

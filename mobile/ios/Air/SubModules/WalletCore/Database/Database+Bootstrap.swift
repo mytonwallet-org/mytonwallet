@@ -92,7 +92,7 @@ public enum DatabaseBootstrap {
         let initialDatabaseAccountCount = try await fetchDatabaseAccountCount(db: db)
         var walletEvidence = StartupWalletEvidence(
             databaseAccountCount: initialDatabaseAccountCount,
-            keychainAccountCount: KeychainHelper.getAccounts()?.count ?? 0,
+            keychainAccountCount: try keychainAccountCount { try KeychainHelper.loadAccounts() },
             legacyAccountsState: .unknown
         )
         StartupTrace.mark("airLauncher.walletEvidence.ready", details: walletEvidence.traceDetails)
@@ -104,6 +104,21 @@ public enum DatabaseBootstrap {
             db: db,
             walletEvidence: walletEvidence
         )
+    }
+
+    /// A Keychain failure must not read as "no accounts": that would mark the legacy import as not needed for
+    /// good. Malformed records stay countable as none, because no read can change them.
+    static func keychainAccountCount(load: () throws -> [String: [String: Any]]?) throws -> Int {
+        do {
+            return try load()?.count ?? 0
+        } catch let error as KeychainStorageProviderError {
+            if case .keychain = error {
+                throw error
+            }
+            return 0
+        } catch {
+            return 0
+        }
     }
 
     @MainActor

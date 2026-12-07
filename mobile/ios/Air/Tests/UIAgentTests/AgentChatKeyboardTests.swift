@@ -1,6 +1,7 @@
 import XCTest
 import UIKit
 @testable import UIAgent
+import UIComponents
 import WalletResources
 
 /// The area the composer and the keyboard cover changes here as the keyboard changes it: the composer moves inside an
@@ -169,6 +170,37 @@ final class AgentChatKeyboardTests: XCTestCase {
         let textShift = text.convert(text.bounds, to: controller.view).midY - textY
         XCTAssertGreaterThan(textShift, 30, "The list moved the bubble")
         XCTAssertEqual(picture.center.y - pictureY, textShift, accuracy: 1, "The text flies with it")
+    }
+
+    /// A message to support, which no typing row follows, flies out of the field into its bubble at the chat's end
+    func testMessageToSupportFliesOutOfTheField() async throws {
+        try XCTSkipIf(UIAccessibility.isReduceMotionEnabled, "Reduce Motion shows the bubble without a flight")
+        let chat = makeChat()
+        chat.backend.supportState = .operator(nil)
+        try await chat.waitForStableLayout()
+        let controller = chat.controller
+        controller.composerView.setDraftText("Where is my transfer?", focus: false)
+        chat.layout()
+        let shownViews = Set(controller.view.subviews.map { ObjectIdentifier($0) })
+
+        controller.composerView.onSend?()
+        XCTAssertNotNil(controller.suggestionMorph, "The field's text turns into the bubble")
+        XCTAssertNotNil(
+            controller.view.subviews.last {
+                !shownViews.contains(ObjectIdentifier($0))
+                    && $0.accessibilityIdentifier != AgentListScrollAnimator.departingViewIdentifier
+            },
+            "The field's text flies"
+        )
+        try await chat.waitForStableLayout()
+        let indexPath = try XCTUnwrap(controller.lastItemIndexPath)
+        let frame = try XCTUnwrap(chat.collectionView.layoutAttributesForItem(at: indexPath)).frame
+        XCTAssertEqual(
+            frame.maxY - chat.collectionView.contentOffset.y,
+            chat.collectionView.bounds.height - controller.occlusionBottomInset,
+            accuracy: 1,
+            "The bubble lands at the chat's end"
+        )
     }
 
     /// The first question typed in a chat opened at its end, sent without scrolling, lands under what shows: the list

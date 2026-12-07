@@ -6,6 +6,7 @@ import type { AgentV2ClientUpdate } from '../../api/agentV2/types';
 import {
   cancelAgentV2ActiveRunReplays,
   publishAgentV2Update,
+  setAgentV2ChatShown,
   subscribeToAgentV2Updates,
 } from '../../util/agentV2Updates';
 import { pause } from '../../util/schedulers';
@@ -38,6 +39,7 @@ beforeEach(() => {
 
 afterEach(() => {
   stopSync?.();
+  setAgentV2ChatShown(false);
   setGlobal(initialGlobal);
   cancelAgentV2ActiveRunReplays();
 });
@@ -53,7 +55,7 @@ describe('AgentV2HostContextSync', () => {
 
     setGlobal(walletGlobal('ton'));
     stopSync = startAgentV2HostContextSync();
-    await waitForCondition(() => callApiMock.mock.calls.length === 1);
+    expect(callApiMock).not.toHaveBeenCalled();
     publishAgentV2Update({
       kind: 'runStarted',
       clientRunId: CLIENT_RUN_ID,
@@ -62,15 +64,16 @@ describe('AgentV2HostContextSync', () => {
       threadRevision: 1,
     });
 
+    await waitForCondition(() => callApiMock.mock.calls.length === 1);
     setGlobal(walletGlobal('ethereum'));
     await waitForCondition(() => callApiMock.mock.calls.length === 2 && updates.length > 0);
 
     expect(callApiMock).toHaveBeenNthCalledWith(1, 'updateAgentV2HostContext', expect.objectContaining({
       activeAccountId: '0-mainnet', activeNetwork: 'ton',
-    }));
+    }), true);
     expect(callApiMock).toHaveBeenNthCalledWith(2, 'updateAgentV2HostContext', expect.objectContaining({
       activeAccountId: '0-mainnet', activeNetwork: 'ethereum',
-    }));
+    }), true);
     expect(updates.at(-1)).toEqual({
       kind: 'runCancelled',
       clientRunId: CLIENT_RUN_ID,
@@ -242,6 +245,7 @@ describe('AgentV2HostContextSync', () => {
 
   it('clears a pending retry when synchronization stops', async () => {
     callApiMock.mockResolvedValue(undefined);
+    setAgentV2ChatShown(true);
     stopSync = startAgentV2HostContextSync(new TestDeliveryNotifier({ generation: 1, isReady: true }));
     await waitForCondition(() => callApiMock.mock.calls.length === 1);
 

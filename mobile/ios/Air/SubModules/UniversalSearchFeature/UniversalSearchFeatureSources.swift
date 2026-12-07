@@ -7,8 +7,6 @@ import UniversalSearchWalletCore
 import WalletContext
 import WalletCore
 
-private let persistenceLog = Log("UniversalSearchPersistence")
-
 enum UniversalSearchFeatureAttributeKey {
     static let agentThread = SearchAttributeKey("universal-search.agent-thread")
     static let agentHintID = SearchAttributeKey("universal-search.agent-hint-id")
@@ -25,12 +23,19 @@ struct UniversalSearchAgentSuggestionSource: UniversalSearchSource {
     typealias Loader = @Sendable (String?) async throws -> [AgentSuggestion]
 
     static let id = SearchSourceID("feature:agent-suggestions")
+    static let maximumSuggestions = 6
+    static let supportID = SearchEntityID("agent-support")
     let sourceID = Self.id
     /// The hints are picked for the active account
     var scoping: UniversalSearchSourceScoping { .account }
     private let loader: Loader
+    private let isSupportAvailable: @Sendable () async -> Bool
 
-    init(loader: @escaping Loader = Self.loadLiveSuggestions) {
+    init(
+        isSupportAvailable: @escaping @Sendable () async -> Bool = AgentSearchProvider.isSupportAvailable,
+        loader: @escaping Loader = Self.loadLiveSuggestions
+    ) {
+        self.isSupportAvailable = isSupportAvailable
         self.loader = loader
     }
 
@@ -39,15 +44,27 @@ struct UniversalSearchAgentSuggestionSource: UniversalSearchSource {
     ) async throws -> UniversalSearchSourceSnapshot {
         // The suggestions belong to the account of the context they are indexed under. A failed load replaces the hints
         // shown before with none.
+        async let hasSupport = isSupportAvailable()
         let suggestions = (try? await loader(context.scopeID)) ?? []
+        let showsSupport = await hasSupport
+        let hints = suggestions.prefix(Self.maximumSuggestions - (showsSupport ? 1 : 0))
+        var documents = hints.enumerated().map { Self.document(rank: $0.offset, suggestion: $0.element) }
+        if showsSupport {
+            documents.append(SearchDocument(
+                id: Self.supportID,
+                kind: .agentAction,
+                fields: [SearchField(lang("$agent_support_contact"), kind: .title)],
+                signals: SearchSignals(recommendation: SearchRankedSignal(
+                    source: Self.id, rank: documents.count + 1, generatedAt: Date(), reason: "agent-support"
+                ))
+            ))
+        }
         try Task.checkCancellation()
         return UniversalSearchSourceSnapshot(
             sourceID: sourceID,
             authority: 100,
             generatedAt: Date(),
-            documents: suggestions.enumerated().map { rank, suggestion in
-                Self.document(rank: rank, suggestion: suggestion)
-            }
+            documents: documents
         )
     }
 
@@ -349,18 +366,7 @@ struct UniversalSearchBrowserHistorySource: UniversalSearchSource {
 }
 
 public enum UniversalSearchFeatureFactory {
-    private static let sharedIndexStore: (any UniversalSearchIndexStore)? = {
-        do {
-            return try GRDBUniversalSearchIndexStore()
-        } catch {
-            persistenceLog.error(
-                "failed to open index error=\(String(describing: error), .public)"
-            )
-            return nil
-        }
-    }()
-
-    public static let sharedCoordinator = makeCoordinator(indexStore: sharedIndexStore)
+    public static let sharedCoordinator = makeCoordinator(indexStore: GRDBUniversalSearchIndexStore())
     @MainActor public static let sharedIndexService = UniversalSearchIndexService(
         coordinator: sharedCoordinator
     )

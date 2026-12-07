@@ -6,6 +6,8 @@ $safeZone: 1.5rem;
 .container {
   $width: $toastWidth + $safeZone * 2;
 
+  pointer-events: none;
+
   position: fixed;
   z-index: var(--z-toast);
   top: 1rem;
@@ -40,6 +42,8 @@ $safeZone: 1.5rem;
 }
 
 .toast {
+  pointer-events: auto;
+
   display: flex;
   gap: 0.75rem;
   align-items: center;
@@ -56,6 +60,10 @@ $safeZone: 1.5rem;
   box-shadow: 0 0 1.25rem 0.625rem rgba(0, 0, 0, 0.15);
 }
 
+.toast_static {
+  pointer-events: none;
+}
+
 .content {
   flex: 1;
 
@@ -70,6 +78,17 @@ $safeZone: 1.5rem;
   text-align: start;
 }
 
+.description {
+  unicode-bidi: plaintext;
+  display: block;
+
+  margin-top: 0.25rem;
+
+  font-size: 0.8125rem;
+  font-weight: 400;
+  color: var(--color-gray-2);
+}
+
 .icon {
   margin-inline-end: 0.25rem;
   font-size: 1.25rem;
@@ -77,9 +96,9 @@ $safeZone: 1.5rem;
   vertical-align: -0.3125rem;
 }
 
-// The place of `.icon` for an animation: as wide as the icon and as tall as the text's line, on whose top it sits, so
-// that it is centred on the first line without making it taller
-.animatedIcon {
+// Holds an animation or a custom icon. It is as wide as `.icon` and as tall as one line of text, so the icon is
+// centered on the first line and does not make the line taller.
+.iconPlace {
   position: relative;
 
   display: inline-block;
@@ -91,8 +110,8 @@ $safeZone: 1.5rem;
   vertical-align: top;
 }
 
-// The animation's frame of its own size, centred on its place, past which it reaches without taking room
-.animatedIconFrame {
+// Keeps the icon at its own size and centers it in its place, so a larger icon does not move the text
+.iconFrame {
   position: absolute;
   top: 50%;
   left: 50%;

@@ -9,7 +9,7 @@ import WalletContext
     ) -> SwapIssue? {
         var issue: SwapIssue?
         let sellingToken = input.sellingToken
-        let balanceIn = account.balances[sellingToken.slug] ?? 0
+        let balanceIn = account.balances[sellingToken.tokenId] ?? 0
         if account.supports(chain: sellingToken.chain) {
             if let sellingAmount = input.sellingAmount, balanceIn < sellingAmount {
                 issue = .insufficientBalance

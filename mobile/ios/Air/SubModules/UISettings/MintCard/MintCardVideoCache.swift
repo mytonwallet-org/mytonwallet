@@ -7,7 +7,7 @@ actor MintCardVideoCache {
     typealias Download = @Sendable (URL) async throws -> Data
     private let directory: URL
     private let download: Download
-    private var requests: [ApiMtwCardType: Task<URL?, Never>] = [:]
+    private var requests: [ApiMwCardType: Task<URL?, Never>] = [:]
 
     init(directory: URL = URL.cachesDirectory.appending(path: "air/mint-cards-v1", directoryHint: .isDirectory),
          download: @escaping Download = MintCardVideoCache.downloadVideo) {
@@ -15,7 +15,7 @@ actor MintCardVideoCache {
         self.download = download
     }
 
-    func fileURL(for type: ApiMtwCardType, priority: TaskPriority = .userInitiated) async -> URL? {
+    func fileURL(for type: ApiMwCardType, priority: TaskPriority = .userInitiated) async -> URL? {
         let file = directory.appendingPathComponent("\(type.rawValue).mp4")
         let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
         if let modified, Date().timeIntervalSince(modified) < 24 * 60 * 60 { return file }

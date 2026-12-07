@@ -90,7 +90,7 @@ export type ApiTokensTransferPayload = {
   forwardPayload?: string;
   forwardPayloadOpCode?: number;
   // Specific to UI
-  slug: string;
+  tokenId: string;
   tokenAddress: string;
 };
 
@@ -100,7 +100,7 @@ export type ApiTokensTransferNonStandardPayload = {
   amount: bigint;
   destination: string;
   // Specific to UI
-  slug: string;
+  tokenId: string;
 };
 
 export type ApiUnknownPayload = {
@@ -114,7 +114,7 @@ export type ApiDedustNativeSwapPayload = {
   queryId: bigint;
   amount: bigint;
   poolAddress: string;
-  toSlug: string;
+  toTokenId: string;
   toToken: ApiToken;
   minimumAmountOut: bigint;
   recipientAddress: string;
@@ -128,7 +128,7 @@ export type ApiTokensBurnPayload = {
   address: string;
   customPayload?: string;
   // Specific to UI
-  slug: string;
+  tokenId: string;
   isLiquidUnstakeRequest: boolean;
 };
 

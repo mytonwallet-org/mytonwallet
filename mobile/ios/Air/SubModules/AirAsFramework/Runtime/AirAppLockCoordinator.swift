@@ -14,7 +14,7 @@ final class AirAppLockCoordinator: NSObject {
     private let rootStateCoordinator: RootStateCoordinator
     private weak var unlockViewController: UnlockVC?
     private var lockMode: LockMode?
-    private var bridgeIsReady = false
+    private var canAuthorizeLaunchUnlock = false
     private var canTryBiometrics = false
 
     private var didResolveUnlockPresentationDecision = false
@@ -71,7 +71,7 @@ final class AirAppLockCoordinator: NSObject {
     }
 
     func beginLaunchUnlockIfNeeded() {
-        bridgeIsReady = false
+        canAuthorizeLaunchUnlock = false
         isAppUnlocked = false
         isInitialRouteReady = false
         didResolveUnlockPresentationDecision = false
@@ -89,8 +89,10 @@ final class AirAppLockCoordinator: NSObject {
             return
         }
 
-        guard AuthSupport.accountsSupportAppLock,
-              AppStorageHelper.autolockOption != .never || AuthSupport.hasPendingMultichainUpgrade else {
+        let supportsAppLock = AuthSupport.accountsSupportAppLock
+        let needsAccountUpgrade = supportsAppLock && AuthSupport.hasPendingMultichainUpgrade
+        guard supportsAppLock,
+              AppStorageHelper.autolockOption != .never || needsAccountUpgrade else {
             resolveUnlockPresentationDecision(mark: "splash.afterUnlock.skipLock", result: "lockDisabled")
             isAppUnlocked = true
             rootStateCoordinator.hideUnlockState()
@@ -100,6 +102,7 @@ final class AirAppLockCoordinator: NSObject {
         resolveUnlockPresentationDecision(mark: "splash.afterUnlock.presentUnlock", result: "presentUnlock")
         rootStateCoordinator.transition(to: .unlock, animationDuration: nil)
         lockMode = .launch
+        canAuthorizeLaunchUnlock = !needsAccountUpgrade
 
         let unlockVC = AppLockUnlockVC(
             mode: .launch,
@@ -121,22 +124,19 @@ final class AirAppLockCoordinator: NSObject {
         unlockViewController = unlockVC
         present(unlockVC, animated: true) {
             self.didPresentLaunchUnlock = true
+            #if DEBUG
+            StartupTrace.mark("splash.unlock.presented")
+            #endif
             let pendingLaunchPresentationCompletions = self.pendingLaunchPresentationCompletions
             self.pendingLaunchPresentationCompletions.removeAll()
-            unlockVC.passcodeScreenView.isUserInteractionEnabled = self.bridgeIsReady
             pendingLaunchPresentationCompletions.forEach { $0() }
-            self.applyE2EPasscode()
-            self.tryLaunchUnlockBiometricIfPossible()
+            self.enableLaunchUnlockIfPossible()
         }
     }
 
     func bridgeDidBecomeReady() {
-        bridgeIsReady = true
-        if lockMode == .launch {
-            unlockViewController?.passcodeScreenView.isUserInteractionEnabled = true
-            applyE2EPasscode()
-        }
-        tryLaunchUnlockBiometricIfPossible()
+        canAuthorizeLaunchUnlock = true
+        enableLaunchUnlockIfPossible()
     }
 
     func markInitialRouteReady() {
@@ -167,8 +167,14 @@ final class AirAppLockCoordinator: NSObject {
 
         isAppUnlocked = false
         lockMode = .app
+        // The window of the toast after a confirmation is above the lock screen, and the banners show the operation after
+        // unlocking
+        SuccessToastOverlay.dismiss()
+        OperationToastController.shared.hide(animated: false)
         rootStateCoordinator.transition(to: .unlock, animationDuration: nil)
 
+        // Separate, so a slow SDK can't hold back the lock screen
+        Task { await WalletCoreAddons.appDidLock() }
         Task { [weak self] in
             await AuthSupport.invalidateSessions()
             guard let self, self.lockMode == .app else { return }
@@ -209,7 +215,7 @@ final class AirAppLockCoordinator: NSObject {
         unlockViewController?.dismiss(animated: false)
         unlockViewController = nil
         lockMode = nil
-        bridgeIsReady = false
+        canAuthorizeLaunchUnlock = false
         canTryBiometrics = false
         didResolveUnlockPresentationDecision = false
         didPresentLaunchUnlock = false
@@ -256,13 +262,27 @@ final class AirAppLockCoordinator: NSObject {
         StartupTrace.endInterval("startup.toPresentUnlock", details: "result=\(result)")
     }
 
-    private func tryLaunchUnlockBiometricIfPossible() {
+    private func enableLaunchUnlockIfPossible() {
+        #if DEBUG
+        // A launch whose keypad never takes taps stops at one of the guards below, so the log names the state each one checks
+        let checkState = [
+            "lockMode=\(String(describing: lockMode))",
+            "requested=\(didRequestLaunchUnlockBiometric)",
+            "presented=\(didPresentLaunchUnlock)",
+            "canAuthorize=\(canAuthorizeLaunchUnlock)",
+            "hasUnlockVC=\(unlockViewController != nil)",
+            "unlocked=\(isAppUnlocked)",
+            "appState=\(UIApplication.shared.applicationState.rawValue)",
+        ]
+        StartupTrace.mark("splash.unlock.enableCheck", details: checkState.joined(separator: " "))
+        #endif
         guard lockMode == .launch else { return }
         guard !didRequestLaunchUnlockBiometric else { return }
-        guard bridgeIsReady else { return }
+        guard didPresentLaunchUnlock, canAuthorizeLaunchUnlock else { return }
         guard let unlockViewController, !isAppUnlocked else { return }
         didRequestLaunchUnlockBiometric = true
         unlockViewController.passcodeScreenView.isUserInteractionEnabled = true
+        applyE2EPasscode()
         StartupTrace.markOnce("splash.biometric.begin")
         unlockViewController.tryBiometric()
     }

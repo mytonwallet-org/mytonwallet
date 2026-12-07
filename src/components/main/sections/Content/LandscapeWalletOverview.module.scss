@@ -61,3 +61,7 @@
 .hiddenCheck {
   visibility: hidden;
 }
+
+.operations {
+  @include mixins.adapt-padding-to-scrollbar(1rem);
+}

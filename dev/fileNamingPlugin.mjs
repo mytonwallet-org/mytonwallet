@@ -13,7 +13,7 @@ export function getExpectedFilename(filename, namingCase = 'mixedCase') {
 }
 
 export default {
-  meta: { name: 'mytonwallet-file-naming' },
+  meta: { name: 'mywallet-file-naming' },
   rules: {
     case: {
       meta: {

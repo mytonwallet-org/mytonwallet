@@ -1,15 +1,16 @@
-import type { ApiChain, ApiTokenDetails, ApiTokenLink, ApiTokenPriceDetails, OnApiUpdate } from '../types';
+import type {
+  ApiBalanceByTokenId, ApiChain, ApiTokenDetails, ApiTokenLink, ApiTokenPriceDetails, OnApiUpdate,
+} from '../types';
 import { ApiCommonError } from '../types';
 
-import { TONCOIN } from '../../config';
 import { parseAccountId } from '../../util/account';
 import { SECOND } from '../../util/dateFormat';
 import { logDebugError } from '../../util/logs';
 import chains from '../chains';
+import { fetchStoredAddress } from '../common/accounts';
 import {
   fetchBackendTokenDetails,
-  getHasFullTokenSlug,
-  getTokenBySlug,
+  getTokenById,
   resetLastTokens,
   sendUpdateTokens,
   tokensPreload,
@@ -18,7 +19,7 @@ import {
 import { storage } from '../storages';
 import { resetLastCurrencyRates, updateCurrencyRates } from './polling';
 
-export { buildTokenSlug } from '../common/tokens';
+export { buildTokenId } from '../../util/tokenId';
 
 type BackendTokenInfo = NonNullable<ApiTokenPriceDetails['tokenInfo']>;
 
@@ -37,31 +38,31 @@ export async function fetchTokenDetails(assets: string[]): Promise<ApiTokenPrice
 }
 
 /**
- * A requested slug absent from `detailsBySlug` has no info. A token with a full slug never gets any, as its details
- * come back under the slug of another token.
+ * A requested tokenId absent from `detailsByTokenId` has no info. A token with a full tokenId never gets any, as its details
+ * come back under the tokenId of another token.
  */
 export async function fetchTokenInfo(
-  slugs: string[],
-): Promise<{ detailsBySlug: Record<string, ApiTokenDetails> } | { error: ApiCommonError }> {
+  tokenIds: string[],
+): Promise<{ detailsByTokenId: Record<string, ApiTokenDetails> } | { error: ApiCommonError }> {
   await tokensPreload.promise;
   const assetIds: string[] = [];
-  for (const slug of slugs) {
-    const token = getTokenBySlug(slug);
-    if (!token || getHasFullTokenSlug(token)) continue;
+  for (const tokenId of tokenIds) {
+    const token = getTokenById(tokenId);
+    if (!token) continue;
 
-    // The backend keys the assets by the token address, and the native ones by the slug, `TON` aside
-    assetIds.push(token.tokenAddress ?? (slug === TONCOIN.slug ? 'TON' : slug));
+    // The backend keys the assets by the token address, and the native ones by the tokenId, `TON` aside
+    assetIds.push(token.tokenId);
   }
-  if (!assetIds.length) return { detailsBySlug: {} };
+  if (!assetIds.length) return { detailsByTokenId: {} };
 
   try {
-    const requestedSlugs = new Set(slugs);
-    const detailsBySlug: Record<string, ApiTokenDetails> = {};
-    for (const { slug, tokenInfo } of await fetchTokenDetails(assetIds)) {
-      if (tokenInfo && requestedSlugs.has(slug)) detailsBySlug[slug] = buildTokenDetails(tokenInfo);
+    const requestedTokenIds = new Set(tokenIds);
+    const detailsByTokenId: Record<string, ApiTokenDetails> = {};
+    for (const { tokenId, tokenInfo } of await fetchTokenDetails(assetIds)) {
+      if (tokenInfo && requestedTokenIds.has(tokenId)) detailsByTokenId[tokenId] = buildTokenDetails(tokenInfo);
     }
 
-    return { detailsBySlug };
+    return { detailsByTokenId };
   } catch (err) {
     logDebugError('fetchTokenInfo', err);
 
@@ -94,6 +95,25 @@ export async function refreshTokens() {
 export async function importToken(accountId: string, chain: ApiChain, tokenAddress: string) {
   const { network } = parseAccountId(accountId);
   await chains[chain].importToken(network, tokenAddress, () => onUpdate && sendUpdateTokens(onUpdate));
+}
+
+/**
+ * Fetches the balances of the account's wallet on the chain directly. Polling reports only changes and skips
+ * wallets without activity, so it cannot tell an empty wallet from one whose balances have not loaded yet.
+ */
+export async function fetchWalletBalances(accountId: string, chain: ApiChain): Promise<ApiBalanceByTokenId> {
+  const { network } = parseAccountId(accountId);
+  const address = await fetchStoredAddress(accountId, chain);
+
+  return chains[chain].getWalletAssets(network, address, () => onUpdate && sendUpdateTokens(onUpdate));
+}
+
+/** Reads the native balance of the account's wallet on the chain from the chain's own node */
+export async function fetchWalletNativeBalance(accountId: string, chain: ApiChain): Promise<bigint> {
+  const { network } = parseAccountId(accountId);
+  const address = await fetchStoredAddress(accountId, chain);
+
+  return chains[chain].getWalletBalance(network, address);
 }
 
 function buildTokenDetails(tokenInfo: BackendTokenInfo): ApiTokenDetails {

@@ -7,7 +7,7 @@ struct ApiTokenSearchTests {
     @Test
     func `matches token label`() {
         let token = ApiToken(
-            slug: "tron-usdt",
+            tokenId: "tron-usdt",
             name: "Tether USD",
             symbol: "USDT",
             decimals: 6,
@@ -22,7 +22,7 @@ struct ApiTokenSearchTests {
     @Test
     func `matches blockchain title`() {
         let token = ApiToken(
-            slug: "base-usdt",
+            tokenId: "base-usdt",
             name: "Tether USD",
             symbol: "USDT",
             decimals: 6,
@@ -36,7 +36,7 @@ struct ApiTokenSearchTests {
     @Test
     func `keeps existing name symbol address and keyword matches`() {
         let token = ApiToken(
-            slug: "custom-token",
+            tokenId: "custom-token",
             name: "Custom Coin",
             symbol: "CSTM",
             decimals: 9,
@@ -55,7 +55,7 @@ struct ApiTokenSearchTests {
     @Test
     func `matches localized token name`() {
         let token = ApiToken(
-            slug: "localized-token",
+            tokenId: "localized-token",
             name: "Tether USD",
             localizedName: "Тезер",
             symbol: "USDT",

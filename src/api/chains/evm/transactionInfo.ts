@@ -7,13 +7,11 @@ export async function fetchTransactionById(
   chain: EVMChain,
   { network, walletAddress, ...options }: ApiFetchTransactionByIdOptions,
 ): Promise<ApiActivity[]> {
-  const isTxId = 'txId' in options;
+  // A transaction's id is its hash
+  const txId = 'txId' in options ? options.txId : options.txHash;
 
   try {
-    if (!isTxId) {
-      return [];
-    }
-    const tx = await fetchEvmTx(chain, network, options.txId);
+    const tx = await fetchEvmTx(chain, network, txId);
 
     if (!tx) {
       return [];

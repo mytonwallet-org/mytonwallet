@@ -14,6 +14,7 @@
 	<key>com.apple.security.application-groups</key>
 	<array>
 		<string>group.org.mytonwallet.app.preview</string>
+		<string>group.org.mytonwallet.app.preview.keychain</string>
 	</array>
 </dict>
 </plist>

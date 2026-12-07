@@ -3,13 +3,16 @@ import React, {
 } from '../../lib/teact/teact';
 import { getActions, getGlobal, withGlobal } from '../../global';
 
-import type { AutolockValueType, GlobalState } from '../../global/types';
+import type { ApiMfaRecoveryState } from '../../api/types';
+import type { AutolockValueType, GlobalState, LangCode } from '../../global/types';
+import type { MfaRecoveryPurpose } from './mfa/MfaRecoveryPassword';
 import { BiometricsState } from '../../global/types';
 
 import {
   APP_ENV,
   DEFAULT_AUTOLOCK_OPTION,
   IS_GRAM_WALLET,
+  MFA_RECOVERY_FINISH_MARGIN_SEC,
 } from '../../config';
 import { dropEnclaveSessionHold, holdEnclaveSession } from '../../global/helpers/enclave';
 import {
@@ -25,13 +28,16 @@ import {
 import { getDoesUsePinPad } from '../../util/biometrics';
 import buildClassName from '../../util/buildClassName';
 import { vibrateOnSuccess } from '../../util/haptics';
+import { getLiveRecoveryPhase, getRecoveryTimeLeft } from '../../util/mfaRecoveryPhase';
 import resolveSlideTransitionName from '../../util/resolveSlideTransitionName';
 import { CAN_AUTHENTICATE_WITH_BIOMETRIC_ONLY } from '../../util/windowEnvironment';
 
+import useForceUpdate from '../../hooks/useForceUpdate';
 import useHistoryBack from '../../hooks/useHistoryBack';
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
 import usePrevious from '../../hooks/usePrevious';
+import useTimeout from '../../hooks/useTimeout';
 
 import Button from '../ui/Button';
 import CreatePasswordForm from '../ui/CreatePasswordForm';
@@ -41,6 +47,8 @@ import Transition from '../ui/Transition';
 import Mfa from './mfa/Mfa';
 import MfaInstalled from './mfa/MfaInstalled';
 import MfaPassword from './mfa/MfaPassword';
+import MfaRecovery from './mfa/MfaRecovery';
+import MfaRecoveryPassword from './mfa/MfaRecoveryPassword';
 import BackupFlow, { BackupSlide } from './security/BackupFlow';
 import BiometricsFlow, { BiometricsSlide } from './security/BiometricsFlow';
 import BiometricsWarningModal from './security/BiometricsWarningModal';
@@ -60,6 +68,8 @@ const enum SLIDES {
   mfa,
   confirmMfaInstallation,
   mfaInstalled,
+  mfaRecovery,
+  mfaRecoveryPassword,
 }
 
 const SHOULD_FORCE_SHOW_MFA_IN_DEV = APP_ENV === 'development';
@@ -87,6 +97,10 @@ interface StateProps {
   biometricsError?: string;
   isMfaEnabled: boolean;
   hasCurrentAccountMfa: boolean;
+  isMnemonicAccount: boolean;
+  isMfaRecoveryScreenRequested?: boolean;
+  mfaRecovery?: ApiMfaRecoveryState;
+  langCode: LangCode;
 }
 
 function SettingsSecurity({
@@ -110,6 +124,10 @@ function SettingsSecurity({
   biometricsError,
   isMfaEnabled,
   hasCurrentAccountMfa,
+  isMnemonicAccount,
+  isMfaRecoveryScreenRequested,
+  mfaRecovery,
+  langCode,
 }: OwnProps & StateProps) {
   const {
     setIsPinAccepted,
@@ -125,6 +143,8 @@ function SettingsSecurity({
   } = getActions();
 
   const lang = useLang();
+  const { refreshMfaRecoveryState, clearMfaRecoveryScreenRequest } = getActions();
+  const [mfaRecoveryPurpose, setMfaRecoveryPurpose] = useState<MfaRecoveryPurpose>('start');
 
   const [currentSlide, setCurrentSlide] = useState<SLIDES>(SLIDES.settings);
   const previousSlide = usePrevious(currentSlide);
@@ -307,6 +327,59 @@ function SettingsSecurity({
     setNextKey(SLIDES.mfa);
   });
 
+  const handleOpenMfaRecovery = useLastCallback(() => {
+    if (!isMnemonicAccount) return;
+    refreshMfaRecoveryState();
+    setCurrentSlide(SLIDES.mfaRecovery);
+    setNextKey(SLIDES.mfa);
+  });
+
+  const forceUpdate = useForceUpdate();
+  const mfaRecoveryPhase = getLiveRecoveryPhase(mfaRecovery);
+  useTimeout(forceUpdate, isActive && mfaRecoveryPhase === 'inProgress'
+    ? Math.max(0, (mfaRecovery!.blockedUntil + MFA_RECOVERY_FINISH_MARGIN_SEC) * 1000 - Date.now())
+    : undefined);
+  const isMfaRemovalRunning = isMnemonicAccount
+    && (mfaRecoveryPhase === 'inProgress' || mfaRecoveryPhase === 'readyToFinish');
+
+  const mfaRemovalLabel = !isMfaRemovalRunning
+    ? undefined
+    : (mfaRecoveryPhase === 'readyToFinish'
+      ? lang('Ready')
+      : getRecoveryTimeLeft(lang, langCode, mfaRecovery!.blockedUntil, 1));
+
+  const handleBackFromMfaRecovery = isMfaRemovalRunning || !hasCurrentAccountMfa ? openSettingsSlide : handleOpenMfa;
+
+  useHistoryBack({
+    isActive: isActive && (currentSlide === SLIDES.mfaRecovery || currentSlide === SLIDES.mfaRecoveryPassword),
+    onBack: handleBackFromMfaRecovery,
+  });
+  useHistoryBack({ isActive: isActive && currentSlide === SLIDES.mfaRecoveryPassword, onBack: handleOpenMfaRecovery });
+
+  const isMfaRecoveryFinishing = mfaRecoveryPhase === 'readyToFinish';
+
+  const handleOpenMfaFromSecurity = useLastCallback(() => {
+    if (isMfaRemovalRunning) {
+      handleOpenMfaRecovery();
+      return;
+    }
+
+    handleOpenMfa();
+  });
+
+  const handleOpenMfaRecoveryPassword = useLastCallback((purpose: MfaRecoveryPurpose) => {
+    setMfaRecoveryPurpose(purpose);
+    setCurrentSlide(SLIDES.mfaRecoveryPassword);
+    setNextKey(SLIDES.mfaRecovery);
+  });
+
+  useEffect(() => {
+    if (!isMfaRecoveryScreenRequested) return;
+
+    clearMfaRecoveryScreenRequest();
+    handleOpenMfaRecovery();
+  }, [isMfaRecoveryScreenRequested, handleOpenMfaRecovery]);
+
   const handleAppLockToggle = useLastCallback(() => {
     ensureAuthenticatedAction(() => {
       setAppLockValue({ value: autolockValue, isEnabled: !isAppLockEnabled });
@@ -398,7 +471,8 @@ function SettingsSecurity({
             onBackClick={handleBackToSettingsClick}
             onChangePasswordClick={handleChangePasswordClick}
             onOpenBackupWallet={handleOpenBackupWallet}
-            onOpenMfa={handleOpenMfa}
+            mfaRemovalLabel={mfaRemovalLabel}
+            onOpenMfa={handleOpenMfaFromSecurity}
             onBiometricAuthToggle={handleBiometricAuthToggle}
             onAppLockToggle={handleAppLockToggle}
             onAutolockChange={handleAutolockChange}
@@ -514,7 +588,7 @@ function SettingsSecurity({
                 <span className={styles.headerTitle}>{createPasswordTitle}</span>
               </div>
             )}
-            <div className={styles.content}>
+            <div className={buildClassName(styles.content, 'custom-scroll')}>
               <CreatePasswordForm
                 isActive={isSlideActive && isActive}
                 isLoading={isLoading}
@@ -536,6 +610,7 @@ function SettingsSecurity({
             currentAccountId={currentAccountId}
             isSlideActive={isSlideActive}
             openMfaPassword={handleOpenInstallConfirmation}
+            openMfaRecovery={handleOpenMfaRecovery}
           />
         );
       case SLIDES.confirmMfaInstallation:
@@ -553,6 +628,29 @@ function SettingsSecurity({
           <MfaInstalled
             isSlideActive={isSlideActive}
             onClick={handleOpenMfa}
+          />
+        );
+      case SLIDES.mfaRecovery:
+        if (!isMnemonicAccount) return undefined;
+        return (
+          <MfaRecovery
+            isSlideActive={isSlideActive}
+            isInsideModal={isInsideModal}
+            openRecoveryPassword={handleOpenMfaRecoveryPassword}
+            onBackClick={handleBackFromMfaRecovery}
+          />
+        );
+      case SLIDES.mfaRecoveryPassword:
+        if (!isMnemonicAccount) return undefined;
+        return (
+          <MfaRecoveryPassword
+            isActive={isActive}
+            isSlideActive={isSlideActive}
+            isInsideModal={isInsideModal}
+            purpose={mfaRecoveryPurpose}
+            isFinishing={isMfaRecoveryFinishing}
+            onBackClick={handleOpenMfaRecovery}
+            openMfaRecovery={handleOpenMfaRecovery}
           />
         );
 
@@ -627,6 +725,10 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
     biometricsError: global.biometrics.error,
     isMfaEnabled,
     hasCurrentAccountMfa,
+    isMnemonicAccount,
+    isMfaRecoveryScreenRequested: global.isMfaRecoveryScreenRequested,
+    mfaRecovery: selectCurrentAccountState(global)?.mfaRecovery,
+    langCode: global.settings.langCode,
   };
 })(SettingsSecurity));
 

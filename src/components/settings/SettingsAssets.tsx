@@ -6,7 +6,8 @@ import { getActions, withGlobal } from '../../global';
 import type { ApiBaseCurrency, ApiChain, ApiCurrencyRates, ApiNft, ApiStakingState } from '../../api/types';
 import { SettingsState, type UserToken } from '../../global/types';
 
-import { CURRENCIES, TINY_TRANSFER_MAX_COST } from '../../config';
+import { CURRENCIES, TINY_TRANSFER_MAX_COST, TOKEN_CHANGE_THRESHOLDS } from '../../config';
+import { getIsNftHideable } from '../../global/helpers/nfts';
 import {
   selectAccountStakingStates,
   selectCurrentAccountChainDisplay,
@@ -18,6 +19,7 @@ import {
 } from '../../global/selectors';
 import buildClassName from '../../util/buildClassName';
 import { getChainTitle } from '../../util/chain';
+import { formatPercent } from '../../util/formatNumber';
 import getTestId from '../../util/getTestId';
 import { MEMO_EMPTY_ARRAY } from '../../util/memo';
 import getChainNetworkIcon from '../../util/swap/getChainNetworkIcon';
@@ -51,11 +53,12 @@ interface StateProps {
   areTokenNamesLocalized?: boolean;
   hasLocalizedTokenNames?: boolean;
   areChainBadgesShown?: boolean;
+  tokenChangeThreshold: number;
   isSensitiveDataHidden?: true;
   baseCurrency: ApiBaseCurrency;
   tokens?: UserToken[];
-  pinnedSlugs?: string[];
-  alwaysHiddenSlugs?: string[];
+  pinnedItemIds?: string[];
+  alwaysHiddenItemIds?: string[];
   accountChainCount: number;
   visibleChains: ApiChain[];
   nftsByAddress?: Record<string, ApiNft>;
@@ -75,10 +78,11 @@ function SettingsAssets({
   areTokenNamesLocalized,
   hasLocalizedTokenNames,
   areChainBadgesShown,
+  tokenChangeThreshold,
   baseCurrency,
   tokens,
-  pinnedSlugs,
-  alwaysHiddenSlugs = MEMO_EMPTY_ARRAY,
+  pinnedItemIds,
+  alwaysHiddenItemIds = MEMO_EMPTY_ARRAY,
   accountChainCount,
   visibleChains,
   nftsByAddress,
@@ -96,6 +100,7 @@ function SettingsAssets({
     toggleInvestorView,
     toggleTokensWithNoCost,
     changeBaseCurrency,
+    setTokenChangeThreshold,
     setSettingsState,
   } = getActions();
 
@@ -108,8 +113,8 @@ function SettingsAssets({
     states,
     baseCurrency,
     currencyRates,
-    pinnedSlugs,
-    alwaysHiddenSlugs,
+    pinnedItemIds,
+    alwaysHiddenItemIds,
   });
 
   useHistoryBack({ isActive, onBack: onBackClick });
@@ -123,6 +128,13 @@ function SettingsAssets({
     Object.entries(CURRENCIES)
       .map(([currency, { name }]) => ({ value: currency as keyof typeof CURRENCIES, name }))
   ), []);
+
+  const changeThresholdItems = useMemo<DropdownItem[]>(() => (
+    TOKEN_CHANGE_THRESHOLDS.map((threshold) => ({
+      value: String(threshold),
+      name: threshold ? formatPercent(threshold) : lang('$settings_token_change_threshold_off'),
+    }))
+  ), [lang]);
 
   const handleTinyTransfersHiddenToggle = useLastCallback(() => {
     toggleTinyTransfersHidden({ isEnabled: !areTinyTransfersHidden });
@@ -165,6 +177,10 @@ function SettingsAssets({
     toggleTokensWithNoCost({ isEnabled: !areTokensWithNoCostHidden });
   });
 
+  const handleChangeThresholdChange = useLastCallback((threshold: string) => {
+    setTokenChangeThreshold({ threshold: Number(threshold) });
+  });
+
   const [localBaseCurrency, setLocalBaseCurrency] = useState(baseCurrency);
 
   const handleBaseCurrencyChange = useLastCallback((currency: ApiBaseCurrency) => {
@@ -179,9 +195,7 @@ function SettingsAssets({
     const nfts = Object.values(nftsByAddress || {});
     const blacklistedAddressesSet = new Set(blacklistedNftAddresses);
     const whitelistedAddressesSet = new Set(whitelistedNftAddresses);
-    const getIsHideable = (nft: ApiNft) => blacklistedAddressesSet.has(nft.address)
-      || nft.isHidden
-      || (areUnverifiedNftsHidden && nft.isUnverified);
+    const getIsHideable = (nft: ApiNft) => getIsNftHideable(nft, blacklistedAddressesSet, areUnverifiedNftsHidden);
     const shouldRender = nfts.some(getIsHideable);
     const hiddenNfts = nfts.filter(
       (nft) => !whitelistedAddressesSet.has(nft.address) && getIsHideable(nft),
@@ -362,13 +376,25 @@ function SettingsAssets({
             </div>
           )}
         </div>
+        <div className={buildClassName(styles.settingsBlock, styles.settingsBlockWithDescription)}>
+          <Dropdown
+            label={lang('$settings_token_change_threshold')}
+            testId={getTestId('assets_change_threshold')}
+            items={changeThresholdItems}
+            selectedValue={String(tokenChangeThreshold)}
+            theme="light"
+            className={buildClassName(styles.item, styles.item_small)}
+            onChange={handleChangeThresholdChange}
+          />
+        </div>
+        <p className={styles.blockDescription}>{lang('$settings_token_change_threshold_description')}</p>
 
         <SettingsTokens
           isActive={isActive}
           isSensitiveDataHidden={isSensitiveDataHidden}
           areTokenNamesLocalized={areTokenNamesLocalized}
           tokens={tokensWithStaking}
-          pinnedSlugs={pinnedSlugs}
+          pinnedItemIds={pinnedItemIds}
           baseCurrency={baseCurrency}
         />
       </div>
@@ -384,11 +410,12 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
     areTokensWithNoCostHidden,
     areTokenNamesLocalized,
     areChainBadgesShown,
+    tokenChangeThreshold,
     baseCurrency,
     isSensitiveDataHidden,
   } = global.settings;
 
-  const { pinnedSlugs, alwaysHiddenSlugs } = selectCurrentAccountSettings(global) ?? {};
+  const { pinnedItemIds, alwaysHiddenItemIds } = selectCurrentAccountSettings(global) ?? {};
   const { defaultOrder, visibleChains } = selectCurrentAccountChainDisplay(global) ?? {};
 
   const currentAccountId = selectCurrentAccountId(global);
@@ -408,10 +435,11 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
     areTokenNamesLocalized,
     hasLocalizedTokenNames: selectHasLocalizedTokenNames(global),
     areChainBadgesShown,
+    tokenChangeThreshold,
     baseCurrency,
     tokens: selectCurrentAccountTokens(global),
-    pinnedSlugs,
-    alwaysHiddenSlugs,
+    pinnedItemIds,
+    alwaysHiddenItemIds,
     accountChainCount: defaultOrder?.length ?? 0,
     visibleChains: visibleChains ?? MEMO_EMPTY_ARRAY,
     nftsByAddress,

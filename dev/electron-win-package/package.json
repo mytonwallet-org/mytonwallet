@@ -1,0 +1,10 @@
+{
+  "name": "electron-win-package",
+  "private": true,
+  "description": "The only packages the Windows signing job installs: it builds the installer with the DigiCert key at hand",
+  "devDependencies": {
+    "electron-builder": "26.18.0",
+    "electron-updater": "6.8.11",
+    "js-yaml": "4.1.1"
+  }
+}

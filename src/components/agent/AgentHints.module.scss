@@ -69,11 +69,15 @@
   }
 }
 
-// Contact Support's headset leads its label, as the arrow leads a follow-up's, in the label's first color
+// Contact Support's headset leads its label, as the arrow leads a follow-up's, in the label's first color. It stands on
+// the middle of the label's capitals, which sit 2 px under the middle of its line.
 .supportIcon {
   flex-shrink: 0;
+
   width: 1rem;
   height: 1rem;
+  margin-top: 0.125rem;
+
   color: #005DAF;
 
   :global(html.theme-dark) & {

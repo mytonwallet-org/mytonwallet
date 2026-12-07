@@ -81,9 +81,20 @@ open class NativeTradeEntryView: UIView {
     public func layoutEntry(_ layout: NativeTradeLayout, amountTrailingInset: CGFloat = 0) -> CGRect {
         let width = bounds.width
         TradeMotion.place(scrollView, in: layout.scroll)
-        TradeMotion.place(amountCard, in: layout.card)
-        TradeMotion.place(method, in: layout.method)
-        scrollView.contentSize = CGSize(width: width, height: layout.contentHeight)
+        // The card's top runs under the navigation bar. It lies in the top inset, so UIKit takes the card at rest for
+        // content that starts below the bar, and draws the bar's scroll edge effect only once the content scrolls.
+        let barInset = min(safeAreaInsets.top, layout.card.height)
+        // A change in the inset moves the content, and the offset moves with it, so what shows stays in place
+        let insetChange = scrollView.contentInset.top - barInset
+        let offset = scrollView.contentOffset.y + insetChange
+        TradeMotion.place(amountCard, in: layout.card.offsetBy(dx: 0, dy: -barInset))
+        TradeMotion.place(method, in: layout.method.offsetBy(dx: 0, dy: -barInset))
+        scrollView.contentSize = CGSize(width: width, height: layout.contentHeight - barInset)
+        if insetChange != 0 {
+            scrollView.contentInset.top = barInset
+            // Last, since UIKit clamps the offset to the range of the inset and the content size at the time
+            scrollView.contentOffset.y = offset
+        }
         scrollView.alwaysBounceVertical = layout.contentHeight > layout.scroll.height
         TradeMotion.place(controlsBackground, in: layout.controls)
         TradeMotion.place(controls, in: CGRect(x: 24, y: 24, width: max(0, width - 48), height: 52))

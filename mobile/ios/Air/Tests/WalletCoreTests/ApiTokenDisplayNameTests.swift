@@ -96,7 +96,7 @@ struct ApiTokenDisplayNameTests {
 
     private func makeToken(name: String, localizedName: String? = nil, label: String, isRwaStock: Bool) -> ApiToken {
         ApiToken(
-            slug: "display-name-\(name)-\(label)",
+            tokenId: "display-name-\(name)-\(label)",
             name: name,
             localizedName: localizedName,
             symbol: "TEST",

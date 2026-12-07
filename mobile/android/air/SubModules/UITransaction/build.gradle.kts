@@ -1,9 +1,9 @@
 plugins {
-    id("org.mytonwallet.android.library")
+    id("io.mywallet.android.library")
 }
 
 android {
-    namespace = "org.mytonwallet.app_air.uitransaction"
+    namespace = "io.mywallet.app_air.uitransaction"
 }
 
 val airSubModulePath = project.property("airSubModulePath")

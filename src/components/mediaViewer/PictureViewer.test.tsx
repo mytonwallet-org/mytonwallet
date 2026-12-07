@@ -82,8 +82,8 @@ describe('the News picture viewer', () => {
     const pictures = {
       ids: ['first', 'second'],
       byId: {
-        first: { url: 'https://example.com/first.jpg', title: NEWS.headline, news: NEWS },
-        second: { url: 'https://example.com/second.jpg', title: NEWS.headline, news: NEWS },
+        first: { url: 'https://example.com/first.jpg', title: NEWS.headline, timestamp: NEWS.timestamp, news: NEWS },
+        second: { url: 'https://example.com/second.jpg', title: NEWS.headline, timestamp: NEWS.timestamp, news: NEWS },
       },
     };
     globalState.setGlobal({
@@ -147,7 +147,7 @@ describe('the News picture viewer', () => {
 
   it('heads a picture with its place among several over its date, and a single picture with its date', async () => {
     const onClick = jest.fn();
-    TeactDOM.render(<PictureInfo news={NEWS} position={2} count={3} onClick={onClick} />, root);
+    TeactDOM.render(<PictureInfo timestamp={NEWS.timestamp} position={2} count={3} onClick={onClick} />, root);
     await pause(20);
 
     function getLines() {
@@ -163,7 +163,7 @@ describe('the News picture viewer', () => {
     expect(onClick).toHaveBeenCalledTimes(1);
 
     // A discussion's post has its picture alone, which needs no count
-    TeactDOM.render(<PictureInfo news={NEWS} position={1} count={1} onClick={onClick} />, root);
+    TeactDOM.render(<PictureInfo timestamp={NEWS.timestamp} position={1} count={1} onClick={onClick} />, root);
     await pause(20);
     expect(getLines()).toEqual([date]);
   });
@@ -207,7 +207,7 @@ describe('the News picture viewer', () => {
       eventId: 7, headline: NEWS.headline, time: '2026-10-21T09:00:00.000Z', imageUrl: 'https://example.com/7.jpg',
     }], getAgentDigestPictureSurface('digest-1', false), 'ru');
     TeactDOM.render(
-      <PictureActions news={pictures.byId[pictures.ids[0]].news} isMobile={false} onClose={jest.fn()} />, root,
+      <PictureActions news={pictures.byId[pictures.ids[0]].news!} isMobile={false} onClose={jest.fn()} />, root,
     );
     await pause(20);
 

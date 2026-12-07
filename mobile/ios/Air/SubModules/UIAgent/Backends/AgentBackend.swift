@@ -26,6 +26,8 @@ protocol AgentBackend: AnyObject {
     /// A question sent now waits in the chat: for the answer being written, or for its discussion's thread to be
     /// created
     var queuesNextQuestion: Bool { get }
+    /// A discussion has no thread yet, so its first question waits for the thread to be created
+    var isAwaitingDiscussionThread: Bool { get }
     /// The rows that stay at the chat's end, after the answer being written: the questions that wait for it, and those
     /// a wallet switch failed there with their failure
     var trailingItemIDs: [AgentItemID] { get }
@@ -40,8 +42,12 @@ protocol AgentBackend: AnyObject {
     var supportState: AgentSupportState { get }
     /// The chat offers Contact Support
     var isSupportRequestVisible: Bool { get }
+    /// The chat's menu offers Contact Support
+    var isMenuSupportRequestVisible: Bool { get }
     /// A support request can go now
     var canRequestSupport: Bool { get }
+    /// Support has the chat, and the user can close its request
+    var canCloseSupport: Bool { get }
 
     func attach(to context: AgentBackendContext)
     func detach()
@@ -53,6 +59,14 @@ protocol AgentBackend: AnyObject {
         source: AgentBackendSendSource,
         editContext: AgentBackendEditContext?
     )
+    /// A message to support with `attachments`, whose `text` may then be empty
+    func didSendUserMessage(
+        _ text: String,
+        userMessageID: AgentItemID,
+        source: AgentBackendSendSource,
+        editContext: AgentBackendEditContext?,
+        attachments: [AgentSupportOutgoingAttachment]
+    )
     /// The model empties its timeline right after this call; a backend that fails to clear presents
     /// its conversation again.
     func clearConversation()
@@ -61,6 +75,10 @@ protocol AgentBackend: AnyObject {
     /// Sets the rating of the answer `messageID`, or withdraws it with `nil`, showing it at once. Returns `false` when
     /// saving failed and the rating the server keeps shows again.
     func rateMessage(messageID: AgentItemID, feedback: ApiAgentV2AnswerFeedback?) async -> Bool
+    /// Closes the chat's open support request; `false` when it did not close
+    func closeSupport() async -> Bool
+    /// Rates the chat's latest closed support request; `false` when the rating did not save
+    func rateSupport(_ value: ApiAgentV2AnswerFeedback) async -> Bool
     func loadOlderMessages() async -> Bool
     /// Older messages are on their way, which the chat shows with its spinner under the header
     var isLoadingOlderMessages: Bool { get }
@@ -85,6 +103,7 @@ extension AgentBackend {
     var canSendMessages: Bool { true }
     var canAcceptMessages: Bool { canSendMessages }
     var queuesNextQuestion: Bool { !canSendMessages && canAcceptMessages }
+    var isAwaitingDiscussionThread: Bool { false }
     var trailingItemIDs: [AgentItemID] { [] }
     var canStopAnswer: Bool { false }
     var canClearConversation: Bool { true }
@@ -95,11 +114,27 @@ extension AgentBackend {
     var accessibilityStatus: String? { nil }
     var supportState: AgentSupportState { .none }
     var isSupportRequestVisible: Bool { false }
+    var isMenuSupportRequestVisible: Bool { false }
     var canRequestSupport: Bool { false }
+    var canCloseSupport: Bool { false }
+
+    func didSendUserMessage(
+        _ text: String,
+        userMessageID: AgentItemID,
+        source: AgentBackendSendSource,
+        editContext: AgentBackendEditContext?,
+        attachments: [AgentSupportOutgoingAttachment]
+    ) {
+        didSendUserMessage(text, userMessageID: userMessageID, source: source, editContext: editContext)
+    }
 
     func reportProblem(messageID: AgentItemID?, comment: String?) async -> Bool { false }
 
     func rateMessage(messageID: AgentItemID, feedback: ApiAgentV2AnswerFeedback?) async -> Bool { false }
+
+    func closeSupport() async -> Bool { false }
+
+    func rateSupport(_ value: ApiAgentV2AnswerFeedback) async -> Bool { false }
 
     func loadOlderMessages() async -> Bool { false }
 

@@ -1,6 +1,6 @@
 //
 //  AccountStore.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by Sina on 10/30/24.
 //
@@ -24,7 +24,7 @@ private let _popularWalletVersionTitles: Set<String> = ["v3R1", "v3R2", "v4R2", 
 private func sendSdkActivation(accountId: String) async throws {
     let timestamps = await ActivityStore.getNewestActivityTimestamps(accountId: accountId)
     if timestamps?.nilIfEmpty == nil {
-        Log.api.info("No newestTransactionsBySlug for \(accountId, .public), loading will be slow")
+        Log.api.info("No newestTransactionsByTokenId for \(accountId, .public), loading will be slow")
     }
     try await Api.activateAccount(accountId: accountId, newestActivityTimestamps: timestamps)
 }
@@ -48,6 +48,8 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
     private let _updatingActivitiesAccountIds: UnfairLock<Set<String>> = .init(initialState: [])
     private let _updatingBalanceAccountIds: UnfairLock<Set<String>> = .init(initialState: [])
     private let _orderedAccountIds: UnfairLock<OrderedSet<String>> = .init(initialState: [])
+    /// The latest token's way to the SDK, which goes after the one before so that the SDK keeps the latest token
+    private let _supportPushTokenSend: UnfairLock<Task<Void, Never>?> = .init(initialState: nil)
     private let sdkActivationRelay = SdkActivationRelay { accountId in
         try await sendSdkActivation(accountId: accountId)
     }
@@ -395,7 +397,10 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
     // MARK: - Account management
 
     public func importMnemonic(network: ApiNetwork, words: [String], enclaveToken: EnclaveToken, shouldSkipDiscovery: Bool = false) async throws -> [MAccount] {
-        let results = try await Api.importMnemonic(networks: [network], mnemonic: words, shouldSkipDiscovery: shouldSkipDiscovery)
+        let results = try await EnclaveSecretReplication.addAccounts(
+            ensureGrant: { try await _ensureUnspentGrant(enclaveToken) },
+            add: { try await Api.importMnemonic(networks: [network], mnemonic: words, shouldSkipDiscovery: shouldSkipDiscovery) }
+        )
         let secret = words.joined(separator: " ")
         try await _importEnclaveSecret(
             secret,
@@ -426,7 +431,10 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
     }
     
     public func importPrivateKey(network: ApiNetwork, privateKey: String, enclaveToken: EnclaveToken) async throws -> MAccount {
-        let result = try await Api.importPrivateKey(chain: .ton, networks: [network], privateKey: privateKey).first.orThrow()
+        let result = try await EnclaveSecretReplication.addAccounts(
+            ensureGrant: { try await _ensureUnspentGrant(enclaveToken) },
+            add: { try await Api.importPrivateKey(chain: .ton, networks: [network], privateKey: privateKey) }
+        ).first.orThrow()
         try await EnclaveManager.shared.importSecret(
             id: result.accountId,
             secret: privateKey,
@@ -662,6 +670,10 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
 
     private func _defaultTitle() -> String {
         _defaultTitle(accountsById: accountsById)
+    }
+
+    private func _ensureUnspentGrant(_ token: EnclaveToken) async throws {
+        try await EnclaveManager.shared.ensureValidSession(token: token, consumeIfNeeded: false)
     }
 
     private func _importEnclaveSecret(
@@ -924,6 +936,17 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
         try await _storeAccount(account: account)
     }
 
+    public func updateMfaRecovery(accountId: String, recovery: ApiMfaRecoveryState) async throws {
+        guard var account = accountsById[accountId], var tonChain = account.byChain[ApiChain.ton.rawValue] else { return }
+        let isRemoved = recovery.phase == .removed
+        guard tonChain.mfaRecovery != recovery || (isRemoved && tonChain.mfa != nil) else { return }
+        tonChain.mfaRecovery = recovery
+        if isRemoved { tonChain.mfa = nil }
+        account.byChain[ApiChain.ton.rawValue] = tonChain
+        accountsById[accountId] = account
+        try await _storeAccount(account: account)
+    }
+
     public func refreshStoredMfa(accountId: String, enclaveToken: EnclaveToken? = nil) async throws {
         let result = try await Api.refreshMfaState(accountId: accountId, enclaveToken: enclaveToken)
         if result.changed || result.mfa != nil {
@@ -1048,7 +1071,7 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
         await ActivityStore.clean()
         await BalanceDataStore.clean()
         NftStore.clean()
-        KeychainHelper.deleteAllWallets()
+        try KeychainHelper.deleteAllWallets()
         if await AgentNewsNotificationSettings.shared.waitForReset(resetNewsNotifications, timeout: NEWS_NOTIFICATIONS_RESET_TIMEOUT) != .ok {
             log.error("Failed to disable MyPulse notifications before resetting the bridge")
         }
@@ -1206,6 +1229,13 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
                 didChange = true
             }
         }
+        if let recovery = update.mfaRecovery, account.byChain[chain]?.mfaRecovery != recovery {
+            account.byChain[chain]?.mfaRecovery = recovery
+            didChange = true
+        } else if update.isMfaRecoveryCleared, account.byChain[chain]?.mfaRecovery != nil {
+            account.byChain[chain]?.mfaRecovery = nil
+            didChange = true
+        }
         switch update.mfa {
         case .unchanged:
             log.info("[mfa] no change due to updateAccount")
@@ -1238,6 +1268,7 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
     }
     
     public func didRegisterForPushNotifications(userToken: String) {
+        guard SettingsStore.liveValue.hasLoadedSettings else { return }
         let existingInfo = AppStorageHelper.pushNotifications
         let previousToken = existingInfo?.userToken
 
@@ -1250,13 +1281,20 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
         AppStorageHelper.pushNotifications = info
 
         Task { _ = await AgentNewsNotificationSettings.shared.reapplyIfNeeded() }
-
-        let enabledAccounts = info.enabledAccounts
-        guard !enabledAccounts.isEmpty else { return }
+        // The SDK keeps the token and gives it to support once a support request of the user is open
+        _supportPushTokenSend.withLock { send in
+            send = Task { [previous = send] in
+                await previous?.value
+                do {
+                    try await Api.setAgentV2SupportPushToken(userToken)
+                } catch {
+                    log.info("setAgentV2SupportPushToken: \(error, .public)")
+                }
+            }
+        }
 
         let accounts = info.enabledAccounts.compactMap { accountsById[$0] }
         let addresses = accounts.flatMap { notificationAddresses(for: $0) }
-        guard !addresses.isEmpty else { return }
 
         Task {
             do {
@@ -1264,10 +1302,11 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
                     userToken: userToken,
                     platform: .ios,
                     langCode: LocalizationSupport.shared.langCode,
-                    addresses: addresses
+                    addresses: addresses,
+                    replaceAll: true
                 )
 
-                if let previousToken, previousToken != userToken {
+                if let previousToken, previousToken != userToken, !addresses.isEmpty {
                     async let subscribeResult = Api.subscribeNotifications(props: subscribeProps)
                     async let _ = Api.unsubscribeNotifications(props: ApiUnsubscribeNotificationsProps(
                         userToken: previousToken,

@@ -1,0 +1,7 @@
+{
+  "name": "publish-tools-chrome",
+  "private": true,
+  "dependencies": {
+    "chrome-webstore-upload-cli": "2.2.2"
+  }
+}

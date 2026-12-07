@@ -2,6 +2,7 @@ import ContextMenuKit
 import XCTest
 import UIKit
 @testable import UIAgent
+@testable import UIComponents
 import WalletContext
 import WalletCore
 import WalletResources

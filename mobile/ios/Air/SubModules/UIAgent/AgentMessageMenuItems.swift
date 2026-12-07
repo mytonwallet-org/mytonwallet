@@ -30,7 +30,7 @@ enum AgentMessageMenuItems {
         // An answer still being written has no stored message to report yet
         if message.author == .agent, message.supportEvent == nil,
            message.role == .assistant, !message.isStreaming, canReportProblem {
-            items.append(.action(ContextMenuAction(title: lang("Report a Problem"), icon: .system("flag"), handler: reportProblem)))
+            items.append(.action(ContextMenuAction(title: lang("Report a Problem"), icon: .system("ladybug"), handler: reportProblem)))
         }
         return items
     }

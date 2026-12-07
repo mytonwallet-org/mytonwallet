@@ -14,8 +14,20 @@ struct AssetInfoField: Equatable, Identifiable {
 /// Info card content for an asset without token details, such as a futures market.
 struct AssetInfoSummary: Equatable {
     var description: String?
+    /// Under a description that can be read in the app's language
+    var translation: AssetInfoTranslation?
     var fields: [AssetInfoField]
     var isStale = false
+}
+
+struct AssetInfoTranslation: Equatable {
+    enum State { case original, loading, translated }
+
+    var state: State
+    /// What a tap does, or what it is doing
+    var title: String
+    /// What to know of a translation before reading it, above the description
+    var note: String?
 }
 
 struct AssetInfoMetricRow: View {
@@ -25,6 +37,8 @@ struct AssetInfoMetricRow: View {
     var valueColor: Color = .air.primaryLabel
     var previousValue: String? = nil
     var isStale = false
+    /// Masks the value while balances are hidden, for the user's own amounts
+    var isSensitive = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -38,22 +52,35 @@ struct AssetInfoMetricRow: View {
             }
             .lineLimit(1)
             .minimumScaleFactor(0.8)
-            .layoutPriority(previousValue == nil ? 0 : 1)
+            .layoutPriority(shownPreviousValue == nil ? 0 : 1)
             Spacer(minLength: 4)
-            valueText
-                .textStyle(.body, content: .technical)
-                .foregroundStyle(valueColor)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .mask { LoadingShineMask(isActive: isStale) }
+            if isSensitive {
+                // The mask is drawn over the hidden value, so the value takes the mask's width to keep it off the title
+                styledValue
+                    .frame(minWidth: 90, alignment: .trailing)
+                    .sensitiveData(alignment: .trailing, cols: 10, rows: 2, cellSize: 9, theme: .adaptive, cornerRadius: 5)
+            } else {
+                styledValue
+            }
         }
         .padding(.horizontal, 16)
         .frame(minHeight: 48)
     }
 
+    private var styledValue: some View {
+        valueText
+            .textStyle(.body, content: .technical)
+            .foregroundStyle(valueColor)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .mask { LoadingShineMask(isActive: isStale) }
+    }
+
+    private var shownPreviousValue: String? { previousValue == value ? nil : previousValue }
+
     /// A change too wide for one line puts the new value on a second line instead of truncating it.
     @ViewBuilder private var valueText: some View {
-        if let previousValue {
+        if let previousValue = shownPreviousValue {
             let previous = Text(verbatim: previousValue).foregroundColor(.air.secondaryLabel)
             ViewThatFits(in: .horizontal) {
                 previous + Text(" → ").foregroundColor(valueColor) + Text(verbatim: value)
@@ -273,6 +300,7 @@ struct AssetInfoDescriptionView: View {
     @State private var fullHeight: CGFloat = 0
 
     var body: some View {
+        let isToggleable = canToggle && fullHeight > previewHeight + 0.5
         VStack(alignment: .leading, spacing: 0) {
             AssetInfoDescriptionText(text: text, color: color, lineLimit: showsFullDescription ? nil : 3)
                 .background(alignment: .topLeading) {
@@ -288,7 +316,7 @@ struct AssetInfoDescriptionView: View {
                     .accessibilityHidden(true)
                     .allowsHitTesting(false)
                 }
-            if canToggle, fullHeight > previewHeight + 0.5 {
+            if isToggleable {
                 Button(action: onToggle) {
                     Text(lang(showsFullDescription ? "Show Less" : "Show More"))
                         .textStyle(.callout)
@@ -298,6 +326,12 @@ struct AssetInfoDescriptionView: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(.tint)
                 .accessibilityIdentifier(accessibilityIdentifier)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if isToggleable {
+                onToggle()
             }
         }
     }

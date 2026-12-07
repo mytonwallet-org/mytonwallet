@@ -39,7 +39,7 @@ function buildGlobal(): GlobalState {
 
 function makeActivity(
   id: string,
-  slug: string,
+  tokenId: string,
   timestamp: number,
   status: ApiTransactionActivity['status'] = 'completed',
 ): ApiTransactionActivity {
@@ -51,7 +51,7 @@ function makeActivity(
     fromAddress: 'from',
     toAddress: 'to',
     normalizedAddress: 'to',
-    slug,
+    tokenId,
     isIncoming: true,
     status,
     timestamp,
@@ -60,25 +60,25 @@ function makeActivity(
 
 describe('approval history cache', () => {
   const approval: ApiTransactionActivity = {
-    ...makeActivity('approval', TRC20_USDT_MAINNET.slug, 100),
+    ...makeActivity('approval', TRC20_USDT_MAINNET.tokenId, 100),
     type: 'approval',
     amount: 2n ** 256n - 1n,
     isApprovalUnlimited: true,
   };
   const contractCall: ApiTransactionActivity = {
-    ...makeActivity(approval.id, TRX.slug, approval.timestamp),
+    ...makeActivity(approval.id, TRX.tokenId, approval.timestamp),
     type: 'callContract',
     amount: 0n,
   };
 
   it.each([true, false])('preserves initial approval when TRX arrives first: %s', (isTrxFirst) => {
-    const bySlug = isTrxFirst
-      ? { [TRX.slug]: [contractCall], [approval.slug]: [approval] }
-      : { [approval.slug]: [approval], [TRX.slug]: [contractCall] };
+    const byTokenId = isTrxFirst
+      ? { [TRX.tokenId]: [contractCall], [approval.tokenId]: [approval] }
+      : { [approval.tokenId]: [approval], [TRX.tokenId]: [contractCall] };
 
     let global = buildGlobal();
     global.accounts!.byId[ACCOUNT_ID].byChain = { tron: { address: 'tron-address' } };
-    global = addInitialActivities(global, ACCOUNT_ID, [approval], bySlug, 'tron', false);
+    global = addInitialActivities(global, ACCOUNT_ID, [approval], byTokenId, 'tron', false);
 
     expect(global.byAccountId[ACCOUNT_ID].activities!.byId[approval.id]).toEqual(approval);
     expect(global.byAccountId[ACCOUNT_ID].activities!.idsMain).toEqual([approval.id]);
@@ -86,18 +86,18 @@ describe('approval history cache', () => {
 
   it('keeps the approval when TRX history is loaded after the main feed', () => {
     let global = addPastActivities(buildGlobal(), ACCOUNT_ID, undefined, [approval]);
-    global = addPastActivities(global, ACCOUNT_ID, TRX.slug, [contractCall]);
+    global = addPastActivities(global, ACCOUNT_ID, TRX.tokenId, [contractCall]);
 
     const activities = global.byAccountId[ACCOUNT_ID].activities!;
     expect(activities.byId[approval.id]).toEqual(approval);
     expect(activities.idsMain).toEqual([approval.id]);
-    expect(activities.idsBySlug![TRX.slug]).toEqual([approval.id]);
+    expect(activities.idsByTokenId![TRX.tokenId]).toEqual([approval.id]);
   });
 
   it('accepts a token transfer that replaces an approval for the same hash', () => {
     const transfer = { ...approval, type: undefined, isApprovalUnlimited: undefined, amount: -10n };
     let global = addPastActivities(buildGlobal(), ACCOUNT_ID, undefined, [approval]);
-    global = addPastActivities(global, ACCOUNT_ID, approval.slug, [transfer]);
+    global = addPastActivities(global, ACCOUNT_ID, approval.tokenId, [transfer]);
 
     expect(global.byAccountId[ACCOUNT_ID].activities!.byId[approval.id]).toEqual(transfer);
   });
@@ -120,8 +120,8 @@ describe('approval history cache', () => {
     const revokedApproval = { ...approval, amount: 0n, isApprovalUnlimited: false };
     const otherCall = { ...contractCall, id: 'other-call' };
     let global = addPastActivities(buildGlobal(), ACCOUNT_ID, undefined, [approval]);
-    global = addPastActivities(global, ACCOUNT_ID, approval.slug, [revokedApproval]);
-    global = addPastActivities(global, ACCOUNT_ID, TRX.slug, [otherCall]);
+    global = addPastActivities(global, ACCOUNT_ID, approval.tokenId, [revokedApproval]);
+    global = addPastActivities(global, ACCOUNT_ID, TRX.tokenId, [otherCall]);
 
     expect(global.byAccountId[ACCOUNT_ID].activities!.byId).toEqual({
       [approval.id]: revokedApproval,
@@ -130,11 +130,62 @@ describe('approval history cache', () => {
   });
 });
 
+describe('a DEX swap that settled while a request was in flight', () => {
+  const reconciliation = (hiddenSourceActionIds: string[]) => ({
+    operationId: 'swap:1',
+    sourceActionIds: ['1::backend-swap', ...hiddenSourceActionIds],
+    hiddenSourceActionIds,
+    reason: 'ton-aggregated-swap' as const,
+  });
+  const completed = makeTonSwap('1::backend-swap', 1, {
+    status: 'completed',
+    toAmount: '0.11',
+    shouldLoadDetails: true,
+    extra: { reconciliation: reconciliation(['final:1']) },
+  });
+  const readBeforeRequest = makeTonSwap('1::backend-swap', 1, {
+    status: 'pendingTrusted', extra: { reconciliation: reconciliation(['pending:1']) },
+  });
+
+  it('keeps its settlement and takes the fees the details request loaded', () => {
+    const details = { ...readBeforeRequest, networkFee: '0.02', ourFee: '0.001', shouldLoadDetails: undefined };
+    const global = addPastActivities(buildGlobal(), ACCOUNT_ID, undefined, [completed]);
+
+    const updated = updateActivity(global, ACCOUNT_ID, details);
+
+    expect(updated.byAccountId[ACCOUNT_ID].activities!.byId[completed.id]).toEqual({
+      ...completed, networkFee: '0.02', ourFee: '0.001', shouldLoadDetails: undefined,
+    });
+  });
+
+  it('stays settled when the SDK patch built before it settled arrives', () => {
+    const global = addPastActivities(buildGlobal(), ACCOUNT_ID, undefined, [completed]);
+
+    const updated = applyActivitiesPatch(global, ACCOUNT_ID, { upsert: [readBeforeRequest], removeIds: [] });
+
+    expect(updated.byAccountId[ACCOUNT_ID].activities!.byId[completed.id]).toEqual(completed);
+    expect(updated.byAccountId[ACCOUNT_ID].activities!.idsMain).toEqual([completed.id]);
+  });
+});
+
+describe('updateActivity', () => {
+  it('takes the loaded details of a transaction and keeps the status it reached meanwhile', () => {
+    const completed = makeActivity('transfer', 'toncoin', 1);
+    const detailsOfPending = { ...makeActivity('transfer', 'toncoin', 1, 'pendingTrusted'), fee: 5n };
+    const global = addPastActivities(buildGlobal(), ACCOUNT_ID, undefined, [completed]);
+
+    const updated = updateActivity(global, ACCOUNT_ID, detailsOfPending);
+
+    expect(updated.byAccountId[ACCOUNT_ID].activities!.byId[completed.id])
+      .toEqual({ ...detailsOfPending, status: 'completed' });
+  });
+});
+
 describe('addInitialActivities', () => {
   it('keeps exhausted one-item histories from different chains', () => {
     let global = buildGlobal();
-    const tonActivity = makeActivity('ton-100', 'toncoin', 100);
-    const solanaActivity = makeActivity('sol-200', 'sol', 200);
+    const tonActivity = makeActivity('ton-100', 'ton:native', 100);
+    const solanaActivity = makeActivity('sol-200', 'solana:native', 200);
 
     global = addInitialActivities(global, ACCOUNT_ID, [tonActivity], {}, 'ton', false);
 
@@ -151,10 +202,10 @@ describe('addInitialActivities', () => {
     // data we already know is complete and never re-include it on subsequent pagination.
     let global = buildGlobal();
     const tonActivities = [
-      makeActivity('ton-1000', 'toncoin', 1000),
-      makeActivity('ton-900', 'toncoin', 900),
+      makeActivity('ton-1000', 'ton:native', 1000),
+      makeActivity('ton-900', 'ton:native', 900),
     ];
-    const solanaActivity = makeActivity('sol-800', 'sol', 800);
+    const solanaActivity = makeActivity('sol-800', 'solana:native', 800);
 
     global = addInitialActivities(global, ACCOUNT_ID, tonActivities, {}, 'ton', true);
     global = addInitialActivities(global, ACCOUNT_ID, [solanaActivity], {}, 'solana', false);
@@ -168,10 +219,10 @@ describe('addInitialActivities', () => {
     // Paginating chains must be trimmed below the boundary because intermediate items
     // from any other paginating chain might still be unloaded.
     let global = buildGlobal();
-    const tonActivity = makeActivity('ton-1000', 'toncoin', 1000);
+    const tonActivity = makeActivity('ton-1000', 'ton:native', 1000);
     const solanaActivities = [
-      makeActivity('sol-950', 'sol', 950),
-      makeActivity('sol-800', 'sol', 800),
+      makeActivity('sol-950', 'solana:native', 950),
+      makeActivity('sol-800', 'solana:native', 800),
     ];
 
     global = addInitialActivities(global, ACCOUNT_ID, [tonActivity], {}, 'ton', true);
@@ -222,10 +273,10 @@ describe('addPastActivities main feed', () => {
     // Items hidden by the initial pagination boundary must reappear once the boundary
     // collapses (here: when main-feed pagination signals all chains are exhausted).
     let global = buildGlobal();
-    const tonActivity = makeActivity('ton-1000', 'toncoin', 1000);
+    const tonActivity = makeActivity('ton-1000', 'ton:native', 1000);
     const solanaActivities = [
-      makeActivity('sol-950', 'sol', 950),
-      makeActivity('sol-800', 'sol', 800),
+      makeActivity('sol-950', 'solana:native', 950),
+      makeActivity('sol-800', 'solana:native', 800),
     ];
 
     global = addInitialActivities(global, ACCOUNT_ID, [tonActivity], {}, 'ton', true);
@@ -233,7 +284,7 @@ describe('addPastActivities main feed', () => {
 
     expect(global.byAccountId[ACCOUNT_ID].activities?.idsMain).toEqual(['ton-1000']);
 
-    const morePastTon = [makeActivity('ton-700', 'toncoin', 700)];
+    const morePastTon = [makeActivity('ton-700', 'ton:native', 700)];
 
     global = addPastActivities(global, ACCOUNT_ID, undefined, morePastTon, true);
 
@@ -271,8 +322,8 @@ describe('addNewActivities', () => {
 
   it('does not regress a completed activity to pending after a late pending update', () => {
     let global = buildGlobal();
-    const completedActivity = makeActivity('same-id', 'toncoin', 1000, 'completed');
-    const latePendingActivity = makeActivity('same-id', 'toncoin', 1000, 'pending');
+    const completedActivity = makeActivity('same-id', 'ton:native', 1000, 'completed');
+    const latePendingActivity = makeActivity('same-id', 'ton:native', 1000, 'pending');
 
     global = addNewActivities(global, ACCOUNT_ID, [completedActivity], 'ton');
     global = addNewActivities(global, ACCOUNT_ID, [latePendingActivity], 'ton');
@@ -287,10 +338,10 @@ describe('addNewActivities', () => {
     const swapActivity: ApiSwapActivity = {
       id: '2462348::backend-swap',
       kind: 'swap',
-      from: 'toncoin',
+      from: 'ton:native',
       fromAmount: '16.400000000000000000',
       fromAddress: 'ton-address',
-      to: 'tron-tr7nhqjekq',
+      to: 'tron:TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
       toAmount: '28.854382000000000000',
       networkFee: '0',
       swapFee: '0',
@@ -309,8 +360,8 @@ describe('addNewActivities', () => {
     global = addNewActivities(global, ACCOUNT_ID, [swapActivity]);
 
     const activities = global.byAccountId[ACCOUNT_ID].activities!;
-    expect(activities.idsBySlug?.toncoin).toContain(swapActivity.id);
-    expect(activities.idsBySlug?.['tron-tr7nhqjekq']).toContain(swapActivity.id);
+    expect(activities.idsByTokenId?.['ton:native']).toContain(swapActivity.id);
+    expect(activities.idsByTokenId?.['tron:TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t']).toContain(swapActivity.id);
   });
 
   it('does not infer source visibility from reconciliation metadata', () => {
@@ -381,7 +432,7 @@ describe('applyActivitiesPatch', () => {
   it('stores SDK upserts exactly without re-running status or metadata reconciliation', () => {
     let global = buildGlobal();
     const existing = {
-      ...makeActivity('same-id', 'toncoin', 1000, 'completed'),
+      ...makeActivity('same-id', 'ton:native', 1000, 'completed'),
       extra: {
         reconciliation: {
           operationId: 'operation-2',
@@ -412,7 +463,7 @@ describe('applyActivitiesPatch', () => {
 
   it('keeps hidden upserts by id while removing them from presentation and pending indexes', () => {
     let global = buildGlobal();
-    const source = makeActivity('pending-source', 'toncoin', 1000, 'pending');
+    const source = makeActivity('pending-source', 'ton:native', 1000, 'pending');
     const hiddenSource = {
       ...source,
       shouldHide: true,
@@ -437,22 +488,22 @@ describe('applyActivitiesPatch', () => {
     const activities = global.byAccountId[ACCOUNT_ID].activities!;
     expect(activities.byId[source.id]).toBe(hiddenSource);
     expect(activities.idsMain).not.toContain(source.id);
-    expect(activities.idsBySlug?.toncoin ?? []).not.toContain(source.id);
+    expect(activities.idsByTokenId?.['ton:native'] ?? []).not.toContain(source.id);
     expect(activities.mainActivityIdsByChain?.ton ?? []).not.toContain(source.id);
     expect(activities.pendingActivityIds?.ton ?? []).not.toContain(source.id);
   });
 
   it('indexes visible SDK upserts and keeps newest activity references authoritative', () => {
     let global = buildGlobal();
-    const canonical = makeActivity('canonical', 'toncoin', 1000, 'completed');
+    const canonical = makeActivity('canonical', 'ton:native', 1000, 'completed');
 
     global = applyActivitiesPatch(global, ACCOUNT_ID, { upsert: [canonical], removeIds: [] });
 
     const activities = global.byAccountId[ACCOUNT_ID].activities!;
     expect(activities.byId[canonical.id]).toBe(canonical);
     expect(activities.idsMain).toContain(canonical.id);
-    expect(activities.idsBySlug?.toncoin).toContain(canonical.id);
-    expect(activities.newestActivitiesBySlug?.toncoin).toBe(canonical);
+    expect(activities.idsByTokenId?.['ton:native']).toContain(canonical.id);
+    expect(activities.newestActivitiesByTokenId?.['ton:native']).toBe(canonical);
   });
 });
 
@@ -485,10 +536,10 @@ function makeTonSwap(
   return {
     id,
     kind: 'swap',
-    from: 'toncoin',
+    from: 'ton:native',
     fromAmount: '0.2',
     fromAddress: 'ton-address',
-    to: 'ton-eqcsxgzphq',
+    to: 'ton:EQCSxGZPHqa3TtnODgMan8CEM0jf6HpY-uon_NMeFgjKqkEY',
     toAmount: '0.1',
     networkFee: '0.1',
     swapFee: '0',

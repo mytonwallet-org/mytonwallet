@@ -1,6 +1,6 @@
 //
 //  AccountSource.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by nikstar on 12.12.2025.
 //

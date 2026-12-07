@@ -6,8 +6,11 @@ import WalletContext
 import WalletCore
 
 @MainActor
-public final class PerpsPositionReceiptVC: WViewController, UISheetPresentationControllerDelegate {
+public final class PerpsPositionReceiptVC: WViewController, UISheetPresentationControllerDelegate, OperationFollowingScreen {
+    public var onOpenMarket: ((UIViewController) -> Void)?
     public var onVisibilityChanged: ((Bool) -> Void)?
+    /// Nil for a receipt of a past trade, which follows nothing
+    public var followedOperationId: String?
     private static let compactDetent = UISheetPresentationController.Detent.Identifier("perpsReceipt")
     public var data: PerpsPositionReceiptDisplayData { presentation.data }
     private let onShare: (() -> Void)?
@@ -41,10 +44,6 @@ public final class PerpsPositionReceiptVC: WViewController, UISheetPresentationC
             WithPerceptionTracking {
                 NavigationHeader { Text(presentation.data.title) } subtitle: {
                     Text(presentation.data.timestamp.dateTimeString).textStyle(.footnote, content: .technical)
-                        + Text(presentation.detailsExpanded
-                               ? (presentation.data.event.outcome?.heldDuration.map { " · " + L10n.perpsHeld(duration: $0) } ?? "")
-                               : "")
-                            .textStyle(.footnote)
                 }
             }
         }
@@ -53,7 +52,8 @@ public final class PerpsPositionReceiptVC: WViewController, UISheetPresentationC
         })
         let content = addHostingController(PerpsPositionReceiptView(
             presentation: presentation, onDetails: { [weak self] in self?.showDetails() },
-            onShare: onShare, onHeightChange: { [weak self] in self?.contentHeightChanged($0) }
+            onShare: onShare, onOpenMarket: onOpenMarket == nil ? nil : { [weak self] in self?.openMarket() },
+            onHeightChange: { [weak self] in self?.contentHeightChanged($0) }
         ))
         AssetDetailsView.prepare(content)
         let layout = AssetDetailsView(sections: [content.view], footer: nil, background: .air.sheetBackground)
@@ -130,7 +130,7 @@ public final class PerpsPositionReceiptVC: WViewController, UISheetPresentationC
         sheet.delegate = self
         sheet.prefersGrabberVisible = presentation.canCollapse && !presentation.detailsExpanded
         sheet.prefersScrollingExpandsWhenScrolledToEdge = true
-        if #available(iOS 26.1, *) { sheet.backgroundEffect = UIColorEffect(color: .air.sheetBackground) }
+        sheet.setOpaqueBackgroundEffect(color: .air.sheetBackground)
         sheet.detents = presentation.canCollapse ? makeDetents() : [.large()]
         sheet.selectedDetentIdentifier = presentation.canCollapse && !presentation.detailsExpanded ? Self.compactDetent : .large
     }
@@ -150,6 +150,12 @@ public final class PerpsPositionReceiptVC: WViewController, UISheetPresentationC
         } else {
             receiptSheet?.invalidateDetents()
         }
+    }
+
+    private func openMarket() {
+        guard let onOpenMarket, let sheet = navigationController, !sheet.isBeingDismissed,
+              let presenter = sheet.presentingViewController else { return }
+        sheet.dismiss(animated: true) { onOpenMarket(presenter.visibleContentViewController) }
     }
 
     private func showDetails() {

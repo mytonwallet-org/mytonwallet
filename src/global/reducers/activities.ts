@@ -3,7 +3,7 @@ import type { AccountState, GlobalState } from '../types';
 
 import {
   getActivityChains,
-  getActivityTokenSlugs,
+  getActivityTokenIds,
   getIsActivityPending,
   getIsActivitySuitableForFetchingTimestamp,
   getIsTxIdLocal,
@@ -11,7 +11,10 @@ import {
 import { mergeSortedActivityIds } from '../../util/activities/order';
 import { getOrderedAccountChains } from '../../util/chain';
 import { extractKey, mapValues, unique } from '../../util/iteratees';
-import { preserveActivityStatusProgress } from '../../api/common/activities/swapReconciler';
+import {
+  isEarlierViewOfSettledSwap,
+  preserveActivityStatusProgress,
+} from '../../api/common/activities/swapReconciler';
 import { replaceActivityId } from '../helpers/misc';
 import { selectAccountOrAuthAccount, selectAccountState } from '../selectors';
 import { updateAccountState } from './misc';
@@ -31,7 +34,7 @@ export function addInitialActivities(
   global: GlobalState,
   accountId: string,
   mainActivities: ApiActivity[],
-  bySlug: Record<string, ApiActivity[]>,
+  byTokenId: Record<string, ApiActivity[]>,
   chain: ApiChain,
   mainHistoryHasMore?: boolean,
 ) {
@@ -54,7 +57,7 @@ export function addInitialActivities(
   if (
     areInitialActivitiesLoaded?.[chain]
     && mainActivities.length === 0
-    && Object.keys(bySlug).length === 0
+    && Object.keys(byTokenId).length === 0
     && (mainHistoryHasMore === undefined || mainHistoryHasMoreByChain?.[chain] !== undefined)
   ) {
     return global;
@@ -112,8 +115,8 @@ export function addInitialActivities(
     },
   });
 
-  for (const [slug, activities] of Object.entries(bySlug)) {
-    global = addPastActivities(global, accountId, slug, activities, activities.length === 0);
+  for (const [tokenId, activities] of Object.entries(byTokenId)) {
+    global = addPastActivities(global, accountId, tokenId, activities, activities.length === 0);
   }
 
   return global;
@@ -134,19 +137,21 @@ export function addNewActivities(
   }
 
   const { activities } = selectAccountState(global, accountId) || {};
-  let { byId, idsBySlug, idsMain, newestActivitiesBySlug, localActivityIds, pendingActivityIds } = activities || {};
+  let {
+    byId, idsByTokenId, idsMain, newestActivitiesByTokenId, localActivityIds, pendingActivityIds,
+  } = activities || {};
 
   byId = mergeActivitiesByIdPreservingStatusProgress(byId, newActivities);
 
   // Activities from different blockchains arrive separately, which causes the order to be disrupted
   idsMain = mergeSortedActivityIds(byId, idsMain ?? [], extractKey(newActivities, 'id'));
 
-  const newIdsBySlug = buildActivityIdsBySlug(newActivities);
-  idsBySlug = mergeIdsBySlug(idsBySlug, newIdsBySlug, byId);
+  const newIdsByTokenId = buildActivityIdsByTokenId(newActivities);
+  idsByTokenId = mergeIdsByTokenId(idsByTokenId, newIdsByTokenId, byId);
 
-  newestActivitiesBySlug = getNewestActivitiesBySlug(
-    { byId, idsBySlug, newestActivitiesBySlug },
-    Object.keys(newIdsBySlug),
+  newestActivitiesByTokenId = getNewestActivitiesByTokenId(
+    { byId, idsByTokenId, newestActivitiesByTokenId },
+    Object.keys(newIdsByTokenId),
   );
 
   localActivityIds = unique([
@@ -172,8 +177,8 @@ export function addNewActivities(
       ...activities,
       idsMain,
       byId,
-      idsBySlug,
-      newestActivitiesBySlug,
+      idsByTokenId,
+      newestActivitiesByTokenId,
       localActivityIds,
       pendingActivityIds,
     },
@@ -183,26 +188,29 @@ export function addNewActivities(
 export function addPastActivities(
   global: GlobalState,
   accountId: string,
-  tokenSlug: string | undefined, // undefined for main activities
+  tokenId: string | undefined, // undefined for main activities
   pastActivities: ApiActivity[], // Must be sorted and contain no pending or local activities
   isEndReached?: boolean,
 ) {
   const { activities } = selectAccountState(global, accountId) || {};
   let {
-    byId, idsBySlug, idsMain, newestActivitiesBySlug, isMainHistoryEndReached, isHistoryEndReachedBySlug,
+    byId, idsByTokenId, idsMain, newestActivitiesByTokenId, isMainHistoryEndReached, isHistoryEndReachedByTokenId,
     mainActivityIdsByChain, mainHistoryHasMoreByChain,
   } = activities || {};
 
   byId = mergeActivitiesByIdPreservingStatusProgress(byId, pastActivities);
 
-  if (tokenSlug) {
-    idsBySlug = mergeIdsBySlug(idsBySlug, { [tokenSlug]: extractKey(pastActivities, 'id') }, byId);
-    newestActivitiesBySlug = getNewestActivitiesBySlug({ byId, idsBySlug, newestActivitiesBySlug }, [tokenSlug]);
+  if (tokenId) {
+    idsByTokenId = mergeIdsByTokenId(idsByTokenId, { [tokenId]: extractKey(pastActivities, 'id') }, byId);
+    newestActivitiesByTokenId = getNewestActivitiesByTokenId(
+      { byId, idsByTokenId, newestActivitiesByTokenId },
+      [tokenId],
+    );
 
     if (isEndReached) {
-      isHistoryEndReachedBySlug = {
-        ...isHistoryEndReachedBySlug,
-        [tokenSlug]: true,
+      isHistoryEndReachedByTokenId = {
+        ...isHistoryEndReachedByTokenId,
+        [tokenId]: true,
       };
     }
   } else {
@@ -248,10 +256,10 @@ export function addPastActivities(
       ...activities,
       idsMain,
       byId,
-      idsBySlug,
-      newestActivitiesBySlug,
+      idsByTokenId,
+      newestActivitiesByTokenId,
       isMainHistoryEndReached,
-      isHistoryEndReachedBySlug,
+      isHistoryEndReachedByTokenId,
       mainActivityIdsByChain,
       mainHistoryHasMoreByChain,
     },
@@ -265,13 +273,13 @@ export function addPastActivities(
 export function updateActivitiesLoadError(
   global: GlobalState,
   accountId: string,
-  tokenSlug: string | undefined, // undefined for main activities
+  tokenId: string | undefined, // undefined for main activities
   hasError: boolean,
 ): GlobalState {
   const { activities } = selectAccountState(global, accountId) || {};
 
-  if (tokenSlug) {
-    if (Boolean(activities?.hasHistoryErrorBySlug?.[tokenSlug]) === hasError) {
+  if (tokenId) {
+    if (Boolean(activities?.hasHistoryErrorByTokenId?.[tokenId]) === hasError) {
       return global;
     }
 
@@ -279,9 +287,9 @@ export function updateActivitiesLoadError(
       activities: {
         byId: {},
         ...activities,
-        hasHistoryErrorBySlug: {
-          ...activities?.hasHistoryErrorBySlug,
-          [tokenSlug]: hasError,
+        hasHistoryErrorByTokenId: {
+          ...activities?.hasHistoryErrorByTokenId,
+          [tokenId]: hasError,
         },
       },
     });
@@ -315,11 +323,11 @@ function groupMainPastIdsByChain(pastActivities: ApiActivity[]) {
   return byChain;
 }
 
-function buildActivityIdsBySlug(activities: readonly ApiActivity[]) {
+function buildActivityIdsByTokenId(activities: readonly ApiActivity[]) {
   return activities.reduce<Record<string, string[]>>((acc, activity) => {
-    for (const slug of getActivityTokenSlugs(activity)) {
-      acc[slug] ??= [];
-      acc[slug].push(activity.id);
+    for (const tokenId of getActivityTokenIds(activity)) {
+      acc[tokenId] ??= [];
+      acc[tokenId].push(activity.id);
     }
 
     return acc;
@@ -363,28 +371,31 @@ export function removeActivities(
 
   let {
     byId,
-    idsBySlug,
+    idsByTokenId,
     idsMain,
-    newestActivitiesBySlug,
+    newestActivitiesByTokenId,
     localActivityIds,
     pendingActivityIds,
     mainActivityIdsByChain,
   } = activities;
 
-  const affectedTokenSlugs = getActivityListTokenSlugs(ids, byId);
+  const affectedTokenIds = getActivityListTokenIds(ids, byId);
 
-  idsBySlug = { ...idsBySlug };
-  for (const tokenSlug of affectedTokenSlugs) {
-    if (tokenSlug in idsBySlug) {
-      idsBySlug[tokenSlug] = idsBySlug[tokenSlug].filter((id) => !ids.has(id));
+  idsByTokenId = { ...idsByTokenId };
+  for (const tokenId of affectedTokenIds) {
+    if (tokenId in idsByTokenId) {
+      idsByTokenId[tokenId] = idsByTokenId[tokenId].filter((id) => !ids.has(id));
 
-      if (!idsBySlug[tokenSlug].length) {
-        delete idsBySlug[tokenSlug];
+      if (!idsByTokenId[tokenId].length) {
+        delete idsByTokenId[tokenId];
       }
     }
   }
 
-  newestActivitiesBySlug = getNewestActivitiesBySlug({ byId, idsBySlug, newestActivitiesBySlug }, affectedTokenSlugs);
+  newestActivitiesByTokenId = getNewestActivitiesByTokenId(
+    { byId, idsByTokenId, newestActivitiesByTokenId },
+    affectedTokenIds,
+  );
 
   idsMain = idsMain?.filter((id) => !ids.has(id));
   mainActivityIdsByChain = mainActivityIdsByChain
@@ -404,10 +415,10 @@ export function removeActivities(
     activities: {
       ...activities,
       byId,
-      idsBySlug,
+      idsByTokenId,
       idsMain,
       mainActivityIdsByChain,
-      newestActivitiesBySlug,
+      newestActivitiesByTokenId,
       localActivityIds,
       pendingActivityIds,
     },
@@ -420,8 +431,15 @@ export function applyActivitiesPatch(
   accountId: string,
   patch: { upsert: readonly ApiActivity[]; removeIds: readonly string[] },
 ) {
-  const visibleUpserts = patch.upsert.filter(({ shouldHide }) => shouldHide !== true);
-  const hiddenUpsertIds = patch.upsert
+  // The SDK worked on a snapshot taken before its call, and a swap may have settled in the store since then
+  const storedById = selectAccountState(global, accountId)?.activities?.byId ?? {};
+  const upsert = patch.upsert.map((activity) => {
+    const stored = storedById[activity.id];
+    return stored && isEarlierViewOfSettledSwap(stored, activity) ? stored : activity;
+  });
+
+  const visibleUpserts = upsert.filter(({ shouldHide }) => shouldHide !== true);
+  const hiddenUpsertIds = upsert
     .filter(({ shouldHide }) => shouldHide === true)
     .map(({ id }) => id);
 
@@ -435,28 +453,28 @@ export function applyActivitiesPatch(
   if (!activities) return global;
 
   const byId = { ...activities.byId };
-  for (const activity of patch.upsert) {
+  for (const activity of upsert) {
     byId[activity.id] = activity;
   }
 
-  const affectedVisibleSlugs = getActivityListTokenSlugs(
+  const affectedVisibleTokenIds = getActivityListTokenIds(
     visibleUpserts.map(({ id }) => id),
     byId,
   );
-  const newestActivitiesBySlug = getNewestActivitiesBySlug(
+  const newestActivitiesByTokenId = getNewestActivitiesByTokenId(
     {
       byId,
-      idsBySlug: activities.idsBySlug,
-      newestActivitiesBySlug: activities.newestActivitiesBySlug,
+      idsByTokenId: activities.idsByTokenId,
+      newestActivitiesByTokenId: activities.newestActivitiesByTokenId,
     },
-    affectedVisibleSlugs,
+    affectedVisibleTokenIds,
   );
 
   return updateAccountState(global, accountId, {
     activities: {
       ...activities,
       byId,
-      newestActivitiesBySlug,
+      newestActivitiesByTokenId,
     },
   });
 }
@@ -472,6 +490,19 @@ export function updateActivity(global: GlobalState, accountId: string, activity:
   }
 
   if (shouldPreserveApproval(byId[id], activity)) return global;
+
+  // The caller read the activity before a request, and the stored one may have moved on while it was in flight.
+  // A swap that settled meanwhile keeps its settlement and takes only the fees the details request loaded.
+  const current = byId[id];
+  const merged = preserveActivityStatusProgress(current, activity);
+  activity = merged === current && current.kind === 'swap' && activity.kind === 'swap' && activity !== current
+    ? {
+      ...current,
+      networkFee: activity.networkFee,
+      ourFee: activity.ourFee,
+      shouldLoadDetails: activity.shouldLoadDetails,
+    }
+    : merged;
 
   let pendingActivityIds = activities?.pendingActivityIds;
   const affectedChains = chain ? [chain] : getActivityChains(activity);
@@ -514,51 +545,53 @@ export function replacePendingActivities(
   return global;
 }
 
-function getNewestActivitiesBySlug(
+function getNewestActivitiesByTokenId(
   {
-    byId, idsBySlug, newestActivitiesBySlug,
-  }: Pick<Exclude<AccountState['activities'], undefined>, 'byId' | 'idsBySlug' | 'newestActivitiesBySlug'>,
-  tokenSlugs: Iterable<string>,
+    byId, idsByTokenId, newestActivitiesByTokenId,
+  }: Pick<Exclude<AccountState['activities'], undefined>, 'byId' | 'idsByTokenId' | 'newestActivitiesByTokenId'>,
+  tokenIds: Iterable<string>,
 ) {
-  newestActivitiesBySlug = { ...newestActivitiesBySlug };
+  newestActivitiesByTokenId = { ...newestActivitiesByTokenId };
 
-  for (const tokenSlug of tokenSlugs) {
-    // The `idsBySlug` arrays must be sorted from the newest to the oldest
-    const ids = idsBySlug?.[tokenSlug] ?? [];
+  for (const tokenId of tokenIds) {
+    // The `idsByTokenId` arrays must be sorted from the newest to the oldest
+    const ids = idsByTokenId?.[tokenId] ?? [];
     const newestActivityId = ids.find((id) => getIsActivitySuitableForFetchingTimestamp(byId[id]));
     if (newestActivityId) {
-      newestActivitiesBySlug[tokenSlug] = byId[newestActivityId];
+      newestActivitiesByTokenId[tokenId] = byId[newestActivityId];
     } else {
-      delete newestActivitiesBySlug[tokenSlug];
+      delete newestActivitiesByTokenId[tokenId];
     }
   }
 
-  return newestActivitiesBySlug;
+  return newestActivitiesByTokenId;
 }
 
-function getActivityListTokenSlugs(activityIds: Iterable<string>, byId: Record<string, ApiActivity>) {
-  const tokenSlugs = new Set<string>();
+function getActivityListTokenIds(activityIds: Iterable<string>, byId: Record<string, ApiActivity>) {
+  const tokenIds = new Set<string>();
 
   for (const id of activityIds) {
     const activity = byId[id];
     if (activity) {
-      for (const tokenSlug of getActivityTokenSlugs(activity)) {
-        tokenSlugs.add(tokenSlug);
+      for (const tokenId of getActivityTokenIds(activity)) {
+        tokenIds.add(tokenId);
       }
     }
   }
 
-  return tokenSlugs;
+  return tokenIds;
 }
 
 /** replaceMap: keys - old (removed) activity ids, value - new (added) activity ids */
 export function replaceCurrentActivityId(global: GlobalState, accountId: string, replaceMap: Record<string, string>) {
+  if (!Object.keys(replaceMap).length) return global;
+
   const accountState = selectAccountState(global, accountId);
   const activities = accountState?.activities;
 
   return updateAccountState(global, accountId, {
     currentActivityId: replaceActivityId(accountState?.currentActivityId, replaceMap),
-    ...(activities && Object.keys(replaceMap).length ? {
+    ...(activities ? {
       activities: {
         ...activities,
         activityIdReplacements: mergeActivityIdReplacements(activities.activityIdReplacements, replaceMap),
@@ -580,16 +613,16 @@ function mergeActivityIdReplacements(
   return Object.fromEntries(entries.slice(-MAX_ACTIVITY_ID_REPLACEMENTS));
 }
 
-function mergeIdsBySlug(
-  oldIdsBySlug: Record<string, string[]> | undefined,
-  newIdsBySlug: Record<string, string[]>,
+function mergeIdsByTokenId(
+  oldIdsByTokenId: Record<string, string[]> | undefined,
+  newIdsByTokenId: Record<string, string[]>,
   activityById: Record<string, ApiActivity>,
 ) {
   return {
-    ...oldIdsBySlug,
-    ...mapValues(newIdsBySlug, (newIds, slug) => {
-      // There may be newer local transactions in `idsBySlug`, so a sorting is needed
-      return mergeSortedActivityIds(activityById, newIds, oldIdsBySlug?.[slug] ?? []);
+    ...oldIdsByTokenId,
+    ...mapValues(newIdsByTokenId, (newIds, tokenId) => {
+      // There may be newer local transactions in `idsByTokenId`, so a sorting is needed
+      return mergeSortedActivityIds(activityById, newIds, oldIdsByTokenId?.[tokenId] ?? []);
     }),
   };
 }

@@ -1,31 +1,5 @@
 @use "../../../styles/mixins";
 
-// The look of `.unitChip` of the Buy / Sell screen, where it switches the unit. Here it only shows the coins.
-.coinChip {
-  overflow: hidden;
-
-  max-width: 100%;
-  // The height of its text line, which an empty chip keeps too
-  height: 1.625rem;
-  padding: 0.1875rem 0.5rem;
-  border-radius: 1rem;
-
-  font-size: 0.9375rem;
-  font-weight: 600;
-  line-height: 1.25rem;
-  color: var(--color-gray-2);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-
-  background-color: var(--color-background-window);
-
-  @include mixins.transition(opacity 150ms);
-}
-
-.coinChipHidden {
-  opacity: 0;
-}
-
 // Sits at the bottom of the top card, where the Buy / Sell screen has its fee line
 .details {
   display: flex;
@@ -86,17 +60,49 @@
 
 .detailsText {
   overflow: hidden;
+  text-overflow: ellipsis;
+}
 
+.detailsText, .positionSizeValue {
   font-size: 0.9375rem;
   font-weight: 600;
   line-height: 1.25rem;
   color: var(--color-gray-2);
-  text-overflow: ellipsis;
   white-space: nowrap;
 
   @include mixins.respond-above(xs) {
     font-size: 0.875rem;
   }
+}
+
+.positionSize {
+  display: flex;
+  gap: 0.25rem;
+  align-items: center;
+  min-inline-size: 0;
+}
+
+.positionSizeValue, .positionSizeHelp {
+  flex-shrink: 0;
+}
+
+.positionSizeHelp {
+  cursor: pointer;
+
+  display: grid;
+  place-items: center;
+
+  inline-size: 1.5rem;
+  block-size: 1.5rem;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+
+  font-size: 0.875rem;
+  line-height: 1;
+  color: var(--color-gray-2);
+
+  background: transparent;
 }
 
 // Takes the place of the position details, so the top card keeps its height. A taller notice makes the card grow.
@@ -117,11 +123,6 @@
   &.edit {
     min-height: 4rem;
   }
-}
-
-// `TradeNotice`, whose `.root.trade` gap the Perps design narrows
-.notice.notice.notice {
-  gap: 0.75rem;
 }
 
 .errorNotice {
@@ -152,6 +153,11 @@
 
 // Together with the line above, it takes the place of the details of the open form
 .detailsEdit {
+  flex-wrap: wrap;
+  row-gap: 0.25rem;
+
+  height: auto;
+  min-height: 1.875rem;
   margin-top: 2.0625rem;
   padding-inline-start: 0.5rem;
 }

@@ -2,6 +2,7 @@ import Foundation
 import NativeEnclave
 import UIKit
 import WalletContext
+import WalletKeychain
 
 struct SupportDiagnosticsReport: Encodable {
     let schemaVersion: Int
@@ -158,6 +159,7 @@ extension SupportDiagnosticsReport {
         let keychainCurrentAccountId: String?
         let baseCurrency: String?
         let keychainKeys: [String]
+        let keychainGroupMigration: WalletKeychainMigrationReport?
         let databaseReady: Bool
         let databaseFileExists: Bool
         let databaseSizeBytes: Int64?
@@ -231,6 +233,7 @@ private extension SupportDiagnosticsReport {
         let keychainCurrentAccountId: String?
         let baseCurrency: String?
         let keychainKeys: [String]
+        let keychainGroupMigration: WalletKeychainMigrationReport?
         let databaseFileExists: Bool
         let databaseSizeBytes: Int64?
     }
@@ -345,6 +348,7 @@ private extension SupportDiagnosticsReport {
             keychainCurrentAccountId: storage.keychainCurrentAccountId,
             baseCurrency: storage.baseCurrency,
             keychainKeys: storage.keychainKeys,
+            keychainGroupMigration: storage.keychainGroupMigration,
             databaseReady: context.databaseReady,
             databaseFileExists: storage.databaseFileExists,
             databaseSizeBytes: storage.databaseSizeBytes
@@ -373,7 +377,8 @@ private extension SupportDiagnosticsReport {
                 stateVersion: KeychainStorageProvider.get(key: "stateVersion").1,
                 keychainCurrentAccountId: KeychainStorageProvider.get(key: "currentAccountId").1,
                 baseCurrency: KeychainStorageProvider.get(key: "baseCurrency").1,
-                keychainKeys: KeychainStorageProvider.keys().sorted(),
+                keychainKeys: Set(KeychainStorageProvider.keys().map(WalletKeychainDiagnosticKey.sdkLabel(for:))).sorted(),
+                keychainGroupMigration: KeychainHelper.walletAccessGroupMigrationReport,
                 databaseFileExists: fileManager.fileExists(atPath: databasePath),
                 databaseSizeBytes: databaseSize
             ),

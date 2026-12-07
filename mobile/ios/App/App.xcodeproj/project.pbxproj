@@ -51,7 +51,6 @@
 		58F631DE2EB8CDFA00A90B79 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 504EC3071FED79650016851F /* AppDelegate.swift */; };
 		58F632092EB8CDFA00A90B79 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 585CF17A2E6E1CE100A5804F /* AppIcon.icon */; };
 		58F6320B2EB8CDFA00A90B79 /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = CEE7F3EF2CE1FBCE009D2B34 /* GoogleService-Info.plist */; };
-		58F633012EB8CDFA00A90B79 /* FirebaseCrashlytics in Frameworks */ = {isa = PBXBuildFile; productRef = 58F633002EB8CDFA00A90B79 /* FirebaseCrashlytics */; };
 		58F9CCB92FD1970A0054DAD3 /* WalletCoreTypes in Frameworks */ = {isa = PBXBuildFile; productRef = 58F9CCB82FD1970A0054DAD3 /* WalletCoreTypes */; };
 		59A4C2E82F4D1001009A1B2C /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 59A4C2E62F4D1001009A1B2C /* Localizable.xcstrings */; };
 		59A4C2EA2F4D1001009A1B2C /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 59A4C2E62F4D1001009A1B2C /* Localizable.xcstrings */; };
@@ -135,6 +134,12 @@
 		};
 		B9C000000000000000000004 /* NativeEnclave in Frameworks */ = {
 			isa = PBXBuildFile; productRef = B9C00000000000000000000F /* NativeEnclave */;
+		};
+		B9C00000000000000000001B /* WalletKeychain in Frameworks */ = {
+			isa = PBXBuildFile; productRef = B9C00000000000000000001C /* WalletKeychain */;
+		};
+		B9C00000000000000000001D /* KeychainGroupMigrationTests.swift in Sources */ = {
+			isa = PBXBuildFile; fileRef = B9C00000000000000000001E /* KeychainGroupMigrationTests.swift */;
 		};
 		B9C000000000000000000012 /* main.swift in Sources */ = {
 			isa = PBXBuildFile; fileRef = B9C000000000000000000013 /* main.swift */;
@@ -377,6 +382,9 @@
 		B9C000000000000000000006 /* EnclaveRecoveryTests.swift */ = {
 			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnclaveRecoveryTests.swift; sourceTree = "<group>";
 		};
+		B9C00000000000000000001E /* KeychainGroupMigrationTests.swift */ = {
+			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainGroupMigrationTests.swift; sourceTree = "<group>";
+		};
 		B9C000000000000000000007 /* KeychainIntegrationTests.xctest */ = {
 			isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = KeychainIntegrationTests.xctest; sourceTree = BUILT_PRODUCTS_DIR;
 		};
@@ -473,7 +481,6 @@
 				59E000072FA0000100BEEF01 /* WalletResources in Frameworks */,
 				A2F6C8F58E74FF70AA316904 /* FirebaseCore in Frameworks */,
 				DEC5F7D0F4B76E59868A6B79 /* FirebaseMessaging in Frameworks */,
-				58F633012EB8CDFA00A90B79 /* FirebaseCrashlytics in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -531,7 +538,7 @@
 		};
 		B9C00000000000000000000A /* PBXFrameworksBuildPhase */ = {
 			isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647;
-			files = (B9C000000000000000000003 /* WalletContext in Frameworks */, B9C000000000000000000004 /* NativeEnclave in Frameworks */,);
+			files = (B9C000000000000000000003 /* WalletContext in Frameworks */, B9C000000000000000000004 /* NativeEnclave in Frameworks */, B9C00000000000000000001B /* WalletKeychain in Frameworks */,);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		D95850000000000000000006 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
@@ -751,7 +758,7 @@
 		};
 		B9C000000000000000000008 /* KeychainIntegrationTests */ = {
 			isa = PBXGroup;
-			children = (B9C000000000000000000005 /* KeychainTransferTests.swift */, B9C000000000000000000006 /* EnclaveRecoveryTests.swift */,);
+			children = (B9C000000000000000000005 /* KeychainTransferTests.swift */, B9C000000000000000000006 /* EnclaveRecoveryTests.swift */, B9C00000000000000000001E /* KeychainGroupMigrationTests.swift */,);
 			path = ../Tests/KeychainIntegrationTests;
 			sourceTree = "<group>";
 		};
@@ -793,7 +800,6 @@
 				504EC3021FED79650016851F /* Resources */,
 				279105522C89BC3B0075D4B5 /* Embed Frameworks */,
 				582009BE2E820A860010E2B5 /* Embed Foundation Extensions */,
-				58F633102FD2000100A90B79 /* Upload Crashlytics Symbols */,
 			);
 			buildRules = (
 			);
@@ -857,7 +863,6 @@
 				59E0000C2FA0000100BEEF01 /* WalletResources */,
 				25561833DFEA1EB541CE6CFA /* FirebaseCore */,
 				238EDAED8A39AE9B0BC5976B /* FirebaseMessaging */,
-				58F633002EB8CDFA00A90B79 /* FirebaseCrashlytics */,
 			);
 			productName = App;
 			productReference = 58F6322E2EB8CDFA00A90B79 /* MyTonWallet_AirOnly.app */;
@@ -872,7 +877,6 @@
 				59C0002D2F81000100ABCD01 /* Resources */,
 				59C0002E2F81000100ABCD01 /* Embed Frameworks */,
 				59C0002F2F81000100ABCD01 /* Embed Foundation Extensions */,
-				59C000422FD2000100ABCD01 /* Upload Crashlytics Symbols */,
 			);
 			buildRules = (
 			);
@@ -968,7 +972,6 @@
 				14BCC992DD052C192B99C53D /* Resources */,
 				25E81DF6D17BC7C934A315E4 /* Embed Frameworks */,
 				10721CD0A332726CCF12AEC1 /* Embed Foundation Extensions */,
-				EE185D11D878E2C5D01B774E /* Upload Crashlytics Symbols */,
 			);
 			buildRules = (
 			);
@@ -995,7 +998,7 @@
 			buildRules = ();
 			dependencies = (B9C00000000000000000000D /* PBXTargetDependency */,);
 			name = KeychainIntegrationTests;
-			packageProductDependencies = (B9C00000000000000000000E /* WalletContext */, B9C00000000000000000000F /* NativeEnclave */,);
+			packageProductDependencies = (B9C00000000000000000000E /* WalletContext */, B9C00000000000000000000F /* NativeEnclave */, B9C00000000000000000001C /* WalletKeychain */,);
 			productName = KeychainIntegrationTests;
 			productReference = B9C000000000000000000007 /* KeychainIntegrationTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
@@ -1260,78 +1263,6 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
-		58F633102FD2000100A90B79 /* Upload Crashlytics Symbols */ = {
-			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 1;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-			);
-			inputPaths = (
-				"${DWARF_DSYM_FOLDER_PATH}/${DWARF_DSYM_FILE_NAME}",
-				"${DWARF_DSYM_FOLDER_PATH}/${DWARF_DSYM_FILE_NAME}/Contents/Resources/DWARF/${PRODUCT_NAME}",
-				"${DWARF_DSYM_FOLDER_PATH}/${DWARF_DSYM_FILE_NAME}/Contents/Info.plist",
-				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/GoogleService-Info.plist",
-				"$(TARGET_BUILD_DIR)/$(EXECUTABLE_PATH)",
-			);
-			name = "Upload Crashlytics Symbols";
-			outputFileListPaths = (
-			);
-			outputPaths = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "if [ \"${CONFIGURATION}\" != \"Release\" ]; then\n  echo \"Skipping Crashlytics symbol upload for ${CONFIGURATION} build\"\n  exit 0\nfi\n\n\"${BUILD_DIR%/Build/*}/SourcePackages/checkouts/firebase-ios-sdk/Crashlytics/run\"\n";
-		};
-		59C000422FD2000100ABCD01 /* Upload Crashlytics Symbols */ = {
-			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 1;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-			);
-			inputPaths = (
-				"${DWARF_DSYM_FOLDER_PATH}/${DWARF_DSYM_FILE_NAME}",
-				"${DWARF_DSYM_FOLDER_PATH}/${DWARF_DSYM_FILE_NAME}/Contents/Resources/DWARF/${PRODUCT_NAME}",
-				"${DWARF_DSYM_FOLDER_PATH}/${DWARF_DSYM_FILE_NAME}/Contents/Info.plist",
-				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/GoogleService-Info.plist",
-				"$(TARGET_BUILD_DIR)/$(EXECUTABLE_PATH)",
-			);
-			name = "Upload Crashlytics Symbols";
-			outputFileListPaths = (
-			);
-			outputPaths = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "if [ \"${CONFIGURATION}\" != \"Release\" ]; then\n  echo \"Skipping Crashlytics symbol upload for ${CONFIGURATION} build\"\n  exit 0\nfi\n\n\"${BUILD_DIR%/Build/*}/SourcePackages/checkouts/firebase-ios-sdk/Crashlytics/run\"\n";
-		};
-		EE185D11D878E2C5D01B774E /* Upload Crashlytics Symbols */ = {
-			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 1;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-			);
-			inputPaths = (
-				"${DWARF_DSYM_FOLDER_PATH}/${DWARF_DSYM_FILE_NAME}",
-				"${DWARF_DSYM_FOLDER_PATH}/${DWARF_DSYM_FILE_NAME}/Contents/Resources/DWARF/${PRODUCT_NAME}",
-				"${DWARF_DSYM_FOLDER_PATH}/${DWARF_DSYM_FILE_NAME}/Contents/Info.plist",
-				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/GoogleService-Info.plist",
-				"$(TARGET_BUILD_DIR)/$(EXECUTABLE_PATH)",
-			);
-			name = "Upload Crashlytics Symbols";
-			outputFileListPaths = (
-			);
-			outputPaths = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "if [ \"${CONFIGURATION}\" != \"Release\" ]; then\n  echo \"Skipping Crashlytics symbol upload for ${CONFIGURATION} build\"\n  exit 0\nfi\n\n\"${BUILD_DIR%/Build/*}/SourcePackages/checkouts/firebase-ios-sdk/Crashlytics/run\"\n";
-		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -1455,7 +1386,7 @@
 		};
 		B9C000000000000000000009 /* PBXSourcesBuildPhase */ = {
 			isa = PBXSourcesBuildPhase; buildActionMask = 2147483647;
-			files = (B9C000000000000000000001 /* KeychainTransferTests.swift in Sources */, B9C000000000000000000002 /* EnclaveRecoveryTests.swift in Sources */,);
+			files = (B9C000000000000000000001 /* KeychainTransferTests.swift in Sources */, B9C000000000000000000002 /* EnclaveRecoveryTests.swift in Sources */, B9C00000000000000000001D /* KeychainGroupMigrationTests.swift in Sources */,);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		B9C000000000000000000016 /* Sources */ = {
@@ -1641,6 +1572,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				COPY_PHASE_STRIP = NO;
+				CRASHLYTICS_COLLECTION_ENABLED = NO;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -1701,6 +1633,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				COPY_PHASE_STRIP = NO;
+				CRASHLYTICS_COLLECTION_ENABLED = NO;
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
@@ -1896,7 +1829,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = org.mytonwallet.app;
 				PRODUCT_NAME = "My Wallet_AirOnly";
 				PROVISIONING_PROFILE_SPECIFIER = "";
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG AIR_ONLY";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -1927,7 +1860,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = org.mytonwallet.app;
 				PRODUCT_NAME = "My Wallet_AirOnly";
 				PROVISIONING_PROFILE_SPECIFIER = "";
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "AIR_ONLY";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -2313,6 +2246,7 @@
 		B9C000000000000000000019 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Entitlements/KeychainTestHost.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = Y54Z4K69Z9;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -2332,6 +2266,7 @@
 		B9C00000000000000000001A /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Entitlements/KeychainTestHost.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = Y54Z4K69Z9;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -2721,11 +2656,6 @@
 			package = 2054E5367348F6E9D47E2836 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
 			productName = FirebaseCore;
 		};
-		58F633002EB8CDFA00A90B79 /* FirebaseCrashlytics */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 2054E5367348F6E9D47E2836 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
-			productName = FirebaseCrashlytics;
-		};
 		59F100162FB0000100C0FF01 /* FirebaseCrashlytics */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 2054E5367348F6E9D47E2836 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
@@ -2807,6 +2737,9 @@
 		};
 		B9C00000000000000000000F /* NativeEnclave */ = {
 			isa = XCSwiftPackageProductDependency; productName = NativeEnclave;
+		};
+		B9C00000000000000000001C /* WalletKeychain */ = {
+			isa = XCSwiftPackageProductDependency; productName = WalletKeychain;
 		};
 		E2CB1D8EF8AC503227CB0FD0 /* WalletCoreTypes */ = {
 			isa = XCSwiftPackageProductDependency;

@@ -3,6 +3,7 @@ import React, { memo } from '../../lib/teact/teact';
 import type { AgentHint } from '../../global/types';
 
 import buildClassName from '../../util/buildClassName';
+import { EMPTY_CHAT_STARTER_HINT_LIMIT } from '../../api/agentV2/starterHints';
 
 import useLang from '../../hooks/useLang';
 import useShowTransition from '../../hooks/useShowTransition';
@@ -27,8 +28,11 @@ interface OwnProps {
   leavingFrame?: AgentHintsFrame;
   /** The tapped hint's button comes along, for the question to grow out of */
   onHintClick: (hint: AgentHint, button: HTMLElement) => void;
-  /** Ends the hints with Contact Support, which the client offers on its own */
-  onSupportClick?: NoneToVoidFunction;
+  /**
+   * Ends the hints with Contact Support, which the client offers on its own. Its button comes along, for a new chat's
+   * request to grow out of.
+   */
+  onSupportClick?: (button: HTMLElement) => void;
   isSupportDisabled?: boolean;
 }
 
@@ -40,7 +44,8 @@ function AgentHints({
   isOpen, hints, leavingFrame, onHintClick, onSupportClick, isSupportDisabled = false,
 }: OwnProps) {
   const lang = useLang();
-  const hasHints = Boolean(hints?.length || onSupportClick);
+  // Contact Support comes with the hints once they load, rather than alone before them
+  const hasHints = hints !== undefined && Boolean(hints.length || onSupportClick);
   const { ref, shouldRender } = useShowTransition<HTMLDivElement>({
     isOpen: isOpen && hasHints,
     withShouldRender: true,
@@ -51,6 +56,7 @@ function AgentHints({
   if (!shouldRender || !hasHints) return undefined;
 
   const frame = isOpen ? undefined : leavingFrame;
+  const visibleHints = hints?.slice(0, EMPTY_CHAT_STARTER_HINT_LIMIT - (onSupportClick ? 1 : 0));
 
   return (
     <div
@@ -68,7 +74,7 @@ function AgentHints({
         shouldShowGround
       />
       <div className={styles.list}>
-        {hints?.map((hint) => (
+        {visibleHints?.map((hint) => (
           <button
             key={hint.id}
             type="button"
@@ -81,10 +87,10 @@ function AgentHints({
         {onSupportClick && (
           <button
             type="button"
-            className={followupStyles.followupButton}
+            className={buildClassName(followupStyles.followupButton, followupStyles.followupSupport)}
             disabled={isSupportDisabled}
             data-agent-support-hint
-            onClick={onSupportClick}
+            onClick={(e) => onSupportClick(e.currentTarget)}
           >
             <AgentSupportIcon className={styles.supportIcon} />
             <span className={followupStyles.followupLabel}>{lang('$agent_support_contact')}</span>

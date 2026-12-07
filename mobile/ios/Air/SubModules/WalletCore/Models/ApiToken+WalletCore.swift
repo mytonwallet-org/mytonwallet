@@ -77,35 +77,35 @@ private extension Array where Element == String {
 }
 
 extension ApiToken {
-    /// initial StubTokenSlugs
+    /// initial StubTokenIds
     /// These are shown when account is created and there are no transactions yet.
     /// The order is defined as for displaying in UI.
-    public static func defaultSlugs(forNetwork network: ApiNetwork, account: MAccount? = nil) -> OrderedSet<String> {
+    public static func defaultTokenIds(forNetwork network: ApiNetwork, account: MAccount? = nil) -> OrderedSet<String> {
         if IS_GRAM_WALLET {
-            return OrderedSet(defaultSlugs(for: .ton, network: network, account: nil))
+            return OrderedSet(defaultTokenIds(for: .ton, network: network, account: nil))
         }
 
         if let account {
             let supportedChains = ApiChain.allCases.filter { account.supports(chain: $0) }
             if supportedChains.count == 1, let chain = supportedChains.first {
-                return OrderedSet(defaultSlugs(for: chain, network: network, account: account))
+                return OrderedSet(defaultTokenIds(for: chain, network: network, account: account))
             }
 
-            return OrderedSet(supportedChains.map(\.nativeToken.slug))
+            return OrderedSet(supportedChains.map(\.nativeToken.tokenId))
         }
 
-        return OrderedSet(ApiChain.allCases.map(\.nativeToken.slug))
+        return OrderedSet(ApiChain.allCases.map(\.nativeToken.tokenId))
     }
 
-    private static func defaultSlugs(for chain: ApiChain, network: ApiNetwork, account: MAccount?) -> [String] {
+    private static func defaultTokenIds(for chain: ApiChain, network: ApiNetwork, account: MAccount?) -> [String] {
         guard account?.supports(chain: chain) != false else {
             return []
         }
 
-        var slugs = [chain.nativeToken.slug]
-        if let stablecoinSlug = chain.usdtSlug[network]?.nilIfEmpty {
-            slugs.append(stablecoinSlug)
+        var tokenIds = [chain.nativeToken.tokenId]
+        if let stablecoinTokenId = chain.usdtTokenId[network]?.nilIfEmpty {
+            tokenIds.append(stablecoinTokenId)
         }
-        return slugs
+        return tokenIds
     }
 }

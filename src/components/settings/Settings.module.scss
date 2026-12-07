@@ -6,7 +6,7 @@
 
 $createSubwalletButtonHeight: 3rem;
 $createSubwalletPaddingTop: 0.5rem;
-$createSubwalletPaddingBottom: 1rem;
+$createSubwalletPaddingBottom: max(1rem, var(--home-toolbar-inset, 0rem));
 
 .wrapper {
   --header-padding-top: calc(var(--safe-area-top) + 0.75rem);
@@ -221,6 +221,8 @@ $createSubwalletPaddingBottom: 1rem;
 
   &_noScroll {
     overflow: visible;
+    // `adapt-padding-to-scrollbar` subtracts the scrollbar width, and this variant has no scrollbar
+    padding-inline-end: 1rem;
   }
 
   &.noTitle {
@@ -253,6 +255,10 @@ $createSubwalletPaddingBottom: 1rem;
   &.withWalletHeader,
   :global(html.is-mobile-telegram-app.is-fullscreen) &.withWalletHeader {
     padding-top: calc(var(--header-padding-top) + #{v.$homeToolbarPortraitOffset});
+  }
+
+  :global(html.is-explorer) &.withWalletHeader {
+    padding-top: calc(var(--header-padding-top) + #{v.$homeToolbarExplorerOffset});
   }
 
   @include mixins.respond-above(xs) {
@@ -586,6 +592,11 @@ $createSubwalletPaddingBottom: 1rem;
   }
 }
 
+.legalLinks {
+  flex-shrink: 0;
+  margin-top: 1.5rem;
+}
+
 .tokenListContent {
   display: flex;
   flex: 1;
@@ -784,6 +795,13 @@ $createSubwalletPaddingBottom: 1rem;
     border-end-end-radius: var(--border-radius-default);
     box-shadow: none;
   }
+}
+
+.supportButton {
+  width: 100%;
+  border: 0;
+  text-align: start;
+  background: none;
 }
 
 .itemAvatarWallet {
@@ -1673,6 +1691,19 @@ $externalRadius: $internalRadius + $borderWidth;
   color: var(--color-gray-2);
 
   background: var(--color-activity-gray-background);
+}
+
+/*
+ * A warning rather than a label, so it takes the filled treatment the app already uses to say danger - the same
+ * pair as the destructive button and the main-screen banner - instead of the muted one next to it.
+ */
+.badgeAlert {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-red-button-text);
+  white-space: nowrap;
+
+  background: var(--color-red-button-background);
 }
 
 .textWithBadge {

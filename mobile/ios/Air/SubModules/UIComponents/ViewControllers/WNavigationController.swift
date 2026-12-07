@@ -13,6 +13,16 @@ public protocol WBackSwipeControlling: AnyObject {
     func shouldAllowBackSwipe(at point: CGPoint) -> Bool
 }
 
+/// A pushed view controller that animates its own button-driven push and pop, after `customTransitionProvider`
+/// declines them; returning nil keeps UIKit's animation
+public protocol WNavigationTransitioning: AnyObject {
+    func makeCustomTransition(for operation: UINavigationController.Operation) -> (any UIViewControllerAnimatedTransitioning)?
+}
+
+/// A push or pop animation that keeps both screens where they are, as a folder opening into its list does, rather than
+/// sliding one over the other, so chrome above the screens fades where it is instead of sliding along
+public protocol WNavigationInPlaceTransition: UIViewControllerAnimatedTransitioning {}
+
 class SlowedPanGestureRecognizer: UIPanGestureRecognizer {
     override func velocity(in view: UIView?) -> CGPoint {
         let originalVelocity = super.velocity(in: view)
@@ -70,6 +80,11 @@ open class WNavigationController: UINavigationController {
     private var customTransition: WNavigationCustomTransition?
     private var interactivePushTransition: WInteractivePushTransition?
     private var crossfadeTransition: WNavigationCrossfadeTransition?
+
+    /// Whether the push or pop under way keeps the screens in place, as a `WNavigationInPlaceTransition` does
+    public var isTransitionInPlace: Bool {
+        transitionCoordinator != nil && delegate === customTransition && customTransition?.isInPlace == true
+    }
 
     public func withCrossfade(
         duration: TimeInterval,
@@ -219,7 +234,11 @@ open class WNavigationController: UINavigationController {
         }
         if animated, transitionCoordinator == nil, delegate === self, viewIfLoaded?.window != nil,
            let topViewController {
-            installCustomTransition(customTransitionProvider?(.push, topViewController, viewController), for: .push)
+            installCustomTransition(
+                customTransitionProvider?(.push, topViewController, viewController)
+                    ?? (viewController as? WNavigationTransitioning)?.makeCustomTransition(for: .push),
+                for: .push
+            )
         }
         super.pushViewController(viewController, animated: animated)
     }
@@ -235,7 +254,11 @@ open class WNavigationController: UINavigationController {
         if animated, !isInteractivePopInProgress, transitionCoordinator == nil, delegate === self,
            viewIfLoaded?.window != nil, viewControllers.count > 1, let topViewController {
             let destination = viewControllers[viewControllers.count - 2]
-            installCustomTransition(customTransitionProvider?(.pop, topViewController, destination), for: .pop)
+            installCustomTransition(
+                customTransitionProvider?(.pop, topViewController, destination)
+                    ?? (topViewController as? WNavigationTransitioning)?.makeCustomTransition(for: .pop),
+                for: .pop
+            )
         }
         return super.popViewController(animated: animated)
     }
@@ -324,6 +347,7 @@ private final class WNavigationCustomTransition: NSObject, UINavigationControlle
     private weak var navigationController: WNavigationController?
     private var animator: (any UIViewControllerAnimatedTransitioning)?
     private let operation: UINavigationController.Operation
+    let isInPlace: Bool
     var onCompletion: (() -> Void)?
 
     init(navigationController: WNavigationController, animator: any UIViewControllerAnimatedTransitioning,
@@ -331,6 +355,7 @@ private final class WNavigationCustomTransition: NSObject, UINavigationControlle
         self.navigationController = navigationController
         self.animator = animator
         self.operation = operation
+        isInPlace = animator is any WNavigationInPlaceTransition
     }
 
     /// Only for the transition it was made for, and only once: a later push or pop that reaches

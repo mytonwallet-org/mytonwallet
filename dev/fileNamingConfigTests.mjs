@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import mtwConfig from '@mytonwallet/eslint-config';
+import mwConfig from '@mytonwallet/eslint-config';
 import { ESLint } from 'eslint';
 import tseslint from 'typescript-eslint';
 
@@ -74,7 +74,7 @@ test('preserves library entrypoint naming and native file scope', async () => {
 });
 
 test('preserves shared JavaScript and TypeScript rule scopes when adding SCSS processing', async () => {
-  const shared = new ESLint({ overrideConfigFile: true, overrideConfig: mtwConfig.configs.frontendRecommended });
+  const shared = new ESLint({ overrideConfigFile: true, overrideConfig: mwConfig.configs.frontendRecommended });
   const project = new ESLint();
   for (const filePath of ['src/mfa/public/fallbackScript.js', 'src/util/schedulers.ts']) {
     const sharedConfig = await shared.calculateConfigForFile(filePath);

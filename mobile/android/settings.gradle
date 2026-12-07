@@ -59,3 +59,9 @@ subModules.each { moduleName ->
   include "${airSubModulePath}:${moduleName}"
   project("${airSubModulePath}:${moduleName}").name = moduleName
 }
+
+// Each addon module joins the build only where its folder ships with the tree; a leftover build/ folder does not count
+(file('air/SubModules/Addons').listFiles() ?: []).findAll { new File(it, 'build.gradle.kts').isFile() }.sort().each { dir ->
+  include "${airSubModulePath}:${dir.name}"
+  project("${airSubModulePath}:${dir.name}").projectDir = dir
+}

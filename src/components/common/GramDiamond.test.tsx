@@ -35,7 +35,7 @@ describe('GramDiamond in TransactionInfo', () => {
   });
 
   function render(
-    slug: string,
+    tokenId: string,
     token: ApiTokenWithPrice,
     { type, noGramDiamond, isOpen = true }: {
       type?: ApiTransactionType; noGramDiamond?: boolean; isOpen?: boolean;
@@ -49,14 +49,14 @@ describe('GramDiamond in TransactionInfo', () => {
       isIncoming: true,
       fromAddress: 'UQAsender',
       toAddress: 'UQArecipient',
-      slug,
+      tokenId,
       type,
     });
 
     TeactDOM.render(
       <TransactionInfo
         transaction={transaction}
-        tokensBySlug={{ [slug]: token }}
+        tokensByTokenId={{ [tokenId]: token }}
         currentAccountId="0-mainnet"
         baseCurrency="USD"
         currencyRates={CURRENCY_RATES}
@@ -69,7 +69,7 @@ describe('GramDiamond in TransactionInfo', () => {
   }
 
   it('mounts the 3D diamond for a GRAM transfer', async () => {
-    render(TONCOIN.slug, GRAM_TOKEN);
+    render(TONCOIN.tokenId, GRAM_TOKEN);
     await pause(50);
 
     const canvas = root.querySelector('canvas');
@@ -77,13 +77,13 @@ describe('GramDiamond in TransactionInfo', () => {
     expect(mockMountDiamond).toHaveBeenCalledTimes(1);
     expect(mockMountDiamond.mock.calls[0][0]).toBe(canvas);
     const destroy = mockMountDiamond.mock.results[0].value;
-    render(TONCOIN.slug, GRAM_TOKEN, { isOpen: false });
+    render(TONCOIN.tokenId, GRAM_TOKEN, { isOpen: false });
     await pause(50);
     expect(destroy).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the regular amount when the diamond is off', async () => {
-    render(TONCOIN.slug, GRAM_TOKEN, { noGramDiamond: true });
+    render(TONCOIN.tokenId, GRAM_TOKEN, { noGramDiamond: true });
     await pause(50);
 
     expect(root.querySelector('canvas')).toBeNull();
@@ -91,7 +91,7 @@ describe('GramDiamond in TransactionInfo', () => {
   });
 
   it('keeps the regular amount for a typed GRAM transaction', async () => {
-    render(TONCOIN.slug, GRAM_TOKEN, { type: 'callContract' });
+    render(TONCOIN.tokenId, GRAM_TOKEN, { type: 'callContract' });
     await pause(50);
 
     expect(root.querySelector('canvas')).toBeNull();
@@ -99,7 +99,7 @@ describe('GramDiamond in TransactionInfo', () => {
   });
 
   it('renders nothing extra for another token', async () => {
-    render(LITECOIN_TOKEN.slug, LITECOIN_TOKEN);
+    render(LITECOIN_TOKEN.tokenId, LITECOIN_TOKEN);
     await pause(50);
 
     expect(root.querySelector('canvas')).toBeNull();

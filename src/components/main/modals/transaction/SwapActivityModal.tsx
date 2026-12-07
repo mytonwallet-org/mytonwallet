@@ -15,21 +15,21 @@ import { resolveSwapAsset } from '../../../../global/helpers';
 import {
   selectCurrentAccount,
   selectCurrentAccountState,
-  selectIsCurrentAccountViewMode,
+  selectIsCurrentAccountReadOnly,
 } from '../../../../global/selectors';
 import { getIsActivityPendingForUser, getShouldSkipSwapWaitingStatus } from '../../../../util/activities';
 import { getTonAggregatedSwapDetailsTraceId } from '../../../../util/activities/tonDetails';
 import buildClassName from '../../../../util/buildClassName';
 import { getChainTitle, getIsSupportedChain } from '../../../../util/chain';
 import { formatFullDay, formatTime } from '../../../../util/dateFormat';
-import { formatCurrencyExtended } from '../../../../util/formatNumber';
+import { formatCurrencyExact } from '../../../../util/formatNumber';
 import { shareUrl } from '../../../../util/share';
 import { getCexExternalExchangeId, getCexTrackingUrl } from '../../../../util/swap/cex';
 import getChainNetworkName from '../../../../util/swap/getChainNetworkName';
 import { getIsInternalSwap, getSwapType } from '../../../../util/swap/getSwapType';
 import { getLifiReceivedToken } from '../../../../util/swap/lifiHistory';
 import { getSwapTransactionIdRows } from '../../../../util/swap/transactionIds';
-import { getChainBySlug } from '../../../../util/tokens';
+import { getChainByTokenId } from '../../../../util/tokens';
 import { getExplorerTransactionUrl, getViewTransactionUrl } from '../../../../util/url';
 import { ANIMATED_STICKERS_PATHS } from '../../../ui/helpers/animatedAssets';
 
@@ -62,8 +62,8 @@ const cexSupportClassNames = {
 type StateProps = {
   accountChains?: Account['byChain'];
   activity?: ApiSwapActivity;
-  swapTokensBySlug?: Record<string, ApiSwapAsset>;
-  tokensBySlug?: Record<string, ApiTokenWithPrice>;
+  swapTokensByTokenId?: Record<string, ApiSwapAsset>;
+  tokensByTokenId?: Record<string, ApiTokenWithPrice>;
   theme: Theme;
   isSwapDisabled?: boolean;
   isSensitiveDataHidden?: true;
@@ -78,8 +78,8 @@ const ONCHAIN_ERROR_STATUSES = new Set(['failed', 'expired']);
 
 function SwapActivityModal({
   activity,
-  tokensBySlug,
-  swapTokensBySlug,
+  tokensByTokenId,
+  swapTokensByTokenId,
   theme,
   accountChains,
   isSwapDisabled,
@@ -136,27 +136,27 @@ function SwapActivityModal({
   const fromToken = useMemo(() => {
     if (!renderedActivity?.from) return undefined;
 
-    const prioritySwapToken = swapTokensBySlug
-      ? resolveSwapAsset(swapTokensBySlug, renderedActivity.from)
+    const prioritySwapToken = swapTokensByTokenId
+      ? resolveSwapAsset(swapTokensByTokenId, renderedActivity.from)
       : undefined;
     if (prioritySwapToken) return prioritySwapToken;
 
-    return tokensBySlug ? resolveSwapAsset(tokensBySlug, renderedActivity.from) : undefined;
-  }, [renderedActivity?.from, swapTokensBySlug, tokensBySlug]);
+    return tokensByTokenId ? resolveSwapAsset(tokensByTokenId, renderedActivity.from) : undefined;
+  }, [renderedActivity?.from, swapTokensByTokenId, tokensByTokenId]);
 
   const toToken = useMemo(() => {
     if (!renderedActivity) return undefined;
 
-    const prioritySwapToken = renderedActivity.to && swapTokensBySlug
-      ? resolveSwapAsset(swapTokensBySlug, renderedActivity.to)
+    const prioritySwapToken = renderedActivity.to && swapTokensByTokenId
+      ? resolveSwapAsset(swapTokensByTokenId, renderedActivity.to)
       : undefined;
     if (prioritySwapToken) return getLifiReceivedToken(renderedActivity, prioritySwapToken);
 
-    const token = renderedActivity.to && tokensBySlug
-      ? resolveSwapAsset(tokensBySlug, renderedActivity.to)
+    const token = renderedActivity.to && tokensByTokenId
+      ? resolveSwapAsset(tokensByTokenId, renderedActivity.to)
       : undefined;
     return getLifiReceivedToken(renderedActivity, token);
-  }, [renderedActivity, swapTokensBySlug, tokensBySlug]);
+  }, [renderedActivity, swapTokensByTokenId, tokensByTokenId]);
 
   const isInternalSwap = getIsInternalSwap({
     from: fromToken, to: toToken, toAddress: payoutAddress, accountChains,
@@ -229,15 +229,15 @@ function SwapActivityModal({
   const handleSwapClick = useLastCallback(() => {
     closeActivityInfo({ id: id! });
     startSwap({
-      tokenInSlug: fromToken!.slug,
-      tokenOutSlug: toToken!.slug,
+      tokenInId: fromToken!.tokenId,
+      tokenOutId: toToken!.tokenId,
       amountIn: fromAmount,
     });
   });
 
-  const handleTokenClick = useLastCallback((tokenSlug: string) => {
+  const handleTokenClick = useLastCallback((tokenId: string) => {
     closeActivityInfo({ id: id! });
-    showTokenActivity({ slug: tokenSlug });
+    showTokenActivity({ tokenId });
   });
 
   const swapTransactionInfo = renderedActivity ? getSwapTransactionIdRows(renderedActivity)[0] : undefined;
@@ -256,7 +256,7 @@ function SwapActivityModal({
     if (!renderedActivity) return;
 
     const traceId = aggregatedSwapDetailsTraceId;
-    const chain = getChainBySlug(renderedActivity.from);
+    const chain = getChainByTokenId(renderedActivity.from);
 
     if (!traceId || !chain) {
       return;
@@ -365,8 +365,9 @@ function SwapActivityModal({
     if (isCexHold) {
       return (
         <div className={styles.textFieldWrapper}>
-          <CexSupportText cex={renderedActivity?.cex} isHold classNames={cexSupportClassNames} />
-          {cexTransactionId && renderCexTransactionId(cexTransactionId, lang('External Exchange ID Copied'))}
+          <CexSupportText cex={renderedActivity?.cex} isHold classNames={cexSupportClassNames}>
+            {cexTransactionId && renderCexTransactionId(cexTransactionId, lang('External Exchange ID Copied'))}
+          </CexSupportText>
         </div>
       );
     }
@@ -381,10 +382,9 @@ function SwapActivityModal({
           </span>
         )}
         {isCountdownFinished && (
-          <>
-            <CexSupportText cex={renderedActivity?.cex} classNames={cexSupportClassNames} />
+          <CexSupportText cex={renderedActivity?.cex} classNames={cexSupportClassNames}>
             {cexTransactionId && renderCexTransactionId(cexTransactionId, lang('External Exchange ID Copied'))}
-          </>
+          </CexSupportText>
         )}
       </div>
     );
@@ -500,7 +500,7 @@ function SwapActivityModal({
           <span className={styles.cexDescription}>{lang('$swap_cex_to_wallet_description', {
             value: (
               <span className={styles.cexDescriptionBold}>
-                {formatCurrencyExtended(Number(fromAmount), fromToken?.symbol ?? '', true)}
+                {formatCurrencyExact(fromAmount, fromToken?.symbol ?? '')}
               </span>
             ),
             blockchain: (
@@ -602,11 +602,11 @@ export default memo(
 
     return {
       activity: activity?.kind === 'swap' ? activity : undefined,
-      swapTokensBySlug: global.swapTokenInfo?.bySlug,
-      tokensBySlug: global.tokenInfo.bySlug,
+      swapTokensByTokenId: global.swapTokenInfo?.byTokenId,
+      tokensByTokenId: global.tokenInfo.byTokenId,
       theme,
       accountChains: account?.byChain,
-      isSwapDisabled: isSwapDisabled || isTestnet || selectIsCurrentAccountViewMode(global),
+      isSwapDisabled: isSwapDisabled || isTestnet || selectIsCurrentAccountReadOnly(global),
       isSensitiveDataHidden,
       isTestnet,
       selectedExplorerIds: global.settings.selectedExplorerIds,

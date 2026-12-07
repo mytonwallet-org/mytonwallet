@@ -6,7 +6,7 @@ import type { DropdownItem } from '../../../../ui/Dropdown';
 import type { TabWithProperties } from '../../../../ui/TabList';
 import { type Account, ContentTab, SettingsState } from '../../../../../global/types';
 
-import { DEFAULT_CHAIN, STAKING_SLUG_PREFIX } from '../../../../../config';
+import { DEFAULT_CHAIN, STAKING_POSITION_ID_PREFIX } from '../../../../../config';
 import { selectCurrentAccountState } from '../../../../../global/selectors';
 import { getChainsSupportingNft, getOrderedAccountChains } from '../../../../../util/chain';
 import { compact } from '../../../../../util/iteratees';
@@ -30,10 +30,10 @@ interface OwnProps {
   activeContentTab?: ContentTab;
   activityReturnContentTab?: ContentTab;
   currentCollection?: ApiNftCollection;
-  currentTokenSlug?: string;
+  currentTokenId?: string;
   states?: ApiStakingState[];
   hasVesting: boolean;
-  alwaysHiddenSlugs?: string[];
+  alwaysHiddenItemIds?: string[];
   tokensCount: number;
 }
 
@@ -47,10 +47,10 @@ export default function useContentTabs({
   activeContentTab,
   activityReturnContentTab,
   currentCollection,
-  currentTokenSlug,
+  currentTokenId,
   states,
   hasVesting,
-  alwaysHiddenSlugs,
+  alwaysHiddenItemIds,
   tokensCount,
 }: OwnProps) {
   const {
@@ -68,12 +68,12 @@ export default function useContentTabs({
   const numberOfStaking = useMemo(() => {
     if (!states) return 0;
 
-    const hiddenSlugs = new Set(alwaysHiddenSlugs);
+    const hiddenTokenIds = new Set(alwaysHiddenItemIds);
     return states
       .filter(getIsActiveStakingState)
-      .filter((state) => !hiddenSlugs.has(`${STAKING_SLUG_PREFIX}${state.tokenSlug}`))
+      .filter((state) => !hiddenTokenIds.has(`${STAKING_POSITION_ID_PREFIX}${state.tokenId}`))
       .length;
-  }, [states, alwaysHiddenSlugs]);
+  }, [states, alwaysHiddenItemIds]);
 
   // Forces the NFT subtree to remount on every collection switch so that
   // virtualization/scroll state from the previous collection is discarded.
@@ -189,17 +189,17 @@ export default function useContentTabs({
     // so only the stored tab tells whether the wallet still has to choose one
     if (selectCurrentAccountState(getGlobal())?.activeContentTab !== undefined) return;
 
-    setActiveContentTab({ tab: currentTokenSlug !== undefined ? ContentTab.Activity : ContentTab.Overview });
+    setActiveContentTab({ tab: currentTokenId !== undefined ? ContentTab.Activity : ContentTab.Overview });
   });
 
   const handleHeaderBackClick = useLastCallback(() => {
     // `activityReturnContentTab` stays stored after a token closes, so it counts only while a token is open
-    const returnTab = currentTokenSlug !== undefined
+    const returnTab = currentTokenId !== undefined
       && activeContentTab === ContentTab.Activity
       && activityReturnContentTab !== undefined
       ? activityReturnContentTab
       : ContentTab.Overview;
-    selectToken({ slug: undefined }, { forceOnHeavyAnimation: true });
+    selectToken({ tokenId: undefined }, { forceOnHeavyAnimation: true });
     setActiveContentTab({ tab: returnTab });
   });
 
@@ -211,15 +211,15 @@ export default function useContentTabs({
       return;
     }
 
-    selectToken({ slug: undefined }, { forceOnHeavyAnimation: true });
+    selectToken({ tokenId: undefined }, { forceOnHeavyAnimation: true });
 
     // The default screen is Overview, not Assets
     const targetTab = tab === ContentTab.Assets ? ContentTab.Overview : tab;
     setActiveContentTab({ tab: targetTab });
   });
 
-  const handleClickAsset = useLastCallback((slug: string) => {
-    showTokenActivity({ slug, returnTab: ContentTab.Assets });
+  const handleClickAsset = useLastCallback((tokenId: string) => {
+    showTokenActivity({ tokenId, returnTab: ContentTab.Assets });
   });
 
   return {

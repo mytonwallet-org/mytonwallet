@@ -7,8 +7,6 @@ import UIKit
 import WalletContext
 import WalletCore
 
-private let contextMenuSourceCornerRadius: CGFloat = 26
-
 public final class WalletTokensVC: WViewController, WalletCoreData.EventsObserver, UICollectionViewDelegate, Sendable, WSegmentedControllerContent {
     @AccountContext private var account: MAccount
 
@@ -247,11 +245,11 @@ public final class WalletTokensVC: WViewController, WalletCoreData.EventsObserve
         let account = self.account
         let token = item.tokenBalance
         let stakingPresentation = $account.getStakingTokenPresentation(
-            tokenSlug: token.tokenSlug,
+            tokenId: token.tokenId,
             isStaking: token.isStaking
         )
         let badgeContent = getBadgeContent(
-            slug: token.tokenSlug,
+            tokenId: token.tokenId,
             stakingBadge: stakingPresentation?.badge
         )
         cell.baseBackgroundColor = layoutMode.containerBackgroundColor
@@ -262,17 +260,9 @@ public final class WalletTokensVC: WViewController, WalletCoreData.EventsObserve
                        stakingAccessoryContent: stakingPresentation?.accessory,
                        isMultichain: account.isMultichain,
                        isPinned: item.isPinned)
-
-        let interaction = ContextMenuInteraction(
-            triggers: [.longPress],
-            sourcePortal: ContextMenuSourcePortal(
-                mask: .roundedAttachmentRect(cornerRadius: contextMenuSourceCornerRadius)
-            ),
-            pressAnimation: .default(transformMode: .sublayerTransform)
-        ) { [weak self, walletToken = item.tokenBalance] _ in
+        cell.setContextMenu { [weak self] walletToken in
             self?.tokenActions.makeContextMenuConfiguration(walletToken: walletToken)
         }
-        cell.setContextMenuInteraction(interaction)
     }
 
     private func applySnapshot(animatedAmounts: Bool, walletTokensViewState: WalletTokensViewState) {
@@ -335,7 +325,7 @@ public final class WalletTokensVC: WViewController, WalletCoreData.EventsObserve
         let visibleTokens = makeVisibleTokens(from: orderedTokens)
         let pinnedTokenIDs = Set(orderedTokens.compactMap { tokenBalance in
             if case .pinned = assetsData.isTokenPinned(
-                slug: tokenBalance.tokenSlug,
+                tokenId: tokenBalance.tokenId,
                 isStaked: tokenBalance.isStaking
             ) {
                 tokenBalance.tokenID
@@ -367,11 +357,11 @@ public final class WalletTokensVC: WViewController, WalletCoreData.EventsObserve
         for cell in collectionView.visibleCells {
             if let cell = cell as? WalletTokenCell, let walletToken = cell.walletToken {
                 let stakingPresentation = $account.getStakingTokenPresentation(
-                    tokenSlug: walletToken.tokenSlug,
+                    tokenId: walletToken.tokenId,
                     isStaking: walletToken.isStaking
                 )
                 let badgeContent = getBadgeContent(
-                    slug: walletToken.tokenSlug,
+                    tokenId: walletToken.tokenId,
                     stakingBadge: stakingPresentation?.badge
                 )
                 cell.configureStakingPresentation(
@@ -578,7 +568,7 @@ extension WalletTokensVC {
             self.tokenBalance = tokenBalance
             self.identity = Identity(
                 accountId: accountId,
-                tokenIdentity: Self.makeTokenIdentity(slug: tokenBalance.tokenSlug, isStaking: tokenBalance.isStaking),
+                tokenIdentity: Self.makeTokenIdentity(tokenId: tokenBalance.tokenId, isStaking: tokenBalance.isStaking),
                 isPinned: isPinned
             )
             self.animatedAmounts = animatedAmounts
@@ -599,11 +589,11 @@ extension WalletTokensVC {
             let isPinned: Bool
         }
 
-        private static func makeTokenIdentity(slug: String, isStaking: Bool) -> String {
+        private static func makeTokenIdentity(tokenId: String, isStaking: Bool) -> String {
             if isStaking {
-                return "staking-" + slug
+                return "staking-" + tokenId
             } else {
-                return slug
+                return tokenId
             }
         }
     }

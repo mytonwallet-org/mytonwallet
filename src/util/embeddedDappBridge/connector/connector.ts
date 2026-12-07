@@ -227,11 +227,11 @@ export function initConnector(
         'solana:signTransaction': {
           version: '1.0.0',
           supportedTransactionVersions: ['legacy', 0],
-          signTransaction: async (input: {
+          signTransaction: async (...inputs: {
             account: { address: string; chains: string[]; features: string[] };
             transaction: Uint8Array;
-          }): Promise<{ signedTransaction: Uint8Array<ArrayBufferLike> }[]> => {
-            const response = await callApi('solanaConnect:signTransaction', input);
+          }[]): Promise<{ signedTransaction: Uint8Array<ArrayBufferLike> }[]> => {
+            const response = await callApi('solanaConnect:signTransaction', ...inputs);
 
             return response.map((e) => ({
               signedTransaction: new Uint8Array(Object.values(e.signedTransaction)),
@@ -936,7 +936,7 @@ export function initConnector(
       }
 
       readonly provider = {
-        isMyTonWallet: true,
+        isMyWallet: true,
         request: (reqArgs: any) => this.request(reqArgs),
         on: (event: string, handler: (...args: unknown[]) => void) => {
           this.addListener(event as Eip1193Event, handler);

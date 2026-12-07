@@ -32,24 +32,24 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
-import org.mytonwallet.app_air.uiagent.agentV2.LiveAgentV2Client;
-import org.mytonwallet.app_air.uiagent.viewControllers.agent.AgentCachedHistories;
-import org.mytonwallet.app_air.uiagent.viewControllers.agent.AgentMessage;
-import org.mytonwallet.app_air.uiagent.viewControllers.agent.AgentMessageRole;
-import org.mytonwallet.app_air.uiagent.viewControllers.agent.AgentNewsChatRequest;
-import org.mytonwallet.app_air.uiagent.viewControllers.agent.AgentNewsPostContent;
-import org.mytonwallet.app_air.uiagent.viewControllers.agent.AgentNewsPostArrival;
-import org.mytonwallet.app_air.uiagent.viewControllers.agent.AgentVM;
-import org.mytonwallet.app_air.uiagent.viewControllers.agent.cells.AgentNewsMenuKt;
-import org.mytonwallet.app_air.uicomponents.widgets.menu.WMenuPopup;
-import org.mytonwallet.app_air.walletbasecontext.localization.LocaleController;
-import org.mytonwallet.app_air.walletbasecontext.utils.ApplicationContextHolder;
-import org.mytonwallet.app_air.walletcore.deeplink.Deeplink;
-import org.mytonwallet.app_air.walletcore.deeplink.DeeplinkParser;
-import org.mytonwallet.app_air.walletcore.moshi.agentV2.AgentV2NewsFeedItem;
-import org.mytonwallet.app_air.walletcore.moshi.agentV2.AgentV2FollowUp;
-import org.mytonwallet.app_air.walletcore.moshi.agentV2.AgentV2ThreadSummary;
-import org.mytonwallet.app_air.walletcore.moshi.agentV2.AgentV2ThreadNewsCard;
+import io.mywallet.app_air.uiagent.agentV2.LiveAgentV2Client;
+import io.mywallet.app_air.uiagent.viewControllers.agent.AgentCachedHistories;
+import io.mywallet.app_air.uiagent.viewControllers.agent.AgentMessage;
+import io.mywallet.app_air.uiagent.viewControllers.agent.AgentMessageRole;
+import io.mywallet.app_air.uiagent.viewControllers.agent.AgentNewsChatRequest;
+import io.mywallet.app_air.uiagent.viewControllers.agent.AgentNewsPostContent;
+import io.mywallet.app_air.uiagent.viewControllers.agent.AgentNewsPostArrival;
+import io.mywallet.app_air.uiagent.viewControllers.agent.AgentVM;
+import io.mywallet.app_air.uiagent.viewControllers.agent.cells.AgentNewsMenuKt;
+import io.mywallet.app_air.uicomponents.widgets.menu.WMenuPopup;
+import io.mywallet.app_air.walletbasecontext.localization.LocaleController;
+import io.mywallet.app_air.walletbasecontext.utils.ApplicationContextHolder;
+import io.mywallet.app_air.walletcore.deeplink.Deeplink;
+import io.mywallet.app_air.walletcore.deeplink.DeeplinkParser;
+import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2NewsFeedItem;
+import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2FollowUp;
+import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2ThreadSummary;
+import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2ThreadNewsCard;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
@@ -78,11 +78,11 @@ public class AgentNewsFeedViewportTest {
       ApplicationContextHolder.INSTANCE.update(context);
       LocaleController.INSTANCE.init(context, "en");
       reflect(() -> {
-        Class<?> storage = Class.forName("org.mytonwallet.app_air.walletcontext.globalStorage.WGlobalStorage");
+        Class<?> storage = Class.forName("io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage");
         globalStorageProviderField = storage.getDeclaredField("globalStorageProvider");
         globalStorageProviderField.setAccessible(true);
         originalGlobalStorageProvider = globalStorageProviderField.get(null);
-        Class<?> provider = Class.forName("org.mytonwallet.app_air.walletcontext.globalStorage.IGlobalStorageProvider");
+        Class<?> provider = Class.forName("io.mywallet.app_air.walletcontext.globalStorage.IGlobalStorageProvider");
         globalStorageProviderField.set(null, Proxy.newProxyInstance(
           provider.getClassLoader(), new Class<?>[]{provider}, (proxy, method, arguments) -> {
             if (method.getName().equals("contains")) return false;
@@ -91,7 +91,7 @@ public class AgentNewsFeedViewportTest {
             throw new AssertionError("A view test must not mutate wallet storage: " + method.getName());
           }
         ));
-        Class<?> fonts = Class.forName("org.mytonwallet.app_air.uicomponents.helpers.FontManager");
+        Class<?> fonts = Class.forName("io.mywallet.app_air.uicomponents.helpers.FontManager");
         Object fontManager = fonts.getField("INSTANCE").get(null);
         fonts.getMethod("setRegular", Typeface.class).invoke(fontManager, Typeface.DEFAULT);
         fonts.getMethod("setMedium", Typeface.class).invoke(fontManager, Typeface.DEFAULT);
@@ -129,11 +129,11 @@ public class AgentNewsFeedViewportTest {
         "2026-10-20T12:00:00Z", "News body", Collections.emptyList(), null, false
       );
       Object controller = reflect(() -> Class.forName(
-        "org.mytonwallet.app_air.uiagent.viewControllers.agent.AgentVC"
+        "io.mywallet.app_air.uiagent.viewControllers.agent.AgentVC"
       ).getConstructor(
         Context.class,
-        Class.forName("org.mytonwallet.app_air.walletcore.moshi.agentV2.AgentV2ThreadSummary"),
-        Class.forName("org.mytonwallet.app_air.uiagent.viewControllers.agent.AgentPromptChatRequest"),
+        Class.forName("io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2ThreadSummary"),
+        Class.forName("io.mywallet.app_air.uiagent.viewControllers.agent.AgentPromptChatRequest"),
         AgentNewsChatRequest.class, boolean.class, Function1.class, Function1.class, String.class
       ).newInstance(context, null, null, request, false, null, null, null));
       try {
@@ -311,7 +311,7 @@ public class AgentNewsFeedViewportTest {
     InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
       FrameLayout root = new FrameLayout(context);
       ViewGroup destination = reflect(() -> (ViewGroup) Class.forName(
-        "org.mytonwallet.app_air.uicomponents.widgets.WView"
+        "io.mywallet.app_air.uicomponents.widgets.WView"
       ).getConstructor(Context.class, ViewGroup.LayoutParams.class).newInstance(
         context, new ViewGroup.LayoutParams(1080, 1600)
       ));
@@ -459,7 +459,7 @@ public class AgentNewsFeedViewportTest {
 
   private static Object controller(Context context) {
     return reflect(() -> Class.forName(
-      "org.mytonwallet.app_air.uiagent.viewControllers.news.AgentNewsFeedVC"
+      "io.mywallet.app_air.uiagent.viewControllers.news.AgentNewsFeedVC"
     ).getConstructor(Context.class, Integer.class, Function1.class, List.class, String.class).newInstance(
       context, null, (Function1<String, Object>) threadId -> null, Collections.emptyList(), null
     ));

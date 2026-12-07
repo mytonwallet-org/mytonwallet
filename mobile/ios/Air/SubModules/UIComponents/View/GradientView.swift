@@ -1,6 +1,6 @@
 //
 //  WBlurView.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by Sina on 11/26/24.
 //

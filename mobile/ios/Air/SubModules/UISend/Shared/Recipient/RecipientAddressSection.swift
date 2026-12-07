@@ -12,13 +12,27 @@ struct RecipientAddressSection: View {
     var validationState: SendRecipientValidationState? = nil
     var onPasteAction: (() -> Bool)? = nil
     var addressIdentifier: String? = nil
+    var pasteIdentifier: String? = nil
+    var scanIdentifier: String? = nil
+    var statusIdentifier: String? = nil
+    var resolvedIdentifier: String? = nil
+    var clearIdentifier: String? = nil
     
     var body: some View {
         @Perception.Bindable var model = model
         WithPerceptionTracking {
             InsetSection {
                 InsetCell {
-                    Cell(model: model, isError: validationState != nil, onPasteAction: onPasteAction, addressIdentifier: addressIdentifier)
+                    Cell(
+                        model: model,
+                        isError: validationState != nil,
+                        onPasteAction: onPasteAction,
+                        addressIdentifier: addressIdentifier,
+                        pasteIdentifier: pasteIdentifier,
+                        scanIdentifier: scanIdentifier,
+                        resolvedIdentifier: resolvedIdentifier,
+                        clearIdentifier: clearIdentifier
+                    )
                 }
                 .contentShape(.rect)
                 .onTapGesture {
@@ -43,6 +57,7 @@ struct RecipientAddressSection: View {
                             .textStyle(.supporting)
                             .textCase(nil)
                             .foregroundStyle(Color.air.error)
+                            .accessibilityIdentifier(ifPresent: statusIdentifier)
                     }
                 }
             }
@@ -64,6 +79,10 @@ private struct Cell: View {
     var isError: Bool
     var onPasteAction: (() -> Bool)?
     var addressIdentifier: String?
+    var pasteIdentifier: String?
+    var scanIdentifier: String?
+    var resolvedIdentifier: String?
+    var clearIdentifier: String?
     
     var body: some View {
         WithPerceptionTracking {
@@ -88,6 +107,7 @@ private struct Cell: View {
                 .overlay(alignment: .leading) {
                     if !model.isEmpty && !model.isFocused {
                         ResolvedAddressView(model: model, isError: isError)
+                            .accessibilityIdentifier(ifPresent: resolvedIdentifier)
                     }
                 }
                 
@@ -96,9 +116,11 @@ private struct Cell: View {
                         Button(action: onPaste) {
                             Text(lang("Paste"))
                         }
+                        .accessibilityIdentifier(ifPresent: pasteIdentifier)
                         Button(action: onScan) {
                             Image.airBundle("ScanIcon")
                         }
+                        .accessibilityIdentifier(ifPresent: scanIdentifier)
                     }
                     .offset(x: 4)
                     .padding(.vertical, -1)
@@ -108,6 +130,7 @@ private struct Cell: View {
                             .tint(Color.air.secondaryLabel)
                             .imageScale(.small)
                     }
+                    .accessibilityIdentifier(ifPresent: clearIdentifier)
                 }
             }
             .buttonStyle(.borderless)

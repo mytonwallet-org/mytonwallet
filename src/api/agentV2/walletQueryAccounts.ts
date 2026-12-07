@@ -8,10 +8,10 @@ import type { AgentV2HostAccount } from './types';
 import type { WalletQueryMaterializationDependencies } from './walletQueryTypes';
 import type { AgentV2WalletSessionSnapshot } from './walletSession';
 
+import { maskIdentifier } from '../../util/untrustedText';
 import {
   isBoundedText,
   makeCoverage,
-  maskIdentifier,
   normalizeSearch,
   requestedAccountCount,
   requireAccountRef,

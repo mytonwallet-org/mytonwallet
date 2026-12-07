@@ -1,13 +1,14 @@
 import { Address } from '@ton/core/dist/address/Address';
 import { getActions, getGlobal } from '../../global';
 
+import type { ApiWalletWithVersionInfo } from '../../api/types';
 import type { Account, GlobalState } from '../../global/types';
-import { ContentTab } from '../../global/types';
+import { ContentTab, SettingsState } from '../../global/types';
 
 import * as config from '../../config';
 import {
   DEFAULT_SWAP_AMOUNT,
-  DEFAULT_SWAP_SECOND_TOKEN_SLUG,
+  DEFAULT_SWAP_SECOND_TOKEN_ID,
   MULTISEND_DAPP_URL,
   TON_USDT_MAINNET,
   TONCOIN,
@@ -15,10 +16,13 @@ import {
   TRC20_USDT_TESTNET,
   TRX,
 } from '../../config';
+import { reloadExploreCatalog } from '../../global/helpers/exploreCatalog';
 import { INITIAL_STATE } from '../../global/initialState';
 import { callApi } from '../../api';
+import { loadLegacyTokenAliases } from '../../api/db/dexie';
 import { getEvmChains } from '../chain';
 import { openUrl } from '../openUrl';
+import { pause } from '../schedulers';
 import { getAgentNewsShareUrl } from '../url';
 import * as deeplinkConstants from './constants';
 import {
@@ -27,14 +31,9 @@ import {
   parseDeeplinkTransferParams,
   parseTonDeeplink,
   processDeeplink,
+  processDeeplinkAfterSignIn,
   processSelfDeeplink,
 } from './index';
-
-jest.mock('../../config', () => ({
-  __esModule: true,
-  ...jest.requireActual('../../config'),
-  IS_PERPS_SUPPORTED: true,
-}));
 
 // Mock modules
 jest.mock('../../global', () => ({
@@ -52,8 +51,16 @@ jest.mock('../openUrl', () => ({
   isSubproject: jest.fn().mockReturnValue(false),
 }));
 
+jest.mock('../../global/helpers/exploreCatalog', () => ({
+  reloadExploreCatalog: jest.fn().mockResolvedValue(undefined),
+}));
+
 jest.mock('../renderPromise', () => ({
   waitRender: jest.fn().mockResolvedValue(undefined),
+}));
+
+jest.mock('../../api/db/dexie', () => ({
+  loadLegacyTokenAliases: jest.fn().mockResolvedValue({}),
 }));
 
 // Test constants
@@ -73,9 +80,20 @@ const EXPIRED_TIMESTAMP = 946684800; // 1 January 2000 (definitely in the past)
 const VALID_TIMESTAMP = 2147483647; // 19 January 2038 (definitely in the future)
 
 // Mock global state for testing
+const EXAMPLE_SITE = {
+  url: 'https://example.com',
+  name: 'Example',
+  icon: '',
+  manifestUrl: '',
+  description: '',
+  canBeRestricted: false,
+  isExternal: false,
+};
+
 const createMockGlobalState = (): GlobalState => {
   return {
     ...INITIAL_STATE,
+    isFuturesEnabled: true,
     currentAccountId: 'test-account-id',
     accounts: {
       byId: {
@@ -94,28 +112,28 @@ const createMockGlobalState = (): GlobalState => {
       },
     },
     tokenInfo: {
-      bySlug: {
-        [TONCOIN.slug]: {
+      byTokenId: {
+        [TONCOIN.tokenId]: {
           ...TONCOIN,
           priceUsd: 1,
           percentChange24h: 1,
         },
-        [TON_USDT_MAINNET.slug]: {
+        [TON_USDT_MAINNET.tokenId]: {
           ...TON_USDT_MAINNET,
           priceUsd: 1,
           percentChange24h: 1,
         },
-        [TRX.slug]: {
+        [TRX.tokenId]: {
           ...TRX,
           priceUsd: 1,
           percentChange24h: 1,
         },
-        [TRC20_USDT_MAINNET.slug]: {
+        [TRC20_USDT_MAINNET.tokenId]: {
           ...TRC20_USDT_MAINNET,
           priceUsd: 1,
           percentChange24h: 1,
         },
-        [TRC20_USDT_TESTNET.slug]: {
+        [TRC20_USDT_TESTNET.tokenId]: {
           ...TRC20_USDT_TESTNET,
           priceUsd: 1,
           percentChange24h: 1,
@@ -125,11 +143,11 @@ const createMockGlobalState = (): GlobalState => {
     byAccountId: {
       'test-account-id': {
         balances: {
-          bySlug: {
-            [TONCOIN.slug]: 1000000000n, // 1 TON
-            [TON_USDT_MAINNET.slug]: 1000000n, // 1 USDT
-            [TRX.slug]: 1000000n, // 1 TRX
-            [TRC20_USDT_MAINNET.slug]: 1000000n, // 1 USDT TRC20
+          byTokenId: {
+            [TONCOIN.tokenId]: 1000000000n, // 1 TON
+            [TON_USDT_MAINNET.tokenId]: 1000000n, // 1 USDT
+            [TRX.tokenId]: 1000000n, // 1 TRX
+            [TRC20_USDT_MAINNET.tokenId]: 1000000n, // 1 USDT TRC20
           },
         },
         nfts: {
@@ -147,6 +165,20 @@ const createMockGlobalState = (): GlobalState => {
   };
 };
 
+describe('offramp legacy asset codes', () => {
+  it.each(['trx', 'TRX', 'ton-eqcxe6mutq'])('resolves %s without a legacy model key', async (code) => {
+    const global = createMockGlobalState();
+    jest.mocked(getGlobal).mockReturnValue(global);
+    const actions = { startTransfer: jest.fn(), addSavedAddress: jest.fn(), showError: jest.fn() };
+    jest.mocked(getActions).mockReturnValue(actions as unknown as ReturnType<typeof getActions>);
+    await processSelfDeeplink(`mtw://offramp?depositWalletAddress=${TEST_TRON_ADDRESS}&baseCurrencyCode=${code}`);
+    expect(actions.startTransfer).toHaveBeenCalledWith(expect.objectContaining({
+      tokenId: code.toLowerCase() === 'trx' ? TRX.tokenId : TON_USDT_MAINNET.tokenId,
+      isTransferReadonly: true,
+    }));
+  });
+});
+
 describe('parseTonDeeplink', () => {
   it.each([
     {
@@ -154,7 +186,7 @@ describe('parseTonDeeplink', () => {
       url: `ton://transfer/${TEST_TON_ADDRESS}?amount=1&bin=${TEST_BIN_PAYLOAD}`,
       expected: {
         toAddress: TEST_TON_ADDRESS,
-        tokenSlug: TONCOIN.slug,
+        tokenId: TONCOIN.tokenId,
         amount: TEST_AMOUNT,
         binPayload: TEST_BIN_PAYLOAD,
       },
@@ -164,7 +196,7 @@ describe('parseTonDeeplink', () => {
       url: `ton://transfer/${TEST_TON_ADDRESS}?amount=1&exp=${EXPIRED_TIMESTAMP}`,
       expected: {
         toAddress: TEST_TON_ADDRESS,
-        tokenSlug: TONCOIN.slug,
+        tokenId: TONCOIN.tokenId,
         amount: TEST_AMOUNT,
         error: '$transfer_link_expired',
       },
@@ -174,7 +206,7 @@ describe('parseTonDeeplink', () => {
       url: `ton://transfer/${TEST_DNS_NAME}?amount=1`,
       expected: {
         toAddress: TEST_DNS_NAME,
-        tokenSlug: TONCOIN.slug,
+        tokenId: TONCOIN.tokenId,
         amount: TEST_AMOUNT,
       },
     },
@@ -183,7 +215,7 @@ describe('parseTonDeeplink', () => {
       url: `ton://transfer/${TEST_TON_ADDRESS}?amount=1&jetton=${TON_USDT_MAINNET.tokenAddress}`,
       expected: {
         toAddress: TEST_TON_ADDRESS,
-        tokenSlug: TON_USDT_MAINNET.slug,
+        tokenId: TON_USDT_MAINNET.tokenId,
         amount: TEST_AMOUNT,
       },
     },
@@ -193,7 +225,7 @@ describe('parseTonDeeplink', () => {
         `ton://transfer/${TEST_TON_ADDRESS}?amount=1&jetton=${TON_USDT_MAINNET.tokenAddress}&bin=${TEST_BIN_PAYLOAD}`,
       expected: {
         toAddress: TEST_TON_ADDRESS,
-        tokenSlug: TON_USDT_MAINNET.slug,
+        tokenId: TON_USDT_MAINNET.tokenId,
         amount: TEST_AMOUNT,
         binPayload: TEST_BIN_PAYLOAD,
       },
@@ -203,7 +235,7 @@ describe('parseTonDeeplink', () => {
       url: `ton://transfer/${TEST_TON_ADDRESS}?amount=1&exp=${VALID_TIMESTAMP}`,
       expected: {
         toAddress: TEST_TON_ADDRESS,
-        tokenSlug: TONCOIN.slug,
+        tokenId: TONCOIN.tokenId,
         amount: TEST_AMOUNT,
       },
     },
@@ -212,7 +244,7 @@ describe('parseTonDeeplink', () => {
       url: `ton://transfer/${TEST_TON_ADDRESS}?amount=1&init=${TEST_STATE_INIT}`,
       expected: {
         toAddress: TEST_TON_ADDRESS,
-        tokenSlug: TONCOIN.slug,
+        tokenId: TONCOIN.tokenId,
         amount: TEST_AMOUNT,
         stateInit: TEST_STATE_INIT,
       },
@@ -222,7 +254,7 @@ describe('parseTonDeeplink', () => {
       url: `ton://transfer/${TEST_TON_ADDRESS}?amount=1&jetton=${TON_USDT_MAINNET.tokenAddress}&text=${TEST_COMMENT}`,
       expected: {
         toAddress: TEST_TON_ADDRESS,
-        tokenSlug: TON_USDT_MAINNET.slug,
+        tokenId: TON_USDT_MAINNET.tokenId,
         amount: TEST_AMOUNT,
         comment: TEST_COMMENT,
       },
@@ -232,7 +264,7 @@ describe('parseTonDeeplink', () => {
       url: `ton://transfer/${TEST_TON_ADDRESS}?amount=1&text=${TEST_COMMENT}`,
       expected: {
         toAddress: TEST_TON_ADDRESS,
-        tokenSlug: TONCOIN.slug,
+        tokenId: TONCOIN.tokenId,
         amount: TEST_AMOUNT,
         comment: TEST_COMMENT,
       },
@@ -242,7 +274,7 @@ describe('parseTonDeeplink', () => {
       url: `ton://transfer/${TEST_TON_ADDRESS}?amount=1&init=${TEST_STATE_INIT}&bin=${TEST_BIN_PAYLOAD}`,
       expected: {
         toAddress: TEST_TON_ADDRESS,
-        tokenSlug: TONCOIN.slug,
+        tokenId: TONCOIN.tokenId,
         amount: TEST_AMOUNT,
         stateInit: TEST_STATE_INIT,
         binPayload: TEST_BIN_PAYLOAD,
@@ -253,7 +285,7 @@ describe('parseTonDeeplink', () => {
       url: `ton://transfer/${TEST_TON_ADDRESS}?amount=1&init=${TEST_STATE_INIT}&text=${TEST_COMMENT}`,
       expected: {
         toAddress: TEST_TON_ADDRESS,
-        tokenSlug: TONCOIN.slug,
+        tokenId: TONCOIN.tokenId,
         amount: TEST_AMOUNT,
         stateInit: TEST_STATE_INIT,
         comment: TEST_COMMENT,
@@ -264,7 +296,7 @@ describe('parseTonDeeplink', () => {
       url: `ton://transfer/${TEST_TON_ADDRESS}?amount=1&text=${TEST_COMMENT}&bin=${TEST_BIN_PAYLOAD}`,
       expected: {
         toAddress: TEST_TON_ADDRESS,
-        tokenSlug: TONCOIN.slug,
+        tokenId: TONCOIN.tokenId,
         amount: TEST_AMOUNT,
         comment: TEST_COMMENT,
         binPayload: TEST_BIN_PAYLOAD,
@@ -411,8 +443,8 @@ describe('processSelfDeeplink', () => {
 
       expect(result).toBe(true);
       expect(mockActions.startSwap).toHaveBeenCalledWith({
-        tokenInSlug: TONCOIN.slug,
-        tokenOutSlug: DEFAULT_SWAP_SECOND_TOKEN_SLUG,
+        tokenInId: TONCOIN.tokenId,
+        tokenOutId: DEFAULT_SWAP_SECOND_TOKEN_ID,
         amountIn: DEFAULT_SWAP_AMOUNT,
       });
       expect(mockActions.showError).not.toHaveBeenCalled();
@@ -420,33 +452,87 @@ describe('processSelfDeeplink', () => {
 
     it('should start swap with custom parameters using https://my.tt protocol', async () => {
       mockGlobal.swapTokenInfo = {
-        bySlug: {
-          'ton-usdt': { slug: 'ton-usdt' } as any,
-          [TONCOIN.slug]: { slug: TONCOIN.slug } as any,
+        byTokenId: {
+          [TON_USDT_MAINNET.tokenId]: { tokenId: TON_USDT_MAINNET.tokenId } as any,
+          [TONCOIN.tokenId]: { tokenId: TONCOIN.tokenId } as any,
         },
       };
 
-      const result = await processSelfDeeplink('https://my.tt/swap?in=ton-usdt&out=toncoin&amount=50');
+      const result = await processSelfDeeplink('https://my.tt/swap?in=ton-eqcxe6mutq&out=toncoin&amount=50');
 
       expect(result).toBe(true);
       expect(mockActions.showError).not.toHaveBeenCalled();
       expect(mockActions.startSwap).toHaveBeenCalledWith({
-        tokenInSlug: 'ton-usdt',
-        tokenOutSlug: TONCOIN.slug,
+        tokenInId: TON_USDT_MAINNET.tokenId,
+        tokenOutId: TONCOIN.tokenId,
         amountIn: '50',
       });
     });
 
+    it('resolves the backend\'s short slug of a token the static legacy map does not know', async () => {
+      const notId = 'ton:EQAvlWFDxGF2lXm67y4yzC17wYKD9A0guwPkMs1gOsM__NOT';
+      mockGlobal.swapTokenInfo = { byTokenId: {
+        [TONCOIN.tokenId]: { tokenId: TONCOIN.tokenId } as any,
+        [notId]: { tokenId: notId, chain: 'ton', tokenAddress: notId.slice('ton:'.length) } as any,
+      } };
+
+      expect(await processSelfDeeplink('https://my.tt/swap?in=toncoin&out=ton-eqavlwfdxg')).toBe(true);
+
+      expect(mockActions.showError).not.toHaveBeenCalled();
+      expect(mockActions.startSwap).toHaveBeenCalledWith(expect.objectContaining({
+        tokenInId: TONCOIN.tokenId, tokenOutId: notId,
+      }));
+    });
+
+    it('resolves a legacy token ID that only the aliases in the database know', async () => {
+      const legacyId = 'ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs';
+      mockGlobal.swapTokenInfo = { byTokenId: {
+        [TONCOIN.tokenId]: { tokenId: TONCOIN.tokenId } as any,
+        [legacyId]: { tokenId: legacyId } as any,
+      } };
+      jest.mocked(loadLegacyTokenAliases).mockResolvedValueOnce({ 'ton-oldusdt': legacyId });
+
+      expect(await processSelfDeeplink('mtw://swap?in=ton-oldusdt&out=toncoin')).toBe(true);
+
+      expect(mockActions.showError).not.toHaveBeenCalled();
+      expect(mockActions.startSwap).toHaveBeenCalledWith(expect.objectContaining({
+        tokenInId: legacyId, tokenOutId: TONCOIN.tokenId,
+      }));
+    });
+
+    it('checks the account that is current once the aliases in the database are read', async () => {
+      const legacyId = 'ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs';
+      mockGlobal.swapTokenInfo = { byTokenId: {
+        [TONCOIN.tokenId]: { tokenId: TONCOIN.tokenId } as any,
+        [legacyId]: { tokenId: legacyId } as any,
+      } };
+      const viewModeGlobal = { ...mockGlobal, accounts: { byId: {
+        'test-account-id': { ...mockGlobal.accounts!.byId['test-account-id'], type: 'view' },
+      } } } as GlobalState;
+      // The user switches to a view-only wallet while the database is read
+      jest.mocked(loadLegacyTokenAliases).mockImplementationOnce(() => {
+        jest.mocked(getGlobal).mockReturnValue(viewModeGlobal);
+        return Promise.resolve({ 'ton-oldusdt': legacyId });
+      });
+
+      expect(await processSelfDeeplink('mtw://swap?in=ton-oldusdt&out=toncoin')).toBe(false);
+
+      expect(mockActions.showError).toHaveBeenCalledWith({ error: '$action_not_available_view_mode' });
+      expect(mockActions.startSwap).not.toHaveBeenCalled();
+    });
+
     it.each(['source', 'destination'])('preserves exact %s amount in a swap link', async (side) => {
-      mockGlobal.swapTokenInfo = { bySlug: {
-        'ton-usdt': { slug: 'ton-usdt' } as any,
-        [TONCOIN.slug]: { slug: TONCOIN.slug } as any,
+      mockGlobal.swapTokenInfo = { byTokenId: {
+        [TON_USDT_MAINNET.tokenId]: { tokenId: TON_USDT_MAINNET.tokenId } as any,
+        [TONCOIN.tokenId]: { tokenId: TONCOIN.tokenId } as any,
       } };
       const amount = '123456789.123456789';
       const amountParameter = side === 'source' ? 'amount' : 'amountOut';
-      await processSelfDeeplink(`https://my.tt/swap?in=toncoin&out=ton-usdt&${amountParameter}=${amount}`);
+      await processSelfDeeplink(`https://my.tt/swap?in=toncoin&out=ton-eqcxe6mutq&${amountParameter}=${amount}`);
       expect(mockActions.startSwap).toHaveBeenCalledWith({
-        tokenInSlug: TONCOIN.slug, tokenOutSlug: 'ton-usdt', amountIn: side === 'source' ? amount : undefined,
+        tokenInId: TONCOIN.tokenId,
+        tokenOutId: TON_USDT_MAINNET.tokenId,
+        amountIn: side === 'source' ? amount : undefined,
       });
       if (side === 'destination') expect(mockActions.setSwapAmountOut).toHaveBeenCalledWith({ amount });
       else expect(mockActions.setSwapAmountOut).not.toHaveBeenCalled();
@@ -455,7 +541,7 @@ describe('processSelfDeeplink', () => {
     it('waits for the swap token list when a link token is not loaded yet', async () => {
       setTimeout(() => {
         mockGlobal.swapTokenInfo = {
-          bySlug: { ...mockGlobal.swapTokenInfo.bySlug, 'ton-new': { slug: 'ton-new' } as any },
+          byTokenId: { ...mockGlobal.swapTokenInfo.byTokenId, 'ton-new': { tokenId: 'ton-new' } as any },
           isLoaded: true,
         };
       }, 150);
@@ -465,8 +551,8 @@ describe('processSelfDeeplink', () => {
       expect(result).toBe(true);
       expect(mockActions.showError).not.toHaveBeenCalled();
       expect(mockActions.startSwap).toHaveBeenCalledWith({
-        tokenInSlug: TONCOIN.slug,
-        tokenOutSlug: 'ton-new',
+        tokenInId: TONCOIN.tokenId,
+        tokenOutId: 'ton-new',
         amountIn: DEFAULT_SWAP_AMOUNT,
       });
     });
@@ -485,16 +571,16 @@ describe('processSelfDeeplink', () => {
       }
     });
 
-    it('should show error without substituting tokenInSlug when in param is unknown', async () => {
+    it('should show error without substituting tokenInId when in param is unknown', async () => {
       mockGlobal.swapTokenInfo = {
-        bySlug: {
-          [TONCOIN.slug]: { slug: TONCOIN.slug } as any,
-          [TON_USDT_MAINNET.slug]: { slug: TON_USDT_MAINNET.slug } as any,
+        byTokenId: {
+          [TONCOIN.tokenId]: { tokenId: TONCOIN.tokenId } as any,
+          [TON_USDT_MAINNET.tokenId]: { tokenId: TON_USDT_MAINNET.tokenId } as any,
         },
         isLoaded: true,
       };
 
-      const result = await processSelfDeeplink('mtw://swap?in=unknown-token&out=ton-usdt&utm_source=partner');
+      const result = await processSelfDeeplink('mtw://swap?in=unknown-token&out=ton-eqcxe6mutq&utm_source=partner');
 
       expect(result).toBe(true);
       expect(mockActions.showError).toHaveBeenCalledWith({
@@ -504,11 +590,11 @@ describe('processSelfDeeplink', () => {
       expect(callApi).not.toHaveBeenCalledWith('captureInstallAttribution', expect.anything());
     });
 
-    it('should show error without substituting tokenInSlug when in is unknown and out is toncoin', async () => {
+    it('should show error without substituting tokenInId when in is unknown and out is toncoin', async () => {
       mockGlobal.swapTokenInfo = {
-        bySlug: {
-          [TONCOIN.slug]: { slug: TONCOIN.slug } as any,
-          [TON_USDT_MAINNET.slug]: { slug: TON_USDT_MAINNET.slug } as any,
+        byTokenId: {
+          [TONCOIN.tokenId]: { tokenId: TONCOIN.tokenId } as any,
+          [TON_USDT_MAINNET.tokenId]: { tokenId: TON_USDT_MAINNET.tokenId } as any,
         },
         isLoaded: true,
       };
@@ -522,11 +608,11 @@ describe('processSelfDeeplink', () => {
       expect(mockActions.startSwap).not.toHaveBeenCalled();
     });
 
-    it('should show error without substituting tokenOutSlug when out param is unknown', async () => {
+    it('should show error without substituting tokenOutId when out param is unknown', async () => {
       mockGlobal.swapTokenInfo = {
-        bySlug: {
-          [TONCOIN.slug]: { slug: TONCOIN.slug } as any,
-          [TON_USDT_MAINNET.slug]: { slug: TON_USDT_MAINNET.slug } as any,
+        byTokenId: {
+          [TONCOIN.tokenId]: { tokenId: TONCOIN.tokenId } as any,
+          [TON_USDT_MAINNET.tokenId]: { tokenId: TON_USDT_MAINNET.tokenId } as any,
         },
         isLoaded: true,
       };
@@ -542,9 +628,9 @@ describe('processSelfDeeplink', () => {
 
     it('should show error without substituting either token when both in and out params are unknown', async () => {
       mockGlobal.swapTokenInfo = {
-        bySlug: {
-          [TONCOIN.slug]: { slug: TONCOIN.slug } as any,
-          [TON_USDT_MAINNET.slug]: { slug: TON_USDT_MAINNET.slug } as any,
+        byTokenId: {
+          [TONCOIN.tokenId]: { tokenId: TONCOIN.tokenId } as any,
+          [TON_USDT_MAINNET.tokenId]: { tokenId: TON_USDT_MAINNET.tokenId } as any,
         },
         isLoaded: true,
       };
@@ -589,8 +675,8 @@ describe('processSelfDeeplink', () => {
 
       expect(result).toBe(true);
       expect(mockActions.startSwap).toHaveBeenCalledWith({
-        tokenInSlug: undefined,
-        tokenOutSlug: TONCOIN.slug,
+        tokenInId: undefined,
+        tokenOutId: TONCOIN.tokenId,
         amountIn: undefined,
       });
     });
@@ -602,8 +688,8 @@ describe('processSelfDeeplink', () => {
 
       expect(result).toBe(true);
       expect(mockActions.startSwap).toHaveBeenCalledWith({
-        tokenInSlug: 'ton-usdt',
-        tokenOutSlug: TONCOIN.slug,
+        tokenInId: 'ton-usdt',
+        tokenOutId: TONCOIN.tokenId,
         amountIn: '200',
       });
     });
@@ -697,7 +783,7 @@ describe('processSelfDeeplink', () => {
       expect(result).toBe(true);
       expect(mockActions.startStaking).toHaveBeenCalledWith({
         stakingId: 'liquid',
-        tokenSlug: 'toncoin',
+        tokenId: 'ton:native',
         initialAmount: 10_000_000_000n,
       });
     });
@@ -708,7 +794,7 @@ describe('processSelfDeeplink', () => {
       expect(result).toBe(true);
       expect(mockActions.startStaking).toHaveBeenCalledWith({
         stakingId: 'liquid',
-        tokenSlug: 'toncoin',
+        tokenId: 'ton:native',
         initialAmount: 'all',
       });
     });
@@ -765,6 +851,55 @@ describe('processSelfDeeplink', () => {
       mockActions.openFuturesMarket = jest.fn();
       mockActions.switchToWallet = jest.fn();
       mockGlobal.accounts!.byId['test-account-id'].byChain.arbitrum = { address: TEST_EVM_ADDRESS };
+    });
+
+    it('checks the selected wallet before opening an agent ticket with the linked parameters', async () => {
+      const session = '71717171-7171-4171-8171-717171717171';
+      const account = 'account_72727272-7272-4272-8272-727272727272';
+      const link = `mtw://futures/open/hyperliquid%3Ahl%3ABTC?side=short&session=${session}&account=${account}`
+        + '&collateralUsdc=42.75&leverage=3';
+      mockActions.startPerpsTrade = jest.fn();
+      (callApi as jest.Mock).mockResolvedValueOnce(undefined);
+      expect(await processSelfDeeplink(link)).toBe(false);
+      expect(mockActions.startPerpsTrade).not.toHaveBeenCalled();
+      (callApi as jest.Mock).mockResolvedValueOnce(mockGlobal.currentAccountId);
+      expect(await processSelfDeeplink(link)).toBe(true);
+      expect(callApi).toHaveBeenCalledWith('resolveAgentV2FuturesAccount', session, account);
+      expect(mockActions.startPerpsTrade).toHaveBeenCalledWith({
+        kind: 'open', side: 'short', assetId: 'hyperliquid:hl:BTC',
+        prefill: { accountId: mockGlobal.currentAccountId, collateralUsdc: '42.75', leverage: 3 },
+      });
+      mockActions.startPerpsTrade.mockClear();
+      expect(await processSelfDeeplink(`${link}&leverage=5`)).toBe(false);
+      expect(mockActions.startPerpsTrade).not.toHaveBeenCalled();
+    });
+
+    it.each(['close', 'edit'] as const)('opens the %s form only for the wallet bound to the link', async (kind) => {
+      const session = '71717171-7171-4171-8171-717171717171';
+      const account = 'account_72727272-7272-4272-8272-727272727272';
+      const link = `mtw://futures/${kind}/hyperliquid%3Ahl%3ABTC?session=${session}&account=${account}`
+        + '&side=short';
+      mockActions.startPerpsTrade = jest.fn();
+      (callApi as jest.Mock)
+        .mockResolvedValueOnce('previous-wallet')
+        .mockResolvedValueOnce(mockGlobal.currentAccountId);
+
+      expect(await processSelfDeeplink(link)).toBe(false);
+      expect(mockActions.startPerpsTrade).not.toHaveBeenCalled();
+
+      expect(await processSelfDeeplink(link)).toBe(true);
+      expect(mockActions.startPerpsTrade).toHaveBeenCalledTimes(1);
+      expect(mockActions.startPerpsTrade).toHaveBeenCalledWith({
+        kind, assetId: 'hyperliquid:hl:BTC', positionLink: { accountId: mockGlobal.currentAccountId, side: 'short' },
+      });
+    });
+
+    it('keeps a Futures market link on the wallet when the flag is absent', async () => {
+      delete mockGlobal.isFuturesEnabled;
+      expect(await processSelfDeeplink('mtw://futures/hyperliquid%3Ahl%3ABTC')).toBe(true);
+      expect(mockActions.switchToWallet).toHaveBeenCalled();
+      expect(mockActions.switchToFutures).not.toHaveBeenCalled();
+      expect(mockActions.openFuturesMarket).not.toHaveBeenCalled();
     });
 
     it('should switch to the Futures section', async () => {
@@ -831,6 +966,35 @@ describe('processSelfDeeplink', () => {
       } finally {
         explorer.restore();
       }
+    });
+  });
+
+  describe('Universal hosts', () => {
+    it.each([
+      [['https://my.tt', 'https://go.mytonwallet.org']],
+      [['https://go.gramwallet.io']],
+    ])('should take only the exact self hosts of %j as self links', (selfUrls) => {
+      const selfUniversalUrls = jest.replaceProperty(deeplinkConstants, 'SELF_UNIVERSAL_URLS', selfUrls);
+      try {
+        for (const selfUrl of selfUrls) {
+          const host = selfUrl.replace('https://', '');
+          expect(isSelfDeeplink(`${selfUrl}/swap`)).toBe(true);
+          expect(isSelfDeeplink(`${selfUrl}?a=1`)).toBe(true);
+          expect(isSelfDeeplink(`http://${host}/swap`)).toBe(true);
+          expect(isSelfDeeplink(`${selfUrl}.example.com/swap`)).toBe(false);
+          expect(isSelfDeeplink(`${selfUrl}x/swap`)).toBe(false);
+          expect(isSelfDeeplink(`${selfUrl}@example.com/swap`)).toBe(false);
+          expect(isSelfDeeplink(`${selfUrl}:8443/swap`)).toBe(false);
+        }
+      } finally {
+        selfUniversalUrls.restore();
+      }
+    });
+
+    it('should not open a link on a lookalike of a self host', async () => {
+      expect(await processSelfDeeplink('https://my.tt.example.com/swap')).toBe(false);
+      expect(await processDeeplink('https://my.tt.example.com/swap')).toBe(false);
+      expect(mockActions.startSwap).not.toHaveBeenCalled();
     });
   });
 
@@ -972,6 +1136,62 @@ describe('processSelfDeeplink', () => {
       expect(result).toBe(true);
       expect(mockActions.openExplore).toHaveBeenCalled();
       expect(openUrl).toHaveBeenCalledWith('https://example.com');
+      expect(reloadExploreCatalog).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['opens the site once the catalog arrives', true],
+      ['opens no site when the catalog fails to load', false],
+    ])('%s for a host missing from the catalog', async (_name, isLoaded) => {
+      // The store keeps its copy, as when a newer request or another language replaces the one that arrived
+      mockGlobal.exploreData = undefined;
+      jest.mocked(reloadExploreCatalog).mockResolvedValueOnce(
+        isLoaded ? { categories: [], sites: [EXAMPLE_SITE] } : undefined,
+      );
+
+      const result = await processSelfDeeplink('mtw://explore/example.com');
+
+      expect(result).toBe(true);
+      expect(reloadExploreCatalog).toHaveBeenCalledTimes(1);
+      if (isLoaded) expect(openUrl).toHaveBeenCalledWith('https://example.com');
+      else expect(openUrl).not.toHaveBeenCalled();
+    });
+
+    it('leaves the site to the run after the sign-in when there is no account', async () => {
+      mockGlobal.currentAccountId = undefined;
+      mockGlobal.exploreData = { categories: [], sites: [EXAMPLE_SITE] };
+
+      const result = await processSelfDeeplink('mtw://explore/example.com');
+
+      expect(result).toBe(true);
+      expect(mockActions.openExplore).toHaveBeenCalled();
+      expect(reloadExploreCatalog).not.toHaveBeenCalled();
+      expect(openUrl).not.toHaveBeenCalled();
+    });
+
+    it('opens the site for a temporary view account', async () => {
+      mockGlobal.currentAccountId = undefined;
+      mockGlobal.currentTemporaryViewAccountId = 'temporary-view-account';
+      mockGlobal.exploreData = { categories: [], sites: [EXAMPLE_SITE] };
+
+      const result = await processSelfDeeplink('mtw://explore/example.com');
+
+      expect(result).toBe(true);
+      expect(openUrl).toHaveBeenCalledWith('https://example.com');
+    });
+
+    it('does not open the site again after the sign-in that follows a temporary view account', async () => {
+      mockGlobal.currentAccountId = undefined;
+      mockGlobal.currentTemporaryViewAccountId = 'temporary-view-account';
+      mockGlobal.exploreData = { categories: [], sites: [EXAMPLE_SITE] };
+
+      await processDeeplink('mtw://explore/example.com');
+      mockGlobal.currentAccountId = 'signed-in-account';
+      processDeeplinkAfterSignIn();
+      await pause(0);
+
+      expect(openUrl).toHaveBeenCalledTimes(1);
+      expect(mockActions.openExplore).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -1051,8 +1271,8 @@ describe('processSelfDeeplink', () => {
   });
 
   describe('Token command', () => {
-    const MAINNET_TOKEN_URL = `https://my.tt/token/${TRC20_USDT_MAINNET.slug}`;
-    const TESTNET_TOKEN_URL = `https://my.tt/token/${TRC20_USDT_TESTNET.slug}?testnet=true`;
+    const MAINNET_TOKEN_URL = `https://my.tt/token/${TRC20_USDT_MAINNET.tokenId}`;
+    const TESTNET_TOKEN_URL = `https://my.tt/token/${TRC20_USDT_TESTNET.tokenId}?testnet=true`;
     const TON_WALLET: Account = { type: 'mnemonic', byChain: { ton: { address: TEST_TON_ADDRESS } } };
     const TRON_WALLET: Account = { type: 'mnemonic', byChain: { tron: { address: TEST_TRON_ADDRESS } } };
 
@@ -1069,7 +1289,7 @@ describe('processSelfDeeplink', () => {
 
     it('opens the token in the current wallet that has the token chain', async () => {
       expect(await processSelfDeeplink(MAINNET_TOKEN_URL)).toBe(true);
-      expect(mockActions.showTokenActivity).toHaveBeenCalledWith({ slug: TRC20_USDT_MAINNET.slug });
+      expect(mockActions.showTokenActivity).toHaveBeenCalledWith({ tokenId: TRC20_USDT_MAINNET.tokenId });
       expect(mockActions.switchAccount).not.toHaveBeenCalled();
     });
 
@@ -1078,14 +1298,14 @@ describe('processSelfDeeplink', () => {
 
       expect(await processSelfDeeplink(MAINNET_TOKEN_URL)).toBe(true);
       expect(mockActions.switchAccount).toHaveBeenCalledWith({ accountId: '2-mainnet', newNetwork: 'mainnet' });
-      expect(mockActions.showTokenActivity).toHaveBeenCalledWith({ slug: TRC20_USDT_MAINNET.slug });
+      expect(mockActions.showTokenActivity).toHaveBeenCalledWith({ tokenId: TRC20_USDT_MAINNET.tokenId });
     });
 
     it('keeps the current wallet when no wallet of the network has the token chain', async () => {
       setAccounts({ '1-mainnet': TON_WALLET }, '1-mainnet');
 
       expect(await processSelfDeeplink(MAINNET_TOKEN_URL)).toBe(true);
-      expect(mockActions.showTokenActivity).toHaveBeenCalledWith({ slug: TRC20_USDT_MAINNET.slug });
+      expect(mockActions.showTokenActivity).toHaveBeenCalledWith({ tokenId: TRC20_USDT_MAINNET.tokenId });
       expect(mockActions.switchAccount).not.toHaveBeenCalled();
       expect(mockActions.openTemporaryViewAccount).not.toHaveBeenCalled();
     });
@@ -1095,7 +1315,7 @@ describe('processSelfDeeplink', () => {
 
       expect(await processSelfDeeplink(TESTNET_TOKEN_URL)).toBe(true);
       expect(mockActions.switchAccount).toHaveBeenCalledWith({ accountId: '2-testnet', newNetwork: 'testnet' });
-      expect(mockActions.showTokenActivity).toHaveBeenCalledWith({ slug: TRC20_USDT_TESTNET.slug });
+      expect(mockActions.showTokenActivity).toHaveBeenCalledWith({ tokenId: TRC20_USDT_TESTNET.tokenId });
     });
 
     it('opens an account without addresses when the link network has no wallet with the token chain', async () => {
@@ -1103,7 +1323,7 @@ describe('processSelfDeeplink', () => {
       expect(mockActions.changeNetwork).toHaveBeenCalledWith({ network: 'testnet' });
       expect(mockActions.openTemporaryViewAccount).toHaveBeenCalledWith({
         addressByChain: {},
-        tokenSlug: TRC20_USDT_TESTNET.slug,
+        tokenId: TRC20_USDT_TESTNET.tokenId,
       });
       expect(mockActions.showTokenActivity).not.toHaveBeenCalled();
     });
@@ -1121,7 +1341,7 @@ describe('processSelfDeeplink', () => {
 
       it('opens the token in the current account that has the token chain', async () => {
         expect(await processSelfDeeplink(MAINNET_TOKEN_URL)).toBe(true);
-        expect(mockActions.showTokenActivity).toHaveBeenCalledWith({ slug: TRC20_USDT_MAINNET.slug });
+        expect(mockActions.showTokenActivity).toHaveBeenCalledWith({ tokenId: TRC20_USDT_MAINNET.tokenId });
         expect(mockActions.openTemporaryViewAccount).not.toHaveBeenCalled();
       });
 
@@ -1131,7 +1351,7 @@ describe('processSelfDeeplink', () => {
         expect(await processSelfDeeplink(MAINNET_TOKEN_URL)).toBe(true);
         expect(mockActions.openTemporaryViewAccount).toHaveBeenCalledWith({
           addressByChain: {},
-          tokenSlug: TRC20_USDT_MAINNET.slug,
+          tokenId: TRC20_USDT_MAINNET.tokenId,
         });
         expect(mockActions.switchAccount).not.toHaveBeenCalled();
       });
@@ -1146,7 +1366,7 @@ describe('processSelfDeeplink', () => {
       expect(mockActions.startTransfer).toHaveBeenCalledWith(
         expect.objectContaining({
           toAddress: TEST_TON_ADDRESS,
-          tokenSlug: TONCOIN.slug,
+          tokenId: TONCOIN.tokenId,
           amount: 1n,
         }),
       );
@@ -1159,7 +1379,7 @@ describe('processSelfDeeplink', () => {
       expect(mockActions.startTransfer).toHaveBeenCalledWith(
         expect.objectContaining({
           toAddress: TEST_TON_ADDRESS,
-          tokenSlug: TONCOIN.slug,
+          tokenId: TONCOIN.tokenId,
           amount: 5n,
           comment: 'Hello',
         }),
@@ -1177,10 +1397,12 @@ describe('processSelfDeeplink', () => {
       expect(mockActions.startTransfer).toHaveBeenCalledWith(
         expect.objectContaining({
           toAddress: TEST_TON_ADDRESS,
-          tokenSlug: TONCOIN.slug,
+          tokenId: TONCOIN.tokenId,
           amount: 1_000_000_000n,
         }),
       );
+      // The off-ramp knows these codes itself, so the link needs no aliases from the database
+      expect(loadLegacyTokenAliases).not.toHaveBeenCalled();
     });
   });
 
@@ -1201,7 +1423,7 @@ describe('processSelfDeeplink', () => {
       expect(mockActions.startTransfer).toHaveBeenCalledWith(
         expect.objectContaining({
           toAddress: TEST_TON_ADDRESS,
-          tokenSlug: TONCOIN.slug,
+          tokenId: TONCOIN.tokenId,
           amount: 1n,
           comment: TEST_COMMENT,
         }),
@@ -1315,7 +1537,7 @@ describe('processDeeplink TRON deeplinks', () => {
         url: `tron:${TEST_TRON_ADDRESS}?amount=77`,
         expected: {
           toAddress: TEST_TRON_ADDRESS,
-          tokenSlug: TRX.slug,
+          tokenId: TRX.tokenId,
           amount: TEST_TRON_AMOUNT_77,
         },
       },
@@ -1324,7 +1546,7 @@ describe('processDeeplink TRON deeplinks', () => {
         url: `tron:${TEST_TRON_ADDRESS}`,
         expected: {
           toAddress: TEST_TRON_ADDRESS,
-          tokenSlug: TRX.slug,
+          tokenId: TRX.tokenId,
         },
       },
       {
@@ -1332,7 +1554,7 @@ describe('processDeeplink TRON deeplinks', () => {
         url: `tron:${TEST_TRON_ADDRESS}?amount=0`,
         expected: {
           toAddress: TEST_TRON_ADDRESS,
-          tokenSlug: TRX.slug,
+          tokenId: TRX.tokenId,
           amount: 0n,
         },
       },
@@ -1341,7 +1563,7 @@ describe('processDeeplink TRON deeplinks', () => {
         url: `tron:${TEST_TRON_ADDRESS}?amount=1.5`,
         expected: {
           toAddress: TEST_TRON_ADDRESS,
-          tokenSlug: TRX.slug,
+          tokenId: TRX.tokenId,
           amount: 1500000n, // 1.5 TRX
         },
       },
@@ -1353,7 +1575,7 @@ describe('processDeeplink TRON deeplinks', () => {
 
       const expectedMatcher: Record<string, unknown> = {
         toAddress: expected.toAddress,
-        tokenSlug: expected.tokenSlug,
+        tokenId: expected.tokenId,
       };
 
       if ('amount' in expected) {
@@ -1373,7 +1595,7 @@ describe('processDeeplink TRON deeplinks', () => {
       expect(mockActions.showError).not.toHaveBeenCalled();
       expect(mockActions.startTransfer).toHaveBeenCalledWith(
         expect.objectContaining({
-          tokenSlug: TRX.slug,
+          tokenId: TRX.tokenId,
           amount: 1000000n,
         }),
       );
@@ -1387,7 +1609,7 @@ describe('processDeeplink TRON deeplinks', () => {
       expect(mockActions.startTransfer).toHaveBeenCalledWith(
         expect.objectContaining({
           toAddress: TEST_TON_ADDRESS,
-          tokenSlug: TONCOIN.slug,
+          tokenId: TONCOIN.tokenId,
           amount: TEST_AMOUNT,
         }),
       );
@@ -1401,7 +1623,7 @@ describe('processDeeplink TRON deeplinks', () => {
         url: `tether:${TEST_TRON_ADDRESS}?amount=100`,
         expected: {
           toAddress: TEST_TRON_ADDRESS,
-          tokenSlug: TRC20_USDT_MAINNET.slug,
+          tokenId: TRC20_USDT_MAINNET.tokenId,
           amount: 100000000n, // 100 USDT
         },
       },
@@ -1410,7 +1632,7 @@ describe('processDeeplink TRON deeplinks', () => {
         url: `tether:${TEST_TRON_ADDRESS}`,
         expected: {
           toAddress: TEST_TRON_ADDRESS,
-          tokenSlug: TRC20_USDT_MAINNET.slug,
+          tokenId: TRC20_USDT_MAINNET.tokenId,
         },
       },
       {
@@ -1418,7 +1640,7 @@ describe('processDeeplink TRON deeplinks', () => {
         url: `tether:${TEST_TRON_ADDRESS}?amount=50.5`,
         expected: {
           toAddress: TEST_TRON_ADDRESS,
-          tokenSlug: TRC20_USDT_MAINNET.slug,
+          tokenId: TRC20_USDT_MAINNET.tokenId,
           amount: 50500000n, // 50.5 USDT
         },
       },
@@ -1430,7 +1652,7 @@ describe('processDeeplink TRON deeplinks', () => {
 
       const expectedMatcher: Record<string, unknown> = {
         toAddress: expected.toAddress,
-        tokenSlug: expected.tokenSlug,
+        tokenId: expected.tokenId,
       };
 
       if ('amount' in expected) {
@@ -1452,7 +1674,7 @@ describe('processDeeplink TRON deeplinks', () => {
       expect(mockActions.startTransfer).toHaveBeenCalledWith(
         expect.objectContaining({
           toAddress: TEST_TRON_ADDRESS,
-          tokenSlug: TRC20_USDT_TESTNET.slug,
+          tokenId: TRC20_USDT_TESTNET.tokenId,
           amount: 10000000n,
         }),
       );
@@ -1488,7 +1710,7 @@ describe('processDeeplink TRON deeplinks', () => {
       expect(mockActions.showError).not.toHaveBeenCalled();
       expect(mockActions.startTransfer).toHaveBeenCalledWith(
         expect.objectContaining({
-          tokenSlug: TRC20_USDT_MAINNET.slug,
+          tokenId: TRC20_USDT_MAINNET.tokenId,
           amount: 1000000n,
         }),
       );
@@ -1702,7 +1924,7 @@ describe('processSelfDeeplink Transaction command', () => {
       const txId = '7L5W9sxhKIhl/N0aXP6CEXaBxLF6p2wRlMRkD9d2G/U=';
       const tinyIncomingTransfer = {
         kind: 'transaction',
-        slug: TONCOIN.slug,
+        tokenId: TONCOIN.tokenId,
         amount: 964669n,
         fromAddress: 'EQCeimEuQx6sEw64-4L8s3_lEEfnuw5EI-MJCcuUSjZhdsP3',
         toAddress: TEST_TON_ADDRESS,
@@ -1710,7 +1932,7 @@ describe('processSelfDeeplink Transaction command', () => {
       };
       const tokenTransfer = {
         kind: 'transaction',
-        slug: TON_USDT_MAINNET.slug,
+        tokenId: TON_USDT_MAINNET.tokenId,
         amount: -1840163920n,
         fromAddress: TEST_TON_ADDRESS,
         toAddress: 'UQAWHBhdRcIWKIdCu3ceR6lFhAtE8_Ycx6ODKY_iyNMGIVcQ',
@@ -1848,7 +2070,7 @@ describe('View-only mode deeplink blocking', () => {
       `mtw://send/ton:${TEST_TON_ADDRESS}?amount=1250000000&text=Hello`, getGlobal(),
     );
     expect(params).toMatchObject({
-      tokenSlug: TONCOIN.slug, toAddress: TEST_TON_ADDRESS, amount: 1250000000n, comment: 'Hello',
+      tokenId: TONCOIN.tokenId, toAddress: TEST_TON_ADDRESS, amount: 1250000000n, comment: 'Hello',
     });
     expect(params).not.toHaveProperty('error');
     expect(mockActions.startTransfer).not.toHaveBeenCalled();
@@ -1914,6 +2136,20 @@ describe('View-only mode deeplink blocking', () => {
       expect(mockActions.showError).not.toHaveBeenCalled();
       expect(mockActions.switchToFutures).toHaveBeenCalled();
       expect(mockActions.openFuturesMarket).toHaveBeenCalledWith({ assetId: 'hyperliquid:hl:BTC' });
+    });
+
+    it('opens Wallet Versions of a saved view wallet but not of a temporary one', async () => {
+      const version = { version: 'W5', address: TEST_TON_ADDRESS } as ApiWalletWithVersionInfo;
+      mockGlobal.walletVersions = { byId: { 'test-account-id': [version] } };
+
+      expect(await processSelfDeeplink('mtw://settings/wallet-versions')).toBe(true);
+      expect(mockActions.openSettingsWithState).toHaveBeenCalledWith({ state: SettingsState.WalletVersions });
+
+      mockActions.openSettingsWithState.mockClear();
+      mockGlobal.accounts!.byId['test-account-id'].isTemporary = true;
+
+      expect(await processSelfDeeplink('mtw://settings/wallet-versions')).toBe(false);
+      expect(mockActions.openSettingsWithState).not.toHaveBeenCalled();
     });
   });
 

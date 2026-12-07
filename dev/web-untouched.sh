@@ -31,7 +31,7 @@ for path in $changed; do
   fi
 
   case "$path" in
-    mobile/*|docs/*|.agents/*|.claude/*|.codex/*|.cursor/*|.milkignore) ;;
+    mobile/*|docs/*|tests/skills/*|.agents/*|.claude/*|.codex/*|.cursor/*|.milkignore) ;;
     # `test:signing-schedule` parses the iOS signing workflows, and the web jobs are defined here
     .github/*) [ "$scope" = netlify ] || exit 1 ;;
     */*) exit 1 ;;

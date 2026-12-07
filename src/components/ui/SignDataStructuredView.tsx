@@ -87,6 +87,10 @@ export function SignDataFieldRow({
   );
 }
 
+export function SignDataHint({ children }: SignDataLabelProps) {
+  return <span className={styles.hint}>{children}</span>;
+}
+
 export { styles as signDataStructuredStyles };
 
 export default memo(SignDataStructuredBlock);

@@ -44,13 +44,13 @@ public class TokenVC: ActivityListViewController, SharedBottomToolbarContentProv
     private var accountContext: AccountContext { $account }
     private var isLpToken: Bool { token.type == .lp_token }
     private var currentToken: ApiToken {
-        TokenStore.getToken(slug: token.slug) ?? token
+        TokenStore.getToken(tokenId: token.tokenId) ?? token
     }
     private var areTradeActionsAvailable: Bool {
         account.supportsSwap && !isLpToken
     }
     private var hasSellableBalance: Bool {
-        ($account.balances[token.slug] ?? 0) > 0
+        ($account.balances[token.tokenId] ?? 0) > 0
     }
     private lazy var hasBalance = hasSellableBalance
     private var canReceiveToken: Bool {
@@ -175,6 +175,9 @@ public class TokenVC: ActivityListViewController, SharedBottomToolbarContentProv
 
     private let chartCustomSectionID = "chart"
     private var chartCustomSectionDescriptor: CustomSectionDescriptor?
+    /// The banners of the long operations that move the token, which the chart's cell shows above the chart, so the
+    /// sections stay the same as they come and go
+    private var operationBanners: [OperationDisplayData] = []
 
     private let infoCustomSectionID = "info"
     private lazy var tokenInfoModel = TokenInfoModel(state: tokenVM.tokenInfoState, hasBalance: hasBalance)
@@ -216,7 +219,7 @@ public class TokenVC: ActivityListViewController, SharedBottomToolbarContentProv
             canReceive: account.supportsReceive,
             canSend: account.supportsSend,
             canTrade: areTradeActionsAvailable,
-            canEarn: accountContext.isEarnAvailable(forTokenSlug: token.slug)
+            canEarn: accountContext.isEarnAvailable(forTokenId: token.tokenId)
         )
     }
 
@@ -231,6 +234,22 @@ public class TokenVC: ActivityListViewController, SharedBottomToolbarContentProv
         if let cell = visibleCustomSectionCell(id: chartCustomSectionID) as? TokenChartCell {
             configureChartCustomSection(cell: cell)
         }
+    }
+
+    /// Of the operations that move the token, as the wallet's home shows them: the newest in progress and the newest that
+    /// stopped
+    private func renderOperationBanners() {
+        let accountId = accountContext.accountId
+        let tokenId = token.tokenId
+        OperationsStore.shared.load(accountId: accountId)
+        let banners = OperationsPresentation.shared.makeBanners(accountId: accountId) {
+            OperationDisplayAdapter.movesToken($0, tokenId: tokenId)
+        }
+        guard banners != operationBanners else { return }
+        operationBanners = banners
+        guard let cell = visibleCustomSectionCell(id: chartCustomSectionID) as? TokenChartCell,
+              cell.configure(banners: banners) else { return }
+        updateCustomSectionHeight(id: chartCustomSectionID)
     }
 
     private func updateActivities(animated: Bool) {
@@ -328,7 +347,7 @@ public class TokenVC: ActivityListViewController, SharedBottomToolbarContentProv
             token: token,
             sendAvailable: account.supportsSend,
             swapAvailable: areTradeActionsAvailable,
-            earnAvailable: accountContext.isEarnAvailable(forTokenSlug: token.slug)
+            earnAvailable: accountContext.isEarnAvailable(forTokenId: token.tokenId)
         )
     }
     private func configureChartCustomSection(cell: TokenChartCell) {
@@ -338,6 +357,7 @@ public class TokenVC: ActivityListViewController, SharedBottomToolbarContentProv
             updateCustomSectionHeight(id: chartCustomSectionID)
         })
         registerRangeGestureDependencies(for: cell)
+        cell.configure(banners: operationBanners)
         cell.configure(
             token: token,
             showsTokenIcon: !hasBalance,
@@ -484,6 +504,7 @@ public class TokenVC: ActivityListViewController, SharedBottomToolbarContentProv
         expandableContentView.configure(token: currentToken)
         updateHeroVisibility()
         updateTradeActions()
+        observe { [weak self] in self?.renderOperationBanners() }
     }
 
     public override func viewWillAppear(_ animated: Bool) {
@@ -692,7 +713,7 @@ public class TokenVC: ActivityListViewController, SharedBottomToolbarContentProv
             presentTokenTrade(isBuying: false)
         case SharedToolbarActionID.receive:
             guard canReceiveToken else { return }
-            AppActions.showReceive(accountContext: accountContext, chain: currentToken.chain, buyingToken: currentToken.slug)
+            AppActions.showReceive(accountContext: accountContext, chain: currentToken.chain, buyingToken: currentToken.tokenId)
         default:
             break
         }
@@ -751,7 +772,7 @@ public class TokenVC: ActivityListViewController, SharedBottomToolbarContentProv
             if let tokenAddress = token.tokenAddress?.nilIfEmpty {
                 url = url.appendingPathComponent(token.chain.rawValue).appendingPathComponent(tokenAddress)
             } else {
-                url = url.appendingPathComponent(token.slug)
+                url = url.appendingPathComponent(token.tokenId)
             }
             AppActions.copyString(url.absoluteString, toastMessage: lang("Link Copied"))
         }

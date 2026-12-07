@@ -35,37 +35,66 @@ public struct PerpsOrderReviewDisplayData {
             case .close: lang("Close Position")
             }
         }
+
+        /// What the operation has set out to do with `position`, as the web app's toast says it
+        func startedTitle(position: String) -> String {
+            switch self {
+            case .open: L10n.perpsToastOpening(position: position)
+            case .increase: L10n.perpsToastIncreasing(position: position)
+            case .reduce: L10n.perpsToastReducing(position: position)
+            case .close: L10n.perpsToastClosing(position: position)
+            }
+        }
+
+        /// What the operation did, as its receipt titles it
+        public var completedTitle: String {
+            switch self {
+            case .open: lang("Position Opened")
+            case .increase: lang("Position Increased")
+            case .reduce: lang("Position Reduced")
+            case .close: lang("Position Closed")
+            }
+        }
     }
     public enum Status: Equatable {
         case ready
         case loading
         case unavailable(String)
+        case positionChanged
     }
 
     public var mode: Mode = .open
-    public var positionID: String?
     public var token: ApiToken
     public var direction: PerpsTradeDirection
     public var leverage: Int
     public var margin: BaseCurrencyAmount
-    public var isEstimated = false
+    var summaryTone: PerpsValue.Tone {
+        mode.operation == .close ? .init(signOf: margin.amount) : .neutral
+    }
     public var positionSize: String
     public var price: String
+    /// How far the order may fill from `price`, as a fraction of it. Nil for an order the review doesn't bound.
+    public var slippage: Double?
     public var liquidationPrice: String?
     public var paymentAmount: String
-    /// Estimated total fee; nil while the venue reports fees only at execution.
-    public var fee: String?
-    public var feeRows: [PerpsFeeRow] = []
+    public var paymentHint: String?
     public var remainingCollateral: String?
     public var status: Status = .ready
-    public var notice: String?
+    public var arePricesUpdated = false
     /// Set when the order also changes the whole Hyperliquid account.
     public var accountNotice: String?
     public var paymentToken: ApiToken
 
+    /// What the order has set out to do, such as "Closing BTC Long 10x": the toast after the passcode says no more,
+    /// as the order is still under way and its banners follow it to the end
+    public var startedTitle: String {
+        let position = L10n.perpsFeedbackPosition(leverage: "\(leverage)x", direction: lang(direction == .long ? "Long" : "Short"), asset: token.symbol)
+        return mode.startedTitle(position: position)
+    }
+
     public init(token: ApiToken, direction: PerpsTradeDirection, leverage: Int,
                 margin: BaseCurrencyAmount, positionSize: String, price: String, liquidationPrice: String?,
-                paymentAmount: String, fee: String?, paymentToken: ApiToken) {
+                paymentAmount: String, paymentToken: ApiToken) {
         self.token = token
         self.direction = direction
         self.leverage = leverage
@@ -74,7 +103,6 @@ public struct PerpsOrderReviewDisplayData {
         self.price = price
         self.liquidationPrice = liquidationPrice
         self.paymentAmount = paymentAmount
-        self.fee = fee
         self.paymentToken = paymentToken
     }
 }

@@ -1,4 +1,3 @@
-import type { TeactNode } from '../../lib/teact/teact';
 import React, {
   memo, useEffect, useRef, useState,
 } from '../../lib/teact/teact';
@@ -11,6 +10,7 @@ import type { AgentMessage } from '../../global/types';
 import { MediaType } from '../../global/types';
 
 import buildClassName from '../../util/buildClassName';
+import { toNativeDigits } from '../../util/nativeDigits';
 import { getAgentNewsPostKey, getIsAgentNewsCardFlying, waitForAgentNewsCardLanding } from './agentNewsCardFlight';
 import { formatAgentDigestHeadlines, formatAgentNewsPostTime } from './agentNewsFeedItems';
 import { buildAgentNewsPictures, getAgentNewsPictureId } from './agentNewsPictures';
@@ -20,17 +20,19 @@ import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
 
 import AgentMessageControls from './AgentMessageControls';
-import AgentNewsBubble from './AgentNewsBubble';
 import AgentNewsDigestHeadlines from './AgentNewsDigestHeadlines';
-import AgentNewsIcon from './AgentNewsIcon';
+import AgentNewsPostContent from './AgentNewsPostContent';
 
 import bubbleStyles from '../agent/MessageBubble.module.scss';
 import styles from './AgentNews.module.scss';
+import streamStyles from './AgentNewsStream.module.scss';
 
 type OwnProps = {
   message: AgentMessage;
   /** The language the discussion opened the news in, which its shared link names */
   locale?: AgentNewsFeedLocaleV2;
+  /** The discussion's avatar, as the feed's post shows it, which a news item's post takes */
+  avatar?: { seed: string; emoji: string };
   isDisabled: boolean;
   shouldShowFollowups: boolean;
   /** The chat failed to load, so no placeholders wait for the post's suggestions */
@@ -54,16 +56,16 @@ const FOLLOWUP_PLACEHOLDER_DELAY = 1000;
 const FOLLOWUP_WAIT_TIMEOUT = 25000;
 
 /**
- * The news a chat discusses, posted at its start as the feed's card of it, under a "News" line and with the
- * suggestions in place of the card's "Discuss" strip, as on mobile. A digest's discussion starts with the digest's
- * post in the same way: its title over its headlines, listed as on its card, under the digest's name and time,
- * without a picture of its own.
+ * The news a chat discusses, posted at its start as the feed's post, the way Threads opens a post, with the
+ * suggestions in place of the post's Discuss. A digest's discussion starts with the digest's post in the same way: its
+ * title and count of news over its headlines, listed as on its post in the feed, without a picture of its own.
  */
 function AgentNewsPost({
   news,
   digest,
   message,
   locale,
+  avatar,
   isDisabled,
   shouldShowFollowups,
   hasLoadFailed = false,
@@ -101,11 +103,6 @@ function AgentNewsPost({
   // flight or, as from a digest's headline, without one; a post from the history has them already
   const hadFollowupsAtMountRef = useRef(areFollowupsShown && Boolean(message.followups?.length));
   const body = news && (news.body || news.excerpt);
-  // Suggestions and the placeholders that stand in for them hang from the post, which has no tail over them while they
-  // show, as an answer does and as on iOS
-  const bubbleClassName = areFollowupsShown && (Boolean(message.followups?.length) || isLoadingFollowups)
-    ? bubbleStyles.tailless
-    : undefined;
 
   // The viewer shows the post's picture alone
   const handleImageClick = useLastCallback(() => {
@@ -127,60 +124,61 @@ function AgentNewsPost({
     return waitForAgentNewsCardLanding(postKey, () => setIsCardLanded(true));
   }, [postKey, isCardLanded]);
 
-  function renderNewsBubble(newsCard: AgentThreadNewsCardV2) {
+  function renderNewsPost(newsCard: AgentThreadNewsCardV2) {
     return (
-      <AgentNewsBubble
+      <AgentNewsPostContent
         news={{ ...newsCard, body }}
         locale={locale}
-        // The foot tells when the news was published, with its date unless it is today's; the menu dates the post
+        // The time tells when the news was published, with its date unless it is today's; the menu dates the post
         // message, as on mobile
         time={formatAgentNewsPostTime(lang.code ?? 'en', newsCard.publishedAt)}
         timeDateTime={newsCard.publishedAt}
         menuTimestamp={message.timestamp}
         pictureId={getAgentNewsPictureId('post', newsCard.eventId)}
-        className={bubbleClassName}
-        header={renderHeader(lang('News'))}
+        avatar={avatar}
         onOpenPicture={handleImageClick}
       />
     );
   }
 
-  // The digest's day ends at its foot and in its header, which tells the time as the feed's cards do
-  function renderDigestBubble({
+  // The digest's day ends at the time beside its avatar, as the feed's posts tell it
+  function renderDigestPost({
     id, windowEnd, top, total,
   }: AgentThreadDigestCardV2) {
     return (
-      <AgentNewsBubble
+      <AgentNewsPostContent
         // The headlines are copied one per line
         news={{
           headline: lang('$agent_digest_title'),
           body: formatAgentDigestHeadlines(top),
         }}
         content={(
-          <AgentNewsDigestHeadlines
-            digestId={id}
-            headlines={top}
-            remainder={total - top.length}
-            time={windowEnd}
-            isInText
-            onOpen={handleDigestNewsOpen}
-          />
+          <>
+            <div className={streamStyles.digestHeader}>
+              <h3 className={buildClassName(streamStyles.headline, streamStyles.digestTitle)}>
+                {lang('$agent_digest_title')}
+              </h3>
+              <div className={streamStyles.digestMeta}>
+                {lang('$agent_digest_meta', { count: toNativeDigits(String(total)) }, undefined, total)}
+              </div>
+            </div>
+            <div className={streamStyles.digestBox}>
+              <AgentNewsDigestHeadlines
+                digestId={id}
+                headlines={top}
+                remainder={total - top.length}
+                time={windowEnd}
+                isInText
+                hasNoNewsBelow
+                onOpen={handleDigestNewsOpen}
+              />
+            </div>
+          </>
         )}
         time={formatAgentNewsPostTime(lang.code ?? 'en', windowEnd)}
         timeDateTime={windowEnd}
         menuTimestamp={message.timestamp}
-        className={bubbleClassName}
-        header={renderHeader(lang('News'))}
       />
-    );
-  }
-
-  function renderHeader(text: TeactNode) {
-    return (
-      <div className={styles.postHeader}>
-        <AgentNewsIcon className={styles.postIcon} />
-        {text}
-      </div>
     );
   }
 
@@ -193,7 +191,7 @@ function AgentNewsPost({
       data-agent-digest-post-id={digest?.id}
     >
       <div className={styles.postColumn}>
-        {news ? renderNewsBubble(news) : renderDigestBubble(digest)}
+        {news ? renderNewsPost(news) : renderDigestPost(digest)}
         <AgentMessageControls
           followups={message.followups}
           isLoadingFollowups={isLoadingFollowups}

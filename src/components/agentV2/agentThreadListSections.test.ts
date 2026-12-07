@@ -1,7 +1,12 @@
 import type { AgentThreadListItemV2 } from '../../api/agentV2/protocol/types';
 import type { LangFn } from '../../hooks/useLang';
 
-import { buildAgentThreadListSections, mergeAgentThreadListRefresh } from './agentThreadListSections';
+import {
+  buildAgentThreadListSections,
+  compareAgentThreadListItems,
+  getAgentThreadTitle,
+  mergeAgentThreadListRefresh,
+} from './agentThreadListSections';
 
 const lang = Object.assign((key: string) => key, { code: 'en' as const }) as LangFn;
 // Wednesday, October 21, 2026, in the local time zone like the list itself
@@ -25,6 +30,34 @@ describe('buildAgentThreadListSections', () => {
       ['Monday', ['monday']],
       [expect.stringMatching(/^October 10/), ['older']],
     ]);
+  });
+});
+
+describe('compareAgentThreadListItems', () => {
+  it('orders pinned chats first, then every chat by its latest activity, newest first', () => {
+    const items = [
+      item('older', new Date(2026, 9, 10, 9, 0)),
+      item('pinned-early', new Date(2026, 8, 1, 12, 0), true),
+      item('newest', new Date(2026, 9, 21, 14, 0)),
+      item('pinned-late', new Date(2026, 9, 20, 12, 0), true),
+      item('same-day-earlier', new Date(2026, 9, 21, 9, 0)),
+    ];
+
+    expect([...items].sort(compareAgentThreadListItems).map(({ thread }) => thread.id)).toEqual([
+      'pinned-late', 'pinned-early', 'newest', 'same-day-earlier', 'older',
+    ]);
+  });
+});
+
+describe('getAgentThreadTitle', () => {
+  it('names a chat by its title, then by its preview, then as a new chat', () => {
+    const titled = item('titled', new Date(NOW));
+    titled.thread.title = 'Staking';
+    const previewed = { ...item('previewed', new Date(NOW)), preview: 'What is TON?' };
+
+    expect(getAgentThreadTitle(lang, { ...titled, preview: 'What is TON?' })).toBe('Staking');
+    expect(getAgentThreadTitle(lang, previewed)).toBe('What is TON?');
+    expect(getAgentThreadTitle(lang, item('empty', new Date(NOW)))).toBe('New Chat');
   });
 });
 

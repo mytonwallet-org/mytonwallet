@@ -139,7 +139,7 @@ struct HiddenNftStorageTests {
             comment: nil,
             encryptedComment: nil,
             fee: 0,
-            slug: "toncoin",
+            tokenId: "ton:native",
             isIncoming: isIncoming,
             normalizedAddress: nil,
             type: type,

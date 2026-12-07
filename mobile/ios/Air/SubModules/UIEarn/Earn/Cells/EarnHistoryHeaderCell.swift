@@ -73,7 +73,7 @@ final class EarnHistoryHeaderCell: UICollectionViewCell {
             return
         }
 
-        earnedLabel.text = "\(lang("Earned")): \(earnedAmount.formatted(.defaultAdaptive))"
+        earnedLabel.text = "\(lang("Earned")): \(earnedAmount.formatted(.defaultAdaptive, roundHalfUp: false))"
         earnedContainer.isHidden = false
         earnedContainer.resetReveal()
     }

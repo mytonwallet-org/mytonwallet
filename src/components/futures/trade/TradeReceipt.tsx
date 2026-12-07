@@ -2,13 +2,14 @@ import React, { memo, useEffect, useMemo } from '../../../lib/teact/teact';
 import { getActions, withGlobal } from '../../../global';
 
 import type { ApiPerpsFill, ApiPerpsMarketAsset, ApiPerpsOperation } from '../../../api/types';
-import type { PerpsOperationReceipt, PerpsTradeState } from '../../../global/types';
+import type { PerpsCurrency, PerpsOperationReceipt, PerpsTradeState } from '../../../global/types';
 
 import { findPerpsOperationFill } from '../../../global/helpers/perps';
 import {
   selectCurrentAccountPerps,
   selectCurrentAccountPerpsOperation,
   selectCurrentAccountState,
+  selectPerpsCurrency,
 } from '../../../global/selectors';
 import { buildOperationReceipt } from '../helpers/perpsReceipt';
 
@@ -28,10 +29,11 @@ interface StateProps {
   receipt?: PerpsOperationReceipt;
   fills?: ApiPerpsFill[];
   snapshotTimestamp?: number;
+  currency: PerpsCurrency;
 }
 
 function TradeReceipt({
-  trade, asset, operation, receipt, fills, snapshotTimestamp,
+  trade, asset, operation, receipt, fills, snapshotTimestamp, currency,
 }: OwnProps & StateProps) {
   const {
     cancelPerpsTrade, loadPerpsReceiptDetails, setPerpsTradeStep,
@@ -69,6 +71,7 @@ function TradeReceipt({
     <Receipt
       data={data}
       asset={asset}
+      currency={currency}
       isExpanded={isExpanded}
       onDetailsClick={expand}
       onStatusClick={handleStatusClick}
@@ -86,5 +89,6 @@ export default memo(withGlobal<OwnProps>((global, { trade }): StateProps => {
     receipt: trade.operationId ? accountState?.perpsReceipts?.[trade.operationId] : undefined,
     fills: accountPerps?.history?.fills,
     snapshotTimestamp: accountPerps?.snapshot?.timestamp,
+    currency: selectPerpsCurrency(global),
   };
 })(TradeReceipt));

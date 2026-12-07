@@ -25,13 +25,13 @@ const selectAccountStakingStatesByPoolMemoizedFor = withCache((accountId: string
   (stakingStates: ApiStakingState[]) => buildCollectionByKey(stakingStates, 'pool'),
 ));
 
-/** Keyed by pool because a pool holds one position, while TON's slug is shared by liquid and nominators. */
+/** Keyed by pool because a pool holds one position, while TON's tokenId is shared by liquid and nominators. */
 export function selectAccountStakingStatesByPool(global: GlobalState, accountId: string) {
   return selectAccountStakingStatesByPoolMemoizedFor(accountId)(selectAccountStakingStates(global, accountId));
 }
 
-export function selectAccountStakingStateForToken(global: GlobalState, accountId: string, tokenSlug: string) {
-  return pickStakingStateForToken(selectAccountStakingStates(global, accountId), tokenSlug);
+export function selectAccountStakingStateForToken(global: GlobalState, accountId: string, tokenId: string) {
+  return pickStakingStateForToken(selectAccountStakingStates(global, accountId), tokenId);
 }
 
 export function selectAccountStakingState(global: GlobalState, accountId: string): ApiStakingState {
@@ -47,13 +47,13 @@ export function selectAccountStakingState(global: GlobalState, accountId: string
 export function selectAccountStakingHistory(global: GlobalState, accountId: string) {
   const accountState = selectAccountState(global, accountId);
   const stakingState = selectAccountStakingState(global, accountId);
-  return stakingState.tokenSlug === TONCOIN.slug ? accountState?.stakingHistory : undefined;
+  return stakingState.tokenId === TONCOIN.tokenId ? accountState?.stakingHistory : undefined;
 }
 
 export function selectAccountStakingTotalProfit(global: GlobalState, accountId: string) {
   const accountState = selectAccountState(global, accountId);
   const stakingState = selectAccountStakingState(global, accountId);
-  return (stakingState.tokenSlug === TONCOIN.slug ? accountState?.staking?.totalProfit : undefined) ?? 0n;
+  return (stakingState.tokenId === TONCOIN.tokenId ? accountState?.staking?.totalProfit : undefined) ?? 0n;
 }
 
 export function selectIsStakingDisabled(global: GlobalState) {

@@ -1,7 +1,7 @@
 import type { ApiChain } from '../../../../api/types';
 
 import { CHAIN_ORDER, getChainConfig } from '../../../../util/chain';
-import { getOnRampProvider } from './onRamp';
+import { getOnRampProvider, getRampProviderDocuments } from './onRamp';
 
 const NON_RUBLE_CHAINS = CHAIN_ORDER.filter((chain) => !getChainConfig(chain).canBuyWithCardInRussia);
 
@@ -19,5 +19,16 @@ describe('getOnRampProvider', () => {
   test.each(CHAIN_ORDER)('routes non-RUB currencies to Moonpay on %s', (chain: ApiChain) => {
     expect(getOnRampProvider(chain, 'USD')).toBe('moonpay');
     expect(getOnRampProvider(chain, 'EUR')).toBe('moonpay');
+  });
+});
+
+describe('getRampProviderDocuments', () => {
+  test('opens the ruble provider documents in Russian for a Russian interface only', () => {
+    expect(getRampProviderDocuments('avanchange', 'ru').termsOfUseUrl)
+      .toBe('https://avanchange.com/ru/pages/terms.html');
+    expect(getRampProviderDocuments('avanchange', 'uk').privacyPolicyUrl)
+      .toBe('https://avanchange.com/en/pages/privacy.html');
+    expect(getRampProviderDocuments('avanchange').amlKycPolicyUrl)
+      .toBe('https://avanchange.com/en/pages/aml-kyc.html');
   });
 });

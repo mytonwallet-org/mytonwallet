@@ -9,7 +9,7 @@ public enum TokenSearchMetadata {
             (token.name, .alias, .text),
             (token.localizedName, .alias, .text),
             (token.symbol, .symbol, .text),
-            (token.slug, .identifier, .exact),
+            (token.tokenId, .identifier, .exact),
             (token.tokenAddress, .address, .exact),
             (token.label, .alias, .text),
             (token.chain.title, .keyword, .text),
@@ -25,16 +25,16 @@ public enum TokenSearchMetadata {
     }
 
     public static func matchingTokens(_ query: String, tokens: [ApiToken]) -> [ApiToken] {
-        let bySlug = Dictionary(tokens.map { ($0.slug, $0) }, uniquingKeysWith: { first, _ in first })
-        let documents = bySlug.values.map { token in
+        let byTokenId = Dictionary(tokens.map { ($0.tokenId, $0) }, uniquingKeysWith: { first, _ in first })
+        let documents = byTokenId.values.map { token in
             SearchDocument(
-                id: SearchEntityID(token.slug),
+                id: SearchEntityID(token.tokenId),
                 kind: token.isRwaStock ? .stock : .token,
                 fields: fields(for: token),
                 signals: SearchSignals(traits: token.isPopular == true ? [.popular] : [])
             )
         }
         return UniversalSearchEngine().search(query, in: UniversalSearchIndex(documents: documents))
-            .compactMap { bySlug[$0.document.id.rawValue] }
+            .compactMap { byTokenId[$0.document.id.rawValue] }
     }
 }

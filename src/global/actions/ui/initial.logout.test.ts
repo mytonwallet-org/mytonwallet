@@ -27,8 +27,8 @@ function makeGlobal() {
   return {
     currentAccountId: MAIN,
     accounts: { byId: { [MAIN]: { type: 'mnemonic' }, [TEST]: { type: 'mnemonic', title: 'Existing testnet' } } },
-    byAccountId: { [MAIN]: {}, [TEST]: { currentTokenSlug: 'testnet-token' } },
-    settings: { isTestnet: false, byAccountId: { [MAIN]: {}, [TEST]: { pinnedSlugs: ['testnet-token'] } } },
+    byAccountId: { [MAIN]: {}, [TEST]: { currentTokenId: 'testnet-token' } },
+    settings: { isTestnet: false, byAccountId: { [MAIN]: {}, [TEST]: { pinnedItemIds: ['testnet-token'] } } },
   } as unknown as GlobalState;
 }
 
@@ -59,8 +59,8 @@ it.each(['account', 'network'])('removing %s on mainnet preserves the existing o
   expect(callApiWithThrow).not.toHaveBeenCalledWith('resetAccounts');
   expect(enclave.reset).not.toHaveBeenCalled();
   expect(getGlobal().accounts!.byId).toEqual({ [TEST]: { type: 'mnemonic', title: 'Existing testnet' } });
-  expect(getGlobal().byAccountId[TEST].currentTokenSlug).toBe('testnet-token');
-  expect(getGlobal().settings.byAccountId[TEST]?.pinnedSlugs).toEqual(['testnet-token']);
+  expect(getGlobal().byAccountId[TEST].currentTokenId).toBe('testnet-token');
+  expect(getGlobal().settings.byAccountId[TEST]?.pinnedItemIds).toEqual(['testnet-token']);
   expect(actions.switchAccount).toHaveBeenCalledWith({ accountId: TEST, newNetwork: 'testnet' });
   expect(localStorage.getItem('mytonwallet-agent-last-thread')).toBe('old-thread');
   expect(localStorage.getItem('mytonwallet-agent-thread-read-state')).toBe('old-state');

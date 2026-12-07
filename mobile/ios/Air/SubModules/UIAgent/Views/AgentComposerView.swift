@@ -20,12 +20,12 @@ enum AgentComposerMetrics {
     static let actionSeparationDamping: CGFloat = 0.72
     /// The design's send button inside the field once it has text: a 40 × 32 capsule at the field's trailing end,
     /// 8 pt from its edge and its bottom, with 12 pt before it for the text
-    static let sendButtonSize = CGSize(width: 40, height: 32)
+    static let sendButtonSize = AgentVoiceRecordingMetrics.fieldButtonSize
     static let sendButtonInset: CGFloat = 8
     static let sendButtonSpacing: CGFloat = 12
     /// The microphone inside the field, as in Claude's app: as tall as the send button and as far from the field's end
     /// and bottom, it steps aside for the send button or Stop, keeping this gap before it
-    static let fieldMicrophoneSize: CGFloat = 32
+    static let fieldMicrophoneSize = AgentVoiceRecordingMetrics.fieldButtonSize.height
     static let fieldMicrophoneSpacing: CGFloat = 8
     static var fieldMicrophoneShift: CGFloat { sendButtonSize.width + fieldMicrophoneSpacing }
     /// The room the text leaves at the field's end for the microphone
@@ -81,7 +81,7 @@ enum AgentComposerMetrics {
     /// `makeTelegramCurve` for a property animator
     @MainActor
     static func makeTelegramCubicTiming() -> UICubicTimingParameters {
-        UICubicTimingParameters(controlPoint1: CGPoint(x: 0.38, y: 0.7), controlPoint2: CGPoint(x: 0.125, y: 1))
+        AgentVoiceRecordingMetrics.makeTelegramCubicTiming()
     }
 }
 
@@ -168,6 +168,15 @@ final class AgentComposerView: UIView {
     private let actionContentView = UIView()
     private let supportGlyphView = UIImageView(image: AgentComposerView.supportImage)
     private let supportButton = UIButton(type: .system)
+    /// The leading circle that attaches pictures and videos in a chat support has
+    private let attachGlassView = WGlassView(cornerRadius: nil)
+    private let attachGlyphView = UIImageView(image: UIImage(
+        systemName: "paperclip",
+        withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .medium)
+    ))
+    private let attachButton = UIButton(type: .system)
+    /// The files the next message takes, over the field
+    private let pendingAttachmentsView = AgentPendingAttachmentsView()
     /// The cross the headset turns into for a host's close button; see `actionGlyphSwap`
     private let closeGlyphView = UIImageView(image: UIImage.airBundle("UniversalSearchXmark").withRenderingMode(.alwaysTemplate))
     /// The send button's accent capsule inside the field, and its arrow, or Stop's square while an answer can be stopped
@@ -176,7 +185,7 @@ final class AgentComposerView: UIView {
     private var isSendDisplayed = false
     /// The microphone inside the field, its glyph and button
     private let microphoneView = UIView()
-    private let microphoneGlyphView = UIImageView(image: AgentComposerView.microphoneImage)
+    private let microphoneGlyphView = UIImageView(image: AgentVoiceRecordingMetrics.microphoneImage)
     /// A line at the top of the field, for content that keeps clear of it
     let inputTopGuide = UILayoutGuide()
     private let textView = AgentComposerTextView()
@@ -192,7 +201,6 @@ final class AgentComposerView: UIView {
     private let dictationTouchView = AgentDictationTouchView()
     private let dismissPanGestureRecognizer = UIPanGestureRecognizer()
     private let microphoneGestureRecognizer = UILongPressGestureRecognizer()
-    private var microphoneTouchOrigin = CGPoint.zero
     private var dictationState = AgentDictationState()
     private var isSendEnabled = false
     /// A chat's field keeps Send in place, quiet while there is nothing to send, so the microphone beside it stays put
@@ -205,7 +213,7 @@ final class AgentComposerView: UIView {
     /// The recording's cross at the field's leading end, across the field from Send: tapped, or reached by the held
     /// microphone, it cancels the recording
     private let recordingCancelView = UIView()
-    private let recordingCancelGlyphView = UIImageView(image: AgentComposerView.recordingCancelImage)
+    private let recordingCancelGlyphView = UIImageView(image: AgentVoiceRecordingMetrics.cancelImage)
     private let recordingCancelButton = UIButton(type: .custom)
     private var isRecordingCancelDisplayed = false
     private lazy var stripLeadingConstraint = dictationStripView.leadingAnchor.constraint(
@@ -278,6 +286,35 @@ final class AgentComposerView: UIView {
     var onStop: (() -> Void)?
     /// Called by the headset in the trailing circle
     var onSupport: (() -> Void)?
+    /// Called by the leading circle, which attaches pictures and videos
+    var onAttach: (() -> Void)?
+    /// A tap on the cross of a file the next message takes
+    var onRemovePendingAttachment: ((String) -> Void)? {
+        get { pendingAttachmentsView.onRemove }
+        set { pendingAttachmentsView.onRemove = newValue }
+    }
+    /// The leading circle offers to attach pictures and videos, as support takes them; the field leaves room for it
+    var isAttachOffered = false {
+        didSet {
+            guard isAttachOffered != oldValue else { return }
+            attachGlassView.isHidden = !isAttachOffered
+            setNeedsLayout()
+            updateInputHeightIfNeeded()
+        }
+    }
+    /// The files the next message takes, which it can then send without text
+    var pendingAttachments: [AgentSupportAttachment] = [] {
+        didSet {
+            guard pendingAttachments != oldValue else { return }
+            pendingAttachmentsView.configure(attachments: pendingAttachments)
+            pendingAttachmentsView.isHidden = pendingAttachments.isEmpty
+            invalidateIntrinsicContentSize()
+            setNeedsLayout()
+            superview?.setNeedsLayout()
+            onLayoutHeightChanged?()
+            updateActionButtons()
+        }
+    }
     /// The trailing circle offers support beside the empty field, as the chat list's does once it has chats
     var isSupportOffered = false {
         didSet {
@@ -335,6 +372,17 @@ final class AgentComposerView: UIView {
         fieldFrame
     }
 
+    /// What the composer covers of the chat in this view's coordinates: the field, with the files waiting over it
+    var coveredFrame: CGRect {
+        let field = fieldFrame
+        return CGRect(
+            x: field.minX,
+            y: field.minY - pendingAttachmentsHeight,
+            width: field.width,
+            height: field.height + pendingAttachmentsHeight
+        )
+    }
+
     /// The field's current height, between the one-line minimum and the multi-line maximum
     var inputHeight: CGFloat {
         settledInputHeight
@@ -389,6 +437,12 @@ final class AgentComposerView: UIView {
     var glassScale: CGFloat = 1 {
         didSet {
             if glassScale != oldValue { layoutGlass() }
+        }
+    }
+    /// The trailing circle keeps its size through a host's morph, as when the host flies it out past the edge
+    var isActionGlassScaleKept = false {
+        didSet {
+            if isActionGlassScaleKept != oldValue { layoutGlass() }
         }
     }
 
@@ -520,8 +574,19 @@ final class AgentComposerView: UIView {
         let reserve = (AgentComposerMetrics.actionCircleSize + AgentComposerMetrics.actionCircleSpacing) * effectiveActionSeparation
             + max(0, fieldTrailingReserve)
         let height = settledInputHeight
-        let width = max(min(height, bounds.width), bounds.width - 2 * horizontalInset - reserve)
-        return getDirectionalFrame(CGRect(x: horizontalInset, y: bounds.maxY - verticalInset - height, width: width, height: height))
+        let width = max(min(height, bounds.width), bounds.width - 2 * horizontalInset - reserve - attachReserve)
+        return getDirectionalFrame(CGRect(
+            x: horizontalInset + attachReserve,
+            y: bounds.maxY - verticalInset - height,
+            width: width,
+            height: height
+        ))
+    }
+
+    /// The leading circle sits at the leading end, level with the field's bottom line
+    private var attachFrame: CGRect {
+        let size = AgentComposerMetrics.actionCircleSize
+        return getDirectionalFrame(CGRect(x: horizontalInset, y: bounds.maxY - verticalInset - size, width: size, height: size))
     }
 
     /// How far toward the trailing edge the trailing circle has flown as it goes, past the edge once gone, as the search
@@ -589,13 +654,30 @@ final class AgentComposerView: UIView {
     }
 
     override var intrinsicContentSize: CGSize {
-        CGSize(width: UIView.noIntrinsicMetric, height: settledInputHeight + 2 * verticalInset)
+        CGSize(width: UIView.noIntrinsicMetric, height: settledInputHeight + 2 * verticalInset + pendingAttachmentsHeight)
+    }
+
+    /// The pending files' row and its gap over the field
+    private var pendingAttachmentsHeight: CGFloat {
+        pendingAttachments.isEmpty ? 0 : AgentPendingAttachmentsView.height + AgentPendingAttachmentsView.spacing
+    }
+
+    /// The leading circle's room, which the field leaves while attaching is offered
+    private var attachReserve: CGFloat {
+        isAttachOffered ? AgentComposerMetrics.actionCircleSize + AgentComposerMetrics.actionCircleSpacing : 0
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         glassContainerView?.frame = bounds
         layoutGlass()
+        let field = fieldFrame
+        pendingAttachmentsView.frame = CGRect(
+            x: horizontalInset,
+            y: field.minY - AgentPendingAttachmentsView.spacing - AgentPendingAttachmentsView.height,
+            width: bounds.width - 2 * horizontalInset,
+            height: AgentPendingAttachmentsView.height
+        )
         updateInputHeightIfNeeded()
         updateDictationTouchPosition()
     }
@@ -615,6 +697,8 @@ final class AgentComposerView: UIView {
         backgroundColor = AgentComposerMetrics.composerBackgroundColor
         inputBackgroundView.applyEffect()
         actionGlassView.applyEffect()
+        attachGlassView.applyEffect()
+        attachGlyphView.tintColor = Self.idleMicrophoneColor
         textView.textColor = UIColor.label
         textView.tintColor = .tintColor
         placeholderLabel.attributedText = NSAttributedString(string: placeholder, attributes: AgentComposerMetrics.placeholderAttributes)
@@ -785,10 +869,12 @@ final class AgentComposerView: UIView {
             // Under the host's own glass: a host whose field the composer's field grows out of keeps the field's
             // content in sight while the two overlap
             if actionGlassView.superview !== target { target.insertSubview(actionGlassView, at: 0) }
+            if attachGlassView.superview !== target { target.insertSubview(attachGlassView, at: 0) }
             if inputBackgroundView.superview !== target { target.insertSubview(inputBackgroundView, at: 0) }
         } else {
             if inputBackgroundView.superview !== target { target.addSubview(inputBackgroundView) }
             if actionGlassView.superview !== target { target.addSubview(actionGlassView) }
+            if attachGlassView.superview !== target { target.addSubview(attachGlassView) }
         }
         if host == nil, let glassContainerView {
             // The touch circle stays above the glass, and so does the field's rim
@@ -855,7 +941,7 @@ final class AgentComposerView: UIView {
         microphoneView.translatesAutoresizingMaskIntoConstraints = false
         microphoneGlyphView.translatesAutoresizingMaskIntoConstraints = false
         microphoneGlyphView.contentMode = .center
-        microphoneGlyphView.tintColor = Self.fieldMicrophoneColor
+        microphoneGlyphView.tintColor = Self.idleMicrophoneColor
         closeGlyphView.translatesAutoresizingMaskIntoConstraints = false
         closeGlyphView.contentMode = .center
         closeGlyphView.tintColor = .label
@@ -930,6 +1016,18 @@ final class AgentComposerView: UIView {
         }
         glassHost.addSubview(inputBackgroundView)
         glassHost.addSubview(actionGlassView)
+        glassHost.addSubview(attachGlassView)
+        attachGlassView.isHidden = true
+        attachGlyphView.translatesAutoresizingMaskIntoConstraints = false
+        attachGlyphView.contentMode = .center
+        attachGlassView.contentView.addSubview(attachGlyphView)
+        attachButton.translatesAutoresizingMaskIntoConstraints = false
+        attachButton.accessibilityLabel = lang("$agent_support_attach")
+        attachButton.accessibilityIdentifier = "agent_attach"
+        attachButton.addTarget(self, action: #selector(attachButtonPressed), for: .touchUpInside)
+        attachGlassView.contentView.addSubview(attachButton)
+        pendingAttachmentsView.isHidden = true
+        addSubview(pendingAttachmentsView)
         dictationRimView.cornerRadius = AgentComposerMetrics.inputCornerRadius
         dictationRimView.field = inputBackgroundView
         addSubview(dictationRimView)
@@ -958,7 +1056,15 @@ final class AgentComposerView: UIView {
 
         let field = inputBackgroundView.contentView
         let action = actionGlassView.contentView
+        let attach = attachGlassView.contentView
         NSLayoutConstraint.activate([
+            attachGlyphView.centerXAnchor.constraint(equalTo: attach.centerXAnchor),
+            attachGlyphView.centerYAnchor.constraint(equalTo: attach.centerYAnchor),
+            attachButton.leadingAnchor.constraint(equalTo: attach.leadingAnchor),
+            attachButton.trailingAnchor.constraint(equalTo: attach.trailingAnchor),
+            attachButton.topAnchor.constraint(equalTo: attach.topAnchor),
+            attachButton.bottomAnchor.constraint(equalTo: attach.bottomAnchor),
+
             inputTopGuide.topAnchor.constraint(equalTo: topAnchor, constant: verticalInset),
             inputTopGuide.heightAnchor.constraint(equalToConstant: 0),
             inputTopGuide.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -1052,10 +1158,11 @@ final class AgentComposerView: UIView {
         // What the field holds, its microphone and Send among it, moves with the field in the same pass, and in the
         // same animation if any: glass in a host's container is laid out apart from the composer
         inputBackgroundView.layoutIfNeeded()
+        place(attachGlassView, frame: attachFrame.offsetBy(dx: dx, dy: dy))
         place(
             actionGlassView,
             frame: actionFrame.offsetBy(dx: dx + actionFlightOffset, dy: dy),
-            swell: actionSwapSwell,
+            scale: (isActionGlassScaleKept ? 1 : glassScale) * actionSwapSwell,
             shouldResize: true
         )
         let rimMargin = AgentFieldGlowView.rimMargin
@@ -1114,9 +1221,9 @@ final class AgentComposerView: UIView {
 
     /// `shouldResize` scales the view by its size rather than by a transform, which glass in a host's container doesn't
     /// take its shape from; its content keeps its size
-    private func place(_ view: UIView, frame: CGRect, swell: CGFloat = 1, shouldResize: Bool = false) {
+    private func place(_ view: UIView, frame: CGRect, scale: CGFloat? = nil, shouldResize: Bool = false) {
         view.transform = .identity
-        let scale = glassScale * swell
+        let scale = scale ?? glassScale
         let size = shouldResize ? CGSize(width: frame.width * scale, height: frame.height * scale) : frame.size
         view.bounds = CGRect(origin: .zero, size: size)
         view.center = CGPoint(x: frame.midX, y: frame.midY)
@@ -1132,6 +1239,9 @@ final class AgentComposerView: UIView {
         // Glass doesn't fade with its alpha, and neither does blur; they materialize instead
         let isMaterialized = glassAlpha > 0.01
         inputBackgroundView.setMaterialized(isMaterialized)
+        attachGlassView.setMaterialized(isMaterialized)
+        attachGlassView.alpha = contentAlpha
+        attachGlassView.isHidden = isGlassHidden || !isAttachOffered
         // The circle keeps its glass and glyph as it flies off, apart from the field, and hides once past the edge:
         // hidden at once, a glass container would flow it into the field
         actionGlassView.setMaterialized(isMaterialized)
@@ -1188,6 +1298,10 @@ final class AgentComposerView: UIView {
         onSupport?()
     }
 
+    @objc private func attachButtonPressed() {
+        onAttach?()
+    }
+
     @objc private func recordingCancelPressed() {
         guard isRecordingCancelDisplayed else { return }
         dictationController?.cancel()
@@ -1234,7 +1348,7 @@ final class AgentComposerView: UIView {
     /// The cross turns red while letting go of the held microphone would cancel, and is quiet otherwise
     private func applyRecordingCancelAppearance() {
         let isHighlighted = dictationState.phase == .holding && dictationState.isHeld && dictationState.holdZone == .cancel
-        recordingCancelView.backgroundColor = isHighlighted ? .systemRed : Self.disabledSendBackgroundColor
+        recordingCancelView.backgroundColor = isHighlighted ? .systemRed : AgentVoiceRecordingMetrics.fieldButtonBackgroundColor
         recordingCancelGlyphView.tintColor = isHighlighted ? .white : .label
     }
 
@@ -1258,30 +1372,13 @@ final class AgentComposerView: UIView {
     }
 
     @objc private func handleMicrophoneGesture(_ gestureRecognizer: UILongPressGestureRecognizer) {
-        // Starting a recording can shrink and move the composer under the finger.
-        let point = gestureRecognizer.location(in: window)
-        switch gestureRecognizer.state {
-        case .began:
-            guard shouldStartDictation?() != false else {
-                // The press ends here; the host starts the recording once it may
-                gestureRecognizer.isEnabled = false
-                gestureRecognizer.isEnabled = true
-                return
-            }
-            microphoneTouchOrigin = point
-            dictationController?.touchBegan(isRightToLeft: effectiveUserInterfaceLayoutDirection == .rightToLeft)
-        case .changed:
-            dictationController?.touchMoved(x: Double(point.x - microphoneTouchOrigin.x))
-        case .ended:
-            dictationController?.touchEnded(x: Double(point.x - microphoneTouchOrigin.x))
-        case .cancelled, .failed:
-            // A recording that stops by itself, as at its limit, disables the active recognizer
-            if dictationState.phase == .holding || dictationState.phase == .idle {
-                dictationController?.cancel()
-            }
-        default:
-            break
+        if gestureRecognizer.state == .began, shouldStartDictation?() == false {
+            // The press ends here; the host starts the recording once it may
+            gestureRecognizer.isEnabled = false
+            gestureRecognizer.isEnabled = true
+            return
         }
+        dictationController?.track(gestureRecognizer, isRightToLeft: effectiveUserInterfaceLayoutDirection == .rightToLeft)
     }
 
     private func updateDictationState(_ state: AgentDictationState) {
@@ -1356,7 +1453,7 @@ final class AgentComposerView: UIView {
         updateDictationGlow()
         if state.phase != previousPhase {
             if state.phase == .failed, state.failure == .microphoneDenied {
-                showMicrophoneDeniedAlert()
+                showDictationMicrophoneDeniedAlert()
             }
             updateInputHeightIfNeeded()
             if state.phase == .handsFree && !isDictationStartedWithVoiceOver {
@@ -1389,22 +1486,6 @@ final class AgentComposerView: UIView {
             return
         }
         owner.toastController.showToast(config, keepingAbove: inputTopGuide, spacing: AgentVCLayout.toastSpacingToComposer)
-    }
-
-    /// Says the microphone is denied in a dialog, as Android does, with a button to the app's page in Settings, which
-    /// alone gives the microphone back once it is denied
-    private func showMicrophoneDeniedAlert() {
-        let owner = sequence(first: next, next: { $0?.next }).lazy.compactMap { $0 as? UIViewController }.first
-        owner?.showAlert(
-            title: nil,
-            text: lang("$agent_dictation_microphone_denied_device"),
-            button: lang("Open Settings"),
-            buttonPressed: {
-                guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
-                UIApplication.shared.open(url)
-            },
-            secondaryButton: lang("Cancel")
-        )
     }
 
     /// As the hint goes, after a held recording or a tap, the placeholder comes back the way the hint took its
@@ -1441,11 +1522,12 @@ final class AgentComposerView: UIView {
         let hasDictation = dictationController != nil
         // Stop with an empty field while an answer can be stopped, Send with text, as Android and the web have them: a
         // question sent during the answer waits for it. Send keeps its place whatever a dictation into the text does.
-        isStopDisplayed = isStopAvailable && phase == .idle && !hasText
+        let hasContent = hasText || !pendingAttachments.isEmpty
+        isStopDisplayed = isStopAvailable && phase == .idle && !hasContent
         let isRecordingControlsShown = self.isRecordingControlsShown
         let isCapsuleShown = hasText || isStopDisplayed || isSendAlwaysShown || isRecordingControlsShown
         sendButton.isHidden = !isCapsuleShown
-        sendButton.isEnabled = isStopDisplayed || isRecordingControlsShown || isSendEnabled && hasText
+        sendButton.isEnabled = isStopDisplayed || isRecordingControlsShown || isSendEnabled && hasContent
         // While recording hands-free it sends the recording at once; while held, letting go over it does
         sendButton.isUserInteractionEnabled = !isDictating || phase == .handsFree
         sendButton.accessibilityLabel = lang(isStopDisplayed ? "$agent_stop_answer" : "Send")
@@ -1464,7 +1546,7 @@ final class AgentComposerView: UIView {
         let isSendAccented = isStopDisplayed || phase == .handsFree && dictationState.hasSpeech
             || phase == .holding && dictationState.isHeld
                 && (dictationState.holdZone == .send || dictationState.hasSpeech)
-            || !isDictating && isSendEnabled && hasText
+            || !isDictating && isSendEnabled && hasContent
         applySendAppearance(
             isVisible: isCapsuleShown,
             isStop: isStopDisplayed,
@@ -1479,7 +1561,7 @@ final class AgentComposerView: UIView {
     /// possible, and the accent capsule with Stop's square while an answer can be stopped. It grows in at the field's
     /// end on Telegram's layout spring as the microphone steps aside for it, and the text makes room for both.
     private func applySendAppearance(isVisible: Bool, isStop: Bool, isAccented: Bool, animated: Bool) {
-        sendHighlightView.backgroundColor = isAccented ? tintColor : Self.disabledSendBackgroundColor
+        sendHighlightView.backgroundColor = isAccented ? tintColor : AgentVoiceRecordingMetrics.fieldButtonBackgroundColor
         sendGlyphView.tintColor = isAccented ? tintColor.foregroundForTintedBackground : Self.disabledSendForegroundColor
         let glyph = isStop ? Self.stopImage : AgentComposerMetrics.sendArrowImage
         if sendGlyphView.image !== glyph {
@@ -1537,18 +1619,9 @@ final class AgentComposerView: UIView {
     private static let actionTransitionDuration: TimeInterval = 0.4
     /// Between the recording's cross and the hint after it
     private static let recordingCancelSpacing: CGFloat = 10
-    private static let recordingCancelImage = UIImage(
-        systemName: "xmark",
-        withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
-    )
     private static let glyphFadeDuration: TimeInterval = 0.2
     private static let hiddenGlyphScale: CGFloat = 0.01
     private static let highlightedSendAlpha: CGFloat = 0.4
-
-    static let microphoneImage = UIImage(
-        systemName: "mic",
-        withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .regular)
-    )
 
     private static let supportImage = UIImage(
         systemName: "headphones",
@@ -1565,14 +1638,8 @@ final class AgentComposerView: UIView {
         traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.3) : UIColor(hex: "#BEBEC3")
     }
 
-    private static let disabledSendBackgroundColor = UIColor { traits in
-        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.08) : UIColor(white: 0, alpha: 0.05)
-    }
-
     /// The idle microphone reads as a control, like the toolbar's icons
     static let idleMicrophoneColor = UIColor.label
-    /// The field's microphone is gray, as the root search field's is, so the field's text leads
-    static let fieldMicrophoneColor = UIColor.secondaryLabel
 
     /// The recording circle grows out of the field's microphone, so it is centred on it rather than on the finger
     private func updateDictationTouchPosition() {
@@ -1708,6 +1775,7 @@ final class AgentComposerView: UIView {
 extension AgentComposerView: UIGestureRecognizerDelegate {
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard gestureRecognizer === dismissPanGestureRecognizer else { return true }
+        guard textView.isFirstResponder else { return false }
         guard let touchedView = touch.view else { return true }
         return !touchedView.isDescendant(of: microphoneButton)
     }

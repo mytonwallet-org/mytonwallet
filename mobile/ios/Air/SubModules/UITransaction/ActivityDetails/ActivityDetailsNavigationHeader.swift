@@ -14,7 +14,7 @@ struct ActivityDetailsNavigationHeader: View {
     var body: some View {
         WithPerceptionTracking {
             switch viewModel.context {
-            case .normal, .external:
+            case .normal, .external, .unstakeRequest:
                 NavigationHeader {
                     HStack(spacing: 4) {
                         if viewModel.isScam {
@@ -22,11 +22,15 @@ struct ActivityDetailsNavigationHeader: View {
                         }
                         Text(viewModel.activity.displayTitleResolved)
                             .accessibilityIdentifier("transaction_title")
-                        ActivityDetailsStatusBadge(status: status)
+                        ActivityStatusBadge(status: status)
                     }
                 } subtitle: {
-                    Text(confirmationSubtitle ?? viewModel.activity.timestamp.dateTimeString)
-                        .textStyle(.footnote, content: .technical)
+                    if case .unstakeRequest(let estimatedPayoutAt) = viewModel.context, let payout = payoutSubtitle(estimatedPayoutAt) {
+                        payout
+                    } else {
+                        Text(confirmationSubtitle ?? viewModel.activity.timestamp.dateTimeString)
+                            .textStyle(.footnote, content: .technical)
+                    }
                 }
 
             case .sendConfirmation, .swapConfirmation, .onchainSwapConfirmation, .stakeConfirmation, .unstakeConfirmation, .unstakeRequestConfirmation:
@@ -35,11 +39,24 @@ struct ActivityDetailsNavigationHeader: View {
                         Text(title)
                             .accessibilityIdentifier("transaction_title")
                     }
+                } subtitle: {
+                    if case .unstakeRequestConfirmation(let estimatedPayoutAt?) = viewModel.context {
+                        payoutSubtitle(estimatedPayoutAt)
+                    }
                 }
             }
         }
     }
     
+    /// When the unstake requested pays out, while the request may still do so
+    private func payoutSubtitle(_ estimatedPayoutAt: Date) -> Text? {
+        guard let transaction = viewModel.activity.transaction,
+              transaction.type == .unstakeRequest, transaction.status != .failed else { return nil }
+        let time = estimatedPayoutAt.formatted(.localizedDateTime.month(.abbreviated).day().hour().minute())
+        return Text("\(lang("Estimated Time")) · \(time)")
+            .textStyle(.footnote, content: .technical)
+    }
+
     var confirmationSubtitle: String? {
         guard case .transaction(let tx) = viewModel.activity,
               tx.isPendingUtxo,
@@ -56,7 +73,7 @@ struct ActivityDetailsNavigationHeader: View {
         )
     }
 
-    var status: DisplayStatus? {
+    var status: ActivityDisplayStatus? {
         switch viewModel.activity {
         case .transaction(let tx):
             if tx.status == .failed {
@@ -81,55 +98,5 @@ struct ActivityDetailsNavigationHeader: View {
             }
         }
         return nil
-    }
-}
-
-struct ActivityDetailsStatusBadge: View {
-    
-    var status: DisplayStatus?
-    
-    var body: some View {
-        if let status {
-            Text(status.displayString)
-                .textStyle(.captionStrong)
-                .padding(.horizontal, 3)
-                .padding(.vertical, 2.5)
-                .background {
-                    RoundedRectangle(cornerRadius: 4)
-                        .opacity(0.1)
-                }
-                .padding(.vertical, -2.5)
-                .foregroundStyle(status.color)
-        }
-    }
-}
-
-enum DisplayStatus {
-    case inProgress
-    case expired
-    case refunded
-    case failed
-    case hold
-    case waitingForPayment
-}
-
-extension DisplayStatus {
-    var displayString: String {
-        switch self {
-        case .inProgress: lang("In Progress")
-        case .expired: lang("Expired")
-        case .refunded: lang("Refunded")
-        case .failed: lang("Failed")
-        case .hold: lang("On Hold")
-        case .waitingForPayment: lang("Waiting For Payment")
-        }
-    }
-    
-    var color: Color {
-        switch self {
-        case .expired, .refunded, .failed: .red
-        case .hold: .orange
-        case .inProgress, .waitingForPayment: .secondary
-        }
     }
 }

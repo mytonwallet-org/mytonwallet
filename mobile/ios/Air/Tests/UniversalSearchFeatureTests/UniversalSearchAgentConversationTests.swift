@@ -1,9 +1,11 @@
 import Foundation
 import Testing
+import UIKit
 import UIUniversalSearch
 import UniversalSearchCore
 import WalletContext
 import WalletCore
+import WalletResources
 @testable import UniversalSearchFeature
 
 @MainActor
@@ -249,7 +251,7 @@ struct UniversalSearchAgentConversationTests {
     @Test
     func `browse switches one chats section between recent chats and suggestions`() async throws {
         let thread = try makeThread(id: "chat", title: "Portfolio")
-        let suggestionSource = UniversalSearchAgentSuggestionSource { _ in
+        let suggestionSource = UniversalSearchAgentSuggestionSource(isSupportAvailable: { false }) { _ in
             [
                 .init(
                     id: "portfolio.performance",
@@ -306,6 +308,59 @@ struct UniversalSearchAgentConversationTests {
         }
         #expect(prompt == "Analyze my wallet portfolio.")
         #expect(suggested.routesByItemID["agent-chat:chat"] == nil)
+    }
+
+    @Test
+    func `suggest shows at most six hints in rows that go down each column`() async throws {
+        _ = WalletResourcesBundle.bundle.load()
+        let titles = (0..<12).map { $0 == 1 ? "A much longer starter hint" : "Hint \($0)" }
+        func presentation(hasSupport: Bool) async throws -> UniversalSearchPresentation {
+            let source = UniversalSearchAgentSuggestionSource(isSupportAvailable: { hasSupport }) { _ in
+                titles.enumerated().map { index, title in
+                    .init(id: "hint.\(index)", catalogVersion: "agent-starter-hints-v2", title: title, prompt: title)
+                }
+            }
+            let snapshot = UniversalSearchBrowseSnapshot(
+                recentDocuments: [],
+                trendingDocuments: try await source.snapshot(for: context).documents,
+                corpusRevision: 1,
+                corpusDocumentCount: titles.count,
+                generatedAt: Date(timeIntervalSince1970: 1)
+            )
+            return UniversalSearchResultsPresenter().browsePresentation(for: snapshot, context: context)
+        }
+        let withoutSupport = try await presentation(hasSupport: false)
+        let chats = try #require(withoutSupport.sections.first { $0.id == "chats" })
+        #expect(chats.items.map(\.id) == (0..<6).map { "agent-suggestion:hint.\($0)" })
+
+        let withSupport = try await presentation(hasSupport: true)
+        let chatsWithSupport = try #require(withSupport.sections.first { $0.id == "chats" })
+        #expect(chatsWithSupport.items.map(\.id) == (0..<5).map { "agent-suggestion:hint.\($0)" } + ["agent-support"])
+        guard case .agentSupport? = withSupport.routesByItemID["agent-support"] else {
+            Issue.record("Expected the support suggestion to open the support confirmation")
+            return
+        }
+
+        let results = UniversalSearchViewController(sections: [chats])
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = results
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+        func findCells(in view: UIView) -> [UICollectionViewCell] {
+            view.subviews.flatMap { ($0 as? UICollectionViewCell).map { [$0] } ?? findCells(in: $0) }
+        }
+        let cells = findCells(in: results.view)
+        let frames = try (0..<6).map { index in
+            let cell = try #require(cells.first { $0.accessibilityLabel == titles[index] })
+            return cell.convert(cell.bounds, to: window)
+        }
+        // The first hints go down the first column, then the next
+        #expect(frames[0].minY < frames[1].minY && frames[1].minY < frames[2].minY)
+        #expect(frames[3].minY == frames[0].minY && frames[4].minY == frames[1].minY && frames[5].minY == frames[2].minY)
+        // Each row packs its own hints, so the long hint doesn't widen the others of its column
+        #expect(frames[1].width > frames[0].width)
+        #expect(abs((frames[3].minX - frames[0].maxX) - (frames[4].minX - frames[1].maxX)) < 1)
     }
 
     @Test

@@ -22,36 +22,35 @@ struct DappConfirmationHeaderView: ConfirmationContent {
 
     var body: some View {
         WithPerceptionTracking {
-            VStack(spacing: 16) {
-                if let swapPayload {
+            if let swapPayload {
+                VStack(spacing: 16) {
                     SwapOverviewView(
                         fromAmount: TokenAmount(swapPayload.amount, TokenStore.getNativeToken(chain: .ton)),
                         toAmount: swapPayload.minimumReceived,
                         hideToAmount: true
                     )
                     destination
-                } else {
+                }
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: 172)
+                .padding(16)
+                .multilineTextAlignment(.center)
+            } else {
+                ConfirmationHero {
                     if case .connect = action {
                         DappIcon(iconUrl: dapp.iconUrl)
                             .frame(width: 80, height: 80)
                             .clipShape(.rect(cornerRadius: 16))
                             .accessibilityHidden(true)
                     } else if !assets.isEmpty {
-                        assetIcons
-                            .zIndex(1)
+                        ConfirmationAssetIcons(confirmationAssets)
                     }
-                    VStack(spacing: 12) {
-                        summary
-                            .frame(minHeight: 42)
-                        destination
-                    }
+                } title: {
+                    summary
+                } caption: {
+                    destination
                 }
             }
-            .frame(maxWidth: .infinity)
-            .frame(minHeight: 172)
-            .padding(.horizontal, 16)
-            .padding(.vertical, swapPayload != nil ? 16 : 33)
-            .multilineTextAlignment(.center)
         }
     }
 
@@ -65,6 +64,25 @@ struct DappConfirmationHeaderView: ConfirmationContent {
                     .textStyle(.bodyEmphasized)
                     + Text(" · ")
                     + Text(dapp.name).textStyle(.bodyEmphasized)
+            }
+        }
+    }
+
+    /// The assets a transfer moves, or the dapp's icon for anything else
+    var toastRepresentation: some View {
+        WithPerceptionTracking {
+            SuccessToastSummary(
+                Text(compactSummary).textStyle(.successToast)
+                + Text(" · ")
+                + Text(dapp.name).textStyle(.successToast)
+            ) {
+                if assets.isEmpty {
+                    DappIcon(iconUrl: dapp.iconUrl)
+                        .frame(width: 26, height: 26)
+                        .clipShape(.rect(cornerRadius: 8, style: .continuous))
+                } else {
+                    SuccessToastAssets(confirmationAssets)
+                }
             }
         }
     }
@@ -88,104 +106,30 @@ struct DappConfirmationHeaderView: ConfirmationContent {
         return payload
     }
 
-    private var assetIcons: some View {
-        let visibleAssets = Array(assets.prefix(10))
-        return GeometryReader { geometry in
-            let preferredStep: CGFloat = visibleAssets.count > 3 ? 28 : 56
-            let step = min(preferredStep, max(0, (geometry.size.width - 80) / CGFloat(max(visibleAssets.count - 1, 1))))
-            HStack(spacing: step - 80) {
-                ForEach(visibleAssets.indices, id: \.self) { index in
-                    let showsDiamond = visibleAssets.count == 1 && isDiamond(visibleAssets[index])
-                    assetIcon(visibleAssets[index], allowsDiamond: visibleAssets.count == 1)
-                        .accessibilityHidden(!showsDiamond)
-                        .overlay {
-                            if visibleAssets.count > 1 {
-                                RoundedRectangle(cornerRadius: cornerRadius(for: visibleAssets[index]))
-                                    .strokeBorder(Color.air.sheetBackground, lineWidth: 2)
-                            }
-                        }
-                }
+    /// The assets as the confirmation and its toast draw them
+    private var confirmationAssets: [ConfirmationAsset] {
+        assets.map { asset -> ConfirmationAsset in
+            switch asset {
+            case .token(let amount): return .token(amount.token)
+            case .nft(let payload): return .nft(payload.nft)
             }
-            .frame(maxWidth: .infinity)
-        }
-        .frame(height: 80)
-    }
-
-    private func isDiamond(_ asset: Asset) -> Bool {
-        if case .token(let amount) = asset { return TokenHeroView.showsDiamond(for: amount.token) }
-        return false
-    }
-
-    @ViewBuilder
-    private func assetIcon(_ asset: Asset, allowsDiamond: Bool) -> some View {
-        switch asset {
-        case .token(let amount):
-            TokenHeroView(token: amount.token, size: 80, shouldShowChain: false, allowsDiamond: allowsDiamond)
-        case .nft(let payload):
-            Group {
-                if let nft = payload.nft {
-                    NftImage(nft: nft, animateIfPossible: false)
-                } else {
-                    Image.airBundle("NoNftImage2")
-                        .resizable()
-                        .scaledToFit()
-                }
-            }
-            .frame(width: 80, height: 80)
-            .clipShape(.rect(cornerRadius: 16))
-        }
-    }
-
-    private func cornerRadius(for asset: Asset) -> CGFloat {
-        switch asset {
-        case .token: 40
-        case .nft: 16
         }
     }
 
     @ViewBuilder
     private var summary: some View {
         if case .connect = action {
-            styledTitle(dapp.name, emphasized: nil)
+            ConfirmationTitle(dapp.name)
         } else if assets.count == 1, let asset = assets.first {
             switch asset {
             case .token(let amount):
-                AmountText(
-                    amount: TokenAmount(-abs(amount.amount), amount.token).roundedForDisplay,
-                    format: .init(showMinus: true),
-                    integerFont: .compactRounded(ofSize: 34, weight: .bold),
-                    fractionFont: .compactRounded(ofSize: 28, weight: .bold),
-                    symbolFont: .compactRounded(ofSize: 28, weight: .bold),
-                    integerColor: .label,
-                    fractionColor: .air.secondaryLabel,
-                    symbolColor: .air.secondaryLabel
-                )
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
+                ConfirmationAmountTitle(TokenAmount(-abs(amount.amount), amount.token), shouldShowMinus: true)
             case .nft(let payload):
-                nftTitle(nftName(payload))
+                ConfirmationTitle(nftName: nftName(payload))
             }
         } else {
-            styledTitle(summaryTitle, emphasized: assets.isEmpty ? nil : String(assets.count))
+            ConfirmationTitle(summaryTitle, emphasized: assets.isEmpty ? nil : String(assets.count))
         }
-    }
-
-    private func nftTitle(_ name: String) -> some View {
-        let suffixRange = name.range(of: #"\s+#[0-9]+$"#, options: .regularExpression)
-        return styledTitle(name, emphasized: suffixRange.map { String(name[..<$0.lowerBound]) })
-    }
-
-    private func styledTitle(_ title: String, emphasized: String?) -> some View {
-        var attributed = AttributedString(title)
-        attributed.font = .system(size: emphasized == nil ? 30 : 24, weight: .bold)
-        attributed.foregroundColor = emphasized == nil ? Color.primary : Color.air.secondaryLabel
-        if let emphasized, let range = attributed.range(of: emphasized) {
-            attributed[range].font = .system(size: 30, weight: .bold)
-            attributed[range].foregroundColor = .primary
-        }
-        return Text(attributed)
-            .lineLimit(2)
-            .minimumScaleFactor(0.7)
     }
 
     private var summaryTitle: String {
@@ -203,12 +147,12 @@ struct DappConfirmationHeaderView: ConfirmationContent {
 
     var compactSummary: String {
         if let swapPayload {
-            let from = TokenAmount(swapPayload.amount, TokenStore.getNativeToken(chain: .ton)).formatted(.defaultAdaptive)
+            let from = TokenAmount(swapPayload.amount, TokenStore.getNativeToken(chain: .ton)).formatted(.defaultAdaptive, roundHalfUp: false)
             return "\(lang("Swap")) · \(from)"
         }
         if assets.count == 1, let asset = assets.first {
             switch asset {
-            case .token(let amount): return amount.formatted(.defaultAdaptive)
+            case .token(let amount): return amount.formatted(.defaultAdaptive, roundHalfUp: false)
             case .nft(let payload): return nftName(payload)
             }
         }

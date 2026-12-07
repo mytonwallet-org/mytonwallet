@@ -15,7 +15,7 @@ import UIToken
     let store: PerpsStore
     @Dependency(\.accountStore) private var accountStore
     private weak var assetScreenBeingSwitched: UIViewController?
-    private var visibility: Task<Void, Never>?
+    private var externalMarketObservation: ObserveToken?
     private weak var home: PerpsHomeVC?
     private var homeSnapshotLoading = PerpsInitialLoadingState()
     private var homeMarketLoading = PerpsInitialLoadingState()
@@ -23,8 +23,7 @@ import UIToken
     private let prefetchStories: @MainActor ([ApiPerpsOnboardingStory]) async -> Bool
     private var onboardingPrefetch: (id: UUID, onboarding: ApiPerpsOnboarding)?
     private(set) var isPreparingBalanceWithdrawal = false
-
-    deinit { visibility?.cancel() }
+    private var isRetryingSnapshot = false
 
     init(accountId: String, store: PerpsStore = .shared,
          prefetchStories: @escaping @MainActor ([ApiPerpsOnboardingStory]) async -> Bool = { await PerpsStoryMediaCache.shared.prefetch($0) }) {
@@ -42,10 +41,11 @@ import UIToken
         homeSnapshotLoading = .init()
         homeMarketLoading = .init()
         homeHistoryLoading = .init()
+        OperationsStore.shared.load(accountId: accountId)
         let controller = PerpsHomeVC(data: homeDisplayData()) { [self] action in
             guard let home else { return }
             switch action {
-            case .refresh: Task { await store.reconcile(accountId: accountId) }
+            case .refresh: retrySnapshot()
             case .allPositions: showAllPositions()
             case .withdrawBalance: showBalanceWithdrawal(from: home)
             case .position(let id): showPosition(id, from: home)
@@ -95,7 +95,7 @@ import UIToken
         guard let home else { return }
         var loading = PerpsInitialLoadingState()
         let render: () -> PerpsPositionsDisplayData = { [store, context] in
-            var data = PerpsHomeAdapter.positions(store: store, accountId: context.accountId)
+            var data = PerpsHomeAdapter.positions(store: store, accountId: context.accountId, isViewOnly: context.account.isView)
             data.isStale = loading.update(isStale: data.isStale, hasData: store.snapshots[context.accountId] != nil)
             return data
         }
@@ -109,6 +109,29 @@ import UIToken
         list.observe { [weak list] in list?.update(data: render()) }
         list.onVisibilityChanged = { [self] in setVisible($0) }
         home.navigationController?.pushViewController(list, animated: true)
+    }
+
+    func showExternalMarket(_ id: String, from origin: UIViewController) {
+        showMarket(id, from: origin)
+        followExternalScreen(from: origin)
+    }
+
+    /// A position opened from outside Futures, as Home opens its positions, in that screen's own navigation
+    func showExternalPosition(_ id: String, from origin: UIViewController) {
+        showPosition(id, from: origin)
+        followExternalScreen(from: origin)
+    }
+
+    /// Futures screens pushed from outside Futures go back to `origin` once Futures stops being supported
+    private func followExternalScreen(from origin: UIViewController) {
+        externalMarketObservation = observe { [weak origin, store] in
+            guard !store.isSupported, let origin, let navigation = origin.navigationController,
+                  let index = navigation.viewControllers.firstIndex(of: origin),
+                  let first = navigation.viewControllers.dropFirst(index + 1).first,
+                  first is PerpsPositionVC || first is PerpsMarketVC else { return }
+            if navigation.presentedViewController != nil { navigation.dismiss(animated: false) }
+            navigation.popToViewController(origin, animated: false)
+        }
     }
 
     func showMarket(_ id: String, from origin: UIViewController) {
@@ -130,19 +153,27 @@ import UIToken
                 canTrade: PerpsAvailability.canTrade(context.account, store: store), period: chart.period, history: chart.history,
                 tradingUnavailableReason: PerpsAvailability.tradingUnavailableReason(context.account, store: store))
             data.applyAccountAvailability(context.account, store: store)
+            data.applyRegionLimit(context.account, asset: store.asset(id: id) ?? asset, store: store)
             data.isHistoryRestored = chart.isRestored()
             data.isStale = snapshotLoading.update(isStale: store.isMarketStale(), hasData: store.market != nil)
+            data.operations = OperationsPresentation.shared.makeBanners(accountId: context.accountId) { $0.order?.assetId == id }
             return data
         }
         let load: (ApiPriceHistoryPeriod) -> Void = { selected in
             chart.select(selected) { screen?.update(data: render()) }
         }
-        let controller = PerpsMarketVC(data: render(), onSelectPeriod: load) { [self] side in
+        let controller = PerpsMarketVC(accountId: context.accountId, data: render(), onSelectPeriod: load) { [self] side in
             guard let screen else { return }
             showOrder(asset: asset, side: side, from: screen)
         }
         screen = controller
         controller.onVisibilityChanged = { [self] in setVisible($0) }
+        controller.onOpenOnboarding = { [weak controller, store] source in
+            guard let controller, controller.presentedViewController == nil else { return }
+            let stories = PerpsOnboarding.makeViewController(onboarding: store.market?.onboarding)
+            stories.presentationSource = source
+            controller.present(stories, animated: true)
+        }
         controller.observe { [weak controller, self] in
             guard let controller else { return }
             if let position = store.snapshots[context.accountId]?.positions.first(where: { $0.assetId == id }) {
@@ -166,48 +197,42 @@ import UIToken
         weak var screen: PerpsPositionVC?
         let chart = existing ?? PerpsChartSelection(store: store, assetId: asset.id)
         var snapshotLoading = PerpsInitialLoadingState()
+        var marketLoading = PerpsInitialLoadingState()
         var historyLoading = PerpsInitialLoadingState()
         let render: () -> PerpsPositionDisplayData = { [store, context] in
             let current = store.snapshots[context.accountId]?.positions.first { $0.id == id }
             let fills = store.fills(accountId: context.accountId, assetId: asset.id)
             var data = PerpsSDKAdapter.position(current ?? position, asset: store.asset(id: asset.id) ?? asset,
                 fills: fills ?? [], canTrade: PerpsAvailability.canTrade(context.account, store: store) && current != nil,
+                canClose: PerpsAvailability.canTrade(context.account, store: store, for: .close) && current != nil,
                 history: chart.history, tradingUnavailableReason: PerpsAvailability.tradingUnavailableReason(context.account, store: store))
             data.market.applyAccountAvailability(context.account, store: store)
+            data.market.applyRegionLimit(context.account, asset: store.asset(id: asset.id) ?? asset, store: store)
+            data.isCloseLocked = data.market.regionLimit != nil
+                && PerpsAvailability.regionLimit(context.account, store: store, for: .close) != nil
             data.market.period = chart.period
             data.market.isHistoryRestored = chart.isRestored()
             data.market.isStale = snapshotLoading.update(isStale: store.isSnapshotStale(accountId: context.accountId),
                                                          hasData: store.snapshots[context.accountId] != nil)
+            data.isCurrentPriceStale = marketLoading.update(isStale: store.isMarketStale(), hasData: store.market != nil)
             data.isActivityStale = historyLoading.update(isStale: store.isHistoryStale(accountId: context.accountId),
                                                          hasData: fills != nil)
             if current == nil { data.equity.optionalAmount = nil }
+            data.activities = PerpsTradeActivity.makeOperations(accountId: context.accountId, assetId: asset.id) + data.activities
+            data.market.operations = OperationsPresentation.shared.makeBanners(accountId: context.accountId) { $0.order?.assetId == asset.id }
             return data
         }
         let load: (ApiPriceHistoryPeriod) -> Void = { selected in
             chart.select(selected) { screen?.update(data: render()) }
         }
-        let controller = PerpsPositionVC(data: render(), onSelectPeriod: load) { [self] action in
+        let controller = PerpsPositionVC(accountId: context.accountId, data: render(), onSelectPeriod: load) { [self] action in
             guard let screen else { return }
             switch action {
             case .edit:
                 guard let current = self.position(id) else { return }
                 showOrder(asset: asset, side: current.side, position: current, from: screen)
             case .close:
-                guard !presentPendingOperation(from: screen, assetId: asset.id, kind: "close") else { return }
-                guard canTrade(assetId: asset.id, kind: "close"), !screen.isPreparingClose, let current = self.position(id) else { return }
-                screen.isPreparingClose = true
-                Task {
-                    defer { screen.isPreparingClose = false }
-                    do {
-                        let draft = ApiPerpsDraft(assetId: asset.id, side: current.side,
-                            amount: "0", leverage: current.raw.leverage.value, editing: true, close: true)
-                        let quote = try await store.client.prepare(context.accountId, draft)
-                        guard screen.viewIfLoaded?.window != nil,
-                              screen.navigationController?.topViewController === screen,
-                              screen.presentedViewController == nil, canTrade(assetId: asset.id, kind: "close") else { return }
-                        showReview(quote, draft: draft, asset: asset, from: screen, presented: true)
-                    } catch { AppActions.showError(error: PerpsExecutionError(message: PerpsFormatting.error(error))) }
-                }
+                showClose(id, asset: asset, from: screen)
             case .activity(let id): showFill(id, from: screen)
             }
         }
@@ -228,6 +253,101 @@ import UIToken
         load(chart.period)
         Task { await store.refreshAsset(accountId: context.accountId, assetId: asset.id) }
         return controller
+    }
+
+    /// The review of closing the whole position, over its screen
+    private func showClose(_ id: String, asset: ApiPerpsAsset, from screen: PerpsPositionVC, onPresented: (() -> Void)? = nil) {
+        guard !presentPendingOperation(from: screen, assetId: asset.id, kind: "close") else { return }
+        guard canTrade(assetId: asset.id, kind: "close"), !screen.isPreparingClose, let current = position(id) else { return }
+        screen.isPreparingClose = true
+        Task {
+            defer { screen.isPreparingClose = false }
+            do {
+                let draft = ApiPerpsDraft(assetId: asset.id, side: current.side,
+                    amount: "0", leverage: current.raw.leverage.value, editing: true, close: true, slippage: store.slippage)
+                let quote = try await store.client.prepare(context.accountId, draft)
+                guard screen.viewIfLoaded?.window != nil,
+                      screen.navigationController?.topViewController === screen,
+                      screen.presentedViewController == nil, canTrade(assetId: asset.id, kind: "close") else { return }
+                showReview(quote, draft: draft, asset: asset, from: screen, presented: true)
+                onPresented?()
+            } catch { AppActions.showError(error: PerpsExecutionError(message: PerpsFormatting.error(error))) }
+        }
+    }
+
+    /// Retries an order that stopped from where it was made: the market or the position comes up, with the form of the
+    /// order over it, filled in with what the order asked for, or the review of the close for a close. `onPresented` runs
+    /// once it has come up, or the market in place of a position there is nothing left to change of.
+    func retryOrder(_ order: ApiOperation.PerpsOrder, from origin: UIViewController, onPresented: @escaping () -> Void) {
+        // Without the account's positions, one that is open would read as gone
+        guard store.snapshots[context.accountId] != nil, let asset = asset(order.assetId) else {
+            Task { [self, weak origin] in
+                await store.refresh(accountId: context.accountId, includesHistory: false)
+                guard let origin, origin.viewIfLoaded?.window != nil else { return }
+                guard store.snapshots[context.accountId] != nil, asset(order.assetId) != nil else {
+                    AppActions.showError(error: PerpsExecutionError(message: lang("PerpsUnavailable")))
+                    return
+                }
+                retryOrder(order, from: origin, onPresented: onPresented)
+            }
+            return
+        }
+        let current = store.snapshots[context.accountId]?.positions.first { $0.assetId == order.assetId }
+        let showsAsset: (UIViewController?) -> Bool = { screen in
+            let tokenId = PerpsFormatting.token(asset).tokenId
+            switch screen {
+            case let market as PerpsMarketVC: return market.accountId == self.context.accountId && market.tokenId == tokenId
+            case let position as PerpsPositionVC: return position.accountId == self.context.accountId && position.tokenId == tokenId
+            default: return false
+            }
+        }
+        let present = { [self] (screen: UIViewController) in
+            switch order.kind {
+            case "close":
+                guard let current, let screen = screen as? PerpsPositionVC else {
+                    onPresented()
+                    return
+                }
+                showClose(current.id, asset: asset, from: screen, onPresented: onPresented)
+            // An order to add to a position gone since, as one closed or liquidated, opens it again with what it was to add
+            case "open" where current == nil, "increase" where current == nil:
+                let side: PerpsTradeDirection = order.side == "short" ? .short : .long
+                let prefill = PerpsOrderPrefill(amount: order.amount, leverage: order.leverage, depositTokenId: order.deposit?.tokenId)
+                presentOrder(makeOrder(asset: asset, side: side, prefill: prefill), from: screen, onPresented: onPresented)
+            case "open", "increase", "reduce":
+                guard let current else {
+                    onPresented()
+                    return
+                }
+                let prefill = PerpsOrderPrefill(changing: current.collateral, by: order)
+                presentOrder(makeOrder(asset: asset, side: current.side, position: current, prefill: prefill), from: screen,
+                             onPresented: onPresented)
+            default:
+                break
+            }
+        }
+        let top = origin.navigationController?.topViewController ?? origin
+        if showsAsset(top) {
+            present(top)
+            return
+        }
+        showExternalMarket(asset.id, from: top)
+        // Once the screen of the asset has come in and settled, however long its push takes
+        Task { @MainActor in
+            for _ in 0..<20 {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard let screen = top.navigationController?.topViewController, showsAsset(screen),
+                      screen.transitionCoordinator == nil, screen.presentedViewController == nil else { continue }
+                present(screen)
+                return
+            }
+        }
+    }
+
+    private func presentOrder(_ controller: PerpsOrderVC, from origin: UIViewController, onPresented: () -> Void) {
+        guard origin.presentedViewController == nil else { return }
+        origin.present(WNavigationController(rootViewController: controller), animated: true)
+        onPresented()
     }
 
     /// Runs after the observation that noticed the change, and after any push or pop already under way.
@@ -266,15 +386,20 @@ import UIToken
         origin.present(WNavigationController(rootViewController: controller), animated: true)
     }
 
-    func makeOrder(asset: ApiPerpsAsset, side: PerpsTradeDirection, position: ApiPerpsAccountPosition? = nil) -> PerpsOrderVC {
+    func makeOrder(asset: ApiPerpsAsset, side: PerpsTradeDirection, position: ApiPerpsAccountPosition? = nil,
+                   prefill: PerpsOrderPrefill? = nil) -> PerpsOrderVC {
         let entryKind = position == nil ? "open" : "reduce"
-        let input = PerpsOrderInput(amount: position.map { PerpsSDKAdapter.currentInput($0.collateral).text } ?? "",
-                                    leverage: position?.raw.leverage.value ?? min(2, asset.maxLeverage),
-                                    intent: position == nil ? .amount : .current)
+        let input = PerpsOrderInput(amount: prefill.map { PerpsSDKAdapter.currentInput($0.amount).text }
+                                        ?? position.map { PerpsSDKAdapter.currentInput($0.collateral).text } ?? "",
+                                    leverage: prefill?.leverage ?? position?.raw.leverage.value ?? min(2, asset.maxLeverage),
+                                    intent: prefill == nil && position != nil ? .current : .amount)
         let balances = { [context, store] in
-            PerpsSDKAdapter.FundingBalances(
-                wallet: context.balances[PerpsSDKAdapter.usdc.slug].map { bigIntToDoubleString($0, decimals: PerpsSDKAdapter.usdc.decimals) },
-                hyperliquid: store.snapshots[context.accountId]?.spendableUsdcByDex?[asset.dex])
+            var wallet = context.balances[PerpsSDKAdapter.usdc.tokenId].map { bigIntToDoubleString($0, decimals: PerpsSDKAdapter.usdc.decimals) }
+            #if DEBUG
+            // The sample account pays from the sample wallet
+            if store.isUsingDemoClient { wallet = String(PERPS_SAMPLE_WALLET_USDC) }
+            #endif
+            return PerpsSDKAdapter.FundingBalances(wallet: wallet, hyperliquid: store.snapshots[context.accountId]?.spendableUsdcByDex?[asset.dex])
         }
         var data = PerpsSDKAdapter.order(asset: asset, account: context.account, side: side, input: input, position: position,
                                          balances: balances())
@@ -285,7 +410,8 @@ import UIToken
             let draft = PerpsSDKAdapter.draft(assetId: asset.id, side: side, input: input, isEditing: false)
             return PerpsSDKAdapter.leverageEstimate(try await store.client.leverageEstimate(context.accountId, draft))
         }, loadEstimate: { [self] input in
-            let draft = PerpsSDKAdapter.draft(assetId: asset.id, side: side, input: input, isEditing: position != nil)
+            let draft = PerpsSDKAdapter.draft(assetId: asset.id, side: side, input: input, isEditing: position != nil,
+                                              currentCollateral: position?.collateral)
             let quote = try await store.client.preview(context.accountId, draft)
             return PerpsSDKAdapter.order(asset: self.asset(asset.id) ?? asset, account: context.account, side: side,
                                          input: input, position: position, quote: quote, balances: balances())
@@ -299,14 +425,18 @@ import UIToken
             let next = coordinator.makeOrder(asset: asset, side: side)
             navigation.setViewControllers([next], animated: false)
         }) { [self] request in
-            if request.action == .buyUsdc || request.action == .buyEth {
+            let buyToken: ApiToken? = switch request.action {
+            case .buyUsdc: PerpsSDKAdapter.usdc
+            case .buyEth: TokenStore.tokens[ARBITRUM_TOKEN_ID] ?? .ARBITRUM
+            case .buyDepositToken(let token): token
+            default: nil
+            }
+            if let buyToken {
                 screen?.setEstimateRefreshSuspended(true)
-                let token = request.action == .buyUsdc ? PerpsSDKAdapter.usdc
-                    : TokenStore.tokens[ARBITRUM_SLUG] ?? .ARBITRUM
                 Task { [context, weak screen] in
-                    await AppActions.showTokenTrade(accountContext: context, token: token, isBuying: true, onDismiss: { [weak screen] in
-                        screen?.setEstimateRefreshSuspended(false)
+                    await AppActions.showTokenTrade(accountContext: context, token: buyToken, isBuying: true, onDismiss: { [weak screen] in
                         screen?.refreshFunding()
+                        screen?.setEstimateRefreshSuspended(false)
                     })
                 }
                 return
@@ -318,7 +448,9 @@ import UIToken
                     guard generation == requestID else { return }
                 }
                 let input = request.input
-                let draft = PerpsSDKAdapter.draft(assetId: asset.id, side: side, input: input, isEditing: position != nil)
+                var draft = PerpsSDKAdapter.draft(assetId: asset.id, side: side, input: input, isEditing: position != nil,
+                                              currentCollateral: position?.collateral)
+                draft.slippage = store.slippage
                 var requirements: ApiPerpsFundingRequirements?
                 do {
                     if store.snapshots[context.accountId] == nil {
@@ -330,7 +462,8 @@ import UIToken
                         requirements = try await store.client.fundingRequirements(context.accountId, draft)
                         guard generation == requestID, let screen else { return }
                         guard canTrade(assetId: asset.id, kind: entryKind) else {
-                            throw PerpsExecutionError(message: self.asset(asset.id)?.tradingAvailability?.reason ?? "PerpsUnavailable")
+                            throw PerpsExecutionError(message: regionRefusalCode(kind: entryKind)
+                                ?? self.asset(asset.id)?.tradingAvailability?.reason ?? "PerpsUnavailable")
                         }
                         if isEmptyOpening || requirements?.needsUsdc == true || requirements?.needsEth == true
                             || (request.action == .refreshFunding && position != nil && input.intent == .current) {
@@ -342,9 +475,10 @@ import UIToken
                     }
                     let quote = try await (request.action == .review ? store.client.prepare : store.client.preview)(context.accountId, draft)
                     guard generation == requestID, let screen else { return }
-                    guard canTrade(assetId: asset.id, kind: quote.kind == "unchanged" ? entryKind : quote.kind) else {
+                    let kind = quote.kind == "unchanged" ? entryKind : quote.kind
+                    guard canTrade(assetId: asset.id, kind: kind) else {
                         throw PerpsExecutionError(message: store.pendingOperation(accountId: context.accountId, assetId: asset.id, kind: quote.kind) != nil
-                            ? "PerpsOperationPending" : self.asset(asset.id)?.tradingAvailability?.reason ?? "PerpsUnavailable")
+                            ? "PerpsOperationPending" : regionRefusalCode(kind: kind) ?? self.asset(asset.id)?.tradingAvailability?.reason ?? "PerpsUnavailable")
                     }
                     data = PerpsSDKAdapter.order(asset: asset, account: context.account, side: side, input: input,
                                                  position: position, quote: quote, fundingRequirements: requirements,
@@ -352,74 +486,168 @@ import UIToken
                     _ = screen.update(data: data, for: request)
                     if request.action == .review && quote.kind != "unchanged" { showReview(quote, draft: draft, asset: asset, from: screen) }
                 } catch {
-                    if requirements == nil, String(describing: error).contains("PerpsInsufficient") {
+                    let isDepositShortfall = (error as? SdkError)?.backendMessage == "PerpsInsufficientDeposit"
+                    if requirements == nil, !isDepositShortfall, String(describing: error).contains("PerpsInsufficient") {
                         requirements = try? await store.client.fundingRequirements(context.accountId, draft)
                     }
                     guard generation == requestID else { return }
                     data = PerpsSDKAdapter.order(asset: asset, account: context.account, side: side,
                         input: input, position: position, fundingRequirements: requirements, balances: balances())
-                    if data.fundingRequirement == nil { data.status = .unavailable(PerpsFormatting.error(error)) }
+                    // A minimum amount is told in the token the order pays with
+                    let payment = input.deposit.map { deposit in
+                        PerpsFormatting.Payment(symbol: PerpsSDKAdapter.walletToken(deposit)?.symbol ?? deposit.symbol,
+                                                priceUsd: deposit.priceUsd)
+                    }
+                    if data.fundingRequirement == nil {
+                        data.status = .unavailable(PerpsFormatting.error(error, payment: payment), isDepositShortfall: isDepositShortfall)
+                    }
                     _ = screen?.update(data: data, for: request)
                 }
             }
         }
         screen = controller
-        var lastFundingBalances = [context.balances[PerpsSDKAdapter.usdc.slug], context.balances[ARBITRUM_SLUG]]
-        controller.observe { [weak controller, context] in
+        var lastBalances = context.balances
+        // A new position, or one being increased, is paid for with the wallet's token the order can take that is worth
+        // the most, USDC unless another is worth more, once the catalogue of those tokens is in
+        var isFundingPreselected = false
+        controller.observe { [weak controller, context, store] in
             guard let controller else { return }
-            let balances = [context.balances[PerpsSDKAdapter.usdc.slug], context.balances[ARBITRUM_SLUG]]
-            guard balances != lastFundingBalances else { return }
-            lastFundingBalances = balances
-            guard controller.presentedViewController == nil,
-                  controller.navigationController?.topViewController === controller else { return }
+            controller.setDepositCatalogue(store.depositAssets)
+            if !isFundingPreselected, !store.depositAssets.isEmpty, let tokenId = prefill?.depositTokenId {
+                // A retried order pays as it did
+                isFundingPreselected = true
+                controller.preselectFunding(tokenId: tokenId)
+            }
+            if !isFundingPreselected, !store.depositAssets.isEmpty {
+                isFundingPreselected = true
+                var isDemo = false
+                #if DEBUG
+                // The sample account pays from the sample wallet's USDC
+                isDemo = store.isUsingDemoClient
+                #endif
+                let balances = context.balances
+                if !isDemo {
+                    let usdc = balances[PerpsSDKAdapter.usdc.tokenId]
+                        .flatMap { Double(bigIntToDoubleString($0, decimals: PerpsSDKAdapter.usdc.decimals)) } ?? 0
+                    let values = store.depositAssets.compactMap { asset -> (tokenId: String, value: Double)? in
+                        guard let token = PerpsSDKAdapter.walletToken(asset), let balance = balances[token.tokenId], balance > 0,
+                              let amount = Double(bigIntToDoubleString(balance, decimals: token.decimals)) else { return nil }
+                        return (token.tokenId, amount * asset.priceUsd)
+                    }
+                    if let largest = values.max(by: { $0.value < $1.value }), largest.value > usdc {
+                        controller.preselectFunding(tokenId: largest.tokenId)
+                    }
+                }
+            }
+            let balances = context.balances
+            let depositTokenId = controller.depositShortfallTokenId
+            let hasFundingBalanceChanged = balances[PerpsSDKAdapter.usdc.tokenId] != lastBalances[PerpsSDKAdapter.usdc.tokenId]
+                || balances[ARBITRUM_TOKEN_ID] != lastBalances[ARBITRUM_TOKEN_ID]
+                || depositTokenId.map { balances[$0] != lastBalances[$0] } == true
+            lastBalances = balances
+            guard hasFundingBalanceChanged else { return }
             controller.refreshBlockedFunding()
         }
+        Task { [store] in await store.loadDepositAssets() }
         return controller
     }
 
-    private func showReview(_ initialQuote: ApiPerpsQuote, draft: ApiPerpsDraft, asset: ApiPerpsAsset, from origin: UIViewController, presented: Bool = false) {
+    private func showReview(_ initialQuote: ApiPerpsQuote, draft initialDraft: ApiPerpsDraft, asset: ApiPerpsAsset, from origin: UIViewController, presented: Bool = false) {
         var quote = initialQuote
+        #if DEBUG
+        quote = PerpsDemo.shared.shortenExpiry(of: quote)
+        #endif
+        var draft = initialDraft
         var data = PerpsSDKAdapter.review(quote, asset: asset)
         weak var screen: PerpsOrderReviewVC?
-        func refreshReview(for request: PerpsOrderReviewRequest) async {
+        var latestRefresh = UUID()
+        /// Returns whether the screen shows the new quote. A quote the user asked for with another slippage brings no row
+        /// about updated prices.
+        @discardableResult func refreshReview(for request: PerpsOrderReviewRequest?, isSlippageChange: Bool = false) async -> Bool {
+            let refresh = UUID()
+            latestRefresh = refresh
+            // A quote asked for before another one, such as one that expired just before the user picked another slippage,
+            // must not replace it. One a confirmation waits for always answers it.
+            let isSuperseded = { request == nil && latestRefresh != refresh }
             do {
                 let refreshed = try await store.client.prepare(context.accountId, draft)
-                var updated = PerpsSDKAdapter.review(refreshed, asset: self.asset(asset.id) ?? asset)
-                updated.notice = lang("PerpsReviewUpdated")
-                guard updated.mode.operation == data.mode.operation, updated.positionID == data.positionID,
-                      screen?.update(data: updated, for: request) == true else {
+                guard !isSuperseded() else { return false }
+                guard quote.accountId == refreshed.accountId, quote.assetId == refreshed.assetId,
+                      quote.kind == refreshed.kind, quote.side == refreshed.side, quote.previousSize == refreshed.previousSize,
+                      quote.previousLeverage == refreshed.previousLeverage, quote.isCross == refreshed.isCross else {
                     var unavailable = data
-                    unavailable.status = .unavailable(lang("PerpsPositionChanged"))
+                    unavailable.status = .positionChanged
                     _ = screen?.update(data: unavailable, for: request)
-                    return
+                    return false
                 }
+                var updated = PerpsSDKAdapter.review(refreshed, asset: self.asset(asset.id) ?? asset)
+                updated.arePricesUpdated = !isSlippageChange
+                guard screen?.update(data: updated, for: request) == true else { return false }
                 quote = refreshed
+                #if DEBUG
+                quote = PerpsDemo.shared.shortenExpiry(of: quote)
+                #endif
                 data = updated
+                return true
             } catch {
+                guard !isSuperseded() else { return false }
                 var unavailable = data
-                unavailable.status = .unavailable(PerpsFormatting.error(error))
+                unavailable.status = orderReviewFailure(code: (error as? SdkError)?.backendMessage, message: PerpsFormatting.error(error))
                 _ = screen?.update(data: unavailable, for: request)
+                return false
             }
         }
-        let controller = PerpsOrderReviewVC(data: data) { [self] request in
+        // The quote binds the order to its slippage, so another one asks for a new quote, and later orders keep it
+        let changeSlippage: (Double) -> Void = { [self] slippage in
+            guard let screen, slippage != data.slippage else { return }
+            var loading = data
+            loading.slippage = slippage
+            loading.status = .loading
+            guard screen.update(data: loading) else { return }
+            store.slippage = slippage
+            draft.slippage = slippage
+            data.slippage = slippage
+            Task { await refreshReview(for: nil, isSlippageChange: true) }
+        }
+        let controller = PerpsOrderReviewVC(data: data, onSlippageChange: changeSlippage) { [self] request in
             guard let screen else { return }
             Task { [self] in
                 guard canTrade(assetId: asset.id, kind: quote.kind) else {
                     var unavailable = data
                     unavailable.status = .unavailable(store.pendingOperation(accountId: context.accountId, assetId: asset.id, kind: quote.kind) != nil
                         ? lang("PerpsOperationPending")
-                        : PerpsAvailability.tradingUnavailableReason(context.account, store: store)
+                        : PerpsAvailability.tradingUnavailableReason(context.account, store: store, for: PerpsOperationScope(kind: quote.kind))
                             ?? lang(self.asset(asset.id)?.tradingAvailability?.reason ?? "PerpsUnavailable"))
                     _ = screen.update(data: unavailable, for: request)
                     return
                 }
+                // The user expects the code screen, so a dialog says why the review came back instead
                 if quote.expiresAt <= Int64(Date().timeIntervalSince1970 * 1000) {
-                    await refreshReview(for: request)
+                    if await refreshReview(for: request) { Self.showPricesUpdated(on: screen) }
+                    return
+                }
+                guard await acceptRiskDisclosure(kind: quote.kind, from: screen) else {
+                    _ = screen.update(data: data, for: request)
+                    return
+                }
+                // Reading the disclosure can outlast the quote
+                if quote.expiresAt <= Int64(Date().timeIntervalSince1970 * 1000) {
+                    if await refreshReview(for: request) { Self.showPricesUpdated(on: screen) }
                     return
                 }
                 // Authentication must authorize this exact displayed quote, even if it expires while entering the code.
                 let reviewedQuote = quote
-                let outcome = await confirmReviewed(header: PerpsTradeConfirmationHeader(data: data), from: screen) { [self] token in
+                let movesFunds = PerpsSDKAdapter.movesFunds(reviewedQuote)
+                // An order that moves funds goes on after the passcode: its toast says what it has set out to do, the
+                // banners follow it, and a toast at the end says how it went
+                var header = PerpsTradeConfirmationHeader(data: data)
+                header.namesPositionInToast = !movesFunds
+                let outcome = await confirmReviewed(header: header, movesFunds: movesFunds,
+                                                    successColors: Self.successColors(data, unrealizedPnl: store.snapshots[context.accountId]?
+                                                        .positions.first { $0.assetId == asset.id }?.raw.unrealizedPnl),
+                                                    successTitle: movesFunds ? data.startedTitle : data.mode.completedTitle,
+                                                    from: screen,
+                                                    reviewChanged: Self.pricesUpdatedError) { [self] token in
                     try await store.execute(quote: reviewedQuote, enclaveToken: token)
                 } replacement: { [self] operation in
                     guard let controller = makeOperationReceipt(operation, asset: asset) else { return nil }
@@ -432,9 +660,9 @@ import UIToken
                     break
                 case .needsReview:
                     await refreshReview(for: request)
-                case .failed(let message):
+                case .failed(let message, let code):
                     var restored = data
-                    restored.status = .unavailable(message)
+                    restored.status = orderReviewFailure(code: code, message: message)
                     _ = screen.update(data: restored, for: request)
                 case .cancelled:
                     if quote.expiresAt <= Int64(Date().timeIntervalSince1970 * 1000) {
@@ -446,6 +674,17 @@ import UIToken
             }
         }
         screen = controller
+        // As in Classic, a quote that expires on screen is asked for again, so the prices the user confirms are current.
+        // An update a confirmation waits for is left to it, so the next try comes a little later.
+        Task { [weak screen] in
+            while !Task.isCancelled {
+                let expiresIn = Double(quote.expiresAt) / 1_000 - Date().timeIntervalSince1970
+                try? await Task.sleep(for: .seconds(max(expiresIn + 1, 5)))
+                guard let screen else { return }
+                guard screen.viewIfLoaded?.window != nil, quote.expiresAt <= Int64(Date().timeIntervalSince1970 * 1_000) else { continue }
+                await refreshReview(for: nil)
+            }
+        }
         if presented {
             origin.present(WNavigationController(rootViewController: controller), animated: true)
         } else {
@@ -453,13 +692,77 @@ import UIToken
         }
     }
 
-    /// Authenticates and submits a reviewed operation. A committed result replaces the confirmation with `replacement`.
+    /// The light of a trade's success toast: a long opens green and a short red, and a close or a reduction lights as it
+    /// comes out, as the close's result and the position's profit or loss show, green at a profit and red at a loss
+    private static func successColors(_ data: PerpsOrderReviewDisplayData, unrealizedPnl: String?) -> [UIColor] {
+        let isRed = switch data.mode.operation {
+        case .open, .increase: data.direction == .short
+        case .close: PerpsValue.Tone(signOf: data.margin.amount) == .negative
+        case .reduce: (unrealizedPnl.flatMap { Decimal(string: $0, locale: Locale(identifier: "en_US_POSIX")) } ?? 0) < 0
+        }
+        return isRed ? UIColor.air.redGradient : UIColor.air.greenGradient
+    }
+
+    /// Shown when a confirmation finds new prices, so the user looks at them before confirming again
+    private static var pricesUpdatedError: DisplayError {
+        DisplayError(title: lang("$perps_review_updated_title"), text: lang("$perps_review_updated_message"))
+    }
+
+    private static func showPricesUpdated(on screen: UIViewController) {
+        guard screen.viewIfLoaded?.window != nil else { return }
+        screen.showAlert(error: pricesUpdatedError)
+    }
+
+    private func orderReviewFailure(code: String?, message: String) -> PerpsOrderReviewDisplayData.Status {
+        switch code {
+        case "PerpsPositionChanged", "PerpsPositionExists": .positionChanged
+        default: .unavailable(message)
+        }
+    }
+
+    /// The first opening, increase or leverage change asks to accept the risks of futures, once per install. Closing and
+    /// reducing never ask, so nothing stands between a user and their funds.
+    private func acceptRiskDisclosure(kind: String, from screen: UIViewController) async -> Bool {
+        guard kind != "close", kind != "reduce", !AppStorageHelper.areProviderTermsAccepted(.futures) else { return true }
+        guard screen.viewIfLoaded?.window != nil, screen.presentedViewController == nil else { return false }
+        let isAccepted = await withCheckedContinuation { continuation in
+            let disclosure = TradingDisclosureVC(market: .futures) { continuation.resume(returning: $0) }
+            screen.present(WNavigationController(rootViewController: disclosure), animated: true)
+        }
+        if isAccepted { AppStorageHelper.acceptProviderTerms(.futures) }
+        return isAccepted
+    }
+
+    /// Authenticates and submits a reviewed operation. A committed result replaces the confirmation with `replacement`,
+    /// unless it `movesFunds` between the wallet and the Futures balance: that can take minutes, so the sheet goes and the
+    /// toast follows it.
     private func confirmReviewed<Header: ConfirmationContent>(
-        header: Header, from screen: UIViewController,
+        header: Header, movesFunds: Bool, successColors: [UIColor], successTitle: String?, from screen: UIViewController,
+        reviewChanged: DisplayError? = nil,
         submit: @escaping (EnclaveToken) async throws -> ApiPerpsOperation,
         replacement: @escaping (ApiPerpsOperation) -> Replacement?
     ) async -> PerpsReviewedOutcome {
-        var needsReview = false
+        var failureCode: String?
+        var committed: ApiPerpsOperation?
+        let completion: Completion<PerpsExecutionResult> = movesFunds ? .handoff { [weak screen] receipt in
+            screen?.dismissConfirmation()
+            committed = receipt.payload?.operation
+            // The toast at the top keeps following the order after the success toast, until it fills or fails
+            if let operation = committed { Self.showToast(for: operation) }
+        } : .replace { receipt in
+            committed = receipt.payload?.operation
+            return receipt.payload.flatMap { replacement($0.operation) }
+        }
+        // Without a replacement to open, a tap opens what the order's row in Futures Activity and its toast at the top
+        // open. An order the SDK could not record has neither, and opens its receipt, or its status without one.
+        let successToast = SuccessToast(colors: successColors, title: successTitle, open: { [self] in
+            guard let committed else { return }
+            if OperationsStore.shared.operation(id: committed.id) != nil {
+                AppActions.showOperation(id: committed.id)
+            } else if let presenter = topViewController() {
+                presentReceipt(committed, from: presenter)
+            }
+        })
         let action = ProtectedAction<Header, PerpsExecutionResult>(account: context.account,
             software: .custom { token in
                 do {
@@ -469,17 +772,23 @@ import UIToken
                     // The receipt displays settlement progress; committed does not imply a filled trade.
                     case "running", "completed", "partial", "unknown": return .resolved(.committed(receipt))
                     case "failed":
-                        needsReview = ["PerpsQuoteExpired", "PerpsReviewChanged"].contains(result.error ?? "")
+                        failureCode = result.error
+                        if let reviewChanged, result.error == "PerpsReviewChanged" {
+                            return .resolved(.notCommitted(reviewChanged))
+                        }
                         return .resolved(.notCommitted(PerpsExecutionError(message: PerpsFormatting.errorMessage(result.error))))
                     default: return .resolved(.indeterminate(error: PerpsExecutionError(message: lang("PerpsExecutionUnknown")), receipt: receipt))
                     }
                 } catch PerpsError.expired {
-                    needsReview = true
-                    return .resolved(.notCommitted(PerpsError.expired))
+                    failureCode = "PerpsQuoteExpired"
+                    return .resolved(.notCommitted(reviewChanged.map { $0 as any Error } ?? PerpsError.expired))
                 } catch { return .resolved(.notCommitted(error)) }
             }, hardware: nil,
-            confirmation: .init(title: lang("Confirm"), header: header, requiresFreshAuthentication: true),
-            completion: .replace { receipt in receipt.payload.flatMap { replacement($0.operation) } })
+            confirmation: .init(title: lang("Confirm"), header: header, requiresFreshAuthentication: true,
+                                successToast: successToast),
+            completion: completion)
+        if movesFunds { OperationsPresentation.shared.beginStart(accountId: context.accountId) }
+        defer { if movesFunds { OperationsPresentation.shared.endStart(accountId: context.accountId) } }
         switch await ProtectedActionExecutor.execute(action, in: .init(screen)) {
         case .completed:
             return .finished // ProtectedAction has already replaced confirmation with the receipt.
@@ -490,16 +799,17 @@ import UIToken
             if let operation = receipt?.payload?.operation { showOperation(operation, from: screen, replacingOrder: true) }
             return .finished
         case .failed(let error):
-            return needsReview ? .needsReview : .failed(error.localizedDescription)
+            if failureCode == "PerpsQuoteExpired" || failureCode == "PerpsReviewChanged" { return .needsReview }
+            return .failed(error.localizedDescription, code: failureCode)
         case .cancelled:
             return .cancelled
         }
     }
 
     /// Prepares a fresh quote for everything one withdrawal can send, then opens its review.
-    func showBalanceWithdrawal(from origin: UIViewController) {
+    func showBalanceWithdrawal(from origin: UIViewController, onPresented: (() -> Void)? = nil) {
         guard !isPreparingBalanceWithdrawal, !presentPendingOperation(from: origin),
-              PerpsAvailability.canTrade(context.account, store: store) else { return }
+              PerpsAvailability.canTrade(context.account, store: store, for: .withdrawal) else { return }
         setPreparingBalanceWithdrawal(true)
         Task { [self] in
             defer { setPreparingBalanceWithdrawal(false) }
@@ -508,7 +818,24 @@ import UIToken
                 guard origin.viewIfLoaded?.window != nil, origin.presentedViewController == nil,
                       store.pendingOperation(accountId: context.accountId) == nil else { return }
                 showBalanceWithdrawalReview(quote, from: origin)
+                onPresented?()
             } catch { AppActions.showError(error: PerpsExecutionError(message: PerpsFormatting.error(error))) }
+        }
+    }
+
+    /// Reads the account again, with the data status row busy meanwhile
+    private func retrySnapshot() {
+        guard !isRetryingSnapshot else { return }
+        isRetryingSnapshot = true
+        #if DEBUG
+        // The demo's saved state goes at once, whether or not the read that follows gets through
+        PerpsDemo.shared.isDataOutdatedForced = false
+        #endif
+        home?.update(data: homeDisplayData())
+        Task { [self] in
+            await store.reconcile(accountId: context.accountId)
+            isRetryingSnapshot = false
+            home?.update(data: homeDisplayData())
         }
     }
 
@@ -538,10 +865,10 @@ import UIToken
         let controller = PerpsBalanceWithdrawalReviewVC(data: data) { [self] request in
             guard let screen else { return }
             Task { [self] in
-                guard PerpsAvailability.canTrade(context.account, store: store),
+                guard PerpsAvailability.canTrade(context.account, store: store, for: .withdrawal),
                       store.pendingOperation(accountId: context.accountId) == nil else {
                     var unavailable = data
-                    unavailable.status = .unavailable(PerpsAvailability.tradingUnavailableReason(context.account, store: store)
+                    unavailable.status = .unavailable(PerpsAvailability.tradingUnavailableReason(context.account, store: store, for: .withdrawal)
                         ?? lang("PerpsOperationPending"))
                     _ = screen.update(data: unavailable, for: request)
                     return
@@ -552,9 +879,11 @@ import UIToken
                 }
                 // Authentication must authorize this exact displayed quote, even if it expires while entering the code.
                 let reviewedQuote = quote
-                let header = PerpsWithdrawalConfirmationHeader(amount: data.receiveAmount, title: lang("You Receive"),
-                                                              accessibilityPrefix: "perps.withdrawal.authentication")
-                let outcome = await confirmReviewed(header: header, from: screen) { [self] token in
+                let header = PerpsWithdrawalConfirmationHeader(amount: data.receiveAmount, title: withdrawalDestination,
+                                                              accessibilityPrefix: "futures_withdrawal_authentication")
+                // Money back to the wallet, as a Futures withdrawal in Activity
+                let outcome = await confirmReviewed(header: header, movesFunds: true, successColors: UIColor.air.greenGradient,
+                                                    successTitle: Self.withdrawingTitle(data.receiveAmount), from: screen) { [self] token in
                     try await store.executeBalanceWithdrawal(quote: reviewedQuote, enclaveToken: token)
                 } replacement: { [self] operation in
                     balanceWithdrawalReplacement(operation)
@@ -564,7 +893,7 @@ import UIToken
                     break
                 case .needsReview:
                     await refreshReview(for: request)
-                case .failed(let message):
+                case .failed(let message, _):
                     var restored = data
                     restored.status = .unavailable(message)
                     _ = screen.update(data: restored, for: request)
@@ -583,14 +912,114 @@ import UIToken
 
     func balanceWithdrawalReplacement(_ operation: ApiPerpsOperation) -> Replacement {
         guard let controller = makeOperationReceipt(operation, data: PerpsSDKAdapter.balanceWithdrawalReceipt) else {
-            return Replacement(viewController: makeOperationStatus(operation))
+            let status = makeOperationStatus(operation)
+            return Replacement(viewController: status, animateAlongside: { [weak status] in status?.animateToCollapsed() })
         }
         return Replacement(viewController: controller, animateAlongside: { [weak controller] in
             controller?.animateToCollapsed()
         })
     }
 
+    /// The toast follows the order as the SDK records it; the record is stored before the order signs. An order the SDK
+    /// could not record opens its status instead.
+    private static func showToast(for operation: ApiPerpsOperation) {
+        if let recorded = OperationsStore.shared.operation(id: operation.id) {
+            OperationToastController.shared.show(recorded)
+            return
+        }
+        Task {
+            if let recorded = try? await Api.operationsGetAll(accountId: operation.accountId).first(where: { $0.id == operation.id }) {
+                OperationToastController.shared.show(recorded)
+            } else if let presenter = topViewController() {
+                let coordinator = PerpsCoordinator(accountId: operation.accountId)
+                // A withdrawal has no fill, so its status could never open a receipt
+                if operation.isBalanceWithdrawal,
+                   let receipt = coordinator.makeOperationReceipt(operation, data: PerpsSDKAdapter.balanceWithdrawalReceipt) {
+                    receipt.prepareForPresentation(from: presenter)
+                    presenter.present(WNavigationController(rootViewController: receipt), animated: true)
+                } else {
+                    coordinator.showOperation(operation, from: presenter)
+                }
+            }
+        }
+    }
+
+    /// What a Futures order's toast and card open: its status while it runs, which says the step it is at, even where the
+    /// SDK has no record of it yet, and its receipt once it ended
+    func showRecordedOperation(_ recorded: ApiOperation, from presenter: UIViewController) {
+        Task { [self] in
+            #if DEBUG
+            // A sample, which the SDK would report as failed for having no record of it
+            let synced = OperationSamples.isSample(id: recorded.id) ? nil : await store.syncRecordedOperation(recorded)
+            #else
+            let synced = await store.syncRecordedOperation(recorded)
+            #endif
+            // One the SDK has no record of, as one that stopped before its order or a sample, shows its status as its
+            // long operation tells it
+            if recorded.canContinueUnattended || synced == nil, let operation = synced ?? ApiPerpsOperation(mirroring: recorded) {
+                guard presenter.viewIfLoaded?.window != nil else { return }
+                showOperation(operation, from: presenter)
+                return
+            }
+            guard let operation = synced else {
+                AppActions.showPerps(accountId: recorded.accountId)
+                return
+            }
+            guard presenter.viewIfLoaded?.window != nil else { return }
+            presentReceipt(operation, from: presenter)
+        }
+    }
+
+    private func presentReceipt(_ operation: ApiPerpsOperation, from presenter: UIViewController) {
+        let receipt = operation.isBalanceWithdrawal
+            ? makeOperationReceipt(operation, data: PerpsSDKAdapter.balanceWithdrawalReceipt)
+            : asset(operation.assetId).flatMap { makeOperationReceipt(operation, asset: $0) }
+        guard let receipt else {
+            showOperation(operation, from: presenter)
+            return
+        }
+        receipt.prepareForPresentation(from: presenter)
+        presenter.present(WNavigationController(rootViewController: receipt), animated: true)
+    }
+
+    /// Authorizes the withdrawal of a reduce's or close's proceeds again, after it failed or the app restarted. Once it
+    /// resumes, the sheet goes and the toast follows the withdrawal.
+    func finishWithdrawal(_ recorded: ApiOperation, from presenter: UIViewController) {
+        guard let order = recorded.order else { return }
+        guard PerpsAvailability.canTrade(context.account, store: store, for: .withdrawal) else {
+            AppActions.showError(error: PerpsExecutionError(message: PerpsAvailability.tradingUnavailableReason(
+                context.account, store: store, for: .withdrawal) ?? lang("PerpsUnavailable")))
+            return
+        }
+        let token = PerpsFormatting.hyperliquidUsdc
+        let header = PerpsWithdrawalConfirmationHeader(
+            amount: TokenAmount(normalizedAmountValue(order.withdrawalAmount ?? order.amount, digits: token.decimals), token),
+            title: withdrawalDestination, fee: releasedWithdrawalFee(recorded.id),
+            accessibilityPrefix: "futures_released_withdrawal_authentication")
+        let action = ProtectedAction<PerpsWithdrawalConfirmationHeader, LongOperationResult>(account: context.account,
+            software: .custom { enclaveToken in
+                do {
+                    let resumed = try await Api.operationsResume(id: recorded.id, enclaveToken: enclaveToken)
+                    return .resolved(.committed(.init(payload: LongOperationResult(operation: resumed))))
+                } catch {
+                    return .resolved(.notCommitted(error))
+                }
+            }, hardware: nil,
+            confirmation: .init(title: lang("$perps_operation_finish"), header: header, presentationStyle: .sheet,
+                                requiresFreshAuthentication: true, prefersNavigationTitleWithCustomHeader: false),
+            completion: .handoff { [weak presenter] result in
+                presenter?.dismissConfirmation()
+                OperationToastController.shared.show(result.payload?.operation ?? recorded)
+            })
+        Task { _ = await ProtectedActionExecutor.execute(action, in: .init(presenter)) }
+    }
+
     func showFill(_ id: String, from origin: UIViewController) {
+        // The row of an order that runs as a long operation opens what its toast does
+        if OperationsStore.shared.operation(id: id) != nil {
+            AppActions.showOperation(id: id)
+            return
+        }
         if origin is PerpsOperationVC, let navigation = origin.navigationController {
             guard navigation.topViewController === origin, navigation.transitionCoordinator == nil else { return }
             if navigation.viewControllers.dropLast().last is PerpsPositionReceiptVC {
@@ -598,22 +1027,16 @@ import UIToken
                 return
             }
         }
+        guard let fill = store.fill(accountId: context.accountId, id: id),
+              let asset = store.asset(named: fill.coin) else { return }
+        let operation = store.operations.values.first {
+            $0.accountId == context.accountId && $0.assetId == asset.id && $0.orderId != nil && $0.orderId == fill.oid
+        }
         let controller: PerpsPositionReceiptVC
-        if let operationId = PerpsTradeActivity.failedOrderOperationID(activityID: id) {
-            guard let operation = store.operations[operationId], operation.accountId == context.accountId,
-                  let asset = asset(operation.assetId), let receipt = makeOperationReceipt(operation, asset: asset) else { return }
+        if let operation, let receipt = makeOperationReceipt(operation, asset: asset) {
             controller = receipt
         } else {
-            guard let fill = store.fill(accountId: context.accountId, id: id),
-                  let asset = store.asset(named: fill.coin) else { return }
-            let operation = store.operations.values.first {
-                $0.accountId == context.accountId && $0.assetId == asset.id && $0.orderId != nil && $0.orderId == fill.oid
-            }
-            if let operation, let receipt = makeOperationReceipt(operation, asset: asset) {
-                controller = receipt
-            } else {
-                controller = makeReceipt(data: PerpsSDKAdapter.receipt(fill: fill, asset: asset))
-            }
+            controller = makeReceipt(data: PerpsSDKAdapter.receipt(fill: fill, asset: asset), assetId: asset.id)
         }
         if origin is PerpsOperationVC, let navigation = origin.navigationController {
             controller.prepareForPresentation(from: origin)
@@ -625,7 +1048,7 @@ import UIToken
         origin.present(navigation, animated: true)
     }
 
-    private func makeReceipt(data: PerpsPositionReceiptDisplayData, onStatus: (() -> Void)? = nil) -> PerpsPositionReceiptVC {
+    private func makeReceipt(data: PerpsPositionReceiptDisplayData, assetId: String?, onStatus: (() -> Void)? = nil) -> PerpsPositionReceiptVC {
         weak var receipt: PerpsPositionReceiptVC?
         let controller = PerpsPositionReceiptVC(data: data, onShare: {
             guard let receipt else { return }
@@ -639,33 +1062,41 @@ import UIToken
             }
             switch data.event {
             case .closed(let outcome), .liquidated(let outcome):
-                lines.append(lang("Profit and Loss") + ": " + outcome.profitLoss.text)
+                lines.append(lang(outcome.profitLoss.tone == .negative ? "Loss" : "Profit") + ": " + outcome.profitLoss.text)
             case .reduced(_, let profitLoss, _):
-                lines.append(lang("Profit and Loss") + ": " + profitLoss.text)
+                lines.append(lang(profitLoss.tone == .negative ? "Loss" : "Profit") + ": " + profitLoss.text)
             default: break
             }
             if let hash = data.transferID { lines.append(lang("Transfer ID") + ": " + hash) }
             receipt.presentActivityViewController(UIActivityViewController(activityItems: [lines.joined(separator: "\n")], applicationActivities: nil))
         }, onStatus: onStatus)
+        if let assetId {
+            controller.onOpenMarket = { [self, tokenId = data.token.tokenId] origin in
+                if let market = origin as? PerpsMarketVC, market.accountId == context.accountId, market.tokenId == tokenId { return }
+                if let position = origin as? PerpsPositionVC, position.accountId == context.accountId, position.tokenId == tokenId { return }
+                showMarket(assetId, from: origin)
+            }
+        }
         receipt = controller
         return controller
     }
 
     private func makeOperationReceipt(_ initial: ApiPerpsOperation, asset: ApiPerpsAsset) -> PerpsPositionReceiptVC? {
-        makeOperationReceipt(initial) { [self] operation in
+        makeOperationReceipt(initial, assetId: asset.id) { [self] operation in
             PerpsSDKAdapter.receipt(operation: operation, asset: asset, fill: completedFill(operation))
         }
     }
 
-    private func makeOperationReceipt(_ initial: ApiPerpsOperation,
+    private func makeOperationReceipt(_ initial: ApiPerpsOperation, assetId: String? = nil,
                                       data makeData: @escaping (ApiPerpsOperation) -> PerpsPositionReceiptDisplayData?) -> PerpsPositionReceiptVC? {
         guard let data = makeData(store.operations[initial.id] ?? initial) else { return nil }
         weak var screen: PerpsPositionReceiptVC?
-        let controller = makeReceipt(data: data, onStatus: { [self] in
+        let controller = makeReceipt(data: data, assetId: assetId, onStatus: { [self] in
             guard let screen, let operation = store.operations[initial.id] else { return }
             showOperation(operation, from: screen)
         })
         screen = controller
+        controller.followedOperationId = initial.id
         controller.observe { [weak controller, self] in
             guard let operation = store.operations[initial.id], operation.accountId == context.accountId,
                   let data = makeData(operation) else { return }
@@ -715,23 +1146,29 @@ import UIToken
             return
         }
         let controller = makeOperationStatus(operation)
-        if replacingOrder, let navigation = origin.navigationController, navigation.presentingViewController != nil {
+        if replacingOrder, let navigation = origin.navigationController, let presenter = navigation.presentingViewController {
+            // The order's sheet shrinks to the status's compact sheet, as it does to a receipt's
+            controller.prepareForPresentation(from: presenter)
             navigation.setViewControllers([controller], animated: true)
+            controller.animateToCollapsed()
         } else {
-            origin.present(WNavigationController(rootViewController: controller), animated: true)
+            let navigation = WNavigationController(rootViewController: controller)
+            controller.prepareForPresentation(from: origin)
+            origin.present(navigation, animated: true)
         }
     }
 
     private func retryWithdrawal(_ id: String, from screen: UIViewController) {
-        guard PerpsAvailability.canTrade(context.account, store: store), let operation = store.operations[id], operation.state == "partial" else { return }
+        guard PerpsAvailability.canTrade(context.account, store: store, for: .withdrawal), let operation = store.operations[id],
+              operation.state == "partial" else { return }
         Task { [self] in
             do {
                 let amount = try await store.client.prepareWithdrawal(context.accountId, id)
                 let token = PerpsFormatting.hyperliquidUsdc
                 let header = PerpsWithdrawalConfirmationHeader(
                     amount: TokenAmount(normalizedAmountValue(amount, digits: token.decimals), token),
-                    title: lang("PerpsWithdrawReleased"), description: lang("PerpsWithdrawDescription"),
-                    accessibilityPrefix: "perps.releasedWithdrawal.authentication")
+                    title: withdrawalDestination, fee: releasedWithdrawalFee(id),
+                    accessibilityPrefix: "futures_released_withdrawal_authentication")
                 let action = ProtectedAction<PerpsWithdrawalConfirmationHeader, PerpsExecutionResult>(account: context.account,
                     software: .custom { [self] token in
                         do {
@@ -749,26 +1186,42 @@ import UIToken
     }
 
     private func setVisible(_ visible: Bool) {
-        visibility?.cancel()
-        visibility = nil
         store.unwatch(by: self)
-        guard visible else { return }
-        visibility = Task { [weak self] in
-            guard let self else { return }
-            await store.loadCapabilities()
-            guard !Task.isCancelled, PerpsAvailability.canRead(context.account, store: store) else { return }
+        if visible, PerpsAvailability.canRead(context.account, store: store) {
             store.watch(accountId: context.accountId, every: .seconds(20), by: self)
         }
     }
 
+    /// Where a withdrawal goes, in one line above its passcode as a transfer's header says it: "Withdraw to My Wallet 1".
+    /// The review before it shows the fees.
+    /// The fee of a withdrawal that comes straight to its passcode, from a banner or a status without a review
+    private func releasedWithdrawalFee(_ operationId: String) -> String? {
+        PerpsSDKAdapter.releasedWithdrawalFee(store.operations[operationId], preview: store.snapshots[context.accountId]?.balanceWithdrawal)
+    }
+
+    /// What a withdrawal has set out to do, as its banner says until the money is in the wallet
+    private static func withdrawingTitle(_ amount: TokenAmount) -> String {
+        let formatted = amount.optionalAmount == nil ? "" : amount.formatted(.defaultAdaptive)
+        return L10n.perpsWithdrawing(amount: formatted)
+    }
+
+    private var withdrawalDestination: String {
+        "\(lang("PerpsWithdraw")) \(lang("to")) \(context.account.displayName)"
+    }
+
     func homeDisplayData() -> PerpsHomeDisplayData {
         let accountId = context.accountId
-        var data = PerpsHomeAdapter.home(store: store, accountId: accountId)
+        var data = PerpsHomeAdapter.home(store: store, accountId: accountId, isViewOnly: context.account.isView)
+        data.operations = OperationsPresentation.shared.makeBanners(accountId: accountId, where: OperationDisplayAdapter.isPerpsOrder)
+        data.activities = PerpsTradeActivity.makeOperations(accountId: accountId) + data.activities
         data.operationStatus = operationStatus()
         data.showsOnboarding = data.showsOnboarding && !context.settings.dismissedHomeBannerIds.contains(PerpsOnboarding.bannerID)
         let hasSnapshot = store.snapshots[accountId] != nil
-        data.positions.isStale = homeSnapshotLoading.update(isStale: store.isSnapshotStale(accountId: accountId), hasData: hasSnapshot)
+        let isLoadingStale = homeSnapshotLoading.update(isStale: store.isSnapshotStale(accountId: accountId), hasData: hasSnapshot)
+        // Positions faded as saved don't shimmer as loading too
+        data.positions.isStale = isLoadingStale && !data.positions.isDimmed
         data.balanceWithdrawal?.isStale = data.positions.isStale
+        data.dataStatus?.isBusy = isRetryingSnapshot
         data.balanceWithdrawal?.isPreparing = isPreparingBalanceWithdrawal
         data.isMarketStale = homeMarketLoading.update(isStale: store.isMarketStale(), hasData: store.market != nil)
         data.isActivityStale = homeHistoryLoading.update(isStale: store.isHistoryStale(accountId: accountId),
@@ -779,6 +1232,11 @@ import UIToken
         } else if !PerpsAvailability.canRead(context.account, store: store) {
             data.positions.status = .unavailable(lang(store.isSupported ? "PerpsUnsupportedAccount" : "PerpsUnavailable"))
             data.balanceWithdrawal = nil
+            data.dataStatus = nil
+            data.showsOnboarding = false
+        } else if let status = PerpsHomeAdapter.regionStatus(store.regionAccess) {
+            data.regionStatus = status
+            // The onboarding invites a first trade, which the region doesn't allow
             data.showsOnboarding = false
         }
         if data.showsOnboarding, let onboarding = store.market?.onboarding {
@@ -800,10 +1258,12 @@ import UIToken
         }
     }
 
+    /// An order the SDK records as a long operation shows as its card instead
     private func operationStatus() -> PerpsOperationStatusDisplayData? {
-        store.visibleOperationStatus(accountId: context.accountId).map { operation in
+        store.visibleOperationStatus(accountId: context.accountId).flatMap { operation in
+            guard OperationsStore.shared.operation(id: operation.id) == nil else { return nil }
             let symbol = asset(operation.assetId)?.symbol ?? operation.assetId.components(separatedBy: ":").last ?? ""
-            return .init(title: PerpsFormatting.operationTitle(operation, symbol: symbol),
+            return PerpsOperationStatusDisplayData(title: PerpsFormatting.operationTitle(operation, symbol: symbol),
                          message: PerpsFormatting.operationMessage(operation), onSelect: { [weak self] in
                 guard let self, let home else { return }
                 showOperation(operation, from: home)
@@ -814,9 +1274,16 @@ import UIToken
     }
 
     private func canTrade(assetId: String, kind: String? = nil) -> Bool {
-        PerpsAvailability.canTrade(context.account, store: store)
+        PerpsAvailability.canTrade(context.account, store: store, for: PerpsOperationScope(kind: kind))
             && asset(assetId)?.tradingAvailability?.isAvailable == true
             && store.pendingOperation(accountId: context.accountId, assetId: assetId, kind: kind) == nil
+    }
+
+    /// The code that explains why an operation of `kind` can't start, when the region alone stops it
+    private func regionRefusalCode(kind: String?) -> String? {
+        guard PerpsAvailability.canSign(context.account, store: store),
+              !store.regionAccess.allows(PerpsOperationScope(kind: kind)) else { return nil }
+        return store.regionAccess.refusalCode
     }
     private func asset(_ id: String) -> ApiPerpsAsset? { store.asset(id: id) }
     private func position(_ id: String) -> ApiPerpsAccountPosition? { store.snapshots[context.accountId]?.positions.first { $0.id == id } }
@@ -864,6 +1331,7 @@ import UIToken
     }
 }
 
+
 private struct PerpsExecutionResult: MfaProtectedActionResult {
     let operation: ApiPerpsOperation
     var mfaRequestHash: String? { nil }
@@ -871,10 +1339,30 @@ private struct PerpsExecutionResult: MfaProtectedActionResult {
 private enum PerpsReviewedOutcome {
     case finished
     case needsReview
-    case failed(String)
+    case failed(String, code: String?)
     case cancelled
 }
 private struct PerpsExecutionError: LocalizedError {
     let message: String
     var errorDescription: String? { message }
+}
+
+/// What an order retried after it stopped fills its form in with: the collateral, the leverage and the token it paid with
+struct PerpsOrderPrefill {
+    var amount: String
+    var leverage: Int?
+    var depositTokenId: String?
+}
+
+extension PerpsOrderPrefill {
+    /// The form of a position takes the collateral it should come to
+    init(changing collateral: String, by order: ApiOperation.PerpsOrder) {
+        let locale = Locale(identifier: "en_US_POSIX")
+        let current = Decimal(string: collateral, locale: locale) ?? 0
+        // The `amount` of a reduce is what should reach the wallet, with the profit or loss and without the fees
+        let change = (order.kind == "reduce" ? order.withdrawalRequestedAmount : order.amount)
+            .flatMap { Decimal(string: $0, locale: locale) } ?? 0
+        let target = order.kind == "reduce" ? max(current - change, 0) : current + change
+        self.init(amount: "\(target)", leverage: nil, depositTokenId: order.deposit?.tokenId)
+    }
 }

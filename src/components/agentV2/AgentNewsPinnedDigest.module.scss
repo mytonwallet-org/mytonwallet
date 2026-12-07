@@ -1,3 +1,5 @@
+@use "../../styles/mixins";
+
 // Telegram's pinned message panel: 50 px tall, the stripe 18 px in, the text 10 px after it and 14 px short of the
 // end, the title 6 px and the text 23 px from the top, both 15 px
 .root {
@@ -17,12 +19,21 @@
   background-color: transparent;
   outline: none;
 
-  // A press dims the content, which comes back as it lets go, as Telegram's panel does
+  // A press on a phone dims the content, which comes back as it lets go, as Telegram's panel does; a desktop dims it
+  // under the pointer
   transition: opacity 200ms;
 
-  &:active {
-    opacity: 0.4;
-    transition: none;
+  @include mixins.is-not-mobile() {
+    &:hover {
+      opacity: 0.6;
+    }
+  }
+
+  @include mixins.is-mobile() {
+    &:active {
+      opacity: 0.4;
+      transition: none;
+    }
   }
 
   &:focus-visible {

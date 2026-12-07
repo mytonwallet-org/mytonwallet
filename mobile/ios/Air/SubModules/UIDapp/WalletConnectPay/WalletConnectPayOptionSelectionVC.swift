@@ -273,7 +273,8 @@ private struct WalletConnectPayOptionSelectionView: View {
     private var paymentHeader: some View {
         WalletConnectPayPaymentHeaderView(
             merchant: update.merchant,
-            paymentInfo: update.paymentInfo
+            paymentInfo: update.paymentInfo,
+            paymentOptions: update.options
         )
     }
 
@@ -358,7 +359,7 @@ private struct WalletConnectPayOptionSelectionView: View {
     accountContext: AccountContext
 ) -> WalletConnectPayOptionDisplayData {
     let token = walletConnectPayToken(for: option)
-    let balance = token.map { accountContext.balances[$0.slug] ?? 0 }
+    let balance = token.map { accountContext.balances[$0.tokenId] ?? 0 }
     let availableText: String?
     if let token, let balance {
         availableText = formattedWalletConnectPayAvailableBalance(balance, token: token)
@@ -372,7 +373,7 @@ private struct WalletConnectPayOptionSelectionView: View {
             ?? option.display.assetName.nilIfEmpty
             ?? option.display.assetSymbol,
         subtitle: availableText.map { "Available: \($0)" } ?? option.display.networkName ?? option.display.assetSymbol,
-        amount: formattedPayOptionAmount(option),
+        amount: formattedPayOptionAmount(option, token: token),
         baseCurrencyAmount: formattedWalletConnectPayOptionBaseCurrencyAmount(option, token: token),
         badgeLabel: badgeLabel,
         token: token,
@@ -529,7 +530,7 @@ private let walletConnectPayCaip2Chains: [String: ApiChain] = [
 ]
 
 private func walletConnectPayToken(for option: WcPayPaymentOption) -> ApiToken? {
-    if let slug = option.slug, let token = TokenStore.getToken(slug: slug) {
+    if let tokenId = option.tokenId, let token = TokenStore.getToken(tokenId: tokenId) {
         return token
     }
 
@@ -550,7 +551,7 @@ private func walletConnectPayToken(for option: WcPayPaymentOption) -> ApiToken? 
        let match = symbolMatches.first(where: { normalizedWalletConnectPayTokenValue($0.name) == name }) {
         return match
     }
-    if let nativeToken = chain.flatMap({ TokenStore.getToken(slug: $0.nativeToken.slug) }),
+    if let nativeToken = chain.flatMap({ TokenStore.getToken(tokenId: $0.nativeToken.tokenId) }),
        normalizedWalletConnectPayTokenValue(nativeToken.symbol) == symbol {
         return nativeToken
     }
@@ -558,7 +559,7 @@ private func walletConnectPayToken(for option: WcPayPaymentOption) -> ApiToken? 
         return match
     }
     return candidates.first { token in
-        normalizedWalletConnectPayTokenValue(token.slug) == symbol
+        normalizedWalletConnectPayTokenValue(token.tokenId) == symbol
             || (!name.isEmpty && normalizedWalletConnectPayTokenValue(token.name) == name)
     }
 }
@@ -671,7 +672,7 @@ private enum WalletConnectPayOptionSelectionPreviewData {
               "fiatAmount": {
                 "value": "2599",
                 "decimals": 2,
-                "slug": "USD"
+                "tokenId": "USD"
               }
             }
           },
@@ -687,7 +688,7 @@ private enum WalletConnectPayOptionSelectionPreviewData {
         "id": "usdc-solana",
         "account": "solana:mainnet:preview",
         "amountValue": "2599000",
-        "slug": "solana-usdc",
+        "tokenId": "solana-usdc",
         "display": {
           "assetSymbol": "USDC",
           "assetName": "USD Coin",
@@ -697,14 +698,14 @@ private enum WalletConnectPayOptionSelectionPreviewData {
         "fiatAmount": {
           "value": "2599",
           "decimals": 2,
-          "slug": "USD"
+          "tokenId": "USD"
         }
       },
       {
         "id": "usdt-ton",
         "account": "ton:mainnet:preview",
         "amountValue": "2599000",
-        "slug": "ton-usdt",
+        "tokenId": "ton-usdt",
         "display": {
           "assetSymbol": "USDT",
           "assetName": "Tether",

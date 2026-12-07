@@ -5,6 +5,7 @@ import { withGlobal } from '../../global';
 import type { ApiBaseCurrency, ApiCurrencyRates, ApiTokenWithPrice } from '../../api/types';
 
 import { UNKNOWN_TOKEN } from '../../config';
+import { getAssetAmountFractionDigits } from '../../util/assetPrecision';
 import buildClassName from '../../util/buildClassName';
 import { calculateTokenPrice } from '../../util/calculatePrice';
 import { toBig, toDecimal } from '../../util/decimals';
@@ -15,21 +16,21 @@ import styles from './Dapp.module.scss';
 
 type OwnProps = {
   label: TeactNode;
-  amountsBySlug: Record<string, bigint>;
+  amountsByTokenId: Record<string, bigint>;
   nftCount?: number;
 };
 
 type StateProps = {
-  tokensBySlug: Record<string, ApiTokenWithPrice>;
+  tokensByTokenId: Record<string, ApiTokenWithPrice>;
   baseCurrency: ApiBaseCurrency;
   currencyRates: ApiCurrencyRates;
 };
 
 function DappAmountField({
   label,
-  amountsBySlug,
+  amountsByTokenId,
   nftCount,
-  tokensBySlug,
+  tokensByTokenId,
   baseCurrency,
   currencyRates,
 }: OwnProps & StateProps) {
@@ -43,22 +44,26 @@ function DappAmountField({
     );
   }
 
-  for (const [tokenSlug, amount] of Object.entries(amountsBySlug)) {
+  for (const [tokenId, amount] of Object.entries(amountsByTokenId)) {
     if (amountTerms.length) {
       amountTerms.push(' + ');
     }
 
-    const token = tokensBySlug[tokenSlug] ?? UNKNOWN_TOKEN;
+    const token = tokensByTokenId[tokenId] ?? UNKNOWN_TOKEN;
 
     amountTerms.push(
       <span className={styles.payloadFieldTerm}>
-        {formatCurrency(toDecimal(amount, token.decimals), token.symbol)}
+        {formatCurrency(
+          toDecimal(amount, token.decimals),
+          token.symbol,
+          getAssetAmountFractionDigits(token, toDecimal(amount, token.decimals)),
+        )}
       </span>,
     );
   }
 
-  if (!isEmptyObject(amountsBySlug)) {
-    const totalCost = getTotalCost(amountsBySlug, tokensBySlug, baseCurrency, currencyRates);
+  if (!isEmptyObject(amountsByTokenId)) {
+    const totalCost = getTotalCost(amountsByTokenId, tokensByTokenId, baseCurrency, currencyRates);
     amountTerms.push(` (${formatCurrency(totalCost, getShortCurrencySymbol(baseCurrency))})`);
   }
 
@@ -76,20 +81,20 @@ function DappAmountField({
 
 export default memo(withGlobal<OwnProps>((global): StateProps => {
   return {
-    tokensBySlug: global.tokenInfo.bySlug,
+    tokensByTokenId: global.tokenInfo.byTokenId,
     baseCurrency: global.settings.baseCurrency,
     currencyRates: global.currencyRates,
   };
 })(DappAmountField));
 
 function getTotalCost(
-  amountsBySlug: Record<string, bigint>,
-  tokensBySlug: Record<string, ApiTokenWithPrice>,
+  amountsByTokenId: Record<string, bigint>,
+  tokensByTokenId: Record<string, ApiTokenWithPrice>,
   baseCurrency: ApiBaseCurrency,
   currencyRates: ApiCurrencyRates,
 ) {
-  return Object.entries(amountsBySlug).reduce((sum, [tokenSlug, amount]) => {
-    const token = tokensBySlug[tokenSlug];
+  return Object.entries(amountsByTokenId).reduce((sum, [tokenId, amount]) => {
+    const token = tokensByTokenId[tokenId];
     if (!token) {
       return sum;
     }

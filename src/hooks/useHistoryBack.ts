@@ -49,6 +49,9 @@ let isAlteringHistory = false;
 // to delay them to the next raf
 let deferredHistoryOperations: HistoryOperation[] = [];
 let deferredPopstateOperations: HistoryOperationState[] = [];
+// The operations of the frames after a `go` wait for its popstate event, which comes a few frames later. A record pushed
+// before that would be left behind, and another `go` would fire an event of its own.
+const queuedHistoryOperations: HistoryOperation[][] = [];
 
 // Do not remove: used for history unit tests
 if (IS_TEST) {
@@ -57,21 +60,31 @@ if (IS_TEST) {
 }
 
 function applyDeferredHistoryOperations() {
-  const goOperations = deferredHistoryOperations.filter((op) => op.type === 'go');
-  const stateOperations = deferredHistoryOperations.filter((op) => op.type !== 'go');
-  const goCount = goOperations.reduce((acc, op) => acc + op.delta, 0);
-
+  queuedHistoryOperations.push(deferredHistoryOperations);
   deferredHistoryOperations = [];
 
+  applyQueuedHistoryOperations();
+}
+
+function applyQueuedHistoryOperations() {
+  while (!isAlteringHistory && queuedHistoryOperations.length) {
+    applyHistoryOperations(queuedHistoryOperations.shift()!);
+  }
+}
+
+function applyHistoryOperations(operations: HistoryOperation[]) {
+  const goOperations = operations.filter((op) => op.type === 'go');
+  const stateOperations = operations.filter((op) => op.type !== 'go');
+  const goCount = goOperations.reduce((acc, op) => acc + op.delta, 0);
+
   if (goCount) {
+    isAlteringHistory = true;
     window.history.go(goCount);
 
     // If we have some `state` operations after the `go` operations, we need to wait until the popstate event
     // so the order of operations is correctly preserved
-    if (stateOperations.length) {
-      deferredPopstateOperations.push(...stateOperations);
-      return;
-    }
+    deferredPopstateOperations = stateOperations;
+    return;
   }
 
   processStateOperations(stateOperations);
@@ -111,7 +124,6 @@ function cleanupClosed(alreadyClosedCount = 1) {
     countClosed++;
   }
   if (countClosed) {
-    isAlteringHistory = true;
     deferHistoryOperation({
       type: 'go',
       delta: -countClosed,
@@ -134,10 +146,9 @@ function cleanupTrashedState() {
 window.addEventListener('popstate', ({ state }: PopStateEvent) => {
   if (isAlteringHistory) {
     isAlteringHistory = false;
-    if (deferredPopstateOperations.length) {
-      processStateOperations(deferredPopstateOperations);
-      deferredPopstateOperations = [];
-    }
+    processStateOperations(deferredPopstateOperations);
+    deferredPopstateOperations = [];
+    applyQueuedHistoryOperations();
     return;
   }
 
@@ -178,7 +189,6 @@ window.addEventListener('popstate', ({ state }: PopStateEvent) => {
     }
   } else if (index > historyCursor) {
     // Forward navigation is not yet supported
-    isAlteringHistory = true;
     deferHistoryOperation({
       type: 'go',
       delta: -(index - historyCursor),
@@ -218,6 +228,8 @@ export default function useHistoryBack({
     if (previousRecord && !previousRecord.isClosed) {
       previousRecord.markReplaced?.();
     }
+    // The new record is open, whatever became of the last one
+    wasReplaced.current = false;
 
     historyState[indexRef.current] = {
       index: indexRef.current,

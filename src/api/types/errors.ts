@@ -27,10 +27,13 @@ export enum ApiTransactionError {
   PartialTransactionFailure = 'PartialTransactionFailure',
   IncorrectDeviceTime = 'IncorrectDeviceTime',
   InsufficientBalance = 'InsufficientBalance',
+  /** The fee the transaction would pay now is above the caller's `maxFee`; nothing was signed */
+  FeeTooHigh = 'FeeTooHigh',
   UnsuccesfulTransfer = 'UnsuccesfulTransfer',
   WrongAddress = 'WrongAddress',
   WrongNetwork = 'WrongNetwork',
   ConcurrentTransaction = 'ConcurrentTransaction',
+  MfaRecoveryNotConfirmed = 'MfaRecoveryNotConfirmed',
   TelegramWalletContractMismatch = 'TelegramWalletContractMismatch',
   TelegramWalletPublicKeyMismatch = 'TelegramWalletPublicKeyMismatch',
 }
@@ -58,8 +61,11 @@ export enum EvmSmartAccountError {
   BatchingNotSupported = 'EvmBatchingNotSupported',
   BundlerNotConfigured = 'EvmBundlerNotConfigured',
   ForeignDelegation = 'EvmForeignDelegation',
+  GaslessFeeAboveLimit = 'EvmGaslessFeeAboveLimit',
   UserOperationFailed = 'EvmUserOperationFailed',
   UserOperationMismatch = 'EvmUserOperationMismatch',
+  /** The operation was sent and its outcome is not known: it may still execute, so it must not be sent again */
+  UserOperationPending = 'EvmUserOperationPending',
 }
 
 export type ApiAnyDisplayError =

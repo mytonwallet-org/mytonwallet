@@ -2,17 +2,17 @@ import type { UserSwapToken } from '../../../global/types';
 
 import { buildTradeSections } from './buildTradeSections';
 
-const STABLE_SLUGS = new Set(['tron-usdt', 'ton-usdt']);
-const isStablecoin = (slug: string) => STABLE_SLUGS.has(slug);
+const STABLE_TOKEN_IDS = new Set(['tron-usdt', 'ton-usdt']);
+const isStablecoin = (tokenId: string) => STABLE_TOKEN_IDS.has(tokenId);
 
-function makeToken(slug: string, amount: bigint, totalValue: string, isPopular = false): UserSwapToken {
+function makeToken(tokenId: string, amount: bigint, totalValue: string, isPopular = false): UserSwapToken {
   return {
-    slug,
+    tokenId,
     amount,
     totalValue,
     isPopular,
-    symbol: slug,
-    name: slug,
+    symbol: tokenId,
+    name: tokenId,
     price: 0,
     priceUsd: 0,
     decimals: 9,
@@ -22,7 +22,7 @@ function makeToken(slug: string, amount: bigint, totalValue: string, isPopular =
 
 const usdtTron = makeToken('tron-usdt', 500n, '500');
 const bitcoin = makeToken('bitcoin', 1n, '648');
-const ton = makeToken('toncoin', 0n, '0', true);
+const ton = makeToken('ton:native', 0n, '0', true);
 const usdtTon = makeToken('ton-usdt', 0n, '0', true);
 const ethereum = makeToken('ethereum', 0n, '0', true);
 const solana = makeToken('solana', 0n, '0');
@@ -31,8 +31,8 @@ const userTokens = [usdtTron, ton, bitcoin];
 const popularTokens = [ton, usdtTon, ethereum];
 const swapTokens = [usdtTron, ton, usdtTon, ethereum, bitcoin, solana];
 
-function slugs(tokens: UserSwapToken[]) {
-  return tokens.map((token) => token.slug);
+function tokenIds(tokens: UserSwapToken[]) {
+  return tokens.map((token) => token.tokenId);
 }
 
 describe('buildTradeSections', () => {
@@ -41,24 +41,24 @@ describe('buildTradeSections', () => {
       direction: 'sell', category: 'all', userTokens, popularTokens, swapTokens, isStablecoin,
     });
 
-    expect(slugs(sections.my)).toEqual(['bitcoin', 'tron-usdt']);
-    expect(slugs(sections.stablecoins)).toEqual(['ton-usdt']);
-    expect(slugs(sections.tokens)).toEqual(['ethereum', 'toncoin']);
+    expect(tokenIds(sections.my)).toEqual(['bitcoin', 'tron-usdt']);
+    expect(tokenIds(sections.stablecoins)).toEqual(['ton-usdt']);
+    expect(tokenIds(sections.tokens)).toEqual(['ethereum', 'ton:native']);
   });
 
   it('leaves the traded token out of every section', () => {
     const sections = buildTradeSections({
       direction: 'sell',
       category: 'all',
-      screenTokenSlug: 'toncoin',
-      userTokens: [...userTokens, makeToken('toncoin', 5n, '20', true)],
+      screenTokenId: 'ton:native',
+      userTokens: [...userTokens, makeToken('ton:native', 5n, '20', true)],
       popularTokens,
       swapTokens,
       isStablecoin,
     });
 
-    expect(slugs(sections.my)).toEqual(['bitcoin', 'tron-usdt']);
-    expect(slugs(sections.tokens)).toEqual(['ethereum']);
+    expect(tokenIds(sections.my)).toEqual(['bitcoin', 'tron-usdt']);
+    expect(tokenIds(sections.tokens)).toEqual(['ethereum']);
   });
 
   it('lists only the owned tokens when buying', () => {
@@ -66,9 +66,24 @@ describe('buildTradeSections', () => {
       direction: 'buy', category: 'all', userTokens, popularTokens, swapTokens, isStablecoin,
     });
 
-    expect(slugs(sections.my)).toEqual(['bitcoin', 'tron-usdt']);
+    expect(tokenIds(sections.my)).toEqual(['bitcoin', 'tron-usdt']);
     expect(sections.stablecoins).toEqual([]);
     expect(sections.tokens).toEqual([]);
+  });
+
+  it('lists the tokens without a balance below the funded ones when asked', () => {
+    const unpriced = makeToken('jetton', 7n, '0');
+    const sections = buildTradeSections({
+      direction: 'buy',
+      category: 'all',
+      userTokens: [ton, unpriced, ethereum, bitcoin],
+      popularTokens,
+      swapTokens,
+      isStablecoin,
+      shouldListEmptyTokens: true,
+    });
+
+    expect(tokenIds(sections.my)).toEqual(['bitcoin', 'jetton', 'ethereum', 'ton:native']);
   });
 
   it('keeps only the fiat section on the fiat tab', () => {
@@ -86,8 +101,8 @@ describe('buildTradeSections', () => {
       direction: 'sell', category: 'stablecoins', userTokens, popularTokens, swapTokens, isStablecoin,
     });
 
-    expect(slugs(sections.my)).toEqual(['tron-usdt']);
-    expect(slugs(sections.stablecoins)).toEqual(['ton-usdt']);
+    expect(tokenIds(sections.my)).toEqual(['tron-usdt']);
+    expect(tokenIds(sections.stablecoins)).toEqual(['ton-usdt']);
     expect(sections.tokens).toEqual([]);
   });
 
@@ -96,9 +111,9 @@ describe('buildTradeSections', () => {
       direction: 'sell', category: 'tokens', userTokens, popularTokens, swapTokens, isStablecoin,
     });
 
-    expect(slugs(sections.my)).toEqual(['bitcoin', 'tron-usdt']);
+    expect(tokenIds(sections.my)).toEqual(['bitcoin', 'tron-usdt']);
     expect(sections.stablecoins).toEqual([]);
-    expect(slugs(sections.tokens)).toEqual(['ethereum', 'ton-usdt', 'toncoin']);
+    expect(tokenIds(sections.tokens)).toEqual(['ethereum', 'ton-usdt', 'ton:native']);
   });
 
   it('lists every match in the search order when searching', () => {
@@ -113,8 +128,8 @@ describe('buildTradeSections', () => {
       isSearch: true,
     });
 
-    expect(slugs(sections.my)).toEqual(['tron-usdt', 'bitcoin']);
-    expect(slugs(sections.stablecoins)).toEqual(['ton-usdt']);
-    expect(slugs(sections.tokens)).toEqual(['solana', 'toncoin']);
+    expect(tokenIds(sections.my)).toEqual(['tron-usdt', 'bitcoin']);
+    expect(tokenIds(sections.stablecoins)).toEqual(['ton-usdt']);
+    expect(tokenIds(sections.tokens)).toEqual(['solana', 'ton:native']);
   });
 });

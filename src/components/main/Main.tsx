@@ -14,7 +14,9 @@ import {
   selectDefaultOffRampChain,
   selectDefaultOnRampChain,
   selectIsCardAccountPending,
+  selectIsCurrentAccountReadOnly,
   selectIsCurrentAccountViewMode,
+  selectIsCurrentWalletLoading,
   selectIsOffRampAllowed,
   selectIsStakingDisabled,
   selectIsSwapDisabled,
@@ -24,23 +26,20 @@ import { getIsAccountContentTransitionActive } from '../../util/accountContentTr
 import buildClassName from '../../util/buildClassName';
 import { animateContentShift } from '../../util/layoutChangeAnimation';
 import { getStakingStateStatus } from '../../util/staking';
-import { REM } from '../../util/windowEnvironment';
-import { calcSafeAreaTop } from './helpers/calcSafeAreaTop';
 import { getIsMainActive } from './helpers/getIsMainActive';
 import { openStaking } from './helpers/openStaking';
 import { getScrollableContainer, getScrollContainerClosestSelector } from './helpers/scrollableContainer';
 
-import useAccountContentFade from '../../hooks/useAccountContentFade';
+import useAccountContentFade, { getAccountContentKey } from '../../hooks/useAccountContentFade';
 import useAppTheme from '../../hooks/useAppTheme';
 import useBackgroundMode, { isBackgroundModeActive } from '../../hooks/useBackgroundMode';
 import { useDeviceScreen } from '../../hooks/useDeviceScreen';
-import useEffectOnce from '../../hooks/useEffectOnce';
-import useElementVisibility from '../../hooks/useElementVisibility';
 import useFlag from '../../hooks/useFlag';
 import useInterval from '../../hooks/useInterval';
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
 import usePreventPinchZoomGesture from '../../hooks/usePreventPinchZoomGesture';
+import useShowTransition from '../../hooks/useShowTransition';
 import useTimeout from '../../hooks/useTimeout';
 
 import LinkingDomainModal from '../domain/LinkingDomainModal';
@@ -54,7 +53,7 @@ import UnstakeModal from '../staking/UnstakeModal';
 import Transition from '../ui/Transition';
 import VestingModal from '../vesting/VestingModal';
 import VestingPasswordModal from '../vesting/VestingPasswordModal';
-import MainSkeleton from './MainSkeleton';
+import MainSkeleton, { MainCardSkeleton, MainContentSkeleton } from './MainSkeleton';
 import AccountSelectorModal from './modals/accountSelector/AccountSelectorModal';
 import PromotionModal from './modals/PromotionModal';
 import {
@@ -65,8 +64,7 @@ import {
 import PromoteWallet from './sections/Actions/PromoteWallet';
 import Card from './sections/Card';
 import PortraitContent from './sections/Content/PortraitContent';
-import Header, { HEADER_HEIGHT_REM } from './sections/Header/Header';
-import { IS_HOME_SEARCH_AVAILABLE } from './sections/Header/HomeSearchField';
+import Header from './sections/Header/Header';
 import HomeToolbar from './sections/Header/HomeToolbar';
 import HomeBanners from './sections/HomeBanners';
 import LandscapeLayout from './sections/LandscapeLayout';
@@ -77,13 +75,13 @@ import styles from './Main.module.scss';
 
 interface OwnProps {
   accountId?: string;
-  isActive?: boolean;
 }
 
 type StateProps = {
   stakingState?: ApiStakingState;
   isTestnet?: boolean;
   isViewMode: boolean;
+  isReadOnly: boolean;
   isAccountPending: boolean;
   isStakingInfoModalOpen?: boolean;
   isSwapDisabled?: boolean;
@@ -92,6 +90,10 @@ type StateProps = {
   isOffRampAllowed?: boolean;
   isMediaViewerOpen?: boolean;
   isAppReady?: boolean;
+  isWalletOpening?: boolean;
+  isWalletLoading: boolean;
+  isSearchOpen: boolean;
+  isSearchResumed: boolean;
   theme: Theme;
   accentColorIndex?: number;
 };
@@ -104,11 +106,11 @@ const MARKET_PRELOAD_DELAY = 5000; // 5 sec
 const TOKEN_DETAILS_PRELOAD_INTERVAL = 60000; // 1 min
 
 function Main({
-  isActive,
   accountId,
   stakingState,
   isTestnet,
   isViewMode,
+  isReadOnly,
   isAccountPending,
   isStakingInfoModalOpen,
   isSwapDisabled,
@@ -117,28 +119,28 @@ function Main({
   isOffRampAllowed,
   isMediaViewerOpen,
   isAppReady,
+  isWalletOpening,
+  isWalletLoading,
+  isSearchOpen,
+  isSearchResumed,
   theme,
   accentColorIndex,
 }: OwnProps & StateProps) {
   const {
     openBackupWalletModal,
     closeStakingInfo,
-    loadExploreSites,
     loadMarketAssets,
     updatePendingSwaps,
     preloadTokenDetails,
   } = getActions();
 
   const lang = useLang();
-  const cardRef = useRef<HTMLDivElement>();
   const portraitContainerRef = useRef<HTMLDivElement>();
   const landscapeContainerRef = useRef<HTMLDivElement>();
   const navBarAndWalletListRef = useRef<HTMLDivElement>();
   const sidebarRef = useRef<HTMLDivElement>();
 
-  const safeAreaTop = calcSafeAreaTop();
   const [isFocused, markIsFocused, unmarkIsFocused] = useFlag(!isBackgroundModeActive());
-  const intersectionRootMarginTop = HEADER_HEIGHT_REM * REM + safeAreaTop;
 
   const stakingStatus = stakingState ? getStakingStateStatus(stakingState) : 'inactive';
 
@@ -154,23 +156,21 @@ function Main({
     });
   }, [accountId]);
 
-  // After the scroll reset above, so that each region measures where it ends up for the new account
-  const accountContentRef = useAccountContentFade(accountId);
-  const accountHeaderRef = useAccountContentFade(accountId);
-  const accountListRef = useAccountContentFade(accountId);
-  const accountNavRef = useAccountContentFade(accountId);
-  const accountActionsRef = useAccountContentFade(accountId);
-  const accountNoticesRef = useAccountContentFade(accountId);
-  const portraitContentRef = useAccountContentFade(accountId);
-  const homeBannersRef = useAccountContentFade(accountId);
+  // After the scroll reset above, so that each region measures where it ends up for the new account.
+  // Every region takes the same key, as the crossfade starts once all of them are ready.
+  const contentKey = getAccountContentKey(accountId, isWalletLoading);
+  const accountContentRef = useAccountContentFade(contentKey);
+  const accountHeaderRef = useAccountContentFade(contentKey);
+  const accountListRef = useAccountContentFade(contentKey);
+  const accountNavRef = useAccountContentFade(contentKey);
+  const accountActionsRef = useAccountContentFade(contentKey);
+  const accountNoticesRef = useAccountContentFade(contentKey);
+  const portraitContentRef = useAccountContentFade(contentKey);
+  const homeBannersRef = useAccountContentFade(contentKey);
 
   usePreventPinchZoomGesture(isMediaViewerOpen);
 
-  const { isPortrait, isLandscape } = useDeviceScreen();
-
-  useEffectOnce(() => {
-    loadExploreSites({ isLandscape, langCode: lang.code });
-  });
+  const { isPortrait } = useDeviceScreen();
 
   useTimeout(loadMarketAssets, MARKET_PRELOAD_DELAY);
 
@@ -181,20 +181,6 @@ function Main({
   }, [isFocused, accountId, lang.code]);
 
   useInterval(preloadTokenDetails, isFocused ? TOKEN_DETAILS_PRELOAD_INTERVAL : undefined, true);
-
-  // Use scroll detection for the fixed portrait header of the Explorer
-  const { isVisible: isPageAtTop } = useElementVisibility({
-    isDisabled: !IS_EXPLORER || !isPortrait || !isActive,
-    targetRef: cardRef,
-    rootMargin: `-${intersectionRootMarginTop}px 0px 0px 0px`,
-    threshold: [1],
-  });
-
-  const { isVisible: shouldHideBalanceInHeader } = useElementVisibility({
-    isDisabled: !IS_EXPLORER || !isPortrait || !isActive,
-    targetRef: cardRef,
-    rootMargin: `-${intersectionRootMarginTop}px 0px 0px 0px`,
-  });
 
   const appTheme = useAppTheme(theme);
   useAccentColor(isPortrait ? portraitContainerRef : landscapeContainerRef, appTheme, accentColorIndex);
@@ -221,10 +207,43 @@ function Main({
     handleBannersHeightChange(prevHeight, nextHeight);
   });
 
+  // The card of an opening wallet is a skeleton, and the two cross-fade in one place
+  const { shouldRender: shouldRenderCardSkeleton, ref: cardSkeletonRef } = useShowTransition({
+    isOpen: isWalletOpening,
+    className: 'slow',
+    withShouldRender: true,
+  });
+  const { shouldRender: shouldRenderCard, ref: cardRef } = useShowTransition({
+    isOpen: !isWalletOpening,
+    noMountTransition: true,
+    className: 'slow',
+    withShouldRender: true,
+  });
+
+  function renderCard() {
+    return (
+      <div className={styles.cardStack}>
+        {shouldRenderCardSkeleton && (
+          <div ref={cardSkeletonRef} className={styles.cardLayer}>
+            <MainCardSkeleton />
+          </div>
+        )}
+        {shouldRenderCard && (
+          <div ref={cardRef} className={styles.cardLayer}>
+            <Card onYieldClick={openStaking} />
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // The previous wallet stays in these regions while the opening one loads, so they take no input
+  const isAccountInert = isAccountPending || isWalletOpening;
+
   function renderNoticesAndBanners() {
     return (
       <>
-        <div ref={accountNoticesRef} className={styles.accountRegion} inert={isAccountPending}>
+        <div ref={accountNoticesRef} className={styles.accountRegion} inert={isAccountInert}>
           <Warnings
             key={accountId}
             onOpenBackupWallet={openBackupWalletModal}
@@ -232,7 +251,7 @@ function Main({
           />
         </div>
 
-        <div ref={homeBannersRef} className={styles.accountRegion} inert={isAccountPending}>
+        <div ref={homeBannersRef} className={styles.accountRegion} inert={isAccountInert}>
           <HomeBanners onHeightChange={handleBannersHeightChange} />
         </div>
       </>
@@ -246,26 +265,17 @@ function Main({
         className={buildClassName(styles.portraitContainer, isAccountPending && styles.isAccountPending)}
         data-portrait-wallet
       >
-        <div className={buildClassName(styles.head, IS_EXPLORER && styles.withFixedHeader)}>
+        <div className={styles.head}>
           <TestnetWarning />
 
-          {IS_EXPLORER && (
-            <div ref={accountHeaderRef} className={styles.accountRegion} inert={isAccountPending}>
-              <Header
-                key={accountId}
-                withBalance={!shouldHideBalanceInHeader}
-                isScrolled={!isPageAtTop}
-              />
-            </div>
-          )}
-
-          <Card ref={cardRef} onYieldClick={openStaking} />
+          {renderCard()}
 
           {/* Mounted for view wallets too, or its outgoing view would vanish with the actions */}
-          <div ref={accountActionsRef} className={styles.accountRegion} inert={isAccountPending}>
+          <div ref={accountActionsRef} className={styles.accountRegion} inert={isAccountInert}>
             {!isViewMode && (
               <PortraitActions
                 key={accountId}
+                isReadOnly={isReadOnly}
                 containerRef={portraitContainerRef}
                 isTestnet={isTestnet}
                 stakingStatus={stakingStatus}
@@ -282,15 +292,13 @@ function Main({
         </div>
 
         <div ref={portraitContentRef} className={styles.portraitContentRegion} inert={isAccountPending}>
-          <PortraitContent key={accountId} />
+          {isWalletOpening ? <MainContentSkeleton isViewMode /> : <PortraitContent key={accountId} />}
         </div>
       </div>
     );
   }
 
   function renderLandscapeLayout() {
-    const hasLandscapeToolbar = !IS_EXPLORER && IS_HOME_SEARCH_AVAILABLE;
-
     return (
       <div
         ref={landscapeContainerRef}
@@ -300,17 +308,15 @@ function Main({
         <div ref={sidebarRef} className={buildClassName(styles.sidebar, 'custom-scroll')}>
           <TestnetWarning />
 
-          {!hasLandscapeToolbar && (
-            <div ref={accountHeaderRef} className={styles.accountRegion} inert={isAccountPending}>
-              <Header key={accountId} />
-            </div>
-          )}
+          <div ref={accountHeaderRef} className={styles.accountRegion} inert={isAccountPending}>
+            <Header key={accountId} />
+          </div>
 
-          <Card onYieldClick={openStaking} />
+          {renderCard()}
 
           {renderNoticesAndBanners()}
 
-          <div ref={navBarAndWalletListRef} inert={isAccountPending}>
+          <div ref={navBarAndWalletListRef} inert={isAccountInert}>
             <div ref={accountNavRef} className={styles.accountRegion}>
               <LandscapeNavBar />
             </div>
@@ -321,14 +327,20 @@ function Main({
           {IS_EXPLORER && <PromoteWallet />}
         </div>
         <div className={styles.main}>
-          {hasLandscapeToolbar && <HomeToolbar />}
           <div
             ref={accountContentRef}
-            className={buildClassName(styles.mainContent, hasLandscapeToolbar && styles.mainContentBelowToolbar)}
-            inert={isAccountPending}
+            className={buildClassName(
+              styles.mainContent,
+              isSearchOpen && styles.mainContentUnderSearch,
+              isSearchResumed && styles.mainContentUnderResumedSearch,
+            )}
+            inert={isAccountPending || isSearchOpen}
           >
-            <LandscapeLayout onStakedTokenClick={openStaking} />
+            {isWalletOpening
+              ? <MainContentSkeleton isViewMode />
+              : <LandscapeLayout onStakedTokenClick={openStaking} />}
           </div>
+          <HomeToolbar />
         </div>
       </div>
     );
@@ -383,6 +395,7 @@ export default memo(
         stakingState,
         isTestnet: global.settings.isTestnet,
         isViewMode: selectIsCurrentAccountViewMode(global),
+        isReadOnly: selectIsCurrentAccountReadOnly(global),
         isAccountPending: selectIsCardAccountPending(global),
         isStakingInfoModalOpen: global.isStakingInfoModalOpen,
         isMediaViewerOpen: Boolean(global.mediaViewer?.mediaId),
@@ -392,6 +405,10 @@ export default memo(
         isOnRampDisabled: !selectDefaultOnRampChain(global),
         isOffRampAllowed: selectIsOffRampAllowed(global, selectDefaultOffRampChain(global)),
         isAppReady,
+        isWalletOpening: global.isTemporaryViewAccountOpening,
+        isWalletLoading: selectIsCurrentWalletLoading(global),
+        isSearchOpen: Boolean(global.search?.isOpen),
+        isSearchResumed: Boolean(global.search?.isResumed),
         theme: global.settings.theme,
         accentColorIndex: selectCurrentAccountSettings(global)?.accentColorIndex,
       };

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 final class PasscodeAuth: EnclaveAuth {
@@ -7,14 +8,14 @@ final class PasscodeAuth: EnclaveAuth {
         self.storage = storage
     }
 
-    func setup(masterKey: Data, passcode: String?) async throws {
+    func setup(masterKey: SymmetricKey, passcode: String?) async throws {
         guard let passcode else {
             throw EnclaveError.passcodeRequired
         }
 
         let salt = try KeyDerivation.generateSalt()
         let kek = try KeyDerivation.derivePasscodeKey(passcode: passcode, salt: salt)
-        let kekEncrypted = try AesGcm.encrypt(masterKey, keyData: kek)
+        let kekEncrypted = try masterKey.withUnsafeBytes { try AesGcm.encrypt($0, key: kek) }
         let hwEncrypted = try HardwareKeyManager.encrypt(kekEncrypted)
 
         try storage.storePasscodeCredential(
@@ -25,7 +26,7 @@ final class PasscodeAuth: EnclaveAuth {
         )
     }
 
-    func authorize(passcode: String?) async throws -> Data {
+    func authorize(passcode: String?) async throws -> SymmetricKey {
         guard let passcode else {
             throw EnclaveError.passcodeRequired
         }
@@ -39,7 +40,11 @@ final class PasscodeAuth: EnclaveAuth {
                 passcode: passcode,
                 salt: credential.salt
             )
-            return try AesGcm.decrypt(kekEncrypted, keyData: kek)
+            var masterKeyBytes = try AesGcm.decrypt(kekEncrypted, key: kek)
+            return SymmetricKey(consuming: &masterKeyBytes)
+        } catch let EnclaveError.keychainError(status) {
+            // Not a wrong passcode: a retry cannot change the outcome, so it never feeds the attempt counter
+            throw EnclaveError.keychainError(status)
         } catch {
             throw EnclaveError.invalidSessionToken
         }

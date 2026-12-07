@@ -1,3 +1,5 @@
+import Dependencies
+import SwiftUI
 import Testing
 import UIKit
 import UIComponents
@@ -8,49 +10,25 @@ import WalletResources
 
 @Suite(.serialized) @MainActor
 struct PerpsOperationPresentationTests {
-    @Test func interruptedOrderExplainsUncertaintyAndRequiresExplicitRecoveryConfirmation() async throws {
+    @Test func interruptedOrderDoesNotBlockTheNextOrder() throws {
         _ = WalletResourcesBundle.bundle.load()
         let operation = ApiPerpsOperation(id: "interrupted-ui", accountId: "account", assetId: "hyperliquid:hl:BTC", kind: "open", createdAt: 1793089091825)
-        var acknowledgements = 0
         var client = PerpsClient()
+        client.supported = { true }
         client.reconcile = { _, saved in saved }
         client.marketSnapshot = { try self.market() }
         client.positions = { _ in try self.snapshot() }
         client.history = { _ in .init(fills: []) }
-        client.acknowledge = { _, saved in
-            acknowledgements += 1
-            var updated = saved
-            updated.acknowledgedAt = 100
-            return updated
-        }
         let store = PerpsStore(client: client, load: { [operation] }, save: { _ in }, loadDismissedStatuses: { [] }, saveDismissedStatuses: { _ in })
         let controller = PerpsOperationVC(store: store, accountId: "account", operationId: operation.id, onWithdraw: {}, onReceipt: {})
-        let root = UIViewController()
-        let navigation = UINavigationController(rootViewController: root)
-        navigation.setViewControllers([root, controller], animated: false)
         controller.loadViewIfNeeded()
         controller.view.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
         controller.view.layoutIfNeeded()
-        let message = try #require(descendants(controller.view).compactMap { $0 as? UILabel }
-            .first { $0.accessibilityIdentifier == "perps.operation.message" })
-        #expect(message.text == lang("PerpsExecutionUnknown"))
-        #expect(!message.isHidden)
-        #expect(message.bounds.height > 0)
-        let recover = try #require(descendants(controller.view).compactMap { $0 as? WButton }
-            .first { $0.accessibilityIdentifier == "perps.operation.action" })
-        #expect(recover.title(for: .normal) == lang("PerpsAllowNewOrders"))
-        let actions = controller.acknowledgementActions()
-        #expect(actions.map(\.title) == [lang("Cancel"), lang("PerpsAllowNewOrders")])
-        #expect(acknowledgements == 0)
-        actions[0].handler()
-        #expect(acknowledgements == 0)
-        #expect(store.pendingOperation(accountId: "account")?.id == operation.id)
-        actions[1].handler()
-        for _ in 0..<100 where store.pendingOperation(accountId: "account") != nil { await Task.yield() }
-        #expect(acknowledgements == 1)
+        let status = try data(controller)
+        #expect(status.badge == .inProgress)
+        #expect(status.message == lang("PerpsExecutionUnknown"))
+        #expect(status.actionTitle == nil)
         #expect(store.pendingOperation(accountId: "account") == nil)
-        #expect(store.operations[operation.id]?.state == "unknown")
-        #expect(navigation.viewControllers.count == 1)
     }
 
     private func withdrawalQuote() throws -> ApiPerpsBalanceWithdrawalQuote {
@@ -60,26 +38,32 @@ struct PerpsOperationPresentationTests {
         """.utf8))
     }
 
-    private func expectWithdrawalStatus(store: PerpsStore, operationId: String, title: String, message: String, action: String) throws {
-        let controller = PerpsOperationVC(store: store, accountId: "account", operationId: operationId, onWithdraw: {}, onReceipt: {})
-        controller.loadViewIfNeeded()
-        controller.view.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
-        controller.view.layoutIfNeeded()
-        let labels = descendants(controller.view).compactMap { $0 as? UILabel }
+    @discardableResult
+    private func expectWithdrawalStatus(store: PerpsStore, operationId: String, message: String) throws -> PerpsOperationStatusDisplayData {
+        // A completed withdrawal shows its amount, which hides with the balance
+        let controller = withDependencies {
+            $0.sensitiveData = SensitiveData.liveValue
+        } operation: {
+            let controller = PerpsOperationVC(store: store, accountId: "account", operationId: operationId, onWithdraw: {}, onReceipt: {})
+            controller.loadViewIfNeeded()
+            controller.view.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+            controller.view.layoutIfNeeded()
+            return controller
+        }
+        let status = try data(controller)
         #expect(controller.title == lang("PerpsWithdrawalStatus"))
-        #expect(labels.first { $0.accessibilityIdentifier == "perps.operation.status" }?.text == lang(title))
-        #expect(labels.first { $0.accessibilityIdentifier == "perps.operation.message" }?.text == lang(message))
-        let button = try #require(descendants(controller.view).compactMap { $0 as? WButton }
-            .first { $0.accessibilityIdentifier == "perps.operation.action" })
-        #expect(button.title(for: .normal) == lang(action))
+        #expect(status.title == lang("Futures Withdrawal"))
+        #expect(status.message == lang(message))
+        #expect(status.actionTitle == nil)
+        return status
     }
 
     @Test(arguments: [
-        ("completed", "PerpsWithdrawalCompleted", "PerpsWithdrawalOnItsWay", "Close"),
-        ("unknown", "PerpsWithdrawalStatus", "PerpsWithdrawalUnknown", "PerpsAllowNewOrders"),
-        ("failed", "PerpsWithdrawalStatus", "PerpsWithdrawalRejected", "Close"),
+        ("completed", "PerpsWithdrawalOnItsWay"),
+        ("unknown", "PerpsWithdrawalUnknown"),
+        ("failed", "PerpsWithdrawalRejected"),
     ])
-    func settledWithdrawalSpeaksAboutTheWithdrawal(state: String, title: String, message: String, action: String) throws {
+    func settledWithdrawalSpeaksAboutTheWithdrawal(state: String, message: String) throws {
         _ = WalletResourcesBundle.bundle.load()
         var withdrawal = ApiPerpsOperation(id: "withdrawal-\(state)", accountId: "account", assetId: "USDC", kind: "withdraw", createdAt: 0)
         withdrawal.balanceWithdrawal = try withdrawalQuote()
@@ -87,12 +71,16 @@ struct PerpsOperationPresentationTests {
         if state == "failed" { withdrawal.error = "PerpsWithdrawalRejected: [HL_EXCHANGE_ERROR] nope" }
         let store = PerpsStore(client: PerpsClient(), load: { [withdrawal] }, save: { _ in },
                                loadDismissedStatuses: { [] }, saveDismissedStatuses: { _ in })
-        try expectWithdrawalStatus(store: store, operationId: withdrawal.id, title: title, message: message, action: action)
+        let status = try expectWithdrawalStatus(store: store, operationId: withdrawal.id, message: message)
+        let badge: ActivityDisplayStatus? = state == "completed" ? nil : state == "failed" ? .failed : .inProgress
+        #expect(status.badge == badge)
+        if state == "failed" { #expect(status.caption == lang("PerpsWithdrawalFailedTitle")) }
     }
 
     @Test func runningWithdrawalSpeaksAboutTheWithdrawal() async throws {
         _ = WalletResourcesBundle.bundle.load()
         var client = PerpsClient()
+        client.supported = { true }
         var response: CheckedContinuation<ApiPerpsOperation, Error>?
         client.executeBalanceWithdrawal = { _, _, _, _ in try await withCheckedThrowingContinuation { response = $0 } }
         let store = PerpsStore(client: client, load: { [] }, save: { _ in },
@@ -101,8 +89,8 @@ struct PerpsOperationPresentationTests {
         let submission = Task { try await store.executeBalanceWithdrawal(quote: quote, enclaveToken: "test") }
         while response == nil { await Task.yield() }
         var operation = try #require(store.operations.values.first)
-        try expectWithdrawalStatus(store: store, operationId: operation.id,
-                                   title: "PerpsWithdrawalStatus", message: "PerpsWithdrawalProcessing", action: "Hide")
+        let status = try expectWithdrawalStatus(store: store, operationId: operation.id, message: "PerpsWithdrawalProcessing")
+        #expect(status.badge == .inProgress)
         operation.state = "failed"
         operation.stage = "finished"
         response?.resume(returning: operation)
@@ -142,6 +130,7 @@ struct PerpsOperationPresentationTests {
         let market = try market()
         var fills: [ApiPerpsFill] = []
         var client = PerpsClient()
+        client.supported = { true }
         client.marketSnapshot = { market }
         client.positions = { _ in snapshot }
         client.history = { _ in .init(fills: fills) }
@@ -153,26 +142,24 @@ struct PerpsOperationPresentationTests {
             onWithdraw: {}, onReceipt: { receiptOpened = true })
         controller.loadViewIfNeeded()
         controller.viewDidAppear(false)
-        let status = try #require(descendants(controller.view).compactMap { $0 as? UILabel }
-            .first { $0.accessibilityIdentifier == "perps.operation.status" })
-        #expect(status.textColor == .air.positiveAmount)
-        let action = try #require(descendants(controller.view).compactMap { $0 as? WButton }
-            .first { $0.accessibilityIdentifier == "perps.operation.action" })
-        #expect(action.title(for: .normal) == lang("Close"))
+        let status = try data(controller)
+        #expect(status.badge == nil)
+        #expect(!status.canOpenReceipt)
+        #expect(status.actionTitle == nil)
         controller.viewWillDisappear(false)
 
         for unrelated in [try fill(orderId: 99), try fill(coin: "ETH")] {
             fills = [unrelated]
             await store.refresh(accountId: "account")
             controller.viewDidAppear(false)
-            #expect(action.title(for: .normal) == lang("Close"))
+            #expect(try !data(controller).canOpenReceipt)
             controller.viewWillDisappear(false)
         }
         fills = [try fill()]
         await store.refresh(accountId: "account")
         controller.viewDidAppear(false)
-        #expect(action.title(for: .normal) == lang("Details"))
-        action.sendActions(for: .touchUpInside)
+        #expect(try data(controller).canOpenReceipt)
+        try content(controller).rootView.onDetails()
         #expect(receiptOpened)
         controller.viewWillDisappear(false)
     }
@@ -183,6 +170,7 @@ struct PerpsOperationPresentationTests {
         let market = try market()
         let fill = try fill()
         var client = PerpsClient()
+        client.supported = { true }
         client.marketSnapshot = { market }
         client.positions = { _ in snapshot }
         client.history = { _ in .init(fills: [fill]) }
@@ -195,13 +183,11 @@ struct PerpsOperationPresentationTests {
             onWithdraw: {}, onReceipt: { receiptOpened = true })
         controller.loadViewIfNeeded()
         controller.viewDidAppear(false)
-        let message = try #require(descendants(controller.view).compactMap { $0 as? UILabel }
-            .first { $0.accessibilityIdentifier == "perps.operation.message" })
-        #expect(message.text == lang("PerpsPartialFill"))
-        let details = try #require(descendants(controller.view).compactMap { $0 as? WButton }
-            .first { $0.accessibilityIdentifier == "perps.operation.action" })
-        #expect(details.title(for: .normal) == lang("Details"))
-        details.sendActions(for: .touchUpInside)
+        let status = try data(controller)
+        #expect(status.message == lang("PerpsPartialFill"))
+        #expect(status.messageStyle == .caution)
+        #expect(status.canOpenReceipt)
+        try content(controller).rootView.onDetails()
         #expect(receiptOpened)
         controller.viewWillDisappear(false)
     }
@@ -215,10 +201,22 @@ struct PerpsOperationPresentationTests {
         let controller = PerpsOperationVC(store: store, accountId: "account", operationId: operation.id, onWithdraw: {}, onReceipt: {})
         controller.loadViewIfNeeded()
         controller.viewDidAppear(false)
-        let message = try #require(descendants(controller.view).compactMap { $0 as? UILabel }
-            .first { $0.accessibilityIdentifier == "perps.operation.message" })
-        #expect(message.text == lang("PerpsWithdrawalRejected"))
+        #expect(try data(controller).message == lang("PerpsWithdrawalRejected"))
         controller.viewWillDisappear(false)
+    }
+
+    @Test func stoppedOrderWithAnUnknownReasonNeverSaysFuturesIsUnavailable() throws {
+        _ = WalletResourcesBundle.bundle.load()
+        var operation = ApiPerpsOperation(id: "stopped", accountId: "account", assetId: "hyperliquid:hl:BTC", kind: "increase", createdAt: 0)
+        operation.state = "failed"
+        operation.error = "order_failed"
+        let store = PerpsStore(load: { [operation] }, save: { _ in })
+        let controller = PerpsOperationVC(store: store, accountId: "account", operationId: operation.id, onWithdraw: {}, onReceipt: {})
+        controller.loadViewIfNeeded()
+        let status = try data(controller)
+        #expect(status.badge == .failed)
+        #expect(status.caption == lang("Position Didn't Increase"))
+        #expect(status.message == nil)
     }
 
     @Test func closePopsAPushedStatusAndScrollingUsesTheWholeViewport() throws {
@@ -236,14 +234,15 @@ struct PerpsOperationPresentationTests {
         #expect(layout.frame == controller.view.bounds)
         #expect(layout.scrollView.frame == layout.bounds)
         #expect(!layout.scrollView.delaysContentTouches)
-        let close = try #require(descendants(controller.view).compactMap { $0 as? WButton }
-            .first { $0.accessibilityIdentifier == "perps.operation.action" })
-        #expect(close.title(for: .normal) == lang("Close"))
-        close.sendActions(for: .touchUpInside)
+        controller.close()
         #expect(navigation.viewControllers.count == 1)
     }
 
-    private func descendants(_ view: UIView) -> [UIView] {
-        [view] + view.subviews.flatMap(descendants)
+    private func content(_ controller: PerpsOperationVC) throws -> UIHostingController<PerpsOperationStatusView> {
+        try #require(controller.children.compactMap { $0 as? UIHostingController<PerpsOperationStatusView> }.first)
+    }
+
+    private func data(_ controller: PerpsOperationVC) throws -> PerpsOperationStatusDisplayData {
+        try content(controller).rootView.presentation.data
     }
 }

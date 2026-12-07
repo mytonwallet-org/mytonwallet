@@ -1,6 +1,6 @@
 //
 //  ApiSwapEstimateRequest.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by nikstar on 31.08.2025.
 //
@@ -10,7 +10,7 @@ public struct ApiSwapEstimateRequest: Codable, Sendable {
     public let from: String
     public let to: String
     public let slippage: Double?
-    public let fromAmount: MDouble?
+    public var fromAmount: MDouble?
     public let toAmount: MDouble?
     public let fromAddress: String?
     public let toAddress: String?

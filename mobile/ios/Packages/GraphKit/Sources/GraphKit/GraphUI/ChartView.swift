@@ -154,7 +154,7 @@ class ChartView: UIControl {
     
     private var detailsTableTopOffset: CGFloat = 5
     private var detailsTableLeftOffset: CGFloat = 8
-    private var isDetailsViewVisible: Bool = false
+    private(set) var isDetailsViewVisible: Bool = false
 
     var detailsViewPosition: CGFloat = 0 {
         didSet {

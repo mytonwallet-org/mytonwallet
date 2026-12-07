@@ -78,13 +78,12 @@ public struct PerpsPositionReceiptDisplayData {
     }
 
     public var status: Status = .completed
-    public var isEstimated = false
     public var title: String {
         switch status {
         case .pending: lang("In Progress")
         case .attention: lang(event.isBalanceWithdrawal ? "PerpsWithdrawalStatus" : "PerpsOperationStatus")
         case .failed: lang("Failed")
-        case .submitted, .completed: event.title
+        case .submitted, .completed: isPartialLiquidation ? lang("Position Partially Liquidated") : event.title
         }
     }
     var canShare: Bool { status == .submitted || status == .completed }
@@ -97,25 +96,26 @@ public struct PerpsPositionReceiptDisplayData {
         }
     }
     public var event: Event
+    /// A reduction that a liquidation forced, which leaves the rest of the position open.
+    public var isPartialLiquidation = false
     public let token: ApiToken
     public let direction: PerpsTradeDirection
     public var leverage: Int
     public var margin: BaseCurrencyAmount
     public var summaryTradeSize: BaseCurrencyAmount?
     var summaryAmount: BaseCurrencyAmount { summaryTradeSize ?? margin }
-    var expandedSummaryAmount: BaseCurrencyAmount { receivedAmount ?? summaryAmount }
-    var expandedSummaryIsEstimated: Bool { receivedAmount == nil && isEstimated }
+    var summaryTone: PerpsValue.Tone { event.outcome == nil ? .neutral : .init(signOf: margin.amount) }
     var summaryPreviousMargin: BaseCurrencyAmount? { summaryTradeSize == nil ? event.previous?.margin : nil }
     var summaryTitle: String? {
         guard summaryAmount.optionalAmount != nil else { return nil }
-        if event.outcome != nil { return lang("Profit and Loss") }
-        return summaryTradeSize == nil ? nil : lang("Trade Size")
-    }
-    var expandedSummaryTitle: String? { receivedAmount == nil ? summaryTitle : lang("You Received") }
-    private var receivedAmount: BaseCurrencyAmount? {
-        guard case .closed(let outcome) = event, let amount = outcome.closingValueAmount,
-              amount.optionalAmount != nil else { return nil }
-        return amount
+        // A result is one or the other
+        if event.outcome != nil { return lang(summaryTone == .negative ? "Loss" : "Profit") }
+        if summaryTradeSize != nil { return lang("Trade Size") }
+        // What an open or an increase put in, as the activity names it
+        switch event {
+        case .opened, .increased: return lang("Invested")
+        default: return nil
+        }
     }
     /// Milliseconds since the Unix epoch, matching activity receipt timestamps.
     public let timestamp: Int64
@@ -123,6 +123,8 @@ public struct PerpsPositionReceiptDisplayData {
     public var isTradeSize = false
     public var positionSizeTitle: String { lang(isTradeSize ? "Trade Size" : "Position Size") }
     public let price: String
+    /// How far the trade went from the price the user confirmed, once that is worth showing
+    public var slippage: PerpsFillSlippage?
     public var liquidationPrice: String?
     public var paymentAmount: String
     public let fee: String
@@ -130,24 +132,30 @@ public struct PerpsPositionReceiptDisplayData {
     public var feesAreEstimated = false
     public var remainingCollateral: String?
     public let transferID: String?
+    /// Chain of `transferID`. A withdrawal stays on Arbitrum; a Near Intents deposit uses the origin chain.
+    public var transferChain: ApiChain = .arbitrum
 
     var availableFeeRows: [PerpsFeeRow] { feeRows.filter { Self.isKnownValue($0.value) } }
 
     var outcomeSections: [[AssetInfoField]] {
         guard let outcome = event.outcome else { return [] }
-        let profitLoss = outcome.profitLoss
+        // The result is the receipt's own amount, so only a liquidation tells here what was left of the position
         let result = event.isLiquidated
-            ? AssetInfoField(id: "closingValue", title: lang("Closing Value"), info: lang("$perps_closing_value_hint"), value: outcome.closingValue)
-            : AssetInfoField(id: "profitLoss", title: lang(profitLoss.tone == .negative ? "Loss" : "Profit"),
-                             info: lang(profitLoss.tone == .negative ? "$perps_loss_hint" : "$perps_profit_hint"), value: profitLoss.text)
+            ? [AssetInfoField(id: "closingValue", title: lang("Closing Value"), info: lang("$perps_closing_value_hint"), value: outcome.closingValue)]
+            : []
         var prices: [AssetInfoField] = []
         if Self.isKnownValue(outcome.entryPrice), Self.isKnownValue(outcome.exitPrice) {
             prices.append(.init(id: "prices", title: lang(event.isLiquidated ? "Entry / Liquidation Price" : "Entry / Exit Price"),
                                 value: outcome.entryPrice + " / " + outcome.exitPrice))
         }
+        if let slippage {
+            prices.append(.init(id: "slippage", title: lang("Slippage"),
+                                info: L10n.perpsSlippageReceiptHint(price: slippage.reviewedPrice), value: slippage.value))
+        }
         let sections: [[AssetInfoField]] = [
-            [.init(id: "invested", title: lang("Invested"), info: lang("$perps_invested_hint"), value: outcome.invested), result],
+            [.init(id: "invested", title: lang("Invested"), info: lang("$perps_invested_hint"), value: outcome.invested)] + result,
             [.init(id: "size", title: positionSizeTitle, info: isTradeSize ? nil : lang("$perps_position_size_details_hint"), value: positionSize)] + prices,
+            [.init(id: "heldDuration", title: lang("Time in Position"), value: outcome.heldDuration ?? "")],
             [.init(id: "received", title: lang("You Received"), value: paymentAmount)]
                 + (availableFeeRows.isEmpty ? [.init(id: "fee", title: lang("Fees"), info: lang("$perps_fees_hint"), value: fee)] : []),
         ]

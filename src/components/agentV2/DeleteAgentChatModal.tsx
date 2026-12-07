@@ -15,19 +15,25 @@ interface OwnProps {
   thread?: AgentThreadSummaryV2;
   isOpen: boolean;
   onClose: NoneToVoidFunction;
+  onCloseAnimationEnd: NoneToVoidFunction;
   onConfirm: (thread?: AgentThreadSummaryV2) => void;
 }
 
-function DeleteAgentChatModal({ thread, isOpen, onClose, onConfirm }: OwnProps) {
+function DeleteAgentChatModal({ thread, isOpen, onClose, onCloseAnimationEnd, onConfirm }: OwnProps) {
   const lang = useLang();
 
   const handleConfirm = useLastCallback(() => {
     onConfirm(thread);
-    onClose();
   });
 
   return (
-    <Modal isOpen={isOpen} isCompact title={lang('Delete Chat?')} onClose={onClose}>
+    <Modal
+      isOpen={isOpen}
+      isCompact
+      title={lang('Delete Chat?')}
+      onClose={onClose}
+      onCloseAnimationEnd={onCloseAnimationEnd}
+    >
       <div className={styles.description}>
         {lang('$agent_delete_chat_confirmation')}
       </div>

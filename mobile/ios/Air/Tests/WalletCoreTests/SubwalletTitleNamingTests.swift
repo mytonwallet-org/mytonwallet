@@ -15,9 +15,9 @@ struct SubwalletTitleNamingTests {
     }
 
     static let baseTitleCases: [BaseTitleCase] = [
-        .init(title: "MyTonWallet", expected: "MyTonWallet"),
-        .init(title: "MyTonWallet .2", expected: "MyTonWallet"),
-        .init(title: "MyTonWallet.2", expected: "MyTonWallet"),
+        .init(title: "MyWallet", expected: "MyWallet"),
+        .init(title: "MyWallet .2", expected: "MyWallet"),
+        .init(title: "MyWallet.2", expected: "MyWallet"),
         .init(title: "My Wallet 2", expected: "My Wallet 2"),
         .init(title: "My Wallet 2.3", expected: "My Wallet 2"),
         .init(title: "Wallet.v4R2", expected: "Wallet.v4R2"),
@@ -25,19 +25,19 @@ struct SubwalletTitleNamingTests {
 
     static let nextTitleCases: [NextTitleCase] = [
         .init(
-            baseTitle: "MyTonWallet",
-            existingTitles: ["MyTonWallet"],
-            expected: "MyTonWallet .2"
+            baseTitle: "MyWallet",
+            existingTitles: ["MyWallet"],
+            expected: "MyWallet .2"
         ),
         .init(
-            baseTitle: "MyTonWallet",
-            existingTitles: ["MyTonWallet", "MyTonWallet .2"],
-            expected: "MyTonWallet .3"
+            baseTitle: "MyWallet",
+            existingTitles: ["MyWallet", "MyWallet .2"],
+            expected: "MyWallet .3"
         ),
         .init(
-            baseTitle: "MyTonWallet",
-            existingTitles: ["MyTonWallet", "MyTonWallet .2", "MyTonWallet.3"],
-            expected: "MyTonWallet .4"
+            baseTitle: "MyWallet",
+            existingTitles: ["MyWallet", "MyWallet .2", "MyWallet.3"],
+            expected: "MyWallet .4"
         ),
         .init(
             baseTitle: "My Wallet 2",

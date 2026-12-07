@@ -1,0 +1,58 @@
+@use "../../styles/scssVariables" as v;
+
+.root {
+  overflow-x: hidden;
+  overflow-y: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.portrait {
+  padding: 1rem 1rem max(var(--safe-area-bottom), 1rem);
+}
+
+// The trailing edge stays open, so the horizontal lists of results scroll out from under the card edge
+.landscape {
+  padding-block: 0.75rem max(var(--safe-area-bottom), 0.75rem);
+  padding-inline: 0.75rem 0;
+}
+
+.sections {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+// The field row above is as wide as the portrait content, and the results are inset from it by 4 px on each side
+.sectionsPortrait,
+.secretNotePortrait {
+  max-width: calc(#{v.$portraitContentMaxWidth} - 0.5rem);
+  margin-inline: auto;
+}
+
+// Laid out as a row of the results, below the sections where `Ask Agent` and `Search in Google` would be
+.secretNote {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+
+  min-height: 3.5rem;
+  margin-top: 0.75rem;
+  padding: 0.5625rem 0.75rem;
+}
+
+.secretNoteIcon {
+  flex: 0 0 1.5rem;
+  font-size: 1.5rem;
+  line-height: 1;
+  color: var(--color-gray-2);
+}
+
+.secretNoteText {
+  min-width: 0;
+
+  font-size: 0.9375rem;
+  font-weight: 650;
+  line-height: 1.25rem;
+  color: var(--color-black);
+}

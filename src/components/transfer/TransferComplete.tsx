@@ -26,7 +26,7 @@ interface OwnProps {
   amount?: bigint;
   symbol: string;
   txId?: string;
-  tokenSlug: string;
+  tokenId: string;
   toAddress?: string;
   comment?: string;
   decimals?: number;
@@ -41,7 +41,7 @@ function TransferComplete({
   amount,
   symbol,
   txId,
-  tokenSlug,
+  tokenId,
   toAddress,
   comment,
   decimals,
@@ -71,7 +71,7 @@ function TransferComplete({
 
   const handleTransactionRepeatClick = useLastCallback(() => {
     startTransfer({
-      tokenSlug,
+      tokenId,
       toAddress,
       amount,
       comment,

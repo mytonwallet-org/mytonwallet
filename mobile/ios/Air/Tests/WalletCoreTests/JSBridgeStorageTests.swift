@@ -65,6 +65,17 @@ struct JSBridgeStorageTests {
         #expect(try results[1].get() == .keys([]))
     }
 
+    @Test(arguments: [JSBridgeStorage.Method.keys, .clear])
+    func keychainFailureWhileListingIsNotAnEmptyStore(method: JSBridgeStorage.Method) async {
+        let provider = StorageProbe(failingMethod: .keys)
+        let results = await enqueueBatch(JSBridgeStorage(provider: provider), requests: [(method, nil, nil)])
+
+        guard case .failure(KeychainStorageProviderError.keychain(-50)) = results[0] else {
+            Issue.record("Expected the provider's keychain error")
+            return
+        }
+    }
+
     @Test
     func missingArgumentsFailWithoutCallingStorage() async {
         let provider = StorageProbe()
@@ -133,20 +144,14 @@ private final class StorageProbe: IKeychainStorageProvider, Sendable {
         _ = values.withLock { $0.removeValue(forKey: key) }
     }
 
-    func keys() -> [String] {
-        try? record(.keys)
+    func keys() -> [String] { fatalError("Unexpected legacy keys") }
+
+    func listKeys() throws -> [String] {
+        try record(.keys)
         return values.withLock { $0.keys.sorted() }
     }
 
-    func remove(key: String) -> Bool {
-        do {
-            try removeOrThrow(key: key)
-            return true
-        } catch {
-            return false
-        }
-    }
-
+    func remove(key: String) -> Bool { fatalError("Unexpected legacy remove") }
     func set(key: String, value: String) -> Bool { fatalError("Unexpected legacy set") }
     func get(key: String) -> (Bool, String?) { fatalError("Unexpected legacy get") }
 

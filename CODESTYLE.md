@@ -1,6 +1,8 @@
 # Code Style Guide
 
-This project follows the [Airbnb JavaScript Style Guide](https://github.com/airbnb/javascript) as its baseline. The rules below extend and override it where necessary.
+The coding conventions in this guide apply to TypeScript, including TSX. They extend and override the [Airbnb JavaScript Style Guide](https://github.com/airbnb/javascript) where necessary. Swift and Kotlin code follow their respective language conventions.
+
+The [commit message and PR title format](#commit-messages) applies across the repository.
 
 ---
 
@@ -193,6 +195,7 @@ Good:
 - Locale files in `src/i18n/` contain only keys and translations, without comments. New keys go to the end of the file, so a section comment ends up above unrelated keys; `npm run i18n:update` rewrites the files and drops comments.
 - Code search shows where a key is used.
 - When the same text needs a different translation in another context, add a separate `$`-prefixed key, such as `$portfolio_other_chains` next to `Other`.
+- After changing a translation other than English, increment the number of `LANG_CACHE_NAME` in `src/i18n/langCache.ts`, or people who have the language cached keep its old texts ([docs/i18n.md](./docs/i18n.md)). The pull request's Localization health check fails otherwise.
 
 ---
 
@@ -271,7 +274,8 @@ Follow this pattern for PR titles and commit messages:
 ```
 
 - **Tag** (optional): `[Refactoring]`, `[Perf]`, `[Size]`, `[Dev]`, `[SEO]`, `[CI]`, `[Security]`, or a platform tag such as `[Classic]`, `[iOS]`, `[Android]`, `[Electron]`.
-- Use `[Classic]` for changes inside `src/` (excluding `src/api/`), i.e. the classic web/extension UI layer.
+- Use `[Classic]` for changes inside `src/` (excluding `src/api/` and `src/i18n/`), i.e. the classic web/extension UI layer.
+- Use `[All]` for changes to the main app's translations in `src/i18n/`, which every platform ships.
 - **Component or domain area** — capitalized.
 - **Colon**, followed by an imperative-mood description starting with a capital letter.
 - Prefer plain text over code entities, but use backticks (`` ` ``) when referencing programmatic names.

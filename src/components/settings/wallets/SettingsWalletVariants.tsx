@@ -15,6 +15,7 @@ import {
   selectCurrentAccountTokens,
   selectEnclaveToken,
 } from '../../../global/selectors';
+import { getAssetAmountFractionDigits } from '../../../util/assetPrecision';
 import buildClassName from '../../../util/buildClassName';
 import { calculateTokenPrice } from '../../../util/calculatePrice';
 import { getOrderedAccountChains } from '../../../util/chain';
@@ -219,7 +220,7 @@ function SettingsWalletVariants({
           const newItems = derivationsResult.filter((item) => !knownIndices.has(item.index));
           const hasPositiveBalance = derivationsResult.some((item) =>
             Object.values(item.byChain).some((e) => e
-              && Object.values(e.balancesBySlug).some((balance) => balance > 0n),
+              && Object.values(e.balancesByTokenId).some((balance) => balance > 0n),
             ));
 
           if (newItems.length > 0) {
@@ -281,15 +282,16 @@ function SettingsWalletVariants({
     );
   }
 
-  function getTokenMetaForSubwalletSlug(slug: string) {
-    const info = tokenInfo?.bySlug[slug];
+  function getTokenMetaForSubwalletTokenId(tokenId: string) {
+    const info = tokenInfo?.byTokenId[tokenId];
     if (!info) return undefined;
 
     const price = calculateTokenPrice(info.priceUsd ?? 0, baseCurrency, currencyRates);
 
     return {
-      slug: info.slug,
+      tokenId: info.tokenId,
       decimals: info.decimals,
+      precision: info.precision,
       priceUsd: info.priceUsd ?? 0,
       symbol: info.symbol,
       price,
@@ -315,17 +317,21 @@ function SettingsWalletVariants({
 
       walletsByChain[chain] = accountChain;
 
-      const balancesBySlug = getBalancesForChain(chain) ?? {};
+      const balancesByTokenId = getBalancesForChain(chain) ?? {};
 
-      for (const [slug, balance] of Object.entries(balancesBySlug)) {
-        const meta = getTokenMetaForSubwalletSlug(slug);
+      for (const [tokenId, balance] of Object.entries(balancesByTokenId)) {
+        const meta = getTokenMetaForSubwalletTokenId(tokenId);
 
         if (meta && balance > 0n) {
           const rowFiat = toBig(balance, meta.decimals).mul(meta.price);
 
           assetItems.push({
             fiat: rowFiat,
-            part: formatCurrency(toDecimal(balance, meta.decimals), meta.symbol),
+            part: formatCurrency(
+              toDecimal(balance, meta.decimals),
+              meta.symbol,
+              getAssetAmountFractionDigits(meta, toDecimal(balance, meta.decimals)),
+            ),
           });
 
           fiatAccum = fiatAccum.add(rowFiat);
@@ -363,7 +369,7 @@ function SettingsWalletVariants({
       group.index,
       label,
       orderedChains,
-      (chain) => group.byChain[chain]?.balancesBySlug,
+      (chain) => group.byChain[chain]?.balancesByTokenId,
       (chain) => {
         const entry = group.byChain[chain];
         if (!entry) return undefined;
@@ -397,13 +403,13 @@ function SettingsWalletVariants({
       label,
       displayChains,
       (chain) => {
-        const bySlug: Record<string, bigint> = {};
+        const byTokenId: Record<string, bigint> = {};
         for (const t of accountTokens) {
           if (t.chain === chain && t.amount > 0n) {
-            bySlug[t.slug] = t.amount;
+            byTokenId[t.tokenId] = t.amount;
           }
         }
-        return bySlug;
+        return byTokenId;
       },
       (chain) => accountChains?.[chain],
     );

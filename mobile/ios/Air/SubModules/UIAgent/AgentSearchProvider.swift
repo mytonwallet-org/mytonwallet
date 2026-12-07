@@ -30,10 +30,18 @@ public final class AgentSearchProvider {
 
     private init() {}
 
-    /// A new pick of starter hints for the account on every call
+    /// A new pick of every eligible starter hint for the account on every call, for the search's scrolled rows
     public func loadSuggestions(accountId: String?) async throws -> [AgentSuggestion] {
         let account = accountId.flatMap { AccountStore.accountsById[$0] }
-        return try await loadSuggestions(client: AgentPreloader.shared.client, activeAccount: account)
+        return try await loadSuggestions(client: AgentPreloader.shared.client, activeAccount: account, shouldListAll: true)
+    }
+
+    /// Contact Support, which makes Settings' support request
+    public static func isSupportAvailable() async -> Bool {
+        let client = AgentPreloader.shared.client
+        guard AgentSupportRequest.isRequestVisible(isProblemReport: false, client: client) else { return false }
+        return (try? await client.supportHandoffStatus()) == .available
+            && AgentSupportRequest.isRequestVisible(isProblemReport: false, client: client)
     }
 
     /// The wallet state the active account's suggestions are picked for
@@ -41,8 +49,12 @@ public final class AgentSearchProvider {
         AccountStore.account.flatMap { AgentPreloader.shared.client.hintWalletState(of: $0) }
     }
 
-    func loadSuggestions(client: AgentV2Client, activeAccount: MAccount?) async throws -> [AgentSuggestion] {
-        let response = try await client.loadStarterHints(for: activeAccount)
+    func loadSuggestions(
+        client: AgentV2Client,
+        activeAccount: MAccount?,
+        shouldListAll: Bool = false
+    ) async throws -> [AgentSuggestion] {
+        let response = try await client.loadStarterHints(for: activeAccount, shouldListAll: shouldListAll)
         return response.items.map { item in
             let prompt = AgentV2Copy.hint(item.id)
             return AgentSuggestion(

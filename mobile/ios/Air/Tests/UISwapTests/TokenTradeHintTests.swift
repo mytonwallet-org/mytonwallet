@@ -23,22 +23,22 @@ struct TokenTradeHintTests {
 
     @Test(arguments: [TokenTradeDirection.buy, .sell])
     func `intermediate actions keep the amount and selected assets consistent`(direction: TokenTradeDirection) async throws {
-        let response = try decode(["error": "Pair not found", "hint": ["type": "intermediate", "token": SOLANA_SLUG]])
+        let response = try decode(["error": "Pair not found", "hint": ["type": "intermediate", "token": SOLANA_TOKEN_ID]])
         let model = makeTrade(direction: direction, response: response)
         try await waitForEstimate(model)
         let hint = try #require(model.hint)
         let originalAmount = model.typedTokenAmount
         model.performHintAction(hint)
-        #expect(model.swap.input.buyingToken?.slug == SOLANA_SLUG)
-        #expect(model.swap.input.sellingToken?.slug == TONCOIN_SLUG)
+        #expect(model.swap.input.buyingToken?.tokenId == SOLANA_TOKEN_ID)
+        #expect(model.swap.input.sellingToken?.tokenId == TONCOIN_TOKEN_ID)
         #expect(!model.canContinue)
         if direction == .buy {
-            #expect(model.token.slug == SOLANA_SLUG)
+            #expect(model.token.tokenId == SOLANA_TOKEN_ID)
             #expect(!model.hasAmount)
             #expect(model.input.text.isEmpty)
         } else {
-            #expect(model.token.slug == TONCOIN_SLUG)
-            #expect(model.paymentToken?.slug == SOLANA_SLUG)
+            #expect(model.token.tokenId == TONCOIN_TOKEN_ID)
+            #expect(model.paymentToken?.tokenId == SOLANA_TOKEN_ID)
             #expect(model.typedTokenAmount == originalAmount)
             #expect(model.swap.input.sellingAmount == originalAmount.amount)
         }
@@ -47,23 +47,23 @@ struct TokenTradeHintTests {
 
     @Test
     func `an old hint cannot change a new selection or card payment`() async throws {
-        let response = try decode(["error": "Pair not found", "hint": ["type": "intermediate", "token": SOLANA_SLUG]])
+        let response = try decode(["error": "Pair not found", "hint": ["type": "intermediate", "token": SOLANA_TOKEN_ID]])
         let model = makeTrade(direction: .sell, response: response)
         try await waitForEstimate(model)
         let hint = try #require(model.hint)
         model.cardCurrency = .USD
         model.performHintAction(hint)
-        #expect(model.swap.input.buyingToken?.slug == TON_USDT_SLUG)
+        #expect(model.swap.input.buyingToken?.tokenId == TON_USDT_TOKEN_ID)
         model.cardCurrency = nil
         model.selectToken(ApiChain.ethereum.nativeToken)
         model.performHintAction(hint)
-        #expect(model.swap.input.buyingToken?.slug == ApiChain.ethereum.nativeToken.slug)
+        #expect(model.swap.input.buyingToken?.tokenId == ApiChain.ethereum.nativeToken.tokenId)
     }
 
     @Test(arguments: [1.0, 20.0])
     func `price impact follows Swap thresholds and card payments hide it`(impact: Double) async throws {
         let response = try decode([
-            "route": "dex", "from": TONCOIN_SLUG, "to": TON_USDT_SLUG,
+            "route": "dex", "from": TONCOIN_TOKEN_ID, "to": TON_USDT_TOKEN_ID,
             "fromAmount": "1", "toAmount": "5", "swapFee": "0", "toMinAmount": "4.9",
             "impact": impact, "dieselStatus": DieselStatus.notAvailable.rawValue,
             "networkFee": "0.01", "realNetworkFee": "0.01", "swapFeePercent": 0,
@@ -82,7 +82,7 @@ struct TokenTradeHintTests {
 private func makeTrade(direction: TokenTradeDirection, funded: Bool = true, response: ApiSwapEstimateResponse? = nil) -> TokenTradeModel {
     let id = "trade-hints-\(UUID().uuidString)-mainnet"
     let store = _BalancesStore.liveValue
-    store.for(accountId: id).replaceAll(byChain: [.ton: [TONCOIN_SLUG: funded ? 10_000_000_000 : 0]])
+    store.for(accountId: id).replaceAll(byChain: [.ton: [TONCOIN_TOKEN_ID: funded ? 10_000_000_000 : 0]])
     return withDependencies {
         $0[_TokenStore.self] = TokenStore
         $0[_BalancesStore.self] = store

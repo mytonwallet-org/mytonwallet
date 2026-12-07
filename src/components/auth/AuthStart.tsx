@@ -131,6 +131,7 @@ function AuthStart({
 
             <Button
               isText
+              testId={getTestId('intro_more_about')}
               className={buildClassName(styles.btn, styles.btn_about)}
               onClick={openAbout}
             >

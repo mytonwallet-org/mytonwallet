@@ -1,11 +1,12 @@
 //
 //  CapacitorCredentialsStorage.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by Sina on 10/15/24.
 //
 
 import Foundation
+import WalletKeychain
 
 private let log = Log("CapacitorCredentialsStorage")
 
@@ -99,7 +100,7 @@ public class CapacitorCredentialsStorage {
                                     kSecAttrServer as String: server,
                                     kSecValueData as String: credentials.password.data(using: .utf8)!]
         
-        let status = SecItemAdd(query as CFDictionary, nil)
+        let status = WalletKeychain.add(query)
         
         guard status != errSecDuplicateItem else { throw KeychainError.duplicateItem }
         guard status == errSecSuccess else { throw KeychainError.unhandledError(status: status) }
@@ -115,7 +116,7 @@ public class CapacitorCredentialsStorage {
         let attributes: [String: Any] = [kSecAttrAccount as String: account,
                                          kSecValueData as String: password]
         
-        let status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        let status = WalletKeychain.update(query, attributes: attributes)
         guard status != errSecItemNotFound else { throw KeychainError.noPassword }
         guard status == errSecSuccess else { throw KeychainError.unhandledError(status: status) }
     }
@@ -128,8 +129,7 @@ public class CapacitorCredentialsStorage {
                                     kSecReturnAttributes as String: true,
                                     kSecReturnData as String: true]
         
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        let (status, item) = WalletKeychain.copyMatching(query)
         guard status != errSecItemNotFound else { throw KeychainError.noPassword }
         guard status == errSecSuccess else { throw KeychainError.unhandledError(status: status) }
         
@@ -150,7 +150,7 @@ public class CapacitorCredentialsStorage {
         let query: [String: Any] = [kSecClass as String: kSecClassInternetPassword,
                                     kSecAttrServer as String: server]
         
-        let status = SecItemDelete(query as CFDictionary)
+        let status = WalletKeychain.delete(query)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw KeychainError.unhandledError(status: status) }
     }
 

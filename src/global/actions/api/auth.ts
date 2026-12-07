@@ -831,6 +831,12 @@ addActionHandler('startChangingNetwork', (global, actions, { network }) => {
 
 addActionHandler('switchAccount', async (global, actions, payload) => {
   const { accountId, newNetwork, shouldKeepSettingsOpen } = payload;
+  // The account switched to replaces a wallet still opening from the search, so its skeleton goes
+  if (global.isTemporaryViewAccountOpening) {
+    global = { ...global, isTemporaryViewAccountOpening: undefined };
+    setGlobal(global);
+  }
+
   if (global.currentTemporaryViewAccountId) {
     await removeTemporaryAccount(global.currentTemporaryViewAccountId);
     global = getGlobal();
@@ -1082,6 +1088,7 @@ addActionHandler('copyStorageData', async (global, actions) => {
 
 addActionHandler('importAccountByVersion', async (global, actions, { version, isTestnetSubwalletId }) => {
   const accountId = selectCurrentAccountId(global)!;
+  const { title: currentWalletTitle, type } = selectAccount(global, accountId)!;
 
   const wallet = (await callApi('importNewWalletVersion', accountId, version, isTestnetSubwalletId))!;
   if ('error' in wallet) {
@@ -1089,7 +1096,8 @@ addActionHandler('importAccountByVersion', async (global, actions, { version, is
     return;
   }
 
-  if (!await duplicateSecretOrShowError(accountId, wallet.accountId)) return;
+  // A view wallet keeps no secret in the enclave
+  if (type !== 'view' && !await duplicateSecretOrShowError(accountId, wallet.accountId)) return;
 
   global = getGlobal();
 
@@ -1097,8 +1105,6 @@ addActionHandler('importAccountByVersion', async (global, actions, { version, is
     actions.switchAccount({ accountId: wallet.accountId });
     return;
   }
-
-  const { title: currentWalletTitle, type } = selectAccount(global, accountId)!;
 
   global = createAccount({
     global,
@@ -1433,9 +1439,9 @@ addActionHandler('importViewAccount', async (global, actions, { addressByChain }
   void vibrateOnSuccess();
 });
 
-addActionHandler('openTemporaryViewAccount', async (global, actions, { addressByChain, tokenSlug }) => {
+addActionHandler('openTemporaryViewAccount', async (global, actions, { addressByChain, tokenId }) => {
   // A token link carries no wallet address, so an account without addresses is valid only to show a token
-  if (!Object.keys(addressByChain).length && !tokenSlug) {
+  if (!Object.keys(addressByChain).length && !tokenId) {
     actions.showError({ error: '$no_valid_view_addresses' });
     return;
   }
@@ -1443,7 +1449,7 @@ addActionHandler('openTemporaryViewAccount', async (global, actions, { addressBy
   const network = selectCurrentNetwork(global);
 
   if (IS_EXPLORER) {
-    await handleExplorerMode(global, actions, network, addressByChain, SWITHCHING_ACCOUNT_DURATION_MS, tokenSlug);
+    await handleExplorerMode(global, actions, network, addressByChain, SWITHCHING_ACCOUNT_DURATION_MS, tokenId);
   } else {
     await handleStandardMode(
       global,
@@ -1452,7 +1458,7 @@ addActionHandler('openTemporaryViewAccount', async (global, actions, { addressBy
       addressByChain,
       SWITHCHING_ACCOUNT_DURATION_MS,
       getIsPortrait,
-      tokenSlug,
+      tokenId,
     );
   }
 });
@@ -1480,6 +1486,8 @@ addActionHandler('saveTemporaryAccount', (global, actions) => {
   global = {
     ...global,
     currentTemporaryViewAccountId: undefined,
+    // The saved wallet stays on screen, so a search suspended under it is not returned to
+    search: undefined,
   };
   setGlobal(global);
 

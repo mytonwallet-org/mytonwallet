@@ -210,6 +210,7 @@ $seed_phrase_scam_warning: |
   **Zahlen Sie keine** eigenen Mittel ein, da Sie diese verlieren könnten! Mehr über diesen und andere Betrugsmethoden erfahren Sie in unserem %help_center_link%.
 $help_center_prepositional: Wissensdatenbank
 Optional: Optional
+What went wrong?: Was ist schiefgelaufen?
 $send_token_symbol: Senden von %symbol%
 Is it all ok?: Ist alles in Ordnung?
 Receiving Address: Empfangs adresse
@@ -482,11 +483,8 @@ $swap_cex_to_wallet_description: Sie müssen %value% an diese Adresse in der %bl
 Exchange failed and coins were refunded to your wallet.: Der Austausch ist fehlgeschlagen, und die Coins wurden an Ihre Wallet zurückerstattet.
 Swap Expired: Tausch abgelaufen
 Address for %blockchain% transfer: Adresse für %blockchain%-Übertragung
-Cross-chain exchange provided by %provider%: Cross-Chain-Austausch bereitgestellt von %provider%
 $swap_cex_terms_of_use: Nutzungsbedingungen
 $swap_cex_privacy_policy: Datenschutzrichtlinie
-$swap_cex_aml_kyc_policy: AML/KYC
-AML/KYC Policy: AML/KYC-Richtlinie
 $swap_cex_legal_message: "Durch Fortfahren stimmen Sie den %terms% und der %policy% zu."
 $swap_cex_legal_message_with_aml: Durch Fortfahren stimmen Sie den %terms% und %policy% zu und verstehen, dass die Überweisung gemäß %aml% eine Überprüfung auslösen kann.
 Password must contain %length% digits.: Das Passwort muss %length% Ziffern enthalten.
@@ -633,6 +631,7 @@ Open %provider% to swap this pair in the browser.: Öffnen Sie %provider%, um di
 Buy %token%: "%token% kaufen"
 Open %provider%: "%provider% öffnen"
 Cannot load widget: Widget kann nicht geladen werden
+Cannot open this page in the app: Diese Seite kann in der App nicht geöffnet werden
 Explore: Erkunden
 $lockdown_mode_enabled_title: Blockierungsmodus aktiviert
 $lockdown_mode_walletconnect_unavailable: "WalletConnect ist im Blockierungsmodus nicht verfügbar. Um es zu verwenden, deaktivieren Sie den Blockierungsmodus für %app_name% unter Einstellungen > Datenschutz & Sicherheit > Blockierungsmodus > Web-Browsing konfigurieren."
@@ -879,6 +878,7 @@ $fee_details: |
   "%full_fee% müssen sofort von Ihrer Wallet abgebucht werden, um die Gebühr zu bezahlen. Ein Teil davon wird Ihnen **in** %excess_symbol% als Überschuss innerhalb weniger Minuten zurückerstattet."
 
   So funktioniert die %chain_name% Blockchain.
+$fee_details_reserve: "Ihre Wallet muss %full_fee% enthalten, um diese Transaktion zu senden. Abgebucht wird nur die Endgebühr, der Rest bleibt in Ihrer Wallet."
 Got It: Verstanden
 Wallet: Wallet
 Trending: Im Trend
@@ -918,10 +918,10 @@ $mint_action: Minten
 Burning: Verbrennen
 Burned: Verbrannt
 $burn_action: Verbrennen
-Perps Deposit: Perps-Einzahlung
-$perps_deposit_action: Perps-Einzahlung
-Perps Withdrawal: Perps-Auszahlung
-$perps_withdraw_action: Perps-Auszahlung
+Futures Deposit: Futures-Einzahlung
+$futures_deposit_action: Futures-Einzahlung
+Futures Withdrawal: Futures-Auszahlung
+$futures_withdraw_action: Futures-Auszahlung
 Updating Address: Adresse wird aktualisiert
 Updated Address: Adresse aktualisiert
 $update_address_action: Adresse aktualisieren
@@ -1343,9 +1343,8 @@ Top Address: Primäre Adresse
 Highest-Balance Address: Adresse mit höchstem Guthaben
 3 Highest-Balance Addresses: 3 Adressen mit höchstem Guthaben
 3 Top Addresses: 3 Top-Adressen
-Action Buttons: Aktionsbuttons
 Collectibles Section: Sammlerstücke-Bereich
-$settings_wallet_card_description: Passe an, was auf deiner Wallet-Karte angezeigt wird und ob Aktionsbuttons eingeblendet werden.
+$settings_wallet_card_description: Passe an, was auf deiner Wallet-Karte angezeigt wird.
 Retry: Erneut versuchen
 $agent_chat_running: Wird im Hintergrund ausgeführt
 $agent_connection_interrupted: Agentenverbindung wurde unterbrochen. Bitte erneut versuchen.
@@ -1421,6 +1420,10 @@ $agent_hint_staking_options_title: Staking-Optionen
 $agent_hint_staking_options_prompt: Welche Staking-Optionen gibt es?
 $agent_hint_multisend_title: An mehrere senden
 $agent_hint_multisend_prompt: Wie sende ich an mehrere Personen?
+$agent_hint_tips_title: Wallet-Tipps
+$agent_hint_tips_prompt: Gib mir ein paar Tipps zur Nutzung der Wallet
+$agent_hint_fun_fact_title: Kurioser Fakt
+$agent_hint_fun_fact_prompt: Erzähl mir einen kuriosen Fakt über Krypto
 $agent_hint_action_swap_title: Token tauschen
 $agent_hint_action_send_title: Krypto senden
 $agent_hint_action_stake_title: Staking starten
@@ -1446,7 +1449,6 @@ $agent_dictation_microphone_denied_browser: "Erlaube den Mikrofonzugriff in den 
 $agent_dictation_microphone_denied_system: "Erlaube den Mikrofonzugriff in den Systemeinstellungen, um zu diktieren."
 $agent_dictation_hold_hint: "Zum Diktieren gedrückt halten. Nach oben wischen, um freihändig aufzunehmen."
 $agent_dictation_too_short: "Zu kurz. Beim Sprechen gedrückt halten."
-$agent_dictation_slide_to_cancel: "Zum Abbrechen nach links wischen"
 $agent_dictation_deleted: "Aufnahme gelöscht"
 $agent_error_invalid_response: Die Antwort des Agenten konnte nicht gelesen werden. Bitte versuche es erneut.
 $agent_error_update_required: Aktualisieren Sie die App, um fortzufahren.
@@ -1636,7 +1638,6 @@ App Icon: App-Symbol
 Rounded Toolbars: Abgerundete Werkzeugleisten
 Toolbar: Symbolleiste
 Toolbars: Leisten
-Shared Background: Gemeinsamer Hintergrund
 Side Gutters: Seitenränder
 Gradient Navigation Bar: Farbverlauf-Navigationsleiste
 Tokens on Home Screen: Token auf dem Startbildschirm
@@ -2138,7 +2139,6 @@ $dapp_identity_not_confirmed: Die Identität der App ist **nicht bestätigt**.
 "Fiat": "Fiat"
 "Stocks": "Aktien"
 "Popular Currencies": "Beliebte Währungen"
-"Cross-chain Provider": "Cross-Chain-Anbieter"
 "Min": "Min."
 Ruble: Rubel
 $token_price_value: "Preis: %value%"
@@ -2219,6 +2219,10 @@ $perps_open_interest_hint: "Der Gesamtwert der aktuell offenen Kontrakte auf die
 "$perps_closing_value_hint": "Der nach der Liquidation deiner Position verbleibende Betrag. Je nach Ergebnis der Liquidation kann dieser Betrag geringer als dein investierter Betrag oder null sein."
 "$perps_fees_hint": "Die gesamten Gebühren für diese Transaktion. Je nach Transaktion können diese Handels-, Tausch- und Netzwerkgebühren umfassen."
 "$perps_liquidation_price_hint": "Der geschätzte Preis, bei dem deine Position automatisch geschlossen werden kann, weil nicht genügend Mittel vorhanden sind, um sie offen zu halten."
+"Max. Slippage": "Max. Schlupf"
+"$perps_max_slippage_hint": "Wie weit der Handelspreis vom Preis oben abweichen darf. Bewegt sich der Preis weiter, wird die Order nicht ausgeführt."
+"$perps_slippage_receipt_hint": "Wie weit der Handelspreis von %price% abwich, dem Preis, den du bestätigt hast. Ein Minus bedeutet einen schlechteren Preis für dich."
+"$perps_near_liquidation": "Der Preis von %asset% liegt nahe am Liquidationspreis von %price%. Erreicht er ihn, wird die Position automatisch geschlossen und Sie könnten Ihr eingesetztes Geld verlieren."
 "$perps_leverage_disclaimer": "Ein höherer Hebel erhöht mögliche Gewinne und Verluste. Schon eine kleine Preisänderung gegen Ihre Position kann dazu führen, dass sie automatisch geschlossen wird."
 
 "Open Position": "Position eröffnen"
@@ -2245,7 +2249,6 @@ $perps_open_interest_hint: "Der Gesamtwert der aktuell offenen Kontrakte auf die
 "$perps_edit_long": "%asset% Long bearbeiten"
 "$perps_edit_short": "%asset% Short bearbeiten"
 "Current:": "Aktuell:"
-"Liquidation": "Liquidation"
 "You Pay or Receive": "Sie zahlen oder erhalten"
 "Reset to Current Amount": "Auf aktuellen Betrag zurücksetzen"
 "Network Fee": "Netzwerkgebühr"
@@ -2257,6 +2260,7 @@ $perps_open_interest_hint: "Der Gesamtwert der aktuell offenen Kontrakte auf die
 "Current Value": "Aktueller Wert"
 "Closing Value": "Wert bei Schließung"
 "Entry / Exit Price": "Einstiegs- / Ausstiegspreis"
+"Time in Position": "Haltedauer"
 "Entry / Liquidation Price": "Einstiegs- / Liquidationspreis"
 "You Paid": "Sie haben gezahlt"
 "You Received": "Sie haben erhalten"
@@ -2274,6 +2278,7 @@ $perps_open_interest_hint: "Der Gesamtwert der aktuell offenen Kontrakte auf die
 "$perps_liquidated_message": "Der Marktpreis hat den Liquidationspreis erreicht, wodurch ein Verlust entstand."
 
 "Open Positions": "Offene Positionen"
+"My Positions": "Meine Positionen"
 "Show All Positions": "Alle Positionen anzeigen"
 "Futures": "Futures"
 "Futures Market": "Futures-Markt"
@@ -2290,15 +2295,24 @@ $perps_open_interest_hint: "Der Gesamtwert der aktuell offenen Kontrakte auf die
 "PerpsReviewChanged": "Die Order hat sich geändert. Gehen Sie zurück und prüfen Sie sie erneut."
 "PerpsInsufficientUsdc": "Nicht genug USDC auf Arbitrum, einschließlich der Bridge-Gebühr."
 "EvmUserOperationMismatch": "Die Gaszahlung stimmt nicht mit dieser Transaktion überein."
-"PerpsInsufficientBalance": "Nicht genug USDC in Ihrem Hyperliquid-Guthaben, einschließlich der Handelsgebühren."
+"EvmUserOperationPending": "Die Transaktion wurde gesendet, ihr Ergebnis ist aber noch nicht bekannt. Senden Sie sie nicht erneut: Prüfen Sie den Verlauf in einigen Minuten."
+"EvmGaslessFeeAboveLimit": "Die Netzwerkgebühr ist derzeit zu hoch, um sie mit diesem Token zu bezahlen. Versuchen Sie es später erneut."
+"PerpsInsufficientBalance": "Nicht genug USDC auf Ihrem Futures-Guthaben, einschließlich der Handelsgebühren."
+"PerpsInsufficientDeposit": "Nicht genug von diesem Token für die Einzahlung."
 "PerpsMarketNeedsUnifiedAccount": "Dieser Markt kann mit deinem aktuellen Hyperliquid-Kontotyp nicht aus deinem Wallet finanziert werden."
 "PerpsRequiresMultichainWallet": "Wechseln Sie zu einer Multichain-Wallet oder erstellen Sie eine neue, um mit dem Handel zu beginnen."
+"$perps_wallet_multichain_needed": "Multichain-Wallet erforderlich"
+"$perps_wallet_multichain_message": "Wechsle die Wallet oder erstelle eine neue."
+"$perps_wallet_view_only": "Nur-Lese-Wallet"
+"$perps_wallet_switch": "Wechseln"
 "PerpsSwitchesToUnifiedAccount": "Diese Order stellt dein Hyperliquid-Konto außerdem auf Unified um, sodass ein USDC-Guthaben für alle Märkte gilt."
 "PerpsAmountTooSmall": "Dieser Betrag liegt unter dem Marktminimum."
-"$perps_minimum_amount": "Mindestbetrag: %amount% USDC."
+"$perps_minimum_amount": "Mindestbetrag: %amount% %symbol%."
 "$perps_minimum_reduction": "Verringern Sie den Betrag um mehr als %amount% USDC, um die Bridge-Gebühr zu decken."
-"$perps_required_balance": "Benötigt: %required% USDC einschließlich Gebühren. Auf Hyperliquid verfügbar: %available% USDC."
-"$perps_available_balance": "Auf Hyperliquid verfügbar: %available% USDC. Verringern Sie den Betrag, damit genügend Guthaben für Handelsgebühren bleibt."
+"$perps_required_balance": "Benötigt: %required% USDC einschließlich Gebühren. Auf dem Futures-Guthaben verfügbar: %available% USDC."
+"$perps_available_balance": "Auf dem Futures-Guthaben verfügbar: %available% USDC. Verringern Sie den Betrag, damit genug für die Handelsgebühren übrig bleibt."
+"$perps_required_deposit": "Benötigt: %required% %symbol%. Verfügbar: %available% %symbol%."
+"$perps_available_deposit": "Verfügbar: %available% %symbol%."
 "PerpsUnchanged": "Geben Sie einen anderen Betrag ein, um die Position zu ändern."
 "PerpsPositionChanged": "Diese Position hat sich geändert. Aktualisieren Sie die Daten und versuchen Sie es erneut."
 "PerpsPositionExists": "Sie haben bereits eine Position auf diesem Markt. Bearbeiten Sie die bestehende Position."
@@ -2314,13 +2328,13 @@ $perps_open_interest_hint: "Der Gesamtwert der aktuell offenen Kontrakte auf die
 "PerpsFeesAtExecution": "Gebühren werden bei Ausführung festgelegt"
 "PerpsWithdrawalPending": "Die Position wurde aktualisiert, aber die USDC-Auszahlung ist noch nicht abgeschlossen. Senden Sie die Order nicht erneut."
 "PerpsOperationStatus": "Orderstatus"
-"PerpsExecutionUnknown": "Das Ergebnis ist noch nicht bestätigt. Aktualisieren und prüfen Sie Ihre Position und den Transfer, bevor Sie fortfahren."
+"PerpsExecutionUnknown": "Das Ergebnis ist noch nicht bestätigt. Prüfen Sie Ihre Position und den Transfer, bevor Sie fortfahren."
 "PerpsProcessing": "Ihre Order wird verarbeitet. Bridge-Transfer und Abwicklung können mehrere Minuten dauern."
 "PerpsCompleted": "Order abgeschlossen"
 "PerpsReconciled": "Ihr Konto wurde aktualisiert. Handelsdetails erscheinen, sobald der Ausführungsdatensatz verfügbar ist."
 
 PerpsWithdrawReleased: "Freigegebene Mittel auszahlen"
-PerpsWithdrawDescription: "Verfügbare USDC von Hyperliquid auf diese Wallet auf Arbitrum übertragen. Es fällt eine Weiterleitungsgebühr von 0,20 USDC an."
+"PerpsWithdrawDescription": "Übertragen Sie verfügbare USDC von Ihrem Futures-Guthaben an diese Wallet auf Arbitrum. Für die Weiterleitung fallen 0,20 USDC an."
 PerpsPartialFill: "Die Order wurde teilweise ausgeführt. Der ausgeführte Betrag steht unten. Prüfen Sie Ihre aktuelle Position vor einer neuen Order."
 
 Receiver %blockchain% Address: "%blockchain%-Adresse des Empfängers"
@@ -2343,7 +2357,7 @@ Could not save the image. Please try again.: Das Bild konnte nicht gesichert wer
 "$perps_funding_usdc": "Du benötigst mindestens %minUSDC% USDC auf Arbitrum, um eine Position zu eröffnen."
 "$perps_funding_usdc_increase": "Du benötigst mindestens %minUSDC% USDC auf Arbitrum, um diese Position zu erhöhen."
 "PerpsFundingGasTitle": "Nicht genug ETH für die Gebühr"
-"$perps_funding_gas": "Gebühren auf Arbitrum werden in ETH bezahlt. Empfange %feeETH% ETH (~%feeFiat%)."
+"$perps_funding_gas": "Gebühren auf Arbitrum werden in ETH bezahlt. Empfange %feeETH% ETH (%feeFiat%)."
 "Not Enough Funds": "Nicht genug Guthaben"
 "Unsupported Token": "Token nicht unterstützt"
 "PerpsReviewUpdated": "Die Preise wurden aktualisiert. Prüfen Sie die Order vor der Bestätigung erneut."
@@ -2364,8 +2378,10 @@ Could not save the image. Please try again.: Das Bild konnte nicht gesichert wer
 "PerpsBridgeFee": "Bridge-Gebühr"
 "PerpsFirstWithdrawalFee": "Gebühr für die erste Auszahlung"
 "PerpsTotalFees": "Gesamtgebühren in USDC"
-"PerpsFeeEstimateHint": "Mit ≈ markierte Gebühren sind Schätzungen und können sich bei Ausführung ändern. Arbitrum-Netzwerkgebühren werden separat in ETH bezahlt."
+"PerpsFeeEstimateHint": "Gebühren sind Schätzungen und können sich bei Ausführung ändern. Arbitrum-Netzwerkgebühren werden separat in ETH bezahlt."
 "PerpsUnallocatedCollateral": "Nicht zugewiesene Sicherheit"
+"PerpsReviewPositionSizeHint": "Der Gesamtwert deiner Position unter Berücksichtigung des Hebels.\n\nWenn du beispielsweise %collateral% mit einem %leverage%x-Hebel investierst, beträgt deine Positionsgröße %position_size%.\n\nDie endgültige Größe kann leicht abweichen: Der Markt rundet sie und führt die Order zum aktuellen Preis aus."
+"PerpsPositionSizeEstimateHint": "Die Positionsgröße ist eine Schätzung. Der Markt rundet die Ordergröße, daher kann die endgültige Positionsgröße abweichen."
 "PerpsUnallocatedCollateralHint": "Durch Rundung auf die zulässige Handelsgröße können USDC außerhalb der Position verbleiben. Diese Mittel bleiben auf Ihrem Futures-Konto und sind keine Gebühr."
 "PerpsOnboardingTitle": "Futures\nin %app_name%!"
 "PerpsOnboardingDescription": "Long oder Short mit wenigen Fingertipps."
@@ -2411,8 +2427,6 @@ Liked: Positiv bewertet
 Disliked: Negativ bewertet
 $agent_feedback_liked_toast: "Der Agent wird öfter so antworten."
 $agent_feedback_disliked_toast: "Wir prüfen das, um den Agenten zu verbessern."
-$agent_voice_pause: "Aufnahme pausieren"
-$agent_voice_resume: "Aufnahme fortsetzen"
 $agent_message_copied: Nachricht kopiert.
 $agent_copied: "Kopiert."
 $agent_news_empty: "Noch keine Nachrichten"
@@ -2423,28 +2437,30 @@ $agent_chats_unavailable: "Chats konnten nicht geladen werden"
 "PerpsBalanceWithdrawalTitle": "Auf Wallet auszahlen"
 "PerpsWithdrawalFromHyperliquid": "Von Hyperliquid"
 "PerpsWithdrawalToWallet": "An Arbitrum-Wallet"
+"PerpsWithdrawalDestinationWallet": "An Wallet"
+"PerpsWithdrawalComplete": "Auszahlung abgeschlossen"
+"PerpsWithdrawalInWallet": "%amount% sind in Ihrer Wallet auf Arbitrum."
 "PerpsBalanceWithdrawalNote": "Die USDC erreichen Ihre Arbitrum-Wallet in wenigen Minuten. 0,03 USDC bleiben auf Hyperliquid, um das Gas der Auszahlung zu decken."
-"PerpsBalanceWithdrawalUpdated": "Ihr Hyperliquid-Guthaben hat sich geändert. Prüfen Sie die Auszahlung vor der Bestätigung erneut."
+"PerpsBalanceWithdrawalUpdated": "Ihr Futures-Guthaben hat sich geändert. Prüfen Sie den Betrag vor der Bestätigung."
 "PerpsWithdrawalStatus": "Auszahlungsstatus"
 "PerpsWithdrawalCompleted": "Auszahlung gesendet"
 "PerpsWithdrawalOnItsWay": "Ihre USDC sind auf dem Weg zu Ihrer Arbitrum-Wallet. Das kann einige Minuten dauern."
 "PerpsWithdrawalProcessing": "Ihre Auszahlung wird verarbeitet. Der Bridge-Transfer kann einige Minuten dauern."
-"PerpsWithdrawalUnknown": "Das Ergebnis ist noch nicht bestätigt. Prüfen Sie Ihr Hyperliquid-Guthaben und Ihre Wallet, bevor Sie fortfahren."
-"PerpsAcknowledgeWithdrawalUnknown": "Die Auszahlung kann noch abgeschlossen werden. Prüfen Sie zuerst Ihr Hyperliquid-Guthaben und Ihre Wallet. Neue Orders zu erlauben storniert sie nicht."
-"PerpsNothingToWithdraw": "Derzeit gibt es nichts, was Sie von Ihrem Hyperliquid-Guthaben auszahlen können."
-"PerpsWithdrawalRejected": "Hyperliquid hat diese Auszahlung abgelehnt. Ihre USDC bleiben in Ihrem Hyperliquid-Guthaben."
+"PerpsWithdrawalUnknown": "Das Ergebnis ist noch nicht bestätigt. Prüfen Sie Ihr Futures-Guthaben und Ihre Wallet, bevor Sie fortfahren."
+"PerpsAcknowledgeWithdrawalUnknown": "Die Auszahlung kann noch abgeschlossen werden. Prüfen Sie zuerst Ihr Futures-Guthaben und Ihre Wallet. Neue Orders zuzulassen bricht sie nicht ab."
+"PerpsNothingToWithdraw": "Auf Ihrem Futures-Guthaben ist derzeit nichts zur Auszahlung verfügbar."
+"PerpsWithdrawalRejected": "Hyperliquid hat diese Auszahlung abgelehnt. Ihre USDC bleiben auf Ihrem Futures-Guthaben."
+"PerpsWithdrawalLeftOnBalance": "Ihre Mittel sind auf Ihrem Futures-Guthaben geblieben."
 "View your assets and activity": "Sieh dir deine Vermögenswerte und Aktivitäten an"
 "Ask AI and follow the news": "Frag die KI und verfolge die Nachrichten"
 $underlying_stock: '%symbol%-Aktie'
-$agent_support_requested: "Du hast den Support angefragt. Ein Mitarbeiter wird hier antworten, in der Regel innerhalb weniger Minuten"
+$agent_support_requested: "Ein Mitarbeiter antwortet in wenigen Minuten"
 $agent_support_operator_joined: "Der Support ist dem Chat beigetreten: %name%"
-$agent_support_closed_operator: "Der Support hat die Anfrage geschlossen. Ab jetzt antwortet der Agent"
+$agent_support_closed_operator: "Deine Anfrage ist geschlossen"
 $agent_support_closed_inactivity: "Die Anfrage wurde nach 48 Stunden ohne Antwort geschlossen. Ab jetzt antwortet der Agent"
-$agent_support_waiting: "Support · wartet auf einen Mitarbeiter"
-$agent_support_with_operator: "Support · %name%"
+$agent_support_waiting: "Warten auf einen Mitarbeiter"
 $agent_support_label: "Support"
-$agent_support_badge: "%app_name%-Support"
-$agent_support_placeholder: "Nachricht an den Support"
+$agent_support_placeholder: "Nachricht"
 "PerpsStoryFinaleTitle": "Bereit für Futures?"
 "PerpsStoryFinaleBody": "Wähle einen Markt, eröffne Positionen und verfolge sie direkt in %app_name%!"
 "PerpsStoryViewMarkets": "Märkte ansehen"
@@ -2452,7 +2468,14 @@ Unlink Wallet: Wallet-Verknüpfung aufheben
 Confirm Unlinking: Aufhebung der Verknüpfung bestätigen
 Domain Unlinked: Verknüpfung der Domain wurde aufgehoben
 Drag here to add to the toolbar: Hierher ziehen, um zur Leiste hinzuzufügen
-$toolbar_settings_hint: Halte eine Taste gedrückt und ziehe sie, um die Leisten neu anzuordnen. Eine von der Leiste gezogene Taste wird entfernt; die Kontotaste wandert stattdessen in die obere Leiste.
+Switch Wallet: Wallet wechseln
+"Awaiting Resolution": "Ergebnis ausstehend"
+"shares": "Anteile"
+"Minimum": "Minimum"
+"End Date": "Enddatum"
+"Options": "Optionen"
+"Closed": "Geschlossen"
+$toolbar_settings_hint: Tippe auf eine Taste, um sie zu platzieren, oder auf −, um sie zu entfernen. Ziehe eine Taste, um sie an eine beliebige Stelle zu setzen.
 $toolbar_full_title: Die Leiste ist voll
 $toolbar_full_hint: Entferne eine Taste, um eine weitere hinzuzufügen
 $send_only_chain_and_token: Sende an diese Adresse nur %symbol%, %tokenSymbol% oder andere %chain%-basierte Assets. Andere Token gehen verloren.
@@ -2483,13 +2506,12 @@ $agent_dictation_microphone_denied_device: "Zum Diktieren den Mikrofonzugriff in
 "PerpsOrderNotPlaced": "Die Order wurde nicht platziert. Dafür überwiesene USDC bleiben in Ihrem Hyperliquid-Guthaben."
 $agent_feedback_support_liked_toast: "Danke! Deine Bewertung wird an das Support-Team weitergeleitet."
 $agent_feedback_support_disliked_toast: "Das Support-Team wird sich diese Antwort ansehen."
-$agent_support_request_message: "Ich möchte mit einem Menschen sprechen"
 $agent_support_contact: "Support kontaktieren"
 $agent_support_confirm_title: "Support-Mitarbeiter rufen?"
-$agent_support_confirm_text: "Ein Support-Mitarbeiter kann diesen Chat und Ihre Wallet-Adressen sehen und wird hier antworten."
-$agent_support_confirm_text_no_wallet: "Ein Support-Mitarbeiter kann diesen Chat sehen und wird hier antworten."
+$agent_support_confirm_text: "Ein Support-Mitarbeiter kann diesen Chat, Ihre Wallet-Adressen und die Codes der letzten App-Fehler sehen und wird in diesem Chat antworten."
+$agent_support_confirm_text_no_wallet: "Ein Support-Mitarbeiter kann diesen Chat und die Codes der letzten App-Fehler sehen und wird in diesem Chat antworten."
 $agent_support_confirm_action: "Rufen"
-$agent_support_rate_limited: "Sie haben den Support heute bereits dreimal kontaktiert. Versuchen Sie es morgen erneut oder schreiben Sie @mysupport auf Telegram."
+$agent_support_rate_limited: "Sie haben den Support heute zu oft kontaktiert. Versuchen Sie es morgen erneut oder schreiben Sie @mysupport auf Telegram."
 $agent_news_digests_empty: "Noch keine Zusammenfassungen"
 $agent_news_view_all: "Alle Nachrichten"
 $agent_news_view_digests: "Zusammenfassungen"
@@ -2506,6 +2528,249 @@ $biometric_recovery_failed: "Die Biometrie konnte nicht eingerichtet werden. Ver
 "$perps_leverage_value": "Hebel %value%"
 "$perps_edit_action": "Bearbeiten"
 "PerpsRequiresOwnWallet": "Wechseln Sie zu Ihrer Wallet oder erstellen Sie eine neue, um mit dem Handel zu beginnen."
+$system_update_banner_title: "Zeit, %os% zu aktualisieren"
+$system_update_banner_description: "Aktualisiere dein System, um deine Wallet zu schützen"
+$system_update_title: "%os% aktualisieren"
+$system_update_description: "Die Sicherheit deiner Wallet hängt von deinem Gerät ab. Apple behebt Sicherheitslücken durch Systemupdates. Bis du sie installierst, bleibt dein Gerät für bekannte Schwachstellen anfällig."
+$system_update_steps_description: "Öffne in den Einstellungen „Allgemein“ → „Softwareupdate“."
+$system_update_macos_steps_description: "Öffne in den Systemeinstellungen „Allgemein“ → „Softwareupdate“."
+$system_update_how_update: "Wie aktualisiere ich mein System?"
+$system_update_wallet_safe: "Wie schütze ich meine Wallet?"
+$system_update_update_now: "Jetzt aktualisieren"
+$system_update_recent_attacks: "Mehr über aktuelle iPhone-Angriffe"
+$agent_support_contact_message: "Support kontaktieren."
+$agent_support_chat_title: "Support"
+"Lost access to Telegram?": "Kein Zugriff mehr auf Telegram?"
+"Remove 2FA": "2FA entfernen"
+"Your recovery phrase can remove Telegram confirmation. It takes 14 days.": "Mit Ihrer Wiederherstellungsphrase können Sie Telegram-Bestätigungen entfernen. Das dauert 14 Tage."
+"The 14-day wait is fixed by the blockchain.": "Die Wartezeit von 14 Tagen ist durch die Blockchain festgelegt."
+"Sending is paused while you wait.": "Während der Wartezeit ist das Senden nicht möglich."
+"Progress lives on the blockchain. Come back on any device.": "Der Status wird auf der Blockchain gespeichert. Sie können auf jedem Gerät fortfahren."
+"Start Removal": "Entfernung starten"
+"Removal Started": "Entfernung gestartet"
+"Nothing is needed from you until the wait is over.": "Bis zum Ende der Wartezeit müssen Sie nichts tun."
+"Ready": "Bereit"
+"Ready to Finish": "Bereit zum Abschließen"
+"The 14-day wait is over. Confirm once more and Telegram confirmation is gone.": "Die Wartezeit von 14 Tagen ist vorbei. Bestätigen Sie erneut, um Telegram-Bestätigungen zu entfernen."
+"Request sent": "Anfrage gesendet"
+"Funds stay locked for 14 days": "Guthaben bleibt 14 Tage gesperrt"
+"Unlocks %date%": "Freigabe am %date%"
+"The wait is over": "Die Wartezeit ist vorbei"
+"%time% left": "Noch %time%"
+"Less than a minute": "Weniger als eine Minute"
+"Come back and confirm": "Kehren Sie zurück und bestätigen Sie"
+"Removal is not automatic - you finish it here": "Die Entfernung erfolgt nicht automatisch — schließen Sie sie hier ab"
+"Finish Removal": "Entfernung abschließen"
+"Stop Removal, Keep 2FA": "Stoppen, 2FA behalten"
+"Removal Stopped": "Entfernung gestoppt"
+"Telegram confirmation stays on, and sending works again.": "Telegram-Bestätigungen bleiben aktiv und das Senden ist wieder möglich."
+"You can start the removal over on %date%.": "Sie können die Entfernung am %date% erneut starten."
+"Did not start this removal? Someone else has your recovery phrase - move your funds to a wallet with a new one.": "Haben Sie die Entfernung nicht gestartet? Jemand anderes kennt Ihre Wiederherstellungsphrase. Übertragen Sie Ihr Guthaben auf eine Wallet mit einer neuen Phrase."
+"Create a New Wallet": "Neue Wallet erstellen"
+"2FA Removed": "2FA entfernt"
+"Your wallet works with the passcode and recovery phrase again.": "Ihre Wallet funktioniert wieder mit dem Zugangscode und der Wiederherstellungsphrase."
+"Transfers, swaps and staking work as usual.": "Überweisungen, Swaps und Staking funktionieren wie gewohnt."
+"You can connect Telegram again at any time from Security settings.": "Sie können Telegram jederzeit in den Sicherheitseinstellungen erneut verbinden."
+"Continuing starts the 14-day wait.": "Wenn Sie fortfahren, beginnt die Wartezeit von 14 Tagen."
+"Continuing unlinks your Telegram account and ends the second factor.": "Wenn Sie fortfahren, wird Ihr Telegram-Konto getrennt und der zweite Faktor entfernt."
+"Continuing stops the countdown. Starting over becomes available in 24 hours.": "Wenn Sie fortfahren, wird der Countdown gestoppt. Ein Neustart ist nach 24 Stunden möglich."
+"Stop Removal": "Entfernung stoppen"
+"More Info": "Mehr erfahren"
+"Back to Wallet": "Zurück zur Wallet"
+"Someone started removing your 2FA": "Jemand hat die Entfernung Ihrer 2FA gestartet"
+"2FA Removal in Progress": "2FA-Entfernung läuft"
+"2FA Removal Almost Ready": "2FA-Entfernung fast bereit"
+"Completes %date%. Nothing is needed from you until then.": "Endet am %date%. Bis dahin müssen Sie nichts tun."
+"The 14-day wait is over - finish it to unlink Telegram.": "Die Wartezeit von 14 Tagen ist vorbei — schließen Sie die Entfernung ab, um Telegram zu trennen."
+"Completes %date%. If this was not you, your recovery phrase is compromised - stop it now and move your funds to a new wallet.": "Endet am %date%. Wenn Sie dies nicht waren, ist Ihre Wiederherstellungsphrase kompromittiert. Stoppen Sie die Entfernung und übertragen Sie Ihr Guthaben auf eine neue Wallet."
+"The wait is over and it can be finished at any moment. If this was not you, stop it now and move your funds to a new wallet.": "Die Wartezeit ist vorbei und die Entfernung kann jederzeit abgeschlossen werden. Wenn Sie dies nicht waren, stoppen Sie sie jetzt und übertragen Sie Ihr Guthaben auf eine neue Wallet."
+"$mfa_recovery_not_confirmed": "Das Ergebnis konnte nicht bestätigt werden. Prüfen Sie vor einem erneuten Versuch den Wiederherstellungsstatus."
+"State Unavailable": "Status nicht verfügbar"
+"The 2FA service did not answer. Check your connection and try again.": "Der 2FA-Dienst hat nicht geantwortet. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut."
+
+Service provided by %provider%: "Dienst bereitgestellt von %provider%"
+Don't show again: "Nicht mehr anzeigen"
+$provider_terms_consent: "Schließt die Zustimmung zu den %terms% ein."
+$provider_terms_extended: "erweiterten Bedingungen und Richtlinien"
+Provider: "Anbieter"
+Third-Party Provider Terms: "Bedingungen von Drittanbietern"
+$swap_cex_legal_message_with_aml_screening: "Durch Fortfahren stimmen Sie den %terms% und %policy% zu und verstehen, dass die Adressen der Überweisung gemäß %aml% mit Listen markierter Adressen abgeglichen werden können."
+$swap_cex_aml_screening_with_provider: "den Risiko- und Compliance-Regeln von %provider%"
 $agent_dictation_release_to_stop: "Zum Stoppen loslassen"
 $agent_dictation_release_to_cancel: "Zum Abbrechen loslassen"
 $agent_dictation_release_to_send: "Zum Senden loslassen"
+$agent_support_confirm_separate_chat_text: "Ein Support-Mitarbeiter kann Ihre Wallet-Adressen und die Codes der letzten App-Fehler sehen und wird in einem separaten Chat antworten."
+$agent_support_confirm_separate_chat_text_no_wallet: "Ein Support-Mitarbeiter kann die Codes der letzten App-Fehler sehen und wird in einem separaten Chat antworten."
+Toolbars and Buttons: Leisten und Tasten
+Top Bar: Obere Leiste
+Under the Card: Unter der Karte
+Bottom Bar: Untere Leiste
+Not Added: Nicht hinzugefügt
+$put_under_card: Unter die Karte
+To the Bottom Bar: In die untere Leiste
+No Room: Kein Platz
+On the Left: Links
+On the Right: Rechts
+$card_actions_full_title: Unter der Karte ist kein Platz
+$search_request_blocked_by_security_policy: "Diese Anfrage kann aufgrund der Sicherheitsrichtlinie nicht verarbeitet werden"
+"Futures Balance": "Futures-Guthaben"
+"$perps_funding_not_enough": "nicht genug"
+"PerpsBalanceHint": "Das verfügbare USDC-Guthaben auf deinem Futures-Konto. Es ist in keiner Position gebunden. Du kannst damit neue Trades eröffnen oder es auszahlen."
+$agent_digest_more_below:
+  oneValue: "und %count% weitere — sie steht weiter unten im Feed"
+  otherValue: "und %count% weitere — sie stehen weiter unten im Feed"
+$agent_news_all_caught_up: "🎉 Du hast alles Neue gelesen"
+$news_explore: "Krypto-News und Zusammenfassungen"
+"PerpsAddingAmount": "%amount% werden hinzugefügt"
+"PerpsAddingToBalance": "Zum Futures-Guthaben, meist innerhalb weniger Minuten."
+"PerpsRiskDisclosure": "Risk Disclosure"
+"PerpsRiskDisclosureDescription": "Trading futures with leverage involves risk. Your position may be liquidated, and you could lose the entire amount you put in."
+"PerpsRiskDisclosureUnderstand": "I understand the risks."
+"PerpsRiskDisclosureUSPerson": "I confirm that I am not a U.S. Person (as defined in Regulation S under the U.S. Securities Act of 1933), nor am I located in the United States, or acting on behalf of or for the account or benefit of a U.S. Person."
+"$perps_status_close_only": "Futures sind in Ihrer Region eingeschränkt"
+"$perps_status_restricted": "Futures sind in Ihrer Region nicht verfügbar"
+"PerpsRegionCloseOnly": "Positionen zu eröffnen oder aufzustocken ist in Ihrer Region nicht möglich. Sie können weiterhin Positionen schließen und auszahlen."
+"PerpsRegionRestricted": "Futures-Handel ist in Ihrer Region nicht verfügbar. Sie können Ihr Futures-Guthaben weiterhin auszahlen."
+"PerpsBalance": "Futures-Guthaben"
+"PerpsBalanceHelp": "Verfügbare USDC auf Ihrem Futures-Konto. Sie sind in keiner Position gebunden und können für neue Trades verwendet oder ausgezahlt werden."
+"PerpsTooLittleToWithdraw": "Zu wenig für eine Auszahlung"
+"PerpsTooLittleToWithdrawHelp": "Auszahlungen sind bei mehr als 0,25 USDC möglich. Eine Auszahlung kostet 0,23 USDC: 0,2 für die Bridge und 0,03 für Gas. Die erste Auszahlung kostet mehr, da eine einmalige Gebühr hinzukommt."
+"PerpsPositionSizeApproximation": "Die endgültige Größe kann leicht abweichen: Der Markt rundet sie und führt die Order zum aktuellen Preis aus."
+"PerpsFromBalance": "Vom Futures-Guthaben"
+"PerpsWithdrawalAuthorization": "Vom Futures-Guthaben an die Wallet auszahlen"
+"PerpsWithdrawalBridgeHelp": "Gebühr für den Transfer von USDC an Ihre Wallet auf Arbitrum. Weitere 0,03 USDC bleiben für Gas auf Ihrem Futures-Guthaben."
+"PerpsReceiveToken": "%token% empfangen"
+"PerpsViewOnlyTitle": "Wallet nur zur Ansicht"
+"PerpsViewOnlyDescription": "Importieren Sie diese Wallet oder wechseln Sie zu Ihrer eigenen, um zu handeln."
+"PerpsSwitchWalletTitle": "Multichain-Wallet erforderlich"
+"PerpsSwitchWalletDescription": "Wechseln Sie die Wallet oder erstellen Sie eine neue."
+"PerpsDataOutdated": "Daten konnten nicht aktualisiert werden"
+"PerpsDataOutdatedDescription": "Handel und Auszahlungen pausiert."
+"$perps_saved_at": "Gespeichert %date%"
+"PerpsWithdrawalFailedTitle": "Auszahlung fehlgeschlagen"
+"$perps_withdrawal_failed_status": "%amount% sind wieder auf Ihrem Futures-Guthaben."
+"PerpsWithdrawalNotConfirmedTitle": "Auszahlung noch nicht bestätigt"
+"PerpsWithdrawalNotConfirmedDescription": "Aktualisieren Sie den Status vor einer weiteren Auszahlung."
+"PerpsWithdrawalTakingLonger": "Auszahlung dauert länger als üblich"
+"PerpsWithdrawalUsuallyArrives": "In der Regel in wenigen Minuten verfügbar."
+"$perps_withdrawing": "%amount% werden ausgezahlt"
+"$perps_withdrawal_still_on_way": "%amount% sind noch auf dem Weg zu deiner Wallet."
+"PerpsPositionNotConfirmedTitle": "Position noch nicht bestätigt"
+"PerpsPositionNotConfirmedDescription": "Aktualisieren Sie den Status, bevor Sie weiter handeln."
+"$perps_adding": "%amount% werden eingezahlt"
+"PerpsAddingDescription": "Auf das Futures-Guthaben, meist in wenigen Minuten."
+"$perps_opening_status": "%position% wird eröffnet"
+"$perps_opening_description": "%amount% · Das kann einige Minuten dauern."
+"$perps_open_failed_status": "%position% wurde nicht eröffnet"
+"$perps_toast_opening": "%position% wird eröffnet"
+"$perps_toast_opened": "%position% eröffnet"
+"$perps_toast_closing": "%position% wird geschlossen"
+"$perps_toast_increasing": "%position% wird erhöht"
+"$perps_toast_reducing": "%position% wird reduziert"
+"PerpsToastOpenFailed": "Position wurde nicht eröffnet"
+"PerpsToastCloseFailed": "Position wurde nicht geschlossen"
+"PerpsToastIncreaseFailed": "Position wurde nicht erhöht"
+"PerpsToastReduceFailed": "Position wurde nicht reduziert"
+"PerpsWithdrawalFailedNotice": "Auszahlung konnte nicht abgeschlossen werden."
+"$perps_open_failed_balance": "%amount% sind auf dem Futures-Guthaben geblieben."
+"$perps_feedback_position": "%leverage% %direction% %asset%"
+"$perps_toast_increased": "%position% erhöht"
+"$perps_toast_reduced": "%position% reduziert"
+"$perps_toast_closed_pnl": "Position geschlossen %pnl%"
+"PerpsTradeTakingLonger": "Das kann einige Minuten dauern."
+"Import": "Importieren"
+"Switch": "Wechseln"
+"Status": "Status"
+"$perps_review_updated": "**Die Preise wurden aktualisiert**\nPrüfen Sie die Order vor der Bestätigung erneut."
+"New to Futures?": "Neu bei Futures?"
+"See how it works in under 1 minute.": "Erfahre in weniger als 1 Minute, wie es funktioniert."
+"How Futures Work": "So funktionieren Futures"
+"$perps_consent_feature_leverage": "Hebel verstärkt sowohl Gewinne als auch Verluste."
+"$perps_consent_feature_liquidation": "Ihre Position kann liquidiert werden."
+"$perps_consent_feature_availability": "Der Futures-Handel ist nicht in allen Regionen verfügbar."
+"Opening %leverage% %side% %asset%": "%leverage% %side% %asset% wird eröffnet"
+"%leverage% %side% %asset% Opened": "%leverage% %side% %asset% eröffnet"
+"Position Didn't Open": "Position nicht eröffnet"
+"Closing %leverage% %side% %asset%": "%leverage% %side% %asset% wird geschlossen"
+"Position Didn't Close": "Position nicht geschlossen"
+"Increasing %leverage% %side% %asset%": "%leverage% %side% %asset% wird erhöht"
+"Position Didn't Increase": "Position nicht erhöht"
+"Reducing %leverage% %side% %asset%": "%leverage% %side% %asset% wird reduziert"
+"Position Didn't Reduce": "Position nicht reduziert"
+"$perps_feedback_long": "Long"
+"$perps_feedback_short": "Short"
+"$perps_review_updated_title": "Die Preise wurden aktualisiert"
+"$perps_review_updated_message": "Prüfen Sie die Order vor der Bestätigung erneut."
+Play: Abspielen
+Pause: Pause
+"$agent_support_attach": "Foto oder Video anhängen"
+"$agent_support_logs_requested": "Der Support hat die Protokolle der App angefordert"
+"$agent_support_logs_explanation": "Protokolle enthalten App- und Geräteinformationen, Konto-IDs und App-Aktivitäten. Deine Wiederherstellungsphrase und Schlüssel enthalten sie nie."
+"$agent_support_logs_share": "Protokolle senden"
+"$agent_support_logs_shared": "Protokolle gesendet"
+"$agent_support_logs_file": "Protokolldatei"
+"$agent_support_attachment_failed": "Datei konnte nicht angehängt werden"
+"$agent_support_logs_failed": "Protokolle konnten nicht vorbereitet werden"
+"$agent_support_video": "Video"
+"$agent_support_video_too_large": "Videos bis 25 MB können gesendet werden"
+"$agent_support_video_failed": "Video konnte nicht abgespielt werden"
+"$agent_support_attachment_removed": "Nicht mehr verfügbar"
+"$agent_support_video_play": "Video abspielen"
+"$agent_support_upload_video_too_large": "Das Video ist größer als 25 MB"
+"$agent_support_upload_too_large": "Die Datei ist zu groß"
+"$agent_support_upload_unsupported": "Dieser Dateityp wird nicht unterstützt"
+"$agent_support_upload_closed": "Der Support hat diesen Chat geschlossen"
+"$agent_support_upload_offline": "Keine Verbindung. Zum Wiederholen tippen"
+"$agent_support_upload_failed": "Senden fehlgeschlagen. Zum Wiederholen tippen"
+"$agent_support_upload_cancel": "Hochladen abbrechen"
+No expiry: Kein Ablaufdatum
+Your address: Ihre Adresse
+Scroll To Top: Nach oben scrollen
+"$perps_operation_finish": "Auszahlung abschließen"
+"$perps_operation_in_balance": "Mittel sind in Ihrem Futures-Guthaben"
+"$perps_operation_nothing_changed": "Nichts geändert"
+"$operation_step_deposit": "Einzahlung wird gesendet"
+"$operation_step_arrival": "Warte auf Eingang der Mittel"
+"$operation_step_authorize": "Zum Abschließen bestätigen"
+"$operation_step_withdraw": "Unterwegs"
+"$operation_step_order": "Order wird platziert"
+"$operation_nothing_spent": "Nichts ausgegeben"
+"$operation_check_activity": "Wallet-Aktivität prüfen"
+"$operation_check_positions": "Positionen prüfen"
+"$operation_withdrawing_title": "Auszahlung %amount%"
+"$operation_withdrawn_title": "%amount% ausgezahlt"
+"$operation_withdrawal_failed_title": "%amount% nicht ausgezahlt"
+"$operation_live_activity_needs_confirmation": "Deine Bestätigung ist nötig"
+"$operation_live_activity_stopped": "Angehalten"
+"$operation_live_activity_open_app": "Öffne die App, um fortzufahren"
+"$perps_receive_estimate_hint": "Geschätzter Betrag: %amount%. Der endgültige Betrag hängt vom Preis bei der Ausführung ab."
+$card_actions_full_kept_hint: Einige Plätze sind von Aktionen belegt, die diese Wallet nicht nutzen kann
+"$perps_activity_partially_liquidated": "%asset% teilweise liquidiert"
+"Position Partially Liquidated": "Position teilweise liquidiert"
+"$perps_partially_liquidated_title": "Ein Teil der Position wurde automatisch geschlossen."
+"$agent_support_media_warning_title": "An den Support senden?"
+"$agent_support_media_warning": "Achte darauf, dass deine Bilder und Videos weder deine Wiederherstellungsphrase noch deine privaten Schlüssel zeigen."
+"$agent_support_secret_phrase_warning_title": "Wiederherstellungsphrase in der Nachricht"
+"$agent_support_secret_phrase_warning": "Deine Nachricht scheint eine Wiederherstellungsphrase zu enthalten. Der Support fragt nie danach, und sie wird vor dem Senden entfernt."
+"$agent_support_send_anyway": "Trotzdem senden"
+"$agent_support_safety_notice": "Der Support fragt dich nie nach deiner Wiederherstellungsphrase oder deinen privaten Schlüsseln."
+"$agent_support_close": "Anfrage schließen"
+"$agent_support_close_confirm_title": "Anfrage schließen?"
+"$agent_support_close_confirm_text": "Der Support antwortet in diesem Chat nicht mehr, und deine nächsten Nachrichten gehen an den Agenten."
+"$agent_support_close_failed": "Die Anfrage konnte nicht geschlossen werden. Bitte versuche es erneut."
+"$agent_support_closed_user": "Du hast die Anfrage geschlossen"
+"$agent_support_rating_title": "Wie war der Support?"
+"$agent_support_rating_thanks": "Danke für deine Bewertung"
+"$shake_to_report": "Schütteln, um ein Problem zu melden"
+"$shake_to_report_description": "Schüttle dein Telefon, um dem Support ein Problem mit einem Screenshot des Bildschirms zu melden."
+"$agent_support_report_title": "Problem melden?"
+"$agent_support_report_screenshot": "Ein Screenshot dieses Bildschirms wird an deine Nachricht angehängt. Du kannst ihn vor dem Senden entfernen."
+"$agent_support_report_action": "Melden"
+"$agent_support_reply_minutes": "Der Support antwortet meist innerhalb von %minutes% Min."
+"$agent_support_back_at": "Der Support ist ab %time% wieder da"
+"$agent_support_private_key_warning_title": "Privatschlüssel in der Nachricht"
+"$agent_support_private_key_warning": "Deine Nachricht scheint einen Privatschlüssel zu enthalten. Der Support fragt nie danach, und wer ihn hat, verfügt über deine Wallet. Sende ihn nur, wenn es ein Transaktions-Hash ist."
+"Current Price": "Aktueller Preis"
+"$perps_current_price_hint": "Der aktuelle Mark-Preis des Assets, aus dem der Gewinn oder Verlust deiner Position berechnet wird."
+"$perps_chart_entry": "Einstieg"
+"$perps_chart_liquidation": "Liq."

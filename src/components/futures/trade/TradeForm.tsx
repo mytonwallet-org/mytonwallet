@@ -1,31 +1,50 @@
 import React, { memo, useMemo, useRef } from '../../../lib/teact/teact';
 import { getActions, withGlobal } from '../../../global';
 
-import type { ApiPerpsAccountPosition, ApiPerpsFundingSource, ApiPerpsMarketAsset } from '../../../api/types';
-import type { PerpsTradeState } from '../../../global/types';
-import type { DropdownItem } from '../../ui/Dropdown';
+import type {
+  ApiBalanceByTokenId,
+  ApiBaseCurrency,
+  ApiChain,
+  ApiCurrencyRates,
+  ApiPerpsAccountPosition,
+  ApiPerpsDepositAsset,
+  ApiPerpsMarketAsset,
+  ApiSwapAsset,
+  ApiTokenWithPrice,
+} from '../../../api/types';
+import type { PerpsCurrency, PerpsTradeState, UserToken } from '../../../global/types';
+import type { TokenType } from '../../../util/tokenSearch';
 
 import { ARBITRUM, ARBITRUM_USDC_MAINNET } from '../../../config';
 import { Big } from '../../../lib/big.js';
-import { hasPerpsAmount, isPerpsAmountEqual, isPerpsNumber } from '../../../global/helpers/perps';
 import {
+  getPerpsChargedAmount, hasPerpsAmount, isPerpsAmountEqual, isPerpsNumber, isRetryablePerpsPreviewError,
+} from '../../../global/helpers/perps';
+import {
+  buildUserTokenFromTokenInfo,
+  selectCurrentAccount,
   selectCurrentAccountPerps,
   selectCurrentAccountPerpsPosition,
   selectCurrentAccountState,
   selectCurrentAccountTokenBalance,
+  selectIsSwapDisabled,
+  selectPerpsCurrency,
 } from '../../../global/selectors';
 import buildClassName from '../../../util/buildClassName';
-import { getChainTitle } from '../../../util/chain';
-import { toDecimal } from '../../../util/decimals';
+import { getIsSupportedChain } from '../../../util/chain';
+import { fromDecimal } from '../../../util/decimals';
 import { stopEvent } from '../../../util/domEvents';
-import { formatCurrency, formatPercent, formatSignedPercent } from '../../../util/formatNumber';
+import { formatNumber, formatPercent, formatSignedPercent } from '../../../util/formatNumber';
 import { vibrate } from '../../../util/haptics';
 import { animateContentShift, animateFadeIn } from '../../../util/layoutChangeAnimation';
-import { floor } from '../../../util/round';
+import { findNearDepositBalance, getNearDepositTokenIds } from '../../../util/nearDeposit';
+import resolveSlideTransitionName from '../../../util/resolveSlideTransitionName';
 import {
   formatLeverage,
   formatPerpsMoney,
+  formatPerpsMoneyRounded,
   formatPerpsQuantity,
+  formatPerpsRoundedNumber,
   getPerpsAssetName,
   getPerpsErrorText,
 } from '../helpers/formatPerps';
@@ -37,14 +56,16 @@ import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
 import usePerpsTradeQuotes from '../hooks/usePerpsTradeQuotes';
 
+import TokenSelector from '../../common/TokenSelector';
+import TradeCounterRow from '../../swap/TradeCounterRow';
 import TradeNotice from '../../swap/TradeNotice';
 import TradePercentRow from '../../swap/TradePercentRow';
 import Button from '../../ui/Button';
+import Transition from '../../ui/Transition';
 import AmountInput from './AmountInput';
 import FormHeader from './FormHeader';
 import FundingNotice, { getPerpsFundingBlock } from './FundingNotice';
 import LeverageModal from './LeverageModal';
-import UsdcRow from './UsdcRow';
 
 import tradeStyles from '../../swap/TokenTrade.module.scss';
 import modalStyles from '../../ui/Modal.module.scss';
@@ -60,28 +81,45 @@ interface StateProps {
   position?: ApiPerpsAccountPosition;
   usdcBalance: bigint;
   ethBalance: bigint;
-  areBalancesLoaded: boolean;
   /** The USDC on the Hyperliquid balance that an order in the `dex` of the market can post as margin */
   spendableUsdc?: string;
+  /** Origin tokens from `GET /perps/depositAssets`, loaded when this form opens */
+  depositAssets?: ApiPerpsDepositAsset[];
+  balancesByTokenId?: ApiBalanceByTokenId;
+  availableChains?: Partial<Record<ApiChain, unknown>>;
+  tokensByTokenId: Record<string, ApiTokenWithPrice>;
+  swapAssetsByTokenId: Record<string, ApiSwapAsset>;
+  isSwapDisabled: boolean;
+  baseCurrency: ApiBaseCurrency;
+  currencyRates: ApiCurrencyRates;
+  currency: PerpsCurrency;
 }
+
+const enum Slide {
+  Form,
+  Tokens,
+}
+
+// The badge tells USDC on the Hyperliquid balance from USDC in the Arbitrum wallet
+const HYPERLIQUID_USDC = { ...ARBITRUM_USDC_MAINNET, chain: 'hyperliquid' as const };
+const ARBITRUM_USDC_TOKEN: ApiTokenWithPrice = { ...ARBITRUM_USDC_MAINNET, percentChange24h: 0 };
 
 const OPEN_FRACTIONS = [25, 50, 100];
 // Changes of the current collateral
 const EDIT_FRACTIONS = [-25, -5, 5, 25];
 // A longer market name gives way to its ticker in the title
 const MAX_TITLE_NAME_LENGTH = 12;
-// The Hyperliquid balance becomes a payment option above this amount, as in the native apps
-const MIN_BALANCE_FUNDING_USDC = 0.25;
-const BALANCE_DECIMALS = 2;
 const SCROLL_CONTAINER_SELECTOR = '.custom-scroll';
 
 /** The form of a new position and of a change of an open one, where the amount is the collateral it gets */
 function TradeForm({
-  isActive, trade, asset, position, usdcBalance, ethBalance, areBalancesLoaded, spendableUsdc,
+  isActive, trade, asset, position, usdcBalance, ethBalance, spendableUsdc, depositAssets, balancesByTokenId,
+  availableChains, tokensByTokenId, swapAssetsByTokenId, isSwapDisabled, baseCurrency, currencyRates, currency,
 }: OwnProps & StateProps) {
   const {
     setPerpsTradeAmount, applyPerpsTradeFraction, resetPerpsTradeAmount, preparePerpsTrade,
-    loadPerpsTradePreview, loadPerpsFundingRequirements, setPerpsTradeFundingSource,
+    loadPerpsTradePreview, loadPerpsFundingRequirements, setPerpsTradeFundingSource, showDialog, cancelPerpsTrade,
+    startSwap,
   } = getActions();
   const lang = useLang();
 
@@ -91,21 +129,47 @@ function TradeForm({
   const footerRef = useRef<HTMLDivElement>();
 
   const [isLeverageModalOpen, openLeverageModal, closeLeverageModal] = useFlag();
+  const [isPickerOpen, openPicker, closePicker] = useFlag();
 
   const {
     kind, side, amount, leverage, preview, funding, fundingError, error, errorDetails, isPreparing, isPreviewLoading,
+    isFundingLoading,
   } = trade;
   const isEdit = kind === 'edit';
   const symbol = asset?.symbol ?? '';
   const assetName = asset ? getPerpsAssetName(asset) : symbol;
   const isAmountChanged = isEdit && !isPerpsAmountEqual(amount, trade.currentAmount);
-  const fundingBlock = useMemo(() => funding && getPerpsFundingBlock(lang, funding, isEdit), [lang, funding, isEdit]);
+  const fundingBlock = useMemo(
+    () => funding && getPerpsFundingBlock(lang, funding, currency, isEdit),
+    [lang, funding, currency, isEdit],
+  );
 
-  usePerpsTradeQuotes(trade, isActive, usdcBalance, ethBalance, isLeverageModalOpen, Boolean(fundingBlock));
   const fractions = isEdit ? EDIT_FRACTIONS : OPEN_FRACTIONS;
+  // A reduce returns the margin to the wallet. The typed amount reveals a reduce before the preview loads, as on
+  // Android.
+  const isReducing = isAmountChanged && isPerpsNumber(amount) && Big(amount).lt(trade.currentAmount!);
+  const depositAsset = trade.depositTokenId && !isReducing
+    ? depositAssets?.find((item) => item.tokenId === trade.depositTokenId)
+    : undefined;
+  const depositBuyToken = useMemo(() => {
+    if (error !== 'PerpsInsufficientDeposit' || !depositAsset || isSwapDisabled) return undefined;
+
+    return getNearDepositTokenIds(depositAsset).map((tokenId) => swapAssetsByTokenId[tokenId]).find(Boolean);
+  }, [error, depositAsset, isSwapDisabled, swapAssetsByTokenId]);
+
+  usePerpsTradeQuotes(
+    trade,
+    isActive,
+    usdcBalance,
+    ethBalance,
+    depositAsset && balancesByTokenId ? findNearDepositBalance(balancesByTokenId, depositAsset) : 0n,
+    isLeverageModalOpen || isPickerOpen,
+    Boolean(fundingBlock),
+  );
   const availableCollateral = funding?.availableCollateral;
-  const canUseFractions = !fundingBlock
-    && (isEdit || (isPerpsNumber(availableCollateral) && Big(availableCollateral).gt(0)));
+  const canUseFractions = !fundingBlock && (
+    isEdit || (isPerpsNumber(availableCollateral) && Big(availableCollateral).gt(0))
+  );
   const isChanged = !isEdit || isAmountChanged;
   const hasAmount = hasPerpsAmount(amount);
   // An unchanged position has nothing to review, as on iOS
@@ -114,37 +178,41 @@ function TradeForm({
   const isIdle = !preview && !isPreviewLoading && !error && !fundingError;
   const hasNotice = Boolean(fundingBlock || error || fundingError);
   const isFromBalance = trade.fundingSource === 'balance';
-  // A reduce returns the margin to the wallet. The typed amount reveals a reduce before the preview loads, as on
-  // Android.
-  const isReducing = isAmountChanged && isPerpsNumber(amount) && Big(amount).lt(trade.currentAmount!);
-  // A chosen balance stays switchable after it falls below the minimum
-  const canSelectFunding = !isReducing
-    && (isFromBalance || (isPerpsNumber(spendableUsdc) && Big(spendableUsdc).gt(MIN_BALANCE_FUNDING_USDC)));
+  const fundingValue = trade.depositTokenId ?? trade.fundingSource ?? 'bridge';
 
-  const fundingItems = useMemo((): DropdownItem<ApiPerpsFundingSource>[] | undefined => {
-    if (!canSelectFunding) return undefined;
+  const pickerTokens = useMemo(
+    () => buildPickerTokens(
+      depositAssets, balancesByTokenId, availableChains, tokensByTokenId, baseCurrency, currencyRates,
+    ),
+    [depositAssets, balancesByTokenId, availableChains, tokensByTokenId, baseCurrency, currencyRates],
+  );
+  const pickerBalance = useMemo(() => {
+    if (!isPerpsNumber(spendableUsdc) || !Big(spendableUsdc).gt(0)) return undefined;
 
-    return [
-      {
-        value: 'wallet',
-        name: getChainTitle('arbitrum'),
-        // The wallet balance stays blank until the balances load
-        description: areBalancesLoaded
-          ? formatFundingBalance(toDecimal(usdcBalance, ARBITRUM_USDC_MAINNET.decimals))
-          : undefined,
-      },
-      {
-        value: 'balance',
-        name: getChainTitle('hyperliquid'),
-        description: formatFundingBalance(spendableUsdc),
-      },
-    ];
-  }, [areBalancesLoaded, canSelectFunding, spendableUsdc, usdcBalance]);
+    const usdc = resolveArbitrumUsdc(tokensByTokenId);
+    const balance = fromDecimal(Big(spendableUsdc).round(usdc.decimals, Big.roundDown).toString(), usdc.decimals);
+
+    return {
+      title: lang('PerpsBalance'),
+      token: buildUserTokenFromTokenInfo(
+        { ...usdc, chain: HYPERLIQUID_USDC.chain, label: undefined }, balance, baseCurrency, currencyRates,
+      ),
+    };
+  }, [lang, spendableUsdc, tokensByTokenId, baseCurrency, currencyRates]);
+  const canPickFunding = !isReducing && (
+    (Boolean(pickerBalance) && fundingValue !== 'balance')
+    || pickerTokens.some(({ tokenId }) => getWalletFundingValue(tokenId) !== fundingValue)
+  );
+
+  const payToken = useMemo(() => (
+    (depositAsset && resolveDepositToken(depositAsset, tokensByTokenId))
+    ?? (isFromBalance ? HYPERLIQUID_USDC : ARBITRUM_USDC_MAINNET)
+  ), [depositAsset, isFromBalance, tokensByTokenId]);
 
   // A notice fades in, and the controls below the top card slide there from their old place when it changes the height
   // of the card. The button stays at the bottom of the form.
   useEffectWithPrevDeps(([prevHasNotice]) => {
-    if (hasNotice && prevHasNotice === false) animateFadeIn(noticeRef.current!);
+    if (hasNotice && prevHasNotice === false && noticeRef.current) animateFadeIn(noticeRef.current);
   }, [hasNotice]);
 
   const handleTopCardHeightChange = useLastCallback((prevHeight: number, nextHeight: number) => {
@@ -167,6 +235,10 @@ function TradeForm({
     loadPerpsTradePreview();
   });
 
+  const handleBuyDeposit = useLastCallback(() => {
+    if (depositBuyToken && !fundingBlock) startSwap({ tokenOutId: depositBuyToken.tokenId });
+  });
+
   const handleAmountChange = useLastCallback((value?: string) => {
     setPerpsTradeAmount({ amount: value ?? '' });
   });
@@ -175,8 +247,21 @@ function TradeForm({
     setPerpsTradeAmount({ amount: '' });
   });
 
-  const handleFundingSelect = useLastCallback((fundingSource: ApiPerpsFundingSource) => {
-    setPerpsTradeFundingSource({ fundingSource });
+  const handleTokenSelect = useLastCallback(({ tokenId, chain }: TokenType) => {
+    const value = tokenId === HYPERLIQUID_USDC.tokenId && chain === HYPERLIQUID_USDC.chain
+      ? 'balance'
+      : getWalletFundingValue(tokenId);
+
+    if (value === 'bridge' || value === 'balance') {
+      setPerpsTradeFundingSource({ fundingSource: value });
+      return;
+    }
+
+    setPerpsTradeFundingSource({ depositTokenId: value });
+  });
+
+  const handlePositionSizeHelp = useLastCallback(() => {
+    showDialog({ title: lang('Position Size'), message: lang('PerpsPositionSizeApproximation') });
   });
 
   const handleFractionClick = useLastCallback((fraction: number) => {
@@ -200,20 +285,22 @@ function TradeForm({
     return lang(side === 'long' ? '$perps_order_long' : '$perps_order_short', { asset: titleName }) as string;
   }
 
-  // An error waits in a notice below the position details. A network failure of the estimate and a failed load of the
+  // An error waits in a notice below the position details. A temporary estimate failure and a failed load of the
   // payment requirements can be retried, while any other error of the estimate stays until the form changes.
   function renderErrorNotice() {
     if (fundingBlock || (!error && !fundingError)) return undefined;
 
-    const canRetry = !error || error === 'PerpsUnavailable';
+    const canRetry = !error || isRetryablePerpsPreviewError(error);
+    const actionTitle = depositBuyToken ? lang('Buy %token%', { token: depositBuyToken.symbol })
+      : canRetry ? lang('Retry') : undefined;
 
     return (
       <TradeNotice
         ref={noticeRef}
         message={getPerpsErrorText(lang, error ?? fundingError, errorDetails)}
-        actionTitle={canRetry ? lang('Retry') : undefined}
-        className={buildClassName(styles.notice, styles.errorNotice)}
-        onActionClick={error ? handlePreviewRetry : handleFundingRetry}
+        actionTitle={actionTitle}
+        className={styles.errorNotice}
+        onActionClick={depositBuyToken ? handleBuyDeposit : error ? handlePreviewRetry : handleFundingRetry}
       />
     );
   }
@@ -244,20 +331,40 @@ function TradeForm({
   function renderDetails() {
     const isCurrentPosition = isEdit && !isAmountChanged;
     const notional = preview?.notional ?? (isCurrentPosition ? position?.raw.positionValue : undefined);
-    const positionSizeText = `${lang('Position Size')}: ${formatPerpsMoney(notional)}`;
+    const isPositionSizeEstimated = !isCurrentPosition && isPerpsNumber(notional);
+    const positionSizeLabel = lang('Position Size');
+    const positionSize = (
+      <span className={styles.positionSize}>
+        <span className={styles.detailsText}>{positionSizeLabel}:</span>
+        <bdi className={styles.positionSizeValue}>
+          {formatPerpsMoneyRounded(notional, currency)}
+        </bdi>
+        {isPositionSizeEstimated && (
+          <button
+            type="button"
+            className={styles.positionSizeHelp}
+            aria-label={positionSizeLabel}
+            aria-haspopup="dialog"
+            onClick={handlePositionSizeHelp}
+          >
+            <i className="icon-question" aria-hidden />
+          </button>
+        )}
+      </span>
+    );
 
     if (!isEdit) {
       return fundingBlock ? renderFundingNotice() : (
         <div className={styles.details}>
           {renderLeverageButton()}
-          {notional !== undefined && <span className={styles.detailsText}>{positionSizeText}</span>}
+          {notional !== undefined && positionSize}
         </div>
       );
     }
 
     const liquidationPrice = (isCurrentPosition ? position?.raw.liquidationPx : preview?.estimatedLiquidationPrice)
       ?? undefined;
-    const liquidationText = `${lang('Liquidation')}: ${formatPerpsMoney(liquidationPrice)}`;
+    const liquidationText = `${lang('Liquidation Price')}: ${formatPerpsMoney(liquidationPrice, currency)}`;
 
     return (
       <>
@@ -266,14 +373,14 @@ function TradeForm({
           {isAmountChanged && (
             <>
               {lang('Current:')}{' '}
-              <span className={styles.currentValue}>{formatPerpsMoney(trade.currentAmount)}</span>
+              <span className={styles.currentValue}>{formatPerpsMoney(trade.currentAmount, currency)}</span>
             </>
           )}
         </div>
         {fundingBlock ? renderFundingNotice() : (
           <div className={buildClassName(styles.details, styles.detailsEdit)}>
             <span className={styles.detailsText}>{liquidationText}</span>
-            <span className={styles.detailsText}>{positionSizeText}</span>
+            {positionSize}
           </div>
         )}
       </>
@@ -290,31 +397,46 @@ function TradeForm({
 
   function renderPayRow() {
     if (preview?.kind === 'reduce') {
-      return <UsdcRow label={lang('You Receive')} amount={preview.estimatedReceiveAmount} isEstimated />;
+      const { estimatedReceiveAmount } = preview;
+
+      return (
+        <TradeCounterRow
+          token={ARBITRUM_USDC_MAINNET}
+          label={lang('You Receive')}
+          amount={estimatedReceiveAmount !== undefined ? formatPerpsRoundedNumber(estimatedReceiveAmount) : undefined}
+          symbol={ARBITRUM_USDC_MAINNET.symbol}
+        />
+      );
     }
 
     const isPaying = !isEdit || preview?.kind === 'increase';
+    // A Near Intents payment is the origin amount the quote names. The field above stays the dollar deposit.
+    const paymentAmount = depositAsset
+      ? preview?.nearIntents?.amountIn
+      : (isPaying && preview ? getPerpsChargedAmount(preview) : undefined);
 
     return (
-      <UsdcRow
+      <TradeCounterRow
+        token={payToken}
         label={lang(isPaying ? 'You Pay' : 'You Pay or Receive')}
-        amount={isPaying ? preview?.paymentAmount : undefined}
+        amount={paymentAmount !== undefined ? formatNumber(paymentAmount) : undefined}
+        symbol={payToken.symbol}
         isLabelMuted={!isPaying}
-        fundingSource={trade.fundingSource}
-        fundingItems={fundingItems}
-        onFundingSelect={handleFundingSelect}
+        hasCaret={canPickFunding}
+        onClick={canPickFunding ? openPicker : undefined}
       />
     );
   }
 
-  return (
-    <>
+  function renderForm() {
+    return (
       <form className={tradeStyles.form} onSubmit={handleSubmit}>
         <div ref={topCardRef} className={tradeStyles.topCard}>
           <FormHeader title={getTitle()} asset={asset} preview={preview} isEdit={isEdit} />
           <div className={tradeStyles.amountArea}>
             <AmountInput
               value={amount}
+              currency={currency}
               coinText={getCoinText()}
               canReset={isAmountChanged}
               canClear={!isEdit}
@@ -340,35 +462,134 @@ function TradeForm({
               isPrimary
               isSubmit
               isDisabled={!canReview}
-              isLoading={isPreparing || (isPreviewLoading && !preview && !error)}
+              isLoading={isPreparing || (isPreviewLoading && !preview && !error) || (isFundingLoading && !fundingBlock)}
               className={modalStyles.buttonFullWidth}
             >
-              {fundingBlock?.buttonText ?? lang('Review')}
+              {fundingBlock?.buttonText ?? (
+                error === 'PerpsInsufficientBalance' || error === 'PerpsInsufficientUsdc'
+                  ? lang('Not Enough %symbol%', { symbol: ARBITRUM_USDC_MAINNET.symbol })
+                  : lang('Review')
+              )}
             </Button>
           </div>
         </div>
       </form>
+    );
+  }
+
+  function renderSlide(isSlideActive: boolean, _: boolean, currentKey: Slide) {
+    if (currentKey === Slide.Tokens) {
+      return (
+        <TokenSelector
+          isActive={isActive && isSlideActive}
+          tradeDirection="buy"
+          accountTokens={pickerTokens}
+          externalBalance={pickerBalance}
+          onTokenSelect={handleTokenSelect}
+          onBack={closePicker}
+          onClose={cancelPerpsTrade}
+        />
+      );
+    }
+
+    return renderForm();
+  }
+
+  return (
+    <>
+      <Transition
+        name={resolveSlideTransitionName()}
+        slideClassName={modalStyles.transitionSlide}
+        activeKey={isPickerOpen ? Slide.Tokens : Slide.Form}
+      >
+        {renderSlide}
+      </Transition>
       {asset && !isEdit && (
-        <LeverageModal isOpen={isLeverageModalOpen} trade={trade} asset={asset} onClose={closeLeverageModal} />
+        <LeverageModal
+          isOpen={isLeverageModalOpen}
+          trade={trade}
+          asset={asset}
+          currency={currency}
+          onClose={closeLeverageModal}
+        />
       )}
     </>
   );
 }
 
-export default memo(withGlobal<OwnProps>((global, { trade, asset }): StateProps => {
+export default memo(withGlobal<OwnProps>((global, { trade, asset }): StateProps => ({
+  position: selectCurrentAccountPerpsPosition(global, trade.assetId),
+  usdcBalance: selectCurrentAccountTokenBalance(global, ARBITRUM_USDC_MAINNET.tokenId),
+  ethBalance: selectCurrentAccountTokenBalance(global, ARBITRUM.tokenId),
+  spendableUsdc: asset && selectCurrentAccountPerps(global)?.snapshot?.spendableUsdcByDex?.[asset.dex],
+  depositAssets: global.perps.depositAssets,
+  balancesByTokenId: selectCurrentAccountState(global)?.balances?.byTokenId,
+  availableChains: selectCurrentAccount(global)?.byChain,
+  tokensByTokenId: global.tokenInfo.byTokenId,
+  swapAssetsByTokenId: global.swapTokenInfo.byTokenId,
+  isSwapDisabled: selectIsSwapDisabled(global),
+  baseCurrency: global.settings.baseCurrency,
+  currencyRates: global.currencyRates,
+  currency: selectPerpsCurrency(global),
+}))(TradeForm));
+
+function getWalletFundingValue(tokenId: string) {
+  return tokenId === ARBITRUM_USDC_MAINNET.tokenId ? 'bridge' : tokenId;
+}
+
+function buildPickerTokens(
+  depositAssets: ApiPerpsDepositAsset[] = [],
+  balancesByTokenId: ApiBalanceByTokenId = {},
+  availableChains: Partial<Record<ApiChain, unknown>> = {},
+  tokensByTokenId: Record<string, ApiTokenWithPrice>,
+  baseCurrency: ApiBaseCurrency,
+  currencyRates: ApiCurrencyRates,
+): UserToken[] {
+  const usdc = resolveArbitrumUsdc(tokensByTokenId);
+  const tokens = [
+    buildUserTokenFromTokenInfo(usdc, balancesByTokenId[usdc.tokenId] ?? 0n, baseCurrency, currencyRates),
+  ];
+  for (const asset of depositAssets) {
+    if (getNearDepositTokenIds(asset).includes(ARBITRUM_USDC_MAINNET.tokenId)) continue;
+
+    const token = resolveDepositToken(asset, tokensByTokenId);
+    if (!token || !(token.chain in availableChains)) continue;
+
+    tokens.push(buildUserTokenFromTokenInfo(
+      token, findNearDepositBalance(balancesByTokenId, asset), baseCurrency, currencyRates,
+    ));
+  }
+
+  return tokens;
+}
+
+function resolveDepositToken(
+  asset: ApiPerpsDepositAsset,
+  tokensByTokenId: Record<string, ApiTokenWithPrice>,
+): ApiTokenWithPrice | undefined {
+  const known = tokensByTokenId[asset.tokenId];
+  if (known) return fillMissingPrice(known, asset.priceUsd);
+  if (!getIsSupportedChain(asset.blockchain)) return undefined;
+
   return {
-    position: selectCurrentAccountPerpsPosition(global, trade.assetId),
-    usdcBalance: selectCurrentAccountTokenBalance(global, ARBITRUM_USDC_MAINNET.slug),
-    ethBalance: selectCurrentAccountTokenBalance(global, ARBITRUM.slug),
-    areBalancesLoaded: Boolean(selectCurrentAccountState(global)?.balances),
-    spendableUsdc: asset && selectCurrentAccountPerps(global)?.snapshot?.spendableUsdcByDex?.[asset.dex],
+    name: asset.name || asset.symbol,
+    symbol: asset.symbol,
+    chain: asset.blockchain,
+    tokenId: asset.tokenId,
+    decimals: asset.decimals,
+    priceUsd: asset.priceUsd,
+    percentChange24h: 0,
+    image: asset.image || undefined,
+    tokenAddress: asset.contract,
   };
-})(TradeForm));
+}
 
-// Formats a balance for the payment menu. It is rounded down so that it never shows more than is available. A missing
-// or non-numeric balance shows as zero.
-function formatFundingBalance(value?: string) {
-  const amount = value && Number.isFinite(Number(value)) ? value : 0;
+function resolveArbitrumUsdc(tokensByTokenId: Record<string, ApiTokenWithPrice>) {
+  const known = tokensByTokenId[ARBITRUM_USDC_MAINNET.tokenId];
 
-  return formatCurrency(floor(amount, BALANCE_DECIMALS), ARBITRUM_USDC_MAINNET.symbol);
+  return known ? fillMissingPrice(known, ARBITRUM_USDC_TOKEN.priceUsd) : ARBITRUM_USDC_TOKEN;
+}
+
+function fillMissingPrice(token: ApiTokenWithPrice, priceUsd: number): ApiTokenWithPrice {
+  return token.priceUsd > 0 || !(priceUsd > 0) ? token : { ...token, priceUsd };
 }

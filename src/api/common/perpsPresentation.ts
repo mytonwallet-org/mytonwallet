@@ -9,8 +9,10 @@ import type {
 import { Big } from '../../lib/big.js';
 import {
   HYPERLIQUID_BUILDER_ORDER_FEE,
+  PERPS_BUILD_PRICE_TOLERANCE,
   PERPS_CCTP_FORWARD_FEE_USDC,
   PERPS_CCTP_WITHDRAW_GAS_RESERVE_USDC,
+  PERPS_DEFAULT_SLIPPAGE,
   PERPS_LEVERAGE_MARGIN_HEADROOM,
   PERPS_REVIEW_PRICE_TOLERANCE,
 } from './perps';
@@ -22,6 +24,8 @@ const PERPS_MAX_TAKER_FEE_RATE = '0.00045';
 const PERPS_HIP3_MAX_FEE_MULTIPLIER = 6;
 /** A balance withdrawal is offered above this balance, which delivers 0.02 USDC after the reserve and the bridge fee. */
 const PERPS_BALANCE_WITHDRAWAL_MIN_BALANCE = 0.25;
+/** How long a reviewed trade or balance withdrawal quote stays valid for signing, in milliseconds */
+export const PERPS_QUOTE_LIFETIME = 60_000;
 
 type PerpsDraftAmountContext = {
   asset: ApiPerpsListedAsset;
@@ -58,6 +62,7 @@ function resolveTargetCollateral({
   if (draft.reset || draft.leverageOnly) target = oldCollateral;
   if (draft.fraction !== undefined) {
     if (![5, 25, 50, 100, -5, -25, -50, -100].includes(draft.fraction)) throw new Error('PerpsInvalidAmount');
+
     if (position) {
       target = oldCollateral.mul(Big(100).plus(draft.fraction)).div(100);
     } else {
@@ -80,14 +85,22 @@ export function readPerpsSpendableUsdc(spendableUsdcByDex: Record<string, string
  * part: it repeats the same money under each book on unified accounts and omits spot USDC on standard ones. A missing
  * or malformed source holds nothing.
  */
+export function getPerpsWithdrawalBalance({ withdrawable, spotUsdcAvailable }: {
+  withdrawable?: string;
+  spotUsdcAvailable?: string;
+}) {
+  const native = readPositiveDecimal(withdrawable) ?? Big(0);
+  const spot = readPositiveDecimal(spotUsdcAvailable) ?? Big(0);
+
+  return native.gt(spot) ? native : spot;
+}
+
 export function getPerpsBalanceWithdrawalPreview(
   { withdrawable, spotUsdcAvailable, firstTransferFeeUsdc }: {
     withdrawable?: string; spotUsdcAvailable?: string; firstTransferFeeUsdc?: string;
   },
 ): ApiPerpsBalanceWithdrawalPreview | undefined {
-  const native = readPositiveDecimal(withdrawable) ?? Big(0);
-  const spot = readPositiveDecimal(spotUsdcAvailable) ?? Big(0);
-  const balance = native.gt(spot) ? native : spot;
+  const balance = getPerpsWithdrawalBalance({ withdrawable, spotUsdcAvailable });
   const firstTransferFee = readPositiveDecimal(firstTransferFeeUsdc);
   const sendable = balance.minus(firstTransferFee ?? 0);
   if (!sendable.gt(PERPS_BALANCE_WITHDRAWAL_MIN_BALANCE)) return undefined;
@@ -134,20 +147,26 @@ export function getPerpsBalanceFundingRequirements(
 }
 
 /**
+ * What a balance-funded quote takes from the book's spendable USDC: the margin and the estimated trading fee on top.
+ * A leverage change places no order, so it pays no trading fee. Unknown without the backend's fee estimate.
+ */
+export function getPerpsBalanceDebit({ kind, paymentAmount, estimatedFees }: ApiPerpsQuote) {
+  const tradingFee = kind === 'leverage' ? '0' : estimatedFees?.trading;
+  return tradingFee === undefined ? undefined : Big(paymentAmount).plus(tradingFee).toFixed();
+}
+
+/**
  * Refuses a balance-funded quote whose margin and estimated trading fee exceed the book's spendable USDC. Without the
  * backend's fee estimate, the margin may not exceed the most the headroom leaves.
  */
 export function assertPerpsBalanceCovers(quote: ApiPerpsQuote, asset: ApiPerpsListedAsset, spendableUsdc: string) {
   if (quote.funding !== 'balance') return;
-  const margin = Big(quote.paymentAmount);
-  // A leverage change places no order.
-  const tradingFee = quote.kind === 'leverage' ? '0' : quote.estimatedFees?.trading;
-  const requiredBalance = tradingFee === undefined ? undefined : margin.plus(tradingFee);
+  const requiredBalance = getPerpsBalanceDebit(quote);
   if (requiredBalance !== undefined
-    ? requiredBalance.gt(spendableUsdc)
-    : margin.gt(getPerpsBalanceAvailableCollateral(asset, quote.leverage, spendableUsdc))) {
+    ? Big(requiredBalance).gt(spendableUsdc)
+    : Big(quote.paymentAmount).gt(getPerpsBalanceAvailableCollateral(asset, quote.leverage, spendableUsdc))) {
     throw Object.assign(new Error('PerpsInsufficientBalance'), {
-      requiredBalance: requiredBalance?.toFixed(),
+      requiredBalance,
       availableBalance: spendableUsdc,
     });
   }
@@ -331,6 +350,23 @@ export function resolvePerpsTradeIntent(
   return draft;
 }
 
+/**
+ * Smallest collateral an increase must add so its rounded order is worth `floor` USDC.
+ * The size is the same lot rounding the backend uses before it checks the order notional.
+ */
+export function minimumIncreaseCollateral(price: Big, leverage: number, szDecimals: number, floor: Big): Big {
+  const lot = Big(10).pow(-szDecimals);
+  let size = floor.div(price).div(lot).round(0, Big.roundUp).mul(lot);
+
+  if (size.lte(0)) size = lot;
+
+  while (size.mul(price).round(2).lt(floor)) {
+    size = size.plus(lot);
+  }
+
+  return size.mul(price).div(leverage).round(6, Big.roundUp);
+}
+
 /** Resolve target collateral into the backend's gross USDC resize intent. */
 export function resolvePerpsDraft(params: {
   accountId: string;
@@ -410,7 +446,7 @@ export function resolvePerpsDraft(params: {
     throw new Error('PerpsInsufficientUsdc');
   }
 
-  const minPositionMargin = params.depositLimits.minPositionMarginUsdc;
+  const minPositionMargin = Big(params.depositLimits.minPositionMarginUsdc);
   const targetMargin = position ? Big(position.raw.marginUsed).plus(delta) : target;
   // Deposit minimums are bridge limits; an order paid from the balance bridges nothing
   const isDepositTooSmall = !fromBalance && (
@@ -419,19 +455,37 @@ export function resolvePerpsDraft(params: {
   );
   const isMarginTooSmall = (kind === 'open' || kind === 'increase' || kind === 'reduce')
     && targetMargin.lt(minPositionMargin);
-  if (isDepositTooSmall || isMarginTooSmall) {
+  // An increase's own order has the same $10 notional floor as an open.
+  const orderNotional = tradeSize.mul(price).round(2);
+  const isOrderTooSmall = kind === 'increase' && orderNotional.lt(minPositionMargin);
+  if (isDepositTooSmall || isMarginTooSmall || isOrderTooSmall) {
     // The input edits invested collateral; the margin minimum also accounts for unrealized profit or loss
     let minimumAmount = position
-      ? oldCollateral.plus(minPositionMargin).minus(position.raw.marginUsed) : Big(minPositionMargin);
+      ? oldCollateral.plus(minPositionMargin).minus(position.raw.marginUsed) : minPositionMargin;
     let isMinimumExclusive = false;
+
     if (!fromBalance && (kind === 'open' || kind === 'increase')) {
       const depositMinimum = oldCollateral.plus(kind === 'open'
-        ? params.depositLimits.minOpenDepositUsdc : params.depositLimits.minIncreaseDepositUsdc).minus(depositFee);
+        ? params.depositLimits.minOpenDepositUsdc
+        : params.depositLimits.minIncreaseDepositUsdc).minus(depositFee);
+
       if (depositMinimum.gte(minimumAmount)) {
         minimumAmount = depositMinimum;
         isMinimumExclusive = kind === 'increase';
       }
     }
+
+    if (isOrderTooSmall) {
+      const orderMinimum = oldCollateral.plus(
+        minimumIncreaseCollateral(price, leverage, asset.szDecimals, minPositionMargin),
+      );
+
+      if (orderMinimum.gte(minimumAmount)) {
+        minimumAmount = orderMinimum;
+        isMinimumExclusive = false;
+      }
+    }
+
     throw Object.assign(new Error('PerpsAmountTooSmall'), {
       minimumAmount: minimumAmount.toFixed(), isMinimumExclusive,
     });
@@ -469,10 +523,12 @@ export function resolvePerpsDraft(params: {
     // The released margin of a reduce or close crosses the same CCTP bridge as a deposit.
     bridgeFee: !fromBalance && (payment.gt(0) || reducing) ? fee.toFixed() : '0',
     createdAt: now,
-    expiresAt: now + 60_000,
+    expiresAt: now + PERPS_QUOTE_LIFETIME,
   };
   if (fromBalance) quote.funding = 'balance';
-  const common = { chain: asset.chain, address, asset: asset.id, slippage: Number(PERPS_REVIEW_PRICE_TOLERANCE) };
+  applyPerpsWorstPrice(quote, asset, draft.slippage);
+  // Execution narrows this to the room left before `quote.worstPrice`
+  const common = { chain: asset.chain, address, asset: asset.id, slippage: Number(PERPS_BUILD_PRICE_TOLERANCE) };
   const funding = fromBalance ? { fundingSource: 'balance' as const } : undefined;
   if (kind === 'open' && fromBalance) {
     quote.openFromBalance = { ...common, side, amount: payment.toFixed(), leverage, isCross: false };
@@ -574,11 +630,55 @@ function limitPerpsLeverageMargin(reviewed: Big, needed: Big, availableUsdc: str
     : reviewed;
 }
 
-export function getPerpsReviewedLimitPrice(price: Big, szDecimals: number, buying: boolean): string {
-  const limit = Number(price) * (1 + Number(PERPS_REVIEW_PRICE_TOLERANCE) * (buying ? 1 : -1));
-  if (!Number.isFinite(limit) || limit <= 0) throw new Error('PerpsMarketUnavailable');
-  // Match the backend's significant-digit rounding followed by the asset's price decimals.
-  return String(Number(Number(limit.toPrecision(5)).toFixed(Math.max(0, 6 - szDecimals))));
+/** A review's slippage, within `(0, PERPS_REVIEW_PRICE_TOLERANCE]`. Anything else reads as the default. */
+export function normalizePerpsSlippage(slippage?: number) {
+  if (slippage === undefined || !Number.isFinite(slippage) || slippage <= 0) return PERPS_DEFAULT_SLIPPAGE;
+  return Math.min(slippage, Number(PERPS_REVIEW_PRICE_TOLERANCE));
+}
+
+/** Whether the quote's order buys: an open or increase of a long, or a reduce or close of a short. */
+export function isPerpsQuoteBuying(quote: Pick<ApiPerpsQuote, 'kind' | 'side'>) {
+  const reducing = quote.kind === 'reduce' || quote.kind === 'close';
+  return reducing ? quote.side === 'short' : quote.side === 'long';
+}
+
+/**
+ * The slippage to ask of a build so that its limit stays within `quote.worstPrice`. The backend applies it to its own
+ * mid, so this is a share of the room the market leaves before that price, and the rest lets the mid move until the
+ * build. A market already past the worst price would not fill: the review has to be confirmed again at the new price.
+ */
+export function getPerpsBuildSlippage(quote: ApiPerpsQuote, asset: ApiPerpsListedAsset): number | undefined {
+  if (quote.worstPrice === undefined) return undefined;
+  const market = Big(asset.context.midPx ?? asset.context.markPx);
+  if (market.lte(0)) throw new Error('PerpsMarketUnavailable');
+  const room = Big(quote.worstPrice).div(market).minus(1).mul(isPerpsQuoteBuying(quote) ? 1 : -1);
+  if (room.lte(0)) throw new Error('PerpsReviewChanged');
+  const share = Big(PERPS_BUILD_PRICE_TOLERANCE).div(PERPS_REVIEW_PRICE_TOLERANCE);
+  return Math.min(Number(room.mul(share).toPrecision(6)), Number(PERPS_BUILD_PRICE_TOLERANCE));
+}
+
+export function getPerpsReviewedLimitPrice(
+  price: Big, szDecimals: number, buying: boolean, slippage: number | string = PERPS_REVIEW_PRICE_TOLERANCE,
+): string {
+  const limit = price.mul(Big(1).plus(Big(slippage).mul(buying ? 1 : -1)));
+  if (!limit.gt(0)) throw new Error('PerpsMarketUnavailable');
+  // The backend's five significant digits within the asset's price decimals, rounded toward the mid.
+  const decimals = Math.min(Math.max(0, 6 - szDecimals), 4 - limit.e);
+  return limit.round(decimals, buying ? Big.roundDown : Big.roundUp).toFixed();
+}
+
+/**
+ * A market order's worst price, `slippage` from the asset's mid. The quote keeps that mid, so its build is checked
+ * against the same one. A leverage change places no order.
+ */
+export function applyPerpsWorstPrice(quote: ApiPerpsQuote, asset: ApiPerpsListedAsset, slippage?: number) {
+  if (quote.kind === 'leverage' || quote.kind === 'unchanged') return;
+  const reference = asset.context.midPx ?? asset.context.markPx;
+  quote.slippage = normalizePerpsSlippage(slippage);
+  quote.worstPrice = getPerpsReviewedLimitPrice(
+    Big(reference), asset.szDecimals, isPerpsQuoteBuying(quote), quote.slippage,
+  );
+  quote.referencePrice = reference;
 }
 
 /** Bounds the signed or estimated quantity by the reviewed collateral intent, including one lot of rounding. */
@@ -590,10 +690,13 @@ export function validatePerpsOrderSize(quote: ApiPerpsQuote, asset: ApiPerpsList
     return;
   }
   const reducing = quote.kind === 'reduce';
-  // An order paid from the balance posts its whole payment; a deposit posts its credit after the bridge fee.
+  // Balance and Near Intents post the whole payment. A CCTP deposit posts its credit after the bridge fee.
+  const postsFullMargin = quote.funding === 'balance' || quote.funding === 'nearIntents';
+
   const collateral = reducing ? Big(quote.modify?.depositAmount ?? '0')
-    : Big(quote.paymentAmount).minus(quote.funding === 'balance' ? 0 : PERPS_CCTP_FORWARD_FEE_USDC);
-  const reference = Big(asset.context.midPx ?? asset.context.markPx);
+    : Big(quote.paymentAmount).minus(postsFullMargin ? 0 : PERPS_CCTP_FORWARD_FEE_USDC);
+
+  const reference = Big(quote.referencePrice ?? asset.context.midPx ?? asset.context.markPx);
   const referenceSize = collateral.mul(quote.leverage).div(reference);
   const slippage = Big(PERPS_REVIEW_PRICE_TOLERANCE);
   const lot = Big(10).pow(-asset.szDecimals);
@@ -658,6 +761,7 @@ export function validatePerpsReviewedBuild(
     marketReferencePrice?: string;
     action?: Record<string, unknown>;
     deposit?: ApiPerpsCctpDeposit;
+    nearIntents?: { correlationId?: string; depositAddress?: string; depositMemo?: string };
     spotToPerp?: { action: Record<string, unknown> };
     setAbstraction?: { action: Record<string, unknown> };
     updateLeverage?: { action: Record<string, unknown> };
@@ -671,7 +775,17 @@ export function validatePerpsReviewedBuild(
     throw new Error('PerpsReviewChanged');
   }
   const fromBalance = quote.funding === 'balance';
+  const fromNearIntents = quote.funding === 'nearIntents';
   if (fromBalance && (build.deposit || build.spotToPerp)) throw new Error('PerpsReviewChanged');
+
+  if (fromNearIntents && (
+    build.deposit
+    || build.spotToPerp
+    || !build.nearIntents?.depositAddress
+  )) {
+    throw new Error('PerpsReviewChanged');
+  }
+
   if (Boolean(build.setAbstraction) !== Boolean(quote.switchesToUnified)) throw new Error('PerpsReviewChanged');
   const leverageAction = build.updateLeverage?.action;
   if (quote.kind === 'open' && !leverageAction) throw new Error('PerpsReviewChanged');
@@ -715,7 +829,7 @@ export function validatePerpsReviewedBuild(
   const buying = reducing ? quote.side === 'short' : quote.side === 'long';
   const { order, size, price } = readPerpsMarketOrder(build.action, buying, reducing);
   if (build.marketReferencePrice === undefined) throw new Error('PerpsReviewChanged');
-  const marketReference = Big(asset.context.midPx ?? asset.context.markPx);
+  const marketReference = Big(quote.referencePrice ?? asset.context.midPx ?? asset.context.markPx);
   const reference = Big(build.marketReferencePrice);
   if (reference.lte(0) || marketReference.lte(0)) throw new Error('PerpsMarketUnavailable');
   if (reference.div(marketReference).minus(1).abs().gt(PERPS_REVIEW_PRICE_TOLERANCE)) {
@@ -726,16 +840,21 @@ export function validatePerpsReviewedBuild(
     order.a !== wireAssetIndex
     || (marginAction && marginAction.asset !== order.a)
     || (buying ? price.gt(limit) : price.lt(limit))
+    || (quote.worstPrice !== undefined && (buying ? price.gt(quote.worstPrice) : price.lt(quote.worstPrice)))
   ) {
     throw new Error('PerpsReviewChanged');
   }
   validatePerpsOrderSize(quote, asset, size.toFixed());
-  if (fromBalance) return;
+
+  if (fromBalance || fromNearIntents) return;
+
   if (quote.kind === 'open' || quote.kind === 'increase') {
     const address = quote.open?.address ?? quote.modify?.address;
+
     if (!build.deposit || !address) {
       throw new Error('PerpsReviewChanged');
     }
+
     assertPerpsCctpDepositIntegrity(build.deposit, address, quote.paymentAmount);
   } else if (build.deposit) throw new Error('PerpsReviewChanged');
 }

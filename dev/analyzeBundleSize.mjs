@@ -89,7 +89,7 @@ if (hasFlag('open')) {
 function buildReference(branch) {
   console.log(`\nBuilding ${branch}...`);
   const ref = execFileSync('git', ['rev-parse', '--verify', branch], { cwd: ROOT, encoding: 'utf8' }).trim();
-  const worktreeDir = path.join(os.tmpdir(), `mtw-bundle-stats-ref-${Date.now()}`);
+  const worktreeDir = path.join(os.tmpdir(), `mw-bundle-stats-ref-${Date.now()}`);
   const worktreeNodeModules = path.join(worktreeDir, 'node_modules');
 
   try {

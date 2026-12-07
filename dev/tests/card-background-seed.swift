@@ -1,6 +1,6 @@
 // Run from the repository root:
-// swiftc mobile/ios/Air/SubModules/UIComponents/MtwCard/Rendering/CardBackgroundSeed.swift \
-//   mobile/ios/Air/SubModules/UIComponents/MtwCard/Rendering/CardBackgroundLookup.swift \
+// swiftc mobile/ios/Air/SubModules/UIComponents/MwCard/Rendering/CardBackgroundSeed.swift \
+//   mobile/ios/Air/SubModules/UIComponents/MwCard/Rendering/CardBackgroundLookup.swift \
 //   dev/tests/card-background-seed.swift -o /tmp/card-background-seed-tests && /tmp/card-background-seed-tests
 import Foundation
 

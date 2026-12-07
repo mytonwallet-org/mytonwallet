@@ -19,7 +19,12 @@ struct TokenSendComposeView: View {
                     model: model.recipient,
                     validationState: model.recipientValidationState,
                     onPasteAction: handleAddressPaste,
-                    addressIdentifier: "send_address_input"
+                    addressIdentifier: "send_address_input",
+                    pasteIdentifier: "send_paste_button",
+                    scanIdentifier: "send_scan_button",
+                    statusIdentifier: "send_address_status",
+                    resolvedIdentifier: "send_address_resolved",
+                    clearIdentifier: "send_address_clear"
                 )
                 if !model.recipient.isFocused {
                     TokenSendFormSections(
@@ -134,9 +139,30 @@ private struct TokenSendAmountSection: View {
                 onTokenSelect: onTokenSelect,
                 onUseAll: selectAll,
                 amountIdentifier: "send_amount_input",
-                tokenPickerIdentifier: "send_token_selector"
+                tokenPickerIdentifier: "send_token_selector",
+                useAllIdentifier: "send_max_button",
+                currencyToggleIdentifier: "send_amount_currency_toggle",
+                feeDetailsIdentifier: "send_fee_details_button",
+                quickTokenMenu: quickTokenMenu
             )
         }
+    }
+
+    private var quickTokenMenu: QuickTokenMenu {
+        let account = model.account
+        return QuickTokenMenu(
+            network: account.network,
+            selectedTokenId: model.token.tokenId,
+            balances: model.$account.balances,
+            isChainAllowed: { account.supports(chain: $0) },
+            onSelect: { [model] token in
+                model.selectToken(token, source: .user)
+            },
+            onShowAll: {
+                isFocused = false
+                onTokenSelect()
+            }
+        )
     }
 
     private func selectAll() {

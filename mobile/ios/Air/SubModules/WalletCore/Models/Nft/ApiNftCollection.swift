@@ -14,5 +14,5 @@ public struct ApiNftCollection: Equatable, Hashable, Codable, Sendable {
 }
 
 extension ApiNftCollection {
-    public static let mtwCardsCollection = ApiNftCollection(chain: .ton, address: MTW_CARDS_COLLECTION)
+    public static let mwCardsCollection = ApiNftCollection(chain: .ton, address: MW_CARDS_COLLECTION)
 }

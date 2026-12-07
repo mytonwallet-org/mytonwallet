@@ -1,0 +1,150 @@
+package io.mywallet.app_air.walletcore.stores
+
+import com.squareup.moshi.JsonAdapter
+import com.squareup.moshi.Types
+import io.mywallet.app_air.walletcontext.cacheStorage.WCacheStorage
+import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
+import io.mywallet.app_air.walletcore.MYCOIN_TOKEN_ID
+import io.mywallet.app_air.walletcore.TONCOIN_TOKEN_ID
+import io.mywallet.app_air.walletcore.USDE_TOKEN_ID
+import io.mywallet.app_air.walletcore.WalletCore
+import io.mywallet.app_air.walletcore.WalletCore.moshi
+import io.mywallet.app_air.walletcore.WalletCore.notifyEvent
+import io.mywallet.app_air.walletcore.WalletEvent
+import io.mywallet.app_air.walletcore.buildVirtualStakingTokenId
+import io.mywallet.app_air.walletcore.models.MAssetsAndActivityData
+import io.mywallet.app_air.walletcore.moshi.ApiSubmitTransferResult
+import io.mywallet.app_air.walletcore.moshi.MUpdateStaking
+import io.mywallet.app_air.walletcore.moshi.StakingState
+import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
+import java.math.BigInteger
+import java.util.concurrent.ConcurrentHashMap
+
+object StakingStore : IStore {
+    private var stakingData = ConcurrentHashMap<String, MUpdateStaking?>()
+
+    fun loadCachedStates() {
+        val accountIds = WGlobalStorage.accountIds()
+        if (accountIds.isEmpty()) return
+        stakingData.clear()
+        for (account in accountIds) {
+            WCacheStorage.getStakingData(account)?.let { updateString ->
+                val listType = Types.newParameterizedType(
+                    List::class.java,
+                    MUpdateStaking::class.java
+                )
+                val jsonAdapter: JsonAdapter<List<MUpdateStaking>> = moshi.adapter(listType)
+                try {
+                    setStakingState(jsonAdapter.fromJson(updateString) ?: emptyList())
+                } catch (e: Throwable) {
+                    e.printStackTrace()
+                }
+            }
+        }
+        notifyEvent(WalletEvent.StakingDataUpdated)
+    }
+
+    private fun setStakingState(stakingData: List<MUpdateStaking>) {
+        stakingData.forEach {
+            this.stakingData[it.accountId] = it
+        }
+    }
+
+    fun setStakingState(accountId: String, stakingState: MUpdateStaking?) {
+        val prevState = stakingData[accountId]
+
+        if (stakingState != null) {
+            stakingData[accountId] = stakingState
+        } else {
+            stakingData.remove(accountId)
+        }
+
+        val jsonAdapter: JsonAdapter<List<MUpdateStaking>> =
+            moshi.adapter(
+                Types.newParameterizedType(
+                    List::class.java,
+                    MUpdateStaking::class.java
+                )
+            )
+        WCacheStorage.setStakingData(
+            accountId,
+            jsonAdapter.toJson(stakingData.values.filterNotNull())
+        )
+
+        if (stakingState == null) {
+            return
+        }
+
+        val prevBalances = mapOf(
+            TONCOIN_TOKEN_ID to (prevState?.totalTonBalance ?: BigInteger.ZERO),
+            MYCOIN_TOKEN_ID to (prevState?.totalMycoinBalance ?: BigInteger.ZERO),
+            USDE_TOKEN_ID to (prevState?.totalUSDeBalance ?: BigInteger.ZERO)
+        )
+        val newBalances = mapOf(
+            TONCOIN_TOKEN_ID to (stakingState.totalTonBalance ?: BigInteger.ZERO),
+            MYCOIN_TOKEN_ID to (stakingState.totalMycoinBalance ?: BigInteger.ZERO),
+            USDE_TOKEN_ID to (stakingState.totalUSDeBalance ?: BigInteger.ZERO)
+        )
+
+        // find new added stakings
+        val newVirtualStakingTokenIds = newBalances
+            .filter { (tokenId, balance) ->
+                balance > BigInteger.ZERO && (
+                    prevBalances[tokenId]
+                        ?: BigInteger.ZERO
+                    ) <= BigInteger.ZERO
+            }
+            .map { (tokenId, _) -> buildVirtualStakingTokenId(tokenId) }
+
+        if (newVirtualStakingTokenIds.isEmpty()) {
+            return
+        }
+
+        // new added stakings have to be placed on the top
+        val data = MAssetsAndActivityData(accountId)
+        val updatedPinned = (newVirtualStakingTokenIds + data.pinnedTokens)
+            .distinct()
+            .toMutableList()
+        data.pinnedTokens = ArrayList(updatedPinned)
+
+        if (AccountStore.activeAccountId == accountId) {
+            AccountStore.updateAssetsAndActivityData(
+                newValue = data,
+                notify = false,
+                saveToStorage = true
+            )
+        } else {
+            WGlobalStorage.setAssetsAndActivityData(accountId, data.toJSON)
+        }
+    }
+
+    fun getStakingState(accountId: String): MUpdateStaking? = stakingData[accountId]
+
+    suspend fun submitUnstake(
+        accountId: String,
+        amount: BigInteger,
+        stakingState: StakingState,
+        enclaveToken: String,
+        realFee: BigInteger
+    ): ApiSubmitTransferResult {
+        val unstakeDraft =
+            WalletCore.call(ApiMethod.Staking.CheckUnstakeDraft(accountId, amount, stakingState))
+        return WalletCore.call(
+            ApiMethod.Staking.SubmitUnstake(
+                accountId,
+                unstakeDraft.tokenAmount,
+                stakingState,
+                enclaveToken,
+                realFee
+            )
+        )
+    }
+
+    override fun wipeData() {
+        clearCache()
+    }
+
+    override fun clearCache() {
+        stakingData.clear()
+    }
+}

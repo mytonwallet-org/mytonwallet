@@ -19,7 +19,7 @@ import { getChainConfig, getOrderedAccountChains } from '../../util/chain';
 import { fromDecimal } from '../../util/decimals';
 import getTestId from '../../util/getTestId';
 import resolveSlideTransitionName from '../../util/resolveSlideTransitionName';
-import { getChainBySlug } from '../../util/tokens';
+import { getChainByTokenId } from '../../util/tokens';
 
 import useFlag from '../../hooks/useFlag';
 import useLang from '../../hooks/useLang';
@@ -41,8 +41,8 @@ import styles from './ReceiveModal.module.scss';
 
 interface StateProps {
   isOpen?: boolean;
-  tokenSlug?: string;
-  tokensBySlug?: Record<string, ApiTokenWithPrice>;
+  tokenId?: string;
+  tokensByTokenId?: Record<string, ApiTokenWithPrice>;
   byChain?: Account['byChain'];
   currentAccountId?: string;
   accountTitle?: string;
@@ -57,8 +57,8 @@ const enum SLIDES {
 
 function InvoiceModal({
   byChain,
-  tokenSlug,
-  tokensBySlug,
+  tokenId,
+  tokensByTokenId,
   isOpen,
   currentAccountId,
   accountTitle,
@@ -66,9 +66,9 @@ function InvoiceModal({
 }: StateProps) {
   const { changeInvoiceToken, closeInvoiceModal, switchAccount } = getActions();
 
-  const selectedChain = tokenSlug ? getChainBySlug(tokenSlug) : DEFAULT_CHAIN;
+  const selectedChain = tokenId ? getChainByTokenId(tokenId) : DEFAULT_CHAIN;
   const { isTransferPayloadSupported, nativeToken, formatTransferUrl } = getChainConfig(selectedChain);
-  const selectedToken = (tokenSlug && tokensBySlug?.[tokenSlug]) || nativeToken;
+  const selectedToken = (tokenId && tokensByTokenId?.[tokenId]) || nativeToken;
   const address = byChain?.[selectedChain]?.address;
 
   const lang = useLang();
@@ -96,7 +96,7 @@ function InvoiceModal({
   const invoiceUrl = address && formatTransferUrl ? formatTransferUrl(address, amount, comment, tokenAddress) : '';
 
   const handleTokenSelect = useLastCallback((token: UserToken | UserSwapToken) => {
-    changeInvoiceToken({ tokenSlug: token.slug });
+    changeInvoiceToken({ tokenId: token.tokenId });
   });
 
   const handleSelectAccount = useLastCallback((accountId: string) => {
@@ -127,7 +127,7 @@ function InvoiceModal({
                 />
               )}
             </div>
-            <div className={styles.content}>
+            <div className={buildClassName(styles.content, 'custom-scroll')}>
               <div className={styles.contentTitle}>
                 {renderText(lang('$receive_invoice_description'))}
               </div>
@@ -217,12 +217,12 @@ function InvoiceModal({
 export default memo(
   withGlobal((global): StateProps => {
     const account = selectCurrentAccount(global);
-    const { invoiceTokenSlug } = selectCurrentAccountState(global) || {};
+    const { invoiceTokenId } = selectCurrentAccountState(global) || {};
 
     return {
       isOpen: global.isInvoiceModalOpen,
-      tokenSlug: invoiceTokenSlug,
-      tokensBySlug: global.tokenInfo?.bySlug,
+      tokenId: invoiceTokenId,
+      tokensByTokenId: global.tokenInfo?.byTokenId,
       byChain: account?.byChain,
       currentAccountId: selectCurrentAccountId(global),
       accountTitle: account?.title,

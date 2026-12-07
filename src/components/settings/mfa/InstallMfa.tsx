@@ -49,7 +49,7 @@ function InstallMfa({ isSlideActive, tokens, isWalletSupported, installMfa }: Ow
   const hasInstallBalance = useMemo(() => {
     if (!tokens) return false;
 
-    const ton = tokens.find((token) => token.slug === TONCOIN.slug);
+    const ton = tokens.find((token) => token.tokenId === TONCOIN.tokenId);
     return !!ton && ton.amount >= MFA_INSTALL_FEE;
   }, [tokens]);
 

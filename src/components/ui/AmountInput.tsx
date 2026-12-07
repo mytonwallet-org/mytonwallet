@@ -1,6 +1,6 @@
 import type { RefObject, TeactNode } from '../../lib/teact/teact';
 import { useMemo } from '../../lib/teact/teact';
-import React, { memo, useEffect, useRef } from '../../lib/teact/teact';
+import React, { memo, useLayoutEffect, useRef } from '../../lib/teact/teact';
 
 import type { ApiTokenWithPrice } from '../../api/types';
 import type { AmountInputStateOutput } from './hooks/useAmountInputState';
@@ -23,7 +23,9 @@ import Transition from './Transition';
 
 import styles from './AmountInput.module.scss';
 
-export type AmountInputToken = TokenWithId & Pick<ApiTokenWithPrice, 'decimals'> & { price: number };
+export type AmountInputToken = TokenWithId & Pick<ApiTokenWithPrice, 'decimals'> & {
+  price: number;
+};
 
 interface OwnProps extends AmountInputStateOutput {
   /** Expressed in `token` regardless of `isBaseCurrency` */
@@ -31,7 +33,7 @@ interface OwnProps extends AmountInputStateOutput {
   containerClassName?: string;
   testId?: string;
   tokenSelectorTestId?: string;
-  tokenRowTestId?: string;
+  currencyToggleTestId?: string;
   maxAmount?: bigint;
   token: AmountInputToken | undefined;
   allTokens?: AmountInputToken[];
@@ -45,6 +47,7 @@ interface OwnProps extends AmountInputStateOutput {
   labelText?: TeactNode;
   renderBottomRight?: (className: string) => TeactNode;
   onPressEnter?: (e: React.KeyboardEvent<HTMLDivElement>) => void;
+  onTokenClick?: NoneToVoidFunction;
 }
 
 function AmountInput({
@@ -52,7 +55,7 @@ function AmountInput({
   containerClassName,
   testId,
   tokenSelectorTestId,
-  tokenRowTestId,
+  currencyToggleTestId,
   isBaseCurrency,
   inputValue,
   alternativeValue,
@@ -71,6 +74,7 @@ function AmountInput({
   labelText,
   onTokenChange,
   onPressEnter,
+  onTokenClick,
   onInputChange,
   onMaxAmountClick,
   onAlternativeAmountClick,
@@ -79,12 +83,12 @@ function AmountInput({
   const transitionKey = isBaseCurrency ? 0 : 1;
   const { inputId, onInputFocus, onInputBlur, onClick: keepInputFocus } = useKeepInputFocus(transitionKey);
   const availableTokens = useMemo(() => {
-    if (isAmountReadonly && token) {
+    if ((isAmountReadonly || onTokenClick) && token) {
       return [token];
     }
 
     return allTokens;
-  }, [allTokens, isAmountReadonly, token]);
+  }, [allTokens, isAmountReadonly, onTokenClick, token]);
 
   const handleMaxAmountClick = useLastCallback(() => {
     onMaxAmountClick(maxAmount);
@@ -151,8 +155,8 @@ function AmountInput({
         isInMode={isBaseCurrency}
         withChainIcon={withChainIcon}
         testId={tokenSelectorTestId}
-        itemTestId={tokenRowTestId}
         onChange={onTokenChange}
+        onOpen={isAmountReadonly ? undefined : onTokenClick}
       />
     );
   }
@@ -174,6 +178,7 @@ function AmountInput({
         type="button"
         disabled={isAmountReadonly}
         className={styles.alternative}
+        data-testid={currencyToggleTestId}
         onClick={isAmountReadonly ? undefined : onClick}
       >
         ≈&thinsp;
@@ -233,7 +238,7 @@ function useKeepInputFocus(transitionKey: number) {
   };
 
   // The input element is replaced as a result of the transition, so we need to focus the new input
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (isFocused.current) {
       focusAtTheEnd(inputId);
     }

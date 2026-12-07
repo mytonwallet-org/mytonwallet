@@ -10,6 +10,6 @@ extension ApiUpdate {
         public var chain: ApiChain?
         public var mainActivities: [ApiActivity]
         public var mainHistoryHasMore: Bool?
-        public var bySlug: [String: [ApiActivity]]
+        public var byTokenId: [String: [ApiActivity]]
     }
 }

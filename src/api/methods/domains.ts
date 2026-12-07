@@ -29,7 +29,7 @@ export async function submitDnsRenewal(
 ) {
   const chain = await getDnsChain(accountId);
   const { address: fromAddress } = await fetchStoredWallet(accountId, chain);
-  const nativeSlug = getNativeToken(chain).slug;
+  const nativeTokenId = getNativeToken(chain).tokenId;
 
   const nftByAddress = buildCollectionByKey(nfts, 'address');
   const results: (
@@ -59,7 +59,7 @@ export async function submitDnsRenewal(
         toAddress: nft.address,
         fee: realFee / BigInt(nfts.length),
         normalizedAddress: nft.address,
-        slug: nativeSlug,
+        tokenId: nativeTokenId,
         externalMsgHashNorm: result.msgHashNormalized,
         nft,
         type: 'dnsRenew',
@@ -107,7 +107,7 @@ export async function submitDnsChangeWallet(
     toAddress: nft.address,
     fee: realFee,
     normalizedAddress: nft.address,
-    slug: getNativeToken(chain).slug,
+    tokenId: getNativeToken(chain).tokenId,
     externalMsgHashNorm: result.msgHashNormalized,
     nft,
     type: address ? 'dnsChangeAddress' : 'dnsDelete',

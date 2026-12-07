@@ -27,6 +27,7 @@ import Dependencies
 @MainActor func configureAppActions() {
     AppActions = AppActionsImpl.self
     ProtectedActionExecutor = UIProtectedActionExecutor.self
+    AppTabsArrangement.arranger = AppTabsArranger.self
     _ = RootStateCoordinator.shared
 }
 
@@ -37,19 +38,37 @@ private func isPortfolioHomeURL(_ url: URL) -> Bool {
     url.host == portfolioURL.host && (url.path.isEmpty || url.path == "/")
 }
 
+/// The router of the root that shows: the split one where it is available, the tabs otherwise
+@MainActor func currentRootContainerRouter() -> any RootContainerRouting {
+    let splitRouter = SplitRootContainerRouter()
+    if splitRouter.isAvailable {
+        return splitRouter
+    }
+    return TopTabsRootContainerRouter()
+}
+
 @MainActor
 private class AppActionsImpl: AppActionsProtocol {
     
     @Dependency(\.sensitiveData) private static var sensitiveData
     private static var isShowingSwap = false
+    /// The chat a support push opens while it loads; a later push's chat takes its place
+    private static var agentThreadOpening: Task<Void, Never>?
     private static var rootContainerRouter: any RootContainerRouting {
-        let splitRouter = SplitRootContainerRouter()
-        if splitRouter.isAvailable {
-            return splitRouter
-        }
-        return TopTabsRootContainerRouter()
+        currentRootContainerRouter()
     }
-    
+
+    static func canRepeatActivity(accountContext: AccountContext, _ activity: ApiActivity) -> Bool {
+        guard case .transaction(let transaction) = activity, transaction.isStaking else { return true }
+        switch transaction.type {
+        case .unstake, .unstakeRequest:
+            let tokenId = stakingTokenId(for: transaction, accountContext: accountContext)
+            return accountContext.stakingData?.byTokenId(tokenId).map(getIsStakingUnstakeable(state:)) ?? false
+        default:
+            return true
+        }
+    }
+
     static func copyString(_ string: String?, toastMessage: String) {
         if let string {
             UIPasteboard.general.setItems([[
@@ -92,7 +111,7 @@ private class AppActionsImpl: AppActionsProtocol {
     }
     
     static func openTipsChannel() {
-        let channel = Language.current == .ru ? MTW_TIPS_CHANNEL_NAME_RU : MTW_TIPS_CHANNEL_NAME
+        let channel = Language.current == .ru ? MW_TIPS_CHANNEL_NAME_RU : MW_TIPS_CHANNEL_NAME
         UIApplication.shared.open(URL(string: "https://t.me/\(channel)")!)
     }
 
@@ -109,18 +128,18 @@ private class AppActionsImpl: AppActionsProtocol {
                         AppActions.showError(error: DisplayError(text: lang("Earn is not supported on this account.")))
                         return
                     }
-                    let tokenSlug = stakingTokenSlug(for: transaction, accountContext: accountContext)
+                    let tokenId = stakingTokenId(for: transaction, accountContext: accountContext)
                     switch transaction.type {
                     case .unstake, .unstakeRequest:
-                        showEarn(accountContext: accountContext, tokenSlug: tokenSlug, initialAction: .unstake)
+                        showEarn(accountContext: accountContext, tokenId: tokenId, initialAction: .unstake)
                     default:
-                        AppActions.showEarn(accountContext: accountContext, tokenSlug: tokenSlug)
+                        AppActions.showEarn(accountContext: accountContext, tokenId: tokenId)
                     }
                 } else if transaction.type == nil && transaction.nft == nil && !transaction.isIncoming {
                     AppActions.showSend(accountContext: accountContext, prefilledValues: .init(
                         address: transaction.toAddress,
                         amount: transaction.amount == 0 ? nil : abs(transaction.amount),
-                        token: transaction.slug,
+                        token: transaction.tokenId,
                         commentOrMemo: transaction.comment
                     ))
                 }
@@ -223,26 +242,26 @@ private class AppActionsImpl: AppActionsProtocol {
         }
     }
 
-    private static func stakingTokenSlug(for transaction: ApiTransactionActivity, accountContext: AccountContext) -> String {
-        if let tokenSlug = stakingTokenSlugMatchingTransactionAddress(for: transaction, stakingData: accountContext.stakingData) {
-            return tokenSlug
+    private static func stakingTokenId(for transaction: ApiTransactionActivity, accountContext: AccountContext) -> String {
+        if let tokenId = stakingTokenIdMatchingTransactionAddress(for: transaction, stakingData: accountContext.stakingData) {
+            return tokenId
         }
-        return StakingConfig.config(forTokenSlug: transaction.slug)?.baseTokenSlug ?? transaction.slug
+        return StakingConfig.config(forTokenId: transaction.tokenId)?.baseTokenId ?? transaction.tokenId
     }
 
-    private static func stakingTokenSlugMatchingTransactionAddress(for transaction: ApiTransactionActivity, stakingData: MStakingData?) -> String? {
+    private static func stakingTokenIdMatchingTransactionAddress(for transaction: ApiTransactionActivity, stakingData: MStakingData?) -> String? {
         guard let stakingData else { return nil }
         let addresses = Set([transaction.fromAddress, transaction.toAddress, transaction.normalizedAddress]
             .compactMap { $0 }
             .filter { !$0.isEmpty })
         guard !addresses.isEmpty else { return nil }
         let states = stakingData.stateById.values
-        if let state = states.first(where: { $0.tokenSlug != TONCOIN_SLUG && stakingState($0, matchesAny: addresses) }) {
-            return state.tokenSlug
+        if let state = states.first(where: { $0.tokenId != TONCOIN_TOKEN_ID && stakingState($0, matchesAny: addresses) }) {
+            return state.tokenId
         }
-        if StakingConfig.config(forTokenSlug: transaction.slug) == nil,
+        if StakingConfig.config(forTokenId: transaction.tokenId) == nil,
            let state = states.first(where: { stakingState($0, matchesAny: addresses) }) {
-            return state.tokenSlug
+            return state.tokenId
         }
         return nil
     }
@@ -335,6 +354,8 @@ private class AppActionsImpl: AppActionsProtocol {
     static func showActivityDetails(accountId: String, activity: ApiActivity, context: ActivityDetailsContext) {
         Task {
             let updatedActivity = await ActivityStore.getActivity(accountId: accountId, activityId: activity.id)
+            // Details that come after the app locks, as those a tapped toast waited for, would show over the lock screen
+            guard AirLauncher.isAppUnlocked else { return }
             let vc = ActivityDetailsVC(activity: updatedActivity ?? activity, accountSource: .accountId(accountId), context: context)
             
             if context.isTransactionConfirmation {
@@ -520,8 +541,9 @@ private class AppActionsImpl: AppActionsProtocol {
         rootContainerRouter.showAgent(query: query, entryPoint: entryPoint)
     }
 
+    /// Opens the news's discussion over the News tab
     static func showAgentNewsChat(eventId: Int) {
-        if AppTabManager.shared.contains(.agent) { showAgentTab() }
+        if AppTabManager.shared.contains(.news) { rootContainerRouter.showTab(.news, popToRoot: true) }
         Task {
             do {
                 let controller = try await AgentEntryPoint.makeNewsChatViewController(eventId: eventId)
@@ -541,16 +563,38 @@ private class AppActionsImpl: AppActionsProtocol {
         rootContainerRouter.showAgentNewsFeed(digestId: digestId)
     }
 
+    static func showAgentThread(threadId: String) {
+        showAgentTab()
+        agentThreadOpening?.cancel()
+        agentThreadOpening = Task {
+            do {
+                let controller = try await AgentEntryPoint.makeThreadChatViewController(threadId: threadId)
+                guard !Task.isCancelled else { return }
+                // A chat that loads after the app locks would show over the lock screen
+                guard AirLauncher.isAppUnlocked else { return }
+                // A tab the user went to while the chat loaded gives way to the Agent's, whose stack takes the chat
+                if AppTabManager.shared.contains(.agent) { rootContainerRouter.showTab(.agent) }
+                pushIfNeeded(controller, push: true)
+            } catch {
+                if !Task.isCancelled, !(error is CancellationError) { showError(error: error) }
+            }
+        }
+    }
+
+    static func showAgentSupportRequest() {
+        rootContainerRouter.showAgentSupportRequest(screenshot: nil)
+    }
+
     static func showAgentTab() {
         rootContainerRouter.showTab(.agent, popToRoot: true)
     }
     
-    static func showEarn(accountContext: AccountContext, tokenSlug: String?, prefilledAmount: StakePrefilledAmount?) {
-        let config = StakingConfig.config(forTokenSlug: tokenSlug ?? TONCOIN_SLUG)
+    static func showEarn(accountContext: AccountContext, tokenId: String?, prefilledAmount: StakePrefilledAmount?) {
+        let config = StakingConfig.config(forTokenId: tokenId ?? TONCOIN_TOKEN_ID)
         if accountContext.account.supportsEarn,
            let stakingData = accountContext.stakingData,
            // A prefilled amount asks for a new stake, so it skips the info screen of an existing position
-           prefilledAmount != nil || !stakingData.hasStakingPosition(forTokenSlug: tokenSlug),
+           prefilledAmount != nil || !stakingData.hasStakingPosition(forTokenId: tokenId),
            let config,
            config.canAddStake,
            let stakingState = config.stakingState(stakingData: stakingData) {
@@ -563,24 +607,24 @@ private class AppActionsImpl: AppActionsProtocol {
             topViewController()?.present(walletActionNavigationController(rootViewController: addStakeVC), animated: true)
             return
         }
-        showEarn(accountContext: accountContext, tokenSlug: tokenSlug, initialAction: nil)
+        showEarn(accountContext: accountContext, tokenId: tokenId, initialAction: nil)
     }
 
-    static func showAddStake(accountContext: AccountContext, tokenSlug: String) {
+    static func showAddStake(accountContext: AccountContext, tokenId: String) {
         guard accountContext.account.supportsEarn,
-              let config = StakingConfig.config(forTokenSlug: tokenSlug), config.canAddStake else { return }
+              let config = StakingConfig.config(forTokenId: tokenId), config.canAddStake else { return }
         guard
               let stakingData = accountContext.stakingData,
               let stakingState = config.stakingState(stakingData: stakingData) else {
-            showEarn(accountContext: accountContext, tokenSlug: tokenSlug, initialAction: .stake)
+            showEarn(accountContext: accountContext, tokenId: tokenId, initialAction: .stake)
             return
         }
         let controller = AddStakeVC(config: config, stakingState: stakingState, accountContext: AccountContext(accountId: accountContext.accountId))
         topViewController()?.present(walletActionNavigationController(rootViewController: controller), animated: true)
     }
 
-    private static func showEarn(accountContext: AccountContext, tokenSlug: String?, initialAction: EarnInitialAction?) {
-        let earnVC = EarnRootVC(accountContext: accountContext, tokenSlug: tokenSlug, initialAction: initialAction)
+    private static func showEarn(accountContext: AccountContext, tokenId: String?, initialAction: EarnInitialAction?) {
+        let earnVC = EarnRootVC(accountContext: accountContext, tokenId: tokenId, initialAction: initialAction)
         topViewController()?.present(walletActionNavigationController(rootViewController: earnVC), animated: true)
     }
     
@@ -697,7 +741,8 @@ private class AppActionsImpl: AppActionsProtocol {
         let coordinator = PerpsCoordinator(accountId: accountId)
         let controller = coordinator.makeHome()
         let navigation = WNavigationController(rootViewController: controller)
-        topViewController()?.present(navigation, animated: true) {
+        guard let presenter = topViewController() else { return }
+        presentFuturesModal(navigation, from: presenter) {
             if let positionId { coordinator.showPosition(positionId, from: controller) }
             else if showsAllPositions { coordinator.showAllPositions() }
         }
@@ -706,11 +751,33 @@ private class AppActionsImpl: AppActionsProtocol {
     static func showPerpsMarket(accountId: String, assetId: String) {
         guard PerpsAvailability.canRead(AccountContext(accountId: accountId).account),
               let origin = topWViewController()?.navigationController?.topViewController else { return }
-        PerpsCoordinator(accountId: accountId).showMarket(assetId, from: origin)
+        PerpsCoordinator(accountId: accountId).showExternalMarket(assetId, from: origin)
+    }
+
+    static func showPerpsPosition(accountId: String, positionId: String) {
+        guard PerpsAvailability.canRead(AccountContext(accountId: accountId).account),
+              let origin = topWViewController()?.navigationController?.topViewController else { return }
+        PerpsCoordinator(accountId: accountId).showExternalPosition(positionId, from: origin)
     }
 
     static func showMarket() {
         rootContainerRouter.showTab(.market)
+    }
+
+    static func followOperation(_ operation: ApiOperation) {
+        OperationToastController.shared.show(operation)
+    }
+
+    static func showOperation(id: String) {
+        OperationsRouter.shared.show(operationId: id)
+    }
+
+    static func continueOperation(id: String) {
+        OperationsRouter.shared.continue(operationId: id)
+    }
+
+    static func retryOperation(id: String) {
+        OperationsRouter.shared.retry(operationId: id)
     }
 
     static func showNft(accountContext: AccountContext, nft: ApiNft, isExpanded: Bool) {
@@ -746,11 +813,15 @@ private class AppActionsImpl: AppActionsProtocol {
         let nc = WNavigationController(rootViewController: vc)
         if let sheet = nc.sheetPresentationController {
             sheet.prefersGrabberVisible = false
-            if #available(iOS 26.1, *) {
-                sheet.backgroundEffect = UIColorEffect(color: .air.sheetBackground)
-            }
+            sheet.setOpaqueBackgroundEffect(color: .air.sheetBackground)
         }
         topViewController()?.present(nc, animated: true)
+    }
+
+    static func showSystemUpdate() {
+        let navigationController = WNavigationController(rootViewController: SystemUpdateVC())
+        navigationController.modalPresentationStyle = .formSheet
+        topViewController()?.present(navigationController, animated: true)
     }
 
     static func showPortfolio(accountContext: AccountContext) {
@@ -783,13 +854,20 @@ private class AppActionsImpl: AppActionsProtocol {
         topViewController()?.present(alert, animated: true)
     }
 
+    static func showMfaRecovery(accountContext: AccountContext) {
+        guard accountContext.account.type == .mnemonic else { return }
+        rootContainerRouter.showSettings(path: [MfaRecoveryVC(accountContext: accountContext)])
+    }
+
     static func showSettings(section: AppSettingsSection?) {
         if section == .subwallets {
             guard let presenter = topViewController() else { return }
             Task { @MainActor in
+                // SubwalletsVC keeps the token for as long as it is open and spends it when the
+                // user acts on it, not when it appears.
                 if let enclaveToken = await UnlockVC.presentAuthAsync(
                     on: presenter,
-                    sessionKind: .oneShot,
+                    sessionKind: .userPacedFlow,
                     extraAuthUsages: 1
                 ) {
                     rootContainerRouter.showSettings(path: [SubwalletsVC(enclaveToken: enclaveToken)])
@@ -818,6 +896,15 @@ private class AppActionsImpl: AppActionsProtocol {
             AppActions.showToast(message: lang("For sale. Cannot be sent and burned"))
             return
         }
+        if let jetton = prefilledValues.jetton?.nilIfEmpty {
+            guard TokenStore.tokens.values.contains(where: { $0.tokenAddress == jetton }) else {
+                AppActions.showError(error: DisplayError(text: lang("Token Not Found")))
+                return
+            }
+        } else if let tokenId = prefilledValues.token?.nilIfEmpty, TokenStore[tokenId] == nil {
+            AppActions.showError(error: DisplayError(text: lang("Token Not Found")))
+            return
+        }
         let sendAccountContext = AccountContext(accountId: accountContext.account.id)
         do {
             let viewController = try SendNavigation.makeViewController(
@@ -837,21 +924,21 @@ private class AppActionsImpl: AppActionsProtocol {
         }
     }
     
-    static func showSell(accountContext: AccountContext, tokenSlug: String?) {
-        let tokenSlug = tokenSlug ?? TONCOIN_SLUG
+    static func showSell(accountContext: AccountContext, tokenId: String?) {
+        let tokenId = tokenId ?? TONCOIN_TOKEN_ID
         // Every sell entry point funnels here, so a deeplink or a search result cannot open what the buttons hide
-        guard !ConfigStore.shared.shouldRestrictSell, getChainBySlug(tokenSlug)?.isOfframpSupported == true else {
+        guard !ConfigStore.shared.shouldRestrictSell, getChainByTokenId(tokenId)?.isOfframpSupported == true else {
             AppActions.showError(error: DisplayError(text: lang("Selling is not supported for this token.")))
             return
         }
-        let vc = SellVC(accountContext: accountContext, tokenSlug: tokenSlug)
+        let vc = SellVC(accountContext: accountContext, tokenId: tokenId)
         topViewController()?.present(walletActionNavigationController(rootViewController: vc, preferredContentSize: buyAndSellSheetSize), animated: true)
     }
 
     static func showTokenTrade(accountContext: AccountContext, token: ApiToken, isBuying: Bool, onDismiss: (() -> Void)?) async {
         guard accountContext.account.supportsSwap else {
-            await showSwap(accountContext: accountContext, defaultSellingToken: isBuying ? nil : token.slug,
-                           defaultBuyingToken: isBuying ? token.slug : nil, defaultSellingAmount: nil,
+            await showSwap(accountContext: accountContext, defaultSellingToken: isBuying ? nil : token.tokenId,
+                           defaultBuyingToken: isBuying ? token.tokenId : nil, defaultSellingAmount: nil,
                            defaultBuyingAmount: nil, push: nil, isAccountSwitchingAllowed: true)
             onDismiss?()
             return
@@ -872,7 +959,7 @@ private class AppActionsImpl: AppActionsProtocol {
     }
 
     static func showTokenTradeOfframp(accountContext: AccountContext, amount: TokenAmount, currency: MBaseCurrency) {
-        let vc = SellVC(accountContext: accountContext, tokenSlug: amount.type.slug, requestedAmount: amount, requestedCurrency: currency)
+        let vc = SellVC(accountContext: accountContext, tokenId: amount.type.tokenId, requestedAmount: amount, requestedCurrency: currency)
         pushIfNeeded(vc, push: true, preferredContentSize: buyAndSellSheetSize)
     }
     
@@ -888,9 +975,13 @@ private class AppActionsImpl: AppActionsProtocol {
         let swapAccountContext = AccountContext(accountId: accountContext.account.id)
         let request = ApiSwapDefaultsRequest(
             accountContext: swapAccountContext,
-            tokenIn: defaultSellingToken.flatMap { TokenStore.getToken(slugOrAddress: $0) },
-            tokenOut: defaultBuyingToken.flatMap { TokenStore.getToken(slugOrAddress: $0) }
+            tokenIn: defaultSellingToken.flatMap { TokenStore.getToken(tokenIdOrAddress: $0) },
+            tokenOut: defaultBuyingToken.flatMap { TokenStore.getToken(tokenIdOrAddress: $0) }
         )
+        if (defaultSellingToken != nil && request.tokenIn == nil) || (defaultBuyingToken != nil && request.tokenOut == nil) {
+            AppActions.showError(error: DisplayError(text: lang("Token Not Found")))
+            return
+        }
         let defaults: ApiSwapDefaults
         if let tokenIn = request.tokenIn, let tokenOut = request.tokenOut {
             defaults = ApiSwapDefaults(tokenIn: tokenIn, tokenOut: tokenOut)
@@ -970,8 +1061,8 @@ private class AppActionsImpl: AppActionsProtocol {
 
         Task {
             do {
-                let slug = try await Api.buildTokenSlug(chain: chain, tokenAddress: tokenAddress)
-                guard let token = TokenStore.getToken(slug: slug) else {
+                let tokenId = try await Api.buildTokenId(chain: chain, tokenAddress: tokenAddress)
+                guard let token = TokenStore.getToken(tokenId: tokenId) else {
                     await MainActor.run {
                         AppActions.showError(error: DisplayError(text: lang("$unknown_token_address")))
                     }
@@ -988,8 +1079,8 @@ private class AppActionsImpl: AppActionsProtocol {
         }
     }
 
-    static func showTokenBySlug(_ slug: String) {
-        guard let token = TokenStore.getToken(slug: slug) else {
+    static func showTokenByTokenId(_ tokenId: String) {
+        guard let token = TokenStore.getToken(tokenId: tokenId) else {
             AppActions.showError(error: DisplayError(text: lang("$unknown_token_address")))
             return
         }
@@ -1025,9 +1116,7 @@ private class AppActionsImpl: AppActionsProtocol {
         if let sheet = nc.sheetPresentationController {
             sheet.detents = [.large()]
             sheet.prefersGrabberVisible = false
-            if #available(iOS 26.1, *) {
-                sheet.backgroundEffect = UIColorEffect(color: .air.sheetBackground)
-            }
+            sheet.setOpaqueBackgroundEffect(color: .air.sheetBackground)
         }
         topViewController()?.present(nc, animated: true)
     }

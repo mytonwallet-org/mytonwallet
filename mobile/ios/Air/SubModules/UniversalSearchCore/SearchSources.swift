@@ -110,11 +110,18 @@ extension UniversalSearchSource {
 /// before starting a different query.
 public protocol UniversalSearchQuerySource: Sendable {
     var sourceID: SearchSourceID { get }
+    /// Whether the last query's snapshot stays while the next query is typed, until the source's next snapshot replaces
+    /// it, rather than being removed with each change of the query
+    var keepsSnapshotUntilReplaced: Bool { get }
 
     func snapshots(
         for query: UniversalSearchQuery,
         context: UniversalSearchContext
     ) -> AsyncThrowingStream<UniversalSearchSourceSnapshot, Error>
+}
+
+extension UniversalSearchQuerySource {
+    public var keepsSnapshotUntilReplaced: Bool { false }
 }
 
 /// Replaces complete source snapshots and produces one deduplicated search corpus.

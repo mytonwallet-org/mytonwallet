@@ -13,7 +13,7 @@ struct SendProtectedActionTests {
             ConfirmedTokenSend.matchesCommittedActivity(
                 activity,
                 amount: 10,
-                tokenSlug: TONCOIN_SLUG,
+                tokenId: TONCOIN_TOKEN_ID,
                 resolvedAddress: "destination",
                 fromAddress: "sender",
                 comment: "memo"
@@ -29,7 +29,7 @@ struct SendProtectedActionTests {
             !ConfirmedTokenSend.matchesCommittedActivity(
                 activity,
                 amount: 10,
-                tokenSlug: TONCOIN_SLUG,
+                tokenId: TONCOIN_TOKEN_ID,
                 resolvedAddress: "destination",
                 fromAddress: "sender",
                 comment: "memo"
@@ -50,7 +50,7 @@ struct SendProtectedActionTests {
                 comment: "memo",
                 encryptedComment: nil,
                 fee: 0,
-                slug: TONCOIN_SLUG,
+                tokenId: TONCOIN_TOKEN_ID,
                 isIncoming: false,
                 normalizedAddress: nil,
                 type: nil,

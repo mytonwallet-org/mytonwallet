@@ -1,6 +1,6 @@
 //
 //  ExternalChain.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by Sina on 10/16/24.
 //

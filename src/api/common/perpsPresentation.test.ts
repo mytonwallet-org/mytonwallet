@@ -4,12 +4,12 @@ import type { ApiPerpsQuote } from '../types/perpsTrading';
 import { Big } from '../../lib/big.js';
 import depositFixture from '../../../tests/fixtures/perpsDeposit.json';
 import {
-  applyPerpsLeverageChangeDeposit, applyPerpsLeverageChangeMargin, assertPerpsBalanceCovers,
-  getPerpsBalanceFundingRequirements, getPerpsBalanceWithdrawalPreview, getPerpsFundingRequirements,
-  getPerpsMarketTradingAvailability, getPerpsOpenInterestUsd, getPerpsReceiveEstimate, getPerpsReviewedLimitPrice,
-  getPerpsWireAssetIndex,
+  applyPerpsLeverageChangeDeposit, applyPerpsLeverageChangeMargin, applyPerpsWorstPrice, assertPerpsBalanceCovers,
+  getPerpsBalanceFundingRequirements, getPerpsBalanceWithdrawalPreview, getPerpsBuildSlippage,
+  getPerpsFundingRequirements, getPerpsMarketTradingAvailability, getPerpsOpenInterestUsd, getPerpsReceiveEstimate,
+  getPerpsReviewedLimitPrice, getPerpsWireAssetIndex,
   isPerpsPositionNearLiquidation, limitPerpsLeverageChangeDeposit,
-  normalizePerpsPosition, readPerpsSpendableUsdc,
+  normalizePerpsPosition, normalizePerpsSlippage, readPerpsSpendableUsdc,
   resolvePerpsDraft, validatePerpsReviewedBuild,
 } from './perpsPresentation';
 
@@ -199,16 +199,16 @@ test('minimum order validation checks rounded leveraged size but leaves full dus
 });
 
 test.each([
-  ['79762', 5, true, '82155'],
-  ['79762', 5, false, '77369'],
-  ['1.23456', 4, true, '1.27'],
-  ['1.23456', 4, false, '1.2'],
-  ['100000', 5, true, '103000'],
-  ['1.1985', 3, true, '1.234'],
-  ['138.397', 5, true, '142.6'],
-  ['100.01', 5, true, '103'],
-  ['0.000123456', 0, true, '0.000127'],
-  ['0.000123456', 0, false, '0.00012'],
+  ['79762', 5, true, '83750'],
+  ['79762', 5, false, '75774'],
+  ['1.23456', 4, true, '1.29'],
+  ['1.23456', 4, false, '1.18'],
+  ['100000', 5, true, '105000'],
+  ['1.1985', 3, true, '1.258'],
+  ['138.397', 5, true, '145.3'],
+  ['100.01', 5, true, '105'],
+  ['0.000123456', 0, true, '0.000129'],
+  ['0.000123456', 0, false, '0.000118'],
 ])('reviewed IOC price %s (%s decimals, buy=%s) is rounded within the limit', (price, decimals, buy, expected) => {
   expect(getPerpsReviewedLimitPrice(Big(price), decimals, buy)).toBe(expected);
 });
@@ -221,11 +221,11 @@ test('market requests preserve amount intent and use shared backend sizing', () 
     resolvePerpsDraft({ ...params, position, draft: { ...params.draft, editing: true, amount: '75' } }),
   ]) {
     const request = quote.open ?? quote.modify!;
-    expect(request).toMatchObject({ asset: asset.id, slippage: 0.03 });
+    expect(request).toMatchObject({ asset: asset.id, slippage: 0.045 });
     for (const field of ['price', 'size', 'tif']) expect(request).not.toHaveProperty(field);
   }
   const close = resolvePerpsDraft({ ...params, position, draft: { ...params.draft, editing: true, close: true } });
-  expect(close.close).toMatchObject({ asset: asset.id, slippage: 0.03 });
+  expect(close.close).toMatchObject({ asset: asset.id, slippage: 0.045 });
   expect(close.orderSize).toBe('0.01');
 });
 
@@ -468,9 +468,9 @@ test('minimum amount covers both bridge and margin limits and distinguishes a mi
   })).toThrow(expect.objectContaining({ minimumAmount: '20', isMinimumExclusive: false }));
   const position = normalizePerpsPosition('a', asset, raw);
   expect(() => resolvePerpsDraft({
-    ...params, position, draft: { ...params.draft, editing: true, amount: '100.3' },
-    depositLimits: { ...depositLimits, minIncreaseDepositUsdc: '0.5' },
-  })).toThrow(expect.objectContaining({ minimumAmount: '100.3', isMinimumExclusive: true }));
+    ...params, position, draft: { ...params.draft, editing: true, amount: '101.5' },
+    depositLimits: { ...depositLimits, minIncreaseDepositUsdc: '2.2' },
+  })).toThrow(expect.objectContaining({ minimumAmount: '102', isMinimumExclusive: true }));
   expect(() => resolvePerpsDraft({
     ...params, position, draft: { ...params.draft, editing: true, amount: '99.9' },
   })).toThrow(expect.objectContaining({ minimumReduction: '0.2' }));
@@ -564,6 +564,45 @@ test('a build switches the account to Unified only when the reviewed quote says 
   expect(() => validatePerpsReviewedBuild(disclosed, asset, build)).toThrow('PerpsReviewChanged');
 });
 
+test('the review shows the worst price the signed order may fill at', () => {
+  const position = normalizePerpsPosition(params.accountId, asset, raw);
+  expect(resolvePerpsDraft(params)).toMatchObject({ worstPrice: '105000', slippage: 0.05 });
+  const midAsset = { ...asset, context: { ...asset.context, midPx: '100010' } };
+  expect(resolvePerpsDraft({ ...params, asset: midAsset }).worstPrice).toBe('105010');
+  const close = resolvePerpsDraft({ ...params, position, draft: { ...params.draft, editing: true, close: true } });
+  expect(close.worstPrice).toBe('95000');
+  const leverage = resolvePerpsDraft({ ...params, position,
+    draft: { ...params.draft, editing: true, leverageOnly: true, leverage: 5 } });
+  expect(leverage.worstPrice).toBeUndefined();
+  expect(leverage.slippage).toBeUndefined();
+});
+
+test('a build whose limit is past the reviewed worst price is not signed', () => {
+  const quote = resolvePerpsDraft({ ...params, now: Date.now() });
+  const order = { a: 0, b: true, r: false, s: '0.00497', p: '104510', t: { limit: { tif: 'Ioc' } } };
+  const build = {
+    marketReferencePrice: '100010', action: { orders: [order] },
+    deposit: { ...depositFixture, requiresPermitSignature: true as const },
+    updateLeverage: { action: { asset: 0, leverage: 10, isCross: false } },
+  };
+  expect(() => validatePerpsReviewedBuild(quote, asset, build)).not.toThrow();
+  expect(() => validatePerpsReviewedBuild(quote, asset, {
+    ...build, marketReferencePrice: '104000', action: { orders: [{ ...order, p: '105010' }] },
+  })).toThrow('PerpsReviewChanged');
+});
+
+test('a build is checked against the mid its quote was priced from, not a lagging catalogue', () => {
+  const quote = resolvePerpsDraft({ ...params, now: Date.now() });
+  applyPerpsWorstPrice(quote, { ...asset, context: { ...asset.context, midPx: '106000' } });
+  expect(quote.referencePrice).toBe('106000');
+  const order = { a: 0, b: true, r: false, s: '0.0047', p: '110000', t: { limit: { tif: 'Ioc' } } };
+  expect(() => validatePerpsReviewedBuild(quote, asset, {
+    marketReferencePrice: '106000', action: { orders: [order] },
+    deposit: { ...depositFixture, requiresPermitSignature: true as const },
+    updateLeverage: { action: { asset: 0, leverage: 10, isCross: false } },
+  })).not.toThrow();
+});
+
 test('signed order must match reviewed asset, size, direction, slippage and deposit', () => {
   const q = resolvePerpsDraft({ ...params, now: Date.now() });
   const order = { a: 0, b: true, r: false, s: '0.00497', p: '100500', t: { limit: { tif: 'Ioc' } } };
@@ -573,7 +612,7 @@ test('signed order must match reviewed asset, size, direction, slippage and depo
     updateLeverage: { action: { asset: 0, leverage: 10, isCross: false } },
   };
   expect(() => validatePerpsReviewedBuild(q, asset, build)).not.toThrow();
-  for (const change of [{ a: 1 }, { b: false }, { s: '0.05' }, { p: '103001' }, { r: true },
+  for (const change of [{ a: 1 }, { b: false }, { s: '0.05' }, { p: '105001' }, { r: true },
     { t: { limit: { tif: 'Gtc' } } }, { t: { limit: { tif: 'Alo' } } },
     { t: { trigger: { isMarket: true, triggerPx: '100000', tpsl: 'tp' } } },
     { t: { limit: { tif: 'Ioc' }, trigger: { isMarket: true } } },
@@ -639,7 +678,7 @@ test.each(['open', 'increase', 'reduce', 'close', 'leverage'] as const)(
     if (kind === 'leverage') applyPerpsLeverageChangeDeposit(quote, '40.7', params.availableUsdc);
     const isBuy = kind === 'open' || kind === 'increase';
     const order = { a: 110012, b: isBuy, r: !isBuy, s: quote.orderSize,
-      p: isBuy ? '195.7' : '184.3', t: { limit: { tif: 'Ioc' } } };
+      p: isBuy ? '199.5' : '180.5', t: { limit: { tif: 'Ioc' } } };
     const build = {
       marketReferencePrice: '190',
       action: kind === 'leverage' ? undefined : { type: 'order', grouping: 'na', orders: [order] },
@@ -720,7 +759,7 @@ test('HIP-3 eligibility uses backend canonical metadata without an account-mode 
 test.each(['', 'xyz'])('market builds on %s validate the captured mid across an ordinary tick', (dex) => {
   const market = { ...asset, dex, wireAssetIndex: dex ? 110005 : 0 };
   const quote = resolvePerpsDraft({ ...params, asset: market, now: Date.now() });
-  const order = { a: market.wireAssetIndex, b: true, r: false, s: '0.00499', p: '103010',
+  const order = { a: market.wireAssetIndex, b: true, r: false, s: '0.00499', p: '104510',
     t: { limit: { tif: 'Ioc' } } };
   const build = {
     marketReferencePrice: '100010',
@@ -729,7 +768,7 @@ test.each(['', 'xyz'])('market builds on %s validate the captured mid across an 
     updateLeverage: { action: { asset: market.wireAssetIndex, leverage: 10, isCross: false } },
   };
   expect(() => validatePerpsReviewedBuild(quote, market, build)).not.toThrow();
-  for (const change of [{ p: '103011' }, { s: '0.01' }, { s: '0.00001' }, { a: 99 }, { b: false }]) {
+  for (const change of [{ p: '105001' }, { s: '0.01' }, { s: '0.00001' }, { a: 99 }, { b: false }]) {
     expect(() => validatePerpsReviewedBuild(quote, market,
       { ...build, action: { orders: [{ ...order, ...change }] } })).toThrow('PerpsReviewChanged');
   }
@@ -739,17 +778,91 @@ test.each(['', 'xyz'])('market builds on %s validate the captured mid across an 
     .toThrow('PerpsReviewChanged');
 });
 
-test('small edits preserve the amount instead of applying a $10 trade delta floor', () => {
+describe('reviewed slippage', () => {
+  const position = normalizePerpsPosition(params.accountId, asset, raw);
+  // At 2%, which the cases below are worked out around, rather than the default
+  const buy = resolvePerpsDraft({ ...params, now: Date.now(), draft: { ...params.draft, slippage: 0.02 } });
+  const sell = resolvePerpsDraft({
+    ...params, position, draft: { ...params.draft, amount: '75', editing: true, slippage: 0.02 },
+  });
+  const at = (markPx: string) => ({ ...asset, context: { ...asset.context, markPx } });
+
+  test.each([
+    [undefined, 0.05], [0, 0.05], [-0.01, 0.05], [Number.NaN, 0.05], [Infinity, 0.05],
+    [0.005, 0.005], [0.05, 0.05], [0.1, 0.05], [0.5, 0.05],
+  ])('a draft slippage of %p reviews as %p', (slippage, expected) => {
+    expect(normalizePerpsSlippage(slippage)).toBe(expected);
+  });
+
+  test('the worst price of an order follows its slippage, and a leverage change has neither', () => {
+    expect(buy).toMatchObject({ kind: 'open', slippage: 0.02, worstPrice: '102000' });
+    expect(sell).toMatchObject({ kind: 'reduce', slippage: 0.02, worstPrice: '98000' });
+    const leverage = resolvePerpsDraft({ ...params, position,
+      draft: { ...params.draft, editing: true, leverageOnly: true, amount: '100', leverage: 5, slippage: 0.02 } });
+    expect(leverage.kind).toBe('leverage');
+    expect(leverage.slippage).toBeUndefined();
+    expect(getPerpsBuildSlippage(leverage, asset)).toBeUndefined();
+  });
+
+  // 90% of the room, as 4.5% is of the widest 5%
+  test.each([
+    ['100000', 0.018], ['101000', 0.00891089], ['98000', 0.0367347], ['90000', 0.045],
+  ])('a buy with the market at %s builds within the room left to 102000', (markPx, expected) => {
+    expect(getPerpsBuildSlippage(buy, at(markPx))).toBeCloseTo(expected, 6);
+  });
+
+  test.each([
+    ['100000', 0.018], ['99000', 0.00909091], ['102000', 0.0352941], ['110000', 0.045],
+  ])('a sell with the market at %s builds within the room left to 98000', (markPx, expected) => {
+    expect(getPerpsBuildSlippage(sell, at(markPx))).toBeCloseTo(expected, 6);
+  });
+
+  test.each([
+    ['buy', '101000', 0.00891089], ['sell', '99000', 0.00909091],
+  ] as const)('a %s measures the room from the mid at %s rather than the mark', (kind, midPx, expected) => {
+    const market = { ...asset, context: { ...asset.context, markPx: '100000', midPx } };
+    expect(getPerpsBuildSlippage(kind === 'buy' ? buy : sell, market)).toBeCloseTo(expected, 6);
+  });
+
+  test('a market at or past the worst price, or without a price, refuses the build', () => {
+    for (const markPx of ['102000', '102001', '110000']) {
+      expect(() => getPerpsBuildSlippage(buy, at(markPx))).toThrow('PerpsReviewChanged');
+    }
+    for (const markPx of ['98000', '97999', '90000']) {
+      expect(() => getPerpsBuildSlippage(sell, at(markPx))).toThrow('PerpsReviewChanged');
+    }
+    expect(() => getPerpsBuildSlippage(buy, at('0'))).toThrow('PerpsMarketUnavailable');
+  });
+
+  test('a build may reach the worst price of the picked slippage and no further', () => {
+    const build = (p: string, isBuy: boolean, s = sell.orderSize!) => ({
+      marketReferencePrice: '100000',
+      action: { orders: [{ a: 0, b: isBuy, r: !isBuy, s, p, t: { limit: { tif: 'Ioc' } } }] },
+      ...(isBuy && {
+        deposit: { ...depositFixture, requiresPermitSignature: true as const },
+        updateLeverage: { action: { asset: 0, leverage: 10, isCross: false } },
+      }),
+    });
+    expect(() => validatePerpsReviewedBuild(buy, asset, build('102000', true, '0.00497'))).not.toThrow();
+    expect(() => validatePerpsReviewedBuild(buy, asset, build('102001', true, '0.00497')))
+      .toThrow('PerpsReviewChanged');
+    expect(() => validatePerpsReviewedBuild(sell, asset, build('98000', false))).not.toThrow();
+    expect(() => validatePerpsReviewedBuild(sell, asset, build('97999', false)))
+      .toThrow('PerpsReviewChanged');
+  });
+});
+
+test('an increase that clears the $10 order keeps its amount, and a small reduce keeps its amount', () => {
   const position = normalizePerpsPosition(params.accountId, asset, raw);
   const increase = resolvePerpsDraft({ ...params, position,
-    draft: { ...params.draft, editing: true, amount: '100.5' } });
+    draft: { ...params.draft, editing: true, amount: '101' } });
   const reduce = resolvePerpsDraft({ ...params, position,
     draft: { ...params.draft, editing: true, amount: '99.5' } });
-  expect(increase.modify).toMatchObject({ depositAmount: '0.7', reduceOnly: false });
+  expect(increase.modify).toMatchObject({ depositAmount: '1.2', reduceOnly: false });
   expect(reduce.modify).toMatchObject({ depositAmount: '0.5', reduceOnly: true });
   expect(() => validatePerpsReviewedBuild(reduce, asset, {
     marketReferencePrice: '100010', action: {
-      orders: [{ a: 0, b: false, r: true, s: '0.00005', p: '97010', t: { limit: { tif: 'Ioc' } } }],
+      orders: [{ a: 0, b: false, r: true, s: '0.00005', p: '95010', t: { limit: { tif: 'Ioc' } } }],
     },
   })).not.toThrow();
 });
@@ -811,7 +924,7 @@ describe('balance funding', () => {
   const balanceDraft = { ...params.draft, funding: 'balance' as const };
   const balance = { ...params, availableUsdc: undefined, spendableUsdc: '200', draft: balanceDraft };
   const position = normalizePerpsPosition(params.accountId, asset, raw);
-  const order = { a: 0, b: true, r: false, s: '0.005', p: '103000', t: { limit: { tif: 'Ioc' } } };
+  const order = { a: 0, b: true, r: false, s: '0.005', p: '105000', t: { limit: { tif: 'Ioc' } } };
   const orderBuild = {
     marketReferencePrice: '100000', action: { orders: [order] },
     updateLeverage: { action: { asset: 0, leverage: 10, isCross: false } },
@@ -823,7 +936,7 @@ describe('balance funding', () => {
       kind: 'open', funding: 'balance', paymentAmount: '50', collateral: '50', bridgeFee: '0', orderSize: '0.005',
       openFromBalance: {
         chain: 'hyperliquid', address: params.address, asset: asset.id, side: 'long', amount: '50', leverage: 10,
-        isCross: false, slippage: 0.03,
+        isCross: false, slippage: 0.045,
       },
     });
     expect(quote.open).toBeUndefined();
@@ -836,16 +949,27 @@ describe('balance funding', () => {
   test('an increase takes its margin from the balance below the bridge deposit minimum', () => {
     const quote = resolvePerpsDraft({ ...balance, position,
       depositLimits: { ...depositLimits, minIncreaseDepositUsdc: '80' },
-      draft: { ...balanceDraft, editing: true, amount: '100.1' } });
+      draft: { ...balanceDraft, editing: true, amount: '101' } });
     expect(quote).toMatchObject({
-      kind: 'increase', funding: 'balance', paymentAmount: '0.1', bridgeFee: '0', orderSize: '0.00001',
-      modify: { depositAmount: '0.1', reduceOnly: false, fundingSource: 'balance' },
+      kind: 'increase', funding: 'balance', paymentAmount: '1', bridgeFee: '0', orderSize: '0.0001',
+      modify: { depositAmount: '1', reduceOnly: false, fundingSource: 'balance' },
     });
-    // The whole 0.1 USDC is margin; a bridge credit would leave nothing to size the order with.
+    // The whole 1 USDC is margin; a bridge credit would leave nothing to size the order with.
     expect(() => validatePerpsReviewedBuild(quote, asset, {
-      marketReferencePrice: '100000', action: { orders: [{ ...order, s: '0.00001' }] },
+      marketReferencePrice: '100000', action: { orders: [{ ...order, s: '0.0001' }] },
     })).not.toThrow();
   });
+
+  test.each(['balance', 'bridge'] as const)(
+    'an increase whose order is under $10 is refused like an open when paid from the %s',
+    (source) => {
+      const draft = source === 'balance' ? balanceDraft : params.draft;
+      const context = source === 'balance' ? balance : params;
+      expect(() => resolvePerpsDraft({
+        ...context, position, draft: { ...draft, editing: true, amount: '100.5' },
+      })).toThrow(expect.objectContaining({ message: 'PerpsAmountTooSmall', minimumAmount: '101' }));
+    },
+  );
 
   test.each([{ amount: '75' }, { amount: '0', close: true }])(
     'a reduction ignores the funding source: %j', (change) => {

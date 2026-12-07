@@ -47,7 +47,7 @@ struct SystemTokenSpotlightIndex: TokenSpotlightIndex {
             func enqueue(_ entity: TokenEntity) {
                 group.addTask {
                     var entity = entity
-                    entity.indexedThumbnailData = await TokenEntityImage.loadData(entity.imageURL, tokenSlug: entity.tokenSlug)
+                    entity.indexedThumbnailData = await TokenEntityImage.loadData(entity.imageURL, tokenId: entity.tokenId)
                     return entity
                 }
             }
@@ -77,12 +77,13 @@ struct SystemTokenSpotlightIndex: TokenSpotlightIndex {
 /// an account, balances, or a network request. Donations may fetch thumbnails.
 @available(iOS 18.4, *)
 public actor TokenSpotlightStore {
-    // Bump when computed Spotlight attributes change without changing entity metadata.
-    private static let indexedContentVersion = 2
+    // Bump when computed Spotlight attributes or entity identifiers change without changing entity metadata. Version 3
+    // names entities by token ID instead of legacy ID.
+    private static let indexedContentVersion = 3
 
     public static let shared = TokenSpotlightStore(
         fileURL: (appGroupContainerUrl ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first)?
-            .appendingPathComponent("token-spotlight-v1.json")
+            .appendingPathComponent("token-spotlight-v2.json")
     )
 
     private struct Snapshot: Codable {
@@ -91,6 +92,21 @@ public actor TokenSpotlightStore {
         var indexedEntries: [TokenSpotlightEntry]?
         var indexedContentVersion: Int?
         var recent: [TokenEntity] = []
+
+        init(entries: [TokenSpotlightEntry] = []) {
+            self.entries = entries
+        }
+
+        init(from decoder: any Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            entries = try values.decodeIfPresent([Lossy<TokenSpotlightEntry>].self, forKey: .entries)?.compactMap(\.value) ?? []
+            let indexedEntries = try values.decodeIfPresent([Lossy<TokenSpotlightEntry>].self, forKey: .indexedEntries)
+            let indexed = indexedEntries?.compactMap(\.value)
+            // The index still holds what was left out, which only a reset removes
+            self.indexedEntries = indexed?.count == indexedEntries?.count ? indexed : nil
+            indexedContentVersion = try values.decodeIfPresent(Int.self, forKey: .indexedContentVersion)
+            recent = try values.decodeIfPresent([Lossy<TokenEntity>].self, forKey: .recent)?.compactMap(\.value) ?? []
+        }
     }
 
     private let fileURL: URL?
@@ -107,8 +123,8 @@ public actor TokenSpotlightStore {
 
     private static var defaultEntries: [TokenSpotlightEntry] {
         var tokens = ApiToken.defaultTokens
-        for chain in ApiChain.allCases { tokens[chain.nativeToken.slug] = chain.nativeToken }
-        return tokens.values.sorted { $0.slug < $1.slug }.map { .init(entity: .init(token: $0), priority: 2) }
+        for chain in ApiChain.allCases { tokens[chain.nativeToken.tokenId] = chain.nativeToken }
+        return tokens.values.sorted { $0.tokenId < $1.tokenId }.map { .init(entity: .init(token: $0), priority: 2) }
     }
 
     /// Repair an interrupted batch, or donate the public baseline on first launch,
@@ -130,11 +146,11 @@ public actor TokenSpotlightStore {
         // Queries can outlive the app process that most recently updated the catalog.
         let entries = (readSnapshot() ?? snapshot).entries
         var byID = Dictionary(entries.map { ($0.entity.id, $0.entity) }, uniquingKeysWith: { first, _ in first })
-        for token in ApiToken.defaultTokens.values where byID[token.slug] == nil {
-            byID[token.slug] = TokenEntity(token: token)
+        for token in ApiToken.defaultTokens.values where byID[token.tokenId] == nil {
+            byID[token.tokenId] = TokenEntity(token: token)
         }
-        for chain in ApiChain.allCases where byID[chain.nativeToken.slug] == nil {
-            byID[chain.nativeToken.slug] = TokenEntity(token: chain.nativeToken)
+        for chain in ApiChain.allCases where byID[chain.nativeToken.tokenId] == nil {
+            byID[chain.nativeToken.tokenId] = TokenEntity(token: chain.nativeToken)
         }
         return byID.values.sorted { $0.id < $1.id }
     }
@@ -247,5 +263,13 @@ public actor TokenSpotlightStore {
     private func readSnapshot() -> Snapshot? {
         fileURL.flatMap { try? Data(contentsOf: $0) }
             .flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) }
+    }
+}
+
+private struct Lossy<Value: Decodable>: Decodable {
+    let value: Value?
+
+    init(from decoder: any Decoder) throws {
+        value = try? Value(from: decoder)
     }
 }

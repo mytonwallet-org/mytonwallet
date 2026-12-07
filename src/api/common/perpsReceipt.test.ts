@@ -1,5 +1,9 @@
 import type { ApiPerpsQuote } from '../types/perpsTrading';
 
+jest.mock('./perps', () => ({
+  PERPS_CCTP_FORWARD_FEE_USDC: 0.2,
+}));
+
 import { getPerpsReceiptDetails } from './perpsReceipt';
 
 const quote = {
@@ -12,7 +16,7 @@ const receipt = {
   quote,
   operation: { accountId: 'a', assetId: quote.assetId, kind: 'increase',
     state: 'completed', orderId: 123, depositTxHash: '0xdeposit' },
-  fill: { oid: 123, coin: 'BTC', fee: '0.026293', feeToken: 'USDC', positionSize: '0.00075',
+  fill: { oid: 123, assetId: quote.assetId, coin: 'BTC', fee: '0.026293', feeToken: 'USDC', sizeAfter: '0.00075',
     receiptFees: { trading: '0.026293', service: '0.017636', exchange: '0.008657', total: '0.026293' } },
   position: { id: `a/${quote.assetId}`, side: 'long', size: '0.00075', collateral: '29.883141', funding: '-0.000748' },
 } as Parameters<typeof getPerpsReceiptDetails>[0];
@@ -82,7 +86,7 @@ test('a rejected withdrawal reports nothing received, and a retry that succeeds 
 
 test('grouped activities use the execution result size for receipt reconciliation', () => {
   const grouped = { ...receipt, operation: { ...receipt.operation, positionSize: '0.00075' },
-    fill: { ...receipt.fill!, positionSize: undefined } };
+    fill: { ...receipt.fill!, sizeAfter: undefined } };
   expect(getPerpsReceiptDetails(grouped).remainingCollateral).toBe('0.090566');
   expect(getPerpsReceiptDetails({ ...grouped, operation: { ...grouped.operation, positionSize: '0.001' } })
     .remainingCollateral).toBeUndefined();
@@ -90,9 +94,12 @@ test('grouped activities use the execution result size for receipt reconciliatio
     fill: { ...grouped.fill, oid: undefined } })).toEqual({});
 });
 
-test('saved receipts recover the rounding remainder from backend grouped execution size', () => {
-  expect(getPerpsReceiptDetails({ ...receipt, fill: { ...receipt.fill!, positionSize: undefined, sz: '0.00025' } })
-    .remainingCollateral).toBe('0.090566');
+test('saved receipts recover the rounding remainder from the operation filled size', () => {
+  expect(getPerpsReceiptDetails({
+    ...receipt,
+    operation: { ...receipt.operation, filledSize: '0.00025' },
+    fill: { ...receipt.fill!, sizeAfter: undefined },
+  }).remainingCollateral).toBe('0.090566');
 });
 
 test('backend settled withdrawal and fee amounts replace local receipt calculations', () => {
@@ -136,5 +143,35 @@ test('balance-funded receipts report no bridge fee and no unallocated deposit', 
     operation: { ...increase.operation, kind: 'leverage' as const }, fill: undefined };
   expect(getPerpsReceiptDetails(leverage).fees).toEqual({
     exchange: '0', service: '0', trading: '0', bridge: '0', total: '0',
+  });
+});
+
+describe('slippage', () => {
+  const reviewed = { ...quote, slippage: 0.02 };
+  const filledAt = (px: string | undefined, q: ApiPerpsQuote = reviewed) => getPerpsReceiptDetails({
+    ...receipt, quote: q, operation: { ...receipt.operation, kind: q.kind as 'increase' | 'reduce' },
+    fill: { ...receipt.fill!, px },
+  });
+
+  test('a buy filled above the reviewed price reports the difference as a loss', () => {
+    expect(filledAt('80524')).toMatchObject({ slippage: '-0.004992', reviewedPrice: '80124' });
+    expect(filledAt('79724')).toMatchObject({ slippage: '0.004992', reviewedPrice: '80124' });
+  });
+
+  test('a sell filled above the reviewed price reports the difference as a gain', () => {
+    const reduce = { ...reviewed, kind: 'reduce' as const };
+    expect(filledAt('80524', reduce)).toMatchObject({ slippage: '0.004992' });
+    expect(filledAt('79724', { ...reduce, side: 'short' })).toMatchObject({ slippage: '0.004992' });
+  });
+
+  test('a fill within 0.05% of the review, or a review without slippage, reports none', () => {
+    expect(filledAt('80150')).not.toHaveProperty('slippage');
+    expect(filledAt('80524', quote)).not.toHaveProperty('slippage');
+    expect(filledAt(undefined)).not.toHaveProperty('slippage');
+  });
+
+  test('without the fill price the operation average is used', () => {
+    expect(getPerpsReceiptDetails({ ...receipt, quote: reviewed,
+      operation: { ...receipt.operation, averagePrice: '80524' } })).toMatchObject({ slippage: '-0.004992' });
   });
 });

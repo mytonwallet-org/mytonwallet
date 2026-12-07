@@ -76,6 +76,7 @@ public final class UniversalSearchIndexService: WalletCoreData.EventsObserver, @
     private var browserHistoryLoadedCancellable: AnyCancellable?
     private var agentConversationChangedCancellable: AnyCancellable?
     private var futuresCatalogueObservation: ObserveToken?
+    private var addonObservations: [AnyObject] = []
     private var futuresPositionsObservation: ObserveToken?
     private var observedFuturesEntries: [WalletCoreFuturesSearchEntry]?
     private var observedFuturesPositions: FuturesPositions?
@@ -118,6 +119,7 @@ public final class UniversalSearchIndexService: WalletCoreData.EventsObserver, @
             self?.scheduleRefresh(sourceIDs: [UniversalSearchAgentConversationSource.id])
         }
         observeFutures()
+        observeAddons()
     }
 
     public func setWalletReady(_ isReady: Bool) {
@@ -156,6 +158,7 @@ public final class UniversalSearchIndexService: WalletCoreData.EventsObserver, @
         agentConversationChangedCancellable?.cancel()
         agentConversationChangedCancellable = nil
         futuresCatalogueObservation = nil
+        addonObservations = []
         futuresPositionsObservation = nil
         observedFuturesEntries = nil
         observedFuturesPositions = nil
@@ -254,11 +257,15 @@ public final class UniversalSearchIndexService: WalletCoreData.EventsObserver, @
             scheduleRefresh(sourceIDs: [UniversalSearchAppEntrySource.id])
 
         case .configChanged:
-            scheduleRefresh(sourceIDs: [
+            // The config turns add-ons on and off, which their sources read as they refresh
+            scheduleRefresh(sourceIDs: Set([
                 WalletCoreExploreAppSearchSource.id,
                 UniversalSearchAgentSuggestionSource.id,
                 UniversalSearchAppEntrySource.id,
-            ])
+            ] + UniversalSearchSourceAddons.hooks.all.flatMap(\.configSourceIDs)))
+
+        case .agentV2(.runtimeReady):
+            scheduleRefresh(sourceIDs: [UniversalSearchAgentSuggestionSource.id])
 
         case .agentThreadDeleted(let threadId):
             removeDocument(id: UniversalSearchAgentConversationSource.entityID(threadID: threadId))
@@ -274,7 +281,7 @@ public final class UniversalSearchIndexService: WalletCoreData.EventsObserver, @
     private func observeFutures() {
         futuresCatalogueObservation = observe { [weak self] in
             guard let self else { return }
-            let entries = WalletCoreFuturesSearchSource.entries(market: perpsStore.market)
+            let entries = WalletCoreFuturesSearchSource.entries(market: perpsStore.isSupported ? perpsStore.market : nil)
             guard entries != observedFuturesEntries else { return }
             observedFuturesEntries = entries
             scheduleRefresh(sourceIDs: [WalletCoreFuturesSearchSource.id])
@@ -282,7 +289,7 @@ public final class UniversalSearchIndexService: WalletCoreData.EventsObserver, @
         futuresPositionsObservation = observe { [weak self] in
             guard let self else { return }
             let scopeID = contextProvider().scopeID
-            let snapshot = scopeID.flatMap { self.perpsStore.snapshots[$0] }
+            let snapshot = perpsStore.isSupported ? scopeID.flatMap { self.perpsStore.snapshots[$0] } : nil
             let positions = FuturesPositions(
                 scopeID: scopeID,
                 assetIDs: WalletCoreFuturesPositionSearchSource.heldAssetIDs(snapshot)
@@ -290,6 +297,12 @@ public final class UniversalSearchIndexService: WalletCoreData.EventsObserver, @
             guard positions != observedFuturesPositions else { return }
             observedFuturesPositions = positions
             scheduleRefresh(sourceIDs: [WalletCoreFuturesPositionSearchSource.id])
+        }
+    }
+
+    private func observeAddons() {
+        addonObservations = UniversalSearchPresentationAddons.hooks.all.compactMap { addon in
+            addon.observeSources { [weak self] sourceIDs in self?.scheduleRefresh(sourceIDs: Set(sourceIDs)) }
         }
     }
 

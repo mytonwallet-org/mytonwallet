@@ -21,6 +21,16 @@ public func clamp<T: Comparable>(_ value: T, to range: ClosedRange<T>) -> T {
     clamp(value, min: range.lowerBound, max: range.upperBound)
 }
 
+/// Where `value` lies within `range`, from 0 to 1
+public func getProgress(of value: CGFloat, in range: ClosedRange<CGFloat>) -> CGFloat {
+    clamp((value - range.lowerBound) / (range.upperBound - range.lowerBound), to: 0...1)
+}
+
+/// Eases `progress` from 0 to 1 with zero speed at both ends
+public func smoothstep(_ progress: CGFloat) -> CGFloat {
+    progress * progress * (3 - 2 * progress)
+}
+
 
 public func interpolate(from: CGFloat, to: CGFloat, progress: CGFloat) -> CGFloat {
     from * (1 - progress) + to * progress

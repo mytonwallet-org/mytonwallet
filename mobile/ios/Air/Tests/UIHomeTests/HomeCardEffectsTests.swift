@@ -20,7 +20,7 @@ final class HomeCardEffectsTests: XCTestCase {
                 let layout = HomeCardLayoutMetrics.forContainerWidth(402)
                 let card = HomeCard(frame: .zero)
                 card.configure(headerViewModel: model, accountContext: AccountContext(source: .constant(account)), layout: layout)
-                let line = try XCTUnwrap(descendants(card.cardContentMaskingContainer).compactMap { $0 as? MtwCardAccountLineView }.first)
+                let line = try XCTUnwrap(descendants(card.cardContentMaskingContainer).compactMap { $0 as? MwCardAccountLineView }.first)
                 let badge = try XCTUnwrap(descendants(line).compactMap { $0 as? CardBadgeBackground }.first)
                 let gradients = try XCTUnwrap(badge.layer.sublayers?.compactMap { $0 as? CAGradientLayer })
                 XCTAssertEqual(gradients.count, 2)

@@ -3,6 +3,13 @@ package org.mytonwallet.app
 import android.content.Intent
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.mywallet.app_air.walletcontext.DeeplinkOpenSource
+import io.mywallet.app_air.walletcontext.installationStorage.PlaySnapshot
+import io.mywallet.app_air.walletcontext.installationStorage.SourceSnapshot
+import io.mywallet.app_air.walletcontext.installationStorage.WInstallationStorage
+import io.mywallet.app_air.walletcore.InstallReferrerChannel
+import io.mywallet.app_air.walletcore.WalletCore
+import io.mywallet.app_air.walletcore.splitAttributionDeeplink
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
@@ -11,13 +18,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.mytonwallet.app_air.walletcontext.DeeplinkOpenSource
-import org.mytonwallet.app_air.walletcontext.installationStorage.PlaySnapshot
-import org.mytonwallet.app_air.walletcontext.installationStorage.SourceSnapshot
-import org.mytonwallet.app_air.walletcontext.installationStorage.WInstallationStorage
-import org.mytonwallet.app_air.walletcore.InstallReferrerChannel
-import org.mytonwallet.app_air.walletcore.WalletCore
-import org.mytonwallet.app_air.walletcore.splitAttributionDeeplink
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.CompletableFuture
@@ -122,7 +122,7 @@ class InstallationStorageStartupTest {
   @Test
   fun corruptJournalAndColdStartCaptureDoNotBlockActivityOrWallet() =
     runBlocking {
-      assertEquals(MTWApplication::class.java, context.applicationContext.javaClass)
+      assertEquals(MWApplication::class.java, context.applicationContext.javaClass)
       val journal = File(context.noBackupFilesDir, "installation-v1.json")
       journal.writeText("corrupt")
       val exited = CountDownLatch(1)

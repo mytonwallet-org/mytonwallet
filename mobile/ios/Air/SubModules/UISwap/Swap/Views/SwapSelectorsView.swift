@@ -35,9 +35,28 @@ struct SwapSelectorsView: View {
                 onBuyingTokenPicker: { model.userTappedTokenPicker(side: .buying) },
                 onBuyingAmountDisabledTap: model.userTappedBuyingAmountDisabled,
                 onSellingAmountChanged: { model.userEditedAmount($0, side: .selling) },
-                onBuyingAmountChanged: { model.userEditedAmount($0, side: .buying) }
+                onBuyingAmountChanged: { model.userEditedAmount($0, side: .buying) },
+                sellingQuickTokenMenu: makeQuickTokenMenu(side: .selling),
+                buyingQuickTokenMenu: makeQuickTokenMenu(side: .buying)
             )
         }
+    }
+
+    private func makeQuickTokenMenu(side: SwapSide) -> QuickTokenMenu {
+        let account = model.account
+        return QuickTokenMenu(
+            network: account.network,
+            selectedTokenId: side == .selling ? model.sellingToken?.tokenId : model.buyingToken?.tokenId,
+            balances: model.$account.balances,
+            // Buying may cross chains, so only the sold token has to be on the account's chains
+            isChainAllowed: { side == .buying || account.supports(chain: $0) },
+            onSelect: { [model] token in
+                model.userSelectedToken(token, side: side)
+            },
+            onShowAll: { [model] in
+                model.userTappedTokenPicker(side: side)
+            }
+        )
     }
 }
 
@@ -68,6 +87,8 @@ fileprivate struct _SwapSelectorsView: View {
     var onBuyingAmountDisabledTap: () -> ()
     var onSellingAmountChanged: (BigInt?) -> ()
     var onBuyingAmountChanged: (BigInt?) -> ()
+    var sellingQuickTokenMenu: QuickTokenMenu
+    var buyingQuickTokenMenu: QuickTokenMenu
     
     private var availableSellingAmount: BigInt? {
         maxAmount ?? tokenBalance
@@ -128,7 +149,8 @@ fileprivate struct _SwapSelectorsView: View {
                 },
                 onAmountChanged: onSellingAmountChanged,
                 amountIdentifier: "swap_sell_amount",
-                tokenPickerIdentifier: "swap_sell_token"
+                tokenPickerIdentifier: "swap_sell_token",
+                quickTokenMenu: sellingQuickTokenMenu
             )
             .frame(minHeight: IOS_26_MODE_ENABLED ? 42 : nil)
             .padding(8) // increase touch target
@@ -161,6 +183,7 @@ fileprivate struct _SwapSelectorsView: View {
             .contentShape(.circle)
         }
         .padding(-4)
+        .accessibilityIdentifier("swap_reverse_button")
     }
     
     var buyingRow: some View {
@@ -188,7 +211,8 @@ fileprivate struct _SwapSelectorsView: View {
                 },
                 onAmountChanged: onBuyingAmountChanged,
                 amountIdentifier: "swap_buy_amount",
-                tokenPickerIdentifier: "swap_buy_token"
+                tokenPickerIdentifier: "swap_buy_token",
+                quickTokenMenu: buyingQuickTokenMenu
             )
             .frame(minHeight: IOS_26_MODE_ENABLED ? 42 : nil)
             .padding(8)  // increase touch target

@@ -14,6 +14,9 @@ public struct ContextMenuConfiguration {
     public var popoverUsesSourceViewBounds: Bool
     /// Disables native interactive popover dismissal; outside taps, row actions, and accessibility escape still dismiss.
     public var popoverDisablesInteractiveDismissal: Bool
+    /// Stands the popover apart from the source with an arrow pointing at it, rather than growing it out of the source
+    /// as a bar button's
+    public var popoverPointsAtSource: Bool
     /// Adds adaptive system material behind content presented over visually busy surfaces.
     public var popoverBackgroundMaterial: UIBlurEffect.Style?
     public var style: ContextMenuStyle
@@ -36,6 +39,7 @@ public struct ContextMenuConfiguration {
         userInterfaceStyle: UIUserInterfaceStyle? = nil,
         popoverUsesSourceViewBounds: Bool = false,
         popoverDisablesInteractiveDismissal: Bool = false,
+        popoverPointsAtSource: Bool = false,
         popoverBackgroundMaterial: UIBlurEffect.Style? = nil,
         style: ContextMenuStyle = .default,
         accessory: ContextMenuAccessory? = nil,
@@ -51,6 +55,7 @@ public struct ContextMenuConfiguration {
         self.userInterfaceStyle = userInterfaceStyle
         self.popoverUsesSourceViewBounds = popoverUsesSourceViewBounds
         self.popoverDisablesInteractiveDismissal = popoverDisablesInteractiveDismissal
+        self.popoverPointsAtSource = popoverPointsAtSource
         self.popoverBackgroundMaterial = popoverBackgroundMaterial
         self.style = style
         self.accessory = accessory
@@ -119,18 +124,22 @@ public struct ContextMenuRowDrag {
     public var onLift: ((ContextMenuRowLift) -> Void)?
     /// The row went back into the grid
     public var onDrop: (() -> Void)?
-    /// The finger carried the row out through the page's top edge. Return `true` to take the row: the page leaves it
-    /// where it is and follows the touch no further, so the host tracks the finger itself.
+    /// The finger carried the row out through one of the page's `exitEdges`. Return `true` to take the row: the page
+    /// leaves it where it is and follows the touch no further, so the host tracks the finger itself.
     public var onExit: ((ContextMenuRowLift) -> Bool)?
+    /// The page's edges a row leaves through, such as only the top of a sheet at the screen's bottom
+    public var exitEdges: UIRectEdge
 
     public init(
         onLift: ((ContextMenuRowLift) -> Void)? = nil,
         onDrop: (() -> Void)? = nil,
-        onExit: ((ContextMenuRowLift) -> Bool)? = nil
+        onExit: ((ContextMenuRowLift) -> Bool)? = nil,
+        exitEdges: UIRectEdge = .top
     ) {
         self.onLift = onLift
         self.onDrop = onDrop
         self.onExit = onExit
+        self.exitEdges = exitEdges
     }
 }
 
@@ -180,6 +189,36 @@ public enum ContextMenuRole {
     case destructive
 }
 
+/// A switch at the trailing end of an action's row, such as an eye that shows or hides what the row stands for. It
+/// takes its own taps, without choosing the row or closing the menu.
+public struct ContextMenuRowToggle {
+    public var isOn: Bool
+    public var onIcon: ContextMenuIcon?
+    public var offIcon: ContextMenuIcon?
+    /// What a tap does while the switch is on, for VoiceOver
+    public var onAccessibilityLabel: String
+    /// What a tap does while the switch is off, for VoiceOver
+    public var offAccessibilityLabel: String
+    /// Called with the new state as the switch is tapped; returning false keeps the old one
+    public var onChange: (Bool) -> Bool
+
+    public init(
+        isOn: Bool,
+        onIcon: ContextMenuIcon?,
+        offIcon: ContextMenuIcon?,
+        onAccessibilityLabel: String,
+        offAccessibilityLabel: String,
+        onChange: @escaping (Bool) -> Bool
+    ) {
+        self.isOn = isOn
+        self.onIcon = onIcon
+        self.offIcon = offIcon
+        self.onAccessibilityLabel = onAccessibilityLabel
+        self.offAccessibilityLabel = offAccessibilityLabel
+        self.onChange = onChange
+    }
+}
+
 public struct ContextMenuAction {
     public var id: String
     public var title: String
@@ -190,6 +229,8 @@ public struct ContextMenuAction {
     public var isEnabled: Bool
     public var dismissesMenu: Bool
     public var accessibilityIdentifier: String?
+    /// A switch at the row's trailing end. A row whose switch is off dims its title and icon.
+    public var trailingToggle: ContextMenuRowToggle?
     public var handler: (() -> Void)?
     /// Replaces the icon image, which still sizes and places it
     public var animatedIcon: ContextMenuAnimatedIconProvider?
@@ -204,6 +245,7 @@ public struct ContextMenuAction {
         isEnabled: Bool = true,
         dismissesMenu: Bool = true,
         accessibilityIdentifier: String? = nil,
+        trailingToggle: ContextMenuRowToggle? = nil,
         handler: (() -> Void)? = nil,
         // Follows `handler`, so that a trailing closure binds to `handler`
         animatedIcon: ContextMenuAnimatedIconProvider? = nil
@@ -217,6 +259,7 @@ public struct ContextMenuAction {
         self.isEnabled = isEnabled
         self.dismissesMenu = dismissesMenu
         self.accessibilityIdentifier = accessibilityIdentifier
+        self.trailingToggle = trailingToggle
         self.handler = handler
         self.animatedIcon = animatedIcon
     }

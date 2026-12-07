@@ -65,4 +65,9 @@ runs:
           export APP_STORE_CONNECT_ISSUER_ID="$ASC_ISSUER_ID"
         fi
 
+        if [ "$ASC_LANE" = update_listing ]; then
+          trap 'rm -f ./AuthKey.p8' EXIT
+          bash "$GITHUB_WORKSPACE/deploy/run_store_listing.sh" "$ASC_LANE"
+          exit
+        fi
         bundle exec fastlane "$ASC_LANE" | tee "$RUNNER_TEMP/fastlane-$ASC_LANE.log"

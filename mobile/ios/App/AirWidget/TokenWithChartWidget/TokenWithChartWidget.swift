@@ -141,7 +141,7 @@ struct TokenWithChartWidgetView: View {
     }
     
     var tintColor: Color {
-        colorForSlug(entry.token.slug, tokenColor: entry.token.color)
+        colorForTokenId(entry.token.tokenId, tokenColor: entry.token.color)
     }
     
     @ViewBuilder
@@ -154,7 +154,7 @@ struct TokenWithChartWidgetView: View {
     @ViewBuilder
     private var background: some View {
         if isVivid {
-            CardBackground(tokenSlug: entry.token.slug, tokenColor: entry.token.color)
+            CardBackground(tokenId: entry.token.tokenId, tokenColor: entry.token.color)
         } else {
             LinearGradient(
                 colors: [

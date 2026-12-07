@@ -101,12 +101,6 @@ final class AgentNewsReadState {
         }
         userDefaults.set(newest.deliveredAt, forKey: Self.digestsReadThroughKey)
     }
-
-    func unreadDigestCount(_ digests: [ApiAgentV2NewsFeedDigest]) -> Int {
-        guard let digestsReadThrough else { return 0 }
-        let date = AgentV2DateParser.date(digestsReadThrough)
-        return digests.filter { AgentV2DateParser.date($0.deliveredAt) > date }.count
-    }
 }
 
 @MainActor
@@ -161,6 +155,11 @@ final class AgentNewsFeedModel {
     var locale: String? { view == .digests ? digestView.locale : allLocale }
     var unreadEventId: Int? { view == .all ? allUnreadEventId : nil }
     var unreadDigestId: String? { view == .digests ? digestUnreadId : nil }
+    /// All news has no digest yet and goes on loading older pages in the background to find one
+    var isLookingForDigests: Bool {
+        view == .all && hasAllLoaded && allDigests.isEmpty && !hasPageFailed && !hasReachedHistoryEnd
+            && shouldPrefetch
+    }
 
     private var allDigests: [ApiAgentV2NewsFeedDigest] = []
     private var isShowingPersistentCache = false
@@ -218,6 +217,9 @@ final class AgentNewsFeedModel {
     private var unreadCutoff: Date?
     private var requestedCursors: Set<String> = []
     private var hasReachedHistoryEnd = false
+    /// A page failed and no older page has come since, so the header doesn't open for a digest the feed may not get,
+    /// also while a scroll or a refresh asks for the page again
+    private var hasPageFailed = false
     private var prefetchEventIds: Set<Int> = []
     private var prefetchDigestIds: Set<String> = []
     private var localDiscussions: [Int: ApiAgentV2NewsFeedItem.Discussion] = [:]
@@ -227,7 +229,7 @@ final class AgentNewsFeedModel {
     private var olderPageGeneration: Int?
 
     /// `cachedPage` and `cachedDigestsPage` are first pages of the All and Digests views loaded elsewhere, which the
-    /// feed shows at once while it refreshes
+    /// feed shows at once while it refreshes. `view` is the view the feed opens on, the one last remembered without it.
     init(
         client: AgentNewsFeedClient? = nil,
         readState: AgentNewsReadState,
@@ -237,6 +239,7 @@ final class AgentNewsFeedModel {
         cachedDigestsPage: AgentNewsCachedPage? = nil,
         requestedDigestId: String? = nil,
         digestSettings: AgentNewsNotificationSettings = .shared,
+        view: ApiAgentV2NewsFeedView? = nil,
         timeZone: @escaping () -> String = { TimeZone.current.identifier }
     ) {
         self.client = client ?? LiveAgentNewsFeedClient()
@@ -246,7 +249,7 @@ final class AgentNewsFeedModel {
         self.requestedDigestId = requestedDigestId
         isSeekingRequestedDigest = requestedDigestId != nil
         self.digestSettings = digestSettings
-        view = digestSettings.newsFeedView
+        self.view = view ?? digestSettings.newsFeedView
         self.timeZone = timeZone
         if let cachedPage, !cachedPage.page.items.isEmpty || cachedPage.page.digests?.isEmpty == false {
             // A page of another digest schedule shows its news alone, without its digests and the pages after it
@@ -260,7 +263,7 @@ final class AgentNewsFeedModel {
         // Digests of another schedule aren't the ones the feed would show, so it loads them behind the skeleton
         if let cached = cachedDigestsPage, cached.page.digests?.isEmpty == false, cached.schedule == currentDigestSchedule {
             applyFirstDigestsPage(cached.page, schedule: cached.schedule, requestLanguage: cached.language)
-            if view == .digests { markDigestsShown() }
+            if self.view == .digests { markDigestsShown() }
         }
     }
 
@@ -268,8 +271,10 @@ final class AgentNewsFeedModel {
         AgentNewsDigestSchedule(hour: digestSettings.digestHour, minute: digestSettings.digestMinute, timeZone: timeZone())
     }
 
-    func setView(_ view: ApiAgentV2NewsFeedView) {
-        digestSettings.setNewsFeedView(view)
+    /// Switches the feed to the view, remembered to open on next time when `isRemembered`. The News tab's switch leaves
+    /// it unremembered, as the tab opens on all news.
+    func setView(_ view: ApiAgentV2NewsFeedView, isRemembered: Bool = true) {
+        if isRemembered { digestSettings.setNewsFeedView(view) }
         guard self.view != view else { return }
         cancelPrefetch()
         generation += 1
@@ -343,6 +348,7 @@ final class AgentNewsFeedModel {
             guard requestGeneration == generation, !(error is CancellationError), !Task.isCancelled else { return }
             dropDigestsOfAnotherSchedule()
             self.allError = error
+            hasPageFailed = true
         }
     }
 
@@ -522,8 +528,13 @@ final class AgentNewsFeedModel {
                 lang: feedLanguage ?? language(), cursor: cursor, schedule: schedule, view: .all
             )
             guard requestGeneration == generation, !Task.isCancelled else { return false }
-            guard page.locale == allLocale else { return false }
+            // A page in another language ends the search, as the refresh the language change starts replaces the feed
+            guard page.locale == allLocale else {
+                hasPageFailed = true
+                return false
+            }
             requestedCursors.insert(cursor)
+            hasPageFailed = false
             if page.nextCursor == nil { hasReachedHistoryEnd = true }
             mergePage(page)
             updateUnreadBoundary()
@@ -532,6 +543,7 @@ final class AgentNewsFeedModel {
         } catch {
             // Keep the cursor so the next scroll can retry the older page
             guard requestGeneration == generation, !(error is CancellationError), !Task.isCancelled else { return false }
+            hasPageFailed = true
             finishRequestedDigestSearch()
             return false
         }

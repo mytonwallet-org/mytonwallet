@@ -151,8 +151,8 @@ public final class ExploreVC: WViewController {
                 },
 
             viewOutput.dappCategoryDidTap.sink(withUnretained: self) { uSelf, categoryId in
-                let exploreVC = ExploreCategoryVC(exploreVM: uSelf.exploreVM, categoryId: categoryId)
-                uSelf.navigationController?.pushViewController(exploreVC, animated: true)
+                let categoryVC = ExploreCategoryVC(exploreVM: uSelf.exploreVM, categoryId: categoryId, folderSource: uSelf)
+                uSelf.navigationController?.pushViewController(categoryVC, animated: true)
             },
 
             viewOutput.scrollOffsetDidChange
@@ -300,6 +300,40 @@ public final class ExploreVC: WViewController {
         } else {
             AppActions.openInBrowser(url, title: title, injectDappConnect: true, historyTag: exploreHistoryTag)
         }
+    }
+}
+
+// MARK: - Folder Transition
+
+extension ExploreVC {
+    /// Where the folder with `categoryId` is in `view`'s coordinates: its plate, and its icons by site URL with the
+    /// rounding they show there
+    func getFolderFrames(categoryId: Int,
+                         in view: UIView) -> (plate: CGRect?, icons: [String: (frame: CGRect, cornerRadius: CGFloat)]) {
+        var plate: CGRect?
+        var icons: [String: (frame: CGRect, cornerRadius: CGFloat)] = [:]
+        var pending: [UIView] = [self.view]
+        while let next = pending.popLast() {
+            guard let anchor = next as? DappFolderAnchorView else {
+                pending.append(contentsOf: next.subviews)
+                continue
+            }
+            guard anchor.categoryId == categoryId, !anchor.bounds.isEmpty else { continue }
+            let frame = anchor.convert(anchor.bounds, to: view)
+            switch anchor.part {
+            case .plate:
+                plate = frame
+            case let .icon(siteURL, cornerRadius):
+                // A pressed folder draws its icons smaller, and their rounding with them
+                icons[siteURL] = (frame, cornerRadius * frame.width / anchor.bounds.width)
+            }
+        }
+        return (plate, icons)
+    }
+
+    /// Hides the plate of the folder with `categoryId`, or none
+    func setHiddenFolder(categoryId: Int?) {
+        observedViewState.folderHiding.categoryId = categoryId
     }
 }
 

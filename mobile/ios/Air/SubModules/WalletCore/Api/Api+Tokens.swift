@@ -22,16 +22,16 @@ extension Api {
         try await bridge.callApiVoid("importToken", accountId, chain, tokenAddress)
     }
 
-    public static func buildTokenSlug(chain: ApiChain, tokenAddress: String) async throws -> String {
-        try await bridge.callApi("buildTokenSlug", chain, tokenAddress, decoding: String.self)
+    public static func buildTokenId(chain: ApiChain, tokenAddress: String) async throws -> String {
+        try await bridge.callApi("buildTokenId", chain, tokenAddress, decoding: String.self)
     }
 
-    @concurrent public static func fetchTokenDetails(asset: String, slug: String) async throws -> ApiTokenDetails? {
-        let details = try await fetchTokenDetails(tokens: [(asset: asset, slug: slug)])
-        return details[slug]
+    @concurrent public static func fetchTokenDetails(tokenId: String) async throws -> ApiTokenDetails? {
+        let details = try await fetchTokenDetails(tokens: [tokenId])
+        return details[tokenId]
     }
 
-    @concurrent public static func fetchTokenDetails(tokens: [(asset: String, slug: String)]) async throws -> [String: ApiTokenDetails] {
+    @concurrent public static func fetchTokenDetails(tokens: [String]) async throws -> [String: ApiTokenDetails] {
         let preset = DebugTokenInfoMock.preset
 
         if preset == .loading {
@@ -49,11 +49,11 @@ extension Api {
         case .disabled:
             let response = try await bridge.callApi(
                 "fetchTokenDetails",
-                tokens.map(\.asset),
+                tokens,
                 decoding: [ApiTokenDetailsResponse].self
             )
             return response.reduce(into: [:]) { details, token in
-                details[token.slug] = token.tokenInfo
+                details[token.tokenId] = token.tokenInfo
             }
         case .design:
             mock = .designMock
@@ -69,7 +69,7 @@ extension Api {
             throw TokenInfoMockError.noData
         }
         return tokens.reduce(into: [:]) { details, token in
-            details[token.slug] = mock
+            details[token] = mock
         }
     }
 }
@@ -79,7 +79,7 @@ private enum TokenInfoMockError: Error {
 }
 
 struct ApiTokenDetailsResponse: Decodable, Sendable {
-    let slug: String
+    let tokenId: String
     let tokenInfo: ApiTokenDetails?
 }
 

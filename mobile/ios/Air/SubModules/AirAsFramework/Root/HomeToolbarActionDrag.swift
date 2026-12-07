@@ -84,31 +84,6 @@ final class HomeToolbarTouchTracker: UIGestureRecognizer {
     }
 }
 
-/// An action's tile as the actions menu draws it, for the copy that leaves the menu under the finger
-@MainActor
-final class ActionMenuTileView: UIView {
-    static let size: CGFloat = 67
-
-    init(item: SplitHomeActionItem) {
-        super.init(frame: CGRect(x: 0, y: 0, width: Self.size, height: Self.size))
-        let background = UIImageView(image: .airBundle(item.actionMenuBackgroundAssetName))
-        background.frame = bounds
-        background.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        background.layer.cornerRadius = 24
-        background.layer.cornerCurve = .continuous
-        background.clipsToBounds = true
-        addSubview(background)
-        let glyph = UIImageView(image: .airBundle(item.actionMenuGlyphAssetName))
-        glyph.bounds.size = item.actionMenuGlyphSize
-        glyph.center = CGPoint(x: bounds.midX, y: bounds.midY)
-        glyph.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin, .flexibleTopMargin, .flexibleBottomMargin]
-        addSubview(glyph)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-}
-
 /// Says where a lifted action can go, above the actions menu
 @MainActor
 final class HomeToolbarDragHintView: UIView {

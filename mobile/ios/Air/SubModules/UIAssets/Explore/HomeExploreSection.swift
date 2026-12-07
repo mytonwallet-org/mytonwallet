@@ -3,9 +3,58 @@ import UIComponents
 import UIKit
 import WalletContext
 
-public enum HomeExploreDestination: String, CaseIterable { case market, futures, agent, apps }
+public struct HomeExploreDestination: RawRepresentable, Hashable, Sendable {
+    public let rawValue: String
 
-/// Wallet Home shortcuts to the Market, Futures, Agent and Apps sections
+    public init(rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public static let market = Self(rawValue: "market")
+    public static let futures = Self(rawValue: "futures")
+    public static let agent = Self(rawValue: "agent")
+    public static let apps = Self(rawValue: "apps")
+
+    /// The add-ons' shortcuts come after Futures
+    public static var allCases: [Self] {
+        [.market, .futures] + HomeExploreAddons.hooks.all.map(\.destination) + [.agent, .apps]
+    }
+}
+
+public struct HomeExploreAddon: Sendable {
+    public let destination: HomeExploreDestination
+    public let title: @MainActor @Sendable () -> String
+    public let subtitle: @MainActor @Sendable () -> String
+    public let configureIcon: @MainActor @Sendable (IconView) -> Void
+    public let isAvailable: @MainActor @Sendable () -> Bool
+    public let open: @MainActor @Sendable (_ accountId: String) -> Void
+
+    public init(
+        destination: HomeExploreDestination,
+        title: @escaping @MainActor @Sendable () -> String,
+        subtitle: @escaping @MainActor @Sendable () -> String,
+        configureIcon: @escaping @MainActor @Sendable (IconView) -> Void,
+        isAvailable: @escaping @MainActor @Sendable () -> Bool,
+        open: @escaping @MainActor @Sendable (_ accountId: String) -> Void
+    ) {
+        self.destination = destination
+        self.title = title
+        self.subtitle = subtitle
+        self.configureIcon = configureIcon
+        self.isAvailable = isAvailable
+        self.open = open
+    }
+}
+
+public enum HomeExploreAddons {
+    public static let hooks = AddonHooks<HomeExploreAddon>()
+
+    public static func addon(for destination: HomeExploreDestination) -> HomeExploreAddon? {
+        hooks.all.first { $0.destination == destination }
+    }
+}
+
+/// Wallet Home shortcuts to the Market, Futures, Agent and Apps sections, and those add-ons add
 @MainActor
 public final class HomeExploreSectionDataProvider: ActivityListViewController.CustomSectionDataProvider {
     public let id: String
@@ -105,9 +154,19 @@ final class HomeExploreCell: WHighlightCollectionViewCell {
 
     func configure(_ destination: HomeExploreDestination) {
         titleLabel.applyTextStyle(.callout)
-        titleLabel.text = switch destination { case .market: lang("Market"); case .agent: lang("Agent"); case .futures: lang("Futures"); case .apps: lang("Apps") }
+        titleLabel.text = switch destination {
+        case .market: lang("Market")
+        case .futures: lang("Futures")
+        case .agent: lang("Agent")
+        case .apps: lang("Apps")
+        default: HomeExploreAddons.addon(for: destination)?.title()
+        }
         subtitleLabel.applyTextStyle(.supporting)
-        subtitleLabel.text = lang(destination == .agent ? "PerpsExploreAgentDescription" : "$perps_explore_" + destination.rawValue)
+        subtitleLabel.text = switch destination {
+        case .agent: lang("PerpsExploreAgentDescription")
+        case .market, .futures, .apps: lang("$perps_explore_" + destination.rawValue)
+        default: HomeExploreAddons.addon(for: destination)?.subtitle()
+        }
         switch destination {
         case .apps:
             icon.config(with: .init(image: .airBundle("ExploreApps"), shape: .square))
@@ -119,6 +178,8 @@ final class HomeExploreCell: WHighlightCollectionViewCell {
                         gradientColors: destination == .market
                             ? [UIColor(hex: "EEB627"), UIColor(hex: "E438B3")]
                             : [UIColor(hex: "C6E720"), UIColor(hex: "10B189")], shape: .square)
+        default:
+            HomeExploreAddons.addon(for: destination)?.configureIcon(icon)
         }
         accessibilityIdentifier = "home.explore." + destination.rawValue
         isAccessibilityElement = true

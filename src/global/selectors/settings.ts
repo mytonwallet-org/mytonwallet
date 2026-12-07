@@ -1,6 +1,7 @@
-import type { DeveloperSettingsOverrideValue, GlobalState } from '../types';
+import type { DeveloperSettingsOverrideValue, GlobalState, ProviderTerms } from '../types';
 
 import { ANIMATION_LEVEL_MIN, IS_GRAM_WALLET } from '../../config';
+import { getProviderTermsVersion } from '../helpers/providerTerms';
 
 function selectOverriddenValue<Value>(
   originalValue: Value | undefined,
@@ -41,4 +42,9 @@ export function selectIsGramDiamondEnabled(global: GlobalState) {
 export function selectIs3dCardDisabled(global: GlobalState) {
   return Boolean(global.settings.is3dCardDisabled)
     || global.settings.animationLevel === ANIMATION_LEVEL_MIN;
+}
+
+export function selectAreProviderTermsAccepted(global: GlobalState, terms: ProviderTerms = 'thirdPartyProviders') {
+  const version = getProviderTermsVersion(terms);
+  return version !== undefined && (global.settings.acceptedTermsVersions?.[terms] ?? 0) >= version;
 }

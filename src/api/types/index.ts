@@ -15,6 +15,8 @@ export * from './wallet';
 export * from './portfolio';
 export * from './market';
 export * from './perps';
+export * from './operations';
+export * from './addons';
 export type { ApiSwapDefaults, ApiSwapDefaultsRequest } from './swap';
 
 export * from './perpsTrading';

@@ -1,4 +1,4 @@
-export type MfaWalletApp = 'gram' | 'mytonwallet';
+export type MfaWalletApp = 'gram' | 'mywallet';
 
 type MfaStartParam = {
   id?: string;
@@ -31,8 +31,8 @@ function parseWalletPrefix(startParam?: string): Pick<MfaStartParam, 'id' | 'wal
   }
 
   if (startParam?.startsWith('m_')) {
-    return { id: startParam.slice(2), walletApp: 'mytonwallet' };
+    return { id: startParam.slice(2), walletApp: 'mywallet' };
   }
 
-  return { walletApp: 'mytonwallet' };
+  return { walletApp: 'mywallet' };
 }

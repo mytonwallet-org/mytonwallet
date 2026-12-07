@@ -48,23 +48,6 @@ final class AgentThreadListModel {
     private(set) var hasReadCachedThreads = false
     /// What failed the load whose failure the list shows: of the first page with no chats, or of a later page
     private(set) var loadErrorCode: ApiAgentV2ErrorCode?
-    private(set) var newsItems: [ApiAgentV2NewsFeedItem] = []
-    /// The digests on the latest first page of the feed's view
-    private(set) var newsDigests: [ApiAgentV2NewsFeedDigest] = []
-    private var newsPage: AgentNewsCachedPage?
-    private var newsDigestsPage: AgentNewsCachedPage?
-
-    /// The feed's view, which the News row shows the latest of
-    var newsView: ApiAgentV2NewsFeedView { getNewsView() }
-    var latestNews: ApiAgentV2NewsFeedItem? {
-        newsItems.max { AgentV2DateParser.date($0.deliveredAt) < AgentV2DateParser.date($1.deliveredAt) }
-    }
-    var latestDigest: ApiAgentV2NewsFeedDigest? {
-        newsDigests.max { AgentV2DateParser.date($0.deliveredAt) < AgentV2DateParser.date($1.deliveredAt) }
-    }
-    var newsUnreadCount: Int {
-        newsView == .digests ? readState.unreadDigestCount(newsDigests) : readState.unreadCount(items: newsItems)
-    }
 
     var onChange: (() -> Void)?
     var onError: ((DisplayError) -> Void)?
@@ -75,7 +58,6 @@ final class AgentThreadListModel {
     let readState: AgentNewsReadState
     let threadReadState: AgentThreadReadState
     private let language: () -> String
-    private let getNewsView: @MainActor () -> ApiAgentV2NewsFeedView
     private let preloader: AgentPreloader
     private let now: () -> Date
     private var requestGeneration = 0
@@ -113,9 +95,6 @@ final class AgentThreadListModel {
         readState: AgentNewsReadState? = nil,
         threadReadState: AgentThreadReadState? = nil,
         language: @escaping () -> String = { LocalizationSupport.shared.langCode },
-        newsView: @escaping @MainActor () -> ApiAgentV2NewsFeedView = {
-            AgentNewsNotificationSettings.shared.newsFeedView
-        },
         preloader: AgentPreloader = .shared,
         now: @escaping () -> Date = { .now }
     ) {
@@ -124,7 +103,6 @@ final class AgentThreadListModel {
         self.readState = readState ?? AgentNewsReadState(userDefaults: .standard)
         self.threadReadState = threadReadState ?? .shared
         self.language = language
-        getNewsView = newsView
         self.preloader = preloader
         self.now = now
     }
@@ -158,46 +136,27 @@ final class AgentThreadListModel {
         await load(cursor: nextCursor, generation: requestGeneration)
     }
 
-    /// Loads the first page of the feed's view, whose latest news, or digest in the Digests view, the News row shows
-    func refreshNews() async {
-        do {
-            let requestLanguage = language()
-            let schedule = AgentNewsDigestSchedule.current
-            let view = newsView
-            let page = try await newsClient.getNewsFeed(
-                lang: requestLanguage, cursor: nil, schedule: schedule, view: view
-            )
-            guard !Task.isCancelled else { return }
-            let cachedPage = AgentNewsCachedPage(page: page, language: requestLanguage, schedule: schedule)
-            switch view {
-            case .all:
-                newsPage = cachedPage
-                newsItems = page.items
-                readState.initializeIfNeeded(items: newsItems)
-            case .digests:
-                newsDigestsPage = cachedPage
-            }
-            newsDigests = page.digests ?? []
-            readState.initializeDigestsIfNeeded(newsDigests)
-            onChange?()
-        } catch {
-            // The permanent row keeps its last successful preview when refreshing fails.
-        }
-    }
-
-    /// The feed opens with the pages behind the News row while it loads the latest: in either view its cards are laid
-    /// out before it slides in
+    /// News's feed, which knows of its discussions' chats from this list's copy of them. It opens on all news, the
+    /// header's switch holding the way to the digests.
     func makeNewsFeedModel(requestedDigestId: String? = nil) -> AgentNewsFeedModel {
-        AgentNewsFeedModel(client: newsClient, readState: readState, language: language, findThread: { [weak self] threadId in
-            self?.items.first { $0.thread.id == threadId }?.thread
-        }, cachedPage: newsPage, cachedDigestsPage: newsDigestsPage, requestedDigestId: requestedDigestId)
+        AgentNewsFeedModel(
+            client: newsClient,
+            readState: readState,
+            language: language,
+            findThread: { [weak self] threadId in self?.items.first { $0.thread.id == threadId }?.thread },
+            requestedDigestId: requestedDigestId,
+            view: .all
+        )
     }
 
     // MARK: - Answering status
 
-    /// What the Agent is doing in the thread while it answers, or `nil` when it is not answering there
+    /// What the Agent is doing in the thread while it answers, or `nil` when it is not answering there. A chat that
+    /// support has shows nothing: a message to support gets no answer from the Agent.
     func getActivityText(threadId: String) -> String? {
-        activityTracker.getText(threadId: threadId) ?? heldActivities[threadId]?.text
+        let support = items.first { $0.thread.id == threadId }?.thread.support
+        guard !AgentSupportPresentation.getState(for: support).isActive else { return nil }
+        return activityTracker.getText(threadId: threadId) ?? heldActivities[threadId]?.text
     }
 
     func handleAgentUpdate(_ update: ApiAgentV2ClientUpdate) {
@@ -409,7 +368,7 @@ final class AgentThreadListModel {
         calendar: Calendar = LocalizationSupport.shared.calendar,
         locale: Locale = LocalizationSupport.shared.locale
     ) -> [AgentThreadListSection] {
-        var result = [AgentThreadListSection(id: .news, title: "", items: [])]
+        var result: [AgentThreadListSection] = []
         for item in sorted(items) {
             let id: AgentThreadListSection.ID = item.thread.isPinned == true
                 ? .pinned
@@ -419,7 +378,7 @@ final class AgentThreadListModel {
             } else {
                 let title: String
                 switch id {
-                case .news, .pageFailure:
+                case .pageFailure:
                     title = ""
                 case .pinned:
                     title = lang("Pinned")
@@ -617,11 +576,9 @@ final class AgentThreadListModel {
 }
 
 struct AgentThreadListSection {
-    static let newsItemId = "agent:mypulse"
     static let pageFailureItemId = "agent:page-failure"
 
     enum ID: Hashable {
-        case news
         case pinned
         case day(Date)
         /// The line at the list's end that loads a page that failed to load again
@@ -634,8 +591,6 @@ struct AgentThreadListSection {
 
     var itemIdentifiers: [String] {
         switch id {
-        case .news:
-            [Self.newsItemId]
         case .pageFailure:
             [Self.pageFailureItemId]
         case .pinned, .day:

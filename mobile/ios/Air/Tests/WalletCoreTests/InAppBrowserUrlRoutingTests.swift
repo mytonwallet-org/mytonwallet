@@ -56,7 +56,7 @@ struct InAppBrowserUrlRoutingTests {
     func `navigation consumes Offramp before delegate routing`() throws {
         let url = try #require(makeOfframpURL())
 
-        #expect(resolveInAppBrowserNavigationUrlRouting(url, isMainFrame: true, shouldOpenInNewPage: false) == .consume)
+        #expect(resolveInAppBrowserNavigationUrlRouting(url, isMainFrame: true, shouldOpenInNewPage: false, mayOpenSystemBrowser: true) == .consume)
     }
 
     @Test
@@ -77,7 +77,7 @@ struct InAppBrowserUrlRoutingTests {
     func `self deeplinks use in-app browser provenance`() throws {
         let url = try #require(URL(string: "\(SELF_PROTOCOL_SCHEME)://transfer"))
 
-        #expect(resolveInAppBrowserNavigationUrlRouting(url, isMainFrame: true, shouldOpenInNewPage: false) == .handleDeeplink(source: .inAppBrowser))
+        #expect(resolveInAppBrowserNavigationUrlRouting(url, isMainFrame: true, shouldOpenInNewPage: false, mayOpenSystemBrowser: true) == .handleDeeplink(source: .inAppBrowser))
         #expect(resolveInAppBrowserWindowOpenUrlRouting(url) == .handleDeeplink(source: .inAppBrowser))
         #expect(resolveInAppBrowserWebKitPopupUrlRouting(url) == .handleDeeplink(source: .inAppBrowser))
     }
@@ -86,7 +86,7 @@ struct InAppBrowserUrlRoutingTests {
     func `popup web URLs open in a new page`() throws {
         let url = try #require(URL(string: "https://example.com/path"))
 
-        #expect(resolveInAppBrowserNavigationUrlRouting(url, isMainFrame: true, shouldOpenInNewPage: true) == .openNewPage)
+        #expect(resolveInAppBrowserNavigationUrlRouting(url, isMainFrame: true, shouldOpenInNewPage: true, mayOpenSystemBrowser: true) == .openNewPage)
         #expect(resolveInAppBrowserWindowOpenUrlRouting(url) == .openNewPage)
         #expect(resolveInAppBrowserWebKitPopupUrlRouting(url) == .openNewPage)
         #expect(resolveInAppBrowserWebKitPopupUrlRouting(nil) == .openNewPage)
@@ -98,10 +98,10 @@ struct InAppBrowserUrlRoutingTests {
         let deeplinkURL = try #require(URL(string: "ton://transfer/UQAddress"))
         let systemURL = try #require(URL(string: "mailto:test@example.com"))
 
-        #expect(resolveInAppBrowserNavigationUrlRouting(webURL, isMainFrame: false, shouldOpenInNewPage: false) == .allow)
-        #expect(resolveInAppBrowserNavigationUrlRouting(webURL, isMainFrame: false, shouldOpenInNewPage: true) == .consume)
-        #expect(resolveInAppBrowserNavigationUrlRouting(deeplinkURL, isMainFrame: false, shouldOpenInNewPage: false) == .consume)
-        #expect(resolveInAppBrowserNavigationUrlRouting(systemURL, isMainFrame: false, shouldOpenInNewPage: false) == .consume)
+        #expect(resolveInAppBrowserNavigationUrlRouting(webURL, isMainFrame: false, shouldOpenInNewPage: false, mayOpenSystemBrowser: true) == .allow)
+        #expect(resolveInAppBrowserNavigationUrlRouting(webURL, isMainFrame: false, shouldOpenInNewPage: true, mayOpenSystemBrowser: true) == .consume)
+        #expect(resolveInAppBrowserNavigationUrlRouting(deeplinkURL, isMainFrame: false, shouldOpenInNewPage: false, mayOpenSystemBrowser: true) == .consume)
+        #expect(resolveInAppBrowserNavigationUrlRouting(systemURL, isMainFrame: false, shouldOpenInNewPage: false, mayOpenSystemBrowser: true) == .consume)
     }
 
     @Test
@@ -109,12 +109,66 @@ struct InAppBrowserUrlRoutingTests {
         let blankURL = try #require(URL(string: "about:blank"))
         let srcdocURL = try #require(URL(string: "about:srcdoc"))
 
-        #expect(resolveInAppBrowserNavigationUrlRouting(blankURL, isMainFrame: false, shouldOpenInNewPage: false) == .allow)
-        #expect(resolveInAppBrowserNavigationUrlRouting(srcdocURL, isMainFrame: false, shouldOpenInNewPage: false) == .allow)
-        #expect(resolveInAppBrowserNavigationUrlRouting(blankURL, isMainFrame: false, shouldOpenInNewPage: true) == .consume)
+        #expect(resolveInAppBrowserNavigationUrlRouting(blankURL, isMainFrame: false, shouldOpenInNewPage: false, mayOpenSystemBrowser: true) == .allow)
+        #expect(resolveInAppBrowserNavigationUrlRouting(srcdocURL, isMainFrame: false, shouldOpenInNewPage: false, mayOpenSystemBrowser: true) == .allow)
+        #expect(resolveInAppBrowserNavigationUrlRouting(blankURL, isMainFrame: false, shouldOpenInNewPage: true, mayOpenSystemBrowser: true) == .consume)
 
         let otherAboutURL = try #require(URL(string: "about:preferences"))
-        #expect(resolveInAppBrowserNavigationUrlRouting(otherAboutURL, isMainFrame: false, shouldOpenInNewPage: false) == .consume)
+        #expect(resolveInAppBrowserNavigationUrlRouting(otherAboutURL, isMainFrame: false, shouldOpenInNewPage: false, mayOpenSystemBrowser: true) == .consume)
+    }
+
+    @Test
+    func `a page asking for Safari opens its web page in the system browser`() throws {
+        let url = try #require(URL(string: "x-safari-https://redirect.x.com/?url=https%3A%2F%2Fx.com&ct=rw-null"))
+        let browserUrl = try #require(URL(string: "https://redirect.x.com/?url=https%3A%2F%2Fx.com&ct=rw-null"))
+
+        #expect(resolveInAppBrowserNavigationUrlRouting(url, isMainFrame: true, shouldOpenInNewPage: false, mayOpenSystemBrowser: true) == .openSystemBrowser(browserUrl))
+        #expect(resolveInAppBrowserNavigationUrlRouting(url, isMainFrame: true, shouldOpenInNewPage: true, mayOpenSystemBrowser: true) == .openSystemBrowser(browserUrl))
+        #expect(resolveInAppBrowserNavigationUrlRouting(url, isMainFrame: false, shouldOpenInNewPage: false, mayOpenSystemBrowser: true) == .consume)
+    }
+
+    @Test
+    func `only the first load of a tab the app opened may send the user to Safari`() throws {
+        let url = try #require(URL(string: "x-safari-https://redirect.x.com/?url=https%3A%2F%2Fx.com&ct=rw-null"))
+        let browserUrl = try #require(URL(string: "https://redirect.x.com/?url=https%3A%2F%2Fx.com&ct=rw-null"))
+
+        #expect(resolveInAppBrowserNavigationUrlRouting(url, isMainFrame: true, shouldOpenInNewPage: false, mayOpenSystemBrowser: false) == .offerSystemBrowser(browserUrl))
+        #expect(resolveInAppBrowserNavigationUrlRouting(url, isMainFrame: true, shouldOpenInNewPage: true, mayOpenSystemBrowser: false) == .offerSystemBrowser(browserUrl))
+        #expect(resolveInAppBrowserNavigationUrlRouting(url, isMainFrame: false, shouldOpenInNewPage: false, mayOpenSystemBrowser: false) == .consume)
+        #expect(resolveInAppBrowserWindowOpenUrlRouting(url) == .consume)
+        #expect(resolveInAppBrowserWebKitPopupUrlRouting(url) == .consume)
+    }
+
+    @Test(arguments: ["x-safari-javascript:alert(1)", "x-safari-tel:123", "x-safari-https:///path"])
+    func `a Safari link to anything but a web page is not opened as one`(link: String) throws {
+        let url = try #require(URL(string: link))
+
+        #expect(resolveInAppBrowserNavigationUrlRouting(url, isMainFrame: true, shouldOpenInNewPage: false, mayOpenSystemBrowser: true) == .ignore)
+        #expect(resolveInAppBrowserWindowOpenUrlRouting(url) == .ignore)
+    }
+
+    @Test(arguments: ["twitter://status?id=1", "intent://x.com#Intent;scheme=https;end", "itms-services://?action=download"])
+    func `unlisted app schemes cannot open an external app`(link: String) throws {
+        let url = try #require(URL(string: link))
+
+        #expect(resolveInAppBrowserNavigationUrlRouting(url, isMainFrame: true, shouldOpenInNewPage: false, mayOpenSystemBrowser: true) == .ignore)
+    }
+
+    @Test(arguments: ["https://example.com/", "http://example.com/", "about:blank", "data:text/html,hello", "blob:https://example.com/1"])
+    func `web pages and page documents load in the web view`(link: String) throws {
+        let url = try #require(URL(string: link))
+
+        #expect(resolveInAppBrowserNavigationUrlRouting(url, isMainFrame: true, shouldOpenInNewPage: false, mayOpenSystemBrowser: true) == .allow)
+    }
+
+    @Test
+    func `a stopped load is no failure`() {
+        #expect(!isInAppBrowserLoadFailureShown(URLError(.cancelled)))
+        #expect(!isInAppBrowserLoadFailureShown(NSError(domain: "WebKitErrorDomain", code: 102)))
+        #expect(!isInAppBrowserLoadFailureShown(NSError(domain: "WebKitErrorDomain", code: 204)))
+        #expect(isInAppBrowserLoadFailureShown(URLError(.notConnectedToInternet)))
+        #expect(isInAppBrowserLoadFailureShown(URLError(.unsupportedURL)))
+        #expect(isInAppBrowserLoadFailureShown(NSError(domain: "WebKitErrorDomain", code: 101)))
     }
 
     @Test

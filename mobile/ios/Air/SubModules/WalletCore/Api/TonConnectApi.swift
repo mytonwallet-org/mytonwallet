@@ -46,4 +46,6 @@ extension Api {
 public struct ApiSendTransactionRpcResponseSuccess: Codable, Sendable {
     public let id: String
     public let result: String
+    /// Every signed transaction of a WalletConnect batch, in request order
+    public let results: [String]?
 }

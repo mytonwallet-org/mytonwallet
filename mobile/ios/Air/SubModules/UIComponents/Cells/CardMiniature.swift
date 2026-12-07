@@ -1,6 +1,6 @@
 //
 //  CardMiniature.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by nikstar on 24.11.2025.
 //
@@ -26,7 +26,7 @@ public struct CardMiniature: View {
     
     public var body: some View {
         WithPerceptionTracking {
-            if let imageUrl = accountContext.nft?.metadata?.mtwCardBackgroundUrl {
+            if let imageUrl = accountContext.nft?.metadata?.mwCardBackgroundUrl {
                 ZStack {
                     Color.clear
                     KFImage(source: .network(imageUrl))
@@ -39,8 +39,8 @@ public struct CardMiniature: View {
                 .frame(width: cardPreviewSize.width, height: cardPreviewSize.height)
                 .clipShape(RoundedRectangle(cornerRadius: 3))
                 .overlay {
-                    MtwCardMiniPlaceholders()
-                        .sourceAtop { MtwCardInverseCenteredGradient(nft: accountContext.nft) }
+                    MwCardMiniPlaceholders()
+                        .sourceAtop { MwCardInverseCenteredGradient(nft: accountContext.nft) }
                         .scaleEffect(0.8)
                 }
                 .accessibilityHidden(true)

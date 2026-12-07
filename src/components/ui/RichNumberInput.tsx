@@ -1,7 +1,7 @@
 import type { RefObject, TeactNode } from '../../lib/teact/teact';
 import React, { memo, useLayoutEffect, useRef } from '../../lib/teact/teact';
 
-import { FRACTION_DIGITS } from '../../config';
+import { FRACTION_DIGITS, SHOULD_RENDER_TEST_IDS } from '../../config';
 import buildClassName from '../../util/buildClassName';
 import { toLatinDigits } from '../../util/nativeDigits';
 import { saveCaretPosition } from '../../util/saveCaretPosition';
@@ -206,6 +206,7 @@ function RichNumberInput({
             role="textbox"
             aria-required
             aria-invalid={hasError || undefined}
+            data-loading={SHOULD_RENDER_TEST_IDS && isLoading ? true : undefined}
             aria-placeholder={lang('Amount value')}
             aria-labelledby={labelText ? `${id}Label` : undefined}
             tabIndex={0}

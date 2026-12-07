@@ -174,6 +174,10 @@ private final class DappRequestNavigationController: WNavigationController {
             case .signData: top is SignDataVC
             }
             if matchesType {
+                // The request itself has come; the placeholder keeps showing while the SDK prepares it
+                if update.isWaitingForRequest != true, let sendVC = top as? SendDappVC {
+                    sendVC.stopWaitingForRequest()
+                }
                 TonConnectTrace.record("dappLoading: keeps the \(update.connectionType) placeholder")
                 return .done
             }

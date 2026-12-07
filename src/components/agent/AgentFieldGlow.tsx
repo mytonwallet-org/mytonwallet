@@ -16,6 +16,8 @@ interface OwnProps {
 }
 
 const CLOSE_DURATION = 180;
+// The motion's swings don't repeat within this many seconds, so a start picked in it is as good as any
+const MAX_TIME_OFFSET = 1000;
 
 /**
  * The field's glow while its speech is recognized and its transcript comes in, drawn by the iOS shader: lights inside
@@ -31,6 +33,11 @@ function AgentFieldGlow({ isActive }: OwnProps) {
   const canvasRef = useRef<HTMLCanvasElement>();
   const [hasRenderer, setHasRenderer] = useState(true);
   const isReducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)');
+  // The CSS lights start at a random point of their sways each time the glow comes in: a new one is picked as it goes
+  const [fallbackOffset, setFallbackOffset] = useState(() => Math.random() * MAX_TIME_OFFSET);
+  useEffect(() => {
+    if (!shouldRender) setFallbackOffset(Math.random() * MAX_TIME_OFFSET);
+  }, [shouldRender]);
 
   useEffect(() => {
     const root = ref.current;
@@ -45,13 +52,14 @@ function AgentFieldGlow({ isActive }: OwnProps) {
 
     // The lights stand still where motion is reduced, so the glow is drawn once, as it starts
     const isStill = isReducedMotion || getGlobal().settings.animationLevel === ANIMATION_LEVEL_MIN;
+    // Where in its motion the glow starts is picked at random each time it comes in, so no two glows move alike
+    const timeOffset = Math.random() * MAX_TIME_OFFSET;
     const startedAt = performance.now();
     let tint: [number, number, number] = [0, 0, 0];
-    let isRtl = false;
     let frame: number | undefined;
     const render = () => {
-      const time = isStill ? 0 : (performance.now() - startedAt) / 1000;
-      renderer.render(time, tint, isRtl);
+      const time = timeOffset + (isStill ? 0 : (performance.now() - startedAt) / 1000);
+      renderer.render(time, tint);
     };
     const tick = () => {
       render();
@@ -68,7 +76,6 @@ function AgentFieldGlow({ isActive }: OwnProps) {
       });
       // The canvas takes the accent as its colour
       tint = parseRgb(getComputedStyle(canvas).color);
-      isRtl = style.direction === 'rtl';
       render();
     };
     const resizeObserver = new ResizeObserver(fit);
@@ -98,17 +105,17 @@ function AgentFieldGlow({ isActive }: OwnProps) {
       {hasRenderer ? (
         // A renderer releases its context as it ends, so the next one draws on a canvas of its own
         <canvas key={isReducedMotion ? 'still' : 'moving'} ref={canvasRef} className={styles.canvas} />
-      ) : renderFallback()}
+      ) : renderFallback(fallbackOffset)}
     </span>
   );
 }
 
-// Android's lights drift through the field, and its border gives light: a bright core and a bloom round it, with lit
+// Android's lights wander over the field, and its border gives light: a bright core and a bloom round it, with lit
 // stretches running along it
-function renderFallback() {
+function renderFallback(offset: number) {
   return (
     <>
-      <span className={styles.lights}>
+      <span className={styles.lights} style={`--agent-glow-offset: ${offset}s`}>
         <span className={styles.bottomTrack}>
           <span className={styles.bottomLight} />
         </span>
@@ -117,8 +124,10 @@ function renderFallback() {
             <span className={styles.driftLight} />
           </span>
         </span>
-        <span className={styles.sideTrack}>
-          <span className={styles.sideLight} />
+        <span className={styles.strayTrack}>
+          <span className={styles.strayRise}>
+            <span className={styles.strayLight} />
+          </span>
         </span>
       </span>
       <span className={styles.bloom}>

@@ -159,12 +159,16 @@ class EarnHistoryCell: WHighlightCollectionViewCell {
         timeLabel.text = formatDateTime(date: Date(timeIntervalSince1970: Double(earnHistoryItem.timestamp / 1000)))
 
         // set amount
+        let hidesAmount = earnHistoryItem.amount == 0
+        amountContainer.isHidden = hidesAmount
+        amount2Container.isHidden = hidesAmount
         amountLabel.set(amount: earnHistoryItem.amount,
                         currency: token.symbol,
                         tokenDecimals: token.decimals,
-                        decimalsCount: tokenDecimals(for: earnHistoryItem.amount, tokenDecimals: token.decimals),
+                        decimalsCount: token.amountDecimals(for: earnHistoryItem.amount),
+                        roundHalfUp: false,
                         forcePositiveColor: earnHistoryItem.type == .unstakeRequest ? UIColor.label : nil)
-        let price = TokenStore.tokens[token.slug]?.price ?? token.price ?? 0
+        let price = TokenStore.tokens[token.tokenId]?.price ?? token.price ?? 0
         if price > 0 {
             let amnt = price * earnHistoryItem.amount.doubleAbsRepresentation(decimals: token.decimals)
             let baseCurrencyAmount = BaseCurrencyAmount.fromDouble(amnt, TokenStore.baseCurrency)
@@ -194,6 +198,8 @@ class EarnHistoryCell: WHighlightCollectionViewCell {
         timeLabel.textColor = .air.secondaryLabel
 
         titleLabel.text = "\(earnHistoryItem.type.localized) ×\(count)"
+        amountContainer.isHidden = false
+        amount2Container.isHidden = false
 
         // time
         let startDate = Date(timeIntervalSince1970: Double(startTimestamp / 1000))
@@ -204,9 +210,10 @@ class EarnHistoryCell: WHighlightCollectionViewCell {
         amountLabel.set(amount: earnHistoryItem.amount,
                         currency: token.symbol,
                         tokenDecimals: token.decimals,
-                        decimalsCount: tokenDecimals(for: earnHistoryItem.amount, tokenDecimals: token.decimals),
+                        decimalsCount: token.amountDecimals(for: earnHistoryItem.amount),
+                        roundHalfUp: false,
                         forcePositiveColor: earnHistoryItem.type == .unstakeRequest ? UIColor.label : nil)
-        let price = TokenStore.tokens[token.slug]?.price ?? token.price ?? 0
+        let price = TokenStore.tokens[token.tokenId]?.price ?? token.price ?? 0
         if price > 0 {
             let amnt = price * earnHistoryItem.amount.doubleAbsRepresentation(decimals: token.decimals)
             let baseCurrencyAmount = BaseCurrencyAmount.fromDouble(amnt, TokenStore.baseCurrency)

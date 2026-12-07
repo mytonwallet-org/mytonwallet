@@ -98,6 +98,7 @@ public class AddViewWalletVC: CreateWalletBaseVC {
         pasteButton.titleLabel?.applyTextStyle(.body)
         pasteButton.tintColor = .tintColor
         pasteButton.addTarget(self, action: #selector(onPaste), for: .touchUpInside)
+        pasteButton.accessibilityIdentifier = "view_paste"
         addressContainer.addSubview(pasteButton)
         
         clearButton = UIButton(type: .system)

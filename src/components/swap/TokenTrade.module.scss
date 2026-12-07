@@ -26,6 +26,56 @@
   padding: 0.5625rem 1rem 0.5625rem 0.5625rem;
 }
 
+// Holds the title, which is centered over the whole header
+.headerWithTitle {
+  position: relative;
+}
+
+// Kept clear of the buttons on both sides
+.headerTitle {
+  position: absolute;
+  inset-block: 0;
+  inset-inline: 5.5rem;
+
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  align-items: center;
+  justify-content: center;
+
+  min-width: 0;
+}
+
+.headerTitleText,
+.headerSubtitle {
+  overflow: hidden;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.headerTitleText {
+  font-size: 1.0625rem;
+  font-weight: 700;
+  line-height: 1.375rem;
+  color: var(--color-black);
+
+  @include mixins.respond-above(xs) {
+    font-size: 1rem;
+  }
+}
+
+.headerSubtitle {
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1rem;
+  color: var(--color-gray-2);
+
+  @include mixins.respond-above(xs) {
+    font-size: 0.6875rem;
+  }
+}
+
 .headerButtons {
   display: flex;
   gap: 0.5rem;
@@ -127,6 +177,32 @@
 
 .unitChipIcon {
   font-size: 1rem;
+}
+
+// The look of `.unitChip`, for a chip that only shows a value, such as what the amount converts to
+.valueChip {
+  overflow: hidden;
+
+  max-width: 100%;
+  // The height of its text line, which an empty chip keeps too
+  height: 1.625rem;
+  padding: 0.1875rem 0.5rem;
+  border-radius: 1rem;
+
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+  color: var(--color-gray-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  background-color: var(--color-background-window);
+
+  @include mixins.transition(opacity 150ms);
+}
+
+.valueChipHidden {
+  opacity: 0;
 }
 
 .amountRow {
@@ -467,18 +543,9 @@
   @include mixins.separator();
 }
 
-.menuRowButton {
+.menuRowInteractive {
   cursor: var(--custom-cursor, pointer);
-
   padding-inline-end: 2.5rem;
-  border: none;
-  border-top: 0.375rem solid var(--color-separator);
-
-  background: transparent;
-
-  &::before {
-    display: none;
-  }
 
   @include mixins.transition(background-color 150ms);
 
@@ -488,6 +555,20 @@
       background-color: var(--color-interactive-drop-down-menu-hover);
     }
   }
+}
+
+.menuRowButton {
+  border: none;
+  border-top: 0.375rem solid var(--color-separator);
+  background: transparent;
+
+  &::before {
+    display: none;
+  }
+}
+
+.menuRowLink {
+  text-decoration: none !important;
 }
 
 .menuRowTitle {
@@ -530,25 +611,6 @@
   font-size: 1rem !important;
   color: var(--color-gray-3);
   vertical-align: middle !important;
-}
-
-// The icon stays in place while the provider is unknown and fades in once it is
-.menuProviderHelp {
-  cursor: var(--custom-cursor, pointer);
-
-  display: flex;
-
-  padding: 0;
-  border: none;
-
-  background: transparent;
-
-  @include mixins.transition(opacity 150ms);
-
-  &:disabled {
-    cursor: default;
-    opacity: 0;
-  }
 }
 
 .menuTooltip {

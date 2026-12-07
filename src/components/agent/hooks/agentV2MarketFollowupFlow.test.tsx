@@ -31,7 +31,12 @@ const FOLLOWUP_PROMPT = 'Explain market analysis.';
 
 const mockLang = Object.assign((key: string) => key, { code: 'en' as const }) as LangFn;
 
-jest.mock('../../../api', () => ({ callApi: jest.fn() }));
+jest.mock('../../../global/initAgentV2HostContext', () => ({ initAgentV2HostContext: () => Promise.resolve() }));
+jest.mock('../../../api', () => {
+  const callApi = jest.fn();
+  // The SDK's refusals reach the caller, as the transport's failures do through `callApi`
+  return { callApi, callApiWithThrow: jest.fn((...args: unknown[]) => callApi(...args)) };
+});
 jest.mock('../../../hooks/useLang', () => ({
   __esModule: true,
   default: () => mockLang,
@@ -41,7 +46,11 @@ jest.mock('../../../hooks/useLang', () => ({
 jest.mock('../../../global/agentV2/buildHostContext', () => {
   // The hook reads the snapshot through the memoized selector, which the tests stub as the builder
   const buildAgentV2HostContext = jest.fn();
-  return { buildAgentV2HostContext, selectAgentV2HostContext: buildAgentV2HostContext };
+  return {
+    buildAgentV2HostContext, selectAgentV2HostContext: buildAgentV2HostContext,
+    selectAgentV2ActiveAccountId: () => buildAgentV2HostContext()?.activeAccountId,
+    buildAgentV2HostAuthority: buildAgentV2HostContext, clearAgentV2HostContextCache: jest.fn(),
+  };
 });
 jest.mock('../../../global', () => ({
   ...jest.requireActual('../../../global'),
@@ -79,7 +88,7 @@ describe('Agent V2 market analysis follow-up flow', () => {
           return Promise.resolve(true);
         case 'getAgentV2DefaultThread':
           return Promise.resolve({ ok: true, value: {
-            protocolVersion: 3,
+            protocolVersion: 4,
             thread: threadSummary(5),
             created: false,
           } });

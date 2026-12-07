@@ -12,8 +12,10 @@ import type { ApiParsedSignDataCellPreview } from '../dappProtocols/signDataCell
 import type { StoredDappConnection } from '../dappProtocols/storage';
 import type { UnifiedSignDataPayload } from '../dappProtocols/types';
 import type { ApiActivity } from './activities';
+import type { ApiAddonUpdate } from './addons';
 import type {
   ApiAccountConfig,
+  ApiAgentSupportEntryPoint,
   ApiBackendConfig,
   ApiForeignStakingPromotion,
   ApiInfoBannerPromotion,
@@ -24,7 +26,7 @@ import type {
 import type { ApiEmulationResult } from './emulation';
 import type { ApiAnyDisplayError } from './errors';
 import type {
-  ApiBalanceBySlug,
+  ApiBalanceByTokenId,
   ApiChain,
   ApiCountryCode,
   ApiCurrencyRates,
@@ -36,16 +38,17 @@ import type {
   ApiTokenWithPrice,
   ApiWalletWithVersionInfo,
 } from './misc';
+import type { ApiOperation } from './operations';
 import type { ApiPerpsExecutePositionResult, ApiPerpsGetAssetsResult } from './perps';
 import type { ApiPerpsAccountSnapshot, ApiPerpsOperation } from './perpsTrading';
-import type { ApiTonWallet } from './storage';
+import type { ApiMfaRecoveryState, ApiTonWallet } from './storage';
 import type { ApiCheckTransactionDraftResult } from './transfer';
 
 export type ApiUpdateBalances = {
   type: 'updateBalances';
   accountId: string;
   chain: ApiChain;
-  balances: ApiBalanceBySlug;
+  balances: ApiBalanceByTokenId;
 };
 
 export type ApiUpdateInitialActivities = {
@@ -55,7 +58,7 @@ export type ApiUpdateInitialActivities = {
   mainActivities: ApiActivity[];
   mainHistoryHasMore?: boolean;
   /** The dictionary may contain not all tokens of the given chain */
-  bySlug: Record<string, ApiActivity[]>;
+  byTokenId: Record<string, ApiActivity[]>;
 };
 
 export type ApiUpdateNewActivities = {
@@ -93,8 +96,8 @@ export type ApiUpdateTokens = {
   /** Initial discovery may omit separately cached tokens. Omissions are not deletions only when true. */
   isIncomplete?: boolean;
   /** Included tokens whose numeric prices are placeholders, not fetched quotes. */
-  unpricedSlugs?: string[];
-  removedSlugs?: string[];
+  unpricedTokenIds?: string[];
+  removedTokenIds?: string[];
 };
 
 export type ApiUpdateSwapTokens = {
@@ -165,6 +168,25 @@ export type ApiUpdatePerpsExecuteFailed = {
   /** Absent when the burn was refused before a transaction hash existed. */
   depositTxHash?: string;
   error: string;
+};
+
+/** A close order finished, or failed before it could. A withdrawal is a separate step. */
+export type ApiUpdatePositionClosed = {
+  type: 'positionClosed';
+  accountId: string;
+  assetId: string;
+  error?: string;
+};
+
+/**
+ * A withdrawal of released margin to the wallet. An error means the close already happened and the USDC stayed on
+ * the perps balance. It is not stored and does not block the next order.
+ */
+export type ApiUpdateWalletWithdraw = {
+  type: 'walletWithdraw';
+  accountId: string;
+  amount?: string;
+  error?: string;
 };
 
 export type ApiUpdateMigrateLegacyCoreApplication = {
@@ -398,6 +420,8 @@ export type ApiUpdateNfts = {
   isFullLoading?: boolean;
   /** Complete set of addresses seen during a streaming session. Sent with the final `isFullLoading: false` update. */
   streamedAddresses?: string[];
+  /** Identifies the fully parsed snapshot for this chain in a Classic window. */
+  snapshotVersion?: string;
 };
 
 export type ApiUpdateNftReceived = {
@@ -449,6 +473,7 @@ export type ApiUpdateAccount = {
   derivation?: ApiDerivation;
   version?: ApiTonWalletVersion;
   mfa?: ApiTonWallet['mfa'] | false;
+  mfaRecovery?: ApiMfaRecoveryState | false;
 };
 
 export type ApiUpdateConfig = {
@@ -464,7 +489,12 @@ export type ApiUpdateConfig = {
   knowledgeBaseVersion?: string;
   agentProtocolVersion?: ApiBackendConfig['agentProtocolVersion'];
   preferredAgent?: ApiBackendConfig['preferredAgent'];
+  isFuturesEnabled?: boolean;
+  perpsRegionAccess?: ApiBackendConfig['perpsRegionAccess'];
+  isAddonEnabled?: boolean;
   isAgentSupportEnabled?: ApiBackendConfig['isAgentSupportEnabled'];
+  /** The entry points that open in-app support, resolved from the backend config, which may predate the list */
+  agentSupportEntryPoints?: ApiAgentSupportEntryPoint[];
   allowedOnOffRampCurrencies?: string[];
   restrictedFeatures?: string[];
 };
@@ -557,7 +587,15 @@ export type ApiUpdatePerpsAssets = {
   fetchedAt: number;
 };
 
+/** Every recorded operation of the account, after any of them changes */
+export type ApiUpdateOperations = {
+  type: 'updateOperations';
+  accountId: string;
+  operations: ApiOperation[];
+};
+
 export type ApiUpdate =
+  | ApiAddonUpdate
   | ApiUpdateAgentV2
   | ApiUpdateBalances
   | ApiUpdateInitialActivities
@@ -601,7 +639,10 @@ export type ApiUpdate =
   | ApiUpdatePerpsDepositSubmitted
   | ApiUpdatePerpsExecuteComplete
   | ApiUpdatePerpsExecuteFailed
+  | ApiUpdatePositionClosed
+  | ApiUpdateWalletWithdraw
   | ApiUpdatePerpsAssets
+  | ApiUpdateOperations
   | ApiUpdatePerpsPositions
   | ApiUpdatePerpsPositionsUnavailable
   | ApiUpdateMigrateLegacyCoreApplication

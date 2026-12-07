@@ -11,6 +11,8 @@ enum StartupFailureKind: String, Sendable {
     case legacyDataCorruption
     case databaseFailure
     case bridgeFailure
+    case keychainUnavailable
+    case keychainLocked
     case unknown
 }
 

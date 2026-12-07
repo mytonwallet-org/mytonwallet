@@ -1,20 +1,67 @@
 import type { NavigationTab } from '../global/types';
 
 import { IS_PERPS_SUPPORTED } from '../config';
+import { getUiAddon } from '../addons';
 import { clamp } from './math';
 
-export const DEFAULT_NAVIGATION_TAB_ORDER: NavigationTab[] = (
-  ['wallet', 'market', 'futures', 'agent', 'explore', 'settings'] as const
+const BUILT_IN_TABS: NavigationTab[] = (
+  ['wallet', 'market', 'news', 'futures', 'agent', 'explore', 'settings'] as const
 ).filter((tab) => tab !== 'futures' || IS_PERPS_SUPPORTED);
 
-/** Drops unknown and repeated tabs from a stored order and adds the missing ones in the default order */
-export function resolveNavigationTabOrder(order?: NavigationTab[]): NavigationTab[] {
-  if (!order) return DEFAULT_NAVIGATION_TAB_ORDER;
+/** A tab added after an order was saved goes right after the first of these the order has, as on iOS */
+const NEW_TAB_ANCHORS: Partial<Record<string, NavigationTab[]>> = {
+  news: ['market'],
+};
 
-  const tabs = new Set(order.filter((tab) => DEFAULT_NAVIGATION_TAB_ORDER.includes(tab)));
-  DEFAULT_NAVIGATION_TAB_ORDER.forEach((tab) => tabs.add(tab));
+let availableTabs: NavigationTab[][][] | undefined;
 
-  return Array.from(tabs);
+/** The tabs shown by which of Futures and the addon the backend configuration turns on, built once for stable props */
+function getAvailableTabs() {
+  // Built on first use, as the addon is set after the modules importing this one load
+  if (!availableTabs) {
+    const addon = getUiAddon();
+    let defaultOrder = BUILT_IN_TABS;
+    if (addon) {
+      NEW_TAB_ANCHORS[addon.id] = addon.tab.anchors;
+      const anchor = addon.tab.anchors.find((place) => BUILT_IN_TABS.includes(place));
+      const index = anchor ? BUILT_IN_TABS.indexOf(anchor) + 1 : BUILT_IN_TABS.length;
+      defaultOrder = [...BUILT_IN_TABS.slice(0, index), addon.id, ...BUILT_IN_TABS.slice(index)];
+    }
+    availableTabs = [false, true].map((isFuturesEnabled) => [false, true].map((isAddonEnabled) => (
+      defaultOrder.filter((tab) => (tab !== 'futures' || isFuturesEnabled) && (tab !== addon?.id || isAddonEnabled))
+    )));
+  }
+
+  return availableTabs;
+}
+
+export function getDefaultNavigationTabOrder() {
+  return getAvailableTabs()[1][1];
+}
+
+/**
+ * Drops unknown, hidden and repeated tabs from a stored order and adds the missing ones: a newer tab at its place, the
+ * others at the end in the default order
+ */
+export function resolveNavigationTabOrder(
+  order: NavigationTab[] | undefined, isFuturesEnabled = false, isAddonEnabled = false,
+): NavigationTab[] {
+  const available = getAvailableTabs()[Number(isFuturesEnabled)][Number(isAddonEnabled)];
+  if (!order) return available;
+
+  const result = Array.from(new Set(order.filter((tab) => available.includes(tab))));
+  available.forEach((tab) => {
+    if (result.includes(tab)) return;
+
+    const anchor = NEW_TAB_ANCHORS[tab]?.find((place) => result.includes(place));
+    if (anchor) {
+      result.splice(result.indexOf(anchor) + 1, 0, tab);
+    } else {
+      result.push(tab);
+    }
+  });
+
+  return result;
 }
 
 export function moveNavigationTab(order: NavigationTab[], fromIndex: number, toIndex: number): NavigationTab[] {

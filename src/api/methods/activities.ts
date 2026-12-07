@@ -9,7 +9,9 @@ import type {
 
 import { DEBUG } from '../../config';
 import { throwIfAborted } from '../../util/abortSignal';
-import { getActivityChains, getIsActivityPendingForUser, parseTxId } from '../../util/activities';
+import {
+  getActivityChains, getIsActivityPendingForUser, isSwapRow, parseTxId,
+} from '../../util/activities';
 import {
   areActivitiesSortedAndUnique,
   mergeSortedActivities,
@@ -19,13 +21,12 @@ import { getChainConfig, getOrderedAccountChains } from '../../util/chain';
 import { unique } from '../../util/iteratees';
 import { logDebug, logDebugError } from '../../util/logs';
 import { pause } from '../../util/schedulers';
-import { getChainBySlug } from '../../util/tokens';
+import { getChainByTokenId } from '../../util/tokens';
 import chains from '../chains';
-import { doesAccountHaveChain, fetchStoredAccount } from '../common/accounts';
+import { fetchStoredAccount, getAccountChainWallet } from '../common/accounts';
 import {
   getSwapRowBackendId,
   getSwapRowKeys,
-  isSwapRow,
   normalizeIdentifier,
   preserveActivityStatusProgress,
   reconcileActivityUpdate as projectActivityUpdate,
@@ -42,6 +43,15 @@ import { requireSwapMethods } from './optional';
 export type ActivitySliceResult = {
   activities: ApiActivity[];
   hasMore: boolean;
+  /**
+   * Activities at or before this time can be missing from `activities`, and every newer one is there. A chain's slice
+   * that hit the limit stops at its oldest activity. A shorter one stops just before its oldest activity: some chains
+   * drop entries they cannot show, so a full page of entries can come back short, and its oldest second incomplete.
+   * Unset when no chain returned an activity.
+   */
+  completeAfter?: number;
+  /** Set when a chain's slice failed to load; none of its activities are in `activities` */
+  hasFailedChain?: boolean;
 };
 
 export type ReconcileActivityUpdateResult = Awaited<ReturnType<typeof reconcileActivityUpdate>>;
@@ -58,26 +68,26 @@ const PRE_RENDER_BACKEND_TIMEOUT_MS = 1500;
 export async function fetchPastActivities(
   accountId: string,
   limit: number,
-  tokenSlug?: string,
+  tokenId?: string,
   toTimestamp?: number,
   options?: { signal?: AbortSignal; shouldThrowOnError?: boolean },
 ): Promise<ActivitySliceResult | undefined> {
   const { signal, shouldThrowOnError = false } = options ?? {};
   try {
-    if (tokenSlug) {
-      const { activities: rawActivities, hasMore } = await fetchTokenActivitySlice(
-        accountId, limit, tokenSlug, toTimestamp, signal,
+    if (tokenId) {
+      const { activities: rawActivities, hasMore, completeAfter } = await fetchTokenActivitySlice(
+        accountId, limit, tokenId, toTimestamp, signal,
       );
-      const activities = await swapReplaceActivities(accountId, rawActivities, tokenSlug, undefined, signal);
+      const activities = await swapReplaceActivities(accountId, rawActivities, tokenId, undefined, signal);
 
-      return { activities, hasMore };
+      return { activities, hasMore, completeAfter };
     }
 
     const result = await fetchAllActivitySlice(accountId, limit, toTimestamp, signal);
     return result;
   } catch (err) {
     throwIfAborted(signal);
-    logDebugError('fetchPastActivities', tokenSlug, err);
+    logDebugError('fetchPastActivities', tokenId, err);
     if (shouldThrowOnError) throw err;
     return undefined;
   }
@@ -236,21 +246,21 @@ function uniqueActivitiesById(activities: readonly ApiActivity[]) {
 async function fetchTokenActivitySlice(
   accountId: string,
   limit: number,
-  tokenSlug: string,
+  tokenId: string,
   toTimestamp?: number,
   signal?: AbortSignal,
 ): Promise<ActivitySliceResult> {
-  const chain = getChainBySlug(tokenSlug);
+  const chain = getChainByTokenId(tokenId);
 
   // An account without a wallet in the token's network has no history there, and the network's history loader
   // throws without a wallet
-  if (!doesAccountHaveChain(await fetchStoredAccount(accountId), chain)) {
+  if (!getAccountChainWallet(await fetchStoredAccount(accountId), chain)) {
     return { activities: [], hasMore: false };
   }
 
   return fetchAndCheckActivitySlice(chain, {
     accountId,
-    tokenSlug,
+    tokenId,
     toTimestamp,
     limit,
     ...(signal && { signal }),
@@ -286,12 +296,14 @@ async function fetchAllActivitySlice(
   throwIfAborted(signal);
 
   let firstRejection: Error | undefined;
+  let hasFailedChain: true | undefined;
   const results: ActivitySliceResult[] = settled.map((settledResult, index) => {
     if (settledResult.status === 'fulfilled') {
       return settledResult.value;
     }
     logDebugError(`fetchAllActivitySlice ${deduplicatedChains[index]}`, settledResult.reason);
     firstRejection ??= settledResult.reason;
+    hasFailedChain = true;
     return { activities: [], hasMore: false };
   });
 
@@ -310,8 +322,10 @@ async function fetchAllActivitySlice(
     : mergeSortedActivitiesToMaxTime(...activityLists);
   const activities = await swapReplaceActivities(accountId, rawActivities, undefined, undefined, signal);
   const hasMore = results.some((r) => r.hasMore);
+  const boundaries = results.flatMap(({ completeAfter }) => (completeAfter === undefined ? [] : [completeAfter]));
+  const completeAfter = boundaries.length ? Math.max(...boundaries) : undefined;
 
-  return { activities, hasMore };
+  return { activities, hasMore, completeAfter, hasFailedChain };
 }
 
 export function decryptComment(accountId: string, activity: ApiTransactionActivity, enclaveToken?: string) {
@@ -365,7 +379,7 @@ async function fetchAndCheckActivitySlice(
 
   let activities: ApiActivity[] = [];
 
-  if (shouldFetchCrossChain && chainStandard && !options.tokenSlug) {
+  if (shouldFetchCrossChain && chainStandard && !options.tokenId) {
     activities = await chains[chain].crosschain!.fetchCrossChainActivitySlice(options);
   } else {
     activities = await chains[chain].fetchActivitySlice(options);
@@ -380,10 +394,16 @@ async function fetchAndCheckActivitySlice(
   // A page that hits the limit may cut the last trace (e.g. some swap legs without the rest). The cut trace is
   // trimmed so that the next page loads it whole and the swap summary nets every leg.
   if (options.limit && activities.length === options.limit) {
-    return { activities: trimPageBoundaryTrace(activities), hasMore: true };
+    const trimmed = trimPageBoundaryTrace(activities);
+
+    return { activities: trimmed, hasMore: true, completeAfter: trimmed[trimmed.length - 1].timestamp };
   }
 
-  return { activities, hasMore: false };
+  return {
+    activities,
+    hasMore: false,
+    completeAfter: activities.length ? activities[activities.length - 1].timestamp - 1 : undefined,
+  };
 }
 
 const MAX_TRIMMED_BOUNDARY_ACTIVITIES = 10;

@@ -274,10 +274,10 @@ describe('renderMarkdown', () => {
     const deterministic = renderDeterministicMarkdownTable(markdown);
     const modelAuthored = renderMarkdown(markdown, WITHOUT_LINKS);
 
-    expect(deterministic.html).toContain('<table>');
+    expect(deterministic.html).toContain('<table class="custom-scroll-x">');
     expect(deterministic.html).toContain('<td>Main | **literal** &lt;script&gt;</td>');
     expect(deterministic.html).not.toContain('<script>');
-    expect(modelAuthored.html).toContain('<table>');
+    expect(modelAuthored.html).toContain('<table class="custom-scroll-x">');
     expect(modelAuthored.html).toContain(
       '<td>Main | <strong>literal</strong> &lt;script&gt;</td>',
     );
@@ -291,7 +291,7 @@ describe('renderMarkdown', () => {
       '| <img src=x onerror=alert(1)> | 10 USD |',
     ].join('\n'), WITHOUT_LINKS);
 
-    expect(result.html).not.toContain('<table>');
+    expect(result.html).not.toContain('<table');
     expect(result.html).toContain('&lt;img src=x onerror=alert(1)&gt;');
     expect(result.html).not.toContain('<img ');
   });

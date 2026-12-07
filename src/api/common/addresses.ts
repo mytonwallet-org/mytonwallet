@@ -7,6 +7,7 @@ import { logDebugError } from '../../util/logs';
 import { callBackendGet } from './backend';
 
 let knownAddresses: ApiKnownAddresses = {};
+let isKnownAddressListLoaded = false;
 let scamMarkers: RegExp[] = [];
 let trustedSites = new Set<string>();
 let trustedCollections = new Set<string>();
@@ -51,6 +52,7 @@ export async function tryUpdateKnownAddresses(
     }, {} as Record<string, ApiNftSuperCollection>);
 
     knownAddresses = data.knownAddresses;
+    isKnownAddressListLoaded = true;
     scamMarkers = newScamMarkers;
     trustedSites = newTrustedSites;
     trustedCollections = newTrustedCollections;
@@ -67,6 +69,11 @@ export async function tryUpdateKnownAddresses(
 
 export function getKnownAddresses() {
   return knownAddresses;
+}
+
+/** False until `/known-addresses` answers once in this process; a failed refresh later keeps the last list */
+export function getIsKnownAddressListLoaded() {
+  return isKnownAddressListLoaded;
 }
 
 export async function getNftSuperCollectionsByCollectionAddress() {

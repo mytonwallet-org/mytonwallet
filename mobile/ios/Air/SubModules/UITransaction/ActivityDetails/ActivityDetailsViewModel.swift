@@ -160,7 +160,7 @@ final class ActivityDetailsViewModel {
               transaction.isIncoming,
               let activityNft = transaction.nft,
               let nft = NftStore.getNft(accountId: accountContext.accountId, nftId: activityNft.id)?.nft,
-              nft.isMtwCard else { return nil }
+              nft.isMwCard else { return nil }
         if let ownerAddress = nft.ownerAddress?.nilIfEmpty,
            let accountAddress = accountContext.account.getAddress(chain: nft.chain)?.nilIfEmpty {
             let isOwned = nft.chain.isEvm

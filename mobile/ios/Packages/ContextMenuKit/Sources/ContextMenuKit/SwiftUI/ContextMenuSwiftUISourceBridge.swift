@@ -51,6 +51,14 @@ final class ContextMenuSwiftUISourceBridge: ObservableObject {
         self.presentMenuIfNeeded(triggeredByLongPress: false)
     }
 
+    /// Runs `action` unless the touch is the hold that opened the menu, which stays open once the finger lifts
+    func handlePrimaryAction(_ action: () -> Void) {
+        guard self.presentedSession == nil else {
+            return
+        }
+        action()
+    }
+
     func handleLongPressBegan(at point: CGPoint) {
         guard self.isEnabled else {
             return

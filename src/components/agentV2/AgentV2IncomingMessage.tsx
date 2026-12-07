@@ -24,6 +24,8 @@ import useTimeout from '../../hooks/useTimeout';
 
 import AgentRunActivity from '../agent/AgentRunActivity';
 import AgentFeedbackBadge from './AgentFeedbackBadge';
+import AgentMessageAttachments from './AgentMessageAttachments';
+import AgentMessageAuthor from './AgentMessageAuthor';
 import AgentMessageControls from './AgentMessageControls';
 import { AgentFailureCaption } from './AgentStatusNotice';
 import { AgentV2AssistantText } from './AgentV2Conversation';
@@ -33,6 +35,15 @@ import v2styles from './AgentV2IncomingMessage.module.scss';
 
 interface OwnProps {
   message: AgentMessage;
+  /**
+   * Names the answer's author at the head of its bubble, as Telegram heads a member's message in a group, or over the
+   * buttons or the failure that stand without a bubble
+   */
+  hasAuthor?: boolean;
+  /** The next message of its run follows it, as Telegram merges a sender's messages, so the bubble has no tail */
+  isContinuedInRun?: boolean;
+  /** It follows a message of its run, and the bubble's corner toward it rounds less */
+  isContinuingRun?: boolean;
   contentRef: ElementRef<HTMLDivElement>;
   isDisabled: boolean;
   shouldAnimateTextStreaming: boolean;
@@ -65,6 +76,8 @@ interface OwnProps {
   onTextRevealSessionSettled?: (messageId: number, key: string) => void;
   onTextRevealProgress?: NoneToVoidFunction;
   onTextRevealComplete?: NoneToVoidFunction;
+  /** Opens a picture or a video of an operator's message in the media viewer */
+  onOpenAttachment?: (messageId: number, attachmentId: string) => void;
 }
 
 /** `setTimeout` stores its delay in a 32-bit signed integer. */
@@ -72,6 +85,9 @@ const MAX_TIMEOUT_DELAY = 2 ** 31 - 1;
 
 function AgentV2IncomingMessage({
   message,
+  hasAuthor = false,
+  isContinuedInRun = false,
+  isContinuingRun = false,
   contentRef,
   isDisabled,
   shouldAnimateTextStreaming,
@@ -95,6 +111,7 @@ function AgentV2IncomingMessage({
   onTextRevealSessionSettled,
   onTextRevealProgress,
   onTextRevealComplete,
+  onOpenAttachment,
 }: OwnProps) {
   const {
     id, text, shouldCommitMarkdownTail, isTyping, isStreaming, semanticContent,
@@ -109,12 +126,12 @@ function AgentV2IncomingMessage({
   const incomingText = noticeText ?? text;
   const hasRichContent = Boolean(actions?.length || followups?.length);
   const hasActionButtons = Boolean(actions?.length);
-  const shouldRenderIncomingBubble = Boolean(isTyping || incomingText || message.tableReferences?.length);
+  const { attachments } = message;
+  const shouldRenderIncomingBubble = Boolean(
+    isTyping || incomingText || message.tableReferences?.length || attachments?.length,
+  );
   const isTextRevealActive = textRevealPresentation?.status === 'active' && Boolean(incomingText);
   const areControlsVisible = hasRichContent && !isTextRevealActive;
-  // Suggestions hang from the bubble, which has no tail over them while they show, as on mobile; action buttons keep it
-  const isTailless = areControlsVisible && isLatest && !areFollowupsHeld && Boolean(followups?.length)
-    && !hasActionButtons;
   // Suggestions that arrive while the chat is open grow into place; an answer from the history has them already
   const hadFollowupsAtMountRef = useRef(Boolean(followups?.length));
   const forceUpdate = useForceUpdate();
@@ -156,6 +173,7 @@ function AgentV2IncomingMessage({
         onContextMenu={onContextMenu}
         className={buildClassName(
           styles.wrapper,
+          message.operator && styles.wrapperOperator,
           hasRichContent && styles.wrapperRich,
           hasActionButtons && styles.wrapperRichActions,
           // Action buttons keep the width of the answer, and the failure is centered under them
@@ -163,19 +181,32 @@ function AgentV2IncomingMessage({
           isMenuOpen && styles.wrapperMenuOpen,
         )}
       >
+        {hasAuthor && !shouldRenderIncomingBubble && (hasRichContent || Boolean(captionText)) && (
+          <AgentMessageAuthor operator={message.operator} isWithoutBubble />
+        )}
         {shouldRenderIncomingBubble && (
           <div
             ref={bubbleRef}
             className={buildClassName(
               styles.bubble,
               styles.incoming,
-              message.operator && styles.incomingOperator,
-              isTailless && styles.tailless,
+              message.operator && styles.operator,
+              isContinuedInRun && styles.continuedInRun,
+              isContinuingRun && styles.continuingRun,
               shouldAnimateAppearance && styles.appearing,
             )}
           >
+            {hasAuthor && <AgentMessageAuthor operator={message.operator} />}
+            {Boolean(attachments?.length) && (
+              <AgentMessageAttachments
+                messageId={id}
+                attachments={attachments}
+                hasText={Boolean(incomingText)}
+                onOpen={onOpenAttachment}
+              />
+            )}
             {/* An operator writes plain text, which the agent's Markdown rules would misread */}
-            {message.operator && <span className={styles.operatorText}>{incomingText}</span>}
+            {message.operator && Boolean(incomingText) && <span className={styles.operatorText}>{incomingText}</span>}
             {!isTyping && !message.operator && (
               <AgentV2AssistantText
                 key={getIncomingMessageKey(textRevealPresentation)}

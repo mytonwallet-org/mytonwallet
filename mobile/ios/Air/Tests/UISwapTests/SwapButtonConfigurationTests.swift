@@ -60,11 +60,11 @@ struct SwapButtonConfigurationTests {
 
     @Test
     func `swap title presentation ignores token details that do not change button text`() {
-        let selling = token(slug: "toncoin", symbol: "TON", chain: .ton)
+        let selling = token(tokenId: "ton:native", symbol: "TON", chain: .ton)
         var sellingWithUpdatedPrice = selling
         sellingWithUpdatedPrice.priceUsd = 4.2
         sellingWithUpdatedPrice.percentChange24h = -1.5
-        let buying = token(slug: "tether-usdt", symbol: "USDT", chain: .ton)
+        let buying = token(tokenId: "tether-usdt", symbol: "USDT", chain: .ton)
 
         let first = SwapButtonModel().configuration(for: .waitingForEstimate, sellingToken: selling, buyingToken: buying)
         let second = SwapButtonModel().configuration(for: .waitingForEstimate, sellingToken: sellingWithUpdatedPrice, buyingToken: buying)
@@ -74,9 +74,9 @@ struct SwapButtonConfigurationTests {
 
     @Test
     func `swap title presentation changes when displayed symbol changes`() {
-        let selling = token(slug: "toncoin", symbol: "TON", chain: .ton)
-        let buying = token(slug: "tether-usdt", symbol: "USDT", chain: .ton)
-        let nextBuying = token(slug: "ethereum-eth", symbol: "ETH", chain: .ethereum)
+        let selling = token(tokenId: "ton:native", symbol: "TON", chain: .ton)
+        let buying = token(tokenId: "tether-usdt", symbol: "USDT", chain: .ton)
+        let nextBuying = token(tokenId: "ethereum-eth", symbol: "ETH", chain: .ethereum)
 
         let first = SwapButtonModel().configuration(for: .waitingForEstimate, sellingToken: selling, buyingToken: buying)
         let second = SwapButtonModel().configuration(for: .waitingForEstimate, sellingToken: selling, buyingToken: nextBuying)
@@ -90,9 +90,9 @@ struct SwapButtonConfigurationTests {
     func executeSwapCommand(_ command: SwapCommand) {}
 }
 
-private func token(slug: String, symbol: String, chain: ApiChain, decimals: Int = 9) -> ApiToken {
+private func token(tokenId: String, symbol: String, chain: ApiChain, decimals: Int = 9) -> ApiToken {
     ApiToken(
-        slug: slug,
+        tokenId: tokenId,
         name: symbol,
         symbol: symbol,
         decimals: decimals,

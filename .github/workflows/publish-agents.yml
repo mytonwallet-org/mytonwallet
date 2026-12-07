@@ -1,0 +1,129 @@
+name: Publish the agents package
+
+# Publishes `@mywallet-io/agents`, the runtime of My Wallet for agents, from the public repository, so its npm
+# provenance links each release to source code anyone can read. npm trusts the publish job in the `npm-agents`
+# environment (trusted publishing), so no npm token is stored anywhere. The build job, which installs dependencies and
+# runs their code, cannot publish: only the publish job can request the token, and it runs nothing but npm.
+# Dispatch it on the release tag itself (`gh workflow run publish-agents.yml --ref v26.9.9`): npm provenance names the
+# run's ref and commit, so the build checks out exactly that commit. The `npm-agents` environment admits only `v*` tags.
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build and test
+    if: github.repository == 'mytonwallet-org/mytonwallet'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Check that the run is on a release tag
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          if ! [[ "$REF" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Run this workflow on a release tag such as v26.9.9, not $REF"
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      # No cached `node_modules`: a release installs exactly what the lockfile says
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ vars.NODE_VERSION }}
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check that the tag is this version and that it is not published yet
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::The tag $TAG does not match the version $version"
+            exit 1
+          fi
+          if npm view "@mywallet-io/agents@$version" version > /dev/null 2>&1; then
+            echo "::error::@mywallet-io/agents@$version is already published"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare default translations
+        run: npm run i18n:build:default
+
+      - name: Check types and lint
+        run: npm run check
+
+      - name: Test
+        run: npm test
+
+      - name: Build the package
+        run: npm run headless:package
+
+      # The very tarball that is published next
+      - name: Smoke-test the package
+        env:
+          MYWALLET_SMOKE_AGENTS_DIR: dist-agents
+        run: npm run test:headless:smoke
+
+      - name: Keep the package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: package
+          path: dist-agents/mywallet-io-agents-${{ steps.version.outputs.version }}.tgz
+          if-no-files-found: error
+
+      # The plugins go to the plugins repository in a reviewed pull request; the source maps resolve stack traces
+      - name: Keep the plugins and source maps
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: plugins-and-sourcemaps
+          path: |
+            dist-agents/plugins
+            dist-agents/sourcemaps
+          include-hidden-files: true
+          if-no-files-found: error
+
+  publish:
+    name: Publish @mywallet-io/agents
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: npm-agents
+    permissions:
+      id-token: write
+    steps:
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ vars.NODE_VERSION }}
+
+      # An exact version, since this job can publish. Trusted publishing needs npm 11.5.1 or later
+      - name: Update npm
+        run: npm install --global npm@11.21.3
+
+      - name: Fetch the package
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: package
+
+      # The path starts with `./`: npm reads a bare `folder/file.tgz` as a GitHub repository
+      - name: Publish
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          tarball="./mywallet-io-agents-$VERSION.tgz"
+          test -f "$tarball"
+          npm publish "$tarball" --provenance --access public

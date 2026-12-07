@@ -63,7 +63,7 @@ public final class MintCardVC: WViewController {
         }
         observation = observe { [weak self] in
             guard let self else { return }
-            sheet.configure(cardsInfo: accountContext.config.cardsInfo, token: TokenStore.getToken(slug: MYCOIN_SLUG))
+            sheet.configure(cardsInfo: accountContext.config.cardsInfo, token: TokenStore.getToken(tokenId: MYCOIN_TOKEN_ID))
         }
         for name in [UIApplication.willResignActiveNotification, UIApplication.didBecomeActiveNotification, UIAccessibility.reduceMotionStatusDidChangeNotification, AppStorageHelper.animationsChangedNotification] {
             notifications.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
@@ -99,20 +99,20 @@ public final class MintCardVC: WViewController {
         sheet.setPlaybackActive(false)
     }
 
-    private func upgrade(type: ApiMtwCardType) async {
+    private func upgrade(type: ApiMwCardType) async {
         let account = accountContext.account
         guard account.supportsSend else {
             AppActions.showError(error: DisplayError(text: lang("Read-only account")))
             return
         }
-        guard let mycoin = TokenStore.getToken(slug: MYCOIN_SLUG),
+        guard let mycoin = TokenStore.getToken(tokenId: MYCOIN_TOKEN_ID),
               let request = MintCardMintRequest(cards: accountContext.config.fundableCardsInfo, type: type, token: mycoin)
         else {
             AppActions.showError(error: DisplayError(text: lang("Unexpected error")))
             return
         }
         let amount = request.amount
-        let mycoinBalance = accountContext.balances[MYCOIN_SLUG] ?? 0
+        let mycoinBalance = accountContext.balances[MYCOIN_TOKEN_ID] ?? 0
         if mycoinBalance < amount {
             let missingAmount = amount - mycoinBalance
             let missingAmountWithReserve = missingAmount * SWAP_AMOUNT_RESERVE_MULTIPLIER / 100
@@ -121,8 +121,8 @@ public final class MintCardVC: WViewController {
                 Task {
                     await AppActions.showSwap(
                         accountContext: accountContext,
-                        defaultSellingToken: TONCOIN_SLUG,
-                        defaultBuyingToken: MYCOIN_SLUG,
+                        defaultSellingToken: TONCOIN_TOKEN_ID,
+                        defaultBuyingToken: MYCOIN_TOKEN_ID,
                         defaultSellingAmount: nil,
                         defaultBuyingAmount: buyingAmount,
                         push: nil
@@ -132,7 +132,7 @@ public final class MintCardVC: WViewController {
             return
         }
 
-        let toncoinBalance = accountContext.balances[TONCOIN_SLUG] ?? 0
+        let toncoinBalance = accountContext.balances[TONCOIN_TOKEN_ID] ?? 0
         guard toncoinBalance >= REQUIRED_TON_FOR_MINT_CARD_FEE else {
             showAlert(
                 title: lang("Insufficient Fee"),

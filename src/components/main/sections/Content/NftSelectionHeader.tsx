@@ -8,7 +8,7 @@ import { type IAnchorPosition } from '../../../../global/types';
 
 import {
   selectCurrentAccountState,
-  selectIsCurrentAccountViewMode,
+  selectIsCurrentAccountReadOnly,
 } from '../../../../global/selectors';
 import buildClassName from '../../../../util/buildClassName';
 import captureEscKeyListener from '../../../../util/captureEscKeyListener';
@@ -217,6 +217,6 @@ export default memo(withGlobal((global): StateProps => {
     byAddress,
     currentCollection,
     dnsExpiration,
-    isViewMode: selectIsCurrentAccountViewMode(global),
+    isViewMode: selectIsCurrentAccountReadOnly(global),
   };
 })(NftSelectionHeader));

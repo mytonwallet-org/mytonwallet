@@ -1,8 +1,9 @@
 import type { ApiActivity, ApiSwapActivity } from '../../api/types';
 import type { AccountState, GlobalState } from '../types';
 
-import { getIsActivityPendingForUser, getIsBackendSwapId } from '../../util/activities';
-import { getChainBySlug } from '../../util/tokens';
+import { getIsActivityPendingForUser, getIsBackendSwapId, parseTxId } from '../../util/activities';
+import { unique } from '../../util/iteratees';
+import { getChainByTokenId } from '../../util/tokens';
 import { selectAccountState } from '../selectors';
 
 const CEX_SWAP_REFRESH_CONTEXT_LIMIT = 250;
@@ -19,8 +20,25 @@ export function selectPendingBackendSwapActivities(global: GlobalState, accountI
   });
 }
 
+/**
+ * The swaps to ask the backend about again: the pending rows the store holds, and the swaps of the Futures deposits
+ * still on their way. A deposit names its swap itself, because that swap is hidden and is not kept across a restart.
+ */
+export function getPolledBackendSwapIds(
+  activities: NonNullable<AccountState['activities']>,
+  pendingSwaps: readonly ApiActivity[],
+) {
+  return unique([
+    ...pendingSwaps.map(({ id }) => parseTxId(id).hash),
+    ...Object.values(activities.byId).flatMap((activity) => {
+      const deposit = activity.extra?.perpsDeposit;
+      return deposit?.status === 'pending' && deposit.backendSwapId ? [deposit.backendSwapId] : [];
+    }),
+  ]);
+}
+
 export function getIsCrossChainBackendSwap(activity: ApiSwapActivity) {
-  return getIsBackendSwapId(activity.id) && getChainBySlug(activity.from) !== getChainBySlug(activity.to);
+  return getIsBackendSwapId(activity.id) && getChainByTokenId(activity.from) !== getChainByTokenId(activity.to);
 }
 
 export function selectCexSwapRefreshContextActivities(
@@ -28,7 +46,7 @@ export function selectCexSwapRefreshContextActivities(
   pendingCexSwaps: ApiActivity[],
   extraActivities: ApiActivity[] = [],
 ) {
-  const byId = { ...activities.byId };
+  const { byId } = activities;
   const ids = new Set<string>();
   const context: ApiActivity[] = [];
   const include = (activity: ApiActivity | undefined) => {
@@ -46,6 +64,10 @@ export function selectCexSwapRefreshContextActivities(
       && Boolean(activity.cex) && getIsActivityPendingForUser(activity)),
   ];
   activeCexSwaps.forEach(include);
+  // The swap of a Futures deposit says nothing without the transfer it is matched to
+  Object.values(byId)
+    .filter((activity) => activity.extra?.perpsDeposit?.status === 'pending')
+    .forEach(include);
   // Hidden SDK-owned CEX sources are intentionally absent from some presentation indexes. Keep them in refresh context
   // so a later provider response can issue an authoritative unhide patch.
   Object.values(byId)
@@ -53,12 +75,11 @@ export function selectCexSwapRefreshContextActivities(
     .forEach(include);
   (activities.localActivityIds ?? []).forEach(includeId);
   Object.values(activities.pendingActivityIds ?? {}).forEach((pendingIds) => pendingIds?.forEach(includeId));
-  for (const activity of extraActivities) {
-    byId[activity.id] = activity;
-    include(activity);
-  }
+  // The SDK receives the incoming rows on their own. Here it needs the version the store holds under the same id:
+  // that one knows the chain legs a settled swap summary hides, and the incoming copy may not.
+  for (const activity of extraActivities) include(byId[activity.id] ?? activity);
   (activities.idsMain ?? []).forEach(includeId);
-  Object.values(activities.idsBySlug ?? {}).forEach((slugIds) => slugIds.forEach(includeId));
+  Object.values(activities.idsByTokenId ?? {}).forEach((tokenIdIds) => tokenIdIds.forEach(includeId));
 
   return context;
 }

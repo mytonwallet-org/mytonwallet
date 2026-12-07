@@ -2,6 +2,7 @@ import React, { memo, useEffect, useState } from '../../lib/teact/teact';
 
 import buildClassName from '../../util/buildClassName';
 import buildStyle from '../../util/buildStyle';
+import { preloadedImageUrls } from '../../util/preloadImage';
 import { setCancellableTimeout } from '../../util/schedulers';
 import { getAvatarGradientColors } from './helpers/getAvatarGradientColor';
 import { getAvatarInitials } from './helpers/getAvatarInitials';
@@ -15,6 +16,10 @@ type OwnProps = {
   accountId?: string;
   className?: string;
   imageUrl?: string;
+  /** Takes the place of the gradient that `accountId` or `title` picks */
+  gradientColors?: [string, string];
+  /** Shows nothing while the image loads, so the initials don't flash before it, and shows them if it fails */
+  shouldAwaitImage?: boolean;
 };
 
 type ImageState = {
@@ -25,15 +30,28 @@ type ImageState = {
 
 const IMAGE_RETRY_DELAY_MS = 10000;
 
-const WalletAvatar = ({ title, accountId, className, imageUrl }: OwnProps) => {
-  const [imageState, setImageState] = useState<ImageState>({ status: 'idle', retryKey: 0 });
+// Images that loaded as the 1×1 placeholder of a missing photo in this session. A new avatar tries them again and shows
+// the initials meanwhile.
+const unavailableImageUrls = new Set<string>();
+
+function WalletAvatar({
+  title, accountId, className, imageUrl, gradientColors, shouldAwaitImage = false,
+}: OwnProps) {
+  // An image that has already loaded in this session shows at once, as the browser has it, rather than after a reload
+  const [imageState, setImageState] = useState<ImageState>(() => ({
+    status: getKnownImageStatus(imageUrl),
+    url: imageUrl,
+    retryKey: 0,
+  }));
   const gradientSource = accountId ?? title ?? '';
-  const [startColor, endColor] = getAvatarGradientColors(gradientSource);
+  const [startColor, endColor] = gradientColors ?? getAvatarGradientColors(gradientSource);
   const initials = getAvatarInitials(title);
   const shouldShowImage = Boolean(imageUrl && imageState.url === imageUrl && imageState.status === 'loaded');
   const isCurrentImageUnavailable = imageState.url === imageUrl && imageState.status === 'unavailable';
   const isCurrentImageFailed = imageState.url === imageUrl && imageState.status === 'failed';
   const shouldRenderImage = Boolean(imageUrl && !isCurrentImageUnavailable && !isCurrentImageFailed);
+  const isAwaitingImage = shouldAwaitImage && shouldRenderImage && !shouldShowImage
+    && !unavailableImageUrls.has(imageUrl!);
 
   useEffect(() => {
     setImageState((currentImageState) => {
@@ -90,6 +108,11 @@ const WalletAvatar = ({ title, accountId, className, imageUrl }: OwnProps) => {
 
   function handleImageLoad(img: HTMLImageElement, requestUrl: string, requestRetryKey: number) {
     const nextStatus = img.naturalWidth <= 1 && img.naturalHeight <= 1 ? 'unavailable' : 'loaded';
+    if (nextStatus === 'unavailable') {
+      unavailableImageUrls.add(requestUrl);
+    } else {
+      unavailableImageUrls.delete(requestUrl);
+    }
 
     setImageState((currentImageState) => {
       if (currentImageState.url !== requestUrl || currentImageState.retryKey !== requestRetryKey) {
@@ -112,7 +135,7 @@ const WalletAvatar = ({ title, accountId, className, imageUrl }: OwnProps) => {
 
   return (
     <div
-      className={buildClassName(styles.avatar, className, 'rounded-font')}
+      className={buildClassName(styles.avatar, isAwaitingImage && styles.awaitingImage, className, 'rounded-font')}
       style={buildStyle(`--start-color: ${startColor}; --end-color: ${endColor}`)}
     >
       {shouldRenderImage && (
@@ -127,9 +150,14 @@ const WalletAvatar = ({ title, accountId, className, imageUrl }: OwnProps) => {
           onError={() => handleImageError(imageUrl!, imageState.retryKey)}
         />
       )}
-      {!shouldShowImage && initials}
+      {!shouldShowImage && !isAwaitingImage && initials}
     </div>
   );
-};
+}
 
 export default memo(WalletAvatar);
+
+// `Image` remembers the placeholder of a missing photo too, which is tried again
+function getKnownImageStatus(imageUrl?: string): ImageState['status'] {
+  return imageUrl && preloadedImageUrls.has(imageUrl) && !unavailableImageUrls.has(imageUrl) ? 'loaded' : 'idle';
+}

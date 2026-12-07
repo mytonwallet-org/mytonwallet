@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from '../../../lib/teact/teact';
 
 import type { ApiBaseCurrency, ApiChain, ApiToken } from '../../../api/types';
 import type { Theme } from '../../../global/types';
+import type { OnRampProvider } from '../modals/helpers/onRamp';
 
 import { SELF_UNIVERSAL_HOST_URL, TONCOIN } from '../../../config';
 import { buildAvanchangeUrl } from '../../../util/avanchange';
@@ -13,6 +14,8 @@ interface UseOffRampUrlParams {
   isOpen: boolean;
   // Absent while the surface has no allowed currency to offer; `isOpen` is false in that case
   currency?: ApiBaseCurrency;
+  /** The provider the modal names to the user, so the widget opens the same one */
+  provider?: OnRampProvider;
   chain?: ApiChain;
   address?: string;
   token?: ApiToken;
@@ -32,6 +35,7 @@ interface UseOffRampUrlResult {
 export default function useOffRampUrl({
   isOpen,
   currency,
+  provider,
   chain,
   address,
   token,
@@ -45,9 +49,8 @@ export default function useOffRampUrl({
   const [isLoading, setIsLoading] = useState(true);
   const isOpenRef = useRef(isOpen);
   isOpenRef.current = isOpen;
-  const { slug: tokenSlug, decimals: tokenDecimals } = token || {};
-  // Avanchange sells GRAM, so it only applies on the TON chain regardless of the picked currency
-  const isAvanchange = currency === 'RUB' && chain === 'ton';
+  const { tokenId: tokenId, decimals: tokenDecimals } = token || {};
+  const isAvanchange = provider === 'avanchange';
 
   useEffect(() => {
     if (!isOpen) {
@@ -83,7 +86,7 @@ export default function useOffRampUrl({
   // MoonPay: resolve the off-ramp URL from the backend with the requested or the max transferable amount
   useEffect(() => {
     if (
-      !isOpen || isAvanchange || !currency || !address || !chain || balance === undefined || !tokenSlug || !accountId
+      !isOpen || isAvanchange || !currency || !address || !chain || balance === undefined || !tokenId || !accountId
     ) {
       return undefined;
     }
@@ -94,7 +97,7 @@ export default function useOffRampUrl({
 
     const loadUrl = async () => {
       try {
-        const maxAmount = await resolveOffRampMaxAmount({ accountId, chain, tokenSlug, balance });
+        const maxAmount = await resolveOffRampMaxAmount({ accountId, chain, tokenId, balance });
 
         if (isCancelled || !isOpenRef.current) return;
 
@@ -137,7 +140,7 @@ export default function useOffRampUrl({
     return () => {
       isCancelled = true;
     };
-  }, [accountId, address, appTheme, balance, amount, chain, currency, tokenDecimals, isOpen, isAvanchange, tokenSlug]);
+  }, [accountId, address, appTheme, balance, amount, chain, currency, tokenDecimals, isOpen, isAvanchange, tokenId]);
 
   return { url, error, isLoading };
 }

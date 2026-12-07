@@ -17,12 +17,12 @@ struct TokenSendSelectionTests {
         }
         let selected = TokenSendModel.preferredToken(
             tokens: [tron, solana],
-            balances: [tron.slug: 1_000_000, solana.slug: 1_000_000_000],
+            balances: [tron.tokenId: 1_000_000, solana.tokenId: 1_000_000_000],
             compatibleChains: chains
         )
 
         #expect(chains == [.tron])
-        #expect(selected?.slug == tron.slug)
+        #expect(selected?.tokenId == tron.tokenId)
     }
 
     @Test("Solana recipients include short addresses with leading zero bytes", arguments: [
@@ -49,13 +49,13 @@ struct TokenSendSelectionTests {
         let selected = TokenSendModel.preferredToken(
             tokens: [ton, eth, bnb],
             balances: [
-                ton.slug: 1_000_000_000_000,
-                eth.slug: 100_000_000_000_000_000,
-                bnb.slug: 1_000_000_000_000_000_000,
+                ton.tokenId: 1_000_000_000_000,
+                eth.tokenId: 100_000_000_000_000_000,
+                bnb.tokenId: 1_000_000_000_000_000_000,
             ],
             compatibleChains: chains
         )
-        #expect(selected?.slug == bnb.slug)
+        #expect(selected?.tokenId == bnb.tokenId)
     }
 
     @Test("a token on the same chain can outrank the native token and display order")
@@ -63,15 +63,15 @@ struct TokenSendSelectionTests {
         var eth = ApiChain.ethereum.nativeToken
         eth.priceUsd = 2_000
         let usdt = ApiToken(
-            slug: "ethereum-usdt", name: "Tether", symbol: "USDT",
+            tokenId: "ethereum-usdt", name: "Tether", symbol: "USDT",
             decimals: 6, chain: .ethereum, priceUsd: 1
         )
         let selected = TokenSendModel.preferredToken(
             tokens: [eth, usdt],
-            balances: [eth.slug: 100_000_000_000_000_000, usdt.slug: 500_000_000],
+            balances: [eth.tokenId: 100_000_000_000_000_000, usdt.tokenId: 500_000_000],
             compatibleChains: [.ethereum]
         )
-        #expect(selected?.slug == usdt.slug)
+        #expect(selected?.tokenId == usdt.tokenId)
     }
 
     @Test("unsupported chains are excluded and missing candidates allow fallback")
@@ -80,7 +80,7 @@ struct TokenSendSelectionTests {
         let bnb = ApiChain.bnb.nativeToken
         #expect(TokenSendModel.preferredToken(
             tokens: [bnb, eth], balances: [:], compatibleChains: [.ethereum]
-        )?.slug == eth.slug)
+        )?.tokenId == eth.tokenId)
         #expect(TokenSendModel.preferredToken(
             tokens: [bnb], balances: [:], compatibleChains: [.ethereum]
         ) == nil)

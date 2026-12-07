@@ -18,7 +18,7 @@ const activity = {
 describe('LI.FI activity settlement', () => {
   it('renders an unlisted alternate token from the actual status response', () => {
     expect(getLifiReceivedToken(activity)).toMatchObject({
-      slug: activity.to,
+      tokenId: activity.to,
       symbol: 'USDT',
       chain: 'arbitrum',
       tokenAddress: activity.lifi?.received?.tokenAddress,
@@ -26,7 +26,7 @@ describe('LI.FI activity settlement', () => {
   });
 
   it('prefers the catalogue token when it is known', () => {
-    const known = { slug: activity.to, symbol: 'USDT', chain: 'arbitrum' } as any;
+    const known = { tokenId: activity.to, symbol: 'USDT', chain: 'arbitrum' } as any;
     expect(getLifiReceivedToken(activity, known)).toBe(known);
   });
 

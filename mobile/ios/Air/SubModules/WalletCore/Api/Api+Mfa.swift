@@ -4,6 +4,18 @@ import WalletContext
 private let log = Log("Api+Mfa")
 
 extension Api {
+    public static func fetchMfaRecoveryState(accountId: String) async throws -> ApiMfaRecoveryState {
+        try await bridge.callApi("fetchMfaRecoveryState", accountId, decoding: ApiMfaRecoveryState.self)
+    }
+
+    public static func startOrFinishMfaRecovery(accountId: String, enclaveToken: EnclaveToken, isFinishing: Bool) async throws -> ApiMfaRecoveryState {
+        try await bridge.callApi("startOrFinishMfaRecovery", accountId, enclaveToken, isFinishing, decoding: ApiMfaRecoveryState.self)
+    }
+
+    public static func cancelMfaRecovery(accountId: String, enclaveToken: EnclaveToken) async throws -> ApiMfaRecoveryState {
+        try await bridge.callApi("cancelMfaRecovery", accountId, enclaveToken, decoding: ApiMfaRecoveryState.self)
+    }
+
     public static func fetchMfaRequest(hash: String) async throws -> ApiMfaRequest {
         do {
             return try await bridge.callApi("fetchMfaRequest", hash, decoding: ApiMfaRequest.self)

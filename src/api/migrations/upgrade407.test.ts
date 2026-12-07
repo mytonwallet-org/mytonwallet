@@ -168,22 +168,22 @@ it('retains both network records and their per-account UI data through cache mig
     },
     byAccountId: {
       [PRIMARY_ACCOUNT_ID]: {
-        currentTokenSlug: 'toncoin',
-        activities: { byId: {}, idsBySlug: {} },
+        currentTokenId: 'ton:native',
+        activities: { byId: {}, idsByTokenId: {} },
       },
       [TWIN_ACCOUNT_ID]: {
-        currentTokenSlug: 'toncoin',
-        activities: { byId: { testnetActivity: { id: 'testnetActivity' } }, idsBySlug: {} },
+        currentTokenId: 'ton:native',
+        activities: { byId: { testnetActivity: { id: 'testnetActivity' } }, idsByTokenId: {} },
       },
     },
     settings: {
       ...INITIAL_STATE.settings,
       byAccountId: {
-        [PRIMARY_ACCOUNT_ID]: { pinnedSlugs: ['toncoin'] },
-        [TWIN_ACCOUNT_ID]: { pinnedSlugs: ['toncoin', 'testnet-token'] },
+        [PRIMARY_ACCOUNT_ID]: { pinnedItemIds: ['ton:native'] },
+        [TWIN_ACCOUNT_ID]: { pinnedItemIds: ['ton:native', 'ton:EQD0GKBM8ZbryVk2aESmzfU6b9b_8era_IkvBSELujFZPnc4'] },
       },
     },
-    tokenInfo: { bySlug: {} },
+    tokenInfo: { byTokenId: {} },
     pushNotifications: { enabledAccounts: { [TWIN_ACCOUNT_ID]: { address: 'kQpush' } } },
     currencyRates: INITIAL_STATE.currencyRates,
   }));
@@ -194,8 +194,10 @@ it('retains both network records and their per-account UI data through cache mig
   expect(migrated.currentAccountId).toBe(TWIN_ACCOUNT_ID);
   expect(Object.keys(migrated.accounts!.byId)).toEqual([PRIMARY_ACCOUNT_ID, TWIN_ACCOUNT_ID]);
   expect(migrated.byAccountId).toHaveProperty(TWIN_ACCOUNT_ID);
-  expect(migrated.byAccountId[TWIN_ACCOUNT_ID].currentTokenSlug).toBe('toncoin');
-  expect(migrated.settings.byAccountId[TWIN_ACCOUNT_ID]?.pinnedSlugs).toEqual(['toncoin', 'testnet-token']);
+  expect(migrated.byAccountId[TWIN_ACCOUNT_ID].currentTokenId).toBe('ton:native');
+  expect(migrated.settings.byAccountId[TWIN_ACCOUNT_ID]?.pinnedItemIds).toEqual(
+    ['ton:native', 'ton:EQD0GKBM8ZbryVk2aESmzfU6b9b_8era_IkvBSELujFZPnc4'],
+  );
   expect(migrated.pushNotifications.enabledAccounts).toEqual([TWIN_ACCOUNT_ID]);
 });
 

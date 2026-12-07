@@ -1,6 +1,7 @@
 
 import SwiftUI
 import UIKit
+import UIAgent
 import UIComponents
 import WalletContext
 import WalletCore
@@ -8,6 +9,30 @@ import GRDB
 
 private let log = Log("DebugView")
 
+
+public struct DebugMenuAddon: Sendable {
+    public struct Sample: Sendable {
+        public let title: String
+        public let start: @MainActor @Sendable () -> Void
+
+        public init(title: String, start: @escaping @MainActor @Sendable () -> Void) {
+            self.title = title
+            self.start = start
+        }
+    }
+
+    public let makeTestFlightSection: @MainActor @Sendable () -> AnyView
+    public let operationSamples: [Sample]
+
+    public init(makeTestFlightSection: @escaping @MainActor @Sendable () -> AnyView, operationSamples: [Sample]) {
+        self.makeTestFlightSection = makeTestFlightSection
+        self.operationSamples = operationSamples
+    }
+}
+
+public enum DebugMenuAddons {
+    public static let hooks = AddonHooks<DebugMenuAddon>()
+}
 
 @MainActor func _showDebugView() {
     let vc = UIHostingController(rootView: DebugView(onCreateTonOnlyWallet: {
@@ -32,8 +57,10 @@ struct DebugView: View {
 
     @AppStorage(DebugProductionMode.userDefaultsKey) private var forceProductionMode = false
     @AppStorage(DuoNavigationSettings.userDefaultsKey) private var duoNavigation: DuoNavigationSettings.Placement = .sidebar
+    @AppStorage(ShakeAction.userDefaultsKey) private var shakeAction: ShakeAction = .reportProblem
 #if DEBUG
     @AppStorage("debug_displayLogOverlay") private var displayLogOverlayEnabled = false
+    @AppStorage(DemoBubble.userDefaultsKey) private var showsDemoBubble = false
     @AppStorage(DebugBypassLockscreen.userDefaultsKey) private var bypassLockscreen = false
     @AppStorage(DebugPromotionPreset.userDefaultsKey) private var showAirPromotionPreset = false
     @AppStorage(DebugPromotionPreset.cardMintingUserDefaultsKey) private var showCardMintingPromotionPreset = false
@@ -44,6 +71,8 @@ struct DebugView: View {
 
     @State private var showsClearCachesConfirmation = false
     @State private var isClearingCaches = false
+    @State private var showsDeleteWalletsConfirmation = false
+    @State private var isDeletingWallets = false
     @State private var showsClearCachesError = false
     @State private var recoveryDiagnostics: WalletRecoveryDiagnostics?
     
@@ -67,9 +96,9 @@ struct DebugView: View {
             .navigationTitle(Text("Debug menu"))
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarItems(trailing: Button("", systemImage: "xmark", action: { dismiss() }))
-            .disabled(isClearingCaches)
+            .disabled(isClearingCaches || isDeletingWallets)
         }
-        .interactiveDismissDisabled(isClearingCaches)
+        .interactiveDismissDisabled(isClearingCaches || isDeletingWallets)
         .task {
             recoveryDiagnostics = await WalletRecoveryDiagnostics.collect()
         }
@@ -136,6 +165,16 @@ struct DebugView: View {
         }
 
         Section {
+            Picker("Shake Action", selection: $shakeAction) {
+                // Reporting a problem waits for in-app support
+                let actions = ShakeAction.allCases.filter { $0 != .reportProblem || AgentSupportReport.isAvailable }
+                ForEach(actions, id: \.self) { action in
+                    Text(action.title).tag(action)
+                }
+            }
+        }
+
+        Section {
             NavigationLink {
                 AirDebugPermissionsView()
             } label: {
@@ -172,6 +211,28 @@ struct DebugView: View {
             .header(.purple)
 
         Section {
+            Button(role: .destructive) {
+                showsDeleteWalletsConfirmation = true
+            } label: {
+                if isDeletingWallets {
+                    ProgressView()
+                } else {
+                    Text("Delete All Wallets")
+                }
+            }
+        }
+        .alert("Delete All Wallets?", isPresented: $showsDeleteWalletsConfirmation) {
+            Button(lang("Cancel"), role: .cancel) {}
+            Button("Delete All Wallets", role: .destructive) { deleteAllWallets() }
+        } message: {
+            Text("\(lang("$logout_all_wallets_warning")) \(lang("$all_secret_words_backup_reminder"))".replacingOccurrences(of: "**", with: ""))
+        }
+
+        if PreviewDowngrade.isAvailable {
+            PreviewDowngradeSection()
+        }
+
+        Section {
             Toggle("View as production", isOn: $forceProductionMode)
         } footer: {
             Text("Makes `IS_DEBUG_OR_TESTFLIGHT` return false. Restart the app to apply it to startup-only behavior.")
@@ -197,6 +258,10 @@ struct DebugView: View {
         }
 
         TestFlightConfigDebugSection()
+
+        ForEach(Array(DebugMenuAddons.hooks.all.enumerated()), id: \.offset) { _, addon in
+            addon.makeTestFlightSection()
+        }
 
         if #available(iOS 27.1, *) {
             Section {
@@ -225,6 +290,30 @@ struct DebugView: View {
         }
         .onChange(of: displayLogOverlayEnabled) { isEnabled in
             setDisplayLogOverlayEnabled(isEnabled)
+        }
+
+        // One child of the builder, which takes at most ten before iOS 17
+        Group {
+            Section {
+                Toggle("Demo bubble", isOn: $showsDemoBubble)
+            } footer: {
+                Text("A bubble over every screen that opens the demo menu: Futures states, the end of confirmed actions and long operations on sample data. Drag it anywhere.")
+            }
+            .onChange(of: showsDemoBubble) { isEnabled in
+                DemoBubble.setEnabled(isEnabled)
+            }
+
+            LongOperationsDebugSection()
+
+            FuturesDemoSection()
+
+            Section {
+                NavigationLink("Success animations") {
+                    SuccessToastSamplesView()
+                }
+            } footer: {
+                Text("Plays the end of a confirmed action with sample data, over a sample of its passcode screen. No action runs.")
+            }
         }
 
         Section {
@@ -308,6 +397,23 @@ struct DebugView: View {
     }
 #endif
 
+    private func deleteAllWallets() {
+        guard !isDeletingWallets else { return }
+        isDeletingWallets = true
+        Task { @MainActor in
+            defer { isDeletingWallets = false }
+            do {
+                if PreviewDowngrade.isAvailable, UserDefaults.standard.string(forKey: PreviewDowngrade.preference) != nil {
+                    try PreviewDowngrade.setPhase(nil)
+                }
+                try await AccountStore.resetAccounts()
+                dismiss()
+            } catch {
+                AppActions.showError(error: error)
+            }
+        }
+    }
+
     private func clearCaches() {
         guard !isClearingCaches else { return }
         isClearingCaches = true
@@ -345,6 +451,7 @@ private struct TestFlightConfigDebugSection: View {
     @State private var isLimitedOverride: Bool? = ConfigStore.shared.isLimitedOverride
     @State private var seasonalThemeOverride: ApiUpdate.UpdateConfig.SeasonalTheme? =
         ConfigStore.shared.seasonalThemeOverride
+    @State private var perpsRegionAccessOverride: PerpsRegionAccess? = ConfigStore.shared.perpsRegionAccessOverride
 
     var body: some View {
         Section {
@@ -389,18 +496,32 @@ private struct TestFlightConfigDebugSection: View {
                 }
             }
             .pickerStyle(.navigationLink)
+
+            Picker("Futures Region Override", selection: $perpsRegionAccessOverride) {
+                Text("Disabled")
+                    .tag(Optional<PerpsRegionAccess>.none)
+                ForEach(PerpsRegionAccess.allCases, id: \.self) { access in
+                    Text(access.rawValue)
+                        .tag(Optional(access))
+                }
+            }
+            .pickerStyle(.navigationLink)
         } header: {
             Text("Config")
         }
         .onAppear {
             isLimitedOverride = ConfigStore.shared.isLimitedOverride
             seasonalThemeOverride = ConfigStore.shared.seasonalThemeOverride
+            perpsRegionAccessOverride = ConfigStore.shared.perpsRegionAccessOverride
         }
         .onChange(of: isLimitedOverride) { isLimitedOverride in
             ConfigStore.shared.isLimitedOverride = isLimitedOverride
         }
         .onChange(of: seasonalThemeOverride) { seasonalThemeOverride in
             ConfigStore.shared.seasonalThemeOverride = seasonalThemeOverride
+        }
+        .onChange(of: perpsRegionAccessOverride) { perpsRegionAccessOverride in
+            ConfigStore.shared.perpsRegionAccessOverride = perpsRegionAccessOverride
         }
         .onChange(of: forceMfaEnabled) { _ in
             Task { @MainActor in
@@ -422,6 +543,55 @@ private extension View {
             .offset(y: 8)
     }
 }
+
+#if DEBUG
+/// Sample long operations, for their toasts, banners and Activity marks, in the debug menu and the demo menu
+struct LongOperationsDebugSection: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        Section {
+            ForEach(Array(DebugMenuAddons.hooks.all.flatMap(\.operationSamples).enumerated()), id: \.offset) { _, sample in
+                Button(sample.title) {
+                    dismiss()
+                    sample.start()
+                }
+            }
+            Button("Follow a Futures Deposit and Open") {
+                dismiss()
+                OperationSamples.startPerpsOrder(isClose: false, isFailing: false)
+            }
+            Button("Follow a Futures Deposit and Open that stops") {
+                dismiss()
+                OperationSamples.startPerpsOrder(isClose: false, isFailing: true)
+            }
+            Button("Follow a Futures Close and Withdraw") {
+                dismiss()
+                OperationSamples.startPerpsOrder(isClose: true, isFailing: false)
+            }
+            Button("Leave a Futures order waiting for its deposit") {
+                dismiss()
+                OperationSamples.leavePerpsOrder(.waiting)
+            }
+            Button("Run a Futures order on the latest transfer") {
+                dismiss()
+                OperationSamples.runPerpsOrderOnLatestTransfer(isFailing: false)
+            }
+            Button("Run a Futures order on the latest transfer that stops") {
+                dismiss()
+                OperationSamples.runPerpsOrderOnLatestTransfer(isFailing: true)
+            }
+            Button("Clear sample operations", role: .destructive) {
+                OperationSamples.clear()
+            }
+        } header: {
+            Text("Long operations")
+        } footer: {
+            Text("Sample operations and Futures orders in the app's store, for the toast and the in-progress sections. The SDK doesn't know them, so Finish and Hide fail on them.")
+        }
+    }
+}
+#endif
 
 #if DEBUG && targetEnvironment(simulator)
 private struct WalletsExportSection: View {

@@ -1,7 +1,7 @@
 import type { OnBalancesUpdate } from '../../common/websocket/balanceStream';
-import type { ApiBalanceBySlug, ApiEthenaStakingState, ApiStakingState } from '../../types';
+import type { ApiBalanceByTokenId, ApiEthenaStakingState, ApiStakingState } from '../../types';
 
-import { STAKED_TON_SLUG, TON_TSUSDE, TON_USDE } from '../../../config';
+import { STAKED_TON_TOKEN_ID, TON_TSUSDE, TON_USDE } from '../../../config';
 import { createCallbackManager } from '../../../util/callbacks';
 import Deferred from '../../../util/Deferred';
 import { setIsAppFocused } from '../../../util/focusAwareDelay';
@@ -11,10 +11,11 @@ import { getBackendStakingState, getStakingStates } from './staking';
 
 jest.mock('../../common/cache', () => ({ getStakingCommonCache: jest.fn() }));
 jest.mock('./staking', () => ({ getBackendStakingState: jest.fn(), getStakingStates: jest.fn() }));
+jest.mock('../../methods/perps', () => ({ getPerpsWallet: jest.fn(), perpsGetActivities: jest.fn() }));
 
 const ACCOUNT_ID = '0-ton-mainnet';
 const EMPTY_STATE: ApiEthenaStakingState = {
-  id: 'ethena', type: 'ethena', tokenSlug: TON_USDE.slug, yieldType: 'APY', annualYield: 4,
+  id: 'ethena', type: 'ethena', tokenId: TON_USDE.tokenId, yieldType: 'APY', annualYield: 4,
   balance: 0n, tokenBalance: 0n, unstakeRequestAmount: 0n, pool: 'pool', tsUsdeWalletAddress: 'wallet',
 };
 const ACTIVE_STATES: ApiStakingState[] = [
@@ -37,7 +38,7 @@ const mockGetStakingCommonCache = jest.mocked(getStakingCommonCache);
 
 describe('TON staking polling', () => {
   let stop: NoneToVoidFunction;
-  let balances: ApiBalanceBySlug;
+  let balances: ApiBalanceByTokenId;
   let balanceUpdates: ReturnType<typeof createCallbackManager<OnBalancesUpdate>>;
   let onUpdate: jest.Mock;
 
@@ -173,12 +174,12 @@ describe('TON staking polling', () => {
     expect(mockGetBackendStakingState).toHaveBeenCalledTimes(21);
   });
 
-  it.each([STAKED_TON_SLUG, TON_TSUSDE.slug])('polls immediately when %s arrives', async (slug) => {
+  it.each([STAKED_TON_TOKEN_ID, TON_TSUSDE.tokenId])('polls immediately when %s arrives', async (tokenId) => {
     await start();
     balanceUpdates.runCallbacks({}, 'poll');
     await jest.advanceTimersByTimeAsync(1_000);
     mockGetStakingStates.mockResolvedValue([ACTIVE_STATES[0]]);
-    balances = { [slug]: 1n };
+    balances = { [tokenId]: 1n };
     balanceUpdates.runCallbacks(balances, 'socket');
     await jest.advanceTimersByTimeAsync(0);
     expect(mockGetBackendStakingState).toHaveBeenCalledTimes(2);
@@ -190,12 +191,12 @@ describe('TON staking polling', () => {
 
   it('polls immediately when a staking token balance decreases and ignores unchanged staking balances', async () => {
     await start();
-    balances = { [STAKED_TON_SLUG]: 5n };
+    balances = { [STAKED_TON_TOKEN_ID]: 5n };
     balanceUpdates.runCallbacks(balances, 'poll');
     await jest.advanceTimersByTimeAsync(0);
     mockGetBackendStakingState.mockClear();
 
-    balances = { [STAKED_TON_SLUG]: 2n };
+    balances = { [STAKED_TON_TOKEN_ID]: 2n };
     balanceUpdates.runCallbacks(balances, 'socket');
     await jest.advanceTimersByTimeAsync(0);
     expect(mockGetBackendStakingState).toHaveBeenCalledTimes(1);
@@ -204,14 +205,14 @@ describe('TON staking polling', () => {
     await jest.advanceTimersByTimeAsync(0);
     expect(mockGetBackendStakingState).toHaveBeenCalledTimes(1);
 
-    balances = { ...balances, toncoin: 1n };
+    balances = { ...balances, 'ton:native': 1n };
     balanceUpdates.runCallbacks(balances, 'socket');
     await jest.advanceTimersByTimeAsync(0);
     expect(mockGetBackendStakingState).toHaveBeenCalledTimes(1);
   });
 
   it('does not repeat the initial poll for the first nonzero staking token balance update', async () => {
-    balances = { [STAKED_TON_SLUG]: 5n };
+    balances = { [STAKED_TON_TOKEN_ID]: 5n };
     await start();
 
     balanceUpdates.runCallbacks(balances, 'poll');
@@ -302,7 +303,7 @@ describe('TON staking polling', () => {
     stop();
     expect(balanceUpdates.hasCallbacks()).toBe(false);
     pollStaking(ACCOUNT_ID);
-    balanceUpdates.runCallbacks({ [TON_TSUSDE.slug]: 1n }, 'socket');
+    balanceUpdates.runCallbacks({ [TON_TSUSDE.tokenId]: 1n }, 'socket');
     await jest.advanceTimersByTimeAsync(120_000);
     expect(mockGetBackendStakingState).toHaveBeenCalledTimes(1);
   });

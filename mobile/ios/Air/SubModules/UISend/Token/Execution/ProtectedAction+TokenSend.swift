@@ -1,5 +1,7 @@
 import ProtectedAction
+import UIKit
 import WalletContext
+import WalletCore
 
 extension ProtectedAction
 where HeaderView == TokenSendingHeaderView,
@@ -20,7 +22,8 @@ where HeaderView == TokenSendingHeaderView,
                 header: TokenSendingHeaderView(
                     confirmed: confirmed
                 ),
-                prefersNavigationTitleWithCustomHeader: false
+                prefersNavigationTitleWithCustomHeader: false,
+                successToast: SuccessToast(colors: UIColor.air.blueGradient, title: ActivityDetailsContext.sendConfirmation.displayTitle)
             ),
             completion: .activity(ActivityCompletion(
                 context: .sendConfirmation,

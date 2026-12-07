@@ -29,25 +29,25 @@ const SOL_ADDRESS = '35YT7tt9edJbroEKaC3T3XY4cLNWKtVzmyTEfW8LHPEA';
 const EVM_ADDRESS = '0x742d35Cc6634C0532925a3b844Bc454e4438f44e';
 const BITCOIN_LEGACY_ADDRESS = '1BoatSLRHtKNngkdXEeobR76b53LETtpyT';
 const BITCOIN_SEGWIT_ADDRESS = 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq';
-const TRON_ORDINARY_TOKEN_SLUG = 'tron-ordinary';
-const TON_18_DECIMALS_TOKEN_SLUG = 'ton-18decimals';
+const TRON_ORDINARY_TOKEN_ID = 'tron:TOrdinaryToken';
+const TON_18_DECIMALS_TOKEN_ID = 'ton:EQ18DecimalsToken';
 
 const TOKEN_INFO: Record<string, Partial<ApiTokenWithPrice>> = {
-  [BASE.slug]: { ...BASE, priceUsd: 3000, percentChange24h: 0 },
-  [BITCOIN.slug]: { ...BITCOIN, priceUsd: 60_000, percentChange24h: 0 },
-  [BITCOINCASH.slug]: { ...BITCOINCASH, priceUsd: 400, percentChange24h: 0 },
-  [ETH.slug]: { ...ETH, priceUsd: 3000, percentChange24h: 0 },
-  [TONCOIN.slug]: { ...TONCOIN, priceUsd: 5, percentChange24h: 0 },
-  [TON_USDT_MAINNET.slug]: { ...TON_USDT_MAINNET, priceUsd: 1, percentChange24h: 0 },
-  [TRX.slug]: { ...TRX, priceUsd: 0.1, percentChange24h: 0 },
-  [TRC20_USDT_MAINNET.slug]: { ...TRC20_USDT_MAINNET, priceUsd: 1, percentChange24h: 0 },
-  [SOLANA.slug]: { ...SOLANA, priceUsd: 150, percentChange24h: 0 },
-  [SOLANA_USDT_MAINNET.slug]: { ...SOLANA_USDT_MAINNET, priceUsd: 1, percentChange24h: 0 },
-  [TRON_ORDINARY_TOKEN_SLUG]: {
-    slug: TRON_ORDINARY_TOKEN_SLUG, chain: 'tron', decimals: 6, priceUsd: 1, percentChange24h: 0,
+  [BASE.tokenId]: { ...BASE, priceUsd: 3000, percentChange24h: 0 },
+  [BITCOIN.tokenId]: { ...BITCOIN, priceUsd: 60_000, percentChange24h: 0 },
+  [BITCOINCASH.tokenId]: { ...BITCOINCASH, priceUsd: 400, percentChange24h: 0 },
+  [ETH.tokenId]: { ...ETH, priceUsd: 3000, percentChange24h: 0 },
+  [TONCOIN.tokenId]: { ...TONCOIN, priceUsd: 5, percentChange24h: 0 },
+  [TON_USDT_MAINNET.tokenId]: { ...TON_USDT_MAINNET, priceUsd: 1, percentChange24h: 0 },
+  [TRX.tokenId]: { ...TRX, priceUsd: 0.1, percentChange24h: 0 },
+  [TRC20_USDT_MAINNET.tokenId]: { ...TRC20_USDT_MAINNET, priceUsd: 1, percentChange24h: 0 },
+  [SOLANA.tokenId]: { ...SOLANA, priceUsd: 150, percentChange24h: 0 },
+  [SOLANA_USDT_MAINNET.tokenId]: { ...SOLANA_USDT_MAINNET, priceUsd: 1, percentChange24h: 0 },
+  [TRON_ORDINARY_TOKEN_ID]: {
+    tokenId: TRON_ORDINARY_TOKEN_ID, chain: 'tron', decimals: 6, priceUsd: 1, percentChange24h: 0,
   },
-  [TON_18_DECIMALS_TOKEN_SLUG]: {
-    slug: TON_18_DECIMALS_TOKEN_SLUG, chain: 'ton', decimals: 18, priceUsd: 4000, percentChange24h: 0,
+  [TON_18_DECIMALS_TOKEN_ID]: {
+    tokenId: TON_18_DECIMALS_TOKEN_ID, chain: 'ton', decimals: 18, priceUsd: 4000, percentChange24h: 0,
   },
 };
 
@@ -55,23 +55,23 @@ const TOKEN_INFO: Record<string, Partial<ApiTokenWithPrice>> = {
  * Builds a minimal GlobalState for testing selectTokenMatchingCurrentTransferAddressSlow.
  *
  * The set of chains available in the account is derived automatically from the
- * `chain` field of each token slug present in `balances`.
+ * `chain` field of each token tokenId present in `balances`.
  */
 function buildGlobal(
-  tokenSlug: string,
+  tokenId: string,
   toAddress: string | undefined,
   balances: Record<string, bigint>,
 ): GlobalState {
   const byChain: Record<string, unknown> = {};
-  for (const slug of Object.keys(balances)) {
-    const info = TOKEN_INFO[slug];
+  for (const tokenId of Object.keys(balances)) {
+    const info = TOKEN_INFO[tokenId];
     if (info?.chain) byChain[info.chain] = { address: getChainConfig(info.chain).feeCheckAddress };
   }
 
-  const tokenInfoBySlug = Object.fromEntries(
+  const tokenInfoByTokenId = Object.fromEntries(
     Object.keys(balances)
-      .filter((slug) => slug in TOKEN_INFO)
-      .map((slug) => [slug, TOKEN_INFO[slug]]),
+      .filter((tokenId) => tokenId in TOKEN_INFO)
+      .map((tokenId) => [tokenId, TOKEN_INFO[tokenId]]),
   );
 
   return {
@@ -79,16 +79,16 @@ function buildGlobal(
     currentAccountId: ACCOUNT_ID,
     currentTransfer: {
       ...INITIAL_STATE.currentTransfer,
-      tokenSlug,
+      tokenId,
       toAddress,
     },
     accounts: {
       byId: { [ACCOUNT_ID]: { title: 'Test', type: 'mnemonic', byChain } },
     } as GlobalState['accounts'],
-    tokenInfo: { bySlug: tokenInfoBySlug } as GlobalState['tokenInfo'],
+    tokenInfo: { byTokenId: tokenInfoByTokenId } as GlobalState['tokenInfo'],
     byAccountId: {
       [ACCOUNT_ID]: {
-        balances: { bySlug: balances },
+        balances: { byTokenId: balances },
         nfts: { byAddress: {} },
       } as GlobalState['byAccountId'][string],
     },
@@ -103,191 +103,191 @@ function buildGlobal(
 describe('selectTokenMatchingCurrentTransferAddressSlow', () => {
   describe('no-op conditions', () => {
     it('returns the current token when toAddress is empty', () => {
-      const global = buildGlobal(TONCOIN.slug, undefined, {
-        [TONCOIN.slug]: 1_000_000_000n,
+      const global = buildGlobal(TONCOIN.tokenId, undefined, {
+        [TONCOIN.tokenId]: 1_000_000_000n,
       });
 
-      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(TONCOIN.slug);
+      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(TONCOIN.tokenId);
     });
 
     it('returns the current token when the address belongs to the current chain (TON → TON)', () => {
-      const global = buildGlobal(TONCOIN.slug, TON_ADDRESS, {
-        [TONCOIN.slug]: 1_000_000_000n,
-        [TRX.slug]: 1_000_000n,
+      const global = buildGlobal(TONCOIN.tokenId, TON_ADDRESS, {
+        [TONCOIN.tokenId]: 1_000_000_000n,
+        [TRX.tokenId]: 1_000_000n,
       });
 
-      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(TONCOIN.slug);
+      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(TONCOIN.tokenId);
     });
 
     it('returns the current token when the address belongs to the current chain (TRON → TRON)', () => {
-      const global = buildGlobal(TRX.slug, TRON_ADDRESS, {
-        [TRX.slug]: 1_000_000n,
-        [TONCOIN.slug]: 1_000_000_000n,
+      const global = buildGlobal(TRX.tokenId, TRON_ADDRESS, {
+        [TRX.tokenId]: 1_000_000n,
+        [TONCOIN.tokenId]: 1_000_000_000n,
       });
 
-      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(TRX.slug);
+      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(TRX.tokenId);
     });
 
     it('keeps Base when pasting an address shared with Ethereum', () => {
-      const global = buildGlobal(BASE.slug, EVM_ADDRESS, {
-        [BASE.slug]: 1_000_000_000_000_000_000n,
-        [ETH.slug]: 1_000_000_000_000_000_000n,
+      const global = buildGlobal(BASE.tokenId, EVM_ADDRESS, {
+        [BASE.tokenId]: 1_000_000_000_000_000_000n,
+        [ETH.tokenId]: 1_000_000_000_000_000_000n,
       });
 
-      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(BASE.slug);
+      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(BASE.tokenId);
     });
 
     it('keeps BCH when pasting a legacy address shared with Bitcoin', () => {
-      const global = buildGlobal(BITCOINCASH.slug, BITCOIN_LEGACY_ADDRESS, {
-        [BITCOINCASH.slug]: 100_000_000n,
-        [BITCOIN.slug]: 100_000_000n,
+      const global = buildGlobal(BITCOINCASH.tokenId, BITCOIN_LEGACY_ADDRESS, {
+        [BITCOINCASH.tokenId]: 100_000_000n,
+        [BITCOIN.tokenId]: 100_000_000n,
       });
 
-      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(BITCOINCASH.slug);
+      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(BITCOINCASH.tokenId);
     });
 
     it('keeps Base while entering a shared address prefix', () => {
       // The account has TON because TON is checked first and the start of an EVM address also fits the TON format
-      const global = buildGlobal(BASE.slug, EVM_ADDRESS.slice(0, 8), {
-        [BASE.slug]: 1_000_000_000_000_000_000n,
-        [ETH.slug]: 1_000_000_000_000_000_000n,
-        [TONCOIN.slug]: 1_000_000_000n,
+      const global = buildGlobal(BASE.tokenId, EVM_ADDRESS.slice(0, 8), {
+        [BASE.tokenId]: 1_000_000_000_000_000_000n,
+        [ETH.tokenId]: 1_000_000_000_000_000_000n,
+        [TONCOIN.tokenId]: 1_000_000_000n,
       });
 
-      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(BASE.slug);
+      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(BASE.tokenId);
     });
   });
 
   it('selects BTC from BCH when the address format is exclusive to Bitcoin', () => {
-    const global = buildGlobal(BITCOINCASH.slug, BITCOIN_SEGWIT_ADDRESS, {
-      [BITCOINCASH.slug]: 100_000_000n,
-      [BITCOIN.slug]: 100_000_000n,
+    const global = buildGlobal(BITCOINCASH.tokenId, BITCOIN_SEGWIT_ADDRESS, {
+      [BITCOINCASH.tokenId]: 100_000_000n,
+      [BITCOIN.tokenId]: 100_000_000n,
     });
 
-    expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(BITCOIN.slug);
+    expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(BITCOIN.tokenId);
   });
 
   describe('chain switching from TON', () => {
     it('selects TRX when pasting a TRON address while Toncoin is current', () => {
-      const global = buildGlobal(TONCOIN.slug, TRON_ADDRESS, {
-        [TONCOIN.slug]: 1_000_000_000n,
-        [TRX.slug]: 1_000_000n,
+      const global = buildGlobal(TONCOIN.tokenId, TRON_ADDRESS, {
+        [TONCOIN.tokenId]: 1_000_000_000n,
+        [TRX.tokenId]: 1_000_000n,
       });
 
-      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(TRX.slug);
+      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(TRX.tokenId);
     });
 
     it('selects SOL when pasting a Solana address while Toncoin is current', () => {
-      const global = buildGlobal(TONCOIN.slug, SOL_ADDRESS, {
-        [TONCOIN.slug]: 1_000_000_000n,
-        [SOLANA.slug]: 1_000_000_000n,
+      const global = buildGlobal(TONCOIN.tokenId, SOL_ADDRESS, {
+        [TONCOIN.tokenId]: 1_000_000_000n,
+        [SOLANA.tokenId]: 1_000_000_000n,
       });
 
-      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(SOLANA.slug);
+      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(SOLANA.tokenId);
     });
   });
 
   describe('chain switching from Solana (Bug 1: TRON address overlaps Solana regex)', () => {
     it('selects BTC when a legacy Bitcoin address also matches the Solana format', () => {
-      const global = buildGlobal(SOLANA.slug, BITCOIN_LEGACY_ADDRESS, {
-        [SOLANA.slug]: 1_000_000_000n,
-        [BITCOIN.slug]: 100_000_000n,
+      const global = buildGlobal(SOLANA.tokenId, BITCOIN_LEGACY_ADDRESS, {
+        [SOLANA.tokenId]: 1_000_000_000n,
+        [BITCOIN.tokenId]: 100_000_000n,
       });
 
-      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(BITCOIN.slug);
+      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(BITCOIN.tokenId);
     });
 
     it('selects TRX when pasting a TRON address while SOL is current', () => {
-      const global = buildGlobal(SOLANA.slug, TRON_ADDRESS, {
-        [SOLANA.slug]: 1_000_000_000n,
-        [TRX.slug]: 1_000_000n,
+      const global = buildGlobal(SOLANA.tokenId, TRON_ADDRESS, {
+        [SOLANA.tokenId]: 1_000_000_000n,
+        [TRX.tokenId]: 1_000_000n,
       });
 
-      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(TRX.slug);
+      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(TRX.tokenId);
     });
 
     it('selects Toncoin when pasting a TON address while SOL is current', () => {
-      const global = buildGlobal(SOLANA.slug, TON_ADDRESS, {
-        [SOLANA.slug]: 1_000_000_000n,
-        [TONCOIN.slug]: 1_000_000_000n,
+      const global = buildGlobal(SOLANA.tokenId, TON_ADDRESS, {
+        [SOLANA.tokenId]: 1_000_000_000n,
+        [TONCOIN.tokenId]: 1_000_000_000n,
       });
 
-      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(TONCOIN.slug);
+      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(TONCOIN.tokenId);
     });
   });
 
   describe('native → native token preference', () => {
     it('prefers Toncoin (native) over TON USDT when TRX is current', () => {
-      const global = buildGlobal(TRX.slug, TON_ADDRESS, {
-        [TRX.slug]: 1_000_000n,
-        [TONCOIN.slug]: 100_000_000n,
-        [TON_USDT_MAINNET.slug]: 1_000_000_000n,
+      const global = buildGlobal(TRX.tokenId, TON_ADDRESS, {
+        [TRX.tokenId]: 1_000_000n,
+        [TONCOIN.tokenId]: 100_000_000n,
+        [TON_USDT_MAINNET.tokenId]: 1_000_000_000n,
       });
 
-      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(TONCOIN.slug);
+      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(TONCOIN.tokenId);
     });
 
     it('prefers Toncoin (native) over TON USDT when SOL is current', () => {
-      const global = buildGlobal(SOLANA.slug, TON_ADDRESS, {
-        [SOLANA.slug]: 1_000_000_000n,
-        [TONCOIN.slug]: 100_000_000n,
-        [TON_USDT_MAINNET.slug]: 1_000_000_000n,
+      const global = buildGlobal(SOLANA.tokenId, TON_ADDRESS, {
+        [SOLANA.tokenId]: 1_000_000_000n,
+        [TONCOIN.tokenId]: 100_000_000n,
+        [TON_USDT_MAINNET.tokenId]: 1_000_000_000n,
       });
 
-      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(TONCOIN.slug);
+      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(TONCOIN.tokenId);
     });
 
     it('prefers TRX (native) over TRON USDT when Toncoin is current', () => {
-      const global = buildGlobal(TONCOIN.slug, TRON_ADDRESS, {
-        [TONCOIN.slug]: 1_000_000_000n,
-        [TRX.slug]: 1_000_000n,
-        [TRC20_USDT_MAINNET.slug]: 1_000_000_000n,
+      const global = buildGlobal(TONCOIN.tokenId, TRON_ADDRESS, {
+        [TONCOIN.tokenId]: 1_000_000_000n,
+        [TRX.tokenId]: 1_000_000n,
+        [TRC20_USDT_MAINNET.tokenId]: 1_000_000_000n,
       });
 
-      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(TRX.slug);
+      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(TRX.tokenId);
     });
   });
 
   describe('USDT cross-chain preference (Bug 2)', () => {
     it('prefers TRON USDT over TRX when TON USDT is current', () => {
-      const global = buildGlobal(TON_USDT_MAINNET.slug, TRON_ADDRESS, {
-        [TON_USDT_MAINNET.slug]: 1_000_000n,
-        [TRC20_USDT_MAINNET.slug]: 1_000_000n,
-        [TRX.slug]: 1_000_000_000n,
+      const global = buildGlobal(TON_USDT_MAINNET.tokenId, TRON_ADDRESS, {
+        [TON_USDT_MAINNET.tokenId]: 1_000_000n,
+        [TRC20_USDT_MAINNET.tokenId]: 1_000_000n,
+        [TRX.tokenId]: 1_000_000_000n,
       });
 
-      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(TRC20_USDT_MAINNET.slug);
+      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(TRC20_USDT_MAINNET.tokenId);
     });
 
     it('prefers Solana USDT over SOL when TON USDT is current', () => {
-      const global = buildGlobal(TON_USDT_MAINNET.slug, SOL_ADDRESS, {
-        [TON_USDT_MAINNET.slug]: 1_000_000n,
-        [SOLANA_USDT_MAINNET.slug]: 1_000_000n,
-        [SOLANA.slug]: 1_000_000_000n,
+      const global = buildGlobal(TON_USDT_MAINNET.tokenId, SOL_ADDRESS, {
+        [TON_USDT_MAINNET.tokenId]: 1_000_000n,
+        [SOLANA_USDT_MAINNET.tokenId]: 1_000_000n,
+        [SOLANA.tokenId]: 1_000_000_000n,
       });
 
-      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(SOLANA_USDT_MAINNET.slug);
+      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(SOLANA_USDT_MAINNET.tokenId);
     });
 
     it('falls back to the max-balance token when the target chain has no USDT in the account', () => {
-      const global = buildGlobal(TON_USDT_MAINNET.slug, SOL_ADDRESS, {
-        [TON_USDT_MAINNET.slug]: 1_000_000n,
-        [SOLANA.slug]: 1_000_000_000n,
+      const global = buildGlobal(TON_USDT_MAINNET.tokenId, SOL_ADDRESS, {
+        [TON_USDT_MAINNET.tokenId]: 1_000_000n,
+        [SOLANA.tokenId]: 1_000_000_000n,
       });
 
-      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(SOLANA.slug);
+      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(SOLANA.tokenId);
     });
   });
 
   describe('max-balance fallback', () => {
     it('compares the token values rather than the amounts in the smallest units', () => {
-      const global = buildGlobal(TRON_ORDINARY_TOKEN_SLUG, TON_ADDRESS, {
-        [TRON_ORDINARY_TOKEN_SLUG]: 1_000_000n,
-        [TON_18_DECIMALS_TOKEN_SLUG]: 1_800_000_000_000_000n,
-        [TONCOIN.slug]: 1_000_000_000_000n,
+      const global = buildGlobal(TRON_ORDINARY_TOKEN_ID, TON_ADDRESS, {
+        [TRON_ORDINARY_TOKEN_ID]: 1_000_000n,
+        [TON_18_DECIMALS_TOKEN_ID]: 1_800_000_000_000_000n,
+        [TONCOIN.tokenId]: 1_000_000_000_000n,
       });
 
-      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(TONCOIN.slug);
+      expect(selectTokenMatchingCurrentTransferAddressSlow(global)).toBe(TONCOIN.tokenId);
     });
   });
 });

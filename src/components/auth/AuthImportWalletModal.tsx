@@ -47,6 +47,7 @@ function AuthImportWalletModal({ isOpen }: StateProps) {
       isOpen={isOpen}
       title={lang('Import Wallet')}
       hasCloseButton
+      closeButtonTestId={getTestId('nav_close')}
       forceBottomSheet
 
       contentClassName={styles.importModalContent}

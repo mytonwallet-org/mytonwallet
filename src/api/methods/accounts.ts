@@ -3,6 +3,8 @@ import type { ApiAccountInitialization, ApiActivityTimestamps, ApiChain, OnApiUp
 import { IS_EXTENSION } from '../../config';
 import { getOrderedAccountChains } from '../../util/chain';
 import { logDebugError } from '../../util/logs';
+import { createTaskQueue } from '../../util/schedulers';
+import { getApiAddon } from '../addons';
 import { SOLANA_DERIVATION_PATHS } from '../chains/solana/constants';
 import { TRON_BIP39_PATH } from '../chains/tron/constants';
 import { getUtxoImportPathTemplates, UTXO_COIN_TYPES } from '../chains/utxo/constants';
@@ -63,12 +65,17 @@ function assertInitializationAccount(
   }
 }
 
-export async function activateAccount(
+const activationQueue = createTaskQueue(1);
+
+export const activateAccount = activationQueue.wrap(async (
   accountId: string,
   newestActivityTimestamps: ApiActivityTimestamps = {},
   shouldResetBalances?: boolean,
-) {
+  expectedCurrentAccountId?: string,
+) => {
   const prevAccountId = await getCurrentAccountId();
+  if (expectedCurrentAccountId !== undefined && expectedCurrentAccountId !== prevAccountId) return;
+  if (prevAccountId !== accountId) getApiAddon()?.onAccountSwitch?.();
   const isFirstLogin = !prevAccountId;
 
   // Detached on purpose: activation keeps the behaviour it has for every account, known or not. The check only
@@ -87,7 +94,7 @@ export async function activateAccount(
   }
 
   void setActivePollingAccount(accountId, newestActivityTimestamps, shouldResetBalances);
-}
+});
 
 /**
  * The frontend cache and the worker storage hold the account list independently, with no point where one is
@@ -171,7 +178,8 @@ export async function fetchStoredAccountSummary(accountId: string) {
   };
 }
 
-export async function deactivateAllAccounts() {
+export const deactivateAllAccounts = activationQueue.wrap(async () => {
+  getApiAddon()?.onAccountSwitch?.();
   void setActivePollingAccount(undefined, {});
   await storage.removeItem('currentAccountId');
-}
+});

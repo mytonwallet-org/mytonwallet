@@ -2,11 +2,11 @@ import React, { memo } from '../../../lib/teact/teact';
 import { getActions, withGlobal } from '../../../global';
 
 import type { ApiPerpsMarketAsset } from '../../../api/types';
-import type { PerpsTradeState, PerpsTradeStep } from '../../../global/types';
+import type { PerpsCurrency, PerpsTradeState, PerpsTradeStep } from '../../../global/types';
 import { SwapState } from '../../../global/types';
 
 import { getIsPerpsAccountDisabled } from '../../../global/helpers/perps';
-import { selectPerpsMarketAsset } from '../../../global/selectors';
+import { selectPerpsCurrency, selectPerpsMarketAsset } from '../../../global/selectors';
 import buildClassName from '../../../util/buildClassName';
 import resolveSlideTransitionName from '../../../util/resolveSlideTransitionName';
 
@@ -32,7 +32,8 @@ import styles from './TradeModal.module.scss';
 interface StateProps {
   trade?: PerpsTradeState;
   asset?: ApiPerpsMarketAsset;
-  isSwapOpen: boolean;
+  currency: PerpsCurrency;
+  isFundingModalOpen: boolean;
 }
 
 // Later steps get larger keys, so the slide transition plays forward as the trade goes on
@@ -62,7 +63,9 @@ const SLIDE_BY_STEP: Record<PerpsTradeStep, Slide> = {
   balanceWithdrawalPassword: Slide.Password,
 };
 
-function TradeModal({ trade, asset, isSwapOpen }: StateProps) {
+function TradeModal({
+  trade, asset, currency, isFundingModalOpen,
+}: StateProps) {
   const { cancelPerpsTrade, setPerpsTradeStep, switchPerpsTradeAccount } = getActions();
 
   const handleAccountSelect = useLastCallback((accountId: string) => {
@@ -82,7 +85,7 @@ function TradeModal({ trade, asset, isSwapOpen }: StateProps) {
   const isOpen = Boolean(trade && trade.step !== 'receipt')
     && !(trade?.step === 'balanceWithdrawal' && !trade.balanceWithdrawal)
     && !(trade?.kind === 'close' && !trade.quote)
-    && !isSwapOpen;
+    && !isFundingModalOpen;
   const isReceiptOpen = trade?.step === 'receipt';
   const receiptTrade = useCurrentOrPrev(isReceiptOpen ? trade : undefined, true);
   const { renderingKey } = useModalTransitionKeys(trade ? SLIDE_BY_STEP[trade.step] : Slide.Form, isOpen);
@@ -102,11 +105,18 @@ function TradeModal({ trade, asset, isSwapOpen }: StateProps) {
           />
         );
       case Slide.Review:
-        return <TradeReview isActive={isActive} trade={renderedTrade!} asset={renderedAsset} />;
+        return <TradeReview isActive={isOpen && isActive} trade={renderedTrade!} asset={renderedAsset} />;
       case Slide.Password:
-        return <TradePassword isActive={isActive} trade={renderedTrade!} asset={renderedAsset} />;
+        return (
+          <TradePassword
+            isActive={isOpen && isActive}
+            trade={renderedTrade!}
+            asset={renderedAsset}
+            currency={currency}
+          />
+        );
       case Slide.Progress:
-        return <TradeProgress trade={renderedTrade!} asset={renderedAsset} />;
+        return <TradeProgress trade={renderedTrade!} asset={renderedAsset} currency={currency} />;
       case Slide.Status:
         return <OperationStatus trade={renderedTrade!} asset={renderedAsset} />;
       case Slide.Withdrawal:
@@ -121,7 +131,7 @@ function TradeModal({ trade, asset, isSwapOpen }: StateProps) {
       <Modal isOpen={isOpen} dialogClassName={styles.dialog} onClose={cancelPerpsTrade}>
         <Transition
           name={resolveSlideTransitionName()}
-          className={buildClassName(modalStyles.transition, modalStyles.transition_stableScroll, 'custom-scroll')}
+          className={buildClassName(modalStyles.transition, 'custom-scroll')}
           slideClassName={modalStyles.transitionSlide}
           activeKey={renderingKey}
         >
@@ -141,6 +151,7 @@ export default memo(withGlobal((global): StateProps => {
   return {
     trade,
     asset: trade && selectPerpsMarketAsset(global, trade.assetId),
-    isSwapOpen: global.currentSwap.state !== SwapState.None,
+    currency: selectPerpsCurrency(global),
+    isFundingModalOpen: global.currentSwap.state !== SwapState.None || Boolean(global.isReceiveModalOpen),
   };
 })(TradeModal));

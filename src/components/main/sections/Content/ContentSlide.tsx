@@ -17,7 +17,7 @@ interface OwnProps {
   currentCollection?: ApiNftCollection;
   activeNftKey: number;
   scrollContainerSelector?: string;
-  onClickAsset: (slug: string) => void;
+  onClickAsset: (tokenId: string) => void;
   onStakedTokenClick: NoneToVoidFunction;
   onScroll?: (e: React.UIEvent<HTMLElement>) => void;
 }

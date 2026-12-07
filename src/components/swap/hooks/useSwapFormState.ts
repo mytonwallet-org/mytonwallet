@@ -19,8 +19,8 @@ export default function useSwapFormState(
   swapType: SwapType,
 ) {
   const {
-    tokenInSlug,
-    tokenOutSlug,
+    tokenInId,
+    tokenOutId,
     amountIn,
     amountOut,
     errorType,
@@ -34,23 +34,23 @@ export default function useSwapFormState(
     maxAmountFromBackend,
   } = currentSwap;
 
-  const currentTokenInSlug = tokenInSlug ?? INIT_SWAP_ASSETS.in.slug;
-  const currentTokenOutSlug = tokenOutSlug ?? INIT_SWAP_ASSETS.out.slug;
+  const currentTokenInTokenId = tokenInId ?? INIT_SWAP_ASSETS.in.tokenId;
+  const currentTokenOutTokenId = tokenOutId ?? INIT_SWAP_ASSETS.out.tokenId;
 
   const tokenIn = useMemo(
-    () => tokens?.find((token) => token.slug === currentTokenInSlug),
-    [currentTokenInSlug, tokens],
+    () => tokens?.find((token) => token.tokenId === currentTokenInTokenId),
+    [currentTokenInTokenId, tokens],
   );
   const tokenOut = useMemo(
-    () => tokens?.find((token) => token.slug === currentTokenOutSlug),
-    [currentTokenOutSlug, tokens],
+    () => tokens?.find((token) => token.tokenId === currentTokenOutTokenId),
+    [currentTokenOutTokenId, tokens],
   );
 
   const nativeUserTokenIn = useMemo(
     () => {
-      const nativeTokenInSlug = findNativeToken(tokenIn?.chain)?.slug;
-      if (!nativeTokenInSlug) return undefined;
-      return tokens?.find((token) => token.slug === nativeTokenInSlug);
+      const nativeTokenInTokenId = findNativeToken(tokenIn?.chain)?.tokenId;
+      if (!nativeTokenInTokenId) return undefined;
+      return tokens?.find((token) => token.tokenId === nativeTokenInTokenId);
     },
     [tokenIn?.chain, tokens],
   );
@@ -66,14 +66,14 @@ export default function useSwapFormState(
     () => explainSwapFee({
       swapType,
       route,
-      tokenInSlug,
+      tokenInId,
       networkFee,
       realNetworkFee,
       dieselStatus,
       dieselFee,
       nativeTokenInBalance,
     }),
-    [swapType, route, tokenInSlug, networkFee, realNetworkFee, dieselStatus, dieselFee, nativeTokenInBalance],
+    [swapType, route, tokenInId, networkFee, realNetworkFee, dieselStatus, dieselFee, nativeTokenInBalance],
   );
 
   const maxAmountFromBackendBigint = maxAmountFromBackend && tokenIn
@@ -134,8 +134,8 @@ export default function useSwapFormState(
   const isCrosschain = route === 'cex';
 
   return {
-    currentTokenInSlug,
-    currentTokenOutSlug,
+    currentTokenInTokenId,
+    currentTokenOutTokenId,
     tokenIn,
     tokenOut,
     balanceIn,

@@ -63,11 +63,12 @@ describe('a chat row menu', () => {
     preview: 'How does staking work?',
   };
 
-  async function openMenu(init: MouseEventInit, pointerType?: string) {
+  async function openMenu(init: MouseEventInit, pointerType?: string, isReadOnly?: boolean) {
     TeactDOM.render(
       <AgentThreadListItem
         item={item}
         isUnread={false}
+        isReadOnly={isReadOnly}
         onSelect={jest.fn()}
         onRename={jest.fn()}
         onTogglePin={jest.fn()}
@@ -88,6 +89,13 @@ describe('a chat row menu', () => {
 
     expect(menu?.style.left).toBe('203px');
     expect(menu?.style.top).toBe('154px');
+  });
+
+  it('opens no menu on a row that only opens its chat', async () => {
+    expect(await openMenu({ button: 2, clientX: 200, clientY: 150 })).toBeDefined();
+    TeactDOM.render(undefined, root);
+
+    expect(await openMenu({ button: 2, clientX: 200, clientY: 150 }, undefined, true)).toBeUndefined();
   });
 
   it('hangs from the row rather than the touch after a long press on a touch screen', async () => {

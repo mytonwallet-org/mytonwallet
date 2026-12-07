@@ -122,7 +122,7 @@ describe('fillActivityDetails for a route through native TON', () => {
   });
 
   it('prices the wallet leg below the TON attached to its message', () => {
-    const walletLeg = chainRows.find((row) => row.kind === 'swap' && row.to === TONCOIN.slug)!;
+    const walletLeg = chainRows.find((row) => row.kind === 'swap' && row.to === TONCOIN.tokenId)!;
 
     const detailed = fillActivityDetails(walletLeg, parsedTrace) as ApiSwapActivity;
     const detailedSummary = fillActivityDetails(summary, parsedTrace) as ApiSwapActivity;
@@ -157,7 +157,7 @@ describe('fillActivityDetails for a swap paying TON to the wallet', () => {
   it('keeps the TON both legs pay out as income of the wallet, not as a cost', () => {
     // The wallet attached 0.65 TON to its messages and got 0.6355 of it back next to the 9.8634 TON the trade paid
     // out; the trade cost it the difference plus its own transaction fees
-    expect(legs.map(({ to }) => to)).toEqual([TONCOIN.slug, TONCOIN.slug]);
+    expect(legs.map(({ to }) => to)).toEqual([TONCOIN.tokenId, TONCOIN.tokenId]);
     const realFee = parsedTrace.traceOutputs.reduce((total, output) => total + output.realFee, 0n);
 
     expect(Number(toDecimal(realFee, TONCOIN.decimals))).toBeGreaterThan(0.015);

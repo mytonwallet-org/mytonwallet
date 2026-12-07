@@ -121,7 +121,7 @@ function SwapBlockchain({
     }
 
     const response = await callApi('swapCexValidateAddress', {
-      slug: tokenOut!.slug,
+      tokenId: tokenOut!.tokenId,
       address,
       cexLabel,
     });

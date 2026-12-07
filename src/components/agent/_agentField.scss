@@ -1,0 +1,13 @@
+// The field's round buttons and their inset from its ends, as `FIELD_BUTTON_SIZE` and `FIELD_BUTTON_INSET` in
+// `helpers/agentFieldMetrics.ts`
+$buttonSize: 2.25rem;
+$buttonInset: 0.25rem;
+// As `FIELD_BUTTON_STEP` and `DICTATION_CIRCLE_SIZE`
+$buttonStep: $buttonSize + $buttonInset;
+$dictationCircleSize: 3.375rem;
+// The field's one-line height, with a button and its insets
+$rowHeight: $buttonSize + 2 * $buttonInset;
+// Stop's filled square at the field's buttons' size
+$stopSize: 0.75rem;
+// The space between the field and the edges of the Agent's screen, where the landscape search circle stands too
+$barInset: 1.25rem;

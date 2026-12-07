@@ -6,10 +6,10 @@ import WalletContext
 struct WalletTokenUniquenessTests {
     @Test(arguments: [false, true])
     func `multiple staking positions share one row with their combined balance`(isHidden: Bool) {
-        let walletTon = MTokenBalance(tokenSlug: TONCOIN_SLUG, balance: 7, isStaking: false)
-        let liquidTon = MTokenBalance(tokenSlug: TONCOIN_SLUG, balance: 11, isStaking: true)
-        let nominatorTon = MTokenBalance(tokenSlug: TONCOIN_SLUG, balance: 13, isStaking: true)
-        let stakedMy = MTokenBalance(tokenSlug: MYCOIN_SLUG, balance: 17, isStaking: true)
+        let walletTon = MTokenBalance(tokenId: TONCOIN_TOKEN_ID, balance: 7, isStaking: false)
+        let liquidTon = MTokenBalance(tokenId: TONCOIN_TOKEN_ID, balance: 11, isStaking: true)
+        let nominatorTon = MTokenBalance(tokenId: TONCOIN_TOKEN_ID, balance: 13, isStaking: true)
+        let stakedMy = MTokenBalance(tokenId: MYCOIN_TOKEN_ID, balance: 17, isStaking: true)
         let account = MAccount(
             id: "wallet-token-uniqueness-mainnet",
             title: nil,
@@ -17,8 +17,8 @@ struct WalletTokenUniquenessTests {
             byChain: [.ton: AccountChain(address: "ton-address")]
         )
         var preferences = MAssetsAndActivityData.empty
-        preferences.saveTokenHidden(slug: TONCOIN_SLUG, isStaking: true, isHidden: isHidden)
-        preferences.saveTokenPinning(slug: TONCOIN_SLUG, isStaking: true, isPinned: true)
+        preferences.saveTokenHidden(tokenId: TONCOIN_TOKEN_ID, isStaking: true, isHidden: isHidden)
+        preferences.saveTokenPinning(tokenId: TONCOIN_TOKEN_ID, isStaking: true, isPinned: true)
 
         let presentation = MTokenBalance.presentationForUI(
             walletTokens: [walletTon],
@@ -48,9 +48,9 @@ struct WalletTokenUniquenessTests {
 
     @Test(arguments: [false, true])
     func `repeated token IDs keep the latest value and original order`(isHidden: Bool) {
-        let original = MTokenBalance(tokenSlug: TONCOIN_SLUG, balance: 7, isStaking: false)
-        let other = MTokenBalance(tokenSlug: MYCOIN_SLUG, balance: 11, isStaking: false)
-        let latest = MTokenBalance(tokenSlug: TONCOIN_SLUG, balance: 13, isStaking: false)
+        let original = MTokenBalance(tokenId: TONCOIN_TOKEN_ID, balance: 7, isStaking: false)
+        let other = MTokenBalance(tokenId: MYCOIN_TOKEN_ID, balance: 11, isStaking: false)
+        let latest = MTokenBalance(tokenId: TONCOIN_TOKEN_ID, balance: 13, isStaking: false)
         let balances = [original, other, latest]
 
         let data = MAccountWalletTokensData(

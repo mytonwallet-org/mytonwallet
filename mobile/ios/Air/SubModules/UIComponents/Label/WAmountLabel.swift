@@ -23,6 +23,7 @@ public class WAmountLabel: UILabel {
     private var tokenDecimals: Int? = nil
     private var decimalsCount: Int? = nil
     private var showNegativeSign: Bool = false
+    private var roundHalfUp: Bool = true
 
     private let numberFont: UIFont
     private let decimalsFont: UIFont
@@ -47,9 +48,17 @@ public class WAmountLabel: UILabel {
         updateTheme()
     }
     
-    public func set(amount: BigInt, currency: String = "", tokenDecimals: Int?, decimalsCount: Int?, forcePositiveColor: UIColor? = nil) {
+    public func set(
+        amount: BigInt,
+        currency: String = "",
+        tokenDecimals: Int?,
+        decimalsCount: Int?,
+        roundHalfUp: Bool = true,
+        forcePositiveColor: UIColor? = nil
+    ) {
         self.amount = amount
         self.currency = currency
+        self.roundHalfUp = roundHalfUp
         if let tokenDecimals {
             self.tokenDecimals = tokenDecimals
         }
@@ -64,6 +73,7 @@ public class WAmountLabel: UILabel {
                     currency: String = "",
                     hidePositiveSign: Bool = false,
                     forcePositiveColor: UIColor? = nil) {
+        roundHalfUp = true
         guard let tokenDecimals else {
             self.amount = 0
             self.currency = currency
@@ -90,7 +100,8 @@ public class WAmountLabel: UILabel {
         let components = formatBigIntText(amount,
                                          negativeSign: showNegativeSign,
                                          tokenDecimals: tokenDecimals,
-                                         decimalsCount: decimalsCount)
+                                         decimalsCount: decimalsCount,
+                                         roundHalfUp: roundHalfUp)
             .components(separatedBy: ".")
         let attr = NSMutableAttributedString(string: "\(amount > 0 && !hidePositiveSign ? "+\(signSpace)" : "")\(components[0])", attributes: [
             NSAttributedString.Key.font: numberFont,

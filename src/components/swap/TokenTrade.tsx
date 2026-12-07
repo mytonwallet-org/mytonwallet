@@ -7,13 +7,16 @@ import { SwapInputSource, SwapState, SwapType } from '../../global/types';
 
 import { CURRENCIES } from '../../config';
 import {
+  selectAreProviderTermsAccepted,
   selectCurrentAccount,
   selectCurrentAccountId,
+  selectCurrentCexProviderName,
   selectHasMultipleAccounts,
   selectSwapTokens,
   selectSwapType,
   selectTradeCardCurrencies,
 } from '../../global/selectors';
+import { getAssetAmountFractionDigits } from '../../util/assetPrecision';
 import { bigintMultiplePercent } from '../../util/bigint';
 import buildClassName from '../../util/buildClassName';
 import { calculateTokenPrice } from '../../util/calculatePrice';
@@ -24,7 +27,7 @@ import {
 } from '../../util/formatNumber';
 import { vibrate } from '../../util/haptics';
 import getSwapRate from '../../util/swap/getSwapRate';
-import { getOnRampProvider } from '../main/modals/helpers/onRamp';
+import { getOnRampProvider, RAMP_PROVIDER_NAMES } from '../main/modals/helpers/onRamp';
 
 import useFlag from '../../hooks/useFlag';
 import useLang from '../../hooks/useLang';
@@ -37,9 +40,9 @@ import useTradeAmountField from './hooks/useTradeAmountField';
 import Button from '../ui/Button';
 import FeeLine from '../ui/FeeLine';
 import Modal from '../ui/Modal';
-import CexLegalDescription from './components/CexLegalDescription';
 import SwapHint from './components/SwapHint';
 import SwapSubmitButton from './components/SwapSubmitButton';
+import SwapProviderTermsDialog from './SwapProviderTermsDialog';
 import TokenTradeMenu from './TokenTradeMenu';
 import TokenTradeSlippageModal from './TokenTradeSlippageModal';
 import TradeAmountInput from './TradeAmountInput';
@@ -65,10 +68,11 @@ interface StateProps {
   accountId?: string;
   accountTitle?: string;
   hasMultipleAccounts?: boolean;
+  areProviderTermsAccepted?: boolean;
+  cexProviderName?: string;
 }
 
 const PERCENT_OPTIONS = [25, 50, 100];
-const RAMP_PROVIDER_NAMES = { moonpay: 'MoonPay', avanchange: 'Avanchange' };
 
 function TokenTrade({
   currentSwap,
@@ -89,10 +93,6 @@ function TokenTrade({
     dieselStatus,
     priceImpact,
     slippage,
-    currentCexProviderName,
-    currentCexTermsOfUseUrl,
-    currentCexPrivacyPolicyUrl,
-    currentCexAmlKycPolicyUrl,
     swapHint,
     swapQuoteHint,
     estimateDebugSummary,
@@ -106,6 +106,8 @@ function TokenTrade({
   accountTitle,
   hasMultipleAccounts,
   isActive,
+  areProviderTermsAccepted,
+  cexProviderName,
 }: OwnProps & StateProps) {
   const {
     setTradeAmount,
@@ -118,12 +120,12 @@ function TokenTrade({
     cancelSwap,
     openOnRampWidgetModal,
     openOffRampWidgetModal,
-    showDialog,
   } = getActions();
   const lang = useLang();
 
   const [isSlippageModalOpen, openSlippageModal, closeSlippageModal] = useFlag();
   const [isPriceImpactModalOpen, openPriceImpactModal, closePriceImpactModal] = useFlag();
+  const [isProviderTermsDialogOpen, openProviderTermsDialog, closeProviderTermsDialog] = useFlag();
 
   const isBuy = tradeDirection === 'buy';
   const isCardMode = Boolean(tradeCardCurrency);
@@ -187,7 +189,7 @@ function TokenTrade({
     isActive: isCardMode && !isBuy,
     accountId,
     chain: screenChain,
-    tokenSlug: screenToken?.slug,
+    tokenId: screenToken?.tokenId,
     balance: screenToken?.amount,
   });
 
@@ -242,8 +244,8 @@ function TokenTrade({
 
   // The token to get first becomes the received one. When buying, it is the screen token, and the amount entered
   // for the previous token is cleared.
-  const handleIntermediateHintClick = useLastCallback((tokenSlug: string) => {
-    setSwapTokenOut({ tokenSlug });
+  const handleIntermediateHintClick = useLastCallback((tokenId: string) => {
+    setSwapTokenOut({ tokenId });
 
     if (isBuy) {
       handleClearClick();
@@ -263,20 +265,6 @@ function TokenTrade({
     setSwapScreen({ state: SwapState.SelectAccount });
   });
 
-  const handleProviderInfoClick = useLastCallback(() => {
-    showDialog({
-      title: lang('Cross-chain exchange provided by %provider%', currentCexProviderName!),
-      message: (
-        <CexLegalDescription
-          providerName={currentCexProviderName!}
-          termsOfUseUrl={currentCexTermsOfUseUrl}
-          privacyPolicyUrl={currentCexPrivacyPolicyUrl}
-          amlKycPolicyUrl={currentCexAmlKycPolicyUrl}
-        />
-      ),
-    });
-  });
-
   const proceedToConfirmation = useLastCallback(() => {
     if (swapType === SwapType.CrosschainFromWallet) {
       setSwapCexAddress({ toAddress: '' });
@@ -284,11 +272,6 @@ function TokenTrade({
     } else {
       setSwapScreen({ state: SwapState.Password });
     }
-  });
-
-  const handlePriceImpactConfirm = useLastCallback(() => {
-    closePriceImpactModal();
-    proceedToConfirmation();
   });
 
   let cardErrorText: string | undefined;
@@ -307,6 +290,23 @@ function TokenTrade({
     ? swapQuoteHint : undefined;
   const hint = !isCardMode ? (errorType !== undefined ? swapHint : undefined) ?? quoteHint : undefined;
   const isPriceImpactWarningShown = !isCardMode && !isCrosschain && isPriceImpactError;
+
+  // A new estimate may pick a provider or make the form invalid while the price impact warning is open
+  const continueToConfirmation = useLastCallback(() => {
+    if (!canSubmit) return;
+
+    if (cexProviderName && !areProviderTermsAccepted) {
+      openProviderTermsDialog();
+      return;
+    }
+
+    proceedToConfirmation();
+  });
+
+  const handlePriceImpactConfirm = useLastCallback(() => {
+    closePriceImpactModal();
+    continueToConfirmation();
+  });
 
   const handleSubmit = useLastCallback((e: React.FormEvent | React.UIEvent) => {
     stopEvent(e);
@@ -339,20 +339,31 @@ function TokenTrade({
       return;
     }
 
-    proceedToConfirmation();
+    continueToConfirmation();
+  });
+
+  // An estimate may have made the form invalid while the dialog was open
+  const handleProviderTermsContinue = useLastCallback(() => {
+    closeProviderTermsDialog();
+
+    if (canSubmit) {
+      proceedToConfirmation();
+    }
   });
 
   const exchangeRate = screenToken && (isCardMode
     ? `${screenToken.symbol} ≈ ${formatCurrency(price, currencySymbol, undefined, true)}`
     : buildSwapExchangeRate(tokenIn, tokenOut, amountIn, amountOut));
 
+  const rampProviderName = tradeCardCurrency && screenChain
+    ? RAMP_PROVIDER_NAMES[getOnRampProvider(screenChain, tradeCardCurrency)]
+    : undefined;
   const screenSymbol = screenToken?.symbol ?? '';
   let buttonLabel: string;
-  if (tradeCardCurrency && screenChain) {
-    const provider = RAMP_PROVIDER_NAMES[getOnRampProvider(screenChain, tradeCardCurrency)];
+  if (rampProviderName) {
     buttonLabel = lang(isBuy ? 'Buy %token% via %provider%' : 'Sell %token% via %provider%', {
       token: screenSymbol,
-      provider,
+      provider: rampProviderName,
     }) as string;
   } else {
     buttonLabel = lang(isBuy ? 'Buy %token%' : 'Sell %symbol%', {
@@ -374,11 +385,10 @@ function TokenTrade({
             priceImpact={priceImpact}
             isPriceImpactError={isPriceImpactError}
             minimumReceived={amountOutMin !== undefined && tokenOut
-              ? formatCurrency(amountOutMin, tokenOut.symbol)
+              ? formatCurrency(amountOutMin, tokenOut.symbol, getAssetAmountFractionDigits(tokenOut, amountOutMin))
               : undefined}
             slippage={slippage}
-            providerName={currentCexProviderName}
-            onProviderInfoClick={handleProviderInfoClick}
+            providerName={isCardMode ? rampProviderName : cexProviderName}
             onSlippageClick={openSlippageModal}
           />
         )}
@@ -393,9 +403,14 @@ function TokenTrade({
     const isQuoted = isBuy && !isCardMode && inputSource === SwapInputSource.In && Boolean(tokenAmount);
     const quotedTokenAmount = isQuoted ? amountOut : undefined;
     const isQuoteLoading = isQuoted && Boolean(isEstimating);
+    const screenAmount = quotedTokenAmount ?? tokenAmount ?? '0';
     const text = isTokenUnit
       ? `≈ ${formatCurrency(currencyAmount ?? '0', currencySymbol)}`
-      : formatCurrency(quotedTokenAmount ?? tokenAmount ?? '0', screenSymbol);
+      : formatCurrency(
+        screenAmount,
+        screenSymbol,
+        screenToken ? getAssetAmountFractionDigits(screenToken, screenAmount) : undefined,
+      );
 
     return (
       <button
@@ -431,7 +446,7 @@ function TokenTrade({
   }
 
   function renderFee() {
-    const fee = explainedFee.realFee ?? explainedFee.fullFee;
+    const fee = (hasInsufficientFeeError ? undefined : explainedFee.realFee) ?? explainedFee.fullFee;
     const shouldShow = !isCardMode && Boolean(tokenAmount) && fee && tokenIn;
 
     return (
@@ -570,6 +585,11 @@ function TokenTrade({
           </Button>
         </div>
       </Modal>
+      <SwapProviderTermsDialog
+        isOpen={isProviderTermsDialogOpen}
+        onContinue={handleProviderTermsContinue}
+        onCancel={closeProviderTermsDialog}
+      />
     </>
   );
 }
@@ -589,6 +609,8 @@ export default memo(
         accountId: selectCurrentAccountId(global),
         accountTitle: account?.title,
         hasMultipleAccounts: selectHasMultipleAccounts(global),
+        areProviderTermsAccepted: selectAreProviderTermsAccepted(global),
+        cexProviderName: selectCurrentCexProviderName(global),
       };
     },
     (global, _, stickToFirst) => stickToFirst(selectCurrentAccountId(global)),

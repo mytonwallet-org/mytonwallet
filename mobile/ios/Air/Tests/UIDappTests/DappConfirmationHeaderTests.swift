@@ -10,7 +10,7 @@ struct DappConfirmationHeaderTests {
     @Test
     func tokenTransferUsesPayloadAmountInsteadOfAttachedNativeCurrency() throws {
         let payload = try JSONDecoder().decode(ApiParsedPayload.self, from: Data(
-            #"{"type":"tokens:transfer-non-standard","queryId":"0","amount":"748210000","destination":"recipient","slug":"tether-usdt"}"#.utf8
+            #"{"type":"tokens:transfer-non-standard","queryId":"0","amount":"748210000","destination":"recipient","tokenId":"tether-usdt"}"#.utf8
         ))
         let header = makeHeader(transactions: [transfer(payload: payload)])
         guard case .token(let amount) = try #require(header.assets.first) else {
@@ -18,7 +18,7 @@ struct DappConfirmationHeaderTests {
             return
         }
         #expect(amount.amount == 748_210_000)
-        #expect(amount.token.slug == "tether-usdt")
+        #expect(amount.token.tokenId == "tether-usdt")
     }
 
     @Test
@@ -85,7 +85,7 @@ struct DappConfirmationHeaderTests {
 
     private func swapTransfer() throws -> ApiDappTransfer {
         let payload = try JSONDecoder().decode(ApiParsedPayload.self, from: Data(
-            #"{"type":"dedust:native-swap","queryId":"0","amount":"1000000000","poolAddress":"pool","toSlug":"ton-dust","toToken":{"slug":"ton-dust","name":"Dust","symbol":"DUST","decimals":9,"chain":"ton"},"minimumAmountOut":"2580000000","recipientAddress":"sender","deadline":0}"#.utf8
+            #"{"type":"dedust:native-swap","queryId":"0","amount":"1000000000","poolAddress":"pool","toTokenId":"ton-dust","toToken":{"tokenId":"ton-dust","name":"Dust","symbol":"DUST","decimals":9,"chain":"ton"},"minimumAmountOut":"2580000000","recipientAddress":"sender","deadline":0}"#.utf8
         ))
         var result = transfer(payload: payload)
         result.amount = 1_250_000_000
@@ -95,8 +95,8 @@ struct DappConfirmationHeaderTests {
     private func swapActivities(status: String = "completed") throws -> [ApiActivity] {
         try JSONDecoder().decode([ApiActivity].self, from: Data("""
         [
-          {"id":"swap","kind":"swap","timestamp":0,"from":"toncoin","fromAmount":"1","to":"ton-dust","toAmount":"2.61","status":"\(status)","transactionIds":{}},
-          {"id":"refund","kind":"transaction","timestamp":0,"amount":"230000000","fee":"0","slug":"toncoin","isIncoming":true,"type":"excess","status":"completed"}
+          {"id":"swap","kind":"swap","timestamp":0,"from":"ton:native","fromAmount":"1","to":"ton-dust","toAmount":"2.61","status":"\(status)","transactionIds":{}},
+          {"id":"refund","kind":"transaction","timestamp":0,"amount":"230000000","fee":"0","tokenId":"ton:native","isIncoming":true,"type":"excess","status":"completed"}
         ]
         """.utf8))
     }

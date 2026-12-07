@@ -17,4 +17,8 @@ enum ContextMenuHaptics {
     static func playRowLift() {
         transitionGenerator.impactOccurred(intensity: 1.0)
     }
+
+    static func playSelectionChange() {
+        UISelectionFeedbackGenerator().selectionChanged()
+    }
 }

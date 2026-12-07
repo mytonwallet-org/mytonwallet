@@ -7,7 +7,7 @@ import type {
 } from '../../types';
 import type { ZerionNftTransfer, ZerionTokenTransfer, ZerionTransaction, ZerionTransactionsResponse } from './types';
 
-import { ARBITRUM_USDC_MAINNET, IS_PERPS_ENABLED } from '../../../config';
+import { ARBITRUM_USDC_MAINNET } from '../../../config';
 import { throwIfAborted } from '../../../util/abortSignal';
 import { parseAccountId } from '../../../util/account';
 import { findChainConfig, getChainConfig, getIsSupportedChain } from '../../../util/chain';
@@ -16,13 +16,13 @@ import { fetchJson, isNegativeCacheableStatus } from '../../../util/fetch';
 import { compact } from '../../../util/iteratees';
 import { logDebugError } from '../../../util/logs';
 import { normalizeNftAddress } from '../../../util/nft';
-import { getChainBySlug } from '../../../util/tokens';
+import { getChainByTokenId } from '../../../util/tokens';
 import { fetchEvmWallet } from './util/account';
 import { isUnlimitedEvmAllowance } from './util/allowance';
 import { collectZerionApprovals } from './util/approvals';
 import { getEvmProvider } from './util/client';
 import { updateTokensMetadataByAddress } from './util/metadata';
-import { collectZerionTxTokenAddresses, getZerionFungibleTokenSlug } from './util/tokens';
+import { collectZerionTxTokenAddresses, getZerionFungibleTokenId } from './util/tokens';
 import { untrackableRegistry } from './util/untrackable';
 import { getIsNegVerdictCacheEnabled } from '../../common/cache';
 import { updateActivityMetadata } from '../../common/helpers';
@@ -32,7 +32,7 @@ import {
   PERPS_CCTP_FORWARD_FEE_USDC_BASE_UNITS,
   PERPS_HYPERCORE_BRIDGE_RELAYER,
 } from '../../common/perps';
-import { getTokenBySlug } from '../../common/tokens';
+import { getTokenById } from '../../common/tokens';
 import { SEC } from '../../constants';
 import { ApiServerError } from '../../errors';
 import { PIMLICO_SINGLETON_PAYMASTER_ADDRESS } from './smartAccount/constants';
@@ -43,7 +43,7 @@ export async function fetchActivitySlice(
   chain: EVMChain,
   {
     accountId,
-    tokenSlug,
+    tokenId,
     toTimestamp,
     fromTimestamp,
     limit,
@@ -57,7 +57,7 @@ export async function fetchActivitySlice(
     chain,
     network,
     address,
-    tokenSlug,
+    tokenId,
     toTimestamp,
     fromTimestamp,
     limit,
@@ -72,7 +72,7 @@ export async function getTokenActivitySlice(
   chain: EVMChain,
   network: ApiNetwork,
   address: string,
-  slug?: string,
+  tokenId?: string,
   toTimestamp?: number,
   fromTimestamp?: number,
   limit?: number,
@@ -85,7 +85,7 @@ export async function getTokenActivitySlice(
     chain,
     network,
     address: checksumAddress,
-    slug,
+    tokenId,
     toTimestamp,
     fromTimestamp,
     limit,
@@ -121,7 +121,7 @@ export async function fetchEvmTxs(options: {
   chain: EVMChain;
   network: ApiNetwork;
   address: string;
-  slug?: string;
+  tokenId?: string;
   toTimestamp?: number;
   fromTimestamp?: number;
   limit?: number;
@@ -130,7 +130,7 @@ export async function fetchEvmTxs(options: {
   signal?: AbortSignal;
 }) {
   const {
-    chain, network, address, slug, toTimestamp, fromTimestamp, limit, isCrossChain, hash, signal,
+    chain, network, address, tokenId, toTimestamp, fromTimestamp, limit, isCrossChain, hash, signal,
   } = options;
 
   const isUntrackableGuarded = !signal && getIsNegVerdictCacheEnabled();
@@ -140,10 +140,10 @@ export async function fetchEvmTxs(options: {
     return [];
   }
 
-  const tokenAddress = slug
-    ? (slug === getChainConfig(chain).nativeToken.slug || slug === 'eth')
+  const tokenAddress = tokenId
+    ? (tokenId === getChainConfig(chain).nativeToken.tokenId || tokenId === 'ethereum:native')
       ? undefined
-      : getTokenBySlug(slug)?.tokenAddress
+      : getTokenById(tokenId)?.tokenAddress
     : undefined;
   const zerionChain = getZerionChainByApiChain(chain);
 
@@ -171,7 +171,7 @@ export async function fetchEvmTxs(options: {
     // params rather than the address, so marking here would wrongly freeze a real wallet - e.g.
     // fetchEvmTx() below fetches a user's own outgoing tx by hash with address = the user's own
     // address, and a 400 there must not blank that user's history and balances.
-    const isAddressScopedHistory = !hash && !slug;
+    const isAddressScopedHistory = !hash && !tokenId;
     if (
       isUntrackableGuarded && isAddressScopedHistory
       && err instanceof ApiServerError && isNegativeCacheableStatus(err.statusCode)
@@ -265,14 +265,14 @@ function getZerionTransactionChain(tx: ZerionTransaction) {
 
 export async function fetchCrossChainActivitySlice(options: ApiFetchActivitySliceOptions): Promise<ApiActivity[]> {
   const {
-    accountId, tokenSlug, toTimestamp, fromTimestamp, limit, signal,
+    accountId, tokenId, toTimestamp, fromTimestamp, limit, signal,
   } = options;
 
   const { network } = parseAccountId(accountId);
   const { address } = await fetchEvmWallet(accountId, 'ethereum');
 
   const { activities } = await getTokenActivitySlice(
-    'ethereum', network, address, tokenSlug, toTimestamp, fromTimestamp, limit, true, signal,
+    'ethereum', network, address, tokenId, toTimestamp, fromTimestamp, limit, true, signal,
   );
 
   return activities;
@@ -291,7 +291,7 @@ function transformUnknownTx(
     fromAddress: normalizeAddress(tx.attributes.sent_from),
     toAddress: normalizeAddress(tx.attributes.sent_to),
     amount: 0n,
-    slug: getChainConfig(chain).nativeToken.slug,
+    tokenId: getChainConfig(chain).nativeToken.tokenId,
     isIncoming: tx.attributes.sent_from !== address,
     normalizedAddress: normalizeAddress(address),
     fee: BigInt(tx.attributes.fee.quantity.int),
@@ -319,9 +319,9 @@ function transformEvmApproval(
     return undefined;
   }
 
-  const slug = getZerionFungibleTokenSlug(chain, zerionChain, approval.fungibleInfo);
+  const tokenId = getZerionFungibleTokenId(chain, zerionChain, approval.fungibleInfo);
 
-  if (!slug) {
+  if (!tokenId) {
     return undefined;
   }
 
@@ -334,7 +334,7 @@ function transformEvmApproval(
     toAddress: approval.spenderAddress,
     // The allowance the transaction sets, not a transfer, so it keeps its sign in both directions
     amount: approval.amount,
-    slug,
+    tokenId,
     isIncoming: normalizeAddress(tx.attributes.sent_from) !== address,
     normalizedAddress: normalizeAddress(address),
     fee: BigInt(tx.attributes.fee.quantity.int),
@@ -375,16 +375,16 @@ function transformEvmSwap(
     return transformUnknownTx(chain, tx, address);
   }
 
-  const inTokenSlug = getZerionFungibleTokenSlug(chain, zerionChain, inAsset.fungible_info);
-  const outTokenSlug = getZerionFungibleTokenSlug(chain, zerionChain, outAsset.fungible_info);
+  const inTokenId = getZerionFungibleTokenId(chain, zerionChain, inAsset.fungible_info);
+  const outTokenId = getZerionFungibleTokenId(chain, zerionChain, outAsset.fungible_info);
 
-  const inToken = inTokenSlug === nativeToken.slug
+  const inToken = inTokenId === nativeToken.tokenId
     ? nativeToken
-    : inTokenSlug ? getTokenBySlug(inTokenSlug) : undefined;
+    : inTokenId ? getTokenById(inTokenId) : undefined;
 
-  const outToken = outTokenSlug === nativeToken.slug
+  const outToken = outTokenId === nativeToken.tokenId
     ? nativeToken
-    : outTokenSlug ? getTokenBySlug(outTokenSlug) : undefined;
+    : outTokenId ? getTokenById(outTokenId) : undefined;
 
   if (!inToken || !outToken) {
     return transformUnknownTx(chain, tx, address);
@@ -396,9 +396,9 @@ function transformEvmSwap(
     comment: undefined,
     fromAddress: normalizeAddress(address),
     timestamp: new Date(tx.attributes.mined_at).getTime(),
-    from: outToken.slug,
+    from: outToken.tokenId,
     fromAmount: toDecimal(BigInt(outAsset.quantity.int || 0), outToken.decimals),
-    to: inToken.slug,
+    to: inToken.tokenId,
     toAmount: toDecimal(BigInt(inAsset.quantity.int || 0), inToken.decimals),
     networkFee: toDecimal(BigInt(tx.attributes.fee.quantity.int), nativeToken.decimals),
     swapFee: '0',
@@ -416,8 +416,8 @@ function transformEvmTransfer(
   transfer: ZerionTokenTransfer,
   address: string,
 ): ApiActivity {
-  const slug = getZerionFungibleTokenSlug(chain, getZerionChainByApiChain(chain), transfer.fungible_info);
-  if (!slug) {
+  const tokenId = getZerionFungibleTokenId(chain, getZerionChainByApiChain(chain), transfer.fungible_info);
+  if (!tokenId) {
     return transformUnknownTx(chain, tx, address);
   }
 
@@ -431,7 +431,7 @@ function transformEvmTransfer(
     fromAddress: normalizeAddress(transfer.sender),
     toAddress: normalizeAddress(transfer.recipient),
     amount: isIncoming ? BigInt(transfer.quantity.int) : -BigInt(transfer.quantity.int),
-    slug,
+    tokenId,
     isIncoming,
     normalizedAddress: normalizeAddress(address),
     fee: BigInt(tx.attributes.fee.quantity.int),
@@ -474,16 +474,16 @@ function transformEvmTokenMint(
     return undefined;
   }
 
-  const slug = getZerionFungibleTokenSlug(
+  const tokenId = getZerionFungibleTokenId(
     chain,
     getZerionChainByApiChain(chain),
     mintedTransfer.fungible_info,
   );
-  if (!slug) {
+  if (!tokenId) {
     return undefined;
   }
 
-  const type = getEvmMintTransactionType(slug);
+  const type = getEvmMintTransactionType(tokenId);
   const relayerAddress = normalizeAddress(PERPS_HYPERCORE_BRIDGE_RELAYER);
 
   return updateActivityMetadata({
@@ -494,7 +494,7 @@ function transformEvmTokenMint(
     fromAddress: normalizeAddress(tx.attributes.sent_from),
     toAddress: normalizeAddress(mintedTransfer.recipient),
     amount: BigInt(mintedTransfer.quantity.int),
-    slug,
+    tokenId,
     isIncoming: true,
     normalizedAddress: type === 'perps_withdraw' ? relayerAddress : normalizeAddress(address),
     fee: BigInt(tx.attributes.fee.quantity.int),
@@ -505,8 +505,8 @@ function transformEvmTokenMint(
 }
 
 // TODO: make moere reliable detection of perps withdraws
-function getEvmMintTransactionType(slug: string): ApiTransactionType {
-  if (IS_PERPS_ENABLED && slug === ARBITRUM_USDC_MAINNET.slug) {
+function getEvmMintTransactionType(tokenId: string): ApiTransactionType {
+  if (tokenId === ARBITRUM_USDC_MAINNET.tokenId) {
     return 'perps_withdraw';
   }
 
@@ -543,8 +543,8 @@ function transformEvmPerpsDeposit(
       continue;
     }
 
-    const slug = getZerionFungibleTokenSlug(chain, zerionChain, transfer.fungible_info);
-    if (slug !== ARBITRUM_USDC_MAINNET.slug) {
+    const tokenId = getZerionFungibleTokenId(chain, zerionChain, transfer.fungible_info);
+    if (tokenId !== ARBITRUM_USDC_MAINNET.tokenId) {
       continue;
     }
 
@@ -565,7 +565,7 @@ function transformEvmPerpsDeposit(
     fromAddress: normalizeAddress(address),
     toAddress: bridgeAddress,
     amount: -depositAmount,
-    slug: ARBITRUM_USDC_MAINNET.slug,
+    tokenId: ARBITRUM_USDC_MAINNET.tokenId,
     isIncoming: false,
     normalizedAddress: bridgeAddress,
     fee: BigInt(tx.attributes.fee.quantity.int),
@@ -577,6 +577,15 @@ function transformEvmPerpsDeposit(
 
 /** The paymaster's send act. Its transfer is the token fee of a gasless operation. */
 function findPimlicoFeeAct(tx: ZerionTransaction) {
+  // In caseof delegation, thee paymaster is not set inZerion object, so skip this check
+  if (tx.attributes.delegations) {
+    return tx.attributes.acts.find((act) =>
+      act.type === 'send'
+      && act.sent_from
+      && normalizeAddress(act.sent_from) === normalizeAddress(PIMLICO_SINGLETON_PAYMASTER_ADDRESS),
+    );
+  }
+
   const paymaster = tx.attributes.paymaster;
 
   if (!paymaster || normalizeAddress(paymaster) !== normalizeAddress(PIMLICO_SINGLETON_PAYMASTER_ADDRESS)) {
@@ -605,6 +614,7 @@ function transformEvmGaslessSwap(
   }
 
   const feeAct = findPimlicoFeeAct(tx);
+
   if (!feeAct) {
     return undefined;
   }
@@ -618,11 +628,11 @@ function transformEvmGaslessSwap(
   }
 
   const zerionChain = getZerionChainByApiChain(chain);
-  const feeSlug = getZerionFungibleTokenSlug(chain, zerionChain, feeTransfer.fungible_info);
+  const feeTokenId = getZerionFungibleTokenId(chain, zerionChain, feeTransfer.fungible_info);
   const nativeToken = getChainConfig(chain).nativeToken;
-  const feeToken = feeSlug === nativeToken.slug ? nativeToken : feeSlug ? getTokenBySlug(feeSlug) : undefined;
+  const feeToken = feeTokenId === nativeToken.tokenId ? nativeToken : feeTokenId ? getTokenById(feeTokenId) : undefined;
 
-  if (!feeToken || feeToken.slug !== activity.from) {
+  if (!feeToken || feeToken.tokenId !== activity.from) {
     return undefined;
   }
 
@@ -683,10 +693,10 @@ function transformEvmGaslessTransfer(
   }
 
   const zerionChain = getZerionChainByApiChain(chain);
-  const slug = getZerionFungibleTokenSlug(chain, zerionChain, transfer.fungible_info);
-  const feeSlug = getZerionFungibleTokenSlug(chain, zerionChain, feeTransfer.fungible_info);
+  const tokenId = getZerionFungibleTokenId(chain, zerionChain, transfer.fungible_info);
+  const feeTokenId = getZerionFungibleTokenId(chain, zerionChain, feeTransfer.fungible_info);
 
-  if (!slug || slug !== feeSlug) {
+  if (!tokenId || tokenId !== feeTokenId) {
     return undefined;
   }
 
@@ -709,7 +719,7 @@ function transformEvmGaslessTransfer(
     fromAddress: normalizeAddress(transfer.sender),
     toAddress: normalizeAddress(transfer.recipient),
     amount: isIncoming ? BigInt(transfer.quantity.int) : -BigInt(transfer.quantity.int),
-    slug,
+    tokenId,
     isIncoming,
     normalizedAddress: normalizeAddress(address),
     fee: hasPaidFee ? BigInt(feeTransfer.quantity.int) : 0n,
@@ -735,7 +745,7 @@ function transformEvmNftTransfer(
     fromAddress: normalizeAddress(transfer.sender),
     toAddress: normalizeAddress(transfer.recipient),
     amount: 0n,
-    slug: getChainConfig(chain).nativeToken.slug,
+    tokenId: getChainConfig(chain).nativeToken.tokenId,
     isIncoming: transfer.direction === 'in',
     normalizedAddress: normalizeAddress(address),
     fee: BigInt(tx.attributes.fee.quantity.int),
@@ -775,7 +785,7 @@ export function transformEvmTxToUnified(
     return tokenMint;
   }
 
-  const perpsDeposit = IS_PERPS_ENABLED ? transformEvmPerpsDeposit(chain, tx, address) : undefined;
+  const perpsDeposit = transformEvmPerpsDeposit(chain, tx, address);
   if (perpsDeposit) {
     return perpsDeposit;
   }
@@ -866,8 +876,8 @@ function getEvmSwapChain(activity: ApiActivity & { kind: 'swap' }): EVMChain | u
   const candidates = [
     activity.transactionIds.outgoing?.chain,
     activity.transactionIds.incoming?.chain,
-    getChainBySlug(activity.from),
-    getChainBySlug(activity.to),
+    getChainByTokenId(activity.from),
+    getChainByTokenId(activity.to),
   ];
 
   return candidates.find((chain): chain is EVMChain => findChainConfig(chain)?.chainStandard === 'ethereum');

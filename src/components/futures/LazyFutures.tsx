@@ -4,6 +4,9 @@ import { loadChunk } from './helpers/loadChunk';
 
 import useChunk from '../../hooks/useChunk';
 
+import Transition from '../ui/Transition';
+import HomeSkeleton from './HomeSkeleton';
+
 import styles from './Futures.module.scss';
 
 interface OwnProps {
@@ -13,10 +16,11 @@ interface OwnProps {
 function LazyFutures({ isActive }: OwnProps) {
   const chunk = useChunk(loadChunk, true);
 
-  // The section is a slide of a transition, so it needs an element while the chunk loads
-  if (!chunk) return <div className={styles.root} />;
-
-  return <chunk.Futures isActive={isActive} />;
+  return (
+    <Transition name="semiFade" activeKey={chunk ? 1 : 0} shouldCleanup className={styles.root}>
+      {chunk ? <chunk.Futures isActive={isActive} /> : <HomeSkeleton />}
+    </Transition>
+  );
 }
 
 export default memo(LazyFutures);

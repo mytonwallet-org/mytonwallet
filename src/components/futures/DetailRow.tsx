@@ -34,7 +34,7 @@ function DetailRow({
         )}
       </span>
       <span className={buildClassName(styles.value, valueClassName)}>
-        {prevValue !== undefined ? (
+        {prevValue !== undefined && prevValue !== value ? (
           <span className={styles.change}>
             <span className={styles.prevValue}>{prevValue}</span>
             <span className={styles.arrow}>→</span>

@@ -305,7 +305,7 @@ struct MyWalletRow: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
 
-            MtwCardAddressLine(addressLine: accountContext.topAddressLine, style: .search, gradient: nil)
+            MwCardAddressLine(addressLine: accountContext.topAddressLine, style: .search, gradient: nil)
                 .foregroundStyle(Color.air.secondaryLabel)
                 .lineLimit(1)
         }

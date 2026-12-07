@@ -14,5 +14,6 @@ struct AirWidgetBundle: WidgetBundle {
         TokenWithChartWidget()
         TokenWidget()
         ActionsWidget()
+        OperationActivityWidget()
     }
 }

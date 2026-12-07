@@ -23,7 +23,8 @@ import {
   DEFAULT_PRICE_CURRENCY,
   DEFAULT_SLIPPAGE_VALUE,
   DEFAULT_STAKING_STATE,
-  DEFAULT_TRANSFER_TOKEN_SLUG,
+  DEFAULT_TOKEN_CHANGE_THRESHOLD,
+  DEFAULT_TRANSFER_TOKEN_ID,
   INIT_SWAP_ASSETS,
   IS_EXPLORER,
   SWAP_API_VERSION,
@@ -33,7 +34,7 @@ import { getTokenInfo } from '../util/chain';
 import { buildCollectionByKey, mapValues } from '../util/iteratees';
 import { USER_AGENT_LANG_CODE } from '../util/windowEnvironment';
 
-export const STATE_VERSION = 67;
+export const STATE_VERSION = 68;
 
 export const INITIAL_STATE: GlobalState = {
   appState: IS_EXPLORER ? AppState.Main : AppState.Auth,
@@ -53,7 +54,7 @@ export const INITIAL_STATE: GlobalState = {
 
   currentTransfer: {
     state: TransferState.None,
-    tokenSlug: DEFAULT_TRANSFER_TOKEN_SLUG,
+    tokenId: DEFAULT_TRANSFER_TOKEN_ID,
   },
 
   currentDomainRenewal: {
@@ -88,22 +89,22 @@ export const INITIAL_STATE: GlobalState = {
   stakingDefault: DEFAULT_STAKING_STATE,
 
   tokenInfo: {
-    bySlug: getTokenInfo(),
+    byTokenId: getTokenInfo(),
   },
 
   swapTokenInfo: {
-    bySlug: buildCollectionByKey(Object.values(INIT_SWAP_ASSETS), 'slug'),
+    byTokenId: buildCollectionByKey(Object.values(INIT_SWAP_ASSETS), 'tokenId'),
   },
 
   swapVersion: SWAP_API_VERSION,
 
   tokenPriceHistory: {
-    bySlug: {},
-    restoredBySlug: {},
+    byTokenId: {},
+    restoredByTokenId: {},
   },
 
   tokenDetails: {
-    bySlug: {},
+    byTokenId: {},
   },
 
   settings: {
@@ -118,6 +119,7 @@ export const INITIAL_STATE: GlobalState = {
     langSource: 'system',
     byAccountId: {},
     areTokensWithNoCostHidden: true,
+    tokenChangeThreshold: DEFAULT_TOKEN_CHANGE_THRESHOLD,
     autolockValue: DEFAULT_AUTOLOCK_OPTION,
     isAutoConfirmEnabled: true,
     baseCurrency: DEFAULT_PRICE_CURRENCY,

@@ -6,7 +6,7 @@ import type { Account, UserSwapToken } from '../../global/types';
 import { CEX_WAITING_DEADLINE } from '../../config';
 import buildClassName from '../../util/buildClassName';
 import { getChainTitle, getIsSupportedChain } from '../../util/chain';
-import { formatCurrencyExtended } from '../../util/formatNumber';
+import { formatCurrencyExact } from '../../util/formatNumber';
 import { getCexExternalExchangeId } from '../../util/swap/cex';
 import getChainNetworkName from '../../util/swap/getChainNetworkName';
 import { getIsInternalSwap } from '../../util/swap/getSwapType';
@@ -119,16 +119,17 @@ function SwapWaitTokens({
           <span className={styles.cexImportantRed}>
             {lang('The time for sending coins is over.')}
           </span>
-          <CexSupportText cex={cex} classNames={cexSupportClassNames} />
-          {externalExchangeId && (
-            <InteractiveTextField
-              text={externalExchangeId}
-              copyNotification={lang('External Exchange ID Copied')}
-              noSavedAddress
-              noExplorer
-              className={styles.cexTextField}
-            />
-          )}
+          <CexSupportText cex={cex} classNames={cexSupportClassNames}>
+            {externalExchangeId && (
+              <InteractiveTextField
+                text={externalExchangeId}
+                copyNotification={lang('External Exchange ID Copied')}
+                noSavedAddress
+                noExplorer
+                className={styles.cexTextField}
+              />
+            )}
+          </CexSupportText>
         </div>
       );
     }
@@ -150,7 +151,7 @@ function SwapWaitTokens({
         <span className={styles.cexDescription}>{lang('$swap_cex_to_wallet_description', {
           value: (
             <span className={styles.cexDescriptionBold}>
-              {formatCurrencyExtended(Number(amountIn), tokenIn?.symbol ?? '', true)}
+              {formatCurrencyExact(amountIn ?? '0', tokenIn?.symbol ?? '')}
             </span>
           ),
           blockchain: (

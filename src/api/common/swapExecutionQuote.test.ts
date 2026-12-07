@@ -16,7 +16,7 @@ const OWNER = '0x1111111111111111111111111111111111111111';
 const RECIPIENT = '0x2222222222222222222222222222222222222222';
 
 jest.mock('./tokens', () => ({
-  getTokenBySlug: (slug: string) => [mockSource, mockDestination].find((token) => token.slug === slug),
+  getTokenById: (tokenId: string) => [mockSource, mockDestination].find((token) => token.tokenId === tokenId),
   getTokenByAddress: (address: string) => ({
     [mockSource.tokenAddress.toLowerCase()]: mockSource,
     [mockDestination.tokenAddress.toLowerCase()]: mockDestination,

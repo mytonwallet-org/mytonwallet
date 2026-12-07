@@ -1,6 +1,4 @@
 .button {
-  // Promote to its own layer to prevent hover flicker in Safari
-  will-change: transform, opacity;
   cursor: var(--custom-cursor, pointer);
 
   position: absolute;
@@ -46,6 +44,11 @@
     transform: translateY(-15%) scale(0.8);
     opacity: 0;
     transition: none;
+  }
+
+  // Safari needs the layer before the hover, as `.image` of `Nft.module.scss` explains
+  :global(html.is-safari) & {
+    will-change: transform, opacity;
   }
 }
 

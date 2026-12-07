@@ -2,8 +2,12 @@
 
 .root {
   display: grid;
-  grid-template-columns: 1fr max-content 1fr;
+  // The title column can shrink below its content, so on a narrow screen a long title is cut with an ellipsis
+  // and does not run over `Back`, whose width depends on the language. The gap keeps the title off `Back` and
+  // off the right edge, like the side padding of the content below.
+  grid-template-columns: 1fr minmax(0, max-content) 1fr;
   flex-shrink: 0;
+  column-gap: 0.75rem;
   align-items: center;
 
   height: 3rem;

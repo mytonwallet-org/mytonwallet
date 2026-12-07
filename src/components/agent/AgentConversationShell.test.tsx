@@ -12,7 +12,6 @@ import type {
   AgentConversationComposerProps,
   AgentConversationSession,
   AgentConversationSessionStore,
-  AgentConversationSlots,
 } from './AgentConversationShell';
 
 import { ANIMATION_LEVEL_MAX } from '../../config';
@@ -127,21 +126,19 @@ interface RenderShellOptions {
   canStop?: boolean;
   onStop?: NoneToVoidFunction;
   sentQueuedMessage?: { id: number };
+  returnedDraft?: { text: string };
   isRunActive?: boolean;
   queuedMessageCount?: number;
   textRevealPresentations?: AgentConversation['textRevealPresentations'];
   unreadMessageId?: number;
-  hasDailyDateLines?: boolean;
   loadFailure?: AgentConversation['loadFailure'];
   emptyText?: string;
   noComposer?: boolean;
   withoutComposer?: boolean;
   hasOlderMessages?: boolean;
   isLoadingOlderMessages?: boolean;
-  noLoadingIndicator?: boolean;
   historyMode?: 'continuous' | 'windowed';
   conversationSlot?: TeactNode;
-  headerAccessory?: AgentConversationSlots['headerAccessory'];
   messageListFooter?: TeactNode;
   runActivity?: TeactNode;
   beforeComposerSlot?: TeactNode;
@@ -156,7 +153,6 @@ interface RenderShellOptions {
   onReportProblem?: AgentConversationActions['onReportProblem'];
   onComposerHeightChange?: (height: number, context: AgentConversationComposerHeightContext) => void;
   onScroll?: (event: React.UIEvent<HTMLDivElement>) => void;
-  onMessageVisible?: AgentConversationActions['onMessageVisible'];
   renderMessage?: AgentConversation['renderMessage'];
   renderComposer?: AgentConversationComposer['render'];
   onRequestConsent?: AgentConversationComposer['onRequestConsent'];
@@ -202,50 +198,6 @@ describe('AgentConversationShell', () => {
     portals.remove();
     jest.useRealTimers();
     jest.restoreAllMocks();
-  });
-
-  it('reports intersecting messages only after the active list is placed and disconnects off screen', async () => {
-    const onMessageVisible = jest.fn();
-    const observe = jest.fn();
-    const disconnect = jest.fn();
-    let reportIntersection: (target: Element, isIntersecting: boolean) => void;
-    const observerMock = jest.spyOn(window, 'IntersectionObserver').mockImplementation((callback, options) => {
-      const observer: IntersectionObserver = {
-        root: options!.root!, rootMargin: options!.rootMargin!, thresholds: [0],
-        observe, unobserve: jest.fn(), disconnect, takeRecords: () => [],
-      };
-      reportIntersection = (target, isIntersecting) => {
-        const rect = new DOMRect(0, 0, 100, 100);
-        callback([{
-          target, isIntersecting, intersectionRatio: isIntersecting ? 1 : 0,
-          time: 0, boundingClientRect: rect, intersectionRect: rect, rootBounds: rect,
-        }], observer);
-      };
-      return observer;
-    });
-    const options = {
-      messages: [MESSAGE], renderMessage: renderDissolvingMessage, onMessageVisible,
-    };
-    renderShell({ ...options, isActive: false });
-    await flushUi();
-    expect(observerMock).not.toHaveBeenCalled();
-    mockScrollGeometry(root.querySelector<HTMLElement>('.custom-scroll')!, { scrollHeight: 100, clientHeight: 100 });
-
-    renderShell(options);
-    await flushUi();
-    const message = root.querySelector<HTMLElement>('[data-agent-v2-message-id="1"]')!;
-    expect(observe).toHaveBeenCalledWith(message);
-    expect(observerMock.mock.calls.at(-1)![1]!.root).toBe(message.closest('.custom-scroll'));
-    reportIntersection!(message, false);
-    expect(onMessageVisible).not.toHaveBeenCalled();
-    reportIntersection!(message, true);
-    expect(onMessageVisible.mock.calls).toEqual([[1]]);
-
-    renderShell({ ...options, isActive: false });
-    await flushUi();
-    expect(disconnect).toHaveBeenCalledTimes(1);
-    reportIntersection!(message, true);
-    expect(onMessageVisible.mock.calls).toEqual([[1]]);
   });
 
   it('opens an Agent V2 Markdown link through the existing application navigation handler', async () => {
@@ -343,6 +295,31 @@ describe('AgentConversationShell', () => {
     deleteMenuItem!.click();
     await flushUi();
     expect(onDelete).toHaveBeenCalledTimes(1);
+  });
+
+  it('puts the text of a message that left the chat unsent back into the field', async () => {
+    let composerProps: AgentConversationComposerProps;
+    const renderComposer: AgentConversationComposer['render'] = (props) => {
+      composerProps = props;
+      return <span data-composer-value>{props.inputValue}</span>;
+    };
+    renderShell({ messages: [MESSAGE], renderComposer });
+    await flushUi();
+    composerProps!.onInput('Hello');
+    composerProps!.onSend();
+    await flushUi();
+    expect(composerProps!.inputValue).toBe('');
+
+    renderShell({ messages: [MESSAGE], renderComposer, returnedDraft: { text: 'Hello' } });
+    await flushUi();
+    expect(composerProps!.inputValue).toBe('Hello');
+
+    // What the user typed while the message was away stays after it
+    composerProps!.onInput('');
+    composerProps!.onInput('Typed meanwhile');
+    renderShell({ messages: [MESSAGE], renderComposer, returnedDraft: { text: 'Hello again' } });
+    await flushUi();
+    expect(composerProps!.inputValue).toBe('Hello again\nTyped meanwhile');
   });
 
   it.each(['typing', 'dictation', 'edit', 'clear', 'send', 'immediate send'] as const)(
@@ -461,10 +438,13 @@ describe('AgentConversationShell', () => {
     await flushUi();
 
     expect(root.querySelector('[data-agent-hints]')).toBeNull();
-    const supportButton = root.querySelector<HTMLButtonElement>('button[aria-label="$agent_support_contact"]');
-    expect(supportButton?.disabled).toBe(false);
-    supportButton!.click();
-    expect(onRequestSupport).toHaveBeenCalledWith('header');
+    (root.querySelector('[aria-label="Open Menu"]') as HTMLButtonElement).click();
+    await flushUi();
+    const supportItem = Array.from(document.body.querySelectorAll('button'))
+      .find((button) => button.textContent?.includes('$agent_support_contact'));
+    expect(supportItem?.disabled).toBe(false);
+    supportItem!.click();
+    expect(onRequestSupport).toHaveBeenCalledWith('menu');
   });
 
   for (const isHintTapped of [false, true]) {
@@ -1033,24 +1013,6 @@ describe('AgentConversationShell', () => {
     expect(messageRenderSpy.mock.calls).toEqual([[SECOND_MESSAGE.id]]);
   });
 
-  it('attaches the accessory under the header at its height, also over a list with nothing to show', async () => {
-    const headerAccessory = { content: <div data-accessory>Switch</div>, height: 2.875 };
-    renderShell({ messages: [MESSAGE], headerAccessory });
-    await flushUi();
-
-    const conversation = root.querySelector<HTMLElement>('[data-agent-conversation]')!;
-    expect(conversation.style.getPropertyValue('--agent-header-accessory-height')).toBe('2.875rem');
-    expect(root.querySelector('[data-accessory]')?.textContent).toBe('Switch');
-
-    renderShell({ messages: [], emptyText: 'Nothing yet', headerAccessory: { ...headerAccessory, height: 6 } });
-    await flushUi();
-
-    expect(root.textContent).toContain('Nothing yet');
-    expect(root.querySelector('[data-accessory]')?.textContent).toBe('Switch');
-    expect((root.firstElementChild as HTMLElement).style.getPropertyValue('--agent-header-accessory-height'))
-      .toBe('6rem');
-  });
-
   it('heads a replacement body with the plain header', async () => {
     renderShell({ conversationSlot: <div data-consent-slot>Consent</div>, hasMenu: true });
     await flushUi();
@@ -1094,6 +1056,7 @@ describe('AgentConversationShell', () => {
         },
         scrollHeight: { configurable: true, value: 500 },
       });
+      Object.defineProperty(messagesElement.lastElementChild, 'offsetHeight', { configurable: true, value: 500 });
       await Promise.resolve();
       setPhase('measure');
       await flushUi();
@@ -2841,7 +2804,9 @@ describe('AgentConversationShell', () => {
       expect(animate.mock.contexts).toEqual([turn]);
       expect(animate).toHaveBeenCalledWith(
         [{ transform: 'translate(0px, -100px)' }, { transform: 'none' }],
-        { duration: 400, easing: 'ease', composite: 'add' },
+        {
+          duration: 400, easing: 'ease', composite: 'add', fill: 'backwards',
+        },
       );
     } finally {
       restoreProperty(Element.prototype, 'animate', originalAnimate);
@@ -2931,6 +2896,35 @@ describe('AgentConversationShell', () => {
     } finally {
       mockViewport = undefined;
       restoreProperty(document, 'hidden', originalHidden);
+    }
+  });
+
+  it('starts a run that goes on from above the window at its first rendered message, in one turn', async () => {
+    const operator = { operatorId: 'operator-id', name: 'Maya' };
+    const messages = Array.from({ length: 40 }, (_, index): AgentMessage => ({
+      ...MESSAGE, id: index + 1, text: `Message ${index + 1}`, timestamp: MESSAGE.timestamp + index, operator,
+    }));
+    const continuingIds: number[] = [];
+    mockViewport = { ids: messages.slice(-30).map(({ id }) => String(id)) };
+
+    try {
+      renderShell({
+        messages,
+        noComposer: true,
+        renderMessage: (message, context) => {
+          if (context.isContinuingRun) continuingIds.push(message.id);
+          return <div key={message.id} data-message-id={message.id}>{message.text}</div>;
+        },
+      });
+      await flushUi();
+
+      expect(continuingIds).not.toContain(11);
+      expect(continuingIds).toContain(12);
+      // No question comes before the run, and its messages still stand together in one turn, as its avatar needs
+      const turns = new Set(Array.from(root.querySelectorAll('[data-message-id]'), (element) => element.parentElement));
+      expect(turns.size).toBe(1);
+    } finally {
+      mockViewport = undefined;
     }
   });
 
@@ -3086,30 +3080,6 @@ describe('AgentConversationShell', () => {
     expect(root.textContent).not.toContain('Nothing yet');
   });
 
-  it('puts each day of the news under its date line in an element of its own, which the line stays over', async () => {
-    const firstDay = new Date(2026, 9, 20, 9).getTime();
-    const secondDay = new Date(2026, 9, 21, 9).getTime();
-    renderShell({
-      withoutComposer: true,
-      hasDailyDateLines: true,
-      messages: [
-        { ...MESSAGE, id: 1, timestamp: firstDay },
-        { ...MESSAGE, id: 2, timestamp: firstDay + 1000 },
-        { ...MESSAGE, id: 3, timestamp: secondDay },
-      ],
-      renderMessage: (message) => (
-        <div key={message.id} data-agent-v2-message-id={message.id}>{message.text}</div>
-      ),
-    });
-    await flushUi();
-
-    const [first, second, third] = [1, 2, 3].map((id) => root.querySelector(`[data-agent-v2-message-id="${id}"]`)!);
-    expect(first.parentElement).toBe(second.parentElement);
-    expect(third.parentElement).not.toBe(first.parentElement);
-    expect(first.parentElement!.firstElementChild!.textContent).toBe('DATE_SEPARATOR');
-    expect(third.parentElement!.firstElementChild!.textContent).toBe('DATE_SEPARATOR');
-  });
-
   it('shows the spinner under the header while older messages load', async () => {
     renderShell({ messages: [MESSAGE], hasOlderMessages: true, isLoadingOlderMessages: true });
     await flushUi();
@@ -3118,16 +3088,6 @@ describe('AgentConversationShell', () => {
     renderShell({ messages: [MESSAGE], hasOlderMessages: true });
     await flushUi();
     expect(root.querySelector('[aria-label="Loading..."]')).toBeNull();
-  });
-
-  it('shows no spinner while the news feed loads older posts', async () => {
-    renderShell({
-      messages: [MESSAGE], hasOlderMessages: true, isLoadingOlderMessages: true, noLoadingIndicator: true,
-    });
-    await flushUi();
-
-    expect(root.querySelector('[aria-label="Loading..."]')).toBeNull();
-    expect(root.textContent).toContain('Hello');
   });
 
   it('opens at the first unread message after retrying an empty failed history load', async () => {
@@ -3421,6 +3381,56 @@ describe('AgentConversationShell', () => {
     expect(root.querySelector('textarea')!.value).toBe('one two three');
   });
 
+  it('sends a recording sent from the field after the draft, or refuses it while sending is blocked', async () => {
+    const onSendMessage = jest.fn();
+    renderShell({ onSendMessage, renderComposer: (props) => <AgentV2Composer {...props} isActive /> });
+    await flushUi();
+    const input = root.querySelector('textarea')!;
+    input.value = 'Hi';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await flushUi();
+
+    expect(jest.mocked(useAgentV2Dictation).mock.lastCall![0].onSendTranscript!(' there ')).toBe(true);
+    await flushUi();
+    expect(onSendMessage).toHaveBeenCalledWith('Hi there', undefined);
+
+    renderShell({
+      isInputDisabled: true, onSendMessage, renderComposer: (props) => <AgentV2Composer {...props} isActive />,
+    });
+    await flushUi();
+    input.value = 'Hi';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await flushUi();
+    // Refused, the transcript comes into the draft as one put there does
+    expect(jest.mocked(useAgentV2Dictation).mock.lastCall![0].onSendTranscript!('there')).toBe(false);
+    await flushUi();
+    expect(onSendMessage).toHaveBeenCalledTimes(1);
+    expect(input.value).toBe('Hi');
+  });
+
+  it.each(['recording', 'recognizing'] as const)('sends nothing on Return while the dictation is %s', async (phase) => {
+    const actualDictation = jest.requireActual('./hooks/useAgentV2Dictation').default;
+    jest.mocked(useAgentV2Dictation).mockImplementation((options) => ({
+      ...actualDictation(options), phase,
+    }));
+    const onSendMessage = jest.fn();
+    renderShell({ onSendMessage, renderComposer: (props) => <AgentV2Composer {...props} isActive /> });
+    await flushUi();
+    const input = root.querySelector('textarea')!;
+    input.value = 'A draft';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await flushUi();
+
+    const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    input.dispatchEvent(event);
+    await flushUi();
+    jest.mocked(useAgentV2Dictation).mockImplementation(actualDictation);
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(onSendMessage).not.toHaveBeenCalled();
+    expect(input.value).toBe('A draft');
+  });
+
   it('restores a saved scroll anchor beyond the initial rendered window', async () => {
     const messages = buildMessages(60);
     renderShell({
@@ -3560,21 +3570,19 @@ describe('AgentConversationShell', () => {
     canStop,
     onStop,
     sentQueuedMessage,
+    returnedDraft,
     isRunActive = false,
     queuedMessageCount,
     textRevealPresentations = {},
     unreadMessageId,
-    hasDailyDateLines,
     loadFailure,
     emptyText,
     noComposer = false,
     withoutComposer = false,
     hasOlderMessages = false,
     isLoadingOlderMessages = false,
-    noLoadingIndicator,
     historyMode = 'windowed',
     conversationSlot,
-    headerAccessory,
     messageListFooter,
     runActivity,
     beforeComposerSlot,
@@ -3589,7 +3597,6 @@ describe('AgentConversationShell', () => {
     onReportProblem,
     onComposerHeightChange,
     onScroll,
-    onMessageVisible,
     renderMessage = (message) => <div key={message.id}>{message.text}</div>,
     renderComposer,
     onRequestConsent,
@@ -3617,7 +3624,6 @@ describe('AgentConversationShell', () => {
             queuedMessageCount,
             textRevealPresentations,
             unreadMessageId,
-            hasDailyDateLines,
             loadFailure,
             emptyText,
             dissolvingMessageIds,
@@ -3625,13 +3631,13 @@ describe('AgentConversationShell', () => {
             onDissolveStart,
             renderMessage,
           }}
-          composer={withoutComposer ? undefined : {
+          composer={withoutComposer || noComposer ? undefined : {
             isDisabled: isInputDisabled,
             isQueueing,
             canStop,
             onStop,
             sentQueuedMessage,
-            shouldHide: noComposer,
+            returnedDraft,
             onSendMessage,
             onSendHint,
             onHeightChange: onComposerHeightChange,
@@ -3641,13 +3647,11 @@ describe('AgentConversationShell', () => {
           history={hasOlderMessages ? {
             hasOlderMessages,
             isLoading: isLoadingOlderMessages,
-            noLoadingIndicator,
             mode: historyMode,
             loadOlderMessages,
           } : undefined}
           slots={{
             body: conversationSlot,
-            headerAccessory,
             messageListFooter,
             runActivity,
             beforeComposer: beforeComposerSlot,
@@ -3655,7 +3659,7 @@ describe('AgentConversationShell', () => {
           }}
           header={hasMenu ? { hasMenu, canRequestSupport: Boolean(onRequestSupport) } : undefined}
           actions={{
-            onBack, onDelete, onRequestSupport, onReportProblem, onScroll, onMessageVisible,
+            onBack, onDelete, onRequestSupport, onReportProblem, onScroll,
           }}
           session={session}
           noLiveTail={noLiveTail}

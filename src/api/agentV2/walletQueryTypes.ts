@@ -14,7 +14,7 @@ import type { AgentV2WalletSession } from './walletSession';
 export type FetchPastActivities = (
   accountId: string,
   limit: number,
-  tokenSlug?: string,
+  tokenId?: string,
   toTimestamp?: number,
   options?: { signal?: AbortSignal; shouldThrowOnError?: boolean },
 ) => Promise<{ activities: ApiActivity[]; hasMore: boolean } | undefined>;
@@ -54,7 +54,7 @@ export interface WalletQueryMaterializationDependencies {
   filterDigest?: string;
   fetchPastActivities?: FetchPastActivities;
   fetchActivityDetails?: (accountId: string, activity: ApiActivity, signal?: AbortSignal) => Promise<ApiActivity>;
-  getTokenBySlug?: (slug: string) => AgentV2HostAsset | undefined;
+  getTokenById?: (tokenId: string) => AgentV2HostAsset | undefined;
   refreshWalletHoldings?: RefreshWalletHoldings;
 }
 

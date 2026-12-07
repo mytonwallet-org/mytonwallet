@@ -1,3 +1,4 @@
+import { SHOULD_RENDER_TEST_IDS } from '../config';
 import { ACCENT_CSS_VARIABLES } from './accentColor/constants';
 import { applyStyles } from './animation';
 import { animateShift } from './layoutChangeAnimation';
@@ -6,13 +7,14 @@ const DURATION_MS = 240;
 const CLEANUP_GRACE_MS = 500;
 const IMAGE_DECODE_TIMEOUT_MS = 120;
 // Above the fixed header of the account regions and below the modals
-const SNAPSHOT_Z_INDEX = 'calc(var(--z-header) + 1)';
+const SNAPSHOT_Z_INDEX = 'var(--z-account-snapshot)';
 const regions = new Set<HTMLElement>();
 interface Snapshot {
   layer: HTMLElement;
   top: number;
   dispose: NoneToVoidFunction;
   start: NoneToVoidFunction;
+  fade: NoneToVoidFunction;
   move: (shift: number) => void;
   isReady: boolean;
 }
@@ -32,144 +34,214 @@ export function registerAccountContent(node: HTMLElement) {
 
 /** Capture before the new account is rendered, while the old DOM and palette still exist */
 export function captureAccountContent() {
-  const origins = new Map<HTMLElement, DOMRect>();
-  regions.forEach((node) => {
-    const previous = snapshots.get(node);
-    const previousImage = previous ? cloneWithPixels(previous.layer) : undefined;
-    const previousRect = previous?.layer.getBoundingClientRect();
-    if (previousImage && previous) {
-      previousImage.style.opacity = getComputedStyle(previous.layer).opacity;
-      previousImage.style.position = 'absolute';
-      previousImage.style.transform = 'none';
-      previousImage.removeAttribute('data-account-crossfade');
-    }
-    previous?.dispose();
-    const rect = node.getBoundingClientRect();
-    if (!node.isConnected || !rect.width || !rect.height || !node.getClientRects().length) return;
-    // An ancestor with a transform positions its `fixed` descendants from itself, not from the viewport.
-    // The probe shows where that origin is for this parent.
-    const parent = node.parentElement!;
-    let originRect = origins.get(parent);
-    if (!originRect) {
-      const origin = document.createElement('div');
-      origin.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;'
-        + 'margin:0;padding:0;border:0;visibility:hidden;pointer-events:none;contain:strict';
-      node.after(origin);
-      originRect = origin.getBoundingClientRect();
-      origin.remove();
-      origins.set(parent, originRect);
-    }
-    const scaleX = originRect.width || 1;
-    const scaleY = originRect.height || 1;
-    const layer = cloneWithPixels(node);
-    layer.inert = true;
-    layer.setAttribute('aria-hidden', 'true');
-    layer.setAttribute('data-account-crossfade', '');
-    const computed = getComputedStyle(node);
-    // Account palettes change on ancestors. Retain the old palette in the outgoing image.
-    ACCENT_CSS_VARIABLES.forEach((name) => {
-      layer.style.setProperty(name, computed.getPropertyValue(name));
-    });
-    let background = 'transparent';
-    for (let parent: HTMLElement | null = node; parent; parent = parent.parentElement) {
-      const value = getComputedStyle(parent).backgroundColor;
-      if (value && value !== 'transparent' && value !== 'rgba(0, 0, 0, 0)') {
-        background = value;
-        break;
-      }
-    }
-    applyStyles(layer, {
-      position: 'fixed', left: `${(rect.left - originRect.left) / scaleX}px`,
-      top: `${(rect.top - originRect.top) / scaleY}px`,
-      width: `${rect.width / scaleX}px`, height: `${rect.height / scaleY}px`, maxHeight: 'none',
-      margin: '0', transform: 'none', pointerEvents: 'none',
-      // `clip` does not make the layer a scroll container, which would move its `sticky` descendants.
-      // Content that overflows the region sideways, such as a full-width panel, stays visible as it is live.
-      overflowX: computed.overflowX === 'visible' ? 'visible' : 'clip', overflowY: 'clip',
-      backgroundColor: background, zIndex: SNAPSHOT_Z_INDEX, opacity: '1', willChange: 'opacity',
-    });
-    const sourceElements = [node, ...node.querySelectorAll<HTMLElement>('*')];
-    const copyElements = [layer, ...layer.querySelectorAll<HTMLElement>('*')];
-    // Read the live tree before inserting/writing the clone. Interleaving scroll
-    // reads and writes forces a layout for every descendant during edge recovery.
-    const scrollPositions = sourceElements.map((source) => ({ top: source.scrollTop, left: source.scrollLeft }));
-    sourceElements.forEach((source, i) => {
-      const copy = copyElements[i];
-      if (copy instanceof HTMLElement) {
-        copy.removeAttribute('id');
-        copy.style.scrollBehavior = 'auto';
-      }
-    });
-    node.after(layer);
-    scrollPositions.forEach(({ top, left }, i) => {
-      if (top) copyElements[i].scrollTop = top;
-      if (left) copyElements[i].scrollLeft = left;
-    });
-    // Preserve the visible blend, where it is on screen, when another selection interrupts this one
-    if (previousImage) {
-      previousImage.style.left = `${(previousRect!.left - rect.left) / scaleX}px`;
-      previousImage.style.top = `${(previousRect!.top - rect.top) / scaleY}px`;
-      layer.append(previousImage);
-    }
+  // Every read of the live tree comes before the first write, so the capture lays the page out once, not once
+  // for every region it reads after attaching the outgoing view of another
+  const probes = insertOriginProbes();
+  const captures = [...regions].map((node) => readRegion(node, probes));
+  probes.forEach((probe) => probe.remove());
+
+  const layers = captures.map((capture) => {
+    capture.previous?.dispose();
+    return capture.view ? attachOutgoingView(capture.node, capture.view) : undefined;
+  });
+  captures.forEach(({ view }, i) => {
+    const layer = layers[i];
+    if (!view || !layer) return;
+
+    restoreScrollPositions(layer, view.scrollPositions);
     finishCloneAnimations(layer);
-    let frame = 0;
-    let timeout: ReturnType<typeof setTimeout>;
-    let isStarted = false;
-    let isMoved = false;
-    const snapshot: Snapshot = { layer, top: rect.top, dispose, start, move, isReady: false };
-    // The outgoing view moves with the live region, so the parts both accounts share, such as tabs, stay together
-    function move(shift: number) {
-      if (snapshots.get(node) !== snapshot) return;
-
-      isMoved = true;
-      layer.style.transform = `translateY(${shift / scaleY}px)`;
-      animateShift(layer, 0, -shift / scaleY, DURATION_MS);
-      animateShift(node, 0, -shift, DURATION_MS);
-    }
-    function dispose() {
-      clearTimeout(timeout);
-      cancelAnimationFrame(frame);
-      layer.remove();
-      if (snapshots.get(node) !== snapshot) return;
-
-      snapshots.delete(node);
-      startWhenAllReady();
-    }
-    function start() {
-      if (isStarted) return;
-      isStarted = true;
-      // Mounting and animating a large cloned tree in one update can consume its
-      // entire fade before WebKit has painted it. Keep an opaque first frame.
-      frame = requestAnimationFrame(() => {
-        frame = requestAnimationFrame(() => {
-          if (snapshots.get(node) !== snapshot) return;
-          clearTimeout(timeout);
-          // A moving view stays opaque for half of its way, so the views it passes over do not show through it
-          const delay = isMoved ? DURATION_MS / 2 : 0;
-          const animation = layer.animate([{ opacity: 1 }, { opacity: 0 }], {
-            duration: DURATION_MS, delay, easing: 'ease-in-out', fill: 'forwards',
-          });
-          animation.finished.then(dispose, dispose);
-          timeout = setTimeout(dispose, delay + DURATION_MS + CLEANUP_GRACE_MS);
-        });
-      });
-    }
-    // Also clean up if an account update never reaches the mounted region
-    timeout = setTimeout(dispose, DURATION_MS + CLEANUP_GRACE_MS);
-    snapshots.set(node, snapshot);
+    startOutgoingView(captures[i].node, layer, view);
   });
 }
 
-/** Measures where the region is for the new account and returns the mutation that moves the outgoing view with it.
- * Both run before that frame is painted, or its first frame shows the new layout around the outgoing view. */
+interface OutgoingView {
+  layer: HTMLElement;
+  rect: DOMRect;
+  scaleX: number;
+  scaleY: number;
+  styles: Record<string, string>;
+  accentValues: string[];
+  scrollPositions: { top: number; left: number }[];
+  previousImage?: HTMLElement;
+  previousOffset?: [x: number, y: number];
+}
+
+/**
+ * An ancestor with a transform positions its `fixed` descendants from itself, not from the viewport. A probe in each
+ * parent of a region shows where that origin is.
+ */
+function insertOriginProbes() {
+  const probes = new Map<HTMLElement, HTMLElement>();
+  regions.forEach((node) => {
+    const parent = node.parentElement;
+    if (!parent || probes.has(parent)) return;
+
+    const origin = document.createElement('div');
+    origin.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;'
+      + 'margin:0;padding:0;border:0;visibility:hidden;pointer-events:none;contain:strict';
+    node.after(origin);
+    probes.set(parent, origin);
+  });
+  return probes;
+}
+
+function readRegion(node: HTMLElement, probes: Map<HTMLElement, HTMLElement>) {
+  const previous = snapshots.get(node);
+  const previousImage = previous ? cloneWithPixels(previous.layer) : undefined;
+  const previousRect = previous?.layer.getBoundingClientRect();
+  if (previousImage && previous) {
+    previousImage.style.opacity = getComputedStyle(previous.layer).opacity;
+    previousImage.style.position = 'absolute';
+    previousImage.style.transform = 'none';
+    previousImage.removeAttribute('data-account-crossfade');
+  }
+
+  const rect = node.getBoundingClientRect();
+  if (!node.isConnected || !rect.width || !rect.height || !node.getClientRects().length) return { node, previous };
+
+  const originRect = probes.get(node.parentElement!)!.getBoundingClientRect();
+  const scaleX = originRect.width || 1;
+  const scaleY = originRect.height || 1;
+  const layer = cloneWithPixels(node);
+  const computed = getComputedStyle(node);
+  // Account palettes change on ancestors. Retain the old palette in the outgoing image.
+  const accentValues = ACCENT_CSS_VARIABLES.map((name) => computed.getPropertyValue(name));
+  let background = 'transparent';
+  for (let parent: HTMLElement | null = node; parent; parent = parent.parentElement) {
+    const value = getComputedStyle(parent).backgroundColor;
+    if (value && value !== 'transparent' && value !== 'rgba(0, 0, 0, 0)') {
+      background = value;
+      break;
+    }
+  }
+  const styles = {
+    position: 'fixed', left: `${(rect.left - originRect.left) / scaleX}px`,
+    top: `${(rect.top - originRect.top) / scaleY}px`,
+    width: `${rect.width / scaleX}px`, height: `${rect.height / scaleY}px`, maxHeight: 'none',
+    margin: '0', transform: 'none', pointerEvents: 'none',
+    // `clip` does not make the layer a scroll container, which would move its `sticky` descendants.
+    // Content that overflows the region sideways, such as a full-width panel, stays visible as it is live.
+    overflowX: computed.overflowX === 'visible' ? 'visible' : 'clip', overflowY: 'clip',
+    backgroundColor: background, zIndex: SNAPSHOT_Z_INDEX, opacity: '1', willChange: 'opacity',
+  };
+  const sourceElements = [node, ...node.querySelectorAll<HTMLElement>('*')];
+  const scrollPositions = sourceElements.map((source) => ({ top: source.scrollTop, left: source.scrollLeft }));
+  const view: OutgoingView = {
+    layer, rect, scaleX, scaleY, styles, accentValues, scrollPositions, previousImage,
+    // Preserve the visible blend, where it is on screen, when another selection interrupts this one
+    previousOffset: previousRect
+      ? [(previousRect.left - rect.left) / scaleX, (previousRect.top - rect.top) / scaleY]
+      : undefined,
+  };
+
+  return { node, previous, view };
+}
+
+function attachOutgoingView(node: HTMLElement, view: OutgoingView) {
+  const { layer, styles, accentValues, previousImage, previousOffset } = view;
+  layer.inert = true;
+  layer.setAttribute('aria-hidden', 'true');
+  layer.setAttribute('data-account-crossfade', '');
+  ACCENT_CSS_VARIABLES.forEach((name, i) => {
+    layer.style.setProperty(name, accentValues[i]);
+  });
+  applyStyles(layer, styles);
+  [layer, ...layer.querySelectorAll<HTMLElement>('*')].forEach((copy) => {
+    if (SHOULD_RENDER_TEST_IDS) copy.removeAttribute('data-testid');
+    if (copy instanceof HTMLElement) {
+      copy.removeAttribute('id');
+      copy.style.scrollBehavior = 'auto';
+    }
+  });
+  node.after(layer);
+  if (previousImage && previousOffset) {
+    previousImage.style.left = `${previousOffset[0]}px`;
+    previousImage.style.top = `${previousOffset[1]}px`;
+    layer.append(previousImage);
+  }
+  return layer;
+}
+
+function restoreScrollPositions(layer: HTMLElement, scrollPositions: OutgoingView['scrollPositions']) {
+  const copyElements = [layer, ...layer.querySelectorAll<HTMLElement>('*')];
+  scrollPositions.forEach(({ top, left }, i) => {
+    if (top) copyElements[i].scrollTop = top;
+    if (left) copyElements[i].scrollLeft = left;
+  });
+}
+
+function startOutgoingView(node: HTMLElement, layer: HTMLElement, { rect, scaleY }: OutgoingView) {
+  let frame = 0;
+  let timeout: ReturnType<typeof setTimeout>;
+  let isStarted = false;
+  let isMoved = false;
+  const snapshot: Snapshot = { layer, top: rect.top, dispose, start, fade, move, isReady: false };
+  // The outgoing view moves with the live region, so the parts both accounts share, such as tabs, stay together
+  function move(shift: number) {
+    if (snapshots.get(node) !== snapshot) return;
+
+    isMoved = true;
+    layer.style.transform = `translateY(${shift / scaleY}px)`;
+    animateShift(layer, 0, -shift / scaleY, DURATION_MS);
+    animateShift(node, 0, -shift, DURATION_MS);
+  }
+  function dispose() {
+    clearTimeout(timeout);
+    cancelAnimationFrame(frame);
+    layer.remove();
+    if (snapshots.get(node) !== snapshot) return;
+
+    snapshots.delete(node);
+    startWhenAllReady();
+  }
+  function start() {
+    if (isStarted) return;
+    isStarted = true;
+    // Mounting and animating a large cloned tree in one update can consume its
+    // entire fade before WebKit has painted it. Keep an opaque first frame.
+    frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        if (snapshots.get(node) !== snapshot) return;
+        // A moving view stays opaque for half of its way, so the views it passes over do not show through it
+        play(isMoved ? DURATION_MS / 2 : 0);
+      });
+    });
+  }
+  // The regions below move into an emptied region's place on the compositor, so its fade cannot wait for frames
+  // of a busy main thread
+  function fade() {
+    if (isStarted) return;
+    isStarted = true;
+    play(0);
+  }
+  function play(delay: number) {
+    clearTimeout(timeout);
+    const animation = layer.animate([{ opacity: 1 }, { opacity: 0 }], {
+      duration: DURATION_MS, delay, easing: 'ease-in-out', fill: 'forwards',
+    });
+    animation.finished.then(dispose, dispose);
+    timeout = setTimeout(dispose, delay + DURATION_MS + CLEANUP_GRACE_MS);
+  }
+  // Also clean up if an account update never reaches the mounted region
+  timeout = setTimeout(dispose, DURATION_MS + CLEANUP_GRACE_MS);
+  snapshots.set(node, snapshot);
+}
+
+/** Measures where the region is for the new account and returns the mutation that moves the outgoing view with it, or
+ * fades it out when the region is empty.
+ * The measurement and the mutation run before that frame is painted, or its first frame shows the new layout around
+ * the outgoing view. */
 export function alignAccountContent(node: HTMLElement) {
   const snapshot = snapshots.get(node);
   if (!snapshot) return undefined;
 
   const rect = node.getBoundingClientRect();
+  // An empty region has nothing to follow
+  if (!rect.height) return snapshot.fade;
+
   const shift = rect.top - snapshot.top;
-  // An empty region has nothing to follow, and a shift beyond the screen has no path worth showing
-  if (!rect.height || !shift || Math.abs(shift) >= window.innerHeight) return undefined;
+  // A shift beyond the screen has no path worth showing
+  if (!shift || Math.abs(shift) >= window.innerHeight) return undefined;
 
   return () => snapshot.move(shift);
 }

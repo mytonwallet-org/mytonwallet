@@ -17,6 +17,8 @@ import type { PositionCandidate, WalletQueryMaterializationDependencies } from '
 import type { AgentV2WalletSession, AgentV2WalletSessionSnapshot } from './walletSession';
 
 import { getChainsSupportingNft } from '../../util/chain';
+import { buildTokenId } from '../../util/tokenId';
+import { safeHumanDisplay, sanitizeText } from '../../util/untrustedText';
 import { getBackendConfigCacheSync } from '../common/cache';
 import { assetKey, matchesAsset, matchesPosition } from './walletQueryAssets';
 import {
@@ -35,10 +37,8 @@ import {
   requestedAccountCount,
   requireAccountRef,
   resolvedBase,
-  safeHumanDisplay,
   safeWalletQueryAccountLabel,
   safeWalletQueryAssetSymbol,
-  sanitizeText,
   uniqueLimitations,
 } from './walletQueryOutput';
 import { canonicalWalletQueryRowId } from './walletQueryRowId';
@@ -217,7 +217,7 @@ function collectPositions(
             accountRef,
             accountLabel: safeWalletQueryAccountLabel(account),
             ...(holding.riskVerdict ? {
-              assetRef: session.getAssetRef(account.accountId, holding.asset.slug, holding.asset.chain),
+              assetRef: session.getAssetRef(account.accountId, holding.asset.tokenId, holding.asset.chain),
             } : {}),
             positionKind: 'fungible',
             chain: holding.asset.chain,
@@ -288,7 +288,7 @@ function projectExtraPosition(
     accountRef,
     accountLabel: safeWalletQueryAccountLabel(account),
     ...(position.riskVerdict ? {
-      assetRef: session.getAssetRef(account.accountId, asset.slug, asset.chain),
+      assetRef: session.getAssetRef(account.accountId, asset.tokenId, asset.chain),
     } : {}),
     positionKind: position.kind,
     chain: position.chain,
@@ -316,14 +316,28 @@ function projectExtraPosition(
   };
 }
 
-function nftPositionAsset(position: AgentV2HostPosition): AgentV2HostAsset {
+function nftPositionAsset(position: Extract<AgentV2HostPosition, { kind: 'nft' }>): AgentV2HostAsset | undefined {
+  const tokenId = position.nftAddress && buildNftTokenId(position.chain, position.nftAddress);
+  if (!tokenId) return undefined;
   return {
-    slug: position.id.slice(0, 128),
+    tokenId,
     chain: position.chain,
     symbol: 'NFT',
     name: safeHumanDisplay(position.label, 'Asset', 160),
     decimals: 0,
   };
+}
+
+/**
+ * The agent names every asset by a token ID, an NFT too: its own contract on TON and Solana, and on EVM networks,
+ * where the NFT is `<contract>/<token number>`, its collection contract. An NFT without one is left out.
+ */
+function buildNftTokenId(chain: string, nftAddress: string) {
+  try {
+    return buildTokenId(chain, nftAddress.split('/')[0]);
+  } catch {
+    return undefined;
+  }
 }
 
 function aggregatePositions(

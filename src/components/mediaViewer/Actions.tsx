@@ -8,7 +8,7 @@ import { MediaType } from '../../global/types';
 import {
   selectCurrentAccountSettings,
   selectCurrentAccountState,
-  selectIsCurrentAccountViewMode,
+  selectIsCurrentAccountReadOnly,
   selectTonDnsLinkedAddress,
 } from '../../global/selectors';
 import buildClassName from '../../util/buildClassName';
@@ -141,7 +141,7 @@ function Actions({
 
 export default memo(withGlobal<OwnProps>((global, { mediaId }): StateProps => {
   const { mediaType = MediaType.Nft } = global.mediaViewer || {};
-  const isViewMode = selectIsCurrentAccountViewMode(global);
+  const isViewMode = selectIsCurrentAccountReadOnly(global);
 
   if (!mediaId || mediaType !== MediaType.Nft) return { isViewMode };
 

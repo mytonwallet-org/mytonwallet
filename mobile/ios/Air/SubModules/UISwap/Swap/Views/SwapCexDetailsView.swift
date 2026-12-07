@@ -32,7 +32,7 @@ struct SwapCexDetailsView: View {
 
     var feeDetails: ExplainedTransferFee? {
         guard let swapEstimate, let sellingToken,
-              let nativeToken = TokenStore.tokens[sellingToken.nativeTokenSlug] else {
+              let nativeToken = TokenStore.tokens[sellingToken.nativeTokenId] else {
             return nil
         }
         let explainedFee = explainSwapFee(.init(
@@ -42,7 +42,7 @@ struct SwapCexDetailsView: View {
             realNetworkFee: swapEstimate.realNetworkFee,
             dieselStatus: nil,
             dieselFee: nil,
-            nativeTokenInBalance: inputModel.$account.balances[nativeToken.slug]
+            nativeTokenInBalance: inputModel.$account.balances[nativeToken.tokenId]
         ))
         return explainedFee.networkFeeDetails
     }
@@ -53,6 +53,7 @@ struct SwapCexDetailsView: View {
                 SwapDetailsContainer(isExpanded: $isExpanded) {
                     pricePerCoinRow
                     blockchainFeeRow
+                    providerRow
                 }
                 .transition(.opacity)
                 .onAppear { if isFeeError { isExpanded = true } }
@@ -67,8 +68,32 @@ struct SwapCexDetailsView: View {
     }
     
     @ViewBuilder
+    var providerRow: some View {
+        if let providerName = swapEstimate?.resolvedProviderName {
+            SwapDetailCell {
+                Text(lang("Provider"))
+                    .foregroundStyle(Color.air.secondaryLabel)
+            } value: {
+                Button {
+                    AppActions.showThirdPartyProviders()
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(providerName)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Color.air.secondaryLabel)
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(lang("Third-Party Provider Terms"))
+            }
+        }
+    }
+
+    @ViewBuilder
     var blockchainFeeRow: some View {
-        if let sellingToken, let feeDetails, let nativeToken = TokenStore.tokens[sellingToken.nativeTokenSlug] {
+        if let sellingToken, let feeDetails, let nativeToken = TokenStore.tokens[sellingToken.nativeTokenId] {
             SwapBlockchainFeeRow(nativeToken: nativeToken, feeDetails: feeDetails) {
                 FeeView(
                     token: sellingToken,

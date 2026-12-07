@@ -1,11 +1,20 @@
 import SwiftUI
+import UIKit
 import WalletCore
 
 @MainActor
 public protocol ConfirmationContent: View {
     associatedtype CompactRepresentation: View
+    associatedtype ToastRepresentation: View = CompactRepresentation
 
     @ViewBuilder var compactRepresentation: CompactRepresentation { get }
+    /// What the toast says after the action, as `SuccessToastSummary` lays it out; the compact representation for a
+    /// confirmation without a success toast
+    @ViewBuilder var toastRepresentation: ToastRepresentation { get }
+}
+
+public extension ConfirmationContent where ToastRepresentation == CompactRepresentation {
+    var toastRepresentation: CompactRepresentation { compactRepresentation }
 }
 
 @MainActor
@@ -53,6 +62,8 @@ public struct Confirmation<HeaderView: ConfirmationContent> {
     public let biometricPolicy: BiometricPolicy
     public let requiresFreshAuthentication: Bool
     public let prefersNavigationTitleWithCustomHeader: Bool
+    /// The end in place of a success screen; nil keeps the completion's own screen
+    public let successToast: SuccessToast?
 
     public init(
         title: String,
@@ -60,7 +71,8 @@ public struct Confirmation<HeaderView: ConfirmationContent> {
         presentationStyle: PresentationStyle = .push,
         biometricPolicy: BiometricPolicy = .onAuthorizationScreen,
         requiresFreshAuthentication: Bool = false,
-        prefersNavigationTitleWithCustomHeader: Bool = true
+        prefersNavigationTitleWithCustomHeader: Bool = true,
+        successToast: SuccessToast? = nil
     ) {
         self.title = title
         self.headerView = header
@@ -68,6 +80,32 @@ public struct Confirmation<HeaderView: ConfirmationContent> {
         self.biometricPolicy = biometricPolicy
         self.requiresFreshAuthentication = requiresFreshAuthentication
         self.prefersNavigationTitleWithCustomHeader = prefersNavigationTitleWithCustomHeader
+        self.successToast = successToast
+    }
+}
+
+/// A committed action ends with its header drawn into a toast, in the light of the action's colors, and the toast opens
+/// what the completion would have shown: the activity, the replacement screen, `open` or the activity `matchesActivity`
+/// finds.
+@MainActor
+public struct SuccessToast {
+    /// The gradient of the action's icon in Activity, as `UIColor.air.blueGradient`
+    public let colors: [UIColor]
+    /// What the action did, as the screen of success titled it, such as "Sent", above the header's toast representation;
+    /// nil for an order whose outcome comes later
+    public let title: String?
+    /// What a tap on the toast opens when the completion leaves nothing to open, such as the operation of an order
+    public let open: (() -> Void)?
+    /// For an action whose activity only Activity reveals, such as a dapp's transfer: a tap on the toast opens the first
+    /// activity observed after the submission began that this matches, once it arrives, in place of `open`
+    public let matchesActivity: ((ApiActivity) -> Bool)?
+
+    public init(colors: [UIColor], title: String?, open: (() -> Void)? = nil,
+                matchesActivity: ((ApiActivity) -> Bool)? = nil) {
+        self.colors = colors
+        self.title = title
+        self.open = open
+        self.matchesActivity = matchesActivity
     }
 }
 

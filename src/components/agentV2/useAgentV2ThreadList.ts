@@ -3,13 +3,17 @@ import { useEffect, useRef, useState } from '../../lib/teact/teact';
 import type { AgentThreadListItemV2, AgentThreadSummaryV2, AgentV2ErrorCode } from '../../api/agentV2/protocol/types';
 import type { AgentV2OperationError } from '../../api/agentV2/types';
 
-import { getIsAgentV2SupportActive } from '../../global/agentV2/uiCapabilities';
 import { agentThreadListListeners, getAgentV2LocalState } from '../../util/agent/agentV2LocalState';
 import { subscribeToAgentV2Updates } from '../../util/agentV2Updates';
 import { getIsInBackground } from '../../util/backgroundMode';
 import { callApi } from '../../api';
+import { getIsAgentV2SupportActive } from '../../api/agentV2/supportActive';
 import { getIsAgentV2ThreadStarted } from '../../api/agentV2/threadStarted';
-import { compareAgentThreadListItems, mergeAgentThreadListRefresh } from './agentThreadListSections';
+import {
+  AGENT_THREAD_LIST_PAGE_SIZE,
+  compareAgentThreadListItems,
+  mergeAgentThreadListRefresh,
+} from './agentThreadListSections';
 import {
   forgetAgentThreadReadState,
   markAgentThreadAnswerCompleted,
@@ -23,8 +27,6 @@ import useLastCallback from '../../hooks/useLastCallback';
 
 import AgentThreadActivityTracker from './AgentThreadActivityTracker';
 
-// The server's page limit
-const THREAD_LIST_PAGE_SIZE = 50;
 // Answers and renames arrive as thread updates without the preview, which the list reads again once they settle
 const THREAD_LIST_REFRESH_DELAY_MS = 600;
 // Nothing announces chats changed on other devices, so the list on screen reads them again this often, as on mobile
@@ -168,7 +170,7 @@ export default function useAgentV2ThreadList({
         setNextCursor(undefined);
       });
     }
-    const result = await callApi('listAgentV2Threads', { limit: THREAD_LIST_PAGE_SIZE });
+    const result = await callApi('listAgentV2Threads', { limit: AGENT_THREAD_LIST_PAGE_SIZE });
     if (localState !== getAgentV2LocalState() || requestId !== firstPageRequestIdRef.current) return;
     if (!result?.ok) {
       // A failed first page, as without a network, leaves the device's copy being read to show in place of the failure
@@ -238,7 +240,7 @@ export default function useAgentV2ThreadList({
     const requestId = ++pageRequestIdRef.current;
     isLoadingPageRef.current = true;
     setHasPageLoadFailed(false);
-    const result = await callApi('listAgentV2Threads', { limit: THREAD_LIST_PAGE_SIZE, cursor });
+    const result = await callApi('listAgentV2Threads', { limit: AGENT_THREAD_LIST_PAGE_SIZE, cursor });
     if (localState !== getAgentV2LocalState() || requestId !== pageRequestIdRef.current) return;
     if (!result?.ok) {
       // The list keeps the chats it has loaded and ends with the failure, whose Retry asks for the page again

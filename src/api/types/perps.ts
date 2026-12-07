@@ -1,3 +1,4 @@
+import type { LangCode } from '../../global/types';
 import type { ApiEvmSwapTransactionRequest, ApiPriceHistoryPeriod } from './backend';
 import type { ApiMarketSection } from './market';
 import type { ApiPerpsFees } from './perpsTrading';
@@ -14,13 +15,61 @@ export type ApiPerpsProvider = typeof API_PERPS_PROVIDERS[number];
 /** Catalogue row id from `GET /perps/assets` (`hyperliquid:hl:BTC`, …). Used in all perps HTTP `asset` fields. */
 export type ApiPerpsAssetId = string;
 
+export type ApiPerpsOpenOrder = {
+  oid: string;
+  coin: string;
+  side: 'A' | 'B';
+  limitPx: string;
+  sz: string;
+  orderType: string;
+  isTrigger: boolean;
+  triggerPx: string;
+  reduceOnly: boolean;
+};
+
 export type ApiPerpsPositionSide = 'long' | 'short';
 
 /**
- * Where an open, increase or leverage change takes its margin from: a CCTP deposit from the wallet, or the book's
- * spendable HyperCore balance (`spendableUsdcByDex`).
+ * Where an open, increase or leverage change takes its margin from.
+ * `bridge` (the default) bridges a CCTP deposit from Arbitrum. `balance` uses the book's `spendableUsdcByDex`.
+ * `nearIntents` swaps an origin asset into Hyperliquid perps USDC through 1Click.
  */
-export type ApiPerpsFundingSource = 'wallet' | 'balance';
+export type ApiPerpsFundingSource = 'bridge' | 'balance' | 'nearIntents';
+
+/** What a quote reports. A CCTP deposit is the default, so `bridge` is absent rather than a value. */
+export type ApiPerpsQuoteFunding = Exclude<ApiPerpsFundingSource, 'bridge'>;
+
+/**
+ * An origin token from `GET /perps/depositAssets`. A Near Intents swap of this token credits the perps balance.
+ * `tokenId` is the quote's `from` (`NewBackendId`), not a wallet slug.
+ */
+export type ApiPerpsDepositAsset = {
+  tokenId: string;
+  symbol: string;
+  name: string;
+  decimals: number;
+  blockchain: string;
+  contract?: string;
+  image: string;
+  priceUsd: number;
+};
+
+export type ApiPerpsNearIntentsQuote = {
+  amountIn: string;
+  amountOut: string;
+  originAsset: string;
+  destinationAsset: string;
+};
+
+export type ApiPerpsNearIntentsDeposit = ApiPerpsNearIntentsQuote & {
+  correlationId: string;
+  depositAddress: string;
+  depositMemo?: string;
+  deadline?: string;
+  timeWhenInactive?: string;
+  /** The swap the backend keeps for the deposit, in the swap history of the TON wallet the build named. */
+  swapId?: string;
+};
 
 export type ApiPerpsExchangeSignature = {
   r: string;
@@ -171,6 +220,11 @@ export type ApiPerpsActivitiesSnapshot = {
   address: string;
   activities: ApiPerpsTradeActivity[];
   nextCursor?: string;
+  /**
+   * Near Intents origin hashes from the backend journal, including a deposit whose fill is not in `activities` yet.
+   * A read of Hyperliquid `/info` leaves this unset.
+   */
+  nearDepositTxHashes?: string[];
 };
 
 export type ApiPerpsGetActivitiesRequest = ApiPerpsActivityPageRequest & {
@@ -251,7 +305,7 @@ export type ApiPerpsLimits = {
   minOpenDepositUsdc: string;
   /**
    * An increase must be strictly greater than this (the CCTP fee).
-   * The position minimum applies to the margin left after the change, not to this deposit.
+   * The order it buys must still be worth `minPositionMarginUsdc`, the same floor as an open.
    */
   minIncreaseDepositUsdc: string;
   /**
@@ -303,6 +357,81 @@ export type ApiPerpsAssetActivityKind = 'open' | 'increase' | 'reduce' | 'close'
 
 export type ApiPerpsAssetWithdrawalStatus = 'pending' | 'completed' | 'unavailable';
 
+/**
+ * Journal context from a matching build/execute, overlaid onto `/perps/activities` when `orderId` matches.
+ * Known fields only — same controlled set as backend `PerpsActivityContext`.
+ */
+export type ApiPerpsActivityContext = {
+  side?: ApiPerpsPositionSide;
+  notional?: string;
+  liquidationPrice?: string;
+  fundingSource?: ApiPerpsFundingSource;
+  depositAmount?: string;
+  creditedAmount?: string;
+  depositTxHash?: string;
+  /** 1Click swap id. A Near Intents swap shows the same value as its Swap ID. */
+  correlationId?: string;
+  /** Deposit address the Near Intents explorer link is built from. */
+  depositAddress?: string;
+  /** A deposit memo has no documented explorer link. */
+  depositMemo?: string;
+  /** The swap the backend keeps for a Near Intents deposit. A deposit made before it kept one has none. */
+  swapId?: string;
+  requestedSize?: string;
+  marginAmount?: string;
+  leverage?: number;
+  isCross?: boolean;
+  fees?: {
+    trading?: string;
+    builder?: string;
+    bridge?: string;
+  };
+  filledSize?: string;
+  avgPrice?: string;
+  /** Chain of `depositTxHash`: `arbitrum` for a CCTP burn, the origin chain for Near Intents. */
+  depositChain?: string;
+  /**
+   * Position margin before the change, as the Hyperliquid terminal shows it.
+   * Isolated `marginUsed` already includes unrealized P&L; a cross position adds it.
+   */
+  collateralBefore?: string;
+  /** Position margin after the change, on the same basis. A close is `0`. */
+  collateralAfter?: string;
+  /** Exchange order id from the execute response. */
+  oid?: number;
+  /** Execute `status` (`filled`, `resting`, `ok`, or `error: ...`), stored so a poll does not read Hyperliquid. */
+  orderStatus?: string;
+  /** Set once Hyperliquid accepts the action. A pending row with this flag is not failed by the timeout. */
+  isSuccess?: boolean;
+  leverageBefore?: number;
+  leverageAfter?: number;
+  fromLeverage?: number;
+  toLeverage?: number;
+  sizeBefore?: string;
+  sizeAfter?: string;
+  liquidationPriceBefore?: string;
+  liquidationPriceAfter?: string;
+  releasedMargin?: string;
+  withdrawAmount?: string;
+  withdrawTxHash?: string;
+  withdrawStatus?: ApiPerpsAssetWithdrawalStatus;
+  error?: string;
+};
+
+/** One journal row from `POST /perps/enrichActivities`. `context` is the stored record. */
+export type ApiPerpsActivityJournalContext = {
+  /** Journal id of the row. An activity is matched by `orderId`. */
+  id: string;
+  journalActivityId: string;
+  positionId: string;
+  orderId?: number;
+  context: ApiPerpsActivityContext;
+};
+
+export type ApiPerpsEnrichActivitiesResult = {
+  contexts: ApiPerpsActivityJournalContext[];
+};
+
 export type ApiPerpsAssetActivity = {
   id: string;
   orderId?: number;
@@ -310,8 +439,15 @@ export type ApiPerpsAssetActivity = {
   /** Hyperliquid transaction of the trade. A TWAP trade has none. */
   txHash?: string;
   assetId?: ApiPerpsAssetId;
+  /** Hyperliquid wire `coin` from the backend (catalogue `name`). */
+  coin?: string;
   dex: string;
   kind: ApiPerpsAssetActivityKind;
+  /**
+   * Set on a `reduce` that a liquidation forced, so the rest of the position stays open.
+   * The liquidation that ends the position has the kind `liquidation` instead.
+   */
+  isLiquidation?: boolean;
   side: ApiPerpsPositionSide;
   timestamp: number;
   leverage?: number;
@@ -322,6 +458,12 @@ export type ApiPerpsAssetActivity = {
   positionSizeBefore?: string;
   /** Absolute position size after an increase or reduce. */
   positionSizeAfter?: string;
+  /** Expected liquidation price after an open (from the matching journal build). */
+  liquidationPrice?: string;
+  /** Liquidation price before a size/leverage change (from the matching journal build). */
+  liquidationPriceBefore?: string;
+  /** Liquidation price after a size/leverage change (from the matching journal build). */
+  liquidationPriceAfter?: string;
   /**
    * USDC added to the position on an increase, or withdrawn on a reduce.
    * Absent when no bridge ledger row sits on the matching side of the fill.
@@ -331,7 +473,15 @@ export type ApiPerpsAssetActivity = {
     grossAmount: string;
     bridgeFee: string;
     creditedAmount: string;
+    /** Chain `txHash` was broadcast on. `arbitrum` for a CCTP burn, the origin chain for Near Intents. */
+    chain?: string;
     txHash?: string;
+    /** 1Click swap id. A Near Intents swap shows the same value as its Swap ID. */
+    correlationId?: string;
+    /** Deposit address the Near Intents explorer link is built from. Absent for a CCTP burn. */
+    depositAddress?: string;
+    /** A deposit memo has no documented explorer link, as for a Near Intents swap. */
+    depositMemo?: string;
   };
   withdrawal?: {
     amount: string;
@@ -351,6 +501,13 @@ export type ApiPerpsAssetActivity = {
     bridge?: string;
   };
   positionOpenedAt?: number;
+  /** Journal row matched by `orderId`, when we built/executed this trade. */
+  journalActivityId?: string;
+  positionId?: string;
+  /** Full journal context (leverage, deposit/withdraw, before/after snapshots). */
+  context?: ApiPerpsActivityContext;
+  /** A journal row that failed and has no Hyperliquid fill. A venue fill leaves this unset. */
+  status?: 'failed';
 };
 
 export type ApiPerpsGetAssetRequest = {
@@ -358,6 +515,8 @@ export type ApiPerpsGetAssetRequest = {
   /** Catalogue row id from `GET /perps/assets`. */
   asset: ApiPerpsAssetId;
   chain: ApiPerpsChain;
+  /** Language of `asset.description`; English when omitted or when no translation exists. */
+  langCode?: LangCode;
   startTime?: number;
   endTime?: number;
   cursor?: string;
@@ -395,16 +554,26 @@ export type ApiPerpsEstimatePositionRequest = {
   /** Required for a new position. An open position uses its own side when omitted. */
   side?: ApiPerpsPositionSide;
   /**
-   * Gross USDC about to be bridged, which must exceed the CCTP fee, the margin taken from the balance, or the
-   * margin a reduce releases.
+   * Gross USDC about to be bridged, which must exceed the CCTP fee, the margin taken from the balance, the USDC a
+   * Near Intents quote must deliver, or the margin a reduce releases.
    */
   depositAmount?: number | string;
   reduceOnly?: boolean;
   leverage?: number;
   /** Required for a new position. An open position keeps its margin mode when omitted. */
   isCross?: boolean;
-  /** `balance`: an open or increase posts the whole `depositAmount` from the balance. Not used with a reduce or close. */
+  /**
+   * `balance`: an open or increase posts the whole `depositAmount` from the balance.
+   * `nearIntents`: an open or an increase asks 1Click for exactly `depositAmount` of perps USDC and pays the
+   * quote's `amountIn` of `from`. Neither is used with a reduce or close.
+   */
   fundingSource?: ApiPerpsFundingSource;
+  /** Origin token id (`NewBackendId`) when `fundingSource` is `nearIntents`. */
+  from?: string;
+  /** Refund address on the origin chain. */
+  fromAddress?: string;
+  /** Swap slippage in percent. The backend defaults to 1. */
+  swapSlippage?: number;
 };
 
 /**
@@ -451,6 +620,8 @@ export type ApiPerpsEstimatePositionResult = {
   liquidationPrice?: string;
   /** The build of this order will carry `setAbstraction`, which the review has to show. */
   switchesToUnified?: boolean;
+  /** Present when `fundingSource` is `nearIntents`. The dry quote has no deposit address. */
+  nearIntents?: ApiPerpsNearIntentsQuote;
 };
 
 export type ApiPerpsBuildPositionRequest = {
@@ -468,9 +639,38 @@ export type ApiPerpsBuildPositionRequest = {
   isCross: boolean;
 };
 
+/**
+ * Open funded by a Near Intents swap. `depositAmount` is the USDC that must arrive, as a bridge deposit's dollars.
+ * The build quotes how much of `from` to send.
+ */
+export type ApiPerpsBuildNearPositionRequest = {
+  chain: ApiPerpsChain;
+  address: string;
+  asset: ApiPerpsAssetId;
+  side: ApiPerpsPositionSide;
+  /** USDC that must arrive on the perps balance. The quote names the origin amount to send. */
+  depositAmount: number | string;
+  slippage?: number;
+  leverage: number;
+  isCross: boolean;
+  fundingSource: 'nearIntents';
+  /** Origin token id (`NewBackendId`). */
+  from: string;
+  /** Refund address on the origin chain. */
+  fromAddress: string;
+  /** Swap slippage in percent. The backend defaults to 1. */
+  swapSlippage?: number;
+};
+
 export type ApiPerpsBuildPositionResult = ApiPerpsExchangeBuild & {
   address: string;
-  deposit: ApiPerpsCctpDeposit;
+  /** Journal row created on build; pass to execute and `/perps/position/attachTx`. */
+  positionId: string;
+  activityId: string;
+  /** Absent when the open is funded by a Near Intents swap. That build carries `nearIntents` instead. */
+  deposit?: ApiPerpsCctpDeposit;
+  /** Live 1Click deposit. The client sends `amountIn` here, then execute waits for `amountOut` on the perps balance. */
+  nearIntents?: ApiPerpsNearIntentsDeposit;
   approveBuilderFee?: ApiPerpsExchangeActionPayload;
   /**
    * Sign when present: CCTP often credits HyperCore spot; execute relays `usdClassTransfer`
@@ -485,6 +685,26 @@ export type ApiPerpsBuildPositionResult = ApiPerpsExchangeBuild & {
   setAbstraction?: ApiPerpsExchangeActionPayload;
   /** Sign and submit before the open order (pairs with `leverage` / `isCross` on build). */
   updateLeverage: ApiPerpsExchangeActionPayload;
+};
+
+/**
+ * Increase funded by a Near Intents swap. `depositAmount` is the USDC added to the position, as a bridge increase's
+ * credit. The build quotes how much of `from` to send and keeps the position's leverage.
+ */
+export type ApiPerpsBuildNearModifyPositionRequest = {
+  chain: ApiPerpsChain;
+  address: string;
+  asset: ApiPerpsAssetId;
+  /** USDC that must arrive on the perps balance. The quote names the origin amount to send. */
+  depositAmount: number | string;
+  slippage?: number;
+  fundingSource: 'nearIntents';
+  /** Origin token id (`NewBackendId`). */
+  from: string;
+  /** Refund address on the origin chain. */
+  fromAddress: string;
+  /** Swap slippage in percent. The backend defaults to 1. */
+  swapSlippage?: number;
 };
 
 /**
@@ -539,6 +759,9 @@ export type ApiPerpsOpenPositionRequest = {
 
 export type ApiPerpsOpenPositionResult = ApiPerpsExchangeBuild & {
   address: string;
+  /** Journal row created on build; pass to execute. */
+  positionId: string;
+  activityId: string;
   approveBuilderFee?: ApiPerpsExchangeActionPayload;
   updateLeverage: ApiPerpsExchangeActionPayload;
 };
@@ -572,7 +795,13 @@ export type ApiPerpsBuildModifyPositionRequest = {
 
 export type ApiPerpsBuildModifyPositionResult = {
   address: string;
+  /** Journal row created on build; pass to execute and `/perps/position/attachTx`. */
+  positionId: string;
+  activityId: string;
+  /** Absent when the increase is funded by a Near Intents swap. That build carries `nearIntents` instead. */
   deposit?: ApiPerpsCctpDeposit;
+  /** Live 1Click deposit of an increase. The client sends `amountIn`; the monitor waits for `amountOut`. */
+  nearIntents?: ApiPerpsNearIntentsDeposit;
   approveBuilderFee?: ApiPerpsExchangeActionPayload;
   spotToPerp?: ApiPerpsExchangeActionPayload;
   /** Present when `leverage` is set on build. */
@@ -617,25 +846,55 @@ export type ApiPerpsCloseWithdrawAction = {
 
 export type ApiPerpsBuildClosePositionResult = ApiPerpsExchangeBuild & {
   address: string;
+  /** Journal row created on build; pass to close/execute. */
+  positionId: string;
+  activityId: string;
   action: ApiPerpsCloseOrderAction & Record<string, unknown>;
   /** Sign and send with `close/execute` while the account has not approved the builder fee. */
   approveBuilderFee?: ApiPerpsExchangeActionPayload;
 };
 
+/**
+ * After the deposit broadcast succeeds, while the monitor is still waiting for the credit.
+ * Writes `depositTxHash` (and optionally `withdrawTxHash`) onto the journal activity.
+ */
+export type ApiPerpsAttachTxRequest = {
+  chain: ApiPerpsChain;
+  address: string;
+  positionId: string;
+  activityId: string;
+  /** Hash of the deposit broadcast: an Arbitrum burn, a TON message hash, or a Solana signature. */
+  depositTxHash?: string;
+  /** Optional client-supplied Arb mint hash; normally filled after CCTP credit lands. */
+  withdrawTxHash?: string;
+};
+
+export type ApiPerpsAttachTxResult = {
+  address: string;
+  positionId: string;
+  activityId: string;
+  context: ApiPerpsActivityContext;
+};
+
 export type ApiPerpsExecutePositionRequest = {
   chain: ApiPerpsChain;
   address: string;
+  /**
+   * Journal ids from the matching build. Required for open/modify/leverage executes;
+   * omitted for HyperCore balance withdraw (`sendToEvmWithData`) and a plain balance deposit.
+   */
+  positionId?: string;
+  activityId?: string;
   /** Omitted when execute submits `updateLeverage` without an order. */
   action?: Record<string, unknown>;
   nonce?: number;
   signature?: ApiPerpsExchangeSignature;
   approveBuilderFee?: ApiPerpsSignedExchangeAction;
   /**
-   * Gross Arb CCTP amount from `build.deposit.amountUsdc`. Required for atomic open, for
-   * increase-size modify, for a leverage decrease whose estimate is positive, and for a
-   * balance deposit. Execute snapshots withdrawable, waits until CCTP credits HyperCore,
-   * then submits HL actions. Omit when opening from the perps balance, when the leverage
-   * estimate is `"0"`, for reduce-only, and for a HyperCore balance withdrawal.
+   * Gross Arb CCTP deposit from build, or the Near Intents USDC credit. An open or an increase
+   * stores the signed order and returns `accepted`; the monitor waits for the credit, then submits it.
+   * Omit when opening from the perps balance, when the leverage estimate is `"0"`, for
+   * reduce-only, and for a HyperCore balance withdrawal.
    */
   depositAmount?: number | string;
   /** Signed `spotToPerp` from build — required on execute when CCTP credits spot USDC. */
@@ -650,8 +909,14 @@ export type ApiPerpsExecutePositionRequest = {
    */
   updateIsolatedMargin?: ApiPerpsSignedExchangeAction;
   /**
-   * `balance`: the build took its margin from the HyperCore balance. Execute refuses `depositAmount` and
-   * `spotToPerp`, and accepts `updateIsolatedMargin` only with the `updateLeverage` of the same asset and no order.
+   * `balance`: the build took its margin from the HyperCore balance. Nothing is bridged, so
+   * `depositAmount` and `spotToPerp` are refused, and `updateIsolatedMargin` comes with the
+   * `updateLeverage` of the same position instead of a deposit.
+   * `nearIntents`: `depositAmount` is the quote's USDC credit. An open or an increase returns
+   * `accepted` and a monitor waits for that credit. An open sends `setAbstraction` when the
+   * build returned it. `spotToPerp` is refused.
+   * `bridge` is the default when `depositAmount` is set: an open or an increase returns `accepted`
+   * the same way.
    */
   fundingSource?: ApiPerpsFundingSource;
 };
@@ -663,27 +928,61 @@ export type ApiPerpsExecuteDepositWait = {
   grossDepositAmountUsdc: string;
   creditedAmountUsdc: string;
   baselineWithdrawableUsdc: string;
-  creditSurface?: ApiPerpsCctpCreditSurface;
+  /** Snapshot at execute start; deposit wait compares `spotUsdcTotal` delta to this. */
+  baselineSpotUsdc: string;
+  /** Where the bridge credit was observed (`spot_usdc` is normal on unified accounts). */
+  creditSurface: ApiPerpsCctpCreditSurface;
   waitedMs: number;
 };
 
+/**
+ * `POST /perps/position/execute`. An open or an increase that still needs a bridge or Near Intents
+ * credit returns `status: 'accepted'` and `activityId` at once. The fill fields are present when
+ * execute itself finished the order.
+ */
 export type ApiPerpsExecutePositionResult = {
   address: string;
+  /**
+   * Journal activity this execute belongs to. Poll `POST /perps/checkActivityStatus` with it
+   * while `status` is `accepted`. Absent for a HyperCore balance withdraw, which has no journal row.
+   */
+  activityId?: string;
   oid?: number;
+  /**
+   * `accepted`: a bridge or Near Intents open or increase whose credit is still arriving. The order is
+   * submitted when the perps balance shows it; the activity status is how the client learns
+   * the outcome. `ok` is an execute that already finished.
+   */
   status: string;
   filledSize?: string;
   avgPrice?: string;
   approveBuilderFee?: Record<string, unknown>;
   updateLeverage?: Record<string, unknown>;
   updateIsolatedMargin?: Record<string, unknown>;
-  /** Present when execute waited for CCTP before submitting Hyperliquid actions. */
+  /** Present when execute waited for CCTP before touching Hyperliquid. */
   depositWait?: ApiPerpsExecuteDepositWait;
   rawResponse: Record<string, unknown>;
+};
+
+/** `POST /perps/checkActivityStatus`. `activityStatus` says whether to keep polling. */
+export type ApiPerpsCheckActivityStatusResult = {
+  /** `pending` while the monitor is still working. Polling stops at `completed` or `failed`. */
+  activityStatus: 'inited' | 'pending' | 'completed' | 'failed';
+  oid?: number;
+  /** Order result: `filled`, `resting`, `ok`, or `error: ...`. Absent until the monitor stores it. */
+  status?: string;
+  filledSize?: string;
+  avgPrice?: string;
+  /** Bridge delivery of a withdrawal's USDC to the wallet. Absent while the backend does not track it. */
+  withdrawStatus?: ApiPerpsAssetWithdrawalStatus;
 };
 
 export type ApiPerpsExecuteClosePositionRequest = {
   chain: ApiPerpsChain;
   address: string;
+  /** Journal ids from the matching close/reduce build. Required for the order phase. */
+  positionId?: string;
+  activityId?: string;
   /** Required for phase 1 (`action.type === 'order'` from close/build). Omit for CCTP withdraw. */
   asset?: ApiPerpsAssetId;
   action: Record<string, unknown>;
@@ -704,13 +1003,24 @@ export type ApiPerpsExecuteCloseSettleWait = {
   waitedMs: number;
 };
 
+export type ApiPerpsExecuteCloseWithdrawWait = {
+  surface: ApiPerpsCctpCreditSurface;
+  amountUsdc: string;
+  waitedMs: number;
+};
+
 export type ApiPerpsExecuteClosePositionResult = {
   address: string;
   phase: ApiPerpsExecuteClosePhase;
+  /** Phase 1: signed close or reduce order submitted to Hyperliquid. */
   close?: ApiPerpsExecutePositionResult;
-  /** CCTP withdraw payload after phase-1 settle — sign `permitData`, then phase-2 execute. */
+  /** Phase 1: CCTP withdraw permit after the order settled on HyperCore. */
   withdraw?: ApiPerpsWithdrawPermit;
+  /** Phase 1: full close only — wait until the perp leg is flat before withdraw. */
   closeSettleWait?: ApiPerpsExecuteCloseSettleWait;
+  /** Phase 1: time to read HyperCore for the CCTP amount and source before answering. */
+  closeWithdrawWait?: ApiPerpsExecuteCloseWithdrawWait;
+  /** Phase 2: CCTP withdraw relay result. */
   withdrawResult?: ApiPerpsExecutePositionResult;
 };
 

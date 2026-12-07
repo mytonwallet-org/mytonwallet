@@ -1,14 +1,15 @@
 import React, { memo, useMemo } from '../../../lib/teact/teact';
 
 import type { ApiPerpsAccountPosition, ApiPerpsMarketAsset } from '../../../api/types';
+import type { PerpsCurrency } from '../../../global/types';
 
 import buildClassName from '../../../util/buildClassName';
 import { formatPercent } from '../../../util/formatNumber';
 import { buildPerpsToken } from '../helpers/buildPerpsSections';
 import {
   formatLeverage,
-  formatPerpsMoney,
-  formatPerpsSignedMoney,
+  formatPerpsMoneyRounded,
+  formatPerpsSignedMoneyRounded,
   getPerpsRatioPercent,
   getPerpsValueTone,
   getSideLabel,
@@ -27,12 +28,13 @@ interface OwnProps {
   position: ApiPerpsAccountPosition;
   /** Absent until the catalogue loads, so the row falls back to the wire name and a letter icon */
   asset?: ApiPerpsMarketAsset;
+  currency: PerpsCurrency;
   isSensitiveDataHidden?: true;
   onClick: (assetId: string) => void;
 }
 
 function PositionRow({
-  position, asset, isSensitiveDataHidden, onClick,
+  position, asset, currency, isSensitiveDataHidden, onClick,
 }: OwnProps) {
   const lang = useLang();
 
@@ -63,7 +65,7 @@ function PositionRow({
           align="right"
           className={styles.value}
         >
-          {formatPerpsMoney(position.equity)}
+          {formatPerpsMoneyRounded(position.equity, currency)}
         </SensitiveData>
         <span className={styles.pnlRow}>
           {position.isNearLiquidation && (
@@ -84,8 +86,8 @@ function PositionRow({
               pnlTone === 'negative' && styles.pnlNegative,
             )}
           >
-            {formatPerpsSignedMoney(raw.unrealizedPnl)}
-            {pnlPercent !== undefined && ` (${formatPercent(Math.abs(pnlPercent))})`}
+            {formatPerpsSignedMoneyRounded(raw.unrealizedPnl, currency)}
+            {pnlPercent !== undefined && ` · ${formatPercent(Math.abs(pnlPercent))}`}
           </SensitiveData>
         </span>
       </span>

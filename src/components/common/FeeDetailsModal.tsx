@@ -6,8 +6,8 @@ import type { FeeToken } from '../ui/Fee';
 
 import renderText from '../../global/helpers/renderText';
 import buildClassName from '../../util/buildClassName';
-import { getChainTitle } from '../../util/chain';
-import { getChainBySlug, getNativeToken } from '../../util/tokens';
+import { getChainTitle, getEvmChains } from '../../util/chain';
+import { getChainByTokenId, getNativeToken } from '../../util/tokens';
 
 import useLang from '../../hooks/useLang';
 
@@ -61,8 +61,10 @@ function FeeDetailsContent({
   token,
   extraContent,
 }: Omit<OwnProps, 'isOpen' | 'title'>) {
-  const chain = token && getChainBySlug(token.slug);
+  const chain = token && getChainByTokenId(token.tokenId);
   const nativeToken = chain && getNativeToken(chain);
+  // An EVM chain charges the final fee alone, so nothing is debited in full and returned
+  const isFeeReserved = !!chain && getEvmChains().includes(chain);
   const lang = useLang();
 
   return (
@@ -101,7 +103,7 @@ function FeeDetailsContent({
       </div>
       <div className={styles.explanation}>
         <div>
-          {renderText(lang('$fee_details', {
+          {renderText(lang(isFeeReserved ? '$fee_details_reserve' : '$fee_details', {
             full_fee: fullFee && token && <b><Fee terms={fullFee} precision="exact" token={token} /></b>,
             excess_symbol: <b>{nativeToken?.symbol}</b>,
             chain_name: chain && getChainTitle(chain),

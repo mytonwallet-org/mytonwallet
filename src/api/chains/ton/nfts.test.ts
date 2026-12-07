@@ -7,9 +7,13 @@ import type { NftSyncSnapshot } from '../../common/nftSync';
 import type { ApiNft, ApiUpdate, ApiUpdateNftPutUpForSale } from '../../types';
 import type { MetadataMap, NftItemsResponse, NftItemState, NftTransferState } from './toncenter/types';
 
+import { getAppliedNftSnapshotVersion } from '../../../global/helpers/nfts';
 import { addActionHandler, getGlobal, setGlobal } from '../../../global/index';
 import { getChainConfig } from '../../../util/chain';
+import { callWindow } from '../../../util/windowProvider/connector';
+import { getNftSnapshotVersion } from '../../../util/windowProvider/methods';
 import { toBase64Address } from './util/tonCore';
+import { getNftSuperCollectionsByCollectionAddress } from '../../common/addresses';
 import { callBackendGet } from '../../common/backend';
 import { createNftSync } from '../../common/nftSync';
 import { getCurrentStorage } from '../../storages';
@@ -18,6 +22,7 @@ import { checkNftOwnership, createTonNftSync, getAccountNfts, getNftUpdates } fr
 import { setupNftPolling } from './polling';
 import { isActiveNonWalletContract } from './wallet';
 
+jest.mock('../../../util/windowProvider/connector', () => ({ callWindow: jest.fn() }));
 jest.mock('../../../api', () => ({ callApi: jest.fn(), callApiWithThrow: jest.fn() }));
 jest.mock('../../../global/cache', () => ({ persistCache: jest.fn(() => true) }));
 jest.mock('../../../global/index', () => ({
@@ -328,6 +333,8 @@ describe('NFT sync parsing and updates', () => {
     jest.mocked(getChainConfig).mockImplementation((chain) => ({
       ...jest.requireActual('../../../util/chain').getChainConfig(chain), nftBatchPauseMs: 0,
     }));
+    jest.mocked(getNftSuperCollectionsByCollectionAddress).mockResolvedValue({});
+    jest.mocked(callWindow).mockReset();
     syncClient.load.mockReset().mockResolvedValue(undefined);
     syncClient.sync.mockReset().mockResolvedValue(undefined);
     syncClient.getRetryAt.mockReset().mockReturnValue(undefined);
@@ -404,6 +411,74 @@ describe('NFT sync parsing and updates', () => {
     }
   });
 
+  it('skips restore only for a complete collection still held by this Classic window', async () => {
+    const snapshot = makeSnapshot([makeItem(RAW_NFT_ADDRESS)]);
+    syncClient.load.mockResolvedValue(snapshot);
+    let global = {
+      accounts: { byId: { [ACCOUNT_ID]: { type: 'view', byChain: {} } } },
+      byAccountId: { [ACCOUNT_ID]: {} },
+      settings: { byAccountId: { [ACCOUNT_ID]: {} } },
+    } as unknown as GlobalState;
+    jest.mocked(setGlobal).mockImplementation((next) => {
+      global = next;
+      jest.mocked(getGlobal).mockReturnValue(next);
+    });
+    const onUpdate = jest.fn((update: ApiUpdate) => {
+      apiUpdateHandler(global, { checkCardNftOwnership: jest.fn() }, update);
+    });
+    const emptyGlobal = global;
+    jest.mocked(callWindow).mockImplementation(() => Promise.resolve(getNftSnapshotVersion(ACCOUNT_ID, 'ton')));
+    jest.mocked(getGlobal).mockReturnValue(global);
+    const restore = () => createTonNftSync(ACCOUNT_ID, WALLET_ADDRESS, onUpdate).restore();
+    await restore();
+    const nfts = global.byAccountId[ACCOUNT_ID].nfts!;
+    const version = getAppliedNftSnapshotVersion('ton', nfts);
+    expect(version).toEqual(expect.any(String));
+    expect(getAppliedNftSnapshotVersion('ethereum', {
+      ...nfts, isFullLoadCompleteByChain: { ethereum: true, ton: true },
+    })).toBeUndefined();
+    expect(getAppliedNftSnapshotVersion('ton', undefined)).toBeUndefined();
+    expect(getAppliedNftSnapshotVersion('ton', { ...nfts, byAddress: {} })).toBeUndefined();
+    expect(getAppliedNftSnapshotVersion('ton', { ...nfts, orderedAddresses: [] })).toBeUndefined();
+    expect(getAppliedNftSnapshotVersion('ton', { ...nfts, isFullLoadCompleteByChain: { ton: false } })).toBeUndefined();
+    onUpdate.mockClear();
+    mockedParseNftItem.mockClear();
+    await restore();
+    expect(onUpdate).not.toHaveBeenCalled();
+    expect(mockedParseNftItem).not.toHaveBeenCalled();
+    expect(callWindow).toHaveBeenLastCalledWith('getNftSnapshotVersion', ACCOUNT_ID, 'ton');
+
+    const sameRules = await getNftSuperCollectionsByCollectionAddress();
+    jest.mocked(getNftSuperCollectionsByCollectionAddress).mockImplementationOnce(() => {
+      setGlobal(emptyGlobal);
+      return Promise.resolve(sameRules);
+    });
+    await restore();
+    expect(onUpdate).toHaveBeenCalledTimes(2);
+    onUpdate.mockClear();
+
+    jest.mocked(getNftSuperCollectionsByCollectionAddress).mockResolvedValue({});
+    await restore();
+    expect(onUpdate).toHaveBeenCalledTimes(2);
+    expect(getAppliedNftSnapshotVersion('ton', global.byAccountId[ACCOUNT_ID].nfts)).not.toBe(version);
+
+    // The final packet alone can restore the map, but a missing batch also leaves holes in gallery order.
+    const final = onUpdate.mock.calls[1][0];
+    global = emptyGlobal;
+    onUpdate(final);
+    const partial = getAppliedNftSnapshotVersion('ton', global.byAccountId[ACCOUNT_ID].nfts);
+    expect(partial).toBeUndefined();
+    onUpdate.mockClear();
+    await restore();
+    expect(onUpdate).toHaveBeenCalledTimes(2);
+    expect(global.byAccountId[ACCOUNT_ID].nfts?.orderedAddresses).toEqual(nfts.orderedAddresses);
+
+    jest.mocked(callWindow).mockRejectedValueOnce(new Error('Window disconnected'));
+    onUpdate.mockClear();
+    await restore();
+    expect(onUpdate).toHaveBeenCalledTimes(2);
+  });
+
   it.each([false, true])('restores the wire snapshot with Air=%s and skips an unchanged delta', async (isAirApp) => {
     const response = makeResponse([makeItem(RAW_NFT_ADDRESS), makeItem(RAW_NFT_ADDRESS_2)], [RAW_NFT_ADDRESS]);
     const snapshot = makeSnapshot(response.nft_items, response.metadata);
@@ -424,6 +499,7 @@ describe('NFT sync parsing and updates', () => {
       { type: 'updateNfts', accountId: ACCOUNT_ID, chain: 'ton', nfts: directNfts, isFullLoading: true },
       {
         type: 'updateNfts', accountId: ACCOUNT_ID, chain: 'ton', nfts: isAirApp ? [] : directNfts, isFullLoading: false,
+        ...(isAirApp ? {} : { snapshotVersion: expect.any(String) }),
         streamedAddresses: directNfts.map((nft) => nft.address),
       },
     ]);
@@ -473,6 +549,7 @@ describe('NFT sync parsing and updates', () => {
       { type: 'updateNfts', accountId: ACCOUNT_ID, chain: 'ton', nfts: nfts.slice(1000), isFullLoading: true },
       {
         type: 'updateNfts', accountId: ACCOUNT_ID, chain: 'ton', nfts: isAirApp ? [] : nfts, isFullLoading: false,
+        ...(isAirApp ? {} : { snapshotVersion: expect.any(String) }),
         streamedAddresses: nfts.map((nft) => nft.address),
       },
     ]);
@@ -488,6 +565,7 @@ describe('NFT sync parsing and updates', () => {
       { type: 'updateNfts', accountId: ACCOUNT_ID, chain: 'ton', nfts: [], isFullLoading: true },
       {
         type: 'updateNfts', accountId: ACCOUNT_ID, chain: 'ton', nfts: [], isFullLoading: false, streamedAddresses: [],
+        snapshotVersion: expect.any(String),
       },
     ]);
   });
@@ -550,6 +628,7 @@ describe('NFT sync parsing and updates', () => {
     onUpdate.mockClear();
     const otherRuntime = createTonNftSync(ACCOUNT_ID, WALLET_ADDRESS, onUpdate);
 
+    jest.mocked(callWindow).mockResolvedValue(getNftSnapshotVersion(ACCOUNT_ID, 'ton'));
     await otherRuntime.restore();
     jest.mocked(callBackendGet).mockResolvedValueOnce({
       status: 200,
@@ -653,7 +732,7 @@ describe('NFT sync parsing and updates', () => {
         { type: 'updateNfts', accountId: ACCOUNT_ID, chain: 'ton', nfts, isFullLoading: true },
         {
           type: 'updateNfts', accountId: ACCOUNT_ID, chain: 'ton', nfts, isFullLoading: false,
-          streamedAddresses: nfts.map((nft) => nft.address),
+          snapshotVersion: expect.any(String), streamedAddresses: nfts.map((nft) => nft.address),
         },
       ]);
     }

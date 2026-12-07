@@ -140,19 +140,19 @@ final class TokenSendModel: Sendable {
             }
         )
 
-        let tokenSlug: String
+        let tokenId: String
         let tokenSelectionSource: TokenSelectionSource
         if let jetton = configuration.jettonAddress,
-           let slug = tokenStore.tokens.first(where: {
+           let matchedTokenId = tokenStore.tokens.first(where: {
                $0.value.tokenAddress == jetton
            })?.key {
-            tokenSlug = slug
+            tokenId = matchedTokenId
             tokenSelectionSource = .explicit
-        } else if let explicitToken = configuration.initialTokenSlug {
-            tokenSlug = explicitToken
+        } else if let explicitToken = configuration.initialTokenId {
+            tokenId = explicitToken
             tokenSelectionSource = .explicit
         } else {
-            tokenSlug = Self.bestTokenSlug(
+            tokenId = Self.bestTokenId(
                 accountContext: accountContext,
                 compatibleChains: configuration.initialAddress.map { address in
                     ApiChain.allCases.filter {
@@ -164,7 +164,7 @@ final class TokenSendModel: Sendable {
         }
         self.tokenSelectionSource = tokenSelectionSource
 
-        let initialTokenProvider = TokenProvider(tokenSlug: tokenSlug)
+        let initialTokenProvider = TokenProvider(tokenId: tokenId)
         self._token = initialTokenProvider
         let initialToken = initialTokenProvider.wrappedValue
 
@@ -198,7 +198,7 @@ final class TokenSendModel: Sendable {
             configuration.initialComment
         )
         self.binaryPayload = configuration.binaryPayload
-        self.maximumAmount = accountContext.balances[initialToken.slug]
+        self.maximumAmount = accountContext.balances[initialToken.tokenId]
 
         recipient.onScanResult = { [weak self] result in
             self?.applyScanResult(result)
@@ -363,7 +363,7 @@ final class TokenSendModel: Sendable {
     private var balanceEvaluation: TokenSendBalanceEvaluation {
         SendBalancePolicy.evaluate(
             tokenBalance: environment.tokenBalance,
-            tokenSlug: environment.asset.slug,
+            tokenId: environment.asset.tokenId,
             isNativeToken: token.isNative,
             nativeTokenBalance: environment.nativeTokenBalance,
             transferAmount: amountInput.amount,
@@ -476,13 +476,13 @@ final class TokenSendModel: Sendable {
             return false
         }
 
-        let usdtSlug = activeChain.usdtSlug[account.network]
-        return $account.balances.contains { slug, balance in
+        let usdtTokenId = activeChain.usdtTokenId[account.network]
+        return $account.balances.contains { tokenId, balance in
             guard balance > 0 else { return false }
-            if slug == usdtSlug {
+            if tokenId == usdtTokenId {
                 return true
             }
-            return tokenStore.tokens[slug].map {
+            return tokenStore.tokens[tokenId].map {
                 $0.chain == activeChain && !$0.isNative
             } ?? false
         }
@@ -567,9 +567,9 @@ final class TokenSendModel: Sendable {
             recipient.preferActiveChainSuggestions()
         }
         tokenSelectionSource = source
-        guard newToken.slug != token.slug else { return }
+        guard newToken.tokenId != token.tokenId else { return }
 
-        $token.slug = newToken.slug
+        $token.tokenId = newToken.tokenId
         recipient.updateChain(newToken.chain)
         synchronizeEnvironment()
     }
@@ -769,14 +769,14 @@ final class TokenSendModel: Sendable {
             _ = (
                 self.account.id,
                 self.account.isHardware,
-                self.token.slug,
+                self.token.tokenId,
                 self.token.chain,
                 self.token.tokenAddress,
                 self.token.price,
                 self.token.decimals,
                 self.baseCurrency.decimalsCount,
-                self.$account.balances[self.token.slug],
-                self.$account.balances[self.token.nativeTokenSlug]
+                self.$account.balances[self.token.tokenId],
+                self.$account.balances[self.token.nativeTokenId]
             )
             self.synchronizeEnvironment()
         }
@@ -893,7 +893,7 @@ final class TokenSendModel: Sendable {
         }
         return getMaxTransferAmount(.init(
             tokenBalance: environment.tokenBalance,
-            tokenSlug: environment.asset.slug,
+            tokenId: environment.asset.tokenId,
             fullFee: fee.fullFee?.terms,
             canTransferFullBalance: fee.canTransferFullBalance
         ))
@@ -910,8 +910,8 @@ final class TokenSendModel: Sendable {
         case .url(let url):
             guard let parsed = parseTonTransferUrl(url) else { return }
             recipient.textFieldInput = parsed.address
-            let newTokenSlug = parsed.token ?? TONCOIN_SLUG
-            if let newToken = tokenStore.getToken(slug: newTokenSlug) {
+            let newTokenId = parsed.token ?? TONCOIN_TOKEN_ID
+            if let newToken = tokenStore.getToken(tokenId: newTokenId) {
                 selectToken(newToken, source: .explicit)
             }
             if let amount = parsed.amount {
@@ -938,11 +938,11 @@ final class TokenSendModel: Sendable {
               possibleChains.contains(where: { account.supports(chain: $0) }) else {
             return
         }
-        let slug = Self.bestTokenSlug(
+        let tokenId = Self.bestTokenId(
             accountContext: $account,
             compatibleChains: possibleChains
         )
-        let candidate = tokenStore.getToken(slug: slug)
+        let candidate = tokenStore.getToken(tokenId: tokenId)
             ?? possibleChains.first(where: { account.supports(chain: $0) })?.nativeToken
         if let candidate {
             selectToken(candidate, source: .automatic)
@@ -951,20 +951,20 @@ final class TokenSendModel: Sendable {
 
     private func switchToPreferredToken(chain: ApiChain) {
         guard account.supports(chain: chain) else { return }
-        let slug = Self.bestTokenSlug(
+        let tokenId = Self.bestTokenId(
             accountContext: $account,
             compatibleChains: [chain]
         )
         selectToken(
-            tokenStore.getToken(slug: slug) ?? chain.nativeToken,
+            tokenStore.getToken(tokenId: tokenId) ?? chain.nativeToken,
             source: .automatic
         )
     }
 
     private func switchToSupportedTokenAfterAccountChangeIfNeeded() {
         guard !account.supports(chain: token.chain) else { return }
-        let tokenSlug = Self.bestTokenSlug(accountContext: $account)
-        let candidate = tokenStore.getToken(slug: tokenSlug)
+        let tokenId = Self.bestTokenId(accountContext: $account)
+        let candidate = tokenStore.getToken(tokenId: tokenId)
             ?? account.firstChain.nativeToken
         selectToken(
             account.supports(chain: candidate.chain)
@@ -982,9 +982,9 @@ final class TokenSendModel: Sendable {
         TokenSendEnvironment(
             accountId: accountContext.account.id,
             asset: TokenSendAsset(token),
-            tokenBalance: accountContext.balances[token.slug],
+            tokenBalance: accountContext.balances[token.tokenId],
             nativeTokenBalance:
-                accountContext.balances[token.nativeTokenSlug],
+                accountContext.balances[token.nativeTokenId],
             tokenPrice: token.price,
             tokenDecimals: token.decimals,
             baseCurrencyDecimals: baseCurrencyDecimals,
@@ -992,7 +992,7 @@ final class TokenSendModel: Sendable {
         )
     }
 
-    private static func bestTokenSlug(
+    private static func bestTokenId(
         accountContext: AccountContext,
         compatibleChains: [ApiChain]? = nil
     ) -> String {
@@ -1008,15 +1008,15 @@ final class TokenSendModel: Sendable {
                 .compactMap(\.token),
             balances: accountContext.balances,
             compatibleChains: chains
-        )?.slug
-            ?? ApiToken.defaultSlugs(
+        )?.tokenId
+            ?? ApiToken.defaultTokenIds(
                 forNetwork: account.network,
                 account: account
-            ).first { slug in
-                TokenStore.getToken(slug: slug).map { chains.contains($0.chain) } ?? false
+            ).first { tokenId in
+                TokenStore.getToken(tokenId: tokenId).map { chains.contains($0.chain) } ?? false
             }
-            ?? chains.first?.nativeToken.slug
-            ?? account.firstChain.nativeToken.slug
+            ?? chains.first?.nativeToken.tokenId
+            ?? account.firstChain.nativeToken.tokenId
     }
 
     static func preferredToken(
@@ -1025,9 +1025,9 @@ final class TokenSendModel: Sendable {
         compatibleChains: [ApiChain]
     ) -> ApiToken? {
         tokens.filter { compatibleChains.contains($0.chain) }.max { lhs, rhs in
-            let lhsValue = (balances[lhs.slug] ?? 0)
+            let lhsValue = (balances[lhs.tokenId] ?? 0)
                 .doubleAbsRepresentation(decimals: lhs.decimals) * (lhs.priceUsd ?? 0)
-            let rhsValue = (balances[rhs.slug] ?? 0)
+            let rhsValue = (balances[rhs.tokenId] ?? 0)
                 .doubleAbsRepresentation(decimals: rhs.decimals) * (rhs.priceUsd ?? 0)
             return lhsValue < rhsValue
         }

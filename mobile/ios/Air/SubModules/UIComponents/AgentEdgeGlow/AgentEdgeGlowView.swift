@@ -188,22 +188,106 @@ public final class AgentEdgeGlowView: UIView {
     }
 }
 
+/// Matches `AgentEdgeGlowUniforms` in `AgentEdgeGlow.metal`: five `float4`, 80 bytes
+private struct AgentEdgeGlowUniforms {
+    /// Window size and the strip's origin in the window, in points
+    var frame: SIMD4<Float>
+    /// Drawable pixels per point, display corner radius, time, opacity
+    var parameters: SIMD4<Float>
+    /// Dark appearance, a reserved value, how far up the drifting lights reach, and how much brighter a calm edge glows
+    var appearance: SIMD4<Float>
+    /// The Agent's blue and violet for the appearance, or the two colours of a calm edge, in their first three
+    /// components; the blue's fourth is 1 for the Agent's running stretches and 0 for a calm edge
+    var blue: SIMD4<Float>
+    var purple: SIMD4<Float>
+}
+
+/// The edge's light standing still, as the end of a confirmed action shows it: calm, in the two colours of the action's
+/// icon, shading from the first at the top to the second at the bottom, without the stretches and the drifting lights.
+/// Drawn once into images of the four strips along the edges, so Core Animation shows and moves it on its own, smooth
+/// while the app is busy, as it is closing the flow under that end.
+@MainActor public enum AgentEdgeGlowStill {
+    public struct Strip {
+        /// In the rectangle drawn, in points
+        public let frame: CGRect
+        public let image: CGImage
+    }
+
+    /// Draws the light along the edges of a rounded rectangle of `size`, as of the window's display it shows in, such as
+    /// the window itself with the display's rounding or a sheet in its middle with its own. `boost` brightens the calm
+    /// edge, up to the strength of the Agent's stretches at about 1.6. The strips' frames are in the rectangle.
+    public static func draw(size: CGSize, cornerRadius: CGFloat, in window: UIWindow, colors: (UIColor, UIColor),
+                            boost: Float) -> [Strip] {
+        guard let device = AgentEdgeGlowResources.device, let pipeline = AgentEdgeGlowResources.pipeline,
+              let queue = AgentEdgeGlowResources.queue, let command = queue.makeCommandBuffer() else { return [] }
+        let scale = window.windowScene?.screen.scale ?? window.traitCollection.displayScale
+        let isDark = window.traitCollection.userInterfaceStyle == .dark
+        func makeComponents(_ color: UIColor) -> SIMD3<Float> {
+            var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+            color.resolvedColor(with: window.traitCollection).getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+            return SIMD3(Float(red), Float(green), Float(blue))
+        }
+        // As the overlay cuts them, without the drifting lights at the bottom
+        let depth = ceil(max(32, cornerRadius - max(0, cornerRadius - 32) * 0.7071)) + 2
+        let frames = [
+            CGRect(x: 0, y: 0, width: size.width, height: depth),
+            CGRect(x: size.width - depth, y: depth, width: depth, height: size.height - depth * 2),
+            CGRect(x: 0, y: size.height - depth, width: size.width, height: depth),
+            CGRect(x: 0, y: depth, width: depth, height: size.height - depth * 2),
+        ].filter { $0.width > 0 && $0.height > 0 }
+        var textures: [(CGRect, MTLTexture)] = []
+        for frame in frames {
+            let width = Int(ceil(frame.width * scale))
+            let height = Int(ceil(frame.height * scale))
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height,
+                                                                      mipmapped: false)
+            descriptor.usage = [.renderTarget, .shaderRead]
+            descriptor.storageMode = .shared
+            guard let texture = device.makeTexture(descriptor: descriptor) else { continue }
+            let pass = MTLRenderPassDescriptor()
+            pass.colorAttachments[0].texture = texture
+            pass.colorAttachments[0].loadAction = .clear
+            pass.colorAttachments[0].storeAction = .store
+            pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0)
+            guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { continue }
+            var uniforms = AgentEdgeGlowUniforms(
+                frame: SIMD4(Float(size.width), Float(size.height), Float(frame.minX), Float(frame.minY)),
+                parameters: SIMD4(Float(scale), Float(cornerRadius), 0, 1),
+                appearance: SIMD4(isDark ? 1 : 0, 0, 0, boost),
+                blue: SIMD4(makeComponents(colors.0), 0),
+                purple: SIMD4(makeComponents(colors.1), 1)
+            )
+            encoder.setRenderPipelineState(pipeline)
+            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<AgentEdgeGlowUniforms>.stride, index: 0)
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+            encoder.endEncoding()
+            textures.append((frame, texture))
+        }
+        command.commit()
+        command.waitUntilCompleted()
+        return textures.compactMap { frame, texture in
+            let bytesPerRow = texture.width * 4
+            var bytes = [UInt8](repeating: 0, count: bytesPerRow * texture.height)
+            texture.getBytes(&bytes, bytesPerRow: bytesPerRow,
+                             from: MTLRegionMake2D(0, 0, texture.width, texture.height), mipmapLevel: 0)
+            // The shader's colours come premultiplied, in BGRA
+            guard let provider = CGDataProvider(data: Data(bytes) as CFData),
+                  let image = CGImage(width: texture.width, height: texture.height, bitsPerComponent: 8, bitsPerPixel: 32,
+                                      bytesPerRow: bytesPerRow, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Little.rawValue
+                                          | CGImageAlphaInfo.premultipliedFirst.rawValue),
+                                      provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+            else { return nil }
+            return Strip(frame: frame, image: image)
+        }
+    }
+}
+
 /// Passthrough overlay over a whole window. It renders the glow only into four strips along the edges, the bottom one
 /// tall enough for the drifting lights, so the rest of the window is never recomposited because of it.
 @MainActor
 private final class AgentEdgeGlowOverlayView: UIView {
-    /// Matches `AgentEdgeGlowUniforms` in `AgentEdgeGlow.metal`: five `float4`, 80 bytes
-    private struct Uniforms {
-        /// Window size and the strip's origin in the window, in points
-        var frame: SIMD4<Float>
-        /// Drawable pixels per point, display corner radius, time, opacity
-        var parameters: SIMD4<Float>
-        /// Dark appearance, a reserved value, how far up the drifting lights reach; the rest is reserved
-        var appearance: SIMD4<Float>
-        /// The Agent's blue and violet for the appearance, in their first three components
-        var blue: SIMD4<Float>
-        var purple: SIMD4<Float>
-    }
+    private typealias Uniforms = AgentEdgeGlowUniforms
 
     /// The motion repeats over this period, as in the shader, so the time wraps without a jump
     private static let motionPeriod: CFTimeInterval = 24

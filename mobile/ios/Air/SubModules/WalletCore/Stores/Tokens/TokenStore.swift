@@ -1,6 +1,6 @@
 //
 //  TokenStore.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by Sina on 10/30/24.
 //
@@ -12,7 +12,7 @@ import Dependencies
 import WalletCoreTypes
 
 public var TokenStore: _TokenStore { _TokenStore.shared }
-/// Price history by token slug and period raw value
+/// Price history by token tokenId and period raw value
 private typealias PriceHistoryCache = [String: [String: ApiPriceHistory]]
 private let TOKEN_DETAILS_CACHE_VALIDITY: TimeInterval = 15 * 60
 private let TOKEN_DETAILS_PRELOAD_LIMIT = 20
@@ -92,9 +92,9 @@ public final class _TokenStore: Sendable {
         }
     }
     
-    public subscript(_ slug: String) -> ApiToken? {
+    public subscript(_ tokenId: String) -> ApiToken? {
         access(keyPath: \._tokens)
-        return _tokens.withLock { $0[slug] }
+        return _tokens.withLock { $0[tokenId] }
     }
 
     public private(set) var swapAssets: [ApiToken]? {
@@ -117,7 +117,6 @@ public final class _TokenStore: Sendable {
             self.currencyRates = ratesDict
         }
         if var tokensDict = AppStorageHelper.tokensDict() {
-            self.baseCurrency = baseCurrency
             tokensDict.merge(Self.defaultTokens) { old, _ in old }
             self.tokens = tokensDict
             WalletCoreData.notify(event: .tokensChanged)
@@ -125,18 +124,18 @@ public final class _TokenStore: Sendable {
             self.tokens = Self.defaultTokens
             // do not notify
         }
-        scheduleSharedCacheUpdate(
-            tokens: self.tokens,
-            baseCurrency: self.baseCurrency,
-            rates: self.currencyRates
-        )
     }
     
     private func loadSwapAssetsFromCache() {
-        guard let swapAssetsArray = AppStorageHelper.swapAssetsArray() else {
+        guard let assets = AppStorageHelper.swapAssetsArray() else { return }
+        guard !assets.contains(where: { $0.chain == .ton && !$0.isNative && $0.tokenAddress?.nilIfEmpty == nil }) else {
+            log.error("ignoring invalid swap assets cache")
             return
         }
-        process(swapAssetsArray: swapAssetsArray)
+        swapAssets = assets.sorted {
+            $0.displayName(strippingLabelWhenShown: false) < $1.displayName(strippingLabelWhenShown: false)
+        }
+        WalletCoreData.notify(event: .swapTokensChanged)
     }
     
     public func loadFromCache() {
@@ -144,48 +143,81 @@ public final class _TokenStore: Sendable {
         loadSwapAssetsFromCache()
         loadTokenDetailsFromCache()
         loadPriceHistoryFromCache()
+        scheduleSharedCacheUpdate()
         WalletCoreData.add(eventObserver: self)
         startTokenDetailsMaintenance()
         scheduleTokenDetailsPreload()
     }
     
-    public func getToken(slug: String) -> ApiToken? {
-        return tokens[slug] ?? TokenStore.swapAssets?.first(where: { swapAsset in
-            swapAsset.slug == slug
+    func start() async {
+        await enqueueTokenUpdate(priority: .userInitiated) { [self] in
+            loadFromCache()
+        }.value
+    }
+
+    /// Consult the current catalog when opening a legacy link, after the wallet has unlocked.
+    public func resolveTokenLink(_ reference: String) -> String {
+        let id = LegacyTokenReference.resolve(reference)
+        guard !id.contains(":"), !id.isEmpty, id != "native" else { return id }
+        let parts = id.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+
+        func matches(_ token: ApiToken) -> Bool {
+            if case .other = token.chain, token.tokenId == "\(token.chain.rawValue):\(id)" { return true }
+            guard parts.count == 2, parts[0] == token.chain.rawValue, !parts[1].isEmpty,
+                  let separator = token.tokenId.firstIndex(of: ":") else { return false }
+            let address = String(token.tokenId[token.tokenId.index(after: separator)...])
+            guard address != "native" else { return false }
+
+            func matchesAddress(_ address: String) -> Bool {
+                let key = address.filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.lowercased()
+                return parts[1] == key.prefix(10) || parts[1] == key
+            }
+            return matchesAddress(address) || (token.tokenAddress != address && token.tokenAddress.map(matchesAddress) == true)
+        }
+
+        var owners = Set(tokens.values.lazy.filter(matches).map(\.tokenId))
+        if let swapAssets { owners.formUnion(swapAssets.lazy.filter(matches).map(\.tokenId)) }
+        guard owners.count == 1, let owner = owners.first else { return id }
+        return owner
+    }
+
+    public func getToken(tokenId: String) -> ApiToken? {
+        tokens[tokenId] ?? TokenStore.swapAssets?.first(where: { swapAsset in
+            swapAsset.tokenId == tokenId
         })
     }
     
-    public func getToken(slugOrAddress: String) -> ApiToken? {
-        tokens[slugOrAddress] ?? tokens.values.first(where: { token in
-            token.tokenAddress == slugOrAddress
+    public func getToken(tokenIdOrAddress: String) -> ApiToken? {
+        tokens[tokenIdOrAddress] ?? tokens.values.first(where: { token in
+            token.tokenAddress == tokenIdOrAddress
         }) ?? TokenStore.swapAssets?.first(where: { swapAsset in
-            swapAsset.slug == slugOrAddress || swapAsset.tokenAddress == slugOrAddress
+            swapAsset.tokenId == tokenIdOrAddress || swapAsset.tokenAddress == tokenIdOrAddress
         })
     }
 
-    public func getDisplayToken(slugOrAddress: String) -> ApiToken {
-        getToken(slugOrAddress: slugOrAddress) ?? .unknown(slug: slugOrAddress)
+    public func getDisplayToken(tokenIdOrAddress: String) -> ApiToken {
+        getToken(tokenIdOrAddress: tokenIdOrAddress) ?? .unknown(tokenId: tokenIdOrAddress)
     }
     
     public func getNativeToken(chain: ApiChain) -> ApiToken {
-        tokens[chain.nativeToken.slug]!
+        tokens[chain.nativeToken.tokenId]!
     }
     
     private func process(
         newTokens: [String: ApiToken],
         kind: ApiUpdate.UpdateTokens.Kind,
-        removedSlugs: [String],
+        removedTokenIds: [String],
         isIncomplete: Bool,
-        unpricedSlugs: Set<String>
+        unpricedTokenIds: Set<String>
     ) {
         assert(!Thread.isMainThread)
         var tokens = _mergingTokenUpdate(
             currentTokens: self.tokens,
             newTokens: newTokens,
             kind: kind,
-            removedSlugs: removedSlugs,
+            removedTokenIds: removedTokenIds,
             isIncomplete: isIncomplete,
-            unpricedSlugs: unpricedSlugs
+            unpricedTokenIds: unpricedTokenIds
         )
         _applyFixups(tokens: &tokens)
         guard self.tokens != tokens else {
@@ -196,32 +228,32 @@ public final class _TokenStore: Sendable {
         if tokens.count > 0 {
             AppStorageHelper.save(baseCurrency: self.baseCurrency, tokens: tokens, currencyRates: self.currencyRates)
         }
-        scheduleSharedCacheUpdate(tokens: tokens, baseCurrency: self.baseCurrency, rates: self.currencyRates)
+        scheduleSharedCacheUpdate()
     }
 
     func _mergingTokenUpdate(
         currentTokens: [String: ApiToken],
         newTokens: [String: ApiToken],
         kind: ApiUpdate.UpdateTokens.Kind,
-        removedSlugs: [String],
+        removedTokenIds: [String],
         isIncomplete: Bool = false,
-        unpricedSlugs: Set<String> = []
+        unpricedTokenIds: Set<String> = []
     ) -> [String: ApiToken] {
         var tokens = currentTokens
-        let defaultSlugs = Set(Self.defaultTokens.keys)
+        let defaultTokenIds = Set(Self.defaultTokens.keys)
 
         if kind.isFull && !isIncomplete {
-            let retainedSlugs = Set(newTokens.keys).union(defaultSlugs)
-            tokens = tokens.filter { retainedSlugs.contains($0.key) }
+            let retainedTokenIds = Set(newTokens.keys).union(defaultTokenIds)
+            tokens = tokens.filter { retainedTokenIds.contains($0.key) }
         }
-        for slug in removedSlugs where !defaultSlugs.contains(slug) {
-            tokens[slug] = nil
+        for tokenId in removedTokenIds where !defaultTokenIds.contains(tokenId) {
+            tokens[tokenId] = nil
         }
-        for (slug, newToken) in newTokens {
-            tokens[slug] = _merge(
-                cached: currentTokens[slug],
+        for (tokenId, newToken) in newTokens {
+            tokens[tokenId] = _merge(
+                cached: currentTokens[tokenId],
                 incoming: newToken,
-                arePricesFresh: kind.arePricesFresh && !unpricedSlugs.contains(slug)
+                arePricesFresh: kind.arePricesFresh && !unpricedTokenIds.contains(tokenId)
             )
         }
 
@@ -232,7 +264,7 @@ public final class _TokenStore: Sendable {
         guard let cached else { return incoming }
 
         let merged = ApiToken(
-            slug: incoming.slug,
+            tokenId: incoming.tokenId,
             name: incoming.name.nilIfEmpty ?? cached.name,
             // A missing localized name clears any value cached for the previous language.
             localizedName: incoming.localizedName?.nilIfEmpty,
@@ -265,25 +297,25 @@ public final class _TokenStore: Sendable {
     
     private func _applyFixups(tokens: inout [String: ApiToken]) {
         // Set potentially missing images
-        if tokens[STAKED_MYCOIN_SLUG]?.image?.nilIfEmpty == nil {
-            let image = tokens[MYCOIN_SLUG]!.image
-            tokens[STAKED_MYCOIN_SLUG]?.image = image
+        if tokens[STAKED_MYCOIN_TOKEN_ID]?.image?.nilIfEmpty == nil {
+            let image = tokens[MYCOIN_TOKEN_ID]!.image
+            tokens[STAKED_MYCOIN_TOKEN_ID]?.image = image
         }
-        if tokens[TRON_USDT_SLUG]?.image?.nilIfEmpty == nil {
-            let image = tokens[TON_USDT_SLUG]!.image
-            tokens[TRON_USDT_SLUG]?.image = image
+        if tokens[TRON_USDT_TOKEN_ID]?.image?.nilIfEmpty == nil {
+            let image = tokens[TON_USDT_TOKEN_ID]!.image
+            tokens[TRON_USDT_TOKEN_ID]?.image = image
         }
-        if tokens[BSC_USDT_MAINNET_SLUG]?.image?.nilIfEmpty == nil {
-            let image = tokens[TON_USDT_SLUG]!.image
-            tokens[BSC_USDT_MAINNET_SLUG]?.image = image
+        if tokens[BSC_USDT_MAINNET_TOKEN_ID]?.image?.nilIfEmpty == nil {
+            let image = tokens[TON_USDT_TOKEN_ID]!.image
+            tokens[BSC_USDT_MAINNET_TOKEN_ID]?.image = image
         }
-        if tokens[AVALANCHE_USDT_MAINNET_SLUG]?.image?.nilIfEmpty == nil {
-            let image = tokens[TON_USDT_SLUG]!.image
-            tokens[AVALANCHE_USDT_MAINNET_SLUG]?.image = image
+        if tokens[AVALANCHE_USDT_MAINNET_TOKEN_ID]?.image?.nilIfEmpty == nil {
+            let image = tokens[TON_USDT_TOKEN_ID]!.image
+            tokens[AVALANCHE_USDT_MAINNET_TOKEN_ID]?.image = image
         }
-        if tokens[HYPERLIQUID_USDC_MAINNET_SLUG]?.image?.nilIfEmpty == nil {
-            let image = tokens[SOLANA_USDC_MAINNET_SLUG]!.image
-            tokens[HYPERLIQUID_USDC_MAINNET_SLUG]?.image = image
+        if tokens[HYPERLIQUID_USDC_MAINNET_TOKEN_ID]?.image?.nilIfEmpty == nil {
+            let image = tokens[SOLANA_USDC_MAINNET_TOKEN_ID]!.image
+            tokens[HYPERLIQUID_USDC_MAINNET_TOKEN_ID]?.image = image
         }
     }
     
@@ -297,34 +329,11 @@ public final class _TokenStore: Sendable {
         clearHistoryData()
         AppStorageHelper.save(baseCurrency: currency, tokens: tokens, currencyRates: self.currencyRates)
         WalletCoreData.notify(event: .baseCurrencyChanged(to: currency))
-        scheduleSharedCacheUpdate(tokens: self.tokens, baseCurrency: currency, rates: self.currencyRates)
+        scheduleSharedCacheUpdate()
     }
     
     public func getCurrencyRate(_ currency: MBaseCurrency) -> Double {
         _currencyRates.withLock { $0[currency.rawValue]?.value } ?? currency.fallbackExchangeRate
-    }
-    
-    // MARK: - Swap assets
-    
-    private func process(swapAssetsArray: [[String: Any]]) {
-        do {
-            let assets = try JSONSerialization.decode([ApiToken].self, from: swapAssetsArray)
-            let hasMissingTonIdentifier = assets.contains {
-                $0.chain == .ton && !$0.isNative && $0.tokenAddress?.nilIfEmpty == nil
-            }
-            guard !hasMissingTonIdentifier else {
-                log.error("ignoring invalid swap assets cache")
-                return
-            }
-            TokenStore.swapAssets = assets.sorted {
-                $0.displayName(strippingLabelWhenShown: false) < $1.displayName(strippingLabelWhenShown: false)
-            }
-            DispatchQueue.main.async {
-                WalletCoreData.notify(event: .swapTokensChanged)
-            }
-        } catch {
-            log.error("failed to decode swap assets")
-        }
     }
     
     // MARK: -
@@ -339,64 +348,70 @@ public final class _TokenStore: Sendable {
     /// Resets downloaded token data to bundled defaults, preserving the selected base currency.
     public func clearCache() async {
         // Queue the reset behind pending updates and their disk writes so they cannot restore stale data.
-        let task = updateTokensTask.withLock {
-            let previousTask = $0
-            let task = Task.detached { [self] in
-                await previousTask?.value
-                clean()
-                currencyRates = [:]
-                clearHistoryData()
-                AppStorageHelper.clearTokenCaches()
-                AppStorageHelper.save(baseCurrency: baseCurrency, tokens: tokens, currencyRates: currencyRates)
-                await sharedCache.update(tokens: tokens, baseCurrency: baseCurrency, rates: currencyRates)
-                startTokenDetailsMaintenance()
-                WalletCoreData.notify(event: .tokensChanged)
-                WalletCoreData.notify(event: .swapTokensChanged)
-            }
-            $0 = task
-            return task
-        }
-        await task.value
+        await enqueueTokenUpdate(priority: .userInitiated) { [self] in
+            clean()
+            currencyRates = [:]
+            clearHistoryData()
+            AppStorageHelper.clearTokenCaches()
+            AppStorageHelper.save(baseCurrency: baseCurrency, tokens: tokens, currencyRates: currencyRates)
+            await sharedCache.update(from: self)
+            startTokenDetailsMaintenance()
+            WalletCoreData.notify(event: .tokensChanged)
+            WalletCoreData.notify(event: .swapTokensChanged)
+        }.value
     }
-    
+
+    @discardableResult
+    private func enqueueTokenUpdate(priority: TaskPriority, _ operation: @escaping @Sendable () async -> Void) -> Task<Void, Never> {
+        updateTokensTask.withLock { task in
+            let previous = task
+            let next = Task.detached(priority: priority) {
+                await previous?.value
+                await operation()
+            }
+            task = next
+            return next
+        }
+    }
+
     internal static let defaultTokens: [String: ApiToken] = [
-        TONCOIN_SLUG: .TONCOIN,
-        TRX_SLUG: .TRX,
-        SOLANA_SLUG: .SOLANA,
-        BITCOIN_SLUG: .BITCOIN,
-        LITECOIN_SLUG: .LITECOIN,
-        BITCOINCASH_SLUG: .BITCOINCASH,
-        DOGECOIN_SLUG: .DOGECOIN,
-        ZCASH_SLUG: .ZCASH,
-        MYCOIN_SLUG: .MYCOIN,
-        TON_USDE_SLUG: .TON_USDE,
-        STAKED_TON_SLUG: .STAKED_TON,
-        STAKED_MYCOIN_SLUG: .STAKED_MYCOIN,
-        TON_TSUSDE_SLUG: .TON_TSUSDE,
-        TON_USDT_SLUG: .TON_USDT,
-        TON_USDT_TESTNET_SLUG: .TON_USDT_TESTNET,
-        TRON_USDT_SLUG: .TRON_USDT,
-        TRON_USDT_TESTNET_SLUG: .TRON_USDT_TESTNET,
-        SOLANA_USDT_MAINNET_SLUG: .SOLANA_USDT_MAINNET,
-        SOLANA_USDC_MAINNET_SLUG: .SOLANA_USDC_MAINNET,
-        ETH_SLUG: .ETH,
-        ETH_USDT_MAINNET_SLUG: .ETH_USDT_MAINNET,
-        ETH_USDC_MAINNET_SLUG: .ETH_USDC_MAINNET,
-        BASE_SLUG: .BASE,
-        BASE_USDT_MAINNET_SLUG: .BASE_USDT_MAINNET,
-        BASE_USDC_MAINNET_SLUG: .BASE_USDC_MAINNET,
-        BNB_SLUG: .BNB,
-        BSC_USDT_MAINNET_SLUG: .BSC_USDT_MAINNET,
-        POLYGON_SLUG: .POLYGON,
-        ARBITRUM_SLUG: .ARBITRUM,
-        OPTIMISM_SLUG: .OPTIMISM,
-        MONAD_SLUG: .MONAD,
-        AVALANCHE_SLUG: .AVALANCHE,
-        AVALANCHE_USDT_MAINNET_SLUG: .AVALANCHE_USDT_MAINNET,
-        HYPERLIQUID_SLUG: .HYPERLIQUID,
-        HYPERLIQUID_USDC_MAINNET_SLUG: .HYPERLIQUID_USDC_MAINNET,
-        ROBINHOOD_SLUG: .ROBINHOOD,
-        ARC_SLUG: .ARC,
+        TONCOIN_TOKEN_ID: .TONCOIN,
+        TRX_TOKEN_ID: .TRX,
+        SOLANA_TOKEN_ID: .SOLANA,
+        BITCOIN_TOKEN_ID: .BITCOIN,
+        LITECOIN_TOKEN_ID: .LITECOIN,
+        BITCOINCASH_TOKEN_ID: .BITCOINCASH,
+        DOGECOIN_TOKEN_ID: .DOGECOIN,
+        ZCASH_TOKEN_ID: .ZCASH,
+        MYCOIN_TOKEN_ID: .MYCOIN,
+        TON_USDE_TOKEN_ID: .TON_USDE,
+        STAKED_TON_TOKEN_ID: .STAKED_TON,
+        STAKED_MYCOIN_TOKEN_ID: .STAKED_MYCOIN,
+        TON_TSUSDE_TOKEN_ID: .TON_TSUSDE,
+        TON_USDT_TOKEN_ID: .TON_USDT,
+        TON_USDT_TESTNET_TOKEN_ID: .TON_USDT_TESTNET,
+        TRON_USDT_TOKEN_ID: .TRON_USDT,
+        TRON_USDT_TESTNET_TOKEN_ID: .TRON_USDT_TESTNET,
+        SOLANA_USDT_MAINNET_TOKEN_ID: .SOLANA_USDT_MAINNET,
+        SOLANA_USDC_MAINNET_TOKEN_ID: .SOLANA_USDC_MAINNET,
+        ETH_TOKEN_ID: .ETH,
+        ETH_USDT_MAINNET_TOKEN_ID: .ETH_USDT_MAINNET,
+        ETH_USDC_MAINNET_TOKEN_ID: .ETH_USDC_MAINNET,
+        BASE_TOKEN_ID: .BASE,
+        BASE_USDT_MAINNET_TOKEN_ID: .BASE_USDT_MAINNET,
+        BASE_USDC_MAINNET_TOKEN_ID: .BASE_USDC_MAINNET,
+        BNB_TOKEN_ID: .BNB,
+        BSC_USDT_MAINNET_TOKEN_ID: .BSC_USDT_MAINNET,
+        POLYGON_TOKEN_ID: .POLYGON,
+        ARBITRUM_TOKEN_ID: .ARBITRUM,
+        OPTIMISM_TOKEN_ID: .OPTIMISM,
+        MONAD_TOKEN_ID: .MONAD,
+        AVALANCHE_TOKEN_ID: .AVALANCHE,
+        AVALANCHE_USDT_MAINNET_TOKEN_ID: .AVALANCHE_USDT_MAINNET,
+        HYPERLIQUID_TOKEN_ID: .HYPERLIQUID,
+        HYPERLIQUID_USDC_MAINNET_TOKEN_ID: .HYPERLIQUID_USDC_MAINNET,
+        ROBINHOOD_TOKEN_ID: .ROBINHOOD,
+        ARC_TOKEN_ID: .ARC,
     ]
 
     // MARK: - Cached price history
@@ -404,16 +419,16 @@ public final class _TokenStore: Sendable {
     private let _priceHistory: UnfairLock<PriceHistoryCache> = .init(initialState: [:])
     private let priceHistoryDiskAccess: UnfairLock<Void> = .init(initialState: ())
 
-    public func cachedPriceHistory(tokenSlug: String, period: ApiPriceHistoryPeriod) -> ApiPriceHistory? {
-        guard let history = _priceHistory.withLock({ $0[tokenSlug]?[period.rawValue] }),
+    public func cachedPriceHistory(tokenId: String, period: ApiPriceHistoryPeriod) -> ApiPriceHistory? {
+        guard let history = _priceHistory.withLock({ $0[tokenId]?[period.rawValue] }),
               Self.isPriceHistoryFresh(history, period: period) else { return nil }
         return history
     }
 
-    public func setPriceHistory(tokenSlug: String, period: ApiPriceHistoryPeriod, history: ApiPriceHistory, baseCurrency: MBaseCurrency) -> Bool {
+    public func setPriceHistory(tokenId: String, period: ApiPriceHistoryPeriod, history: ApiPriceHistory, baseCurrency: MBaseCurrency) -> Bool {
         let isAccepted = _baseCurrency.withLock { currentCurrency in
             guard (currentCurrency ?? DEFAULT_PRICE_CURRENCY) == baseCurrency else { return false }
-            _priceHistory.withLock { $0[tokenSlug, default: [:]][period.rawValue] = history.points.isEmpty ? nil : history }
+            _priceHistory.withLock { $0[tokenId, default: [:]][period.rawValue] = history.points.isEmpty ? nil : history }
             return true
         }
         guard isAccepted else { return false }
@@ -452,40 +467,40 @@ public final class _TokenStore: Sendable {
 
     // MARK: - Cached token details
 
-    public func cachedTokenDetails(tokenSlug: String) -> TokenDetailsCacheEntry? {
+    public func cachedTokenDetails(tokenId: String) -> TokenDetailsCacheEntry? {
         let language = LocalizationSupport.shared.langCode
         let now = Date()
         return _tokenDetails.withLock {
             $0.cachedEntry(
                 language: language,
-                slug: tokenSlug,
+                tokenId: tokenId,
                 now: now,
                 validity: TOKEN_DETAILS_CACHE_VALIDITY
             )
         }
     }
 
-    public func setCachedTokenDetails(tokenSlug: String, details: ApiTokenDetails?) {
+    public func setCachedTokenDetails(tokenId: String, details: ApiTokenDetails?) {
         storeCachedTokenDetails(
             accountId: AccountStore.currentAccountId,
-            tokenSlug: tokenSlug,
+            tokenId: tokenId,
             details: details
         )
     }
 
     public func refreshTokenDetails(accountId: String, token: ApiToken) async throws -> ApiTokenDetails? {
         let language = LocalizationSupport.shared.langCode
-        rememberTokenDetails(accountId: accountId, slugs: [token.slug], promoteExisting: true)
+        rememberTokenDetails(accountId: accountId, tokenIds: [token.tokenId], promoteExisting: true)
         return try await requestTokenDetails(language: language, token: token)
     }
 
-    private func storeCachedTokenDetails(accountId: String, tokenSlug: String, details: ApiTokenDetails?) {
+    private func storeCachedTokenDetails(accountId: String, tokenId: String, details: ApiTokenDetails?) {
         let language = LocalizationSupport.shared.langCode
-        rememberTokenDetails(accountId: accountId, slugs: [tokenSlug], promoteExisting: true)
+        rememberTokenDetails(accountId: accountId, tokenIds: [tokenId], promoteExisting: true)
         updateTokenDetailsCache {
             $0.storing(
                 language: language,
-                slug: tokenSlug,
+                tokenId: tokenId,
                 details: details,
                 fetchedAt: .now
             )
@@ -506,11 +521,11 @@ public final class _TokenStore: Sendable {
         }
     }
 
-    private func rememberTokenDetails(accountId: String, slugs: [String], promoteExisting: Bool) {
+    private func rememberTokenDetails(accountId: String, tokenIds: [String], promoteExisting: Bool) {
         updateTokenDetailsCache {
             $0.remembering(
                 accountId: accountId,
-                slugs: slugs,
+                tokenIds: tokenIds,
                 limit: TOKEN_DETAILS_CACHE_LIMIT_PER_ACCOUNT,
                 promoteExisting: promoteExisting
             ).removingExpired(now: .now, validity: TOKEN_DETAILS_CACHE_VALIDITY)
@@ -519,9 +534,9 @@ public final class _TokenStore: Sendable {
 
     private func requestTokenDetails(language: String, token: ApiToken) async throws -> ApiTokenDetails? {
         let request = tokenDetailsRequests.withLock { requests in
-            Self.startTokenDetailsRequests(language: language, tokens: [token], requests: &requests)[token.slug]!
+            Self.startTokenDetailsRequests(language: language, tokens: [token], requests: &requests)[token.tokenId]!
         }
-        return try await resolveTokenDetailsRequest(language: language, slug: token.slug, request: request)
+        return try await resolveTokenDetailsRequest(language: language, tokenId: token.tokenId, request: request)
     }
 
     private func requestTokenDetails(language: String, tokens: [ApiToken]) async throws {
@@ -529,9 +544,9 @@ public final class _TokenStore: Sendable {
             Self.startTokenDetailsRequests(language: language, tokens: tokens, requests: &requests)
         }
         try await withThrowingTaskGroup(of: Void.self) { group in
-            for (slug, request) in requests {
+            for (tokenId, request) in requests {
                 group.addTask {
-                    _ = try await self.resolveTokenDetailsRequest(language: language, slug: slug, request: request)
+                    _ = try await self.resolveTokenDetailsRequest(language: language, tokenId: tokenId, request: request)
                 }
             }
             try await group.waitForAll()
@@ -542,44 +557,44 @@ public final class _TokenStore: Sendable {
         language: String,
         tokens: [ApiToken],
         requests: inout [String: TokenDetailsRequest],
-        fetch: @escaping @Sendable ([(asset: String, slug: String)]) async throws -> [String: ApiTokenDetails] = {
+        fetch: @escaping @Sendable ([String]) async throws -> [String: ApiTokenDetails] = {
             try await Api.fetchTokenDetails(tokens: $0)
         }
     ) -> [String: TokenDetailsRequest] {
-        var seenSlugs = Set<String>()
-        let uniqueTokens = tokens.filter { seenSlugs.insert($0.slug).inserted }
-        let newTokens = uniqueTokens.filter { requests["\(language):\($0.slug)"] == nil }
+        var seenTokenIds = Set<String>()
+        let uniqueTokens = tokens.filter { seenTokenIds.insert($0.tokenId).inserted }
+        let newTokens = uniqueTokens.filter { requests["\(language):\($0.tokenId)"] == nil }
         if !newTokens.isEmpty {
             let batchTask = Task.detached(priority: .utility) {
-                try await fetch(newTokens.map { (asset: $0.swapIdentifier, slug: $0.slug) })
+                try await fetch(newTokens.map(\.tokenId))
             }
             for token in newTokens {
-                requests["\(language):\(token.slug)"] = TokenDetailsRequest(
+                requests["\(language):\(token.tokenId)"] = TokenDetailsRequest(
                     id: UUID(),
                     task: Task.detached(priority: .utility) {
-                        try await batchTask.value[token.slug]
+                        try await batchTask.value[token.tokenId]
                     }
                 )
             }
         }
         return Dictionary(uniqueKeysWithValues: uniqueTokens.map { token in
-            (token.slug, requests["\(language):\(token.slug)"]!)
+            (token.tokenId, requests["\(language):\(token.tokenId)"]!)
         })
     }
 
     private func resolveTokenDetailsRequest(
         language: String,
-        slug: String,
+        tokenId: String,
         request: TokenDetailsRequest
     ) async throws -> ApiTokenDetails? {
-        let requestKey = "\(language):\(slug)"
+        let requestKey = "\(language):\(tokenId)"
         do {
             let details = try await request.task.value
             if finishTokenDetailsRequest(key: requestKey, id: request.id) {
                 updateTokenDetailsCache {
                     $0.storing(
                         language: language,
-                        slug: slug,
+                        tokenId: tokenId,
                         details: details,
                         fetchedAt: .now
                     )
@@ -680,10 +695,10 @@ public final class _TokenStore: Sendable {
 
         rememberTokenDetails(
             accountId: snapshot.accountId,
-            slugs: snapshot.tokens.map(\.slug),
+            tokenIds: snapshot.tokens.map(\.tokenId),
             promoteExisting: false
         )
-        let uncachedTokens = snapshot.tokens.filter { cachedTokenDetails(tokenSlug: $0.slug) == nil }
+        let uncachedTokens = snapshot.tokens.filter { cachedTokenDetails(tokenId: $0.tokenId) == nil }
         guard !uncachedTokens.isEmpty,
               !Task.isCancelled,
               DebugTokenInfoMock.preset == .disabled,
@@ -704,12 +719,12 @@ public final class _TokenStore: Sendable {
               let tokenBalances = BalanceDataStore.walletTokensData(accountId: accountId)?.allTokenBalances
         else { return nil }
 
-        var seenSlugs = Set<String>()
+        var seenTokenIds = Set<String>()
         let tokens = tokenBalances.compactMap { tokenBalance -> ApiToken? in
             guard !tokenBalance.isStaking,
-                  seenSlugs.insert(tokenBalance.tokenSlug).inserted
+                  seenTokenIds.insert(tokenBalance.tokenId).inserted
             else { return nil }
-            return self.tokens[tokenBalance.tokenSlug]
+            return self.tokens[tokenBalance.tokenId]
         }.prefix(TOKEN_DETAILS_PRELOAD_LIMIT)
         return TokenDetailsPreloadSnapshot(accountId: accountId, tokens: Array(tokens))
     }
@@ -795,22 +810,19 @@ public final class _TokenStore: Sendable {
 
     // MARK: - Shared Cache
 
-    private func scheduleSharedCacheUpdate(
-        tokens: [String: ApiToken]? = nil,
-        baseCurrency: MBaseCurrency? = nil,
-        rates: [String: MDouble]? = nil
-    ) {
-        guard tokens != nil || baseCurrency != nil || rates != nil else { return }
-        Task.detached(priority: .background) { [sharedCache] in
-            await sharedCache.update(
-                tokens: tokens,
-                baseCurrency: baseCurrency,
-                rates: rates
-            )
+    private func scheduleSharedCacheUpdate() {
+        Task.detached(priority: .background) { [self] in
+            await sharedCache.update(from: self)
         }
     }
 }
 
+private extension SharedCache {
+    // Read the latest state on the writer actor, including any reset since the update was scheduled.
+    func update(from store: _TokenStore) {
+        update(tokens: store.tokens, baseCurrency: store.baseCurrency, rates: store.currencyRates)
+    }
+}
 
 extension _TokenStore: WalletCoreData.EventsObserver {
     
@@ -822,7 +834,7 @@ extension _TokenStore: WalletCoreData.EventsObserver {
             if self.baseCurrencyRate != oldBaseCurrencyRate {
                 WalletCoreData.notify(event: .tokensChanged)
             }
-            scheduleSharedCacheUpdate(rates: update.rates)
+            scheduleSharedCacheUpdate()
 
         case .updateTokens(let dict):
             guard
@@ -832,55 +844,47 @@ extension _TokenStore: WalletCoreData.EventsObserver {
                 log.fault("updateTokens missing or invalid kind")
                 return
             }
-            let removedSlugs = dict["removedSlugs"] as? [String] ?? []
+            let removedTokenIds = dict["removedTokenIds"] as? [String] ?? []
             let isIncomplete = dict["isIncomplete"] as? Bool == true
-            let unpricedSlugs = Set(dict["unpricedSlugs"] as? [String] ?? [])
+            let unpricedTokenIds = Set(dict["unpricedTokenIds"] as? [String] ?? [])
             nonisolated(unsafe) let dict = dict
-            self.updateTokensTask.withLock {
-                let previousTask = $0
-                $0 = Task.detached(priority: .low) {
-                    await previousTask?.value
-                    do {
-                        let tokens = try (dict["tokens"] as? [String: Any]).orThrow().mapValues { try ApiToken(any: $0) }
-                        await Task.yield()
-                        try Task.checkCancellation()
+            enqueueTokenUpdate(priority: .low) {
+                do {
+                    let tokens = try (dict["tokens"] as? [String: Any]).orThrow().mapValues { try ApiToken(any: $0) }
+                    await Task.yield()
+                    try Task.checkCancellation()
 
-                        self.process(
-                            newTokens: tokens,
-                            kind: kind,
-                            removedSlugs: removedSlugs,
-                            isIncomplete: isIncomplete,
-                            unpricedSlugs: unpricedSlugs
-                        )
+                    self.process(
+                        newTokens: tokens,
+                        kind: kind,
+                        removedTokenIds: removedTokenIds,
+                        isIncomplete: isIncomplete,
+                        unpricedTokenIds: unpricedTokenIds
+                    )
 
-                    } catch is CancellationError {
-                    } catch {
-                        log.fault("failed to decode updateTokens \(error, .public)")
-                    }
+                } catch is CancellationError {
+                } catch {
+                    log.fault("failed to decode updateTokens \(error, .public)")
                 }
             }
-        
+
         case .baseCurrencyChanged(to: let currency):
             if self.baseCurrency != currency {
                 self.baseCurrency = currency
                 clearHistoryData()
                 WalletCoreData.notify(event: .tokensChanged)
-                scheduleSharedCacheUpdate(tokens: self.tokens, baseCurrency: currency, rates: self.currencyRates)
+                scheduleSharedCacheUpdate()
             }
             scheduleTokenDetailsPreload()
 
         case .updateSwapTokens(let update):
-            updateTokensTask.withLock {
-                let previousTask = $0
-                $0 = Task.detached(priority: .background) {
-                    await previousTask?.value
-                    let tokens: [ApiToken] = update.tokens.values.sorted {
-                        $0.displayName(strippingLabelWhenShown: false) < $1.displayName(strippingLabelWhenShown: false)
-                    }
-                    AppStorageHelper.save(swapAssetsArray: tokens)
-                    self.swapAssets = tokens
-                    WalletCoreData.notify(event: .swapTokensChanged)
+            enqueueTokenUpdate(priority: .background) {
+                let tokens: [ApiToken] = update.tokens.values.sorted {
+                    $0.displayName(strippingLabelWhenShown: false) < $1.displayName(strippingLabelWhenShown: false)
                 }
+                AppStorageHelper.save(swapAssetsArray: tokens)
+                self.swapAssets = tokens
+                WalletCoreData.notify(event: .swapTokensChanged)
             }
 
         case .tokensChanged, .assetsAndActivityDataUpdated:
@@ -930,12 +934,12 @@ extension DependencyValues {
 extension AppStorageHelper {
     // MARK: - Tokens dict
     private static let tokensCurrencyKey = "cache.tokens.currency"
-    private static let tokensKey = "cache.tokens"
+    private static let tokensKey = "cache.tokensById"
     private static let currencyRatesKey = "cache.currencyRates"
     private static let tokenDetailsCacheURL = URL.cachesDirectory
-        .appending(components: "air", "token-details-cache.json")
+        .appending(components: "air", "token-details-by-id.json")
     private static let priceHistoryCacheURL = URL.cachesDirectory
-        .appending(components: "air", "price-history-cache.json")
+        .appending(components: "air", "price-history-by-token-id.json")
     
     fileprivate static func save(baseCurrency: MBaseCurrency, tokens: [String: ApiToken], currencyRates: [String: MDouble]) {
         UserDefaults.standard.set(baseCurrency.rawValue, forKey: tokensCurrencyKey)
@@ -971,7 +975,7 @@ extension AppStorageHelper {
     }
 
     fileprivate static func save(tokenDetailsCache: TokenDetailsCache) {
-        guard !tokenDetailsCache.recentSlugsByAccountId.isEmpty else {
+        guard !tokenDetailsCache.recentTokenIdsByAccountId.isEmpty else {
             try? FileManager.default.removeItem(at: tokenDetailsCacheURL)
             return
         }
@@ -1029,7 +1033,7 @@ extension AppStorageHelper {
     }
 
     // MARK: - SwapAssets dict
-    private static let swapAssetsArrayKey = "cache.swapAssets"
+    private static let swapAssetsArrayKey = "cache.swapAssetsById"
 
     fileprivate static func clearTokenCaches() {
         for key in [tokensKey, currencyRatesKey, swapAssetsArrayKey] {
@@ -1037,11 +1041,12 @@ extension AppStorageHelper {
         }
     }
     public static func save(swapAssetsArray: [ApiToken]) {
-        if let data = try? JSONSerialization.encode(swapAssetsArray) {
+        if let data = try? JSONEncoder().encode(swapAssetsArray) {
             UserDefaults.standard.set(data, forKey: AppStorageHelper.swapAssetsArrayKey)
         }
     }
-    public static func swapAssetsArray() -> [[String: Any]]? {
-        return UserDefaults.standard.value(forKey: AppStorageHelper.swapAssetsArrayKey) as? [[String: Any]]
+    fileprivate static func swapAssetsArray() -> [ApiToken]? {
+        guard let data = UserDefaults.standard.data(forKey: swapAssetsArrayKey) else { return nil }
+        return try? JSONDecoder().decode([ApiToken].self, from: data)
     }
 }

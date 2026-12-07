@@ -24,6 +24,7 @@ jest.mock('../common/backend', () => ({
 }));
 
 jest.mock('../common/cache', () => ({
+  ...jest.requireActual('../common/cache'),
   setBackendConfigCache: jest.fn(),
 }));
 

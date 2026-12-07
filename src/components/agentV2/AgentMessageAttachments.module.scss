@@ -1,0 +1,369 @@
+@use "../../styles/mixins";
+
+@use "../agent/agentBubble";
+
+// The files at the top of a bubble, in its colours: the pictures and videos reach 3 px from its edges, as the mobile
+// apps inset them, and the text, if any, stands under them as their caption
+$mediaInset: 0.1875rem;
+$gap: 0.125rem;
+$gridMaxWidth: 16.25rem;
+$gridRadius: 0.875rem;
+$uploadSize: 2.75rem;
+
+// A fill of the bubble's text colour under the element's content, which every supported browser draws
+
+@mixin text-tint($opacity) {
+  position: relative;
+
+  &::before {
+    pointer-events: none;
+    content: "";
+
+    position: absolute;
+    inset: 0;
+
+    border-radius: inherit;
+
+    opacity: $opacity;
+    background-color: currentColor;
+  }
+}
+
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.rootWithMedia {
+  margin: calc($mediaInset - #{agentBubble.$paddingBlock}) calc($mediaInset - #{agentBubble.$paddingInline}) 0.375rem;
+}
+
+.rootWithMedia.rootWithoutText {
+  margin-bottom: calc($mediaInset - #{agentBubble.$paddingBlock});
+}
+
+// As Telegram groups an album: one keeps its shape, two stand side by side, three put the first over the other two,
+// and four make a square
+.grid {
+  overflow: hidden;
+  display: grid;
+  gap: $gap;
+
+  width: $gridMaxWidth;
+  max-width: 100%;
+  border-radius: $gridRadius;
+}
+
+.grid1 {
+  grid-template-columns: 1fr;
+  grid-template-rows: 1fr;
+}
+
+.grid2 {
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr;
+  aspect-ratio: 2;
+}
+
+.grid3,
+.grid4 {
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  aspect-ratio: 1;
+}
+
+// The first of three spans the grid's top
+.tileWide {
+  grid-column: 1 / 3;
+}
+
+.tile {
+  position: relative;
+
+  overflow: hidden;
+
+  min-width: 0;
+  min-height: 0;
+
+  background-color: var(--color-gray-4);
+}
+
+// A file the server removed is a note in the bubble's colours, which opens nothing
+.tileRemoved {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  padding: 0 0.5rem;
+
+  font-size: 0.8125rem;
+  line-height: 1rem;
+  color: currentColor;
+  text-align: center;
+
+  @include text-tint(0.08);
+}
+
+.tileButton {
+  cursor: var(--custom-cursor, pointer);
+
+  position: absolute;
+  inset: 0;
+
+  display: block;
+
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: none;
+
+  background: none;
+
+  &:disabled {
+    cursor: default;
+  }
+}
+
+.tileImage {
+  pointer-events: none;
+
+  display: block;
+
+  width: 100%;
+  height: 100%;
+
+  object-fit: cover;
+}
+
+// A video's play button in a 44 px circle, and its length in a pill at its bottom start corner
+.play {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 50%;
+
+  color: #FFF;
+
+  background-color: rgba(0, 0, 0, 0.4);
+}
+
+.playIcon {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
+.duration {
+  position: absolute;
+  bottom: 0.375rem;
+  inset-inline-start: 0.375rem;
+
+  padding: 0.125rem 0.375rem;
+  border-radius: 0.5625rem;
+
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1rem;
+  color: #FFF;
+
+  background-color: rgba(0, 0, 0, 0.4);
+}
+
+// A file on its way shows its upload in a 44 px circle, over a tile or in place of a file's icon, which cancels it, or
+// sends it again once it failed
+.upload {
+  cursor: var(--custom-cursor, pointer);
+
+  position: relative;
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  width: $uploadSize;
+  height: $uploadSize;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+
+  color: currentColor;
+
+  background: none;
+
+  @include text-tint(0.16);
+}
+
+.uploadOverMedia {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+
+  color: #FFF;
+
+  background-color: rgba(0, 0, 0, 0.4);
+
+  &::before {
+    display: none;
+  }
+}
+
+.ring {
+  position: absolute;
+  inset: 0;
+  transform: rotate(-90deg);
+
+  width: 100%;
+  height: 100%;
+}
+
+.ringIndeterminate {
+  animation: ring-rotation 1s linear infinite;
+
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+
+@keyframes ring-rotation {
+  from {
+    transform: rotate(-90deg);
+  }
+
+  to {
+    transform: rotate(270deg);
+  }
+}
+
+.ringProgress {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-width: 2;
+
+  @include mixins.transition(stroke-dashoffset 200ms linear);
+}
+
+.uploadCross {
+  width: 1.25rem;
+  height: 1.25rem;
+
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-width: 2;
+}
+
+.uploadIcon {
+  font-size: 1.25rem;
+}
+
+// A log archive is a row: its icon in a 40 px circle, and its name over its size
+.files {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.file {
+  display: flex;
+  gap: 0.625rem;
+  align-items: center;
+
+  min-width: 0;
+  min-height: 3rem;
+}
+
+.fileButton {
+  cursor: var(--custom-cursor, pointer);
+
+  width: 100%;
+  padding: 0;
+  border: none;
+
+  font: inherit;
+  color: inherit;
+  text-align: start;
+
+  background: none;
+}
+
+.fileIconSlot {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+
+  width: 2.75rem;
+  height: 2.75rem;
+}
+
+.fileIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 50%;
+
+  @include text-tint(0.16);
+}
+
+.fileGlyph {
+  width: 1.375rem;
+  height: 1.375rem;
+}
+
+.fileText {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.fileName {
+  overflow: hidden;
+
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fileSize {
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+  opacity: 0.7;
+}
+
+// The reason a message's files did not upload, in red under its bubble, which sends it again where it can go again
+.failure {
+  display: flex;
+  gap: 0.25rem;
+  align-items: center;
+  align-self: flex-end;
+
+  margin: 0.25rem 0.5rem 0;
+  padding: 0;
+  border: none;
+
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+  color: var(--color-red);
+  text-align: end;
+
+  background: none;
+
+  &:not(:disabled) {
+    cursor: var(--custom-cursor, pointer);
+  }
+}

@@ -174,14 +174,14 @@ public final class TokenCell: UICollectionViewCell {
                           secondaryAmountMode: SecondaryAmountMode = .balanceValue,
                           isCurrentSelection: Bool = false,
                           onSelect: @escaping () -> Void) {
-        let token = TokenStore.tokens[walletToken.tokenSlug]
+        let token = TokenStore.tokens[walletToken.tokenId]
         configure(
             token: token,
             balance: walletToken.balance,
             isAvailable: isAvailable,
             secondaryAmountMode: secondaryAmountMode,
             isStaking: walletToken.isStaking,
-            fallbackName: walletToken.tokenSlug,
+            fallbackName: walletToken.tokenId,
             isCurrentSelection: isCurrentSelection,
             onSelect: onSelect
         )
@@ -246,7 +246,7 @@ public final class TokenCell: UICollectionViewCell {
         descriptionLabel.text = isAvailable ? token?.chain.title : lang("Unavailable")
         amountLabel.text = formatAmount(balance: balance, token: token)
         secondaryAmountLabel.text = formatSecondaryAmount(balance: balance, token: token, mode: secondaryAmountMode)
-        if secondaryAmountMode == .balanceValueOrPrice {
+        if secondaryAmountMode == .balanceValueOrPrice || token?.isVenueToken == true {
             descriptionLabel.isHidden = isAvailable
         }
         stackView.alpha = isAvailable ? 1 : 0.5
@@ -284,7 +284,7 @@ public final class TokenCell: UICollectionViewCell {
     }
     
     private func formatSecondaryAmount(balance: BigInt, token: ApiToken?, mode: SecondaryAmountMode) -> String {
-        let marketPrice = mode == .balanceValueOrPrice ? token.flatMap { TokenStore.tokens[$0.slug]?.price } : nil
+        let marketPrice = mode == .balanceValueOrPrice ? token.flatMap { TokenStore.tokens[$0.tokenId]?.price } : nil
         guard let price = marketPrice ?? token?.price, price != 0 else {
             return lang("No Price")
         }

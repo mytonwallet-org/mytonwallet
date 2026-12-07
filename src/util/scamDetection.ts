@@ -18,7 +18,7 @@ export function shouldShowSeedPhraseScamWarning(
 
   const {
     shouldShowScamWarningIfNotEnoughGas,
-    usdtSlug: { mainnet: usdtSlug },
+    usdtTokenId: { mainnet: usdtTokenId },
   } = getChainConfig(transferTokenChain);
 
   // Only show when trying to transfer in some chains
@@ -28,8 +28,8 @@ export function shouldShowSeedPhraseScamWarning(
 
   // Check if account has that chain tokens (like USDT)
   return accountTokens.some((token) =>
-    token.slug === usdtSlug
-    || (token.chain === transferTokenChain && token.amount > 0n && !getIsNativeToken(token.slug)),
+    token.tokenId === usdtTokenId
+    || (token.chain === transferTokenChain && token.amount > 0n && !getIsNativeToken(token.tokenId)),
   );
 }
 

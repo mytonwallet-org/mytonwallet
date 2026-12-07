@@ -14,7 +14,7 @@ public final class NativeTradeContinueButton: UIView {
         onPress = action
         super.init(frame: .zero)
         button.customTitleFont = WButton.capsuleFont
-        button.accessibilityIdentifier = "tokenTrade.continue"
+        button.accessibilityIdentifier = "token_trade_continue"
         addSubview(button)
         button.setCustomContentView(titleView)
         button.addAction(UIAction { [weak self] _ in

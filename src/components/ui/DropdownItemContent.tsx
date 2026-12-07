@@ -80,6 +80,7 @@ function DropdownItemContent<T extends string>({
       className={fullClassName}
       disabled={item.isDisabled}
       data-testid={item.testId}
+      data-value={item.testId ? item.value : undefined}
       aria-haspopup={isExpanded !== undefined ? 'menu' : undefined}
       aria-expanded={isExpanded}
       onClick={onClick && ((e) => onClick(e, item.value))}

@@ -4,80 +4,86 @@ import React, {
 } from '../../lib/teact/teact';
 import { setExtraStyles } from '../../lib/teact/teact-dom';
 
+import type { MicrophonePress } from '../../hooks/useMicrophonePress';
 import type { AgentDictationCircleMode } from './AgentDictationCircle';
+import type { DictationHoldZone } from './helpers/getDictationTravel';
+import type { VoiceRibbonEnding } from './helpers/voiceRibbonModel';
 import type { AgentTranscriptReveal } from './hooks/useAgentTranscriptReveal';
 import type { AgentDictation } from './hooks/useAgentV2Dictation';
 
-import { requestMeasure, requestMutation } from '../../lib/fasterdom/fasterdom';
+import { requestForcedReflow, requestMeasure, requestMutation } from '../../lib/fasterdom/fasterdom';
 import buildClassName from '../../util/buildClassName';
 import captureEscKeyListener from '../../util/captureEscKeyListener';
+import { animateCapsuleEdges, animateShift } from '../../util/layoutChangeAnimation';
 import segmentGraphemes from '../../util/segmentGraphemes';
 import { SWIPE_DISABLED_CLASS_NAME } from '../../util/swipeController';
 import { IS_TOUCH_ENV } from '../../util/windowEnvironment';
-import { DICTATION_MAX_DURATION_MS } from './helpers/dictationRecorder';
+import {
+  DESIGN_PIXEL, DICTATION_CIRCLE_SIZE, FIELD_BUTTON_INSET, FIELD_BUTTON_SIZE, FIELD_BUTTON_STEP,
+} from './helpers/agentFieldMetrics';
+import { TELEGRAM_EASING } from './helpers/agentMotion';
+import getCanAnimate from './helpers/getCanAnimate';
+import getDictationTravel from './helpers/getDictationTravel';
+import { VOICE_RIBBON_CANCEL_FADE_MS } from './helpers/voiceRibbonModel';
 
 import useCurrentOrPrev from '../../hooks/useCurrentOrPrev';
 import { useDeviceScreen } from '../../hooks/useDeviceScreen';
+import useHomeToolbarLook from '../../hooks/useHomeToolbarLook';
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
+import useLayoutEffectWithPrevDeps from '../../hooks/useLayoutEffectWithPrevDeps';
+import useMicrophonePress from '../../hooks/useMicrophonePress';
 import useShowTransition from '../../hooks/useShowTransition';
-import useThrottledCallback from '../../hooks/useThrottledCallback';
+import { useStateRef } from '../../hooks/useStateRef';
 import useToggleClass from '../../hooks/useToggleClass';
 
-import Input from '../ui/Input';
+import AgentSupportIcon from '../agentV2/AgentSupportIcon';
+import { SEARCH_TRANSITION_DURATION_MS } from '../search/SearchPanelAsync';
+import Input, { updateTextAreaHeight } from '../ui/Input';
 import Portal from '../ui/Portal';
-import AgentDictationCircle, { DESIGN_PIXEL } from './AgentDictationCircle';
+import AgentDictationCircle from './AgentDictationCircle';
 import AgentFieldGlow from './AgentFieldGlow';
 import AgentIcon from './AgentIcon';
+import AgentVoiceRibbon from './AgentVoiceRibbon';
 
 import styles from './AgentInputBar.module.scss';
 
 export type AgentInputBarDictation = Pick<AgentDictation,
-  'phase' | 'isPaused' | 'elapsedMs' | 'level' | 'transcriptCount' | 'failureCount' | 'start' | 'finish' | 'cancel'
-  | 'pause' | 'resume' | 'cancelRecognition'>;
+  'phase' | 'level' | 'peakLevel' | 'isSending' | 'transcriptCount' | 'failureCount' | 'start' | 'finish' | 'cancel'
+  | 'cancelRecognition' | 'hasSpeech'>;
 
-/** How the user records: holding the microphone, or hands-free after a tap or a slide up */
-type DictationHold = 'none' | 'holding' | 'locked';
-
-interface MicrophonePress {
-  /** The finger or button that pressed; other pointers on the screen do not move or end the press */
-  pointerId: number;
-  startX: number;
-  startY: number;
-  lastX: number;
-  lastY: number;
-  lastAt: number;
-  velocityX: number;
-  velocityY: number;
-  isHolding: boolean;
-  timer: number;
-  /** The window listeners this press added, which it removes when it ends */
-  listeners: {
-    move: (e: PointerEvent) => void;
-    end: (e: PointerEvent) => void;
-    cancel: (e: PointerEvent) => void;
-    blur: NoneToVoidFunction;
-  };
+export interface AgentInputBarSupport {
+  isDisabled?: boolean;
+  /** Gets the headset's button, which a request can grow out of */
+  onClick: (button: HTMLElement) => void;
 }
 
-// The countdown appears this long before a dictation reaches its limit
-const DICTATION_ENDING_MS = 10_000;
+/** Files the user sends to support with the draft, which the paperclip before the field picks */
+export interface AgentInputBarAttachments {
+  /** The picked files, over the field */
+  strip?: TeactNode;
+  /** Files are picked, which go without text too */
+  hasFiles: boolean;
+  /** No more files can be picked, as a message takes four */
+  isAttachDisabled?: boolean;
+  onAttach: NoneToVoidFunction;
+}
+
+/** How the user records: holding the microphone, or hands-free after a tap */
+type DictationMode = 'none' | 'holding' | 'handsFree';
+
 const DICTATION_HIGHLIGHT_MS = 1500;
-const DICTATION_ACTION_DELAY_MS = 400;
-// Telegram's voice recording gestures, as on mobile
-const HOLD_DELAY_MS = 220;
-const CANCEL_DISTANCE = 150 * DESIGN_PIXEL;
-const CANCEL_RELEASE_DISTANCE = 100 * DESIGN_PIXEL;
-const LOCK_DISTANCE = 110 * DESIGN_PIXEL;
-const LOCK_RELEASE_DISTANCE = 60 * DESIGN_PIXEL;
-const RELEASE_VELOCITY = 400 * DESIGN_PIXEL;
-// The share of the finger's speed so far kept at each move
-const VELOCITY_SMOOTHING = 0.4;
-const HINT_FADE_DISTANCE = 110 * DESIGN_PIXEL;
+// From the field's end to the middle of the button there
+const FIELD_BUTTON_CENTER = FIELD_BUTTON_INSET + FIELD_BUTTON_SIZE / 2;
+// The held circle's radius and the hint's room before it
+const HINT_CLEARANCE = DICTATION_CIRCLE_SIZE / 2 + 8 * DESIGN_PIXEL;
 const FAILURE_DURATION_MS = 750;
 const CIRCLE_CLOSE_DURATION_MS = 180;
-const SLIDE_HINT_CLOSE_DURATION_MS = 250;
-const NO_DRAG = { x: 0, y: 0 };
+// A recording under a draft makes the field a line taller. The draft rises by that line with the timing of Telegram's
+// input panel, as on iOS.
+const FIELD_GROWTH_TIMING = { duration: 400, easing: TELEGRAM_EASING };
+// A field that moves less than this does not move the circle
+const MIN_ANCHOR_SHIFT = 0.5;
 
 interface OwnProps {
   inputRef?: React.RefObject<HTMLTextAreaElement | undefined>;
@@ -88,7 +94,7 @@ interface OwnProps {
   isDisabled?: boolean;
   /** Dims the input while a limit keeps the Agent from answering */
   isDimmed?: boolean;
-  /** Voice input in place of the send button while the draft is empty; absent where it is not supported */
+  /** Voice input in the field; absent where it is not supported */
   dictation?: AgentInputBarDictation;
   /** Pressing the microphone starts nothing and goes to `onHeldDictation`, as while the Agent asks for consent */
   isDictationHeld?: boolean;
@@ -98,8 +104,18 @@ interface OwnProps {
   dictationAnnouncement?: TeactNode;
   /** The transcript the draft ends with, while its words come in */
   transcriptReveal?: AgentTranscriptReveal;
-  /** An answer is being produced, which `onStop` stops: the microphone turns into Stop in place of send */
+  /** An answer is being produced, which `onStop` stops: Stop stands in the send button's place in the field */
   canStop?: boolean;
+  /**
+   * The support button beside the field while its draft is empty, as the chat list has once it has chats; the
+   * microphone stands inside the field everywhere
+   */
+  support?: AgentInputBarSupport;
+  hasSearchCircle?: boolean;
+  /** Send waits in the field, dimmed, for an empty draft too, as a chat's field keeps it on mobile */
+  isSendAlwaysShown?: boolean;
+  /** The paperclip before the field and the files it picked, in a chat that support has */
+  attachments?: AgentInputBarAttachments;
   onInput: (value: string) => void;
   onKeyDown: (e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => void;
   onSend: NoneToVoidFunction;
@@ -110,28 +126,32 @@ interface OwnProps {
 }
 
 function AgentInputBar({
-  inputRef: externalInputRef, inputValue, placeholder, isDisabled, isDimmed, canStop = false,
-  dictation, isDictationHeld, onHeldDictation, dictationNotice, dictationAnnouncement, transcriptReveal,
-  onInput, onKeyDown, onSend, onStop, onFocus, onHeightChange,
+  inputRef: externalInputRef, inputValue, placeholder, isDisabled, isDimmed, canStop = false, support,
+  hasSearchCircle, isSendAlwaysShown, attachments, dictation, isDictationHeld, onHeldDictation, dictationNotice,
+  dictationAnnouncement, transcriptReveal, onInput, onKeyDown, onSend, onStop, onFocus, onHeightChange,
 }: OwnProps) {
   const lang = useLang();
   const { isPortrait } = useDeviceScreen();
   const [isHighlighted, setIsHighlighted] = useState(false);
-  const [hold, setHold] = useState<DictationHold>('none');
+  const [dictationMode, setDictationMode] = useState<DictationMode>('none');
+  const [holdZone, setHoldZone] = useState<DictationHoldZone>('stop');
   // The finger moves many times a frame, so its travel is kept out of the state that renders the bar
-  const dragRef = useRef(NO_DRAG);
+  const dragRef = useRef(0);
   const [circleAnchor, setCircleAnchor] = useState<{ x: number; y: number }>();
   const [circleFailure, setCircleFailure] = useState<{ isFailureOnly: boolean }>();
-  const dictationActionRef = useRef<HTMLButtonElement>();
-  const dictationCancelRef = useRef<HTMLButtonElement>();
-  const dictationTimerRef = useRef<HTMLSpanElement>();
-  const pressRef = useRef<MicrophonePress>();
-  const recognitionStartedAtRef = useRef(0);
+  // From the strip's start to the circle's resting place
+  const [stripStopCenter, setStripStopCenter] = useState(0);
+  const rowRef = useRef<HTMLDivElement>();
+  const pillRef = useRef<HTMLDivElement>();
+  const searchCircleSlotRef = useRef<HTMLDivElement>();
+  const stripRef = useRef<HTMLDivElement>();
   const dictationPhase = dictation?.phase ?? 'idle';
   const isDictating = dictationPhase !== 'idle';
   const isRecording = dictationPhase === 'recording';
-  // A recording the user does not hold, as one started from the keyboard, runs hands-free
-  const isHolding = isRecording && hold === 'holding';
+  const isRecognizing = dictationPhase === 'recognizing';
+  // A recording the user does not hold, as one started by a tap or from the keyboard, runs hands-free
+  const isHolding = isRecording && dictationMode === 'holding';
+  const isHandsFree = isRecording && dictationMode === 'handsFree';
   const transcriptCount = dictation?.transcriptCount ?? 0;
   const failureCount = dictation?.failureCount ?? 0;
   const ownInputRef = useRef<HTMLTextAreaElement>();
@@ -182,13 +202,62 @@ function AgentInputBar({
     return () => observer.disconnect();
   }, [onHeightChange]);
 
-  // While an answer is being produced, Stop stands in the microphone's place; a draft has its send button, which queues
-  // the question behind the answer. A recording that is under way keeps its controls until it ends.
+  // While an answer is being produced, Stop stands in the send button's place in the field; a draft has its send
+  // button there, which queues the question behind the answer. A recording that is under way keeps its controls until
+  // it ends.
   const isStopShown = Boolean(onStop) && canStop && !isDictating;
-  // The send button waits in the field, dimmed, on a phone; elsewhere, and where the microphone or Stop stands for it
-  // while the draft is empty, it comes with the draft
-  const isSendButtonOpen = !isDictating && (Boolean(inputValue) || (!isStopShown && !dictation && isPortrait));
-  const canSend = Boolean(inputValue) && !isDisabled;
+  // With a draft, the recording's row goes under it, as on iOS: the draft stays, and the field grows by the row
+  const isDictatingUnderDraft = isDictating && Boolean(inputValue);
+  // The field takes its height again for the room the row needs, which the draft alone doesn't change, only as the row
+  // comes or goes: the field's own sizing keeps its height otherwise. The height jumps, and the pill's top and the
+  // draft play the growth out on Telegram's curve, as the text rises a line on iOS.
+  // The field's height before the row comes or goes, read in the measure phase
+  const fieldHeightRef = useRef<number>();
+  useEffect(() => {
+    fieldHeightRef.current = inputRef.current?.offsetHeight;
+  }, [inputRef, inputValue, isDictatingUnderDraft]);
+  useLayoutEffectWithPrevDeps(([wasDictatingUnderDraft]) => {
+    if (wasDictatingUnderDraft === undefined || wasDictatingUnderDraft === isDictatingUnderDraft) return;
+    const input = inputRef.current;
+    const pill = pillRef.current;
+    if (!(input instanceof HTMLTextAreaElement) || !pill) return;
+    const fromHeight = fieldHeightRef.current;
+    updateTextAreaHeight(input);
+    if (fromHeight === undefined) return;
+    requestForcedReflow(() => {
+      const growth = input.offsetHeight - fromHeight;
+      // Only growth plays out. A field that shrinks takes its new height at once: its old top would be drawn above the
+      // pill's new box, and nothing draws there.
+      if (!getCanAnimate() || growth < 1 || !input.animate) return undefined;
+      const { borderRadius } = getComputedStyle(pill);
+      return () => {
+        // The bar stands on its bottom, so the field grows at its top, which the draft moves with
+        input.animate([{ transform: `translateY(${growth}px)` }, { transform: 'none' }], FIELD_GROWTH_TIMING);
+        // Only the top is clipped, so the pill's shadow stays at its sides and bottom
+        pill.animate([
+          { clipPath: `inset(${growth}px -1rem -1rem round ${borderRadius})` },
+          { clipPath: `inset(0 -1rem -1rem round ${borderRadius})` },
+        ], FIELD_GROWTH_TIMING);
+      };
+    });
+  }, [isDictatingUnderDraft, inputRef]);
+  // A recording puts Send at the field's end, which sends it, and the cross at its start, which cancels it. Send waits
+  // in the field, dimmed, in a chat and on a phone without the microphone; elsewhere it comes with the draft.
+  // Picked files are a draft too, which goes without text
+  const hasDraft = Boolean(inputValue) || Boolean(attachments?.hasFiles);
+  const isSendButtonOpen = isRecording || (isRecognizing
+    ? Boolean(isSendAlwaysShown)
+    : hasDraft || (!isStopShown && (Boolean(isSendAlwaysShown) || (!dictation && isPortrait))));
+  const canSendDraft = hasDraft && !isDisabled && !isDictating;
+  // While sending is blocked, as by a limit, a recording goes only into the draft
+  const canSendRecording = isRecording && !isDisabled;
+  const canSend = canSendRecording || canSendDraft;
+  // Send is accented where it would send: with a draft, for a recording once it has heard something to recognize, and
+  // for the held microphone where letting go would send
+  const isSendAccented = canSendRecording
+    ? (!isHandsFree && holdZone === 'send') || Boolean(dictation?.hasSpeech)
+    : canSendDraft;
+  const isCancelButtonOpen = isRecording;
 
   const isCircleOpen = Boolean(dictation) && (isRecording || Boolean(circleFailure));
   const { shouldRender: shouldRenderCircle } = useShowTransition({
@@ -197,135 +266,233 @@ function AgentInputBar({
     closeDuration: CIRCLE_CLOSE_DURATION_MS,
     className: false,
   });
-  const circleMode: AgentDictationCircleMode = circleFailure ? 'failed' : isHolding ? 'holding' : 'locked';
+  const circleMode: AgentDictationCircleMode = circleFailure ? 'failed' : isHolding ? 'holding' : 'stop';
   const renderedCircleMode = useCurrentOrPrev(isCircleOpen ? circleMode : undefined, true) ?? circleMode;
   // A recording that ends shrinks its circle away first, and the microphone comes back after it. A failure shows
   // over the microphone, which stays.
   const isCircleLeaving = shouldRenderCircle && !isCircleOpen && renderedCircleMode !== 'failed';
-  // The finish button stays hidden under the circle of a held recording until the circle has gone, and after the
-  // recording locks until the circle is back over it
-  const [isCircleOverAction, setIsCircleOverAction] = useState(true);
-  const lastHold = useCurrentOrPrev(isRecording ? hold : undefined, true);
-  const isDictationActionUnderCircle = isRecording
-    ? isHolding || !isCircleOverAction
-    : lastHold === 'holding';
 
-  // The microphone turns into Stop in its own place, and back once the answer ends. The button keeps Stop's face while
-  // a draft closes it, so the draft trades Stop for its send button and back directly, without the microphone.
-  const isMicrophoneSlotFree = !inputValue && !isDictating && !isCircleLeaving;
-  const isStopButtonOpen = isStopShown && isMicrophoneSlotFree;
-  const isMicrophoneButtonOpen = Boolean(dictation) && !isStopShown && isMicrophoneSlotFree;
-  const isMicrophoneSlotOpen = isMicrophoneButtonOpen || isStopButtonOpen;
-  // While the agent recognizes the phrase, the microphone's place goes to the field, as on mobile
-  const isDictationActionOpen = isRecording;
+  // The microphone stands inside the field at its end, and steps aside for the send button or Stop, which take that
+  // end. The recording circle stands in its place, and it comes back after the circle.
+  const isFieldEndFree = !isDictating && !isCircleLeaving;
+  const isStopButtonOpen = isStopShown && !hasDraft && isFieldEndFree;
+  const isMicrophoneButtonOpen = Boolean(dictation) && isFieldEndFree;
+  const isFieldEndTaken = isSendButtonOpen || isStopButtonOpen;
+  // The support button stands beside the field while the draft is empty, and the field widens into its place for a
+  // draft or a recording
+  const isSupportButtonOpen = Boolean(support) && !hasDraft && !isDictating && !isCircleLeaving;
+  // The button stays as it goes, so the field widens into its place as it does for a draft
+  const renderedSupport = useCurrentOrPrev(support, true);
+  const canShowSearchCircle = Boolean(hasSearchCircle) && !isPortrait;
+  const isSearchCircleOpen = canShowSearchCircle && !inputValue && !isDictating && !isCircleLeaving;
+  const shouldRenderSearchCircleSlot = useCurrentOrPrev(canShowSearchCircle || undefined, true);
+  useHomeToolbarLook(isSearchCircleOpen ? 'circle' : undefined);
+
+  useLayoutEffectWithPrevDeps(([wasSearchCircleOpen]) => {
+    const slot = searchCircleSlotRef.current;
+    if (wasSearchCircleOpen === undefined || wasSearchCircleOpen === isSearchCircleOpen || !slot) return;
+    // A field that leaves the screen with its list plays out nothing
+    if (!getCanAnimate() || slot.closest('[inert]')) return;
+
+    requestForcedReflow(() => {
+      const startChange = isSearchCircleOpen ? -slot.offsetWidth : slot.offsetWidth;
+
+      return () => {
+        animateCapsuleEdges(pillRef.current!, startChange, 0, SEARCH_TRANSITION_DURATION_MS);
+        animateShift(inputRef.current!, lang.isRtl ? -startChange : startChange, 0, SEARCH_TRANSITION_DURATION_MS);
+      };
+    });
+  }, [isSearchCircleOpen, lang.isRtl, inputRef]);
+
   // The field glows while it recognizes, and until the transcript has come in, as on iOS; never while the user records
-  const isGlowing = dictationPhase === 'recognizing' || Boolean(transcriptReveal);
+  const isGlowing = isRecognizing || Boolean(transcriptReveal);
   const { ref: sendButtonRef } = useShowTransition<HTMLButtonElement>({
     isOpen: isSendButtonOpen,
     noMountTransition: true,
     className: false,
   });
   const { ref: microphoneButtonRef } = useShowTransition<HTMLButtonElement>({
-    isOpen: isMicrophoneSlotOpen,
+    isOpen: isMicrophoneButtonOpen,
     noMountTransition: true,
     className: false,
   });
-  const { ref: dictationActionTransitionRef } = useShowTransition<HTMLButtonElement>({
-    isOpen: isDictationActionOpen,
-    ref: dictationActionRef,
+  const { ref: stopButtonRef } = useShowTransition<HTMLButtonElement>({
+    isOpen: isStopButtonOpen,
     noMountTransition: true,
     className: false,
   });
+  const { ref: supportButtonRef } = useShowTransition<HTMLButtonElement>({
+    isOpen: isSupportButtonOpen,
+    noMountTransition: true,
+    className: false,
+  });
+  const { ref: cancelButtonRef } = useShowTransition<HTMLButtonElement>({
+    isOpen: isCancelButtonOpen,
+    noMountTransition: true,
+    className: false,
+  });
+  // The recording's row stays as a cancelled recording's thread of light fades out in grey
+  const { shouldRender: shouldRenderDictation } = useShowTransition({
+    isOpen: isDictating,
+    withShouldRender: true,
+    closeDuration: VOICE_RIBBON_CANCEL_FADE_MS,
+    className: false,
+  });
 
-  // A hands-free recording gives the focus to its finish button, so Enter finishes it and Escape cancels it;
-  // recognition gives it to its Cancel
-  useEffect(() => {
-    if (isRecording && !isHolding) dictationActionRef.current?.focus();
-    else if (dictationPhase === 'recognizing') dictationCancelRef.current?.focus();
-  }, [dictationPhase, isHolding, isRecording]);
+  // Where the circle rests from the end and the bottom of the field's row. The field widens into the support button's
+  // place in the row as a recording starts, and the row keeps its end, so the circle stays where the microphone stood,
+  // as far from Send as it was, and keeps that place as the window resizes.
+  const circleAnchorOffsetRef = useRef<{ fromEnd: number; fromBottom: number }>();
+  // The circle's place for the press's listeners, which keep the render they were added in
+  const circleAnchorRef = useRef<{ x: number; y: number }>();
 
-  useLayoutEffect(() => {
-    if (dictationPhase === 'recognizing') recognitionStartedAtRef.current = Date.now();
-    if (!isRecording) {
-      setHold('none');
-      updateDrag(NO_DRAG);
-      setIsCircleOverAction(true);
+  // The circle rests where the microphone stood as the recording started. A hands-free recording's circle is its stop,
+  // which a tap must reach apart from Send: where the microphone stood in Send's place at the field's end, and no
+  // support button leaves the field room to widen, the circle rests a button before Send, where the microphone steps
+  // aside to.
+  const measureCircleAnchor = useLastCallback((isForHandsFree = false) => {
+    const button = microphoneButtonRef.current;
+    const row = rowRef.current;
+    const pill = pillRef.current;
+    if (!button || !row || !pill) return;
+    const rect = button.getBoundingClientRect();
+    if (!rect.width) return;
+    const rowRect = row.getBoundingClientRect();
+    let x = rect.left + rect.width / 2;
+    if (isForHandsFree && !support) {
+      const pillRect = pill.getBoundingClientRect();
+      x = lang.isRtl
+        ? Math.max(x, pillRect.left + FIELD_BUTTON_CENTER + FIELD_BUTTON_STEP)
+        : Math.min(x, pillRect.right - FIELD_BUTTON_CENTER - FIELD_BUTTON_STEP);
     }
-  }, [dictationPhase, isRecording]);
-
-  // The circle comes up over the microphone's place. The finish button stays in it while the microphone slides in
-  // and out, and its scale keeps its middle where it is.
-  const measureCircleAnchor = useLastCallback(() => {
-    requestMeasure(() => {
-      const button = dictationActionRef.current;
-      if (!button?.offsetWidth) return;
-      const rect = button.getBoundingClientRect();
-      setCircleAnchor({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
-    });
+    const y = rect.top + rect.height / 2;
+    circleAnchorOffsetRef.current = {
+      fromEnd: lang.isRtl ? x - rowRect.left : rowRect.right - x,
+      fromBottom: rowRect.bottom - y,
+    };
+    circleAnchorRef.current = { x, y };
+    setCircleAnchor(circleAnchorRef.current);
   });
+
+  // The finger's travel along the field, which takes the circle from the cross to Send and no further, and what letting
+  // go there would do: past halfway to the cross it cancels, and past halfway to Send it sends. The zones go by the
+  // finger rather than by the circle, so Send's is there also where the microphone stood in Send's place. The field's
+  // ends are measured as the finger slides, as the field may still be widening into the support button's place.
+  const getPressTravel = useLastCallback((
+    press: MicrophonePress, x: number,
+  ): { travel: number; zone: DictationHoldZone } => {
+    const anchorX = circleAnchorRef.current?.x ?? press.startX;
+    const pillRect = pillRef.current?.getBoundingClientRect();
+    if (!pillRect) return { travel: 0, zone: 'stop' };
+    const crossX = lang.isRtl ? pillRect.right - FIELD_BUTTON_CENTER : pillRect.left + FIELD_BUTTON_CENTER;
+    const sendX = lang.isRtl ? pillRect.left + FIELD_BUTTON_CENTER : pillRect.right - FIELD_BUTTON_CENTER;
+    return getDictationTravel(x - press.startX, crossX - anchorX, sendX - anchorX, Boolean(lang.isRtl), !isDisabled);
+  });
+
+  const startHandsFree = useLastCallback(() => {
+    if (!dictation || !isMicrophoneButtonOpen) return;
+    if (isDictationHeld) {
+      onHeldDictation?.();
+      return;
+    }
+    if (!dictation.start()) return;
+    measureCircleAnchor(true);
+    setDictationMode('handsFree');
+  });
+
+  const { pressRef, startPress, endPress } = useMicrophonePress({
+    onTap: startHandsFree,
+    onHold: () => {
+      if (!dictation!.start()) return false;
+      measureCircleAnchor();
+      setDictationMode('holding');
+      setHoldZone('stop');
+      dragRef.current = 0;
+      return true;
+    },
+    onMove: (press, x) => {
+      const { travel, zone } = getPressTravel(press, x);
+      dragRef.current = travel;
+      setHoldZone(zone);
+    },
+    onRelease: (press, x) => {
+      const { zone } = getPressTravel(press, x);
+      if (zone === 'cancel') dictation!.cancel();
+      else dictation!.finish(zone === 'send');
+    },
+    onCancel: () => dictation!.cancel(),
+  });
+
+  // A window that resizes during a recording, or a phone's keyboard that closes as the stop takes the focus, moves the
+  // field: the circle keeps its place from the row's end, under the finger, so that the cross and Send stay as far from
+  // it as they were
+  useEffect(() => {
+    if (!isDictating) return undefined;
+
+    const handleViewportChange = () => requestMeasure(() => {
+      const row = rowRef.current;
+      const offset = circleAnchorOffsetRef.current;
+      if (!row || !offset) return;
+      const rowRect = row.getBoundingClientRect();
+      const x = lang.isRtl ? rowRect.left + offset.fromEnd : rowRect.right - offset.fromEnd;
+      const y = rowRect.bottom - offset.fromBottom;
+      const anchor = circleAnchorRef.current;
+      if (anchor && Math.abs(anchor.x - x) < MIN_ANCHOR_SHIFT && Math.abs(anchor.y - y) < MIN_ANCHOR_SHIFT) return;
+      circleAnchorRef.current = { x, y };
+      setCircleAnchor(circleAnchorRef.current);
+      const press = pressRef.current;
+      if (anchor && press?.isHolding) {
+        press.startX += x - anchor.x;
+        const { travel, zone } = getPressTravel(press, press.lastX);
+        dragRef.current = travel;
+        setHoldZone(zone);
+      }
+    });
+
+    const { visualViewport } = window;
+    window.addEventListener('resize', handleViewportChange);
+    visualViewport?.addEventListener('resize', handleViewportChange);
+    visualViewport?.addEventListener('scroll', handleViewportChange);
+    return () => {
+      window.removeEventListener('resize', handleViewportChange);
+      visualViewport?.removeEventListener('resize', handleViewportChange);
+      visualViewport?.removeEventListener('scroll', handleViewportChange);
+    };
+  }, [getPressTravel, isDictating, lang.isRtl, pressRef]);
 
   // A recording started from outside the bar, as once the user allows the Agent, runs hands-free
   useEffect(() => {
-    if (!isRecording || hold !== 'none') return;
-    measureCircleAnchor();
-    setHold('locked');
-  }, [hold, isRecording, measureCircleAnchor]);
+    if (!isRecording || dictationMode !== 'none') return;
+    measureCircleAnchor(true);
+    setDictationMode('handsFree');
+  }, [dictationMode, isRecording, measureCircleAnchor]);
 
-  const isCircleShownRef = useRef(false);
-  isCircleShownRef.current = shouldRenderCircle;
+  // The strip's hint keeps clear of the circle, and the thread of light comes out of the stop
+  useLayoutEffect(() => {
+    if (!isDictating || !circleAnchor) return;
+    requestMeasure(() => {
+      const strip = stripRef.current;
+      if (!strip) return;
+      const rect = strip.getBoundingClientRect();
+      setStripStopCenter(Math.max(0, lang.isRtl ? rect.right - circleAnchor.x : circleAnchor.x - rect.left));
+    });
+  }, [circleAnchor, isDictating, lang.isRtl]);
+
+  const isCircleShownRef = useStateRef(shouldRenderCircle);
   // The scroll-to-latest button gives way to the circle, as on mobile
   useToggleClass({ className: 'is-agent-dictation-circle-shown', isActive: shouldRenderCircle });
 
-  // The hint rises and shrinks away as the recording goes hands-free, while Cancel comes up in its place.
-  // The hint's opacity follows the finger frame by frame, so it has no opacity transition of its own.
-  const { ref: slideHintRef, shouldRender: shouldRenderSlideHint } = useShowTransition<HTMLSpanElement>({
-    isOpen: isHolding,
-    withShouldRender: true,
-    noMountTransition: true,
-    closeDuration: SLIDE_HINT_CLOSE_DURATION_MS,
-    className: false,
-  });
-
-  // The hint follows the finger toward cancelling and fades on the way, written straight to its style once a frame.
-  // It is gone by the time it reaches the timer, as on mobile, however little room the field leaves it. The room is
-  // measured as the finger slides, as the field may still be widening into the microphone's place.
-  const updateSlideHint = useThrottledCallback(() => {
-    const hint = slideHintRef.current;
-    if (!hint) return;
-
-    const { x } = dragRef.current;
-    const timer = dictationTimerRef.current;
-    let fadeDistance = HINT_FADE_DISTANCE;
-    if (x && timer) {
-      const room = lang.isRtl
-        ? timer.offsetLeft - (hint.offsetLeft + hint.offsetWidth)
-        : hint.offsetLeft - (timer.offsetLeft + timer.offsetWidth);
-      fadeDistance = Math.max(1, Math.min(HINT_FADE_DISTANCE, room));
-    }
-
-    requestMutation(() => {
-      setExtraStyles(hint, x
-        ? { transform: `translateX(${x}px)`, opacity: String(Math.max(0, 1 - Math.abs(x) / fadeDistance)) }
-        : { transform: '', opacity: '' });
-    });
-  }, [lang.isRtl, slideHintRef], requestMeasure);
-
-  const updateDrag = useLastCallback((nextDrag: { x: number; y: number }) => {
-    dragRef.current = nextDrag;
-    updateSlideHint();
-  });
-
-  const getCircleDrag = useLastCallback(() => (isHolding ? dragRef.current : NO_DRAG));
+  const getCircleDrag = useLastCallback(() => (isHolding ? dragRef.current : 0));
 
   // A dictation that ends without text turns the circle red for a moment, popping it out of the microphone when it
   // was not up
   useEffect(() => {
     if (!failureCount) return undefined;
-    measureCircleAnchor();
+    if (!isCircleShownRef.current) measureCircleAnchor();
     setCircleFailure({ isFailureOnly: !isCircleShownRef.current });
     const timer = window.setTimeout(() => setCircleFailure(undefined), FAILURE_DURATION_MS);
     return () => window.clearTimeout(timer);
-  }, [failureCount, measureCircleAnchor]);
+  }, [failureCount, isCircleShownRef, measureCircleAnchor]);
 
   // The transcript's words are drawn over the field's own text, which they match letter for letter, so each can
   // come in blurred and in the accent and settle
@@ -379,19 +546,20 @@ function AgentInputBar({
     return () => window.clearTimeout(timer);
   }, [inputRef, transcriptCount]);
 
-  const handleDictationAction = useLastCallback(() => {
-    if (dictationPhase === 'recognizing'
-      && Date.now() - recognitionStartedAtRef.current < DICTATION_ACTION_DELAY_MS) return;
+  const handleSendClick = useLastCallback(() => {
+    // Send sends the recording itself as the question
+    if (isRecording) {
+      dictation!.finish(true);
+      return;
+    }
+    onSend();
+  });
 
+  const handleStopRecording = useLastCallback(() => {
     if (isRecording) dictation!.finish();
-    else dictation!.cancelRecognition();
   });
 
   const handleDictationCancel = useLastCallback(() => {
-    if (dictationPhase === 'recognizing') {
-      handleDictationAction();
-      return;
-    }
     dictation!.cancel();
     // A touch screen keeps its keyboard down: the user cancelled the recording rather than started typing
     if (!IS_TOUCH_ENV) inputRef.current?.focus();
@@ -404,59 +572,24 @@ function AgentInputBar({
 
   useEffect(() => (isDictating ? captureEscKeyListener(handleDictationEscape) : undefined), [isDictating]);
 
-  const startHandsFree = useLastCallback(() => {
-    if (!dictation || !isMicrophoneButtonOpen) return;
-    if (isDictationHeld) {
-      onHeldDictation?.();
-      return;
-    }
-    measureCircleAnchor();
-    setHold('locked');
-    dictation.start();
-  });
-
-  // Stop takes any click. On the microphone, a keyboard press starts a hands-free recording; a pointer goes through
-  // the press below.
+  // A keyboard press on the microphone starts a hands-free recording; a pointer goes through the press below
   const handleMicrophoneClick = useLastCallback((e: React.MouseEvent<HTMLButtonElement>) => {
-    if (isStopButtonOpen) {
-      onStop();
-      return;
-    }
     if (e.detail === 0) startHandsFree();
   });
 
-  const endPress = useLastCallback(() => {
-    const press = pressRef.current;
-    if (!press) return;
-    pressRef.current = undefined;
-    window.clearTimeout(press.timer);
-    window.removeEventListener('pointermove', press.listeners.move);
-    window.removeEventListener('pointerup', press.listeners.end);
-    window.removeEventListener('pointercancel', press.listeners.cancel);
-    window.removeEventListener('blur', press.listeners.blur);
-  });
+  // A recording can end under the finger, as at its limit: the hold ends with it, so letting go does nothing more
+  useLayoutEffect(() => {
+    if (!isRecording) {
+      setDictationMode('none');
+      setHoldZone('stop');
+      dragRef.current = 0;
+      endPress();
+    }
+  }, [endPress, isRecording]);
 
-  useEffect(() => endPress, [endPress]);
-
-  const lockRecording = useLastCallback(() => {
-    endPress();
-    setHold('locked');
-    updateDrag(NO_DRAG);
-    dictationActionRef.current?.focus();
-  });
-
-  const cancelRecording = useLastCallback(() => {
-    endPress();
-    dictation!.cancel();
-  });
-
-  const finishRecording = useLastCallback(() => {
-    endPress();
-    dictation!.finish();
-  });
-
-  // Holding the microphone records: sliding toward the start cancels, sliding up records hands-free, letting go
-  // finishes. A tap records hands-free.
+  // Holding the microphone records, and the circle follows the finger along the field, from the cross to Send:
+  // letting go near the cross cancels, near Send sends, and anywhere else puts the text in the draft. A tap records
+  // hands-free.
   const handleMicrophonePointerDown = useLastCallback((e: React.PointerEvent<HTMLButtonElement>) => {
     if (!dictation || !isMicrophoneButtonOpen || e.button !== 0 || !e.isPrimary || pressRef.current) return;
     e.preventDefault();
@@ -465,155 +598,42 @@ function AgentInputBar({
       return;
     }
 
-    const press: MicrophonePress = {
-      pointerId: e.pointerId,
-      startX: e.clientX,
-      startY: e.clientY,
-      lastX: e.clientX,
-      lastY: e.clientY,
-      lastAt: Date.now(),
-      velocityX: 0,
-      velocityY: 0,
-      isHolding: false,
-      timer: window.setTimeout(() => {
-        press.isHolding = true;
-        measureCircleAnchor();
-        setHold('holding');
-        updateDrag(NO_DRAG);
-        dictation.start();
-      }, HOLD_DELAY_MS),
-      listeners: {
-        move: handlePressMove, end: handlePressEnd, cancel: handlePressCancel, blur: abortPress,
-      },
-    };
-    pressRef.current = press;
-    window.addEventListener('pointermove', press.listeners.move);
-    window.addEventListener('pointerup', press.listeners.end);
-    window.addEventListener('pointercancel', press.listeners.cancel);
-    window.addEventListener('blur', press.listeners.blur);
+    startPress(e);
   });
 
-  function getPressTravel(press: MicrophonePress, x: number, y: number) {
-    const cancelSign = lang.isRtl ? 1 : -1;
-    return {
-      cancelSign,
-      towardCancel: Math.max(0, (x - press.startX) * cancelSign),
-      towardLock: Math.max(0, press.startY - y),
-    };
-  }
-
-  function handlePressMove(e: PointerEvent) {
-    const press = pressRef.current;
-    if (press?.pointerId !== e.pointerId) return;
-
-    const now = Date.now();
-    const seconds = Math.max(1, now - press.lastAt) / 1000;
-    press.velocityX = VELOCITY_SMOOTHING * press.velocityX
-      + (1 - VELOCITY_SMOOTHING) * ((e.clientX - press.lastX) / seconds);
-    press.velocityY = VELOCITY_SMOOTHING * press.velocityY
-      + (1 - VELOCITY_SMOOTHING) * ((e.clientY - press.lastY) / seconds);
-    press.lastX = e.clientX;
-    press.lastY = e.clientY;
-    press.lastAt = now;
-    if (!press.isHolding) return;
-
-    const { cancelSign, towardCancel, towardLock } = getPressTravel(press, e.clientX, e.clientY);
-    if (towardCancel >= CANCEL_DISTANCE) {
-      cancelRecording();
-      return;
-    }
-    if (towardLock >= LOCK_DISTANCE) {
-      lockRecording();
-      return;
-    }
-    updateDrag({ x: towardCancel * cancelSign, y: -towardLock });
-  }
-
-  // Only the main direction counts when the finger lets go
-  function handlePressEnd(e: PointerEvent) {
-    const press = pressRef.current;
-    if (press?.pointerId !== e.pointerId) return;
-    if (!press.isHolding) {
-      endPress();
-      startHandsFree();
-      return;
-    }
-
-    const { cancelSign, towardCancel, towardLock } = getPressTravel(press, e.clientX, e.clientY);
-    if (towardCancel >= towardLock) {
-      if (press.velocityX * cancelSign > RELEASE_VELOCITY || towardCancel > CANCEL_RELEASE_DISTANCE) {
-        cancelRecording();
-      } else {
-        finishRecording();
-      }
-      return;
-    }
-    if (-press.velocityY > RELEASE_VELOCITY || towardLock > LOCK_RELEASE_DISTANCE) lockRecording();
-    else finishRecording();
-  }
-
-  function handlePressCancel(e: PointerEvent) {
-    if (pressRef.current?.pointerId === e.pointerId) abortPress();
-  }
-
-  // A window that loses the focus, as to a system prompt, may never get the release, so the press ends at once
-  function abortPress() {
-    if (pressRef.current?.isHolding) cancelRecording();
-    else endPress();
-  }
+  const handleSupportClick = useLastCallback((e: React.MouseEvent<HTMLButtonElement>) => {
+    renderedSupport!.onClick(e.currentTarget);
+  });
 
   const handleMicrophoneContextMenu = useLastCallback((e: React.MouseEvent) => {
     e.preventDefault();
   });
 
   function renderDictation() {
-    if (!dictation || !isDictating) return undefined;
-    if (dictationPhase === 'recognizing') {
-      return (
-        <div className={buildClassName(styles.dictation, styles.dictationRecognizing)}>
-          <span className={styles.dictationRecognizingText} role="status">
-            {lang('$agent_dictation_recognizing')}
-          </span>
-          {renderDictationCancel(true)}
-        </div>
-      );
-    }
+    if (!dictation || !shouldRenderDictation) return undefined;
+    const ending: VoiceRibbonEnding = isRecognizing ? (dictation.isSending ? 'send' : 'stop') : 'cancel';
+    const hintEnd = isHolding && stripStopCenter ? `${Math.max(0, stripStopCenter - HINT_CLEARANCE)}px` : '100%';
 
-    const remainingMs = Math.max(0, DICTATION_MAX_DURATION_MS - dictation.elapsedMs);
-    const isEnding = remainingMs <= DICTATION_ENDING_MS;
     return (
-      <div className={styles.dictation}>
-        <span className="visually-hidden" role="status">
-          {isEnding ? lang('$agent_dictation_time_left', DICTATION_ENDING_MS / 1000) : ''}
-        </span>
-        <span
-          className={buildClassName(styles.recordingDot, dictation.isPaused && styles.recordingDotPaused)}
-          aria-hidden
+      <div
+        ref={stripRef}
+        className={buildClassName(styles.dictationRow, styles.dictation, !isDictating && styles.dictationEnded)}
+        style={`--agent-dictation-hint-end: ${hintEnd}`}
+      >
+        <AgentVoiceRibbon
+          isRecording={isHandsFree}
+          ending={ending}
+          level={dictation.peakLevel}
+          stopCenter={stripStopCenter}
         />
-        <span
-          ref={dictationTimerRef}
-          className={buildClassName(styles.dictationTimer, isEnding && styles.dictationEnding)}
-        >
-          {formatDictationTime(dictation.elapsedMs)}
-        </span>
-        <span className={styles.dictationHintSlot}>
-          {isEnding ? (
-            <span className={buildClassName(styles.dictationHint, styles.dictationEnding)}>
-              {lang('$agent_dictation_time_left', Math.ceil(remainingMs / 1000))}
-            </span>
-          ) : (
-            <>
-              {shouldRenderSlideHint && (
-                <span ref={slideHintRef} className={styles.dictationSlideHint} aria-hidden>
-                  {lang.isRtl ? '\u2066\u203A\u2069 ' : '\u2039 '}
-                  {lang('$agent_dictation_slide_to_cancel')}
-                </span>
-              )}
-              {!isHolding && renderDictationCancel(false)}
-            </>
-          )}
-        </span>
-        {isEnding && !isHolding && renderDictationCancel(true)}
+        {isHolding && (
+          // A held microphone tells what letting go does where the finger is
+          <span className={buildClassName(styles.dictationText, styles.dictationHint)}>
+            {lang(holdZone === 'cancel'
+              ? '$agent_dictation_release_to_cancel'
+              : holdZone === 'send' ? '$agent_dictation_release_to_send' : '$agent_dictation_release_to_stop')}
+          </span>
+        )}
       </div>
     );
   }
@@ -637,23 +657,6 @@ function AgentInputBar({
     );
   }
 
-  // Cancel stands in the middle of the free space, or at the end beside a countdown or the recognition
-  function renderDictationCancel(isAtEnd: boolean) {
-    const cancelText = lang('Cancel');
-
-    return (
-      <button
-        ref={dictationCancelRef}
-        type="button"
-        className={buildClassName(styles.dictationCancel, isAtEnd && styles.dictationCancelAtEnd)}
-        aria-label={cancelText}
-        onClick={handleDictationCancel}
-      >
-        {cancelText}
-      </button>
-    );
-  }
-
   return (
     <div ref={wrapperRef} className={styles.wrapper}>
       {dictationNotice !== undefined && (
@@ -662,12 +665,37 @@ function AgentInputBar({
         </div>
       )}
       {dictationAnnouncement}
-      <div className={buildClassName(styles.inputRow, isDimmed && styles.inputRowDimmed)} data-agent-composer>
+      {attachments?.strip}
+      <div
+        ref={rowRef}
+        className={buildClassName(styles.inputRow, isDimmed && styles.inputRowDimmed)}
+        data-agent-composer
+      >
+        {attachments && (
+          <button
+            type="button"
+            className={buildClassName(styles.sendButton, styles.supportButton, styles.attachButton)}
+            aria-label={lang('$agent_support_attach')}
+            title={lang('$agent_support_attach')}
+            disabled={attachments.isAttachDisabled || isDictating}
+            onClick={attachments.onAttach}
+          >
+            <AgentIcon name="attach" className={styles.attachIcon} />
+          </button>
+        )}
+        {shouldRenderSearchCircleSlot && (
+          <div
+            ref={searchCircleSlotRef}
+            className={buildClassName(styles.searchCircleSlot, !isSearchCircleOpen && styles.searchCircleSlotClosed)}
+            aria-hidden
+          />
+        )}
         <div
+          ref={pillRef}
           className={buildClassName(
             styles.pill,
-            isDictating && styles.pillDictating,
             isHighlighted && styles.pillHighlighted,
+            shouldRenderSearchCircleSlot && styles.pillLayered,
           )}
         >
           <AgentFieldGlow isActive={isGlowing} />
@@ -678,7 +706,10 @@ function AgentInputBar({
             placeholder={placeholder ?? lang('Ask anything')}
             className={buildClassName(
               styles.input,
-              isSendButtonOpen && styles.inputWithSend,
+              isDictating && (isDictatingUnderDraft ? styles.inputOverDictation : styles.inputUnderDictation),
+              isMicrophoneButtonOpen && styles.inputWithMicrophone,
+              isFieldEndTaken && styles.inputWithSend,
+              isMicrophoneButtonOpen && isFieldEndTaken && styles.inputWithMicrophoneAndSend,
               transcriptReveal && styles.inputRevealing,
             )}
             wrapperClassName={styles.inputInnerWrapper}
@@ -688,55 +719,96 @@ function AgentInputBar({
           />
           {transcriptReveal && renderTranscriptReveal(transcriptReveal)}
           {renderDictation()}
+          {dictation && isRecognizing && (
+            // No cross stands at the start while the recording is recognized, so the status starts where the text does
+            <span className={buildClassName(styles.dictationRow, styles.dictationRecognizing)} role="status">
+              <span className={buildClassName(styles.dictationText, styles.dictationRecognizingText)}>
+                {lang('$agent_dictation_recognizing')}
+              </span>
+            </span>
+          )}
+          {dictation && (
+            <button
+              ref={cancelButtonRef}
+              type="button"
+              className={buildClassName(
+                styles.fieldButton,
+                styles.pillCancelButton,
+                isHolding && holdZone === 'cancel' && styles.pillCancelButtonHighlighted,
+              )}
+              aria-label={lang('Cancel')}
+              aria-hidden={!isCancelButtonOpen}
+              disabled={!isCancelButtonOpen}
+              onClick={handleDictationCancel}
+            >
+              <AgentIcon name="cross" className={styles.cancelIcon} />
+            </button>
+          )}
+          {dictation && (
+            <button
+              ref={microphoneButtonRef}
+              type="button"
+              // A finger that holds the microphone records rather than swipes the chat away
+              className={buildClassName(
+                styles.fieldButton,
+                styles.pillMicrophoneButton,
+                isFieldEndTaken && styles.pillMicrophoneButtonShifted,
+                SWIPE_DISABLED_CLASS_NAME,
+              )}
+              aria-label={lang('$agent_dictation_start')}
+              aria-hidden={!isMicrophoneButtonOpen}
+              // The button that is still pressed stays enabled, since some browsers do not deliver the pointer events
+              // of a disabled button and the press would never end
+              disabled={!isMicrophoneButtonOpen && !pressRef.current}
+              onPointerDown={handleMicrophonePointerDown}
+              onContextMenu={handleMicrophoneContextMenu}
+              onClick={handleMicrophoneClick}
+            >
+              <AgentIcon name="microphone" className={styles.microphoneIcon} />
+            </button>
+          )}
           <button
             ref={sendButtonRef}
             type="submit"
-            className={buildClassName(styles.pillSendButton, canSend && styles.pillSendButtonActive)}
+            className={buildClassName(
+              styles.fieldButton,
+              styles.pillSendButton,
+              isSendAccented && styles.pillSendButtonActive,
+            )}
             aria-label={lang('Send')}
             aria-hidden={!isSendButtonOpen}
             disabled={!canSend || !isSendButtonOpen}
-            onClick={onSend}
+            onClick={handleSendClick}
           >
             <AgentIcon name="send" className={styles.sendIcon} />
           </button>
+          {onStop && (
+            <button
+              ref={stopButtonRef}
+              type="button"
+              className={buildClassName(styles.fieldButton, styles.pillSendButton, styles.pillSendButtonActive)}
+              aria-label={lang('$agent_stop_answer')}
+              title={lang('$agent_stop_answer')}
+              aria-hidden={!isStopButtonOpen}
+              disabled={!isStopButtonOpen}
+              onClick={onStop}
+            >
+              <span className={styles.stopIcon} aria-hidden />
+            </button>
+          )}
         </div>
-        {(dictation || onStop) && (
+        {renderedSupport && (
           <button
-            ref={microphoneButtonRef}
+            ref={supportButtonRef}
             type="button"
-            // A finger that holds the microphone records rather than swipes the chat away
-            className={buildClassName(
-              styles.sendButton,
-              styles.microphoneButton,
-              isStopShown && styles.stopButton,
-              SWIPE_DISABLED_CLASS_NAME,
-            )}
-            aria-label={lang(isStopShown || !dictation ? '$agent_stop_answer' : '$agent_dictation_start')}
-            title={isStopShown ? lang('$agent_stop_answer') : undefined}
-            aria-hidden={!isMicrophoneSlotOpen}
-            // The button that is still pressed stays enabled, since some browsers do not deliver the pointer events of
-            // a disabled button and the press would never end
-            disabled={!isMicrophoneSlotOpen && !pressRef.current}
-            onPointerDown={handleMicrophonePointerDown}
-            onContextMenu={handleMicrophoneContextMenu}
-            onClick={handleMicrophoneClick}
+            className={buildClassName(styles.sendButton, styles.supportButton)}
+            aria-label={lang('$agent_support_contact')}
+            title={lang('$agent_support_contact')}
+            aria-hidden={!isSupportButtonOpen}
+            disabled={!isSupportButtonOpen || renderedSupport.isDisabled}
+            onClick={handleSupportClick}
           >
-            {dictation && <AgentIcon name="microphone" className={styles.microphoneIcon} />}
-            <span className={styles.stopIcon} aria-hidden />
-          </button>
-        )}
-        {dictation && (
-          <button
-            ref={dictationActionTransitionRef}
-            type="button"
-            // Under the circle while the finger holds the recording, as the microphone's own circle on mobile
-            className={buildClassName(styles.sendButton, isDictationActionUnderCircle && styles.dictationActionHidden)}
-            aria-label={lang('$agent_dictation_finish')}
-            aria-hidden={!isDictationActionOpen}
-            disabled={!isDictationActionOpen}
-            onClick={handleDictationAction}
-          >
-            <i className="icon-check" aria-hidden />
+            <AgentSupportIcon className={styles.supportIcon} />
           </button>
         )}
       </div>
@@ -749,24 +821,12 @@ function AgentInputBar({
             isClosing={!isCircleOpen}
             level={dictation!.level}
             getDrag={getCircleDrag}
-            onFinish={handleDictationAction}
-            isPaused={dictation!.isPaused}
-            onPause={dictation!.pause}
-            onResume={dictation!.resume}
-            onCoverChange={setIsCircleOverAction}
+            onStop={handleStopRecording}
           />
         </Portal>
       )}
     </div>
   );
-}
-
-// Minutes, seconds and hundredths, as Telegram's recording timer: "0:07,42"
-function formatDictationTime(elapsedMs: number) {
-  const hundredths = Math.floor(elapsedMs / 10);
-  const seconds = Math.floor(hundredths / 100);
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')},`
-    + `${String(hundredths % 100).padStart(2, '0')}`;
 }
 
 export default memo(AgentInputBar);

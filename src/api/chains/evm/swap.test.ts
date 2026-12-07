@@ -592,7 +592,7 @@ describe('buildOnchainSwapTransfer', () => {
 
     const result = await buildOnchainSwapTransfer('ethereum', {
       accountId: '0-mainnet', enclaveToken: 'enclave', authToken: 'auth', swapId: 'usdc-sale',
-      request: { from: USDC_ETHEREUM, to: 'eth', fromAmount: '0.1', shouldTryDiesel: true },
+      request: { from: USDC_ETHEREUM, to: 'ethereum:native', fromAmount: '0.1', shouldTryDiesel: true },
       transaction: JSON.stringify(payload),
     } as never);
 
@@ -610,7 +610,7 @@ describe('buildOnchainSwapTransfer', () => {
   it('refuses a payload the binding rejects before the key signs anything', async () => {
     const result = await buildOnchainSwapTransfer('ethereum', {
       accountId: '0-mainnet', enclaveToken: 'enclave', authToken: 'auth', swapId: 'hostile-backend',
-      request: { from: USDC_ETHEREUM, to: 'eth', fromAmount: '0.1' },
+      request: { from: USDC_ETHEREUM, to: 'ethereum:native', fromAmount: '0.1' },
       transaction: JSON.stringify({ ...PERMIT2_PERMIT_PAYLOAD, swap: { ...PERMIT2_PERMIT_PAYLOAD.swap, to: OWNER } }),
     } as never);
 
@@ -627,7 +627,7 @@ describe('buildOnchainSwapTransfer', () => {
     const gasCeiling = 1_015_055n * 50_000_000n;
     const build = () => buildOnchainSwapTransfer('bnb', {
       accountId: '0-mainnet', enclaveToken: 'enclave', authToken: 'auth', swapId: 'native-sale',
-      request: { from: 'bnb', to: USDC_ETHEREUM, fromAmount: '0.0047547712' },
+      request: { from: 'bnb:native', to: USDC_ETHEREUM, fromAmount: '0.0047547712' },
       transactionRequest: {
         from: OWNER,
         to: '0x1231DEB6f5749EF6cE6943a275A1D3E7486F4EaE',
@@ -706,7 +706,7 @@ describe('submitOnchainSwapTransfer', () => {
       chainId: 8453,
     };
 
-    rememberBuiltIntent('base', 'native-backend', { from: 'base', to: USDC_ETHEREUM, fromAmount: '0.00003' });
+    rememberBuiltIntent('base', 'native-backend', { from: 'base:native', to: USDC_ETHEREUM, fromAmount: '0.00003' });
 
     const result = await submitOnchainSwapTransfer('base', {
       accountId: '0-mainnet',
@@ -743,7 +743,7 @@ describe('submitOnchainSwapTransfer', () => {
     };
     const payload = { ...LIFI_PERMIT2_PAYLOAD, approval: undefined };
 
-    rememberBuiltIntent('ethereum', 'lifi-backend', { from: USDC_ETHEREUM, to: 'eth', fromAmount: '1' });
+    rememberBuiltIntent('ethereum', 'lifi-backend', { from: USDC_ETHEREUM, to: 'ethereum:native', fromAmount: '1' });
 
     const result = await submitOnchainSwapTransfer('ethereum', {
       accountId: '0-mainnet',
@@ -782,7 +782,7 @@ describe('submitOnchainSwapTransfer', () => {
     };
     const payload = { ...LIFI_PERMIT2_PAYLOAD, approval: undefined };
 
-    rememberBuiltIntent('ethereum', 'lifi-gasless', { from: USDC_ETHEREUM, to: 'eth', fromAmount: '1' });
+    rememberBuiltIntent('ethereum', 'lifi-gasless', { from: USDC_ETHEREUM, to: 'ethereum:native', fromAmount: '1' });
 
     const result = await submitOnchainSwapTransfer('ethereum', {
       accountId: '0-mainnet',
@@ -807,13 +807,57 @@ describe('submitOnchainSwapTransfer', () => {
     expect(connectedSigner.sendTransaction).not.toHaveBeenCalled();
   });
 
+  it('refuses a gasless swap whose transaction sends native value', async () => {
+    const localSwap = {
+      id: 'bridge-local', kind: 'swap', timestamp: 1_700_000_000,
+      status: 'pendingTrusted', hashes: [], transactionIds: {},
+    };
+    rememberBuiltIntent('ethereum', 'gasless-bridge', {
+      from: USDC_ETHEREUM, to: 'ethereum:native', fromAmount: '1', networkFee: '0.0003',
+    });
+
+    const result = await submitOnchainSwapTransfer('ethereum', {
+      accountId: '0-mainnet', enclaveToken: 'enclave', authToken: 'auth',
+      localSwap,
+      swapId: 'gasless-bridge',
+      // The Stargate witness sends its message fee as transaction value, which the gasless fee does not show
+      transaction: JSON.stringify({ ...LIFI_WITNESS_PAYLOAD, approval: undefined }),
+      needsBatch: false,
+      isGasless: true,
+    } as never, jest.fn());
+
+    expect(result).toEqual({ error: ApiTransactionError.UnsuccesfulTransfer });
+    expect(submitBatchUserOp).not.toHaveBeenCalled();
+    expect(connectedSigner.sendTransaction).not.toHaveBeenCalled();
+  });
+
+  it('refuses a gasless LayerZero VT transfer, which is signed without a paymaster', async () => {
+    const localSwap = {
+      id: 'vt-local', kind: 'swap', timestamp: 1_700_000_000,
+      status: 'pendingTrusted', hashes: [], transactionIds: {},
+    };
+
+    const result = await submitOnchainSwapTransfer('ethereum', {
+      accountId: '0-mainnet', enclaveToken: 'enclave', authToken: 'auth',
+      localSwap,
+      swapId: 'vt-gasless',
+      transaction: JSON.stringify({ provider: 'layerzero' }),
+      needsBatch: false,
+      isGasless: true,
+    } as never, jest.fn());
+
+    expect(result).toEqual({ error: ApiTransactionError.UnsuccesfulTransfer });
+    expect(submitBatchUserOp).not.toHaveBeenCalled();
+    expect(connectedSigner.sendTransaction).not.toHaveBeenCalled();
+  });
+
   it('signs a payable LI.FI Stargate witness and reports the source hash', async () => {
     const localSwap = {
       id: 'bridge-local', kind: 'swap', timestamp: 1_700_000_000,
       status: 'pendingTrusted', hashes: [], transactionIds: {},
     };
     rememberBuiltIntent('ethereum', 'bridge-backend', {
-      from: USDC_ETHEREUM, to: 'eth', fromAmount: '1', networkFee: '0.0003',
+      from: USDC_ETHEREUM, to: 'ethereum:native', fromAmount: '1', networkFee: '0.0003',
     });
 
     const result = await submitOnchainSwapTransfer('ethereum', {
@@ -851,7 +895,7 @@ describe('submitOnchainSwapTransfer', () => {
       transactionIds: {},
     };
 
-    rememberBuiltIntent('ethereum', 'swap-backend', { from: USDC_ETHEREUM, to: 'eth', fromAmount: '0.1' });
+    rememberBuiltIntent('ethereum', 'swap-backend', { from: USDC_ETHEREUM, to: 'ethereum:native', fromAmount: '0.1' });
 
     const result = await submitOnchainSwapTransfer('ethereum', {
       accountId: '0-mainnet',

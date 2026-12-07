@@ -97,7 +97,7 @@ private enum NotificationContentAdjuster {
         let token = ApiToken.TONCOIN
         let tokenAmount = TokenAmount(amountValue(amount, digits: token.decimals), token)
 
-        return DecimalAmountFormatStyle<ApiToken>(preset: .defaultAdaptive, showSymbol: false)
+        return DecimalAmountFormatStyle<ApiToken>(preset: .defaultAdaptive, roundHalfUp: false, showSymbol: false)
             .format(tokenAmount)
     }
 

@@ -836,7 +836,7 @@ function renderAnswer(
 ) {
   const message: AgentMessage = {
     id, text: 'You hold 12 TON', timestamp: 0, isOutgoing: false, isComplete: true, feedback,
-    operator: isOperator ? { name: 'Support' } : undefined,
+    operator: isOperator ? { operatorId: 'operator-id', name: 'Support' } : undefined,
   };
 
   return <MessageBubble key={id} message={message} isDisabled={false} onRate={onRate} />;

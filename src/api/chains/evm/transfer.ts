@@ -1,4 +1,4 @@
-import type { TransactionRequest } from 'ethers';
+import type { FeeData, TransactionRequest } from 'ethers';
 import { Interface, isError } from 'ethers';
 
 import type { ExplainedTransferFee } from '../../../util/fee/transferFee';
@@ -8,6 +8,7 @@ import type {
   ApiFetchEstimateDieselResult,
   ApiNetwork,
   ApiNft,
+  ApiSentTransferOutcome,
   ApiSubmitGasfullTransferOptions,
   ApiSubmitGasfullTransferResult,
   ApiSubmitGaslessTransferOptions,
@@ -15,8 +16,11 @@ import type {
   ApiTransferPayload,
   EVMChain,
 } from '../../types';
+import type { PimlicoUserOpOutcome } from './smartAccount/pimlicoOutcome';
 import type { EvmMetaTransaction } from './smartAccount/types';
-import { ApiCommonError, ApiTransactionDraftError, ApiTransactionError } from '../../types';
+import {
+  ApiCommonError, ApiTransactionDraftError, ApiTransactionError, EvmSmartAccountError,
+} from '../../types';
 
 import { raceWithAbortSignal, throwIfAborted } from '../../../util/abortSignal';
 import { parseAccountId } from '../../../util/account';
@@ -32,8 +36,10 @@ import { DIESEL_NOT_AVAILABLE } from '../../common/other';
 import { getTokenByAddress } from '../../common/tokens';
 import { bytesToBase64 } from '../../common/utils';
 import { handleServerError } from '../../errors';
-import { estimateBatchUserOpFee, submitBatchUserOp } from './smartAccount/batch';
-import { isPimlicoGasToken } from './smartAccount/constants';
+import { estimateBatchUserOpFee, sendGaslessBatchUserOp } from './smartAccount/batch';
+import { getEvmChainId, isPimlicoGasToken } from './smartAccount/constants';
+import { isPaymasterDebitWithinTolerance } from './smartAccount/pimlicoBatch';
+import { waitForPimlicoUserOpOutcome } from './smartAccount/pimlicoOutcome';
 import { isValidAddress } from './address';
 import { fetchPrivateKeyString, getSignerFromPrivateKey } from './auth';
 import { EVM_MAX_TRANSFER_FEE_MULTIPLIER } from './constants';
@@ -58,7 +64,13 @@ const MAX_BALANCE_WITH_CHECK_DIESEL = 100_000_000_000_000n;
 const EVM_GASLESS_FALLBACK_NATIVE_FEE = 100_000n * 1_000_000_000n;
 
 /** Swap diesel as a percentage of the transfer probe that prices it, since swap calls use more gas */
-const SWAP_DIESEL_PROBE_PERCENT = 150n;
+const SWAP_DIESEL_PROBE_PERCENT = 200n;
+/** Transfer Max reserves above the probe so submit's re-quote still fits under amount + maxCost */
+const TRANSFER_DIESEL_RESERVE_PERCENT = 120n;
+
+// The bundler forgets an operation within an hour and then answers "not found", which settles one that never ran.
+// Following past that hour ends in a verdict whenever the status can be read at all
+const GASLESS_TRANSFER_OUTCOME_TIMEOUT = 90 * 60 * SECOND;
 
 type FeeEstimateCacheEntry = {
   fee?: bigint;
@@ -66,7 +78,15 @@ type FeeEstimateCacheEntry = {
   inFlight?: Promise<bigint>;
 };
 
+type DieselEstimateCacheEntry = {
+  diesel?: ApiFetchEstimateDieselResult;
+  expiresAt?: number;
+  inFlight?: Promise<ApiFetchEstimateDieselResult>;
+};
+
 const feeEstimateCache = new Map<string, FeeEstimateCacheEntry>();
+/** Amount-independent (1-unit probe): keeps Max trim from re-quoting a new paymaster fee and looping */
+const dieselEstimateCache = new Map<string, DieselEstimateCacheEntry>();
 
 export async function checkTransactionDraft(
   chain: EVMChain,
@@ -143,7 +163,7 @@ export async function checkTransactionDraft(
       }
     }
 
-    const nativeTokenSlug = getChainConfig(chain).nativeToken.slug;
+    const nativeTokenId = getChainConfig(chain).nativeToken.tokenId;
     const fullFee = getEvmDraftFullFee({
       amount,
       nativeBalance,
@@ -155,7 +175,7 @@ export async function checkTransactionDraft(
       fee: fullFee,
       realFee: fullFee,
       diesel: result.diesel,
-      tokenSlug: nativeTokenSlug,
+      tokenId: nativeTokenId,
     });
 
     if (amount !== undefined) {
@@ -229,7 +249,7 @@ async function checkTransactionDraftWithGasless(params: CheckTransactionDraftWit
   }
 
   if (isEnoughBalanceForGasless && isDieselAvailable(params.draft.diesel)) {
-    params.draft.explainedFee = buildGaslessExplainedFee(params.draft.diesel.realFee);
+    params.draft.explainedFee = buildGaslessExplainedFee(params.draft.diesel);
   }
 
   return {
@@ -296,7 +316,7 @@ export async function submitGasfullTransfer(
   options: ApiSubmitGasfullTransferOptions,
 ): Promise<ApiSubmitGasfullTransferResult | { error: string }> {
   const {
-    accountId, enclaveToken = '', toAddress, amount, tokenAddress, payload, noFeeCheck,
+    accountId, enclaveToken = '', toAddress, amount, tokenAddress, payload, noFeeCheck, maxFee,
   } = options;
 
   const { network } = parseAccountId(accountId);
@@ -318,16 +338,27 @@ export async function submitGasfullTransfer(
       payload,
     });
 
-    if (!noFeeCheck) {
+    if (!noFeeCheck || maxFee !== undefined) {
       // The caller's `fee` is a placeholder-recipient preview, or absent, so the gate prices the real transaction.
-      const [nativeBalance, { gasLimit, fee }] = await Promise.all([
+      const [nativeBalance, { gasLimit, fee, feeData }] = await Promise.all([
         getWalletBalance(chain, network, address),
         estimateEvmGas(provider, transaction),
       ]);
       const requiredNative = tokenAddress ? fee : fee + amount;
 
-      if (nativeBalance < requiredNative) {
+      if (!noFeeCheck && nativeBalance < requiredNative) {
         return { error: ApiTransactionError.InsufficientBalance };
+      }
+
+      if (maxFee !== undefined) {
+        const feePrices = getFeePricesWithin(feeData, gasLimit, maxFee);
+
+        if (!feePrices) {
+          return { error: ApiTransactionError.FeeTooHigh };
+        }
+
+        // Without them the signer asks the node for the prices again, and they may have risen since this check
+        Object.assign(transaction, feePrices);
       }
 
       transaction.gasLimit = gasLimit;
@@ -348,6 +379,37 @@ export async function submitGasfullTransfer(
     logDebugError(`evm:${chain}:submitGasfullTransfer`, err);
 
     return { error: ApiTransactionError.UnsuccesfulTransfer };
+  }
+}
+
+/** The fee prices to sign with, as long as the most they can cost for `gasLimit` is within `maxFee` */
+function getFeePricesWithin(
+  { maxFeePerGas, maxPriorityFeePerGas, gasPrice }: FeeData,
+  gasLimit: bigint,
+  maxFee: bigint,
+) {
+  if (typeof maxFeePerGas === 'bigint' && typeof maxPriorityFeePerGas === 'bigint') {
+    return gasLimit * maxFeePerGas <= maxFee ? { maxFeePerGas, maxPriorityFeePerGas } : undefined;
+  }
+
+  // A chain without EIP-1559 fees
+  if (typeof gasPrice === 'bigint') {
+    return gasLimit * gasPrice <= maxFee ? { type: 0, gasPrice } : undefined;
+  }
+
+  return undefined;
+}
+
+function toSentTransferOutcome(outcome: PimlicoUserOpOutcome): ApiSentTransferOutcome | undefined {
+  switch (outcome.status) {
+    case 'executed':
+      return { txHash: outcome.txHash };
+    case 'reverted':
+      return { txHash: outcome.txHash, isFailed: true };
+    case 'notExecuted':
+      return { isFailed: true };
+    default:
+      return undefined;
   }
 }
 
@@ -403,15 +465,26 @@ export async function submitGaslessTransfer(
       return { error: ApiCommonError.InvalidPassword };
     }
 
-    const submitted = await submitBatchUserOp(
-      chain, network, address, privateKey, calls, { needsGasless: true, gasToken: tokenAddress },
-    );
+    const sent = await sendGaslessBatchUserOp(chain, network, address, privateKey, calls, tokenAddress);
 
-    if ('error' in submitted) {
-      return { error: submitted.error };
+    if ('error' in sent) {
+      return { error: sent.error };
     }
 
-    return { txId: submitted.txHash, msgHashForCexSwap: submitted.txHash };
+    if (sent.outcome) {
+      return sent.outcome.status === 'executed'
+        ? { txId: sent.outcome.txHash, msgHashForCexSwap: sent.outcome.txHash }
+        : { error: EvmSmartAccountError.UserOperationFailed };
+    }
+
+    // The transaction does not exist until the bundler puts the operation in a block, so the transfer is
+    // reported as sent under the operation hash and its outcome follows
+    return {
+      txId: sent.userOpHash,
+      localActivityParams: { extra: { isHashPending: true } },
+      outcome: waitForPimlicoUserOpOutcome(chain, network, sent.userOpHash, GASLESS_TRANSFER_OUTCOME_TIMEOUT)
+        .then(toSentTransferOutcome),
+    };
   } catch (err) {
     logDebugError(`evm:${chain}:submitGaslessTransfer`, err);
 
@@ -493,11 +566,35 @@ async function getDiesel(params: GetDieselParams): Promise<ApiFetchEstimateDiese
 
   if (account.type === 'ledger' || account.type === 'view') return DIESEL_NOT_AVAILABLE;
 
+  const cacheKey = buildDieselEstimateCacheKey({
+    chain: params.chain,
+    network: params.network,
+    from: params.address,
+    to: params.toAddress,
+    tokenAddress: params.tokenAddress,
+    payload: params.payload,
+  });
+
+  const quoteDiesel = () => quoteTransferDiesel(params);
+
+  // Abortable callers (and tests) bypass the cache, matching native fee estimates
+  if (params.signal) {
+    return quoteDiesel();
+  }
+
+  return getCachedDieselEstimate(cacheKey, quoteDiesel);
+}
+
+/**
+ * Pimlico simulates the UserOp; a transfer of the whole balance leaves nothing for postOp (AA50).
+ * Perps deposits use a view call for the same reason; a one-unit transfer prices ERC-20 gas.
+ */
+async function quoteTransferDiesel(params: GetDieselParams): Promise<ApiFetchEstimateDieselResult> {
   try {
     const calls = [toEvmMetaTransaction(buildTransaction({
       from: params.address,
       to: params.toAddress,
-      amount: getDraftProbeAmount({ amount: params.amount, tokenBalance: params.tokenBalance }),
+      amount: getDraftProbeAmount({ tokenBalance: params.tokenBalance }),
       tokenAddress: params.tokenAddress,
       payload: params.payload,
     }))];
@@ -516,7 +613,7 @@ async function getDiesel(params: GetDieselParams): Promise<ApiFetchEstimateDiese
 
     const diesel: ApiFetchEstimateDieselResult = {
       status: 'available',
-      amount: quoted.maxCost,
+      amount: quoted.maxCost * TRANSFER_DIESEL_RESERVE_PERCENT / 100n,
       nativeAmount: 0n,
       remainingFee: 0n,
       realFee: quoted.maxCost,
@@ -570,7 +667,11 @@ export async function estimateEvmSwapDiesel(
 
     if (!isDieselAvailable(diesel)) return diesel;
 
-    const amount = diesel.amount * SWAP_DIESEL_PROBE_PERCENT / 100n;
+    // Pad from the probe maxCost, not the transfer reserve already on diesel.amount
+    const amount = diesel.realFee * SWAP_DIESEL_PROBE_PERCENT / 100n;
+
+    // The padded amount is the fee the swap form shows, and signing refuses a debit above the chain tolerance
+    if (!isPaymasterDebitWithinTolerance(getEvmChainId(network, chain), amount)) return DIESEL_NOT_AVAILABLE;
 
     return tokenBalance >= amount ? { ...diesel, amount } : DIESEL_NOT_AVAILABLE;
   } catch (err) {
@@ -600,23 +701,18 @@ function toEvmMetaTransaction(transaction: TransactionRequest): EvmMetaTransacti
   };
 }
 
-function buildGaslessExplainedFee(tokenFee: bigint): ExplainedTransferFee {
-  const terms = {
-    token: tokenFee,
-    native: 0n,
-  };
-
+function buildGaslessExplainedFee(diesel: ApiFetchEstimateDieselResult & { amount: bigint }): ExplainedTransferFee {
   return {
     isGasless: true,
     canTransferFullBalance: false,
-    realFee: {
-      precision: 'exact',
-      terms,
+    fullFee: {
+      precision: 'lessThan',
+      terms: { token: diesel.amount, native: 0n },
       nativeSum: 0n,
     },
-    fullFee: {
+    realFee: {
       precision: 'exact',
-      terms,
+      terms: { token: diesel.realFee, native: 0n },
       nativeSum: 0n,
     },
   };
@@ -675,6 +771,66 @@ async function getCachedEvmFeeEstimate(
   feeEstimateCache.set(cacheKey, { inFlight });
 
   return inFlight;
+}
+
+async function getCachedDieselEstimate(
+  cacheKey: string,
+  quote: () => Promise<ApiFetchEstimateDieselResult>,
+): Promise<ApiFetchEstimateDieselResult> {
+  const now = Date.now();
+  const cached = dieselEstimateCache.get(cacheKey);
+
+  if (cached?.diesel !== undefined && cached.expiresAt !== undefined && cached.expiresAt > now) {
+    return cached.diesel;
+  }
+
+  if (cached?.inFlight) {
+    return cached.inFlight;
+  }
+
+  const inFlight = quote().then((diesel) => {
+    if (isDieselAvailable(diesel)) {
+      dieselEstimateCache.set(cacheKey, {
+        diesel,
+        expiresAt: Date.now() + FEE_ESTIMATE_CACHE_TTL,
+      });
+    } else {
+      dieselEstimateCache.delete(cacheKey);
+    }
+    return diesel;
+  }).catch((err) => {
+    dieselEstimateCache.delete(cacheKey);
+    throw err;
+  });
+
+  dieselEstimateCache.set(cacheKey, { inFlight });
+
+  return inFlight;
+}
+
+function buildDieselEstimateCacheKey({
+  chain,
+  network,
+  from,
+  to,
+  tokenAddress,
+  payload,
+}: {
+  chain: EVMChain;
+  network: ApiNetwork;
+  from: string;
+  to: string;
+  tokenAddress: string;
+  payload?: ApiTransferPayload;
+}) {
+  return JSON.stringify({
+    chain,
+    network,
+    from,
+    to,
+    tokenAddress,
+    payload: normalizePayloadForFeeCacheKey(payload),
+  });
 }
 
 function buildFeeEstimateCacheKey({

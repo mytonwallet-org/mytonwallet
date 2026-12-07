@@ -1,23 +1,36 @@
 import type { TeactNode } from '../../../../lib/teact/teact';
 import React, { memo } from '../../../../lib/teact/teact';
-import { getActions } from '../../../../global';
+import { getActions, withGlobal } from '../../../../global';
 
-import { IS_PERPS_SUPPORTED } from '../../../../config';
+import { selectIsFuturesEnabled } from '../../../../global/selectors';
 import buildClassName from '../../../../util/buildClassName';
+import { getUiAddon, selectIsAddonEnabled } from '../../../../addons';
 
 import useLang from '../../../../hooks/useLang';
+import useLastCallback from '../../../../hooks/useLastCallback';
 
 import AgentSearchGlyph from '../../../agent/AgentSearchGlyph';
 import ListItem from '../../../ui/ListItem';
 
 import styles from './HomeExploreSection.module.scss';
 
-function HomeExploreSection() {
+interface StateProps {
+  isFuturesEnabled: boolean;
+  isAddonEnabled: boolean;
+}
+
+function HomeExploreSection({ isFuturesEnabled, isAddonEnabled }: StateProps) {
   const {
-    switchToMarket, switchToFutures, switchToAgent, switchToExplore,
+    switchToMarket, switchToFutures, switchToAddon, switchToAgent, switchToExplore,
   } = getActions();
 
   const lang = useLang();
+
+  const addon = getUiAddon();
+
+  const handleAddonClick = useLastCallback(() => {
+    switchToAddon({ isFromWallet: true });
+  });
 
   return (
     <div className={styles.root}>
@@ -29,7 +42,7 @@ function HomeExploreSection() {
         isTextTruncated
         onClick={switchToMarket}
       />
-      {IS_PERPS_SUPPORTED && (
+      {isFuturesEnabled && (
         <ListItem
           className={styles.row}
           iconContent={renderIcon(<i className="icon-futures" aria-hidden />, styles.iconFutures)}
@@ -37,6 +50,16 @@ function HomeExploreSection() {
           description={lang('$perps_explore_futures')}
           isTextTruncated
           onClick={switchToFutures}
+        />
+      )}
+      {isAddonEnabled && addon && (
+        <ListItem
+          className={styles.row}
+          iconContent={renderIcon(addon.explore.renderGlyph(), addon.explore.iconClassName)}
+          label={lang(addon.tab.label)}
+          description={lang(addon.explore.description)}
+          isTextTruncated
+          onClick={handleAddonClick}
         />
       )}
       <ListItem
@@ -59,7 +82,10 @@ function HomeExploreSection() {
   );
 }
 
-export default memo(HomeExploreSection);
+export default memo(withGlobal((global): StateProps => ({
+  isFuturesEnabled: selectIsFuturesEnabled(global),
+  isAddonEnabled: selectIsAddonEnabled(global),
+}))(HomeExploreSection));
 
 function renderIcon(icon: TeactNode, className: string) {
   return <span className={buildClassName(styles.icon, className)}>{icon}</span>;

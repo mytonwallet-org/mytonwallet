@@ -1,9 +1,9 @@
 plugins {
-    id("org.mytonwallet.android.library")
+    id("io.mywallet.android.library")
 }
 
 android {
-    namespace = "org.mytonwallet.app_air.airasframework"
+    namespace = "io.mywallet.app_air.airasframework"
 }
 
 val airSubModulePath = project.property("airSubModulePath")
@@ -42,4 +42,8 @@ dependencies {
     implementation(project("$airSubModulePath:QRScan"))
     implementation(project("$airSubModulePath:UIWidgetsConfigurations"))
     implementation(project("$airSubModulePath:NativeEnclave"))
+    // Addons register through ServiceLoader; linking them at runtime only keeps any code from naming them
+    rootDir.resolve("air/SubModules/Addons").listFiles()
+        ?.filter { it.resolve("build.gradle.kts").isFile }
+        ?.forEach { runtimeOnly(project("$airSubModulePath:${it.name}")) }
 }

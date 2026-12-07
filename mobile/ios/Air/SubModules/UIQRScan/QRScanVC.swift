@@ -12,6 +12,9 @@ public final class QRScanVC: WViewController {
     private var scanTask: Task<Void, Never>?
     private var isDismissingWithResult = false
     private var isShowingScanView = false
+    #if DEBUG
+    private var e2eInjectedText: String?
+    #endif
 
     private lazy var qrScanView: QRScanView = {
         let qrScanView = QRScanView()
@@ -51,6 +54,13 @@ public final class QRScanVC: WViewController {
         navigationItem.compactScrollEdgeAppearance = appearance
         view.backgroundColor = .black
         view.accessibilityIdentifier = "qr_scan_screen"
+        #if DEBUG
+        e2eInjectedText = E2EScanInjection.takePendingText()
+        // The simulator has no camera, and its permission prompt would cover the injected scan
+        if e2eInjectedText != nil {
+            return
+        }
+        #endif
         Task { [weak self] in
             guard let self else {
                 return
@@ -66,6 +76,16 @@ public final class QRScanVC: WViewController {
             qrScanView.startRunningIfNeeded()
         }
     }
+
+    #if DEBUG
+    public override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if let text = e2eInjectedText {
+            e2eInjectedText = nil
+            handleScannedString(text)
+        }
+    }
+    #endif
 
     public override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)

@@ -1,6 +1,6 @@
 import type { ApiSwapActivity } from '../../api/types';
 
-import { getChainBySlug } from '../tokens';
+import { getChainByTokenId } from '../tokens';
 import { getIsBackendSwapId, getIsTxIdLocal, parseTxId } from './index';
 
 const DETAILS_RECONCILIATION_REASONS = new Set(['local-intent', 'ton-aggregated-swap']);
@@ -39,7 +39,7 @@ export function getTonAggregatedSwapDetailsTraceId(activity: ApiSwapActivity) {
 
 function isTonSwap(activity: ApiSwapActivity) {
   try {
-    return getChainBySlug(activity.from) === 'ton' && getChainBySlug(activity.to) === 'ton';
+    return getChainByTokenId(activity.from) === 'ton' && getChainByTokenId(activity.to) === 'ton';
   } catch {
     return false;
   }

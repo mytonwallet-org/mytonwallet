@@ -11,6 +11,8 @@ public struct SegmentedControlItem: Identifiable, Equatable, Hashable, Sendable 
     var hidesMenuIcon: Bool
     var isDeletable: Bool
     var accessibilityIdentifier: String?
+    /// The title's color while selected, in place of the model's primary color
+    var selectedColor: UIColor?
     public let viewController: WSegmentedControllerContent
         
     public init(
@@ -20,6 +22,7 @@ public struct SegmentedControlItem: Identifiable, Equatable, Hashable, Sendable 
         hidesMenuIcon: Bool = false,
         isDeletable: Bool = true,
         accessibilityIdentifier: String? = nil,
+        selectedColor: UIColor? = nil,
         viewController: WSegmentedControllerContent
     ) {
         self.id = id
@@ -28,12 +31,14 @@ public struct SegmentedControlItem: Identifiable, Equatable, Hashable, Sendable 
         self.hidesMenuIcon = hidesMenuIcon
         self.isDeletable = isDeletable
         self.accessibilityIdentifier = accessibilityIdentifier
+        self.selectedColor = selectedColor
         self.viewController = viewController
     }
     
     public static func ==(lhs: SegmentedControlItem, rhs: SegmentedControlItem) -> Bool {
         lhs.id == rhs.id
             && lhs.title == rhs.title
+            && lhs.selectedColor == rhs.selectedColor
     }
     
     public func hash(into hasher: inout Hasher) {

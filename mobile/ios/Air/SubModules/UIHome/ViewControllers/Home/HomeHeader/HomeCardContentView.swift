@@ -8,8 +8,8 @@ import WalletCore
 
 final class HomeCardContentView: UIView {
     @Dependency(\.sensitiveData) private var sensitiveData
-    private let mode: MtwCardContentView.Mode
-    private let content: MtwCardContentView
+    private let mode: MwCardContentView.Mode
+    private let content: MwCardContentView
     private var headerViewModel: HomeHeaderViewModel?
     private var accountContext: AccountContext?
     private var layout: HomeCardLayoutMetrics = .screen
@@ -27,16 +27,16 @@ final class HomeCardContentView: UIView {
     private var motionPreset: CardMotionPreset?
 
     private struct RenderState {
-        var data: MtwCardContentData
+        var data: MwCardContentData
         var usesTopTabs: Bool
         var isSensitiveDataHidden: Bool
         var isScrolling: Bool
         var animatesBalance: Bool
     }
 
-    init(mode: MtwCardContentView.Mode) {
+    init(mode: MwCardContentView.Mode) {
         self.mode = mode
-        content = MtwCardContentView(mode: mode)
+        content = MwCardContentView(mode: mode)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         addSubview(content)
@@ -115,7 +115,7 @@ final class HomeCardContentView: UIView {
         guard visibleBalance else { return }
         let isSensitiveDataHidden = sensitiveData.isHidden
         updateBalanceMenu(isHidden: isSensitiveDataHidden)
-        let data = MtwCardContentData(
+        let data = MwCardContentData(
             account: accountContext.account, addressLine: addressLine ?? accountContext.topAddressLine,
             balance: accountContext.balance, previousBalance: accountContext.balance24h,
             balanceChange: accountContext.balanceChange, nft: accountContext.nft,
@@ -128,7 +128,8 @@ final class HomeCardContentView: UIView {
         if mode == .expanded, accountContext.isCurrent, data.showsMintAction {
             AppActions.preloadUpgradeCard()
         }
-        updateAccessibilityIdentifiers(isEnabled: mode == .expanded && accountContext.isCurrent, isWalletNameShown: data.showsWalletName)
+        updateAccessibilityIdentifiers(isEnabled: mode == .expanded && accountContext.isCurrent, isWalletNameShown: data.showsWalletName,
+                                       seasonalTheme: data.seasonalTheme)
         renderState = RenderState(
             data: data,
             usesTopTabs: headerViewModel.rootNavigationStyle.usesNavigationBarTopTabs,
@@ -139,10 +140,17 @@ final class HomeCardContentView: UIView {
         render()
     }
 
-    private func updateAccessibilityIdentifiers(isEnabled: Bool, isWalletNameShown: Bool) {
+    private func updateAccessibilityIdentifiers(isEnabled: Bool, isWalletNameShown: Bool,
+                                                seasonalTheme: ApiUpdate.UpdateConfig.SeasonalTheme?) {
         content.balance.accessibilityIdentifier = isEnabled ? "home_balance" : nil
         content.change.accessibilityIdentifier = isEnabled ? "home_portfolio_pill" : nil
         content.accountLine.addressesButton.accessibilityIdentifier = isEnabled ? (isWalletNameShown ? "home_wallet_name" : "home_address") : nil
+        let seasonalIdentifier: String? = switch seasonalTheme {
+        case .newYear: "home_card_seasonal_new_year"
+        case .valentine: "home_card_seasonal_valentine"
+        case nil: nil
+        }
+        content.seasonal.accessibilityIdentifier = isEnabled ? seasonalIdentifier : nil
     }
 
     func updateCollapseProgress(_ progress: CGFloat) {

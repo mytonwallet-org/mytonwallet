@@ -2,6 +2,7 @@
 import Dependencies
 import SwiftUI
 import UIKit
+import UIAgent
 import UIPasscode
 import UIComponents
 import WalletCore
@@ -20,6 +21,7 @@ struct SecurityView: View {
     @State private var autolockOption: MAutolockOption = AutolockStore.shared.autolockOption
     @State private var rememberPasscode: Bool
     @State private var rememberPasscodeUpdate: Task<Void, Never>?
+    @AppStorage(ShakeAction.userDefaultsKey) private var shakeAction: ShakeAction = .reportProblem
 
     @MainActor
     init() {
@@ -43,6 +45,10 @@ struct SecurityView: View {
                 autolockSection
                 rememberPasscodeSection
                 suspiciousActionsSection
+                // A shake reports a problem only while in-app support is available
+                if AgentSupportReport.isAvailable {
+                    shakeToReportSection
+                }
             }
         }
     }
@@ -138,7 +144,7 @@ struct SecurityView: View {
                 }
                 do {
                     if isOn {
-                        _ = try await AuthSupport.enableBiometrics(using: enclaveToken)
+                        _ = try await AuthSupport.enableBiometrics(using: enclaveToken, sessionKind: .oneShot)
                     } else {
                         try await AuthSupport.disableBiometrics(using: enclaveToken)
                     }
@@ -175,7 +181,9 @@ struct SecurityView: View {
     
     func onChangePasscode() {
         guard let vc = topWViewController() else { return }
-        UnlockVC.presentAuth(on: vc, onDone: { enclaveToken in
+        // The token outlives this screen: it is spent after the user has chosen a new passcode and
+        // typed it a second time.
+        UnlockVC.presentAuth(on: vc, sessionKind: .userPacedFlow, onDone: { enclaveToken in
             if let enclaveToken {
                 vc.navigationController?.pushViewController(ChangePasscodeVC(step: .newPasscode(prevToken: enclaveToken)), animated: true)
             }
@@ -205,6 +213,14 @@ struct SecurityView: View {
 
                         Spacer(minLength: 0)
 
+                        if accountContext.account.type == .mnemonic,
+                           let state = accountContext.account.getChainInfo(chain: .ton)?.mfaRecovery, state.isRunning {
+                            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                                Text(state.livePhase == .readyToFinish ? lang("Ready") : formatRecoveryTime(state, maxUnits: 1))
+                                    .font(.footnote).foregroundStyle(Color.air.secondaryLabel)
+                            }
+                        }
+
                         Image.airBundle("RightArrowIcon")
                             .foregroundStyle(Color.air.secondaryLabel)
                     }
@@ -228,7 +244,11 @@ struct SecurityView: View {
 
     func onMfa() {
         guard let vc = topWViewController() else { return }
-        vc.navigationController?.pushViewController(MfaVC(), animated: true)
+        if accountContext.account.type == .mnemonic, accountContext.account.getChainInfo(chain: .ton)?.mfaRecovery?.isRunning == true {
+            AppActions.showMfaRecovery(accountContext: accountContext)
+        } else {
+            vc.navigationController?.pushViewController(MfaVC(), animated: true)
+        }
     }
     
     
@@ -274,6 +294,33 @@ struct SecurityView: View {
                 await settingsStore.setIsAutoConfirmEnabled(isEnabled)
             }
         }
+    }
+
+    // MARK: - Shake to report
+
+    var shakeToReportSection: some View {
+        InsetSection {
+            InsetDetailCell(verticalPadding: 0) {
+                Text(lang("$shake_to_report"))
+                    .frame(height: 44)
+            } value: {
+                Toggle(lang("$shake_to_report"), isOn: isShakeToReportEnabled)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                    .accessibilityIdentifier("security_shake_to_report")
+            }
+        } footer: {
+            Text(lang("$shake_to_report_description"))
+        }
+    }
+
+    /// On while a shake reports a problem: turning it off keeps a shake from doing anything, which the debug menu can
+    /// change
+    private var isShakeToReportEnabled: Binding<Bool> {
+        Binding(
+            get: { shakeAction == .reportProblem },
+            set: { shakeAction = $0 ? .reportProblem : .none }
+        )
     }
 
     // MARK: - Suspicious actions

@@ -1,17 +1,26 @@
 import type {
+  ApiBaseCurrency,
   ApiPerpsAccountPosition,
+  ApiPerpsFundingSource,
+  ApiPerpsListedAsset,
   ApiPerpsMarketAsset,
   ApiPerpsOperation,
   ApiPerpsOperationKind,
   ApiPriceHistoryPeriod,
 } from '../../api/types';
-import type { Account, GlobalState, PerpsAccountSnapshot, PerpsChartState, PerpsHistoryState } from '../types';
+import type {
+  Account, GlobalState, PerpsAccountSnapshot, PerpsChartState, PerpsCurrency, PerpsHistoryState, PerpsTradeState,
+} from '../types';
 
 import { IS_PERPS_SUPPORTED } from '../../config';
-import { MINUTE, SECOND } from '../../util/dateFormat';
+import { Big } from '../../lib/big.js';
+import { DAY, MINUTE, SECOND } from '../../util/dateFormat';
 import { buildCollectionByKey } from '../../util/iteratees';
 import memoize from '../../util/memoize';
-import { getIsPerpsAccountDisabled, PERPS_ONBOARDING_BANNER_ID } from '../helpers/perps';
+import { getPerpsBalanceFundingRequirements } from '../../api/common/perpsPresentation';
+import {
+  getIsPerpsAccountDisabled, isPerpsNumber, isPerpsTradeFilled, PERPS_ONBOARDING_BANNER_ID,
+} from '../helpers/perps';
 import {
   selectAccountState,
   selectCurrentAccount,
@@ -22,20 +31,37 @@ import {
   selectIsCurrentAccountViewMode,
   selectIsWalletTabActive,
   selectNetworkAccounts,
+  selectOpenSection,
 } from './accounts';
+import { selectDeveloperSettingsOverrides } from './settings';
 
 const PERPS_OPERATION_PENDING = 'PerpsOperationPending';
 const PERPS_SNAPSHOT_PENDING = '';
 const PERPS_MULTICHAIN_WALLET_REQUIRED = 'PerpsRequiresMultichainWallet';
 const PERPS_OWN_WALLET_REQUIRED = 'PerpsRequiresOwnWallet';
+const PERPS_REGION_CLOSE_ONLY = 'PerpsRegionCloseOnly';
+const PERPS_REGION_RESTRICTED = 'PerpsRegionRestricted';
 // The ages after which the iOS app shows Perps data as stale
 const SNAPSHOT_MAX_AGE = 60 * SECOND;
 const MARKET_MAX_AGE = 2 * MINUTE;
 const HISTORY_MAX_AGE = 5 * MINUTE;
 const CHART_MAX_AGE = 5 * MINUTE;
 
+const buildPerpsCurrency = memoize((code: ApiBaseCurrency, rate: string): PerpsCurrency => ({ code, rate }));
+
+/** The currency the Futures screens show dollar amounts in */
+export function selectPerpsCurrency(global: GlobalState) {
+  const { baseCurrency } = global.settings;
+
+  return buildPerpsCurrency(baseCurrency, global.currencyRates[baseCurrency]);
+}
+
+export function selectIsFuturesEnabled(global: GlobalState) {
+  return IS_PERPS_SUPPORTED && global.isFuturesEnabled === true;
+}
+
 export function selectCanReadPerps(global: GlobalState) {
-  return IS_PERPS_SUPPORTED
+  return selectIsFuturesEnabled(global)
     && selectCurrentNetwork(global) === 'mainnet'
     && Boolean(selectCurrentAccount(global)?.byChain.arbitrum);
 }
@@ -44,11 +70,20 @@ export function selectCanReadPerps(global: GlobalState) {
 export function selectPerpsUnavailableReason(global: GlobalState) {
   if (selectCanReadPerps(global)) return undefined;
 
-  if (!IS_PERPS_SUPPORTED || selectCurrentNetwork(global) !== 'mainnet') return 'PerpsUnsupportedAccount';
+  if (!selectIsFuturesEnabled(global) || selectCurrentNetwork(global) !== 'mainnet') return 'PerpsUnsupportedAccount';
 
   // On mainnet only the Arbitrum address is missing. A viewed wallet is someone else's, so the text asks for the user's
   // own wallet, while the user's own wallet needs to be swapped for a multichain one.
   return selectIsCurrentAccountViewMode(global) ? PERPS_OWN_WALLET_REQUIRED : PERPS_MULTICHAIN_WALLET_REQUIRED;
+}
+
+export function selectPerpsRegionBlockReason(global: GlobalState, kind?: ApiPerpsOperationKind) {
+  const access = selectDeveloperSettingsOverrides(global)?.perpsRegionAccess ?? global.perpsRegionAccess;
+
+  if (access === 'restricted') return PERPS_REGION_RESTRICTED;
+  if (access === 'close_only' && kind !== 'close' && kind !== 'reduce') return PERPS_REGION_CLOSE_ONLY;
+
+  return undefined;
 }
 
 /** The reason is fixed by switching to another wallet, so the screen explains it even to a viewed wallet */
@@ -69,6 +104,10 @@ export function selectHasOtherPerpsAccount(global: GlobalState) {
 /** The Wallet screen is on top, so its Open Positions block is visible */
 export function selectIsPerpsWalletBlockVisible(global: GlobalState) {
   return selectCanReadPerps(global) && selectIsWalletTabActive(global);
+}
+
+export function selectPerpsPositionsTitle(global: GlobalState) {
+  return selectCurrentAccount(global)?.type === 'view' ? 'Open Positions' : 'My Positions';
 }
 
 export function selectCurrentAccountPerps(global: GlobalState) {
@@ -127,11 +166,9 @@ export function selectCurrentAccountPerpsOperation(global: GlobalState, operatio
   return selectCurrentAccountState(global)?.perpsOperations?.[operationId];
 }
 
-/** An operation that is still running or whose outcome is unknown, which forbids the next order */
+/** An order this session is still sending. A finished, failed or uncertain record does not block the next one. */
 export function isPerpsOperationBlocking(operation: ApiPerpsOperation) {
-  return operation.state !== 'completed'
-    && operation.state !== 'failed'
-    && !(operation.state === 'unknown' && operation.acknowledgedAt !== undefined);
+  return operation.state === 'running';
 }
 
 /** Blocking operations, newest first. Many containers read them on every global change, so the list is built once. */
@@ -146,10 +183,7 @@ const selectHasPerpsTradeMemoized = memoize((operations: Record<string, ApiPerps
   return Object.values(operations).some(({ kind, state }) => kind !== 'withdraw' && state === 'completed');
 });
 
-/**
- * The newest operation that blocks an order of `kind` on `assetId`. A filled close or reduce that waits for its
- * withdrawal still lets the user reduce or close a different market, as the SDK allows.
- */
+/** The newest order still being sent. A failed, finished or uncertain record is not one of them. */
 export function selectPerpsBlockingOperation(
   global: GlobalState,
   assetId?: string,
@@ -168,11 +202,42 @@ export function selectPerpsBlockingOperation(
   });
 }
 
-/** The newest blocking operation whose banner the user did not hide in its current state */
+const selectOperationsMemoized = memoize((operations: Record<string, ApiPerpsOperation>) => (
+  Object.values(operations).sort((a, b) => b.createdAt - a.createdAt)
+));
+
+export function selectPerpsOperations(global: GlobalState) {
+  const operations = selectCurrentAccountState(global)?.perpsOperations;
+  return operations && selectOperationsMemoized(operations);
+}
+
+export function selectPerpsToastFeedback(global: GlobalState) {
+  const { feedback } = global.perps;
+  if (!feedback || feedback.accountId !== selectCurrentAccountId(global)
+    || (feedback.phase === 'failed' && selectOpenSection(global) === 'futures')) return undefined;
+
+  const account = selectCurrentAccountState(global);
+  const operation = account?.perpsOperations?.[feedback.operationId];
+  return operation && operation.kind !== 'withdraw' && operation.kind !== 'leverage'
+    && account?.perpsReceipts?.[feedback.operationId]?.quote ? feedback : undefined;
+}
+
+/** The newest visible operation, shared by the home screen and the current Futures screen */
 export function selectPerpsBannerOperation(global: GlobalState): ApiPerpsOperation | undefined {
+  if (selectPerpsToastFeedback(global)) return undefined;
+
   const { hiddenOperationStates } = global.perps;
 
-  return selectBlockingOperations(global)?.find(({ id, state }) => hiddenOperationStates?.[id] !== state);
+  return selectPerpsOperations(global)?.find((operation) => {
+    const { id, state, kind, createdAt } = operation;
+    if (hiddenOperationStates?.[id] === state) return false;
+    if (global.perps.awaitingPositionId === id || isPerpsOperationBlocking(operation)) return true;
+
+    // A finished withdrawal, payout or failure shows its result for a day, unless the user closes it earlier
+    const isPayout = kind === 'withdraw' || (isPerpsTradeFilled(operation) && operation.withdrawalAmount !== undefined);
+    const isFailure = state === 'failed' || (state === 'completed' && Boolean(operation.error));
+    return (isPayout || isFailure) && Date.now() - createdAt < DAY;
+  });
 }
 
 /** A pending operation leaves the trade buttons enabled, so that a tap opens the status of that operation */
@@ -189,15 +254,23 @@ export function selectPerpsTradeBlockReason(
   assetId: string,
   kind?: ApiPerpsOperationKind,
 ): string | undefined {
-  if (!selectCanTradePerps(global)) {
-    const unavailableReason = selectPerpsUnavailableReason(global);
-    if (unavailableReason) return unavailableReason;
+  const unavailableReason = selectPerpsUnavailableReason(global);
+  if (unavailableReason) return unavailableReason;
 
+  // A viewed wallet reads its Futures but cannot sign, so the screen offers to import it or to switch to the user's own
+  if (selectIsCurrentAccountViewMode(global)) return PERPS_OWN_WALLET_REQUIRED;
+
+  if (selectCurrentAccountPerps(global)?.isSnapshotLoadFailed) return 'PerpsDataOutdated';
+
+  if (!selectCanTradePerps(global)) {
     const accountPerps = selectCurrentAccountPerps(global);
     if (!accountPerps?.snapshot && !accountPerps?.isSnapshotLoadFailed) return PERPS_SNAPSHOT_PENDING;
 
     return accountPerps?.snapshot?.tradingAvailability?.reason ?? 'PerpsUnavailable';
   }
+
+  const regionReason = selectPerpsRegionBlockReason(global, kind);
+  if (regionReason) return regionReason;
 
   const availability = selectPerpsMarketAsset(global, assetId)?.tradingAvailability;
   if (!availability?.isAvailable) return availability?.reason ?? 'PerpsUnavailable';
@@ -209,7 +282,8 @@ export function selectPerpsTradeBlockReason(
 
 export function selectShouldShowPerpsOnboarding(global: GlobalState) {
   const snapshot = selectCurrentAccountPerps(global)?.snapshot;
-  if (!snapshot || snapshot.unavailableDexs.length || snapshot.positions.length) return false;
+  if (!snapshot || snapshot.unavailableDexs.length || snapshot.positions.length
+    || snapshot.balanceWithdrawal || snapshot.belowMinimumWithdrawalBalance) return false;
 
   return selectIsPerpsOnboardingExpected(global);
 }
@@ -220,6 +294,7 @@ export function selectShouldShowPerpsOnboarding(global: GlobalState) {
  * and leaves the onboarding in place.
  */
 export function selectIsPerpsOnboardingExpected(global: GlobalState) {
+  if (selectPerpsRegionBlockReason(global, 'open')) return false;
   if (selectCurrentAccountPerps(global)?.hasActivityHistory !== false) return false;
   if (selectCurrentAccountSettings(global)?.dismissedHomeBannerIds?.includes(PERPS_ONBOARDING_BANNER_ID)) return false;
 
@@ -255,6 +330,41 @@ function selectBlockingOperations(global: GlobalState) {
   const operations = selectCurrentAccountState(global)?.perpsOperations;
 
   return operations && selectBlockingOperationsMemoized(operations);
+}
+
+const isPerpsBalanceEnough = memoize((
+  asset: ApiPerpsListedAsset, value: string | undefined, leverage: number, minimum: string, amount?: string,
+) => {
+  const { availableCollateral } = getPerpsBalanceFundingRequirements(
+    asset, leverage, isPerpsNumber(value) ? value : '0',
+  );
+  if (!isPerpsNumber(availableCollateral)) return false;
+
+  const collateral = Big(availableCollateral);
+  return collateral.gte(minimum) && (!isPerpsNumber(amount) || collateral.gte(amount));
+});
+
+/**
+ * Until the user picks a source, an open pays from the Futures Balance when it covers the order, and from the wallet
+ * otherwise. Returns the source the trade should switch to, or `undefined` when it keeps its own.
+ */
+export function selectPerpsAutomaticFundingSource(
+  global: GlobalState, trade: PerpsTradeState,
+): ApiPerpsFundingSource | undefined {
+  if (trade.kind !== 'open' || trade.hasSelectedFundingSource || trade.depositTokenId) return undefined;
+
+  const source = selectIsPerpsBalanceEnough(global, trade.assetId, trade.leverage, trade.amount) ? 'balance' : 'bridge';
+  return source === (trade.fundingSource ?? 'bridge') ? undefined : source;
+}
+
+export function selectIsPerpsBalanceEnough(global: GlobalState, assetId: string, leverage: number, amount?: string) {
+  const asset = selectPerpsMarketAsset(global, assetId);
+  const minimum = global.perps.market?.limits?.minPositionMarginUsdc;
+  const balances = selectCurrentAccountPerps(global)?.snapshot?.spendableUsdcByDex;
+
+  return Boolean(asset && isPerpsNumber(minimum) && isPerpsBalanceEnough(
+    asset, balances?.[asset.dex], leverage, minimum, amount,
+  ));
 }
 
 export function selectPerpsListedAsset(global: GlobalState, assetId: string) {

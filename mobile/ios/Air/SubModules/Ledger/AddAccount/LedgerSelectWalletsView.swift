@@ -120,7 +120,7 @@ private struct WalletRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Spacer()
-            Text(discoveredWallet.balance.formatted(.defaultAdaptive))
+            Text(discoveredWallet.balance.formatted(.defaultAdaptive, roundHalfUp: false))
                 .foregroundStyle(.secondary)
                 .textStyle(.callout, content: .technical)
                 .fixedSize()

@@ -7,10 +7,10 @@ function makeSwap(overrides: Partial<ApiSwapActivity> = {}): ApiSwapActivity {
     kind: 'swap',
     id: 'trace-id:1-action',
     timestamp: 1_700_000_000_000,
-    from: 'toncoin',
+    from: 'ton:native',
     fromAmount: '10',
     fromAddress: 'from-address',
-    to: 'ton-target',
+    to: 'ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs',
     toAmount: '20',
     networkFee: '0.1',
     swapFee: '0',
@@ -29,8 +29,8 @@ describe('TON aggregated swap details trace id', () => {
         mtwAggregator: {
           traceId: 'explicit-trace-id',
           swapIds: ['representative-trace:1-action', 'representative-trace:2-action'],
-          from: 'toncoin',
-          to: 'ton-target',
+          from: 'ton:native',
+          to: 'ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs',
         },
       },
     });
@@ -44,8 +44,8 @@ describe('TON aggregated swap details trace id', () => {
         mtwAggregator: {
           traceId: 'explicit-trace-id',
           swapIds: ['representative-trace:1-action'],
-          from: 'toncoin',
-          to: 'ton-target',
+          from: 'ton:native',
+          to: 'ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs',
         },
       },
     });

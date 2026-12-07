@@ -4,7 +4,8 @@ import { Address } from '@ton/core';
 import type { ApiDedustNativeSwapPayload, ApiNetwork } from '../../../types';
 
 import { TONCOIN } from '../../../../config';
-import { buildTokenSlug, getTokenByAddress } from '../../../common/tokens';
+import { buildTokenId } from '../../../../util/tokenId';
+import { getTokenByAddress } from '../../../common/tokens';
 import { fetchToken } from '../tokens';
 import { getContractInfo } from '../wallet';
 import { areAddressesEqual, getTonClient, toBase64Address } from './tonCore';
@@ -68,7 +69,7 @@ export async function parseDedustNativeSwapPayload(
   if (assets.remaining || poolType.readBigNumber() !== 0n || poolType.remaining) return undefined;
   const parsedAssets = assetCells.map((cell) => readAsset(network, cell.beginParse()));
   const outputAsset = parsedAssets[1];
-  if (parsedAssets[0]?.slug !== TONCOIN.slug || !outputAsset?.tokenAddress) return undefined;
+  if (parsedAssets[0]?.tokenId !== TONCOIN.tokenId || !outputAsset?.tokenAddress) return undefined;
 
   const { stack } = await client.runMethod(Address.parse(FACTORY), 'get_pool_address', [
     { type: 'int', value: 0n },
@@ -85,7 +86,7 @@ export async function parseDedustNativeSwapPayload(
   return {
     type: 'dedust:native-swap', queryId, amount,
     poolAddress: toBase64Address(poolAddress, true, network),
-    toSlug: outputAsset.slug, toToken: { ...toToken, slug: outputAsset.slug }, minimumAmountOut,
+    toTokenId: outputAsset.tokenId, toToken: { ...toToken, tokenId: outputAsset.tokenId }, minimumAmountOut,
     recipientAddress: toBase64Address(expectedOwnerAddress, undefined, network), deadline,
   };
 }
@@ -99,17 +100,17 @@ function isSupportedNotification(cell: Cell | null) {
 
 function readAsset(network: ApiNetwork, slice: Slice) {
   const type = slice.loadUint(4);
-  let slug: string;
+  let tokenId: string;
   let tokenAddress: string | undefined;
   if (type === 0) {
-    slug = TONCOIN.slug;
+    tokenId = TONCOIN.tokenId;
   } else if (type === 1) {
     const address = new Address(slice.loadInt(8), slice.loadBuffer(32));
     tokenAddress = toBase64Address(address, true, network);
-    slug = buildTokenSlug('ton', tokenAddress);
+    tokenId = buildTokenId('ton', tokenAddress);
   } else {
     return undefined;
   }
   slice.endParse();
-  return { slug, tokenAddress };
+  return { tokenId, tokenAddress };
 }

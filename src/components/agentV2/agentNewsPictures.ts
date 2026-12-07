@@ -45,11 +45,13 @@ export function buildAgentNewsPictures(
 
     const id = getAgentNewsPictureId(surface, eventId);
     pictures.ids.push(id);
+    const timestamp = Date.parse(time);
     pictures.byId[id] = {
       url: imageUrl,
       title: headline,
+      timestamp,
       news: {
-        headline, body, sources, timestamp: Date.parse(time), ...(canShare && { eventId, locale }),
+        headline, body, sources, timestamp, ...(canShare && { eventId, locale }),
       },
     };
   });

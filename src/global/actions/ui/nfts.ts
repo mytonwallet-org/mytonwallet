@@ -52,7 +52,7 @@ addActionHandler('selectNfts', (global, actions, { nfts }) => {
   // section leaves the wallet as it is, so that section is not swapped for the wallet.
   const { activeContentTab, nfts: accountNfts } = selectAccountState(global, accountId)!;
   if (selectIsWalletTabActive(global) && !accountNfts?.currentCollection && activeContentTab !== ContentTab.Nft) {
-    actions.selectToken({ slug: undefined }, { forceOnHeavyAnimation: true });
+    actions.selectToken({ tokenId: undefined }, { forceOnHeavyAnimation: true });
     actions.setActiveContentTab({ tab: ContentTab.Nft });
   }
 });

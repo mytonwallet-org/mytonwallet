@@ -1,4 +1,5 @@
 import UIKit
+import AirAsFramework
 import Darwin
 import WalletContext
 
@@ -8,7 +9,7 @@ UIApplicationMain(
     CommandLine.argc,
     CommandLine.unsafeArgv,
     NSStringFromClass(MyTonWalletApp.self),
-    NSStringFromClass(AppDelegate.self)
+    PreviewDowngradeAppDelegate.shouldLaunch ? NSStringFromClass(PreviewDowngradeAppDelegate.self) : NSStringFromClass(AppDelegate.self)
 )
 
 private func prepareMacMetalCacheForSuspension() {

@@ -1,18 +1,18 @@
 import type { Address } from '@solana/kit';
 
-import type { FetchedToken } from '../../common/tokens';
-import type { ApiAddressInfo, ApiBalanceBySlug, ApiNetwork, ApiTokenWithMaybePrice } from '../../types';
+import type { ApiAddressInfo, ApiBalanceByTokenId, ApiNetwork, ApiTokenWithMaybePrice } from '../../types';
 import type { SolanaSPLToken, SolanaSplTokenAccountsByAddressRaw, SolanaSPLTokensByAddressRaw } from './types';
 import { ApiCommonError } from '../../types';
 
 import { SOLANA } from '../../../config';
 import { throwIfAborted } from '../../../util/abortSignal';
 import { fetchJson } from '../../../util/fetch';
+import { buildTokenId } from '../../../util/tokenId';
 import withCacheAsync from '../../../util/withCacheAsync';
 import { getSolanaClient } from './util/client';
 import { getKnownAddressInfo } from '../../common/addresses';
 import { callBackendGet } from '../../common/backend';
-import { buildTokenSlug, updateTokensFetchedTogether } from '../../common/tokens';
+import { updateFetchedTokens } from '../../common/tokens';
 import { isValidAddress } from './address';
 import { NETWORK_CONFIG, SOLANA_DERIVATION_PATHS, SOLANA_PROGRAM_IDS } from './constants';
 
@@ -49,7 +49,7 @@ export async function getTokenBalance(
     { ...request, signal },
   );
 
-  return BigInt(res.result.token_accounts[0].amount);
+  return BigInt(res.result.token_accounts[0]?.amount ?? 0);
 }
 
 export async function getWalletLastTransaction(network: ApiNetwork, address: string) {
@@ -65,7 +65,7 @@ export async function fetchAccountAssets(
   address: string,
   sendUpdateTokens: NoneToVoidFunction,
   requestOptions?: { signal?: AbortSignal },
-): Promise<ApiBalanceBySlug> {
+): Promise<ApiBalanceByTokenId> {
   const { signal } = requestOptions ?? {};
   const options = {
     method: 'POST',
@@ -89,8 +89,8 @@ export async function fetchAccountAssets(
       },
     }),
   };
-  const tokenEntities: FetchedToken[] = [];
-  const slugPairs: Record<string, bigint> = {};
+  const tokenEntities: Omit<ApiTokenWithMaybePrice, 'tokenId'>[] = [];
+  const tokenIdPairs: Record<string, bigint> = {};
 
   const response = await fetchJson<SolanaSPLTokensByAddressRaw>(
     NETWORK_CONFIG[network].rpcUrl,
@@ -122,17 +122,17 @@ export async function fetchAccountAssets(
     ...SOLANA,
   });
 
-  const tokens = await updateTokensFetchedTogether(tokenEntities, {
+  const tokens = await updateFetchedTokens(tokenEntities, {
     signal,
     sendUpdate: sendUpdateTokens,
     shouldSendUpdate: true,
   });
   items.forEach((e, i) => {
-    slugPairs[tokens[i].slug] = BigInt(e.token_info.balance ?? 0);
+    tokenIdPairs[tokens[i].tokenId] = BigInt(e.token_info.balance ?? 0);
   });
-  slugPairs[SOLANA.slug] = BigInt(response.result.nativeBalance?.lamports ?? 0);
+  tokenIdPairs[SOLANA.tokenId] = BigInt(response.result.nativeBalance?.lamports ?? 0);
 
-  return slugPairs;
+  return tokenIdPairs;
 }
 
 export async function fetchAssetsByAddresses(
@@ -169,7 +169,7 @@ export async function fetchAssetsByAddresses(
   assets
     .filter((e) => e.content.metadata.symbol && e.content.metadata.name)
     .forEach((e) => {
-      const slug = buildTokenSlug('solana', e.id);
+      const tokenId = buildTokenId('solana', e.id);
 
       tokenEntities.push({
         priceUsd: e.token_info.price_info?.price_per_token,
@@ -177,7 +177,7 @@ export async function fetchAssetsByAddresses(
         percentChange24h: undefined,
         name: e.content.metadata.name,
         symbol: e.content.metadata.symbol,
-        slug,
+        tokenId,
         decimals: e.token_info.decimals,
         chain: 'solana',
         image: e.content.files?.[0]?.uri || e.content.files?.[0]?.cdn_uri,

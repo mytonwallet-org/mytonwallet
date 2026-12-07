@@ -109,6 +109,8 @@ final class AgentHintsSectionView: UIView {
                 icon: hint.isSupportRequest ? AgentSupportIcon.makeImage(size: AgentHintsSectionMetrics.supportIconSize) : nil
             )
             button.accessibilityIdentifier = hint.isSupportRequest ? "agent_support_hint" : "agent_suggestion"
+            // Contact Support runs into the green of support instead of the Agent's purple
+            button.tint = hint.isSupportRequest ? .support : .agent
             button.isEnabled = true
             // A pill that turned into its question shows again with the suggestions
             button.alpha = 1

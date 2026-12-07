@@ -30,7 +30,7 @@ struct ActivityDetailsView: View {
     
     @Dependency(\.tokenStore) private var tokens
     
-    var token: ApiToken? { tokens[activity.slug] }
+    var token: ApiToken? { tokens[activity.tokenId] }
 
     private var chain: ApiChain {
         token?.chain ?? FALLBACK_CHAIN
@@ -228,6 +228,7 @@ struct ActivityDetailsView: View {
                 estimatedTime
                 fee
                 swapTransactionIds
+                perpsDepositSwapId
                 transactionId
                 swapProviderId
             } header: {
@@ -250,7 +251,7 @@ struct ActivityDetailsView: View {
         if case .transaction(let tx) = activity,
            nil != tx.getAddress(for: address),
            address == .from || activity.shouldShowTransactionAddress(in: .details) {
-            let chain = getChainBySlug(tx.slug) ?? FALLBACK_CHAIN
+            let chain = getChainByTokenId(tx.tokenId) ?? FALLBACK_CHAIN
             InsetSection {
                 InsetCell {
                     TappableAddressFull(accountContext: model.accountContext, model: .fromTransaction(tx, chain: chain, addressKind: address))
@@ -402,9 +403,9 @@ struct ActivityDetailsView: View {
                 let amount = TokenAmount(transaction.amount, token)
                 let inToken = transaction.type == .approval
                     ? transaction.formatApprovalAmount(token: token)
-                    : amount.formatted(.none, showMinus: false)
+                    : amount.formatted(.defaultAdaptive, showMinus: false)
                 let curr = TokenStore.baseCurrency
-                let token = TokenStore.getToken(slug: activity.slug)
+                let token = TokenStore.getToken(tokenId: activity.tokenId)
                 let shouldShowEquivalent = transaction.type != .approval && token?.price != nil
                 Text(shouldShowEquivalent ? "\(inToken) (\(amount.convertTo(curr, exchangeRate: token!.price!).formatted(.baseCurrencyEquivalent, showMinus: false)))" : inToken)
                     .textStyle(
@@ -447,7 +448,7 @@ struct ActivityDetailsView: View {
             let fee = transaction.fee
             if fee > 0 {
                 return MFee(
-                    precision: getIsActivityPendingForUser(activity) ? .approximate : .exact,
+                    precision: getIsActivityPending(activity) ? .approximate : .exact,
                     terms: isGasless ? .init(token: fee, native: nil, stars: nil) : .init(token: nil, native: fee, stars: nil),
                     nativeSum: nil
                 )
@@ -497,7 +498,7 @@ struct ActivityDetailsView: View {
     var fee: some View {
         if let token {
             let chain = token.chain
-            let nativeToken = tokens[chain.nativeToken.slug] ?? chain.nativeToken
+            let nativeToken = tokens[chain.nativeToken.tokenId] ?? chain.nativeToken
             let isLoading = model.isLoadingDetails
             let fee = Self.computeDisplayFee(of: activity, token: token, nativeToken: nativeToken)
             if chain.isSupported, isLoading || fee != nil {
@@ -554,7 +555,7 @@ struct ActivityDetailsView: View {
     var transactionId: some View {
         let traceId = activity.transaction?.traceId
         let txId = traceId ?? activity.parsedTxId.hash
-        if activity.transaction != nil && txId.count > 20 {
+        if activity.transaction != nil && activity.hasTransactionHash && txId.count > 20 {
             InsetDetailCell {
                 Text(lang("Transaction ID"))
                     .foregroundStyle(Color.air.secondaryLabel)
@@ -563,6 +564,20 @@ struct ActivityDetailsView: View {
                 TappableTransactionId(chain: self.chain, txId: txId, isTraceId: traceId != nil)
                     .fixedSize()
                     .accessibilityIdentifier("transaction_id")
+            }
+        }
+    }
+
+    @ViewBuilder
+    var perpsDepositSwapId: some View {
+        if let perpsDeposit = activity.transaction?.extra?.perpsDeposit {
+            InsetDetailCell {
+                Text(L10n.swapIdForProvider(provider: ApiSwapCexLabel.nearIntents.providerName))
+                    .foregroundStyle(Color.air.secondaryLabel)
+                    .fixedSize(horizontal: false, vertical: true)
+            } value: {
+                SwapProviderTransactionId(id: perpsDeposit.swapId, trackingUrl: perpsDeposit.explorerUrl)
+                    .fixedSize()
             }
         }
     }

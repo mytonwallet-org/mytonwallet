@@ -72,6 +72,7 @@ extension ExploreVC {
         fileprivate private(set) var scrollToTopTrigger: UInt64 = 0
         fileprivate private(set) var scrollToTopAnimated: Bool = true
         fileprivate private(set) var isActive = false
+        let folderHiding = DappFolderHiding()
 
         init() {}
 
@@ -445,6 +446,7 @@ extension ExploreVC {
 
             case let .dappFolders(folderVMs):
                 ExploreScreenDappFoldersView(folders: folderVMs,
+                                             hiding: viewState.folderHiding,
                                              onTapDapp: { site in
                                                  viewOutput.dappFromFolderDidTap.send(site)
                                              }, onTapMore: { categoryId in

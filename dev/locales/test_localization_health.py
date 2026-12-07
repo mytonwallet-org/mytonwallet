@@ -69,6 +69,19 @@ class LocalizationHealthTests(unittest.TestCase):
         self.assertCountEqual([issue.code for issue in issues], ["unlocalized-call", "missing-key", "extra-key"])
         self.assertIn("src/mfa/i18n/en.yaml", next(issue.message for issue in issues if issue.code == "unlocalized-call"))
 
+    def test_a_pack_includes_the_same_language_of_its_subdirectories(self):
+        self.write("src/i18n/en.yaml", "Main: Main\n")
+        self.write("src/i18n/ru.yaml", "Main: Главная\n")
+        self.write("src/i18n/extra/en.yaml", "Extra: Extra\nMain: Again\n")
+        self.write("src/i18n/extra/ru.yaml", "Other: Other\n")
+        web = self.write("src/Screen.tsx", "lang('Main'); lang('Extra');")
+        issues = health.check(self.root, [(web, "web")])
+        self.assertCountEqual([issue.code for issue in issues], ["duplicate", "missing-key", "extra-key"])
+        report = "\n".join(issue.render(self.root) for issue in issues)
+        for expected in ("src/i18n/extra/en.yaml:2: [duplicate]", "defined at src/i18n/extra/en.yaml:1",
+                         "src/i18n/extra/ru.yaml:1: [extra-key]"):
+            self.assertIn(expected, report)
+
     def test_web_literals_escapes_multiline_comments_and_dynamic_calls(self):
         text = r'''// lang('Comment')
 /* getTranslation('Block comment') */

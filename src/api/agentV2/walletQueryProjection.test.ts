@@ -289,7 +289,7 @@ function oversizedPortfolioRequest(): AgentToolResultRequestV2 {
     chain: 'ton',
     label: `Token ${index} ${'L'.repeat(120)}`,
     asset: {
-      slug: `token-${index}`,
+      tokenId: `token-${index}`,
       chain: 'ton',
       symbol: `T${index}`,
       name: `Token ${index} ${'N'.repeat(120)}`,
@@ -312,7 +312,7 @@ function oversizedPortfolioRequest(): AgentToolResultRequestV2 {
     sourceOutcomes: [{ domain: 'portfolio' as const, status: 'complete' as const, attempts: 1 }],
   };
   return {
-    protocolVersion: 3,
+    protocolVersion: 4,
     runId: '33333333-3333-4333-8333-333333333333',
     threadId: '44444444-4444-4444-8444-444444444444',
     toolCallId: '22222222-2222-4222-8222-222222222222',
@@ -396,7 +396,7 @@ function host(): AgentV2HostContextSnapshot {
     baseCurrency: 'USD',
     activeAccountId: 'main',
     activeNetwork: 'ton',
-    assetCatalog: [{ slug: 'toncoin', chain: 'ton', symbol: 'TON', decimals: 9 }],
+    assetCatalog: [{ tokenId: 'ton:native', chain: 'ton', symbol: 'TON', decimals: 9 }],
     accounts: [{
       accountId: 'main',
       label: 'Main',

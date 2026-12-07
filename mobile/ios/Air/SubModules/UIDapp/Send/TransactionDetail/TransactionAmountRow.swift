@@ -66,7 +66,7 @@ struct TransactionAmountRow: View {
     @ViewBuilder
     var text: some View {
         Text(displayedAmounts
-            .map { $0.formatted(.defaultAdaptive, maxDecimals: 4) }
+            .map { $0.formatted(.defaultAdaptive, roundHalfUp: false) }
             .joined(separator: " + ")
         )
         .textStyle(.calloutEmphasized, content: .technical)

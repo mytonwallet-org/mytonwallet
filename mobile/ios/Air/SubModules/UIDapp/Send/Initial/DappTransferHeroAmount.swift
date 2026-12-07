@@ -30,17 +30,17 @@ struct DappTransferHeroAmount: View {
 
 func dappTransferHeroAmount(
     _ info: ApiUpdate.DappSendTransactions.CombinedInfo,
-    tokensBySlug: [String: ApiToken],
+    tokensByTokenId: [String: ApiToken],
     baseCurrency: MBaseCurrency,
     currencyRate: Double
 ) -> BaseCurrencyAmount? {
     let locale = Locale(identifier: "en_US_POSIX")
     var totalUsd = Decimal.zero
-    for slug in info.tokenOrder {
+    for tokenId in info.tokenOrder {
         // pTON repeats the Toncoin already included in the attached native amount.
-        guard slug != "ton-eqcm3b12qk",
-              let amount = info.tokenTotals[slug],
-              let token = tokensBySlug[slug],
+        guard tokenId != "ton:EQCM3B12QK1e4yZSf8GtBRT0aLMNyEsBc_DhVfRRtOEffLez",
+              let amount = info.tokenTotals[tokenId],
+              let token = tokensByTokenId[tokenId],
               let priceUsd = token.priceUsd else { continue }
         guard priceUsd.isFinite,
               let price = Decimal(string: String(priceUsd), locale: locale),

@@ -9,7 +9,7 @@ struct SendBalancePolicyTests {
     func `amount above token balance is classified separately`() {
         let status = SendBalancePolicy.evaluate(
             tokenBalance: 100,
-            tokenSlug: "jetton",
+            tokenId: "jetton",
             nativeTokenBalance: 100,
             transferAmount: 101,
             fullFee: nil,
@@ -24,7 +24,7 @@ struct SendBalancePolicyTests {
     func `native fee is checked for a non-native token`() {
         let status = SendBalancePolicy.evaluate(
             tokenBalance: 100,
-            tokenSlug: "jetton",
+            tokenId: "jetton",
             nativeTokenBalance: 4,
             transferAmount: 100,
             fullFee: fee(token: nil, native: 5),
@@ -39,7 +39,7 @@ struct SendBalancePolicyTests {
     func `token diesel is checked in addition to transfer amount`() {
         let status = SendBalancePolicy.evaluate(
             tokenBalance: 100,
-            tokenSlug: "jetton",
+            tokenId: "jetton",
             nativeTokenBalance: 0,
             transferAmount: 96,
             fullFee: fee(token: 5, native: nil),
@@ -54,7 +54,7 @@ struct SendBalancePolicyTests {
     func `full native balance is allowed when the chain deducts the fee`() {
         let status = SendBalancePolicy.evaluate(
             tokenBalance: 100,
-            tokenSlug: TONCOIN_SLUG,
+            tokenId: TONCOIN_TOKEN_ID,
             nativeTokenBalance: 100,
             transferAmount: 100,
             fullFee: fee(token: nil, native: 5),
@@ -69,7 +69,7 @@ struct SendBalancePolicyTests {
     func `native amount and fee are checked against the same balance`() {
         let status = SendBalancePolicy.evaluate(
             tokenBalance: 100,
-            tokenSlug: TONCOIN_SLUG,
+            tokenId: TONCOIN_TOKEN_ID,
             nativeTokenBalance: 100,
             transferAmount: 96,
             fullFee: fee(token: nil, native: 5),
@@ -84,7 +84,7 @@ struct SendBalancePolicyTests {
     func `SDK insufficient balance blocks both token and NFT drafts`() {
         let tokenStatus = SendBalancePolicy.evaluate(
             tokenBalance: 100,
-            tokenSlug: "jetton",
+            tokenId: "jetton",
             nativeTokenBalance: 100,
             transferAmount: 10,
             fullFee: nil,
@@ -93,7 +93,7 @@ struct SendBalancePolicyTests {
         )
         let nftStatus = SendBalancePolicy.evaluate(
             tokenBalance: 100,
-            tokenSlug: TONCOIN_SLUG,
+            tokenId: TONCOIN_TOKEN_ID,
             nativeTokenBalance: 100,
             transferAmount: 0,
             fullFee: nil,
@@ -109,7 +109,7 @@ struct SendBalancePolicyTests {
     func `missing fee stays provisionally sufficient`() {
         let status = SendBalancePolicy.evaluate(
             tokenBalance: 100,
-            tokenSlug: "jetton",
+            tokenId: "jetton",
             nativeTokenBalance: 0,
             transferAmount: 100,
             fullFee: nil,
@@ -137,7 +137,7 @@ struct SendBalancePolicyTests {
 
         let evaluation = SendBalancePolicy.evaluate(
             tokenBalance: 100,
-            tokenSlug: "jetton",
+            tokenId: "jetton",
             isNativeToken: false,
             nativeTokenBalance: 0,
             transferAmount: 96,
@@ -176,7 +176,7 @@ struct SendBalancePolicyTests {
 
         let evaluation = SendBalancePolicy.evaluate(
             tokenBalance: 100,
-            tokenSlug: "jetton",
+            tokenId: "jetton",
             isNativeToken: false,
             nativeTokenBalance: 0,
             transferAmount: 96,
@@ -203,7 +203,7 @@ struct SendBalancePolicyTests {
 
         let evaluation = SendBalancePolicy.evaluate(
             tokenBalance: 100,
-            tokenSlug: TONCOIN_SLUG,
+            tokenId: TONCOIN_TOKEN_ID,
             isNativeToken: true,
             nativeTokenBalance: 100,
             transferAmount: 100,
@@ -236,7 +236,7 @@ struct SendBalancePolicyTests {
 
         let evaluation = SendBalancePolicy.evaluate(
             tokenBalance: 100,
-            tokenSlug: "jetton",
+            tokenId: "jetton",
             isNativeToken: false,
             nativeTokenBalance: 0,
             transferAmount: 100,

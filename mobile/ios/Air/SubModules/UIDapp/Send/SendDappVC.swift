@@ -56,7 +56,7 @@ public class SendDappVC: WViewController, UISheetPresentationControllerDelegate 
         request: ApiUpdate.DappSendTransactions,
         onCancel: @escaping () -> (),
     ) {
-        cancelNotResponding()
+        stopWaitingForRequest()
         self.request = request
         self.onCancel = onCancel
         updateNavigationHeader()
@@ -75,7 +75,7 @@ public class SendDappVC: WViewController, UISheetPresentationControllerDelegate 
 
     public override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        cancelNotResponding()
+        stopWaitingForRequest()
     }
 
     // A placeholder opened by a wake deeplink: warn if the request event never arrives.
@@ -88,7 +88,9 @@ public class SendDappVC: WViewController, UISheetPresentationControllerDelegate 
         DispatchQueue.main.asyncAfter(deadline: .now() + NOT_RESPONDING_DELAY, execute: workItem)
     }
 
-    private func cancelNotResponding() {
+    // The request has come and is being prepared, so the dapp is responding
+    func stopWaitingForRequest() {
+        isWaitingForRequest = false
         notRespondingWorkItem?.cancel()
         notRespondingWorkItem = nil
     }
@@ -230,7 +232,7 @@ public class SendDappVC: WViewController, UISheetPresentationControllerDelegate 
             heroAmount: request.flatMap {
                 dappTransferHeroAmount(
                     $0.combinedInfo,
-                    tokensBySlug: TokenStore.tokens,
+                    tokensByTokenId: TokenStore.tokens,
                     baseCurrency: TokenStore.baseCurrency,
                     currencyRate: TokenStore.baseCurrencyRate
                 )
@@ -375,7 +377,7 @@ private enum SendDappPreview {
         comment: nil,
         encryptedComment: nil,
         fee: 12345,
-        slug: TON_USDT_SLUG,
+        tokenId: TON_USDT_TOKEN_ID,
         isIncoming: false,
         normalizedAddress: nil,
         type: nil,
@@ -395,7 +397,7 @@ private enum SendDappPreview {
         comment: nil,
         encryptedComment: nil,
         fee: 12345,
-        slug: TON_USDT_SLUG,
+        tokenId: TON_USDT_TOKEN_ID,
         isIncoming: false,
         normalizedAddress: nil,
         type: .callContract,

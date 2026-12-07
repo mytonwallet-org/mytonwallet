@@ -1,4 +1,4 @@
-import type { ApiBalanceBySlug, ApiChain, ApiStakingState } from '../../api/types';
+import type { ApiBalanceByTokenId, ApiChain, ApiStakingState } from '../../api/types';
 import type { Account, AccountSettings, ChainDisplayConfiguration, GlobalState } from '../types';
 
 import { getOrderedAccountChains } from '../../util/chain';
@@ -20,7 +20,7 @@ import { selectAccountStakingStates } from './staking';
 import { getHasConfirmedActivities, selectAccountTokenInfoMemoizedFor } from './tokens';
 
 const EMPTY_BY_CHAIN: Account['byChain'] = {};
-const EMPTY_BALANCES: ApiBalanceBySlug = {};
+const EMPTY_BALANCES: ApiBalanceByTokenId = {};
 
 export interface ChainDisplay {
   config: ChainDisplayConfiguration;
@@ -66,7 +66,7 @@ const selectAccountChainSummaryMemoizedFor = withCache((accountId: string) => {
 
   return memoize((
     byChain: Account['byChain'],
-    balancesBySlug: ApiBalanceBySlug | undefined,
+    balancesByTokenId: ApiBalanceByTokenId | undefined,
     tokenInfo: GlobalState['tokenInfo'],
     accountSettings: AccountSettings | undefined,
     areTokensWithNoCostHidden: boolean | undefined,
@@ -75,16 +75,16 @@ const selectAccountChainSummaryMemoizedFor = withCache((accountId: string) => {
   ): AccountChainSummary => {
     const visibility = buildTokenVisibilityOptions(
       accountId,
-      balancesBySlug ?? EMPTY_BALANCES,
-      tokenInfo.bySlug,
+      balancesByTokenId ?? EMPTY_BALANCES,
+      tokenInfo.byTokenId,
       accountSettings,
       areTokensWithNoCostHidden,
       hasActivities,
     );
     const summary = buildAccountChainSummary(
       getOrderedAccountChains(byChain),
-      balancesBySlug,
-      tokenInfo.bySlug,
+      balancesByTokenId,
+      tokenInfo.byTokenId,
       stakingStates,
       visibility,
     );
@@ -131,11 +131,11 @@ export function selectMultipleAccountsAddressLineChainsSlow(
     const { byChain } = accounts[accountId];
     const accountState = byAccountId[accountId];
     const accountSettings = settingsByAccountId[accountId];
-    const balancesBySlug = accountState?.balances?.bySlug;
+    const balancesByTokenId = accountState?.balances?.byTokenId;
     const summary = selectAccountChainSummaryMemoizedFor(accountId)(
       byChain,
-      balancesBySlug,
-      selectAccountTokenInfoMemoizedFor(accountId)(balancesBySlug, tokenInfo),
+      balancesByTokenId,
+      selectAccountTokenInfoMemoizedFor(accountId)(balancesByTokenId, tokenInfo),
       accountSettings,
       areTokensWithNoCostHidden,
       getHasConfirmedActivities(accountState?.activities),
@@ -154,12 +154,12 @@ export function selectMultipleAccountsAddressLineChainsSlow(
 
 function selectAccountChainSummary(global: GlobalState, accountId: string) {
   const accountState = selectAccountState(global, accountId);
-  const balancesBySlug = accountState?.balances?.bySlug;
+  const balancesByTokenId = accountState?.balances?.byTokenId;
 
   return selectAccountChainSummaryMemoizedFor(accountId)(
     selectAccount(global, accountId)?.byChain ?? EMPTY_BY_CHAIN,
-    balancesBySlug,
-    selectAccountTokenInfoMemoizedFor(accountId)(balancesBySlug, global.tokenInfo),
+    balancesByTokenId,
+    selectAccountTokenInfoMemoizedFor(accountId)(balancesByTokenId, global.tokenInfo),
     selectAccountSettings(global, accountId),
     global.settings.areTokensWithNoCostHidden,
     getHasConfirmedActivities(accountState?.activities),

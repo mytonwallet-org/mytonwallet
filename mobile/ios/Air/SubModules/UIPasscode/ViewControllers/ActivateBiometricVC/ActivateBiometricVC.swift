@@ -66,7 +66,7 @@ public class ActivateBiometricVC: WViewController {
             guard let self else { return }
 
             do {
-                let finalToken = try await AuthSupport.enableBiometrics(using: authorizationToken)
+                let finalToken = try await AuthSupport.enableBiometrics(using: authorizationToken, sessionKind: .userPacedFlow)
                 finalizeFlow(enclaveToken: finalToken)
             } catch AuthSupportBiometricsError.canceled {
                 viewModel.state = .idle

@@ -10,10 +10,11 @@ import { mergeSortedActivities, sortActivities } from '../../../util/activities/
 import { fetchJson } from '../../../util/fetch';
 import isEmptyObject from '../../../util/isEmptyObject';
 import { buildCollectionByKey, compact } from '../../../util/iteratees';
-import { getTokenSlugs } from './util/tokens';
+import { buildTokenId } from '../../../util/tokenId';
+import { getTokenIds } from './util/tokens';
 import { fetchStoredWallet } from '../../common/accounts';
 import { updateActivityMetadata } from '../../common/helpers';
-import { buildTokenSlug, getTokenBySlug } from '../../common/tokens';
+import { getTokenById } from '../../common/tokens';
 import { SEC } from '../../constants';
 import { NETWORK_CONFIG } from './constants';
 
@@ -21,7 +22,7 @@ const MAX_UINT256 = 2n ** 256n - 1n;
 
 export async function fetchActivitySlice({
   accountId,
-  tokenSlug,
+  tokenId,
   toTimestamp,
   fromTimestamp,
   limit,
@@ -30,11 +31,11 @@ export async function fetchActivitySlice({
   const { network } = parseAccountId(accountId);
   const { address } = await fetchStoredWallet(accountId, 'tron');
 
-  if (tokenSlug) {
+  if (tokenId) {
     const { activities } = await getTokenActivitySlice(
       network,
       address,
-      tokenSlug,
+      tokenId,
       toTimestamp,
       fromTimestamp,
       limit,
@@ -56,7 +57,7 @@ export async function fetchActivitySlice({
 export async function getTokenActivitySlice(
   network: ApiNetwork,
   address: string,
-  slug: string,
+  tokenId: string,
   toTimestamp?: number,
   fromTimestamp?: number,
   limit?: number,
@@ -65,7 +66,7 @@ export async function getTokenActivitySlice(
   let activities: ApiActivity[];
   let rawCount: number;
 
-  if (slug === TRX.slug) {
+  if (tokenId === TRX.tokenId) {
     const rawTransactions = await getTrxTransactions(network, address, {
       min_timestamp: fromTimestamp ? fromTimestamp + SEC : undefined,
       max_timestamp: toTimestamp ? toTimestamp - SEC : undefined,
@@ -77,7 +78,7 @@ export async function getTokenActivitySlice(
       .map((rawTx) => parseRawTrxTransaction(address, rawTx))
       .filter((activity) => !activity.shouldHide);
   } else {
-    const { tokenAddress } = getTokenBySlug(slug) || {};
+    const { tokenAddress } = getTokenById(tokenId) || {};
     const rawTransactions = await getTrc20Transactions(network, address, {
       contract_address: tokenAddress,
       min_timestamp: fromTimestamp ? fromTimestamp + SEC : undefined,
@@ -105,26 +106,26 @@ async function getAllActivitySlice(
   limit?: number,
   signal?: AbortSignal,
 ) {
-  const tokenSlugs = getTokenSlugs(network);
-  const txsBySlug: Record<string, ApiActivity[]> = {};
+  const tokenIds = getTokenIds(network);
+  const txsByTokenId: Record<string, ApiActivity[]> = {};
 
-  await Promise.all(tokenSlugs.map(async (slug) => {
+  await Promise.all(tokenIds.map(async (tokenId) => {
     const { activities: txs } = await getTokenActivitySlice(
-      network, address, slug, toTimestamp, fromTimestamp, limit, signal,
+      network, address, tokenId, toTimestamp, fromTimestamp, limit, signal,
     );
 
     if (txs.length) {
-      txsBySlug[slug] = txs;
+      txsByTokenId[tokenId] = txs;
     }
   }));
 
-  if (isEmptyObject(txsBySlug)) {
+  if (isEmptyObject(txsByTokenId)) {
     return [];
   }
 
   // TODO Нужно, чтобы чанки всегда именли "все транзакции", так как это всё работает только при корректной работе лимита.
   // А только потом должна быть очистка от ненужных транзакций.
-  const mainChunk = Object.values(txsBySlug).reduce((prevChunk, chunk) => {
+  const mainChunk = Object.values(txsByTokenId).reduce((prevChunk, chunk) => {
     if (prevChunk.length > chunk.length) return prevChunk;
     if (prevChunk.length < chunk.length) return chunk;
     if (prevChunk[prevChunk.length - 1].timestamp < chunk[chunk.length - 1].timestamp) return chunk;
@@ -133,7 +134,7 @@ async function getAllActivitySlice(
 
   const oldestTimestamp = mainChunk[mainChunk.length - 1].timestamp;
 
-  return mergeActivities(txsBySlug)
+  return mergeActivities(txsByTokenId)
     .filter(({ timestamp }) => timestamp >= oldestTimestamp);
 }
 
@@ -190,7 +191,7 @@ export function parseRawTrxTransaction(address: string, rawTx: any): ApiTransact
     parameters.to_address || parameters.receiver_address || parameters.contract_address,
   );
 
-  const slug = TRX.slug;
+  const tokenId = TRX.tokenId;
   const isIncoming = toAddress === address;
   const normalizedAddress = isIncoming ? fromAddress : toAddress;
   const fee = BigInt(rawTx.ret?.[0].fee ?? 0);
@@ -204,7 +205,7 @@ export function parseRawTrxTransaction(address: string, rawTx: any): ApiTransact
     fromAddress,
     toAddress,
     amount: isIncoming ? amount : -amount,
-    slug,
+    tokenId,
     isIncoming,
     normalizedAddress,
     fee,
@@ -263,7 +264,7 @@ export function parseRawTrc20Transaction(
   } = rawTx;
 
   const amount = BigInt(value);
-  const slug = buildTokenSlug(TRX.chain, tokenInfo.address);
+  const tokenId = buildTokenId(TRX.chain, tokenInfo.address);
   const isIncoming = toAddress === address;
   const isApproval = rawTx.type === 'Approval';
   const normalizedAddress = isIncoming ? fromAddress : toAddress;
@@ -276,7 +277,7 @@ export function parseRawTrc20Transaction(
     fromAddress,
     toAddress,
     amount: isApproval || isIncoming ? amount : -amount,
-    slug,
+    tokenId,
     isIncoming,
     normalizedAddress,
     fee,
@@ -304,11 +305,11 @@ function isApprovalActivity(activity: ApiActivity) {
   return activity.kind === 'transaction' && activity.type === 'approval';
 }
 
-export function mergeActivities(txsBySlug: Record<string, ApiActivity[]>): ApiActivity[] {
+export function mergeActivities(txsByTokenId: Record<string, ApiActivity[]>): ApiActivity[] {
   const {
-    [TRX.slug]: trxTxs = [],
+    [TRX.tokenId]: trxTxs = [],
     ...tokenTxs
-  } = txsBySlug;
+  } = txsByTokenId;
 
   const trxTxById = buildCollectionByKey(trxTxs, 'id');
   const primaryTokenTxs = sortActivities(selectPrimaryTrc20Activities(Object.values(tokenTxs).flat()))

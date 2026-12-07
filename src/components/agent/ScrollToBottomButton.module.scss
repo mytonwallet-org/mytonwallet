@@ -37,3 +37,7 @@
 
   @include mixins.active-transition-optimization();
 }
+
+.iconUp {
+  transform: scaleY(-1);
+}

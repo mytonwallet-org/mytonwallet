@@ -27,7 +27,7 @@ struct TokenSendMaxAmountTests {
                 ))),
                 configuration: .init(
                     mode: .send, initialAddress: nil, initialAmount: nil, isMaxAmount: true,
-                    initialTokenSlug: TONCOIN_SLUG, jettonAddress: nil, initialComment: "",
+                    initialTokenId: TONCOIN_TOKEN_ID, jettonAddress: nil, initialComment: "",
                     binaryPayload: nil, stateInit: nil
                 ),
                 flow: TokenSendFlow(api: .init(
@@ -40,7 +40,7 @@ struct TokenSendMaxAmountTests {
         defer { model.draft.pause() }
         #expect(model.amount == nil)
 
-        balances.replaceAll(byChain: [.ton: [TONCOIN_SLUG: 5_000_000_000]])
+        balances.replaceAll(byChain: [.ton: [TONCOIN_TOKEN_ID: 5_000_000_000]])
 
         let deadline = ContinuousClock.now + .seconds(3)
         while model.amount != 5_000_000_000 {

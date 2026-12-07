@@ -172,7 +172,7 @@ struct LinkDomainValidatedDraft: Sendable {
 
     var isInsufficientBalance: Bool {
         guard let realFee = draft.displayed?.realFee else { return false }
-        let tonBalance = $account.balances[TONCOIN_SLUG] ?? 0
+        let tonBalance = $account.balances[TONCOIN_TOKEN_ID] ?? 0
         return tonBalance < realFee
     }
 

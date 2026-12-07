@@ -7,13 +7,13 @@ import type { DropdownItem } from '../ui/Dropdown';
 
 import {
   IS_GRAM_WALLET,
-  IS_PERPS_ENABLED,
   SHOULD_CLEANUP_LEGACY_AUTH,
 } from '../../config';
 import { CAN_DOWNLOAD_LOGS, exportLogs } from '../../global/helpers/logsExport';
 import {
   selectCurrentAccountId,
   selectDeveloperSettingsOverrides,
+  selectIsFuturesEnabled,
   selectIsMultichainAccount,
   selectSeasonalThemeOverride,
 } from '../../global/selectors';
@@ -49,10 +49,13 @@ interface StateProps {
   canViewAllWalletVersions: boolean;
   authTypes?: AuthType[];
   seasonalThemeOverride?: DeveloperSettingsOverrides['seasonalTheme'];
+  isFuturesEnabled: boolean;
   isGramDiamondEnabled?: true;
+  perpsRegionAccessOverride?: DeveloperSettingsOverrides['perpsRegionAccess'];
 }
 
 type SeasonalThemeOverrideOption = NonNullable<DeveloperSettingsOverrides['seasonalTheme']> | 'default';
+type PerpsRegionAccessOverrideOption = NonNullable<DeveloperSettingsOverrides['perpsRegionAccess']> | 'default';
 
 const NETWORK_OPTIONS: DropdownItem<ApiNetwork>[] = [{
   value: 'mainnet',
@@ -76,6 +79,20 @@ const SEASONAL_THEME_OVERRIDE_OPTIONS: DropdownItem<SeasonalThemeOverrideOption>
   name: 'Valentine',
 }];
 
+const PERPS_REGION_ACCESS_OVERRIDE_OPTIONS: DropdownItem<PerpsRegionAccessOverrideOption>[] = [{
+  value: 'default',
+  name: 'Auto',
+}, {
+  value: 'available',
+  name: 'available',
+}, {
+  value: 'close_only',
+  name: 'close_only',
+}, {
+  value: 'restricted',
+  name: 'restricted',
+}];
+
 function SettingsDeveloperOptions({
   isOpen,
   isTestnet,
@@ -89,7 +106,9 @@ function SettingsDeveloperOptions({
   canViewAllWalletVersions,
   authTypes,
   seasonalThemeOverride,
+  isFuturesEnabled,
   isGramDiamondEnabled,
+  perpsRegionAccessOverride,
 }: OwnProps & StateProps) {
   const {
     startChangingNetwork,
@@ -132,6 +151,13 @@ function SettingsDeveloperOptions({
   const handleSeasonalThemeOverrideChange = useLastCallback((newValue: SeasonalThemeOverrideOption) => {
     setDeveloperSettingsOverride({
       key: 'seasonalTheme',
+      value: newValue === 'default' ? undefined : newValue,
+    });
+  });
+
+  const handlePerpsRegionAccessOverrideChange = useLastCallback((newValue: PerpsRegionAccessOverrideOption) => {
+    setDeveloperSettingsOverride({
+      key: 'perpsRegionAccess',
       value: newValue === 'default' ? undefined : newValue,
     });
   });
@@ -184,7 +210,7 @@ function SettingsDeveloperOptions({
             <i className={buildClassName(styles.iconChevronRight, 'icon-plus')} aria-hidden />
           </div>
 
-          {IS_PERPS_ENABLED && (
+          {isFuturesEnabled && (
             <div className={buildClassName(styles.item, styles.item_small)} onClick={openPerpsLab}>
               <span className={styles.itemTitle}>Perps Lab</span>
 
@@ -235,6 +261,18 @@ function SettingsDeveloperOptions({
             className={buildClassName(styles.item, styles.item_small)}
             onChange={handleSeasonalThemeOverrideChange}
           />
+
+          {isFuturesEnabled && (
+            <Dropdown
+              label="Futures Region Override"
+              items={PERPS_REGION_ACCESS_OVERRIDE_OPTIONS}
+              selectedValue={perpsRegionAccessOverride ?? 'default'}
+              theme="light"
+              arrow="chevron"
+              className={buildClassName(styles.item, styles.item_small)}
+              onChange={handlePerpsRegionAccessOverrideChange}
+            />
+          )}
 
           {!IS_GRAM_WALLET && (
             <div className={buildClassName(styles.item, styles.item_small)} onClick={handleGramDiamondToggle}>
@@ -297,7 +335,7 @@ function SettingsDeveloperOptions({
           {lang('Close')}
         </Button>
       </Modal>
-      {IS_PERPS_ENABLED && <PerpsLabModal isOpen={isPerpsLabOpen} onClose={closePerpsLab} />}
+      {isFuturesEnabled && <PerpsLabModal isOpen={isPerpsLabOpen} onClose={closePerpsLab} />}
     </>
   );
 }
@@ -306,6 +344,7 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
   const currentAccountId = selectCurrentAccountId(global);
   const accountsById = global.accounts?.byId;
   const canViewAllWalletVersions = !selectIsMultichainAccount(global, currentAccountId!);
+  const overrides = selectDeveloperSettingsOverrides(global);
 
   return {
     currentAccountId,
@@ -313,6 +352,8 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
     canViewAllWalletVersions,
     authTypes: global.authTypes,
     seasonalThemeOverride: selectSeasonalThemeOverride(global),
-    isGramDiamondEnabled: selectDeveloperSettingsOverrides(global)?.isGramDiamondEnabled,
+    isFuturesEnabled: selectIsFuturesEnabled(global),
+    isGramDiamondEnabled: overrides?.isGramDiamondEnabled,
+    perpsRegionAccessOverride: overrides?.perpsRegionAccess,
   };
 })(SettingsDeveloperOptions));

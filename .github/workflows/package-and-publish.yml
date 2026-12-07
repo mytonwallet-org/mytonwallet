@@ -7,6 +7,9 @@
 # Jobs in this workflow will skip the "publish" step when `PUBLISH_REPO` is not set.
 
 name: Package and publish
+# The cadence gate reads what a failed run was asked for from here, as nothing else in a run
+# records its inputs. An empty name leaves every other run the title GitHub gives it.
+run-name: "${{ github.event.inputs.cadence == 'true' && format('Cadence build: android {0}, ios {1}', inputs.android_variant, inputs.ios_variant) || '' }}"
 
 on:
   workflow_dispatch:
@@ -46,6 +49,11 @@ on:
         required: false
         type: string
         default: ""
+      sign_windows:
+        description: Sign the Windows build outside a release, to rehearse the signing path on a branch
+        required: false
+        type: boolean
+        default: false
   push:
     branches:
       - master
@@ -94,7 +102,7 @@ jobs:
       app-version: ${{ steps.version.outputs.app-version }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 2
 
@@ -304,6 +312,9 @@ jobs:
     runs-on: macos-15
     environment: production
     timeout-minutes: 30
+    env:
+      # The signing hook reads WIN_SIGN, so this job names its flag apart and never signs
+      WIN_INSTALLER_SIGNED: ${{ (vars.PUBLISH_REPO != '' || inputs.sign_windows) && '1' || '' }}
     # The workflow lane is per ref, so two refs at one version could each find no draft and create one.
     # Serialized by version, the later run finds the earlier run's draft and uploads into it.
     concurrency:
@@ -313,7 +324,12 @@ jobs:
       release-id: ${{ steps.draft.outputs.release-id }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # A candidate is built from the tree the public repo gets, from which the store builds come
+      - name: Strip what the public repo does not get
+        if: startsWith(github.ref, 'refs/heads/release/')
+        run: bash dev/stripPublicTree.sh
 
       - name: Prepare the Node environment
         uses: mytonwallet-org/shared-actions/prepare_node@master
@@ -335,9 +351,14 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k actions $KEY_CHAIN
           security find-identity -v -p codesigning $KEY_CHAIN
 
+      # An installed build with a publisher check refuses every unsigned update, and the beta feed is unsigned.
+      - name: Drop the update publisher check from an unsigned build
+        if: env.WIN_INSTALLER_SIGNED != '1'
+        run: yq -i 'del(.win.signtoolOptions.publisherName)' src/electron/config.yml
+
       - name: Get branch name for current workflow run
         id: branch-name
-        uses: tj-actions/branch-names@v7
+        uses: tj-actions/branch-names@6c999acf206f5561e19f46301bb310e9e70d8815 # v7.0.7
 
       # Staging has no publish block in config.yml. Mutate the single canonical config in place (rather
       # than a second file that would duplicate the funds-critical appId/productName) so the generic
@@ -389,11 +410,44 @@ jobs:
 
           echo "release-id=$RELEASE_ID" >> "$GITHUB_OUTPUT"
 
-      - name: Build, package and publish
+      # A rerun at one version reuses the draft, so Windows files of an earlier commit would otherwise stay in it,
+      # and for good if signing fails this time; they go before any upload, while the release is still a draft.
+      - name: Remove the earlier Windows files from the draft release
+        if: env.PUBLISH_REPO != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ steps.draft.outputs.release-id }}
+        run: |
+          set -euo pipefail
+
+          RELEASE=$(curl -sSf -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$PUBLISH_REPO/releases/$RELEASE_ID")
+          if [ "$(jq -r .draft <<< "$RELEASE")" != true ]; then
+            echo "::error::Release $RELEASE_ID was published meanwhile; this run must not change its files"
+            exit 1
+          fi
+          for NAME in "latest.yml" "${{ env.ARTIFACT_NAME_BASE }}-x64.exe.blockmap" "${{ env.ARTIFACT_NAME_BASE }}-x64.exe"; do
+            ASSET_ID=$(jq -r --arg NAME "$NAME" '.assets[] | select(.name == $NAME) | .id' <<< "$RELEASE")
+            if [ -z "$ASSET_ID" ]; then
+              echo "$NAME is not among the release assets - nothing to remove"
+              continue
+            fi
+            curl -sSf -X DELETE -H "Authorization: Bearer $GH_TOKEN" \
+              "https://api.github.com/repos/$PUBLISH_REPO/releases/assets/$ASSET_ID"
+            echo "Removed $NAME"
+          done
+
+      # The web build runs every vite plugin and native rebuild, so it gets no signing secrets
+      - name: Build
         env:
           ELECTRON_TONCENTER_MAINNET_KEY: ${{ secrets.ELECTRON_TONCENTER_MAINNET_KEY }}
           ELECTRON_TONCENTER_TESTNET_KEY: ${{ secrets.ELECTRON_TONCENTER_TESTNET_KEY }}
+          BASE_URL: ${{ vars.BASE_URL }}
+          IS_PREVIEW: ${{ steps.branch-name.outputs.current_branch != 'master' }}
+        run: ENV=${{ env.PUBLISH_REPO == '' && 'staging' || 'production' }} npm run electron:build
 
+      - name: Package and publish
+        env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
@@ -401,55 +455,35 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BASE_URL: ${{ vars.BASE_URL }}
           IS_PREVIEW: ${{ steps.branch-name.outputs.current_branch != 'master' }}
+          PUBLISH: ${{ env.PUBLISH_REPO == '' && 'never' || 'always' }}
         run: |
-          if [ -z "$PUBLISH_REPO" ]; then
-            npm run electron:package:staging
-          else
-            npm run electron:release:production
+          set -euo pipefail
+          if [ "$WIN_INSTALLER_SIGNED" != '1' ]; then
+            npm run electron:pack -- -p "$PUBLISH"
+            exit 0
           fi
 
-      # electron-builder publishes the draft release itself, so the release exists with an UNSIGNED
-      # Windows installer before signing runs. Signing and the feed recompute used to live in
-      # `publish-release`, which is skipped on manual dispatches and on release branches - both
-      # paths left a draft that looked complete and shipped an unsigned exe once a human pressed
-      # Publish (v26.7.0). Delete the installer as soon as it is published instead: a draft that
-      # never carries an unsigned exe cannot become a release with one, no matter which path
-      # reaches the publish button. `electron-publish-windows` puts the signed one back.
-      - name: Remove the unsigned Windows installer from the draft release
-        if: env.PUBLISH_REPO != ''
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_ID: ${{ steps.draft.outputs.release-id }}
-        run: |
-          set -e
-
-          for NAME in "${{ env.ARTIFACT_NAME_BASE }}-x64.exe" "${{ env.ARTIFACT_NAME_BASE }}-x64.exe.blockmap"; do
-            ASSET_ID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" \
-              "https://api.github.com/repos/$PUBLISH_REPO/releases/$RELEASE_ID/assets" \
-              | jq -r --arg NAME "$NAME" '.[] | select(.name == $NAME) | .id')
-
-            if [ -z "$ASSET_ID" ] || [ "$ASSET_ID" = "null" ]; then
-              echo "$NAME is not among the release assets - nothing to remove"
-              continue
-            fi
-
-            curl -sf -X DELETE -H "Authorization: Bearer $GH_TOKEN" \
-              "https://api.github.com/repos/$PUBLISH_REPO/releases/assets/$ASSET_ID"
-            echo "Removed unsigned $NAME"
-          done
+          # This job runs every npm package of the app, so it never sees the signing key and publishes no
+          # Windows file. The nsis target still runs, being what writes resources/app-update.yml into
+          # win-unpacked; electron-package-windows signs that directory and builds the installer again.
+          rm -rf dist-electron
+          npx --no-install electron-builder build --win --config src/electron/config.yml -p never
+          npx --no-install electron-builder build --mac --linux --config src/electron/config.yml -p "$PUBLISH"
+          # The installer build adds a signed one back, and the signing job refuses any exe but the app's
+          rm -f dist-electron/win-unpacked/resources/elevate.exe
 
       # The mac dmgs are globbed by name here and re-globbed as `mac-*-dmg` by the beta publish job. The
       # `*` matches both the production fixed name (MyWallet-x64.dmg) and the staging versioned one
       # (MyWallet-<version>-x64.dmg); the default productName "My Wallet" has a space and would not.
       - name: Upload macOS x64 artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: mac-x64-dmg
           path: dist-electron/MyWallet-*x64.dmg
           if-no-files-found: error
 
       - name: Upload macOS arm64 artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: mac-arm64-dmg
           path: dist-electron/MyWallet-*arm64.dmg
@@ -457,7 +491,7 @@ jobs:
 
       - name: Upload mac feed for beta publish
         if: env.PUBLISH_REPO == ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: mac-feed
           path: |
@@ -467,70 +501,181 @@ jobs:
           if-no-files-found: error
 
       - name: Upload Linux artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ env.ARTIFACT_NAME_BASE }}-x86_64.AppImage
           path: dist-electron/${{ env.ARTIFACT_NAME_BASE }}-x86_64.AppImage
           if-no-files-found: error
 
       - name: Upload Windows x64 artifact (unsigned)
-        uses: actions/upload-artifact@v4
+        if: env.WIN_INSTALLER_SIGNED != '1'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ env.ARTIFACT_NAME_BASE }}-x64-unsigned.exe
           path: dist-electron/${{ env.ARTIFACT_NAME_BASE }}-x64.exe
           if-no-files-found: error
 
-  electron-sign-for-windows:
-    name: Sign and re-publish Windows package
+      - name: Upload unpacked Windows app for signing
+        if: env.WIN_INSTALLER_SIGNED == '1'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-x64-unpacked
+          path: dist-electron/win-unpacked
+          if-no-files-found: error
+          retention-days: ${{ vars.PUBLISH_REPO && 90 || 7 }}
+
+  # The only job holding the DigiCert key: no app package, no action outside `actions/`, and this commit's own
+  # config, since one taken from the artifact could name code to run. `production` resolves SM_* and gates branches.
+  electron-package-windows:
+    name: Sign and package Windows
     needs: electron-release
-    runs-on: windows-latest
+    if: vars.PUBLISH_REPO != '' || inputs.sign_windows
+    runs-on: macos-15
     environment: production
-    timeout-minutes: 10
-    if: vars.PUBLISH_REPO != ''
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
     env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      WIN_SIGN: '1'
     steps:
-      - name: Install DigiCert Client tools
-        uses: digicert/ssm-code-signing@v1.0.1
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
-      - name: Setup certificate
-        shell: bash
-        run: echo "${{ secrets.SM_CLIENT_CERT_FILE_B64 }}" | base64 --decode > /d/Certificate_pkcs12.p12
+      # A candidate is built from the tree the public repo gets, from which the store builds come
+      - name: Strip what the public repo does not get
+        if: startsWith(github.ref, 'refs/heads/release/')
+        run: bash dev/stripPublicTree.sh
 
-      - name: Set environment variables
-        id: variables
-        shell: bash
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ vars.NODE_VERSION }}
+
+      - name: Install electron-builder
+        run: npm ci --prefix dev/electron-win-package --ignore-scripts --no-audit --no-fund
+
+      - name: Set up Java for Windows signing
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          java-version: "21"
+          distribution: "temurin"
+
+      - name: Download unpacked Windows app
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: windows-x64-unpacked
+          path: dist-electron/win-unpacked
+
+      # The feed electron-release baked into app-update.yml, so latest.yml is written for the same one
+      - name: Point staging electron-builder at the beta feed
+        if: env.PUBLISH_REPO == ''
         run: |
-          echo "version=${GITHUB_REF#refs/tags/v}" >> $GITHUB_OUTPUT
-          echo "FILE_NAME_X64=${{ env.ARTIFACT_NAME_BASE }}-x64.exe" >> "$GITHUB_ENV"
-          echo "SM_HOST=${{ secrets.SM_HOST }}" >> "$GITHUB_ENV"
-          echo "SM_API_KEY=${{ secrets.SM_API_KEY }}" >> "$GITHUB_ENV"
-          echo "SM_CLIENT_CERT_FILE=D:\\Certificate_pkcs12.p12" >> "$GITHUB_ENV"
-          echo "SM_CLIENT_CERT_PASSWORD=${{ secrets.SM_CLIENT_CERT_PASSWORD }}" >> "$GITHUB_ENV"
-          echo "C:\Program Files (x86)\Windows Kits\10\App Certification Kit" >> $GITHUB_PATH
-          echo "C:\Program Files (x86)\Microsoft SDKs\Windows\v10.0A\bin\NETFX 4.8 Tools" >> $GITHUB_PATH
-          echo "C:\Program Files\DigiCert\DigiCert One Signing Manager Tools" >> $GITHUB_PATH
+          yq -i '.publish = {"provider":"generic","url":"https://s3.mywallet.io/public/desktop-beta"}' src/electron/config.yml
 
+      # jsign is the DigiCert KeyLocker client that runs off Windows; the key and secrets are the ones smctl used
+      - name: Prepare Windows signing
+        env:
+          SM_CLIENT_CERT_FILE_B64: ${{ secrets.SM_CLIENT_CERT_FILE_B64 }}
+          SM_HOST: ${{ secrets.SM_HOST }}
+          SM_API_KEY: ${{ secrets.SM_API_KEY }}
+          SM_CLIENT_CERT_PASSWORD: ${{ secrets.SM_CLIENT_CERT_PASSWORD }}
+          NODE_PATH: ${{ github.workspace }}/dev/electron-win-package/node_modules
+        run: |
+          set -euo pipefail
+          JSIGN_JAR="$RUNNER_TEMP/jsign-7.6.jar"
+          curl -sSfL -o "$JSIGN_JAR" https://github.com/ebourg/jsign/releases/download/7.6/jsign-7.6.jar
+          echo "6cf58aa080e7ff82656f320cff8d4a3bff30408df8766806dcba3740dd839fa5  $JSIGN_JAR" | shasum -a 256 -c -
+          export SM_CLIENT_CERT_FILE="$RUNNER_TEMP/sm-client.p12"
+          echo "$SM_CLIENT_CERT_FILE_B64" | base64 --decode > "$SM_CLIENT_CERT_FILE"
+          {
+            echo "JSIGN_JAR=$JSIGN_JAR"
+            echo "SM_CLIENT_CERT_FILE=$SM_CLIENT_CERT_FILE"
+          } >> "$GITHUB_ENV"
+          node dev/digicertSigningCertificate.mjs src/electron/config.yml
+
+      # --prepackaged skips the step that signs the app directory, so the app executable is signed
+      # here; electron-builder still signs elevate.exe, the uninstaller and the installer itself.
+      - name: Sign the app executable
+        env:
+          SM_HOST: ${{ secrets.SM_HOST }}
+          SM_API_KEY: ${{ secrets.SM_API_KEY }}
+          SM_CLIENT_CERT_PASSWORD: ${{ secrets.SM_CLIENT_CERT_PASSWORD }}
+        run: node dev/electronWinSignDir.cjs dist-electron/win-unpacked
+
+      - name: Build and sign the installer
+        env:
+          SM_HOST: ${{ secrets.SM_HOST }}
+          SM_API_KEY: ${{ secrets.SM_API_KEY }}
+          SM_CLIENT_CERT_PASSWORD: ${{ secrets.SM_CLIENT_CERT_PASSWORD }}
+        run: >-
+          node dev/electron-win-package/node_modules/electron-builder/cli.js build
+          --projectDir . --config src/electron/config.yml
+          --win nsis --x64 --prepackaged dist-electron/win-unpacked -p never
+
+      - name: Upload signed Windows x64 artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ env.ARTIFACT_NAME_BASE }}-x64.exe
+          path: dist-electron/${{ env.ARTIFACT_NAME_BASE }}-x64.exe
+          if-no-files-found: error
+
+      - name: Upload Windows feed
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-x64-feed
+          path: |
+            dist-electron/latest.yml
+            dist-electron/${{ env.ARTIFACT_NAME_BASE }}-x64.exe.blockmap
+          if-no-files-found: error
+
+  # electron-package-windows signs (the job id stays for the jobs that need it), so this checks on Windows
+  # what an installed client checks: every executable passes NsisUpdater's match against app-update.yml.
+  electron-sign-for-windows:
+    name: Verify Windows package signatures
+    needs: electron-package-windows
+    runs-on: windows-latest
+    timeout-minutes: 10
+    if: vars.PUBLISH_REPO != '' || inputs.sign_windows
+    steps:
+      # Checkout cleans the workspace, so it goes before the download that lands there
+      - name: Checkout the verification script
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: |
+            package.json
+            dev/verifyWinUpdateSignature.cjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      # This job uploads nothing, so the npm package its check installs cannot alter the bytes that get published
       - name: Download Windows x64 package
         id: download-x64
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: ${{ env.ARTIFACT_NAME_BASE }}-x64-unsigned.exe
+          name: ${{ env.ARTIFACT_NAME_BASE }}-x64.exe
 
-      - name: Sign Windows packages
+      - name: Check signatures and the update publisher
+        shell: pwsh
         env:
-          KEYPAIR_ALIAS: ${{ secrets.KEYPAIR_ALIAS }}
-
-          FILE_PATH_X64: ${{ steps.download-x64.outputs.download-path }}
-        shell: cmd
+          INSTALLER: ${{ steps.download-x64.outputs.download-path }}/${{ env.ARTIFACT_NAME_BASE }}-x64.exe
         run: |
-          smctl.exe sign --keypair-alias=%KEYPAIR_ALIAS% --input "%FILE_PATH_X64%\%FILE_NAME_X64%"
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $updaterVersion = node -p "require('./package.json').devDependencies['electron-updater']"
+          $updaterPrefix = Join-Path $env:RUNNER_TEMP 'updater'
+          npm install --prefix $updaterPrefix --no-save --no-audit --no-fund --ignore-scripts "electron-updater@$updaterVersion"
 
-      - name: Upload signed x64 artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ env.FILE_NAME_X64 }}
-          path: ${{ steps.download-x64.outputs.download-path }}/${{ env.FILE_NAME_X64 }}
+          $installerDir = Join-Path $env:RUNNER_TEMP 'installer'
+          $appDir = Join-Path $env:RUNNER_TEMP 'app'
+          7z x -y "-o$installerDir" $env:INSTALLER | Out-Null
+          $payload = Get-ChildItem -Recurse -LiteralPath $installerDir -Filter 'app-64.7z' | Select-Object -First 1
+          if (-not $payload) { throw 'The installer carries no app-64.7z' }
+          7z x -y "-o$appDir" $payload.FullName | Out-Null
+
+          node dev/verifyWinUpdateSignature.cjs (Join-Path $updaterPrefix 'node_modules/electron-updater') $env:INSTALLER $installerDir $appDir
 
   electron-beta-publish:
     name: Publish beta desktop feed
@@ -561,18 +706,18 @@ jobs:
       id-token: write
     steps:
       - name: Download mac feed
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: mac-feed
           path: feed
       - name: Download mac DMGs
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: mac-*-dmg
           path: feed
           merge-multiple: true
       - name: Authenticate to AWS
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
         with:
           role-to-assume: arn:aws:iam::990678687129:role/gha-public-assets-desktop-beta
           aws-region: eu-central-1
@@ -669,6 +814,7 @@ jobs:
     timeout-minutes: 15
     needs:
       - electron-release
+      - electron-package-windows
       - electron-sign-for-windows
     if: vars.PUBLISH_REPO != ''
     env:
@@ -681,31 +827,41 @@ jobs:
 
       - name: Download signed Windows x64 package
         id: dl_win_x64
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ${{ env.ARTIFACT_NAME_BASE }}-x64.exe
+
+      - name: Download Windows feed
+        id: dl_win_feed
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: windows-x64-feed
 
       - name: Publish the signed installer and its feed
         env:
           FILE_PATH_X64: ${{ steps.dl_win_x64.outputs.download-path }}
+          FEED_PATH: ${{ steps.dl_win_feed.outputs.download-path }}
         run: |
-          set -e
+          set -euo pipefail
+
+          remove () {
+            ASSET_ID=$(curl -sSf -H "Authorization: Bearer $GH_TOKEN" \
+              "https://api.github.com/repos/$PUBLISH_REPO/releases/$RELEASE_ID/assets?per_page=100" \
+              | jq -r --arg NAME "$1" '.[] | select(.name == $NAME) | .id')
+
+            if [ "$ASSET_ID" != "null" ] && [ -n "$ASSET_ID" ]; then
+              curl -sSf -X DELETE -H "Authorization: Bearer $GH_TOKEN" \
+                "https://api.github.com/repos/$PUBLISH_REPO/releases/assets/$ASSET_ID"
+            fi
+          }
 
           upload () {
             local FILE_PATH="$1"
             local FILE_NAME="$2"
             local PUBLISH_FILE_NAME="${FILE_NAME// /-}"
 
-            ASSET_ID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" \
-              "https://api.github.com/repos/$PUBLISH_REPO/releases/$RELEASE_ID/assets" \
-              | jq -r --arg PUBLISH_FILE_NAME "$PUBLISH_FILE_NAME" '.[] | select(.name == $PUBLISH_FILE_NAME) | .id')
-
-            if [ "$ASSET_ID" != "null" ] && [ -n "$ASSET_ID" ]; then
-              curl -X DELETE -H "Authorization: Bearer $GH_TOKEN" \
-                "https://api.github.com/repos/$PUBLISH_REPO/releases/assets/$ASSET_ID"
-            fi
-
-            curl -X POST -H "Authorization: Bearer $GH_TOKEN" \
+            remove "$PUBLISH_FILE_NAME"
+            curl -sSf -o /dev/null -X POST -H "Authorization: Bearer $GH_TOKEN" \
               -H "Content-Type: application/octet-stream" \
               --data-binary "@$FILE_PATH/$FILE_NAME" \
               "https://uploads.github.com/repos/$PUBLISH_REPO/releases/$RELEASE_ID/assets?name=$PUBLISH_FILE_NAME"
@@ -713,39 +869,21 @@ jobs:
             echo "Uploaded $FILE_NAME"
           }
 
-          upload "$FILE_PATH_X64" "$WINDOWS_X64_FILE_NAME"
-
-          # electron-builder published latest.yml before the exe was signed, so the feed still
-          # describes the unsigned bytes and electron-updater rejects the download on sha512
-          # mismatch. Recompute the metadata from the signed exe with the same tool
-          # electron-builder uses and republish the feed together with its blockmap.
-          npm install --no-save --no-audit --no-fund app-builder-bin@5.0.0-alpha.12
-          APP_BUILDER=node_modules/app-builder-bin/linux/x64/app-builder
-
-          YML_ASSET_ID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" \
-            "https://api.github.com/repos/$PUBLISH_REPO/releases/$RELEASE_ID/assets" \
-            | jq -r '.[] | select(.name == "latest.yml") | .id')
-          curl -sL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
-            "https://api.github.com/repos/$PUBLISH_REPO/releases/assets/$YML_ASSET_ID" -o latest.yml
-
-          BLOCKMAP_NAME="${WINDOWS_X64_FILE_NAME// /-}.blockmap"
-          META=$("$APP_BUILDER" blockmap --input "$FILE_PATH_X64/$WINDOWS_X64_FILE_NAME" --output "$BLOCKMAP_NAME")
-          NEW_SHA512=$(echo "$META" | jq -r '.sha512')
-          NEW_SIZE=$(echo "$META" | jq -r '.size')
-          OLD_SHA512=$(grep -m1 'sha512:' latest.yml | awk '{print $2}')
-          OLD_SIZE=$(grep -m1 'size:' latest.yml | awk '{print $2}')
-
-          if [ -z "$OLD_SHA512" ] || [ -z "$OLD_SIZE" ]; then
-            echo "latest.yml carries no sha512/size - refusing to publish an inconsistent feed"
+          # A rerun of the signing jobs skips electron-release, so the draft check there does not cover this job
+          DRAFT=$(curl -sSf -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$PUBLISH_REPO/releases/$RELEASE_ID" | jq -r .draft)
+          if [ "$DRAFT" != true ]; then
+            echo "::error::Release $RELEASE_ID was published meanwhile; this run must not change its files"
             exit 1
           fi
 
-          # base64 uses only [A-Za-z0-9+/=], so "|" is a safe sed delimiter and the
-          # replacement cannot contain "&" or "\".
-          sed -i "s|$OLD_SHA512|$NEW_SHA512|g; s|size: $OLD_SIZE|size: $NEW_SIZE|" latest.yml
+          # A feed left over from an earlier run names the hash of an installer this run replaces
+          remove "latest.yml"
 
-          upload "." "latest.yml"
-          upload "." "$BLOCKMAP_NAME"
+          # electron-builder wrote the feed from the signed installer, so it publishes as it is
+          upload "$FILE_PATH_X64" "$WINDOWS_X64_FILE_NAME"
+          upload "$FEED_PATH" "$WINDOWS_X64_FILE_NAME.blockmap"
+          upload "$FEED_PATH" "latest.yml"
 
   extensions-package:
     name: Build and package extensions
@@ -756,12 +894,25 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # A candidate is built from the tree the public repo gets, from which the store builds come
+      - name: Strip what the public repo does not get
+        if: startsWith(github.ref, 'refs/heads/release/')
+        run: bash dev/stripPublicTree.sh
 
       - name: Prepare the Node environment
         uses: mytonwallet-org/shared-actions/prepare_node@master
         with:
           node-version: ${{ vars.NODE_VERSION }}
+
+      - name: Load the production Chromium listing
+        if: github.repository == 'mytonwallet-org/mytonwallet' && github.ref == 'refs/heads/master' && env.PUBLISH_REPO != ''
+        uses: ./.github/actions/store-listings
+        with:
+          platform: chromium
+          variant: mytonwallet
+          ssh-key: ${{ secrets.STORE_LISTINGS_READ_KEY }}
 
       - name: Build and package
         run: |
@@ -772,14 +923,23 @@ jobs:
             BUILD_ENV_FILE=.env npm run extension-firefox:package:staging
           else
             npm run extension-chrome:package:production
+            if [[ -n "${STORE_LISTING_PATH:-}" ]]; then
+              python3 deploy/chromiumListing.py "$STORE_LISTING_PATH" "${ARTIFACT_NAME_BASE}-chrome.zip"
+            fi
             BUILD_ENV_FILE=.env npm run extension-firefox:package:production
           fi
+
+      # The tool is installed outside the checkout: the AMO source archive would pack a nested `node_modules`
+      - name: Install the Firefox validator
+        run: |
+          cp -R deploy/publish-tools/addons-linter "$RUNNER_TEMP/addons-linter-tool"
+          npm ci --prefix "$RUNNER_TEMP/addons-linter-tool" --ignore-scripts --no-audit --no-fund
 
       - name: Validate the Firefox package
         # AMO runs this same validator on submit and refuses to sign a package it reports an error
         # for, so without this step a rejected build is only discovered by the publish job, after
         # the release has been cut and every other store already has it.
-        run: npx --yes addons-linter@10 "${{ env.ARTIFACT_NAME_BASE }}-firefox.zip"
+        run: '"$RUNNER_TEMP/addons-linter-tool/node_modules/.bin/addons-linter" "${{ env.ARTIFACT_NAME_BASE }}-firefox.zip"'
 
       - name: Pack the Firefox sources and build facts
         run: |
@@ -793,20 +953,23 @@ jobs:
         run: bash deploy/firefox_verify_sources.sh MyWallet-firefox-sources.tgz "${{ env.ARTIFACT_NAME_BASE }}-firefox.zip"
 
       - name: Upload Chrome extension artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
+          retention-days: ${{ vars.PUBLISH_REPO && 90 || 7 }}
           name: ${{ env.ARTIFACT_NAME_BASE }}-chrome.zip
           path: ${{ env.ARTIFACT_NAME_BASE }}-chrome.zip
 
       - name: Upload Firefox extension artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
+          retention-days: ${{ vars.PUBLISH_REPO && 90 || 7 }}
           name: ${{ env.ARTIFACT_NAME_BASE }}-firefox.zip
           path: ${{ env.ARTIFACT_NAME_BASE }}-firefox.zip
 
       - name: Upload Firefox review artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
+          retention-days: ${{ vars.PUBLISH_REPO && 90 || 7 }}
           name: ${{ env.ARTIFACT_NAME_BASE }}-firefox-review
           path: |
             MyWallet-firefox-sources.tgz
@@ -821,7 +984,7 @@ jobs:
     if: vars.PUBLISH_REPO != ''
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Prepare the Node environment
         uses: mytonwallet-org/shared-actions/prepare_node@master
@@ -835,9 +998,14 @@ jobs:
           echo "FIREFOX_FILE_NAME=${{ env.ARTIFACT_NAME_BASE }}-firefox.zip" >> "$GITHUB_ENV"
 
       - name: Download Chrome extension artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ${{ env.CHROME_FILE_NAME }}
+
+      - name: Install the Chrome publish tool
+        run: |
+          cp -R deploy/publish-tools/chrome "$RUNNER_TEMP/chrome-tool"
+          npm ci --prefix "$RUNNER_TEMP/chrome-tool" --ignore-scripts --no-audit --no-fund
 
       - name: Publish to Chrome store
         env:
@@ -845,7 +1013,7 @@ jobs:
           CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
           CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
-        run: npx --yes chrome-webstore-upload-cli@2 upload --auto-publish --source ${{ env.CHROME_FILE_NAME }}
+        run: '"$RUNNER_TEMP/chrome-tool/node_modules/.bin/chrome-webstore-upload" upload --auto-publish --source ${{ env.CHROME_FILE_NAME }}'
 
   firefox-publish:
     name: Publish Firefox extension
@@ -858,7 +1026,7 @@ jobs:
     if: vars.PUBLISH_REPO != '' && vars.FIREFOX_PUBLISH_PAUSED != 'true'
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Prepare the Node environment
         uses: mytonwallet-org/shared-actions/prepare_node@master
@@ -872,12 +1040,12 @@ jobs:
           echo "FIREFOX_FILE_NAME=${{ env.ARTIFACT_NAME_BASE }}-firefox.zip" >> "$GITHUB_ENV"
 
       - name: Download Firefox extension artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ${{ env.FIREFOX_FILE_NAME }}
 
       - name: Download Firefox review artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ${{ env.ARTIFACT_NAME_BASE }}-firefox-review
 
@@ -888,18 +1056,54 @@ jobs:
           FIREFOX_REVIEW_NOTES: ${{ secrets.FIREFOX_REVIEW_NOTES }}
         run: node deploy/firefoxReviewNotes.js > MyWallet-firefox-notes.txt
 
+      - name: Install the Firefox publish tool
+        run: |
+          cp -R deploy/publish-tools/firefox "$RUNNER_TEMP/firefox-tool"
+          npm ci --prefix "$RUNNER_TEMP/firefox-tool" --ignore-scripts --no-audit --no-fund
+
       - name: Publish to Firefox addons
         env:
           WEB_EXT_API_KEY: ${{ secrets.FIREFOX_API_KEY }}
           WEB_EXT_API_SECRET: ${{ secrets.FIREFOX_API_SECRET }}
           FIREFOX_EXTENSION_ID: ${{ vars.FIREFOX_EXTENSION_ID }}
         run: |
-          npm i jsonwebtoken@9 web-ext-submit@7
           UNZIP_DIR=/tmp/${{ env.ARTIFACT_NAME_BASE }}-firefox
           mkdir $UNZIP_DIR
           unzip ${{ env.FIREFOX_FILE_NAME }} -d $UNZIP_DIR
-          npx web-ext-submit --source-dir=$UNZIP_DIR
+          # `web-ext-submit` finds `web-ext` through PATH only: its own lookup calls the removed `npm bin`
+          PATH="$RUNNER_TEMP/firefox-tool/node_modules/.bin:$PATH" web-ext-submit --source-dir=$UNZIP_DIR
           node deploy/firefoxPatchVersion.js
+
+  firefox-listing:
+    name: Update Firefox storefront
+    needs: [firefox-publish, detect-changes]
+    if: github.repository == 'mytonwallet-org/mytonwallet' && github.ref == 'refs/heads/master' && vars.PUBLISH_REPO != ''
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 15
+    concurrency:
+      group: firefox-release-store-mytonwallet
+      queue: max
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/store-listings
+        with:
+          platform: firefox
+          variant: mytonwallet
+          ssh-key: ${{ secrets.STORE_LISTINGS_READ_KEY }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ vars.NODE_VERSION }}
+      - name: Reconcile the public Firefox listing
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.FIREFOX_API_KEY }}
+          WEB_EXT_API_SECRET: ${{ secrets.FIREFOX_API_SECRET }}
+          FIREFOX_EXTENSION_ID: ${{ vars.FIREFOX_EXTENSION_ID }}
+          LISTING_MODE: all
+          LISTING_TARGET: ${{ needs.detect-changes.outputs.app-version }}
+        run: node deploy/firefoxListing.mjs
 
   edge-publish:
     name: Publish Edge extension
@@ -907,10 +1111,10 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     if: vars.PUBLISH_REPO != ''
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Prepare the Node environment
         uses: mytonwallet-org/shared-actions/prepare_node@master
@@ -924,9 +1128,17 @@ jobs:
           echo "CHROME_FILE_NAME=${{ env.ARTIFACT_NAME_BASE }}-chrome.zip" >> "$GITHUB_ENV"
 
       - name: Download Chrome extension artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ${{ env.CHROME_FILE_NAME }}
+
+      - name: Load the production Edge certification notes
+        if: github.repository == 'mytonwallet-org/mytonwallet' && github.ref == 'refs/heads/master' && env.PUBLISH_REPO != ''
+        uses: ./.github/actions/store-listings
+        with:
+          platform: chromium
+          variant: mytonwallet
+          ssh-key: ${{ secrets.STORE_LISTINGS_READ_KEY }}
 
       - name: Publish to Edge store
         env:
@@ -934,8 +1146,11 @@ jobs:
           EDGE_CLIENT_ID: ${{ secrets.EDGE_CLIENT_ID }}
           EDGE_API_KEY: ${{ secrets.EDGE_API_KEY }}
         run: |
-          npm i @plasmohq/edge-addons-api@2.0.0
           export EDGE_FILE_PATH="./$CHROME_FILE_NAME"
+          if [[ -n "${STORE_LISTING_PATH:-}" ]]; then
+            notes="$STORE_LISTING_PATH/edge-review-notes/$(node -p "require('./package.json').version").txt"
+            if [[ -f "$notes" ]]; then export EDGE_NOTES_PATH="$notes"; fi
+          fi
           node deploy/edgePublish.js
 
   calculate-hash:
@@ -950,7 +1165,7 @@ jobs:
     environment: production
     steps:
       - name: Download artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
 
       - name: Calculate sha256 hashes
         run: |
@@ -960,7 +1175,7 @@ jobs:
           sha256sum release/* >${{ env.HASH_FILENAME }}
 
       - name: Upload hash artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ env.HASH_FILENAME }}
           path: ${{ env.HASH_FILENAME }}
@@ -970,6 +1185,9 @@ jobs:
     needs: detect-changes
     runs-on: ubuntu-latest
     environment: production
+    concurrency:
+      group: android-release-${{ vars.PUBLISH_REPO != '' && 'store' || github.run_id }}-${{ matrix.app_variant }}
+      queue: ${{ vars.PUBLISH_REPO != '' && 'max' || 'single' }}
     # A cold Gradle cache pushes the gram variant past 30 minutes, and the cache is only written by
     # setup-gradle's Post step, which a job killed by the cap never reaches - so the cap kept feeding
     # the cold build that made the job slow. The warm variant finishes the same work in 25.
@@ -987,7 +1205,12 @@ jobs:
       RC_NUMBER: ${{ needs.detect-changes.outputs.rc-number }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # A candidate is built from the tree the public repo gets, from which the store builds come
+      - name: Strip what the public repo does not get
+        if: startsWith(github.ref, 'refs/heads/release/')
+        run: bash dev/stripPublicTree.sh
 
       - name: Configure Android variant
         run: |
@@ -1022,7 +1245,7 @@ jobs:
           fi
 
       - name: Use Ruby and install dependencies
-        uses: ruby/setup-ruby@v1
+        uses: ruby/setup-ruby@dded702b094698505298fa97dd589e6cd7f0db38 # v1.347.0
         with:
           ruby-version: 3.2
           bundler-cache: true
@@ -1030,7 +1253,7 @@ jobs:
 
       - name: Set up JDK 21 (release)
         if: env.PUBLISH_REPO != ''
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           java-version: "21"
           distribution: "temurin"
@@ -1038,14 +1261,14 @@ jobs:
 
       - name: Set up JDK 21 (staging)
         if: env.PUBLISH_REPO == ''
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           java-version: "21"
           distribution: "temurin"
 
       - name: Set up Gradle with build cache (staging only)
         if: env.PUBLISH_REPO == ''
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
 
       # The project gives the Gradle daemon a 4 GB heap, and the Kotlin daemon inherits the same
       # setting. R8 and lintVital run inside the Gradle daemon while the Kotlin daemon still holds its
@@ -1071,6 +1294,14 @@ jobs:
         if: env.PUBLISH_REPO == ''
         working-directory: mobile/android
         run: ./gradlew testDebugUnitTest
+
+      - name: Load the private android listing
+        if: github.repository == 'mytonwallet-org/mytonwallet' && env.PUBLISH_REPO != ''
+        uses: ./.github/actions/store-listings
+        with:
+          platform: android
+          variant: ${{ matrix.app_variant }}
+          ssh-key: ${{ secrets.STORE_LISTINGS_READ_KEY }}
 
       - name: Package and publish
         env:
@@ -1101,7 +1332,11 @@ jobs:
           if [ -z "$PUBLISH_REPO" ]; then
             bundle exec fastlane beta
           else
-            bundle exec fastlane release
+            if [ -n "${STORE_LISTING_PATH:-}" ]; then
+              bash "$GITHUB_WORKSPACE/deploy/run_store_listing.sh" release
+            else
+              bundle exec fastlane release
+            fi
           fi
 
       # Fastlane leaves the Gradle and Kotlin daemons resident with their heaps, and the next step
@@ -1140,8 +1375,9 @@ jobs:
           cp "$APK_PATH" "$ANDROID_ARTIFACT_NAME"
 
       - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
+          retention-days: ${{ vars.PUBLISH_REPO && 90 || 7 }}
           name: ${{ env.ANDROID_ARTIFACT_NAME }}
           path: ${{ env.ANDROID_ARTIFACT_NAME }}
 
@@ -1152,15 +1388,15 @@ jobs:
     runs-on: xcode-27
     environment: production
     # The mytonwallet variant takes 30+ minutes on slow runners; v26.7.1 needed 3 attempts against a 30-minute cap
-    timeout-minutes: 45
+    timeout-minutes: ${{ vars.PUBLISH_REPO != '' && 120 || 45 }}
     # A master push arrives here as the dispatch `ios-cadence.yml` sends once its window closes, and
     # a window of zero hands the push path back. Read as text: an unset variable equals any number.
     if: (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/master' && (vars.PUBLISH_REPO != '' || format('window {0}', vars.IOS_BUILD_WINDOW_MINUTES) == 'window 0')) || (startsWith(github.ref, 'refs/heads/release/') && vars.PUBLISH_REPO == '')) && needs.detect-changes.outputs.android-only != 'true' && needs.detect-changes.outputs.ios-variants != '[]'
     # Two runs must never reach App Store Connect with one variant at once, and the cadence lane
     # means the workflow group no longer keeps them apart, so the iOS jobs hold that line themselves.
     concurrency:
-      group: ios-release-${{ github.ref }}-${{ matrix.app_variant }}
-      cancel-in-progress: false
+      group: ios-release-${{ vars.PUBLISH_REPO != '' && 'store' || github.ref }}-${{ matrix.app_variant }}
+      queue: ${{ vars.PUBLISH_REPO != '' && 'max' || 'single' }}
     strategy:
       fail-fast: false
       matrix:
@@ -1171,22 +1407,20 @@ jobs:
       IOS_EXTERNAL_BETA_ENABLED: "true"
       IS_RELEASE_CANDIDATE: ${{ startsWith(github.ref, 'refs/heads/release/') && '1' || '' }}
       RC_NUMBER: ${{ needs.detect-changes.outputs.rc-number }}
-      # Read by gym itself (GYM_DERIVED_DATA_PATH), so the Fastfile carries no CI paths. What is
-      # cached is the resolved Swift packages under it, and the way to make that location stable is
-      # to pin the whole derived data root rather than relocate the checkouts with
-      # -clonedSourcePackagesDirPath: the Crashlytics script phase reaches for
-      # "${BUILD_DIR%/Build/*}/SourcePackages/checkouts/firebase-ios-sdk/Crashlytics/run", so
-      # checkouts living anywhere else make that path vanish and the archive dies in a script phase.
-      # It sits outside mobile/ios because each checkout carries a Package.resolved of its own,
-      # twenty-two of them against the three this repository owns, and the cache key below hashes
-      # that glob - a derived data root inside it would feed the key with its own contents.
+      # Gym and the symbol uploader share the cached Swift package checkout. Keeping
+      # DerivedData outside `mobile/ios` excludes its copies of `Package.resolved` from the cache key.
       GYM_DERIVED_DATA_PATH: ${{ github.workspace }}/.derived-data
       # The versioned alias survives beta/RC bundle renames and avoids selecting 27.2.
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       IOS_REQUIRED_SDK: "27.1"
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # A candidate is built from the tree the public repo gets, from which the store builds come
+      - name: Strip what the public repo does not get
+        if: startsWith(github.ref, 'refs/heads/release/')
+        run: bash dev/stripPublicTree.sh
 
       - name: Verify Xcode 27.1 toolchain
         run: |
@@ -1256,7 +1490,7 @@ jobs:
       - name: Restore resolved Swift packages
         id: spm-cache
         continue-on-error: true
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ github.workspace }}/.derived-data/SourcePackages
           key: ios-spm-xcode27.1-${{ hashFiles('mobile/ios/**/Package.resolved') }}
@@ -1289,13 +1523,13 @@ jobs:
       - name: Save resolved Swift packages
         if: steps.spm-resolve.outcome == 'success' && steps.spm-cache.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ github.workspace }}/.derived-data/SourcePackages
           key: ios-spm-xcode27.1-${{ hashFiles('mobile/ios/**/Package.resolved') }}
 
       - name: Use Ruby and install dependencies
-        uses: ruby/setup-ruby@v1
+        uses: ruby/setup-ruby@dded702b094698505298fa97dd589e6cd7f0db38 # v1.347.0
         with:
           ruby-version: 3.2
           bundler-cache: true
@@ -1408,8 +1642,18 @@ jobs:
           /usr/libexec/PlistBuddy -c 'Print :Name' /tmp/widget_profile.plist
           /usr/libexec/PlistBuddy -c 'Print :Name' /tmp/notification_profile.plist
 
+      - name: Load the private ios listing
+        if: github.repository == 'mytonwallet-org/mytonwallet' && env.PUBLISH_REPO != ''
+        uses: ./.github/actions/store-listings
+        with:
+          platform: ios
+          variant: ${{ matrix.app_variant }}
+          ssh-key: ${{ secrets.STORE_LISTINGS_READ_KEY }}
+
       - name: "iOS: Package and publish"
+        id: package
         env:
+          IOS_DSYM_ZIP: ${{ runner.temp }}/crashlytics/dSYMs.zip
           IOS_AUTH_KEY_BASE64: ${{ secrets.IOS_AUTH_KEY_BASE64 }}
           IOS_GRAM_AUTH_KEY_BASE64: ${{ secrets.IOS_GRAM_AUTH_KEY_BASE64 }}
           IOS_AUTH_KEY_ID: ${{ vars.IOS_AUTH_KEY_ID }}
@@ -1480,12 +1724,26 @@ jobs:
           if [ -z "$PUBLISH_REPO" ]; then
             bundle exec fastlane beta
           else
-            bundle exec fastlane release
+            if [ -n "${STORE_LISTING_PATH:-}" ]; then
+              bash "$GITHUB_WORKSPACE/deploy/run_store_listing.sh" release
+            else
+              bundle exec fastlane release
+            fi
           fi
+
+      - name: Retain iOS dSYMs
+        if: ${{ !cancelled() && steps.package.outputs.symbols-packaged == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ios-dsyms-${{ matrix.app_variant }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/crashlytics/dSYMs.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
 
       - name: Upload the TestFlight distribution handoff
         if: env.PUBLISH_REPO == '' && hashFiles('mobile/ios/App/testflight-upload.ipa') == ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ios-testflight-handoff-${{ matrix.app_variant }}
           path: mobile/ios/App/testflight-handoff.json
@@ -1498,7 +1756,7 @@ jobs:
       # for the Linux upload travels as pending and becomes a handoff only once that upload succeeds.
       - name: Upload the build for the Linux upload job
         if: env.PUBLISH_REPO == '' && hashFiles('mobile/ios/App/testflight-upload.ipa') != ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ios-testflight-pending-${{ matrix.app_variant }}
           path: |
@@ -1516,7 +1774,7 @@ jobs:
     name: Find the builds to anchor
     needs:
       - detect-changes
-      - ios-distribute-plan
+      - ios-testflight-distribute
       - android-release
     # Reads the run whatever its jobs did, because a platform that shipped nothing is a normal
     # outcome here and is recognised by its own evidence rather than by a sibling's state.
@@ -1526,13 +1784,12 @@ jobs:
     outputs:
       keys: ${{ steps.plan.outputs.keys }}
     steps:
-      # An anchor moves for a build that shipped, so iOS is taken from the handoffs this run holds
-      # and Android from the conclusion of its own matrix rows.
+      # An anchor moves for a build that reached its testers, so iOS is taken from its TestFlight
+      # distribution and Android from the conclusion of its own matrix rows.
       - name: List the apps this run accounted for
         id: plan
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
-          IOS_SHIPPED: ${{ needs.ios-distribute-plan.outputs.variants }}
           IOS_ASKED: ${{ needs.detect-changes.outputs.ios-variants }}
           ANDROID_ASKED: ${{ needs.detect-changes.outputs.android-variants }}
           IOS_ONLY: ${{ needs.detect-changes.outputs.ios-only }}
@@ -1543,7 +1800,7 @@ jobs:
             // that would orphan installed data, so only the anchor takes the name we use now.
             const named = (variant) => (variant === 'mytonwallet' ? 'mywallet' : variant);
             const parse = (value) => JSON.parse(value || '[]');
-            const keys = new Set(parse(process.env.IOS_SHIPPED).map((variant) => `ios-${named(variant)}`));
+            const keys = new Set();
             const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
               ...context.repo,
               run_id: context.runId,
@@ -1552,6 +1809,8 @@ jobs:
             for (const job of jobs) {
               const android = /^Release Android app \((.+)\)$/.exec(job.name);
               if (android && job.conclusion === 'success') keys.add(`android-${named(android[1])}`);
+              const ios = /^Distribute iOS build \((.+)\)$/.exec(job.name);
+              if (ios && job.conclusion === 'success') keys.add(`ios-${named(ios[1])}`);
             }
             // A range holding nothing for a platform leaves it nothing to build, and that accounts
             // for those commits as surely as a build would, so its anchor moves with them.
@@ -1583,14 +1842,14 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Checkout the anchor
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           sparse-checkout: dev/cadenceAnchor.mjs
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
       - name: Move the anchor tag
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           ANCHOR_KEY: ${{ matrix.key }}
         with:
@@ -1611,7 +1870,7 @@ jobs:
     steps:
       - name: List the variants that left a build to upload
         id: plan
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           VARIANTS: ${{ needs.detect-changes.outputs.ios-variants }}
         with:
@@ -1651,10 +1910,10 @@ jobs:
       IS_RELEASE_CANDIDATE: ${{ startsWith(github.ref, 'refs/heads/release/') && '1' || '' }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Download the build to upload
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ios-testflight-pending-${{ matrix.app_variant }}
           path: mobile/ios/App
@@ -1667,7 +1926,7 @@ jobs:
         run: bash deploy/configure_ios_variant.sh >> "$GITHUB_ENV"
 
       - name: Use Ruby and install dependencies
-        uses: ruby/setup-ruby@v1
+        uses: ruby/setup-ruby@dded702b094698505298fa97dd589e6cd7f0db38 # v1.347.0
         with:
           ruby-version: 3.2
           bundler-cache: true
@@ -1685,7 +1944,7 @@ jobs:
           gram-issuer-id: ${{ vars.IOS_GRAM_AUTH_KEY_ISSUER_ID }}
 
       - name: Upload the TestFlight distribution handoff
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ios-testflight-handoff-${{ matrix.app_variant }}
           path: mobile/ios/App/testflight-handoff.json
@@ -1710,7 +1969,7 @@ jobs:
       # nothing to upload out of that job's queue, where it would supersede a real handoff.
       - name: List the variants that uploaded a build
         id: plan
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           VARIANTS: ${{ needs.detect-changes.outputs.ios-variants }}
         with:
@@ -1760,12 +2019,12 @@ jobs:
       IS_RELEASE_CANDIDATE: ${{ startsWith(github.ref, 'refs/heads/release/') && '1' || '' }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # Left free to fail loudly: swallowing its errors would turn a broken artifact service or a
       # missing permission into a quiet green job that shipped nothing.
       - name: Download the TestFlight distribution handoff
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ios-testflight-handoff-${{ matrix.app_variant }}
           path: mobile/ios/App
@@ -1778,7 +2037,7 @@ jobs:
         run: bash deploy/configure_ios_variant.sh >> "$GITHUB_ENV"
 
       - name: Use Ruby and install dependencies
-        uses: ruby/setup-ruby@v1
+        uses: ruby/setup-ruby@dded702b094698505298fa97dd589e6cd7f0db38 # v1.347.0
         with:
           ruby-version: 3.2
           bundler-cache: true
@@ -1811,7 +2070,7 @@ jobs:
     steps:
       - name: Download Android packages
         id: download-android
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: "*.apk"
           path: android-release

@@ -32,7 +32,7 @@ import styles from './Dapp.module.scss';
 
 interface StateProps {
   currentDappTransfer: GlobalState['currentDappTransfer'];
-  tokensBySlug: Record<string, ApiToken>;
+  tokensByTokenId: Record<string, ApiToken>;
   isMediaViewerOpen?: boolean;
   isAppLocked?: boolean;
 }
@@ -48,7 +48,7 @@ function DappTransferModal({
     shouldHideTransfers,
     error,
   },
-  tokensBySlug,
+  tokensByTokenId,
   isMediaViewerOpen,
   isAppLocked,
 }: StateProps) {
@@ -79,8 +79,8 @@ function DappTransferModal({
   const { renderingKey, nextKey, updateNextKey } = useModalTransitionKeys(state, isOpen);
 
   const confirmationAssets = useMemo(
-    () => getDappTransferAssets(transactions ?? [], shouldHideTransfers, tokensBySlug),
-    [shouldHideTransfers, tokensBySlug, transactions],
+    () => getDappTransferAssets(transactions ?? [], shouldHideTransfers, tokensByTokenId),
+    [shouldHideTransfers, tokensByTokenId, transactions],
   );
 
   const handleBackClick = useLastCallback(() => {
@@ -142,7 +142,7 @@ function DappTransferModal({
         return (
           <DappTransaction
             transaction={viewTransactionOnIdx !== undefined ? transactions?.[viewTransactionOnIdx] : undefined}
-            tokensBySlug={tokensBySlug}
+            tokensByTokenId={tokensByTokenId}
             isActive={isActive}
             onBack={handleBackClick}
             onClose={closeDappTransfer}
@@ -208,7 +208,7 @@ function DappTransferModal({
 export default memo(withGlobal((global): StateProps => {
   return {
     currentDappTransfer: global.currentDappTransfer,
-    tokensBySlug: global.tokenInfo.bySlug,
+    tokensByTokenId: global.tokenInfo.byTokenId,
     isMediaViewerOpen: Boolean(global.mediaViewer.mediaId),
     isAppLocked: global.isAppLockActive,
   };

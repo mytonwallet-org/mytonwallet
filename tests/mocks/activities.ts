@@ -4,12 +4,12 @@ import { MYCOIN_MAINNET, TON_USDT_MAINNET, TONCOIN, TRC20_USDT_MAINNET, TRX } fr
 import { buildTxId } from '../../src/util/activities';
 import { random, randomBase64, sample } from '../../src/util/random';
 
-const slugs = [
-  TONCOIN.slug,
-  TRX.slug,
-  MYCOIN_MAINNET.slug,
-  TON_USDT_MAINNET.slug,
-  TRC20_USDT_MAINNET.slug,
+const tokenIds = [
+  TONCOIN.tokenId,
+  TRX.tokenId,
+  MYCOIN_MAINNET.tokenId,
+  TON_USDT_MAINNET.tokenId,
+  TRC20_USDT_MAINNET.tokenId,
 ];
 
 export function makeMockTransactionActivity(partial: Partial<ApiTransactionActivity> = {}): ApiTransactionActivity {
@@ -26,16 +26,16 @@ export function makeMockTransactionActivity(partial: Partial<ApiTransactionActiv
     isIncoming,
     normalizedAddress: randomBase64(36),
     amount: BigInt((isIncoming ? -1 : 1) * random(1e7, 1e10)),
-    slug: sample(slugs),
+    tokenId: sample(tokenIds),
     status: 'completed',
     ...partial,
   };
 }
 
 export function makeMockSwapActivity(partial: Partial<ApiSwapActivity> = {}): ApiSwapActivity {
-  const from = sample(slugs);
-  let to = sample(slugs);
-  while (to === from) to = sample(slugs);
+  const from = sample(tokenIds);
+  let to = sample(tokenIds);
+  while (to === from) to = sample(tokenIds);
 
   return {
     kind: 'swap',

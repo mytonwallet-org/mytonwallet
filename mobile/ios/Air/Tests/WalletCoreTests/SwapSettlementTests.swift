@@ -16,7 +16,7 @@ struct SwapSettlementTests {
         var settledPayload = makePayload(provider: provider, status: "completed")
         settledPayload["toAmount"] = "0.975"
         if provider == "lifi" {
-            settledPayload["to"] = "base-0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
+            settledPayload["to"] = "base:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
             settledPayload["lifi"] = ["quotedTo": "arbitrum:native", "quotedToAmount": "2", "outcome": "partial"]
         } else {
             settledPayload["layerzero"] = ["quoteId": "quote", "status": "SUCCEEDED"]
@@ -48,7 +48,7 @@ struct SwapSettlementTests {
         let state = await store.getAccountState(accountId)
         let expected = isPollingResponse ? settled : pending
         #expect(state.byId?[pending.id] == expected)
-        #expect(state.idsBySlug?[expected.swap!.to] == [pending.id])
+        #expect(state.idsByTokenId?[expected.swap!.to] == [pending.id])
         #expect(state.byId?[source.id] == incomingSource)
         #expect(state.idsMain == [pending.id])
     }
@@ -81,7 +81,7 @@ struct SwapSettlementTests {
     func `stale LI FI history preserves the settled asset amount and outcome`(outcome: String) throws {
         let status = outcome == "refunded" ? "failed" : "completed"
         var settledPayload = makePayload(provider: "lifi", status: status)
-        settledPayload["to"] = "base-0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
+        settledPayload["to"] = "base:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
         settledPayload["toAmount"] = "0.975"
         var settlement = try #require(settledPayload["lifi"] as? [String: Any])
         settlement["outcome"] = outcome

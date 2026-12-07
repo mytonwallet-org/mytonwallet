@@ -19,7 +19,7 @@
   "include": [
     "src", "tests", "plugins", "vite.config.ts", "vite-electron.config.ts",
     "vite-multisend.config.ts", "vite-portfolio.config.ts", "vite-air.config.ts",
-    "vite-push.config.ts", "vite-mfa.config.ts", "eslint.config.mjs", ".fantasticonrc.js", "svgo.config.mjs"
+    "vite-push.config.ts", "vite-mfa.config.ts", "vite-headless.config.ts", "eslint.config.mjs", ".fantasticonrc.js", "svgo.config.mjs"
   ],
-  "exclude": ["trash"]
+  "exclude": ["trash", "tests/maestro", "tests/scripts"]
 }

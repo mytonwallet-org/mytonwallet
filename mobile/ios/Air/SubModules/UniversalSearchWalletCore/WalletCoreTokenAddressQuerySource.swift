@@ -100,7 +100,7 @@ public struct WalletCoreTokenAddressQuerySource: UniversalSearchQuerySource {
                     return
                 }
 
-                var discoveredBySlug: [String: ApiToken] = [:]
+                var discoveredByTokenId: [String: ApiToken] = [:]
                 await withTaskGroup(of: ApiToken?.self) { group in
                     for chain in chains {
                         group.addTask {
@@ -130,8 +130,8 @@ public struct WalletCoreTokenAddressQuerySource: UniversalSearchQuerySource {
                             break
                         }
                         guard let token else { continue }
-                        discoveredBySlug[token.slug] = token
-                        let tokens = discoveredBySlug.values.sorted { $0.slug < $1.slug }
+                        discoveredByTokenId[token.tokenId] = token
+                        let tokens = discoveredByTokenId.values.sorted { $0.tokenId < $1.tokenId }
                         await registry.store(tokens: tokens, accountID: input.accountID)
                         continuation.yield(snapshot(
                             tokens: tokens,
@@ -195,8 +195,8 @@ public struct WalletCoreTokenAddressQuerySource: UniversalSearchQuerySource {
             return nil
         }
         var tokens = TokenStore.tokens
-        for token in TokenStore.swapAssets ?? [] where tokens[token.slug] == nil {
-            tokens[token.slug] = token
+        for token in TokenStore.swapAssets ?? [] where tokens[token.tokenId] == nil {
+            tokens[token.tokenId] = token
         }
         return WalletCoreTokenAddressSearchInput(
             accountID: accountID,

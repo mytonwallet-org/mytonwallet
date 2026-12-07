@@ -1,0 +1,27 @@
+package io.mywallet.app_air.uicomponents.widgets
+
+import android.content.Context
+import android.util.TypedValue
+import io.mywallet.app_air.uicomponents.helpers.WFont
+import io.mywallet.app_air.uicomponents.helpers.typeface
+import io.mywallet.app_air.uicomponents.widgets.htextview.scale.ScaleTextView
+
+open class WScaleLabel(context: Context) :
+    ScaleTextView(context),
+    WThemedView {
+    init {
+        id = generateViewId()
+    }
+
+    fun setStyle(size: Float, font: WFont? = null) {
+        typeface = (font ?: WFont.Regular).typeface
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
+    }
+
+    override fun updateTheme() {
+        // To force change color on theme change
+        if (!text.isNullOrEmpty()) {
+            animateText(text, false)
+        }
+    }
+}

@@ -26,8 +26,8 @@ public final class TradeTextField: HeroAmountField {
 
     public override init() {
         super.init()
-        accessibilityIdentifier = "tokenTrade.amount"
-        clearAccessibilityIdentifier = "tokenTrade.clear"
+        accessibilityIdentifier = "token_trade_amount"
+        clearAccessibilityIdentifier = "token_trade_clear"
         edit = { [weak self] text, range, replacement in
             guard let self,
                   let edit = TradeAmountInput(text: text).replacing(range, with: replacement, decimals: decimals) else { return nil }
@@ -50,7 +50,7 @@ public final class TradeKeypad: UIView {
         repeatsOnHold: true
     )
 
-    public init(editor: TradeEditor, accessibilityPrefix: String = "tokenTrade") {
+    public init(editor: TradeEditor, accessibilityPrefix: String = "token_trade") {
         super.init(frame: .zero)
         backgroundColor = .air.pickerBackground
         autoresizingMask = [.flexibleWidth]
@@ -81,7 +81,7 @@ public final class TradeKeypad: UIView {
                 let button = isDelete ? deleteButton : TradeKeyButton(title: key)
                 button.accessibilityTraits.insert(.keyboardKey)
                 button.accessibilityLabel = isDelete ? lang("Delete") : key
-                button.accessibilityIdentifier = isDelete ? accessibilityPrefix + ".delete" : accessibilityPrefix + ".key." + key
+                button.accessibilityIdentifier = isDelete ? accessibilityPrefix + "_delete" : accessibilityPrefix + "_key_" + (row == 3 && column == 0 ? "decimal" : key)
                 button.onPress = { [weak editor] in
                     if isDelete { editor?.deleteBackward() } else { editor?.insert(key) }
                     Haptics.play(.lightTap)

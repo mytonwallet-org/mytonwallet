@@ -53,7 +53,7 @@ struct WalletCoreTokenAddressQuerySourceTests {
     @Test
     func `discovers caches and reuses a token across repeated queries`() async throws {
         let discovered = ApiToken(
-            slug: "ton-discovered",
+            tokenId: "ton-discovered",
             name: "Discovered Token",
             symbol: "DISC",
             decimals: 9,
@@ -79,7 +79,7 @@ struct WalletCoreTokenAddressQuerySourceTests {
         #expect(await recorder.callCount == 1)
         #expect(firstDocument.id == SearchEntityID("token:ton-discovered"))
         #expect(firstDocument.fields.first { $0.kind == .address }?.value == address)
-        #expect(registry.token(accountID: accountID, slug: discovered.slug) == discovered)
+        #expect(registry.token(accountID: accountID, tokenId: discovered.tokenId) == discovered)
     }
 
     @Test

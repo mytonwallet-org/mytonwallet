@@ -1,6 +1,6 @@
 import React, { memo } from '../../../lib/teact/teact';
 
-import { MISSING_VALUE } from '../helpers/formatPerps';
+import { MISSING_VALUE } from '../../../util/formatNumber';
 
 import useLang from '../../../hooks/useLang';
 
@@ -10,8 +10,7 @@ import TradeMenuRow from '../../swap/TradeMenuRow';
 import styles from './FeesMenu.module.scss';
 
 interface OwnProps {
-  bridgeFee?: string;
-  tradingFee?: string;
+  fee?: string;
   fundingRate: string;
   /** Absent for an order that deposits nothing, which pays no Arbitrum gas */
   networkFee?: string;
@@ -20,21 +19,19 @@ interface OwnProps {
 
 /** The info button of the trade form together with the fees menu it opens */
 function FeesMenu({
-  bridgeFee, tradingFee, fundingRate, networkFee, isEdit,
+  fee, fundingRate, networkFee, isEdit,
 }: OwnProps) {
   const lang = useLang();
 
   function renderContent() {
     return (
       <>
-        {bridgeFee !== undefined && (
-          <TradeMenuRow
-            title={lang('PerpsBridgeFee')}
-            hint={lang('PerpsFeeEstimateHint')}
-            value={bridgeFee}
-            emptyValue={MISSING_VALUE}
-          />
-        )}
+        <TradeMenuRow
+          title={lang('Fee')}
+          hint={lang('PerpsFeeEstimateHint')}
+          value={fee}
+          emptyValue={MISSING_VALUE}
+        />
         {networkFee !== undefined && (
           <TradeMenuRow
             title={lang('Network Fee')}
@@ -43,12 +40,6 @@ function FeesMenu({
             emptyValue={MISSING_VALUE}
           />
         )}
-        <TradeMenuRow
-          title={lang('Trading Fee')}
-          hint={lang('$perps_trading_fee_hint')}
-          value={tradingFee}
-          emptyValue={MISSING_VALUE}
-        />
         <TradeMenuRow
           title={lang('Funding Rate')}
           hint={lang('$perps_funding_rate_hint')}

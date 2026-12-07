@@ -47,7 +47,7 @@ export function renderDeterministicMarkdownTable(text: string): RenderedMarkdown
     `<tr>${row.map((cell) => `<td>${escapeHtml(cell)}</td>`).join('')}</tr>`
   )).join('');
   return {
-    html: `<table><thead><tr>${header}</tr></thead><tbody>${body}</tbody></table>`,
+    html: `<table class="custom-scroll-x"><thead><tr>${header}</tr></thead><tbody>${body}</tbody></table>`,
   };
 }
 
@@ -237,7 +237,7 @@ function renderAgentV2Table(table: AgentV2Table, areLinksEnabled: boolean): stri
   const body = table.rows.map((row) => (
     `<tr>${row.map((cell) => `<td>${renderAgentV2Inline(cell, areLinksEnabled)}</td>`).join('')}</tr>`
   )).join('');
-  return `<table><thead><tr>${header}</tr></thead><tbody>${body}</tbody></table>`;
+  return `<table class="custom-scroll-x"><thead><tr>${header}</tr></thead><tbody>${body}</tbody></table>`;
 }
 
 function renderAgentV2Inline(text: string, areLinksEnabled: boolean): string {

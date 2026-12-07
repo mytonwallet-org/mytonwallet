@@ -4,15 +4,15 @@ import UIKit
 private let blurRadius: CGFloat = 100
 private let defaultAccentColor = "0079C8" // design has 0088CC but it iOS then applies a brightening layer
 
-func colorForSlug(_ tokenSlug: String, tokenColor: String?) -> Color {
-    if tokenSlug == TRX_SLUG {
+func colorForTokenId(_ tokenId: String, tokenColor: String?) -> Color {
+    if tokenId == TRX_TOKEN_ID {
         return .red
     }
     return Color(UIColor(hex: tokenColor ?? defaultAccentColor))
 }
 
 struct CardBackground: View {
-    var tokenSlug: String
+    var tokenId: String
     var tokenColor: String?
     
     var body: some View {
@@ -74,7 +74,7 @@ struct CardBackground: View {
         .drawingGroup()
     }
     private var backgroundColor: Color {
-        colorForSlug(tokenSlug, tokenColor: tokenColor)
+        colorForTokenId(tokenId, tokenColor: tokenColor)
     }
 }
 

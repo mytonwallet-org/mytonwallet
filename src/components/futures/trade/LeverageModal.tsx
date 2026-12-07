@@ -2,15 +2,14 @@ import React, { memo, useMemo, useState } from '../../../lib/teact/teact';
 import { getActions } from '../../../global';
 
 import type { ApiPerpsMarketAsset } from '../../../api/types';
-import type { PerpsTradeState } from '../../../global/types';
+import type { PerpsCurrency, PerpsTradeState } from '../../../global/types';
 
 import { hasPerpsAmount } from '../../../global/helpers/perps';
 import buildClassName from '../../../util/buildClassName';
+import { MISSING_VALUE } from '../../../util/formatNumber';
 import { vibrate } from '../../../util/haptics';
 import { toLatinDigits, toNativeDigits } from '../../../util/nativeDigits';
-import {
-  formatLeverage, formatPerpsMoney, formatPerpsMoneyEstimate, MISSING_VALUE,
-} from '../helpers/formatPerps';
+import { formatLeverage, formatPerpsMoney } from '../helpers/formatPerps';
 import { buildLeverageScale, leverageToPosition, positionToLeverage } from '../helpers/leverageScale';
 
 import useCurrentOrPrev from '../../../hooks/useCurrentOrPrev';
@@ -33,6 +32,7 @@ interface OwnProps {
   isOpen: boolean;
   trade: PerpsTradeState;
   asset: ApiPerpsMarketAsset;
+  currency: PerpsCurrency;
   onClose: NoneToVoidFunction;
 }
 
@@ -41,14 +41,14 @@ const ESTIMATE_DEBOUNCE_MS = 250;
 
 /** The leverage of a new position */
 function LeverageModal({
-  isOpen, trade, asset, onClose,
+  isOpen, trade, asset, currency, onClose,
 }: OwnProps) {
   const lang = useLang();
   const { isPortrait } = useDeviceScreen();
 
   return (
     <TradeSheetModal isOpen={isOpen} title={lang('Leverage')} onClose={onClose}>
-      <LeverageForm trade={trade} asset={asset} isSheet={isPortrait} onClose={onClose} />
+      <LeverageForm trade={trade} asset={asset} currency={currency} isSheet={isPortrait} onClose={onClose} />
     </TradeSheetModal>
   );
 }
@@ -61,7 +61,7 @@ interface LeverageFormProps extends Omit<OwnProps, 'isOpen'> {
 
 // Lives in its own component so that the draft value resets every time the modal opens, which unmounts the content
 const LeverageForm = memo(({
-  trade, asset, isSheet, onClose,
+  trade, asset, currency, isSheet, onClose,
 }: LeverageFormProps) => {
   const { setPerpsTradeLeverage, loadPerpsLeverageEstimate } = getActions();
   const lang = useLang();
@@ -84,6 +84,7 @@ const LeverageForm = memo(({
   const typedTextLeverage = Number(typedText);
   const isValueValid = typedText === undefined
     || (typedTextLeverage >= MIN_LEVERAGE && typedTextLeverage <= maxLeverage);
+  const fieldText = typedText ?? String(value);
   const hasEstimate = Boolean(estimate);
 
   const shouldLoadEstimate = hasAmount && !hasEstimate;
@@ -111,10 +112,13 @@ const LeverageForm = memo(({
     setValue(maxLeverage);
   });
 
-  // A value out of the range stays in the field, and Done waits for a valid one, as on iOS
+  // Typing that would take the value above the maximum is refused, while deleting is not. An empty or below-minimum
+  // value stays in the field, and Done waits for a valid one, as on iOS.
   const handleInputChange = useLastCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const digits = toLatinDigits(e.currentTarget.value).replace(/\D/g, '');
     const typedLeverage = Number(digits);
+
+    if (typedLeverage > maxLeverage && typedLeverage > Number(fieldText)) return;
 
     setTypedText(digits);
     if (typedLeverage >= MIN_LEVERAGE && typedLeverage <= maxLeverage) setValue(typedLeverage);
@@ -135,8 +139,7 @@ const LeverageForm = memo(({
   const isEstimateLoading = shouldLoadEstimate && isValueValid;
   const lastLiquidationPrice = useCurrentOrPrev(estimate?.liquidationPrice, true);
   const liquidationPrice = isEstimateLoading ? lastLiquidationPrice : estimate?.liquidationPrice;
-  const liquidationText = isValueValid ? formatPerpsMoneyEstimate(liquidationPrice) : MISSING_VALUE;
-  const fieldText = typedText ?? String(value);
+  const liquidationText = isValueValid ? formatPerpsMoney(liquidationPrice, currency) : MISSING_VALUE;
 
   return (
     <div className={buildClassName(styles.form, isSheet && styles.formSheet)}>
@@ -168,7 +171,7 @@ const LeverageForm = memo(({
       <div className={styles.prices}>
         <DetailRow
           label={lang('$perps_asset_price', { asset: symbol })}
-          value={formatPerpsMoney(markPrice)}
+          value={formatPerpsMoney(markPrice, currency)}
           className={styles.priceRow}
           labelClassName={styles.priceLabel}
         />

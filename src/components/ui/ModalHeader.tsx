@@ -20,6 +20,8 @@ type OwnProps<T extends string> = {
   withNotch?: boolean;
   titleClassName?: string;
   titleTestId?: string;
+  backButtonTestId?: string;
+  closeButtonTestId?: string;
   closeClassName?: string;
   menuItems?: DropdownItem<T>[];
   onClose?: NoneToVoidFunction;
@@ -34,6 +36,8 @@ function ModalHeader<T extends string>({
   withNotch,
   titleClassName,
   titleTestId,
+  backButtonTestId,
+  closeButtonTestId,
   closeClassName,
   menuItems,
   onClose,
@@ -79,7 +83,13 @@ function ModalHeader<T extends string>({
       )}
     >
       {onBackButtonClick && (
-        <Button isSimple isText onClick={onBackButtonClick} className={modalStyles.header_back}>
+        <Button
+          isSimple
+          isText
+          testId={backButtonTestId}
+          onClick={onBackButtonClick}
+          className={modalStyles.header_back}
+        >
           <i className={buildClassName(modalStyles.header_backIcon, 'icon-chevron-left')} aria-hidden />
           <span>{lang('Back')}</span>
         </Button>
@@ -124,6 +134,7 @@ function ModalHeader<T extends string>({
           isRound
           className={buildClassName(modalStyles.closeButton, closeClassName)}
           ariaLabel={lang('Close')}
+          testId={closeButtonTestId}
           onClick={onClose}
         >
           <i className={buildClassName(modalStyles.closeIcon, 'icon-close')} aria-hidden />

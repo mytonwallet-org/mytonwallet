@@ -1,6 +1,6 @@
 //
 //  MFee.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by Sina on 12/22/24.
 //

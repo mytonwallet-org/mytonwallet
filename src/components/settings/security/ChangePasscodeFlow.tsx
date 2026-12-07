@@ -152,6 +152,7 @@ function ChangePasscodeFlow({
           <div className={buildClassName(
             modalStyles.transitionContent,
             styles.content,
+            'custom-scroll',
             isInsideModal && styles.contentInModal,
           )}
           >
@@ -281,7 +282,7 @@ function ChangePasscodeFlow({
       return (
         <>
           {renderHeader(lang('Password Changed!'))}
-          <div className={styles.content}>
+          <div className={buildClassName(styles.content, 'custom-scroll')}>
             <AnimatedIconWithPreview
               tgsUrl={ANIMATED_STICKERS_PATHS.yeee}
               previewUrl={ANIMATED_STICKERS_PATHS.yeeePreview}

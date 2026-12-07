@@ -5,16 +5,16 @@ import Testing
 @Suite("Api Token Details")
 struct ApiTokenDetailsTests {
     @Test
-    func `decodes raw SDK token info payload and matches the slug`() throws {
+    func `decodes raw SDK token info payload and matches the tokenId`() throws {
         let data = Data(
             #"""
             [
               {
-                "slug": "other-token",
+                "tokenId": "other-token",
                 "tokenInfo": { "description": "Wrong token" }
               },
               {
-                "slug": "gram",
+                "tokenId": "gram",
                 "tokenInfo": {
                   "description": "Original description",
                   "localizedDescription": "Localized description",
@@ -46,7 +46,7 @@ struct ApiTokenDetailsTests {
         )
 
         let response = try JSONDecoder().decode([ApiTokenDetailsResponse].self, from: data)
-        let details = try #require(response.first { $0.slug == "gram" }?.tokenInfo)
+        let details = try #require(response.first { $0.tokenId == "gram" }?.tokenInfo)
 
         #expect(details.description == "Original description")
         #expect(details.localizedDescription == "Localized description")
@@ -72,7 +72,7 @@ struct ApiTokenDetailsTests {
             #"""
             [
               {
-                "slug": "gram",
+                "tokenId": "gram",
                 "tokenInfo": {
                   "volume24h": {
                     "sell": 1580000,
@@ -100,7 +100,7 @@ struct ApiTokenDetailsTests {
             #"""
             [
               {
-                "slug": "gram",
+                "tokenId": "gram",
                 "tokenInfo": {
                   "description": "Description survives partial metrics",
                   "supply": {
@@ -130,7 +130,7 @@ struct ApiTokenDetailsTests {
             #"""
             [
               {
-                "slug": "gram",
+                "tokenId": "gram",
                 "tokenInfo": {
                   "description": "Description survives malformed optional data",
                   "localizedDescription": 42,

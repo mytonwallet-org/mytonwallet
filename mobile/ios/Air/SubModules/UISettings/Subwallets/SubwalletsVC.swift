@@ -433,7 +433,7 @@ final class SubwalletsListVC: SettingsBaseVC, UICollectionViewDelegate {
 
                 hasPositiveBalance = pageGroups.contains { group in
                     group.byChain.contains { _, entry in
-                        entry.balancesBySlug.contains { _, balance in balance > 0 }
+                        entry.balancesByTokenId.contains { _, balance in balance > 0 }
                     }
                 }
 
@@ -555,7 +555,7 @@ final class SubwalletsListVC: SettingsBaseVC, UICollectionViewDelegate {
 
     private func showToastAfterReturningHome(message: String, account: MAccount) {
         DispatchQueue.main.asyncAfter(deadline: .now() + postHomeToastDelay) {
-            AppActions.showToast(style: .large, icon: .symbolImage("plus"), message: message, actionTitle: lang("Set Name")) {
+            AppActions.showToast(icon: .symbolImage("plus"), message: message, actionTitle: lang("Set Name")) {
                 AppActions.showRenameAccount(accountId: account.id)
             }
         }
@@ -617,8 +617,8 @@ final class SubwalletsListVC: SettingsBaseVC, UICollectionViewDelegate {
         var highestBalance = -Double.infinity
         for chain in chains {
             guard let entry = group.entry(for: chain), !entry.wallet.address.isEmpty else { continue }
-            let balance = entry.balancesBySlug.reduce(0.0) { total, item in
-                total + (MTokenBalance(tokenSlug: item.key, balance: item.value, isStaking: false).toUsd ?? 0)
+            let balance = entry.balancesByTokenId.reduce(0.0) { total, item in
+                total + (MTokenBalance(tokenId: item.key, balance: item.value, isStaking: false).toUsd ?? 0)
             }
             if balance > highestBalance {
                 highestBalance = balance
@@ -641,13 +641,13 @@ final class SubwalletsListVC: SettingsBaseVC, UICollectionViewDelegate {
         for chain in chains {
             guard let entry = group.entry(for: chain) else { continue }
 
-            for (slug, raw) in entry.balancesBySlug where raw > .zero {
-                guard let token = TokenStore.getToken(slug: slug) else { continue }
+            for (tokenId, raw) in entry.balancesByTokenId where raw > .zero {
+                guard let token = TokenStore.getToken(tokenId: tokenId) else { continue }
 
-                let tokenBalance = MTokenBalance(tokenSlug: token.slug, balance: raw, isStaking: false)
+                let tokenBalance = MTokenBalance(tokenId: token.tokenId, balance: raw, isStaking: false)
                 items.append((
                     fiat: tokenBalance.toBaseCurrency ?? 0,
-                    text: TokenAmount(raw, token).formatted(.defaultAdaptive)
+                    text: TokenAmount(raw, token).formatted(.defaultAdaptive, roundHalfUp: false)
                 ))
             }
         }
@@ -678,7 +678,7 @@ final class SubwalletsListVC: SettingsBaseVC, UICollectionViewDelegate {
 
                 return (
                     fiat: tokenBalance.toBaseCurrency ?? 0,
-                    text: TokenAmount(tokenBalance.balance, token).formatted(.defaultAdaptive)
+                    text: TokenAmount(tokenBalance.balance, token).formatted(.defaultAdaptive, roundHalfUp: false)
                 )
             } ?? []
     }

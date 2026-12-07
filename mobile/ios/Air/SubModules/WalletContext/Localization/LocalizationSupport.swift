@@ -1,6 +1,6 @@
 //
 //  LocalizationSupport.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by nikstar on 10.08.2025.
 //

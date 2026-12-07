@@ -30,6 +30,47 @@ final class ConfigStoreSwapRestrictionTests {
         #expect(restored.isAgentSupportEnabled == isEnabled)
     }
 
+    @Test func futuresEnablementIsLiveOnly() throws {
+        let config = try JSONDecoder().decode(ApiUpdate.UpdateConfig.self, from: Data(#"{"isFuturesEnabled":true}"#.utf8))
+        #expect(config.isFuturesEnabled == true)
+        #expect(ConfigStore.cacheableConfig(config).isFuturesEnabled == nil)
+    }
+
+    /// A restart must not bring back an add-on after the backend stops enabling it
+    @Test func addonFlagsAreLiveOnly() throws {
+        ApiUpdate.UpdateConfig.addonFlagKeys.install("isSampleEnabled")
+        let config = try JSONDecoder().decode(ApiUpdate.UpdateConfig.self, from: Data(#"{"isSampleEnabled":true,"isLimited":true}"#.utf8))
+        #expect(config.addonFlags["isSampleEnabled"] == true)
+        #expect(config.addonFlags["isLimited"] == nil)
+        #expect(ConfigStore.cacheableConfig(config).addonFlags.isEmpty)
+        #expect(try JSONDecoder().decode(ApiUpdate.UpdateConfig.self, from: JSONEncoder().encode(config)).addonFlags.isEmpty)
+    }
+
+    @MainActor @Test func repeatedConfigOnlyAnnouncesFuturesTransitions() async throws {
+        @MainActor final class Observer {
+            var changes = 0
+            @objc func recordChange() { changes += 1 }
+        }
+
+        let store = ConfigStore.shared
+        let previous = store.config
+        defer { store.config = previous }
+        store.config = nil
+        _ = store.config
+        // The store writes on its queue before delivering changes on the main queue
+        await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+        let observer = Observer()
+        NotificationCenter.default.addObserver(observer, selector: #selector(Observer.recordChange),
+                                               name: ConfigStore.futuresAvailabilityDidChange, object: nil)
+        defer { NotificationCenter.default.removeObserver(observer) }
+        let enabled = try JSONDecoder().decode(ApiUpdate.UpdateConfig.self, from: Data(#"{"isFuturesEnabled":true}"#.utf8))
+        for _ in 0..<100 { store.config = enabled }
+        store.config = nil
+        _ = store.config
+        await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+        #expect(observer.changes == 2)
+    }
+
     private func setConfig(json: String) throws {
         ConfigStore.shared.isLimitedOverride = nil
         ConfigStore.shared.config = try JSONDecoder().decode(ApiUpdate.UpdateConfig.self, from: Data(json.utf8))

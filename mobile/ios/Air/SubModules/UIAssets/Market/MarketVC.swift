@@ -46,7 +46,7 @@ public final class MarketVC: WViewController, WalletCoreData.EventsObserver, Sen
                 self?.showAllTokens(in: section)
             },
             onSelectToken: { token in
-                AppActions.showTokenBySlug(token.token.slug)
+                AppActions.showTokenByTokenId(token.token.tokenId)
             }
         )
         let hostingController = LayoutMarginsHostingController(rootView: screen)

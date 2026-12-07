@@ -5,7 +5,8 @@ import WalletContext
 import WalletCore
 
 enum AgentContentLayout {
-    static let maxContentWidth: CGFloat = 580
+    /// The column of a chat, the chat list and News on a wide screen
+    static let maxContentWidth: CGFloat = 660
 }
 
 enum AgentMessageCellMetrics {
@@ -14,13 +15,29 @@ enum AgentMessageCellMetrics {
     static let outgoingOppositeInset: CGFloat = 72
     static let outgoingMaxWidthMultiplier: CGFloat = 0.8
     static let incomingTrailingInset: CGFloat = 16
+    /// The avatar beside an operator's bubbles stands 7 pt from the side, as Telegram's in a group
+    static let operatorAvatarInset: CGFloat = 7
+    static let operatorAvatarToBubble: CGFloat = 6
+    /// How much further from the side than other bubbles an operator's stand, past their avatar
+    static let operatorAvatarColumn: CGFloat = operatorAvatarInset + AgentOperatorAvatarView.size + operatorAvatarToBubble
+        - horizontalInset
     static let followupHorizontalInset: CGFloat = horizontalInset
     static let bubbleToButtonSpacing: CGFloat = 3
+    /// A caption stands this far under a message's files
+    static let attachmentCaptionSpacing: CGFloat = 6
     static let actionBottomSpacing: CGFloat = 7
+    /// How much closer than other rows a message stands to the next of its run, about 2 pt apart, as Telegram's merged
+    /// messages do
+    static let runSpacingReduction: CGFloat = 4
+    /// The corner a message of a run turns toward its neighbour, as Telegram's merged bubbles round it
+    static let runCornerRadius: CGFloat = 8
     static let minimumBubbleWidth: CGFloat = 44
     static let minimumBubbleHeight: CGFloat = 40
     static let bodyHorizontalPadding: CGFloat = 14
     static let bodyVerticalPadding: CGFloat = 10
+    /// An answer stands without a bubble, as ChatGPT's do, its text at the sides' margins: its invisible bubble reaches
+    /// past them by the padding a bubble keeps around its text
+    static let plainAnswerInset: CGFloat = horizontalInset - bodyHorizontalPadding
     static let supplementaryErrorSpacing: CGFloat = 8
     static let typingIndicatorStatusSpacing: CGFloat = 8
     static let typingIndicatorDotsWidth: CGFloat = 36
@@ -29,9 +46,6 @@ enum AgentMessageCellMetrics {
     static let actionContainerInsets = UIEdgeInsets(top: 4, left: 8, bottom: 4, right: 8)
     static let systemPreviewCornerRadius: CGFloat = 12
     static let systemPreviewInsets = UIEdgeInsets(top: 4, left: 8, bottom: 4, right: 8)
-    /// The author over an answer stands in from the bubble's edge and a little above it, as in Classic
-    static let authorLeadingInset: CGFloat = 8
-    static let authorSpacing: CGFloat = 6
 }
 
 private final class AgentMessageTextView: UITextView {
@@ -536,6 +550,14 @@ final class AgentMessageCell: UICollectionViewCell, AgentContextMenuPresentingCe
 
     var onPreferredHeightChanged: ((_ animated: Bool) -> Void)?
     var onStreamingRevealCompleted: (() -> Void)?
+    /// A tap on a picture or a video of the message, with the view the picture shows in
+    var onOpenAttachment: ((AgentSupportAttachment, UIImageView) -> Void)?
+    /// A tap on a file of the message, as logs are, with the row it shows in
+    var onOpenFile: ((AgentSupportAttachment, UIView) -> Void)?
+    /// A tap on the cross of a file of the message on its way, or of one that failed for good
+    var onCancelUpload: (() -> Void)?
+    /// A tap on the message whose files failed to upload, which can go again
+    var onRetryUpload: (() -> Void)?
     var minimumHeightProvider: (() -> CGFloat)?
     /// Builds the message's menu when a tap or a long press on the bubble opens it, or returns `nil` to keep it closed
     var contextMenuConfigurationProvider: (() -> ContextMenuConfiguration?)?
@@ -557,11 +579,27 @@ final class AgentMessageCell: UICollectionViewCell, AgentContextMenuPresentingCe
     /// A sent question's text, which the text it was sent from lines up with
     var sentTextView: UIView { userMessageTextView }
 
+    /// The column of the operator's avatar beside the bubble, in the cell: its frame's leading x, and the bubble's top
+    /// and bottom that the avatar keeps between
+    var operatorAvatarPlace: (minX: CGFloat, bubbleMinY: CGFloat, bubbleMaxY: CGFloat) {
+        let column = contentLayoutGuide.layoutFrame
+        let minX = effectiveUserInterfaceLayoutDirection == .rightToLeft
+            ? column.maxX - AgentMessageCellMetrics.operatorAvatarInset - AgentOperatorAvatarView.size
+            : column.minX + AgentMessageCellMetrics.operatorAvatarInset
+        let bubble = bubbleView.convert(bubbleView.bounds, to: self)
+        return (minX, bubble.minY, bubble.maxY)
+    }
+
     /// The suggestion of `controlID` under the answer, which turns into the question's bubble once tapped
     func getFollowupButton(controlID: String) -> AgentSuggestionButton? {
         followupView.getButton(controlID: controlID)
     }
     private let contentStackView = UIStackView()
+    /// The pictures, videos and files of a message to or from support, over its text
+    private let attachmentsView = AgentMessageAttachmentsView()
+    /// Why the message's files failed to upload, under its bubble; a tap sends it again when it can go again
+    private let uploadFailureButton = UIButton(type: .system)
+    private var uploadFailure: AgentSupportUploadFailure?
     private let actionBackgroundView = AgentBubbleBackgroundView()
     private let userMessageTextView = AgentMessageTextView()
     private let assistantMessageTextView = AgentStreamingTextView()
@@ -602,6 +640,13 @@ final class AgentMessageCell: UICollectionViewCell, AgentContextMenuPresentingCe
     private var deferredShowsSupplementaryError = false
     private var didShowDeferredSupplementaryError = false
     private var configuredControls: [AgentMessageControl] = []
+    private var isContinuedInRun = false
+    private var isContinuingRun = false
+    /// An operator's message leaves room beside it for their avatar, which the chat places over the list
+    private(set) var hasOperatorAvatarColumn = false
+    /// The Agent's answers stand without a bubble, as the post of a discussion does, and the user's and an operator's
+    /// messages keep theirs, as in a messenger
+    private var isPlainAnswer = false
     private var onControlTap: ((String) -> Void)?
     private var onURLTap: ((URL) -> Void)? {
         didSet { userMessageTextView.onURLTap = onURLTap }
@@ -633,12 +678,28 @@ final class AgentMessageCell: UICollectionViewCell, AgentContextMenuPresentingCe
     private lazy var outgoingMaxWidthConstraint = bubbleStackView.widthAnchor.constraint(lessThanOrEqualTo: contentLayoutGuide.widthAnchor, multiplier: AgentMessageCellMetrics.outgoingMaxWidthMultiplier)
     private lazy var bubbleStackViewBottomConstraint = bubbleStackView.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor)
     private lazy var bubbleTopConstraint = bubbleStackView.topAnchor.constraint(equalTo: contentView.topAnchor)
-    private lazy var bubbleBelowAuthorConstraint = bubbleStackView.topAnchor.constraint(
-        equalTo: authorView.bottomAnchor,
-        constant: AgentMessageCellMetrics.authorSpacing
+    private lazy var contentTopConstraint = contentStackView.topAnchor.constraint(
+        equalTo: bubbleView.contentView.topAnchor,
+        constant: AgentMessageCellMetrics.bodyVerticalPadding
     )
-    /// The bubble of an operator's reply has the green of support
-    private var isOperatorBubble = false
+    private lazy var contentBelowAuthorConstraint = contentStackView.topAnchor.constraint(
+        equalTo: authorView.bottomAnchor,
+        constant: AgentMessageAuthorView.textSpacing
+    )
+    /// The head spans the bubble; a hidden head holds no place in it, so that its name doesn't widen a bubble without
+    /// it
+    private lazy var authorConstraints = [
+        authorView.topAnchor.constraint(equalTo: bubbleView.contentView.topAnchor, constant: AgentMessageAuthorView.topInset),
+        authorView.leadingAnchor.constraint(
+            equalTo: bubbleView.contentView.leadingAnchor,
+            constant: AgentMessageCellMetrics.bodyHorizontalPadding
+        ),
+        authorView.trailingAnchor.constraint(
+            equalTo: bubbleView.contentView.trailingAnchor,
+            constant: -AgentMessageCellMetrics.bodyHorizontalPadding
+        ),
+        contentBelowAuthorConstraint,
+    ]
     private lazy var bubbleMinimumWidthConstraint = bubbleView.widthAnchor.constraint(greaterThanOrEqualToConstant: AgentMessageCellMetrics.minimumBubbleWidth)
     private lazy var bubbleMinimumHeightConstraint = bubbleView.heightAnchor.constraint(greaterThanOrEqualToConstant: AgentMessageCellMetrics.minimumBubbleHeight)
     /// Holds a streaming answer's closed blocks at the text's full width, so the bubble keeps its width while the
@@ -671,6 +732,12 @@ final class AgentMessageCell: UICollectionViewCell, AgentContextMenuPresentingCe
         onControlTap: ((String) -> Void)? = nil
     ) {
         let isOutgoing = message.role == .user
+        if case .operator = message.author {
+            hasOperatorAvatarColumn = true
+        } else {
+            hasOperatorAvatarColumn = false
+        }
+        isPlainAnswer = !isOutgoing && !hasOperatorAvatarColumn
         let messageIDChanged = configuredMessageID != message.id
         if messageIDChanged {
             isFeedbackHeld = false
@@ -720,6 +787,10 @@ final class AgentMessageCell: UICollectionViewCell, AgentContextMenuPresentingCe
         outgoingLeadingLimitConstraint.isActive = false
         incomingTrailingLimitConstraint.isActive = false
         outgoingMaxWidthConstraint.isActive = false
+        leadingConstraint.constant = getIncomingLeadingInset()
+        incomingTrailingLimitConstraint.constant = -(isPlainAnswer
+            ? AgentMessageCellMetrics.plainAnswerInset
+            : AgentMessageCellMetrics.incomingTrailingInset)
         if isOutgoing {
             NSLayoutConstraint.activate([trailingConstraint, outgoingLeadingLimitConstraint, outgoingMaxWidthConstraint])
         } else {
@@ -728,6 +799,8 @@ final class AgentMessageCell: UICollectionViewCell, AgentContextMenuPresentingCe
 
         configuredMessageID = message.id
         isAnswerRow = message.role == .assistant
+        isContinuedInRun = message.isContinuedInRun
+        isContinuingRun = message.isContinuingRun
         configureAuthor(of: message, isOutgoing: isOutgoing)
         configuredFeedback = message.role == .assistant ? message.feedback : nil
         if !isFeedbackHeld, !isReactionLanding {
@@ -776,11 +849,14 @@ final class AgentMessageCell: UICollectionViewCell, AgentContextMenuPresentingCe
             for: .horizontal
         )
 
+        configureAttachments(of: message, isOutgoing: isOutgoing, layoutMaxWidth: layoutMaxWidth)
         if isOutgoing {
             setUserMessageText(
                 message.text,
                 textColor: messageTextColor
             )
+            // A message of files alone has no caption under them
+            userMessageTextView.isHidden = message.text.isEmpty && !message.attachments.isEmpty
         } else {
             var configuration = AssistantConfiguration(
                 message: message,
@@ -1026,6 +1102,10 @@ final class AgentMessageCell: UICollectionViewCell, AgentContextMenuPresentingCe
         onURLTap = nil
         onPreferredHeightChanged = nil
         onStreamingRevealCompleted = nil
+        onOpenAttachment = nil
+        onOpenFile = nil
+        onCancelUpload = nil
+        onRetryUpload = nil
         minimumHeightProvider = nil
         contextMenuConfigurationProvider = nil
         userMessageTextView.layer.removeAllAnimations()
@@ -1081,6 +1161,15 @@ final class AgentMessageCell: UICollectionViewCell, AgentContextMenuPresentingCe
             view = current.superview
         }
         return nil
+    }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let hitView = super.hitTest(point, with: event)
+        // The table can extend beyond the message's text and bubble. Keep hits on sibling controls as UIKit found them.
+        guard let hitView, isPlainAnswer, assistantRichMessageView.isDescendant(of: hitView) else { return hitView }
+        return assistantRichMessageView.hitTestTableSideBleed(
+            at: convert(point, to: assistantRichMessageView), with: event
+        ) ?? hitView
     }
 
     override func layoutSubviews() {
@@ -1145,10 +1234,6 @@ final class AgentMessageCell: UICollectionViewCell, AgentContextMenuPresentingCe
         clipsToBounds = false
         contentView.clipsToBounds = false
         setupCenteredContentLayoutGuide(contentLayoutGuide)
-
-        authorView.translatesAutoresizingMaskIntoConstraints = false
-        authorView.isHidden = true
-        contentView.addSubview(authorView)
 
         bubbleStackView.translatesAutoresizingMaskIntoConstraints = false
         bubbleStackView.axis = .vertical
@@ -1226,6 +1311,20 @@ final class AgentMessageCell: UICollectionViewCell, AgentContextMenuPresentingCe
         actionStackView.alignment = .fill
         actionStackView.spacing = 0
 
+        attachmentsView.isHidden = true
+        attachmentsView.onOpenMedia = { [weak self] attachment, imageView in
+            self?.onOpenAttachment?(attachment, imageView)
+        }
+        attachmentsView.onOpenFile = { [weak self] attachment, rowView in
+            self?.onOpenFile?(attachment, rowView)
+        }
+        attachmentsView.onCancelUpload = { [weak self] in self?.onCancelUpload?() }
+        attachmentsView.onRetryUpload = { [weak self] in self?.onRetryUpload?() }
+        let attachmentsRow = UIStackView(arrangedSubviews: [attachmentsView])
+        attachmentsRow.axis = .vertical
+        attachmentsRow.alignment = .leading
+        contentStackView.addArrangedSubview(attachmentsRow)
+        contentStackView.setCustomSpacing(AgentMessageCellMetrics.attachmentCaptionSpacing, after: attachmentsRow)
         contentStackView.addArrangedSubview(userMessageTextView)
         // A streaming answer's closed tables and code stand above the text still arriving after them
         contentStackView.addArrangedSubview(assistantRichMessageView)
@@ -1247,6 +1346,28 @@ final class AgentMessageCell: UICollectionViewCell, AgentContextMenuPresentingCe
 
         actionBackgroundView.contentView.addSubview(actionStackView)
 
+        uploadFailureButton.isHidden = true
+        uploadFailureButton.contentHorizontalAlignment = .trailing
+        uploadFailureButton.titleLabel?.font = WTypography.uiFont(.footnote)
+        uploadFailureButton.titleLabel?.numberOfLines = 0
+        uploadFailureButton.tintColor = UIColor.air.error
+        uploadFailureButton.setTitleColor(UIColor.air.error, for: .normal)
+        uploadFailureButton.setImage(
+            UIImage(systemName: "exclamationmark.circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13)),
+            for: .normal
+        )
+        uploadFailureButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        uploadFailureButton.addAction(UIAction { [weak self] _ in
+            guard self?.uploadFailure?.canRetry == true else { return }
+            self?.onRetryUpload?()
+        }, for: .touchUpInside)
+        bubbleStackView.addArrangedSubview(uploadFailureButton)
+
+        // The author heads the bubble, as Telegram heads a message in a group with topics
+        authorView.translatesAutoresizingMaskIntoConstraints = false
+        authorView.isHidden = true
+        bubbleView.contentView.addSubview(authorView)
+
         followupConstraints = followupView.install(
             in: contentView,
             below: bubbleStackView,
@@ -1261,19 +1382,10 @@ final class AgentMessageCell: UICollectionViewCell, AgentContextMenuPresentingCe
         NSLayoutConstraint.activate([
             bubbleTopConstraint,
             bubbleStackViewBottomConstraint,
-            authorView.topAnchor.constraint(equalTo: contentView.topAnchor),
-            authorView.leadingAnchor.constraint(
-                equalTo: contentLayoutGuide.leadingAnchor,
-                constant: AgentMessageCellMetrics.horizontalInset + AgentMessageCellMetrics.authorLeadingInset
-            ),
-            authorView.trailingAnchor.constraint(
-                lessThanOrEqualTo: contentLayoutGuide.trailingAnchor,
-                constant: -AgentMessageCellMetrics.horizontalInset
-            ),
             bubbleMinimumWidthConstraint,
             bubbleMinimumHeightConstraint,
 
-            contentStackView.topAnchor.constraint(equalTo: bubbleView.contentView.topAnchor, constant: AgentMessageCellMetrics.bodyVerticalPadding),
+            contentTopConstraint,
             contentStackView.leadingAnchor.constraint(equalTo: bubbleView.contentView.leadingAnchor, constant: AgentMessageCellMetrics.bodyHorizontalPadding),
             contentStackView.trailingAnchor.constraint(equalTo: bubbleView.contentView.trailingAnchor, constant: -AgentMessageCellMetrics.bodyHorizontalPadding),
             contentStackView.bottomAnchor.constraint(equalTo: bubbleView.contentView.bottomAnchor, constant: -AgentMessageCellMetrics.bodyVerticalPadding),
@@ -1285,23 +1397,54 @@ final class AgentMessageCell: UICollectionViewCell, AgentContextMenuPresentingCe
         ])
     }
 
-    /// An answer shows its author over it in a chat an operator has joined, and an operator's reply has the green of
-    /// support
-    private func configureAuthor(of message: AgentMessage, isOutgoing: Bool) {
-        if case .operator = message.author {
-            isOperatorBubble = !isOutgoing
-        } else {
-            isOperatorBubble = false
+    /// The message's files stand over its text; why they failed to upload stands under the bubble
+    private func configureAttachments(of message: AgentMessage, isOutgoing: Bool, layoutMaxWidth: CGFloat) {
+        let attachmentsRow = attachmentsView.superview
+        attachmentsRow?.isHidden = message.attachments.isEmpty
+        attachmentsView.isHidden = message.attachments.isEmpty
+        if !message.attachments.isEmpty {
+            attachmentsView.configure(
+                attachments: message.attachments,
+                upload: message.attachmentUpload,
+                maxWidth: layoutMaxWidth,
+                isOutgoing: isOutgoing
+            )
         }
+        if let attachmentsRow {
+            contentStackView.setCustomSpacing(
+                message.text.isEmpty ? 0 : AgentMessageCellMetrics.attachmentCaptionSpacing,
+                after: attachmentsRow
+            )
+        }
+        let failure = message.attachmentUpload?.failure
+        uploadFailure = failure
+        uploadFailureButton.isHidden = failure == nil
+        if let failure {
+            uploadFailureButton.setTitle(" " + failure.text, for: .normal)
+            uploadFailureButton.isUserInteractionEnabled = failure.canRetry
+            uploadFailureButton.accessibilityTraits = failure.canRetry ? .button : .staticText
+        }
+    }
+
+    /// The picture's view of `attachmentID`, which the viewer opens from and closes into
+    func getAttachmentImageView(attachmentID: String) -> UIImageView? {
+        attachmentsView.getImageView(attachmentID: attachmentID)
+    }
+
+    /// An answer shows its author at the head of its bubble in a chat an operator has joined
+    private func configureAuthor(of message: AgentMessage, isOutgoing: Bool) {
         let shouldShowAuthor = !isOutgoing && message.shouldShowAuthor
         authorView.isHidden = !shouldShowAuthor
         if shouldShowAuthor {
             authorView.configure(author: message.author)
-            bubbleTopConstraint.isActive = false
-            bubbleBelowAuthorConstraint.isActive = true
+            contentTopConstraint.isActive = false
+            NSLayoutConstraint.activate(authorConstraints)
+            bubbleView.textTopInset = AgentMessageAuthorView.topInset + AgentMessageAuthorView.height
+                + AgentMessageAuthorView.textSpacing
         } else {
-            bubbleBelowAuthorConstraint.isActive = false
-            bubbleTopConstraint.isActive = true
+            NSLayoutConstraint.deactivate(authorConstraints)
+            contentTopConstraint.isActive = true
+            bubbleView.textTopInset = AgentMessageCellMetrics.bodyVerticalPadding
         }
     }
 
@@ -1343,12 +1486,20 @@ final class AgentMessageCell: UICollectionViewCell, AgentContextMenuPresentingCe
         }
         if isOutgoing { return Self.getOutgoingTextLayoutMaxWidth(contentWidth: contentWidth) }
         let bubbleWidth = contentWidth
-            - AgentMessageCellMetrics.horizontalInset
-            - AgentMessageCellMetrics.incomingTrailingInset
+            - getIncomingLeadingInset()
+            - (isPlainAnswer ? AgentMessageCellMetrics.plainAnswerInset : AgentMessageCellMetrics.incomingTrailingInset)
         return max(
             120,
             bubbleWidth - AgentMessageCellMetrics.bodyHorizontalPadding * 2
         )
+    }
+
+    /// Where an incoming message's bubble starts: past an operator's avatar, and a message without a bubble by the
+    /// padding a bubble keeps around its text earlier, so its text lines up with the screen's margin or the avatar's
+    private func getIncomingLeadingInset() -> CGFloat {
+        AgentMessageCellMetrics.horizontalInset
+            + (hasOperatorAvatarColumn ? AgentMessageCellMetrics.operatorAvatarColumn : 0)
+            - (isPlainAnswer ? AgentMessageCellMetrics.bodyHorizontalPadding : 0)
     }
 
     private static func getOutgoingTextLayoutMaxWidth(contentWidth: CGFloat) -> CGFloat {
@@ -1428,11 +1579,12 @@ final class AgentMessageCell: UICollectionViewCell, AgentContextMenuPresentingCe
         assistantSemanticContentView.isHidden = true
         assistantSemanticContentWidthConstraint.isActive = false
         lastAppliedSemanticContent = nil
-        // An answer that failed before any text shows only its error.
+        // An answer that failed before any text shows only its error, and an operator's message of files alone only
+        // its files.
         if configuration.message.text.isEmpty,
            !configuration.hasStreaming,
            !configuration.hadStreaming,
-           normalizedSupplementaryErrorText(from: configuration.message) != nil {
+           normalizedSupplementaryErrorText(from: configuration.message) != nil || !configuration.message.attachments.isEmpty {
             assistantMessageTextView.isHidden = true
             assistantMessageTextView.isAccessibilityElement = false
             assistantMessageTextView.accessibilityIdentifier = nil
@@ -1509,6 +1661,8 @@ final class AgentMessageCell: UICollectionViewCell, AgentContextMenuPresentingCe
            abs(previous.layoutMaxWidth - appliedContent.layoutMaxWidth) <= 0.5 {
             return
         }
+        // A table of an answer without a bubble scrolls to the screen's edges
+        assistantRichMessageView.tableSideBleed = isPlainAnswer ? AgentMessageCellMetrics.horizontalInset : 0
         assistantRichMessageView.configure(
             blocks: configuration.blocks,
             textColor: configuration.textColor,
@@ -1592,9 +1746,10 @@ final class AgentMessageCell: UICollectionViewCell, AgentContextMenuPresentingCe
         } else {
             NSLayoutConstraint.deactivate(followupConstraints)
         }
+        // A message the next of its run follows reaches past its row toward it, so the two stand close
         bubbleStackViewBottomConstraint.constant = showsActionRows
             ? -AgentMessageCellMetrics.actionBottomSpacing
-            : 0
+            : isContinuedInRun ? AgentMessageCellMetrics.runSpacingReduction : 0
         configureActionRows(controls)
         followupView.configure(
             controls: controls,
@@ -1606,23 +1761,44 @@ final class AgentMessageCell: UICollectionViewCell, AgentContextMenuPresentingCe
         // An answer with suggestions under it has no tail: the suggestions hang from it. The tail goes into its corner
         // as they come in, in step with them, and comes back out of it as they go, under an answer of the chat's
         // history as well.
-        let showsBubbleTail = !showsActionRows && !showsFollowups && showsTail
-        let animatesTail = showsBubbleTail ? animatesTailBack : animatesFollowups
+        // Only the last message of a run has a tail, as in Telegram. The tail goes into its corner as the next message
+        // of the run joins it.
+        let showsBubbleTail = !showsActionRows && !showsFollowups && showsTail && !isContinuedInRun && !isPlainAnswer
+        let animatesTail = showsBubbleTail ? animatesTailBack : animatesFollowups || isContinuedInRun && animatesTailBack
         bubbleView.configure(
             direction: isOutgoing ? .outgoing : .incoming,
-            fillColor: isOutgoing ? .tintColor : isOperatorBubble ? AgentSupportColors.operatorBubbleFill : UIColor.air.agentBubbleFill,
+            fillColor: isOutgoing ? .tintColor : isPlainAnswer ? .clear : UIColor.air.agentBubbleFill,
             usesTintColor: isOutgoing,
             showsTail: showsBubbleTail,
-            cornerRadii: showsActionRows ? .topActioned : .standAlone,
+            cornerRadii: showsActionRows ? .topActioned : getRunCornerRadii(isOutgoing: isOutgoing),
             shouldAnimateTail: animatesTail && window != nil
         )
 
+        // Under an answer without a bubble the actions stand on their own, rounded all around
+        let actionCornerRadii: AgentBubbleBackgroundView.CornerRadii = isPlainAnswer
+            ? .uniform(AgentBubbleBackgroundView.CornerRadii.bottomAction.bottomLeft)
+            : .bottomAction
         actionBackgroundView.configure(
             direction: .incoming,
             fillColor: .tintColor.withAlphaComponent(0.10),
             usesTintColor: true,
             showsTail: false,
-            cornerRadii: .bottomAction
+            cornerRadii: actionCornerRadii
+        )
+        bubbleView.clipsContentToBody = !isPlainAnswer
+    }
+
+    /// The bubble's corners on its sender's side turn toward the messages of its run beside it
+    private func getRunCornerRadii(isOutgoing: Bool) -> AgentBubbleBackgroundView.CornerRadii {
+        let standAlone = AgentBubbleBackgroundView.CornerRadii.standAlone.topLeft
+        let top = isContinuingRun ? AgentMessageCellMetrics.runCornerRadius : standAlone
+        let bottom = isContinuedInRun ? AgentMessageCellMetrics.runCornerRadius : standAlone
+        let isSenderOnLeft = isOutgoing == (effectiveUserInterfaceLayoutDirection == .rightToLeft)
+        return AgentBubbleBackgroundView.CornerRadii(
+            topLeft: isSenderOnLeft ? top : standAlone,
+            topRight: isSenderOnLeft ? standAlone : top,
+            bottomRight: isSenderOnLeft ? standAlone : bottom,
+            bottomLeft: isSenderOnLeft ? bottom : standAlone
         )
     }
 
@@ -1883,15 +2059,14 @@ final class AgentSystemMessageCell: UICollectionViewCell, AgentContextMenuPresen
         static let lineHeight: CGFloat = 16
     }
 
-    /// A line about the chat's handover to support: a rounded gray pill in the middle of the chat, as in Classic
+    /// A line about the chat's handover to support, in the middle of the chat as a date line stands
     private enum EventMetrics {
-        static let verticalInset: CGFloat = 4
-        static let sideInset: CGFloat = 24
-        static let padding = UIEdgeInsets(top: 7, left: 13, bottom: 7, right: 13)
-        static let cornerRadius: CGFloat = 14
-        static let iconSize: CGFloat = 15
-        static let spacing: CGFloat = 8
+        static let sideInset: CGFloat = 40
     }
+
+    /// Under a date line or a line about support, the row keeps this much room beyond the rows' gap, so that the line
+    /// stands as far from the bubble under it as from the bubble above, whose tail reaches toward it
+    private static let serviceLineBottomSpacing: CGFloat = 6
 
     /// Builds the row's menu when a long press opens it
     var contextMenuConfigurationProvider: (() -> ContextMenuConfiguration?)?
@@ -1902,17 +2077,31 @@ final class AgentSystemMessageCell: UICollectionViewCell, AgentContextMenuPresen
     private let captionTextView = AgentMessageTextView()
     /// Shows a News day as Telegram's date bubble
     private let dayCapsule = AgentDateCapsuleView()
-    private lazy var bottomConstraint = label.bottomAnchor.constraint(equalTo: contentView.bottomAnchor)
+    private lazy var bottomConstraint = label.bottomAnchor.constraint(
+        equalTo: contentView.bottomAnchor,
+        constant: -Self.serviceLineBottomSpacing
+    )
     private lazy var captionBottomConstraint = captionTextView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor)
     private let eventView = UIView()
-    private let eventIconView = UIImageView(image: AgentSupportIcon.makeImage(size: EventMetrics.iconSize))
     private let eventLabel = UILabel()
-    private let eventTimeLabel = UILabel()
     private lazy var eventBottomConstraint = eventView.bottomAnchor.constraint(
         equalTo: contentView.bottomAnchor,
-        constant: -EventMetrics.verticalInset
+        constant: -Self.serviceLineBottomSpacing
     )
     private lazy var dayCapsuleBottomConstraint = dayCapsule.bottomAnchor.constraint(equalTo: contentView.bottomAnchor)
+    /// The rating of the latest closed request, under the line of its closing
+    private let ratingCard = AgentSupportRatingCardView()
+    private static let ratingCardSpacing: CGFloat = 6
+    private lazy var ratingCardBottomConstraint = ratingCard.bottomAnchor.constraint(
+        equalTo: contentView.bottomAnchor,
+        constant: -Self.serviceLineBottomSpacing
+    )
+    /// Support's request for the app's logs, which offers to share them
+    private let logsCard = AgentLogsRequestCardView()
+    private lazy var logsCardBottomConstraint = logsCard.bottomAnchor.constraint(
+        equalTo: contentView.bottomAnchor,
+        constant: -Self.serviceLineBottomSpacing
+    )
     private var configuredMessage: AgentMessage?
     private var onControlTap: ((String) -> Void)?
     private lazy var contextMenuInteraction = ContextMenuInteraction(
@@ -1936,24 +2125,49 @@ final class AgentSystemMessageCell: UICollectionViewCell, AgentContextMenuPresen
         fatalError("init(coder:) has not been implemented")
     }
 
-    func configure(with message: AgentMessage, onControlTap: ((String) -> Void)? = nil) {
+    /// `onShareLogs` shares the app's logs from support's request for them, and `onRateSupport` rates a closed request
+    /// from the line of its closing
+    func configure(
+        with message: AgentMessage,
+        onControlTap: ((String) -> Void)? = nil,
+        onShareLogs: (() -> Void)? = nil,
+        onRateSupport: ((ApiAgentV2AnswerFeedback) -> Void)? = nil
+    ) {
         configuredMessage = message
         self.onControlTap = onControlTap
         let isFailure = message.isFailureCaption
-        let isEvent = message.supportEvent != nil && !isFailure
+        let isLogsRequest = message.supportEvent?.isLogsRequest == true && !isFailure
+        let isEvent = message.supportEvent != nil && !isFailure && !isLogsRequest
         let isDay = message.isDayCapsule
-        label.isHidden = isFailure || isEvent || isDay
+        label.isHidden = isFailure || isEvent || isDay || isLogsRequest
         captionTextView.isHidden = !isFailure
         eventView.isHidden = !isEvent
         dayCapsule.isHidden = !isDay
+        logsCard.isHidden = !isLogsRequest
+        logsCard.onShare = isLogsRequest ? onShareLogs : nil
+        if isLogsRequest {
+            logsCard.configure(state: message.logsRequestState)
+        }
+        let isRatingShown = isEvent && message.supportRating != nil && onRateSupport != nil
+        ratingCard.isHidden = !isRatingShown
+        ratingCard.onRate = isRatingShown ? onRateSupport : nil
+        if isRatingShown {
+            ratingCard.configure(value: message.supportRating?.value)
+        }
         NSLayoutConstraint.deactivate([
             bottomConstraint,
             captionBottomConstraint,
             eventBottomConstraint,
             dayCapsuleBottomConstraint,
+            logsCardBottomConstraint,
+            ratingCardBottomConstraint,
         ])
         if isFailure {
             captionBottomConstraint.isActive = true
+        } else if isLogsRequest {
+            logsCardBottomConstraint.isActive = true
+        } else if isRatingShown {
+            ratingCardBottomConstraint.isActive = true
         } else if isEvent {
             eventBottomConstraint.isActive = true
         } else if isDay {
@@ -1983,10 +2197,11 @@ final class AgentSystemMessageCell: UICollectionViewCell, AgentContextMenuPresen
         onControlTap = nil
         label.attributedText = nil
         eventLabel.text = nil
-        eventTimeLabel.text = nil
         captionTextView.attributedText = nil
         captionTextView.accessibilityCustomActions = nil
         dayCapsule.text = nil
+        logsCard.onShare = nil
+        ratingCard.onRate = nil
         setDayCapsuleHidden(false)
     }
 
@@ -2028,8 +2243,7 @@ final class AgentSystemMessageCell: UICollectionViewCell, AgentContextMenuPresen
     private func applyText(for message: AgentMessage) {
         if message.supportEvent != nil, !message.isFailureCaption {
             eventLabel.text = message.text
-            eventTimeLabel.text = AgentModel.formatChatDate(for: message.timestamp).time
-            eventView.accessibilityLabel = [message.text, eventTimeLabel.text ?? ""].joined(separator: ", ")
+            eventView.accessibilityLabel = message.text
             return
         }
         if message.isDayCapsule {
@@ -2081,17 +2295,12 @@ final class AgentSystemMessageCell: UICollectionViewCell, AgentContextMenuPresen
     private func labelPath(in attachmentRect: CGRect) -> CGPath {
         contentView.layoutIfNeeded()
 
-        if !eventView.isHidden {
-            return UIBezierPath(
-                roundedRect: eventView.frame.offsetBy(dx: attachmentRect.minX, dy: attachmentRect.minY),
-                cornerRadius: EventMetrics.cornerRadius
-            ).cgPath
-        }
         if configuredMessage?.isDayCapsule == true {
             let capsuleRect = dayCapsule.frame.offsetBy(dx: attachmentRect.minX, dy: attachmentRect.minY)
             return UIBezierPath(roundedRect: capsuleRect, cornerRadius: capsuleRect.height / 2).cgPath
         }
-        let previewRect = label.frame.inset(
+        let lineFrame = eventView.isHidden ? label.frame : eventView.frame
+        let previewRect = lineFrame.inset(
             by: UIEdgeInsets(
                 top: -AgentMessageCellMetrics.systemPreviewInsets.top,
                 left: -AgentMessageCellMetrics.systemPreviewInsets.left,
@@ -2147,6 +2356,32 @@ final class AgentSystemMessageCell: UICollectionViewCell, AgentContextMenuPresen
         captionTextView.accessibilityIdentifier = "agent_message_failure"
         contentView.addSubview(captionTextView)
         setupEventView()
+        logsCard.isHidden = true
+        contentView.addSubview(logsCard)
+        let logsCardWidth = logsCard.widthAnchor.constraint(equalToConstant: AgentLogsRequestCardView.maxWidth)
+        logsCardWidth.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            logsCard.topAnchor.constraint(equalTo: contentView.topAnchor),
+            logsCard.centerXAnchor.constraint(equalTo: contentLayoutGuide.centerXAnchor),
+            logsCard.leadingAnchor.constraint(
+                greaterThanOrEqualTo: contentLayoutGuide.leadingAnchor,
+                constant: AgentMessageCellMetrics.horizontalInset
+            ),
+            logsCardWidth,
+        ])
+        ratingCard.isHidden = true
+        contentView.addSubview(ratingCard)
+        let ratingCardWidth = ratingCard.widthAnchor.constraint(equalToConstant: AgentSupportRatingCardView.maxWidth)
+        ratingCardWidth.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            ratingCard.topAnchor.constraint(equalTo: eventView.bottomAnchor, constant: Self.ratingCardSpacing),
+            ratingCard.centerXAnchor.constraint(equalTo: contentLayoutGuide.centerXAnchor),
+            ratingCard.leadingAnchor.constraint(
+                greaterThanOrEqualTo: contentLayoutGuide.leadingAnchor,
+                constant: AgentMessageCellMetrics.horizontalInset
+            ),
+            ratingCardWidth,
+        ])
         dayCapsule.isHidden = true
         contentView.addSubview(dayCapsule)
         contextMenuInteraction.attach(to: contentView)
@@ -2183,37 +2418,24 @@ final class AgentSystemMessageCell: UICollectionViewCell, AgentContextMenuPresen
         ])
     }
 
+    /// The line in a date line's style: the text in the date's weight and colour
     private func setupEventView() {
         eventView.translatesAutoresizingMaskIntoConstraints = false
-        eventView.backgroundColor = .air.agentHintBackground
-        eventView.layer.cornerRadius = EventMetrics.cornerRadius
-        eventView.layer.cornerCurve = .continuous
         eventView.isHidden = true
         eventView.isAccessibilityElement = true
         eventView.accessibilityTraits = .staticText
         eventView.accessibilityIdentifier = "agent_message_support_event"
         contentView.addSubview(eventView)
 
-        eventIconView.tintColor = .tintColor
-        eventIconView.setContentHuggingPriority(.required, for: .horizontal)
+        eventLabel.translatesAutoresizingMaskIntoConstraints = false
         eventLabel.font = WTypography.uiFont(.caption2Emphasized)
         eventLabel.textColor = .air.secondaryLabel
         eventLabel.numberOfLines = 0
         eventLabel.textAlignment = .center
-        eventTimeLabel.font = WTypography.uiFont(.caption2, content: .technical)
-        eventTimeLabel.textColor = .air.secondaryLabel
-        eventTimeLabel.setContentHuggingPriority(.required, for: .horizontal)
-        eventTimeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        let stackView = UIStackView(arrangedSubviews: [eventIconView, eventLabel, eventTimeLabel])
-        stackView.translatesAutoresizingMaskIntoConstraints = false
-        stackView.axis = .horizontal
-        stackView.alignment = .center
-        stackView.spacing = EventMetrics.spacing
-        eventView.addSubview(stackView)
+        eventView.addSubview(eventLabel)
 
-        let padding = EventMetrics.padding
         NSLayoutConstraint.activate([
-            eventView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: EventMetrics.verticalInset),
+            eventView.topAnchor.constraint(equalTo: contentView.topAnchor),
             eventView.centerXAnchor.constraint(equalTo: contentLayoutGuide.centerXAnchor),
             eventView.leadingAnchor.constraint(
                 greaterThanOrEqualTo: contentLayoutGuide.leadingAnchor,
@@ -2223,19 +2445,16 @@ final class AgentSystemMessageCell: UICollectionViewCell, AgentContextMenuPresen
                 lessThanOrEqualTo: contentLayoutGuide.trailingAnchor,
                 constant: -EventMetrics.sideInset
             ),
-            stackView.topAnchor.constraint(equalTo: eventView.topAnchor, constant: padding.top),
-            stackView.bottomAnchor.constraint(equalTo: eventView.bottomAnchor, constant: -padding.bottom),
-            stackView.leadingAnchor.constraint(equalTo: eventView.leadingAnchor, constant: padding.left),
-            stackView.trailingAnchor.constraint(equalTo: eventView.trailingAnchor, constant: -padding.right),
-            eventIconView.widthAnchor.constraint(equalToConstant: EventMetrics.iconSize),
-            eventIconView.heightAnchor.constraint(equalToConstant: EventMetrics.iconSize),
+            eventLabel.topAnchor.constraint(equalTo: eventView.topAnchor),
+            eventLabel.bottomAnchor.constraint(equalTo: eventView.bottomAnchor),
+            eventLabel.leadingAnchor.constraint(equalTo: eventView.leadingAnchor),
+            eventLabel.trailingAnchor.constraint(equalTo: eventView.trailingAnchor),
         ])
     }
 
     private func makeAttributedText(for message: AgentMessage) -> NSAttributedString {
-        // Dates read in the text's own colour on every platform and theme
-        let textColor = (message.isDateLine ? UIColor.label : UIColor.air.secondaryLabel)
-            .resolvedColor(with: traitCollection)
+        // Dates and the chat's other service lines read in the secondary text colour on every platform
+        let textColor = UIColor.air.secondaryLabel.resolvedColor(with: traitCollection)
         let attributes: [NSAttributedString.Key: Any] = [
             .font: WTypography.uiFont(.caption2Emphasized),
             .foregroundColor: textColor

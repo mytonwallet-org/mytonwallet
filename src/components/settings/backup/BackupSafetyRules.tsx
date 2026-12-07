@@ -55,7 +55,7 @@ function BackupSafetyRules({
     <div className={settingsStyles.slide}>
       <SettingsHeader title={lang('Safety Rules')} isScrolled={isScrolled} onBackClick={handleBackClick} />
       <div
-        className={buildClassName(settingsStyles.content, styles.content)}
+        className={buildClassName(settingsStyles.content, styles.content, 'custom-scroll')}
         onScroll={handleContentScroll}
       >
         <SafetyRulesContent

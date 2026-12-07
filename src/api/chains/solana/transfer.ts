@@ -67,12 +67,13 @@ import { throwIfAborted } from '../../../util/abortSignal';
 import { parseAccountId } from '../../../util/account';
 import { explainApiTransferFee, getDieselTokenAmount, isDieselAvailable } from '../../../util/fee/transferFee';
 import { logDebugError } from '../../../util/logs';
+import { buildTokenId } from '../../../util/tokenId';
 import { getNativeToken } from '../../../util/tokens';
 import { getSolanaClient, type SolanaClient } from './util/client';
 import { fetchStoredChainAccount, fetchStoredWallet } from '../../common/accounts';
 import { callBackendPost } from '../../common/backend';
 import { DIESEL_NOT_AVAILABLE } from '../../common/other';
-import { buildTokenSlug, getTokenByAddress, getTokenBySlug } from '../../common/tokens';
+import { getTokenByAddress, getTokenById } from '../../common/tokens';
 import { handleServerError } from '../../errors';
 import { isValidAddress } from './address';
 import { fetchPrivateKeyString, getSignerFromPrivateKey } from './auth';
@@ -185,7 +186,7 @@ async function checkTransactionDraftWithGasless({
       fee,
       realFee,
       diesel: draft.diesel,
-      tokenSlug: getNativeToken('solana').slug,
+      tokenId: getNativeToken('solana').tokenId,
     });
 
   return {
@@ -212,6 +213,11 @@ export async function checkTransactionDraft(
 
   try {
     if (!isValidAddress(toAddress)) {
+      return { error: ApiTransactionDraftError.InvalidToAddress };
+    }
+
+    // Tokens go to an account derived from the recipient's wallet; one derived from a token account is unspendable
+    if (tokenAddress && await getIsTokenAccount(network, toAddress, signal)) {
       return { error: ApiTransactionDraftError.InvalidToAddress };
     }
 
@@ -262,7 +268,7 @@ export async function checkTransactionDraft(
           fee: FALLBACK_FEE,
           realFee: FALLBACK_FEE,
           diesel: DIESEL_NOT_AVAILABLE,
-          tokenSlug: getNativeToken('solana').slug,
+          tokenId: getNativeToken('solana').tokenId,
         }),
       };
 
@@ -307,15 +313,15 @@ export async function checkTransactionDraft(
     }
 
     const feeForExplained = fee ?? FALLBACK_FEE;
-    const tokenSlug = tokenAddress
-      ? getTokenByAddress(tokenAddress, 'solana')!.slug
-      : getNativeToken('solana').slug;
+    const tokenId = tokenAddress
+      ? getTokenByAddress(tokenAddress, 'solana')!.tokenId
+      : getNativeToken('solana').tokenId;
 
     result.explainedFee = explainApiTransferFee({
       fee: feeForExplained,
       realFee: feeForExplained,
       diesel: result.diesel,
-      tokenSlug,
+      tokenId,
     });
 
     return result;
@@ -333,7 +339,7 @@ export async function submitGasfullTransfer(
   options: ApiSubmitGasfullTransferOptions,
 ): Promise<ApiSubmitGasfullTransferResult | { error: string }> {
   const {
-    accountId, enclaveToken = '', toAddress, amount, fee = 0n, tokenAddress, payload, noFeeCheck,
+    accountId, enclaveToken = '', toAddress, amount, fee = 0n, tokenAddress, payload, noFeeCheck, maxFee,
   } = options;
   const { network } = parseAccountId(accountId);
 
@@ -374,6 +380,9 @@ export async function submitGasfullTransfer(
       signer,
       destination: toAddress,
       payload,
+      // A fee cap below the rent of the recipient's token account was quoted while that account existed. Should the
+      // recipient close it since, the transfer fails rather than pays the rent to open it again.
+      shouldCreateRecipientAccount: maxFee === undefined || maxFee >= ATA_RENT_LAMPORTS,
     });
 
     const result = await sendSignedTransaction(serializedTransaction as Base58EncodedBytes, network);
@@ -605,6 +614,8 @@ type TransactionOptions<T> = {
   payload: ApiTransferPayload | undefined;
   isNftBurn?: boolean;
   isGasless?: boolean;
+  /** Whether a token transfer opens the recipient's token account when it is missing, paying its rent; true if unset */
+  shouldCreateRecipientAccount?: boolean;
 } & T;
 
 async function buildTokenTransferInstructions(
@@ -613,10 +624,11 @@ async function buildTokenTransferInstructions(
   signer: TransactionSigner<string>,
   destination: string,
   isGasless?: boolean,
+  shouldCreateRecipientAccount = true,
 ) {
   const payloadInstructions: Instruction[] = [];
 
-  const token = getTokenBySlug(buildTokenSlug('solana', tokenAddress));
+  const token = getTokenById(buildTokenId('solana', tokenAddress));
 
   const {
     sourceTokenWallet,
@@ -630,20 +642,22 @@ async function buildTokenTransferInstructions(
       : SOLANA_PROGRAM_IDS.token[0] as Address,
   );
 
-  const createATAInstruction = token?.type === 'token_2022'
-    ? getCreateAssociatedToken2022IdempotentInstructionAsync
-    : getCreateAssociatedTokenIdempotentInstructionAsync;
+  if (shouldCreateRecipientAccount) {
+    const createATAInstruction = token?.type === 'token_2022'
+      ? getCreateAssociatedToken2022IdempotentInstructionAsync
+      : getCreateAssociatedTokenIdempotentInstructionAsync;
 
-  payloadInstructions.push(
-    await createATAInstruction({
-      payer: isGasless ? createNoopSigner(SOLANA_GASLESS_PAYER_ADDRESS as Address) : signer,
-      mint: tokenAddress as Address,
-      owner: destination as Address,
-      tokenProgram: token?.type === 'token_2022'
-        ? SOLANA_PROGRAM_IDS.token[1] as Address
-        : SOLANA_PROGRAM_IDS.token[0] as Address,
-    }),
-  );
+    payloadInstructions.push(
+      await createATAInstruction({
+        payer: isGasless ? createNoopSigner(SOLANA_GASLESS_PAYER_ADDRESS as Address) : signer,
+        mint: tokenAddress as Address,
+        owner: destination as Address,
+        tokenProgram: token?.type === 'token_2022'
+          ? SOLANA_PROGRAM_IDS.token[1] as Address
+          : SOLANA_PROGRAM_IDS.token[0] as Address,
+      }),
+    );
+  }
 
   if (token?.type === 'token_2022') {
     payloadInstructions.push(
@@ -779,6 +793,17 @@ async function buildNftTransferInstructions(
   return payloadInstructions;
 }
 
+async function getIsTokenAccount(network: ApiNetwork, address: string, signal?: AbortSignal) {
+  // Method for single account doesn't support base64 encoding
+  const accountInfo = await getSolanaClient(network).getMultipleAccounts(
+    [address as Address],
+    { encoding: 'base64' },
+  ).send({ abortSignal: signal });
+  const owner = accountInfo.value?.[0]?.owner;
+
+  return owner !== undefined && SOLANA_PROGRAM_IDS.token.includes(owner);
+}
+
 export async function getCanopyDepth(network: ApiNetwork, treeAddress: string) {
   // Method for single account doesn't support base64 encoding
   const accountInfo = await (getSolanaClient(network).getMultipleAccounts(
@@ -821,6 +846,7 @@ export async function buildTransaction(
         signer,
         options.destination,
         options.isGasless,
+        options.shouldCreateRecipientAccount,
       );
 
       payloadInstructions = [...payloadInstructions, ...tokenTransferInstructions];

@@ -39,6 +39,22 @@
   }
 }
 
+// A row that only shows, so it takes no hover
+.static {
+  cursor: default;
+
+  @media (hover: hover) {
+    &:hover,
+    &:focus-visible {
+      background-color: transparent;
+    }
+  }
+
+  &:active {
+    background-color: transparent;
+  }
+}
+
 .primary,
 .secondary {
   @include row.column;
@@ -62,6 +78,18 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+// A name of up to two lines, as a market's question takes
+.nameWrapping {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  align-self: flex-start;
+
+  max-width: 100%;
+
+  white-space: normal;
 }
 
 .subtitle {

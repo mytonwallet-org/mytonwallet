@@ -39,13 +39,13 @@ export function updateCurrentTransfer(global: GlobalState, update: Partial<Globa
 
 /** The cleared form keeps the token of the open token screen, so Send there starts with that token */
 export function clearCurrentTransfer(global: GlobalState) {
-  const { currentTokenSlug } = selectCurrentAccountState(global) ?? {};
+  const { currentTokenId } = selectCurrentAccountState(global) ?? {};
 
   return {
     ...global,
     currentTransfer: {
       ...INITIAL_STATE.currentTransfer,
-      tokenSlug: currentTokenSlug ?? INITIAL_STATE.currentTransfer.tokenSlug,
+      tokenId: currentTokenId ?? INITIAL_STATE.currentTransfer.tokenId,
     },
   };
 }
@@ -80,7 +80,7 @@ export function setCurrentTransferAddress(global: GlobalState, toAddress: string
   // Unless the user has filled the amount, the token should change to match the "to" address
   if (!global.currentTransfer.amount) {
     global = updateCurrentTransfer(global, {
-      tokenSlug: selectTokenMatchingCurrentTransferAddressSlow(global),
+      tokenId: selectTokenMatchingCurrentTransferAddressSlow(global),
     });
   }
 
@@ -89,7 +89,8 @@ export function setCurrentTransferAddress(global: GlobalState, toAddress: string
 
 /** replaceMap: keys - old (removed) activity ids, value - new (added) activity ids */
 export function replaceCurrentTransferId(global: GlobalState, replaceMap: Record<string, string>) {
-  return updateCurrentTransfer(global, {
-    txId: replaceActivityId(global.currentTransfer.txId, replaceMap),
-  });
+  const { txId } = global.currentTransfer;
+  const newTxId = replaceActivityId(txId, replaceMap);
+
+  return newTxId === txId ? global : updateCurrentTransfer(global, { txId: newTxId });
 }

@@ -1,7 +1,10 @@
 import type {
+  ApiBackendConfig,
   ApiPerpsAccountPosition,
   ApiPerpsMarketAsset,
   ApiPerpsOperation,
+  ApiPerpsOperationKind,
+  ApiPerpsQuote,
   ApiPerpsSnapshot,
 } from '../../api/types';
 import type { GlobalState, PerpsAccountSnapshot } from '../types';
@@ -22,11 +25,7 @@ import {
   selectShouldShowPerpsOnboarding,
 } from './perps';
 
-jest.mock('../../config', () => ({
-  __esModule: true,
-  ...jest.requireActual('../../config'),
-  IS_PERPS_SUPPORTED: true,
-}));
+type RegionAccess = ApiBackendConfig['perpsRegionAccess'];
 
 const ACCOUNT_ID = '0-mainnet';
 const BTC_ID = 'hyperliquid:hl:BTC';
@@ -74,14 +73,15 @@ describe('selectPerpsTradeBlockReason', () => {
 
   it.each<[string, Partial<ApiPerpsOperation>, string | undefined]>([
     ['a running operation', { state: 'running' }, 'PerpsOperationPending'],
-    ['an unknown outcome', { state: 'unknown' }, 'PerpsOperationPending'],
+    ['an unknown outcome', { state: 'unknown' }, undefined],
     ['an acknowledged unknown outcome', { state: 'unknown', acknowledgedAt: 1 }, undefined],
     ['a completed operation', { state: 'completed' }, undefined],
+    ['an unfinished withdrawal', { state: 'partial' }, undefined],
   ])('treats %s as blocking: %s', (_, operation, reason) => {
     expect(selectPerpsTradeBlockReason(buildGlobal({ operations: [operation] }), BTC_ID)).toBe(reason);
   });
 
-  it('lets a filled close waiting for its withdrawal through for a reduce of another market', () => {
+  it('does not block any order when a filled close is only waiting for its withdrawal', () => {
     const global = buildGlobal({
       operations: [{
         state: 'partial', kind: 'close', assetId: ETH_ID, orderStatus: 'filled', orderId: 1,
@@ -89,7 +89,43 @@ describe('selectPerpsTradeBlockReason', () => {
     });
 
     expect(selectPerpsTradeBlockReason(global, BTC_ID, 'reduce')).toBeUndefined();
-    expect(selectPerpsTradeBlockReason(global, BTC_ID, 'open')).toBe('PerpsOperationPending');
+    expect(selectPerpsTradeBlockReason(global, BTC_ID, 'open')).toBeUndefined();
+    expect(selectPerpsTradeBlockReason(global, BTC_ID, 'close')).toBeUndefined();
+  });
+});
+
+describe('selectPerpsTradeBlockReason in the user\'s region', () => {
+  it.each<[RegionAccess, ApiPerpsOperationKind, string | undefined]>([
+    [undefined, 'open', undefined],
+    ['available', 'open', undefined],
+    ['close_only', 'open', 'PerpsRegionCloseOnly'],
+    ['close_only', 'increase', 'PerpsRegionCloseOnly'],
+    ['close_only', 'leverage', 'PerpsRegionCloseOnly'],
+    ['close_only', 'reduce', undefined],
+    ['close_only', 'close', undefined],
+    ['restricted', 'open', 'PerpsRegionRestricted'],
+    ['restricted', 'reduce', 'PerpsRegionRestricted'],
+    ['restricted', 'close', 'PerpsRegionRestricted'],
+  ])('a region of %s gives %s the reason %s', (regionAccess, kind, reason) => {
+    expect(selectPerpsTradeBlockReason(buildGlobal({ regionAccess }), BTC_ID, kind)).toBe(reason);
+  });
+
+  it('treats an order of unknown kind as an opening', () => {
+    expect(selectPerpsTradeBlockReason(buildGlobal({ regionAccess: 'close_only' }), BTC_ID))
+      .toBe('PerpsRegionCloseOnly');
+  });
+
+  it('gives the account reason first', () => {
+    expect(selectPerpsTradeBlockReason(buildGlobal({ regionAccess: 'restricted', isTradingAvailable: false }), BTC_ID))
+      .toBe('PerpsUnsupportedAccount');
+  });
+
+  it('takes the developer override over the backend', () => {
+    expect(selectPerpsTradeBlockReason(
+      buildGlobal({ regionAccess: 'restricted', regionAccessOverride: 'available' }), BTC_ID, 'open',
+    )).toBeUndefined();
+    expect(selectPerpsTradeBlockReason(buildGlobal({ regionAccessOverride: 'close_only' }), BTC_ID, 'open'))
+      .toBe('PerpsRegionCloseOnly');
   });
 });
 
@@ -112,17 +148,51 @@ describe('selectHasOtherPerpsAccount', () => {
 });
 
 describe('selectPerpsBannerOperation', () => {
+  it('shows accepted close proceeds for a day', () => {
+    const payout: Partial<ApiPerpsOperation> = {
+      id: 'close-payout', kind: 'close', state: 'completed', stage: 'finished',
+      orderId: 42, orderStatus: 'filled', withdrawalAmount: '99.97',
+    };
+
+    expect(selectPerpsBannerOperation(buildGlobal({
+      operations: [{ ...payout, createdAt: Date.now() - 23 * 60 * 60 * 1000 }],
+    }))?.id).toBe('close-payout');
+    expect(selectPerpsBannerOperation(buildGlobal({
+      operations: [{ ...payout, createdAt: Date.now() - 25 * 60 * 60 * 1000 }],
+    }))).toBeUndefined();
+  });
+
+  it('restores an older card after the current account finishes its trade toast', () => {
+    const global = buildGlobal({ operations: [{ id: 'older', state: 'running' }, { id: 'trade', state: 'running' }] });
+    global.perps.feedback = { accountId: ACCOUNT_ID, operationId: 'trade', phase: 'running' };
+    global.byAccountId[ACCOUNT_ID].perpsReceipts = { trade: { quote: {} as ApiPerpsQuote } };
+
+    expect(selectPerpsBannerOperation(global)).toBeUndefined();
+    global.byAccountId[ACCOUNT_ID].perpsOperations!.trade.state = 'completed';
+    global.perps.feedback.phase = 'done';
+    expect(selectPerpsBannerOperation(global)).toBeUndefined();
+    global.perps.feedback = undefined;
+    expect(selectPerpsBannerOperation(global)?.id).toBe('older');
+  });
+
+  it('keeps cards visible when an incomplete toast cannot render', () => {
+    const global = buildGlobal({ operations: [{ id: 'older', state: 'running' }] });
+    global.perps.feedback = { accountId: ACCOUNT_ID, operationId: 'missing', phase: 'running' };
+
+    expect(selectPerpsBannerOperation(global)?.id).toBe('older');
+  });
+
   it('skips an operation whose banner the user hid until its state changes', () => {
-    const global = buildGlobal({ operations: [{ id: 'op-1', state: 'unknown' }] });
+    const global = buildGlobal({ operations: [{ id: 'op-1', state: 'running' }] });
 
     expect(selectPerpsBannerOperation(global)?.id).toBe('op-1');
     expect(selectPerpsBannerOperation({
       ...global,
-      perps: { ...global.perps, hiddenOperationStates: { 'op-1': 'unknown' } },
+      perps: { ...global.perps, hiddenOperationStates: { 'op-1': 'running' } },
     })).toBeUndefined();
     expect(selectPerpsBannerOperation({
       ...global,
-      perps: { ...global.perps, hiddenOperationStates: { 'op-1': 'running' } },
+      perps: { ...global.perps, hiddenOperationStates: { 'op-1': 'failed' } },
     })?.id).toBe('op-1');
   });
 });
@@ -130,6 +200,7 @@ describe('selectPerpsBannerOperation', () => {
 describe('selectPerpsUnavailableReason', () => {
   it.each([
     { name: 'a software wallet', expected: undefined },
+    { name: 'a viewed wallet with an Arbitrum address, which reads Futures', isViewAccount: true, expected: undefined },
     { name: 'an account without an Arbitrum address', hasArbitrum: false, expected: 'PerpsRequiresMultichainWallet' },
     {
       name: 'a viewed wallet without an Arbitrum address',
@@ -157,6 +228,12 @@ describe('selectShouldShowPerpsOnboarding', () => {
       positions: [], hasActivityHistory: false, operations: [{ state: 'completed' as const }],
     }],
     ['the user closed it', { positions: [], hasActivityHistory: false, dismissedHomeBannerIds: ['perps-onboarding'] }],
+    ['the region allows only closing', {
+      positions: [], hasActivityHistory: false, regionAccess: 'close_only' as const,
+    }],
+    ['the region allows only withdrawing', {
+      positions: [], hasActivityHistory: false, regionAccess: 'restricted' as const,
+    }],
   ])('hides onboarding when %s', (_, params) => {
     expect(selectShouldShowPerpsOnboarding(buildGlobal(params))).toBe(false);
   });
@@ -210,6 +287,8 @@ function buildGlobal({
   operations = [],
   hasActivityHistory,
   dismissedHomeBannerIds,
+  regionAccess,
+  regionAccessOverride,
 }: {
   isTestnet?: boolean;
   hasArbitrum?: boolean;
@@ -220,9 +299,13 @@ function buildGlobal({
   operations?: Partial<ApiPerpsOperation>[];
   hasActivityHistory?: boolean;
   dismissedHomeBannerIds?: string[];
+  regionAccess?: RegionAccess;
+  regionAccessOverride?: NonNullable<RegionAccess>;
 } = {}): GlobalState {
   let global: GlobalState = {
     ...INITIAL_STATE,
+    isFuturesEnabled: true,
+    perpsRegionAccess: regionAccess,
     currentAccountId: ACCOUNT_ID,
     accounts: {
       byId: {
@@ -235,7 +318,12 @@ function buildGlobal({
         },
       },
     },
-    settings: { ...INITIAL_STATE.settings, isTestnet, byAccountId: { [ACCOUNT_ID]: { dismissedHomeBannerIds } } },
+    settings: {
+      ...INITIAL_STATE.settings,
+      isTestnet,
+      byAccountId: { [ACCOUNT_ID]: { dismissedHomeBannerIds } },
+      ...(regionAccessOverride && { developerSettingsOverrides: { perpsRegionAccess: regionAccessOverride } }),
+    },
     byAccountId: {
       [ACCOUNT_ID]: {
         perpsOperations: Object.fromEntries(operations.map((operation, index) => {

@@ -157,8 +157,8 @@ export type NftTransfersResponse = {
 };
 
 export type StakingProvider = 'tonstakers' | 'nominators' | (string & {});
-export type DexSlug = 'stonfi' | 'stonfi_v2' | 'dedust';
-export type MarketplaceSlug = 'fragment' | 'getgems';
+export type DexId = 'stonfi' | 'stonfi_v2' | 'dedust';
+export type MarketplaceId = 'fragment' | 'getgems';
 export type AnyTokenMetadata = NftCollectionMetadata | NftItemMetadata | JettonMasterMetadata;
 
 export type TonTransferAction = BaseAction & {
@@ -206,7 +206,7 @@ export type NftTransferAction = BaseAction & {
     forward_payload: string;
     forward_amount: string | null;
     price: string | null;
-    marketplace: MarketplaceSlug | null;
+    marketplace: MarketplaceId | null;
     payout_amount: string | null;
   };
 };
@@ -226,7 +226,7 @@ export type ContractDeployAction = BaseAction & {
   details: {
     opcode?: string;
     source?: string; // Missing, if it’s wallet deployment
-    destination: string;
+    destination?: string; // Missing in some Telegram Wallet deploys
     value: string;
   };
 };
@@ -265,7 +265,7 @@ export type StakeWithdrawalRequestAction = BaseAction & {
 export type SwapAction = BaseAction & {
   type: 'jetton_swap';
   details: {
-    dex: DexSlug;
+    dex: DexId;
     sender: string;
     asset_in: string | null;
     asset_out: string | null;
@@ -319,7 +319,7 @@ export type NftPutOnAuctionAction = BaseAction & {
     min_bid: string | null;
     marketplace_fee_address: string | null;
     royalty_address: string | null;
-    marketplace: MarketplaceSlug | null;
+    marketplace: MarketplaceId | null;
   };
 };
 
@@ -332,7 +332,7 @@ export type NftCancelAuctionAction = BaseAction & {
     nft_collection: string | null;
     auction_address: string;
     marketplace_address: string | null;
-    marketplace: MarketplaceSlug | null;
+    marketplace: MarketplaceId | null;
   };
 };
 
@@ -360,7 +360,7 @@ export type ChangeDnsAction = BaseAction & {
 export type DexDepositLiquidityAction = BaseAction & {
   type: 'dex_deposit_liquidity';
   details: {
-    dex: DexSlug;
+    dex: DexId;
     amount_1: string | null;
     amount_2: string | null;
     asset_1: string | null;
@@ -377,7 +377,7 @@ export type DexDepositLiquidityAction = BaseAction & {
 export type DexWithdrawLiquidityAction = BaseAction & {
   type: 'dex_withdraw_liquidity';
   details: {
-    dex: DexSlug;
+    dex: DexId;
     amount_1: string;
     amount_2: string;
     asset_1: string | null;

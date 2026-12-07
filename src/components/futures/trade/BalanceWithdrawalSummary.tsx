@@ -10,14 +10,20 @@ import TradeSummary from './TradeSummary';
 
 interface OwnProps {
   withdrawal: ApiPerpsBalanceWithdrawalQuote;
+  isAuthorizing?: boolean;
 }
 
 /** The USDC that a withdrawal from the Hyperliquid balance brings to the wallet */
-function BalanceWithdrawalSummary({ withdrawal }: OwnProps) {
+function BalanceWithdrawalSummary({ withdrawal, isAuthorizing }: OwnProps) {
   const lang = useLang();
 
   return (
-    <TradeSummary amount={withdrawal.receiveAmount} token={ARBITRUM_USDC_MAINNET} label={lang('You Receive')} />
+    <TradeSummary
+      amount={withdrawal.receiveAmount}
+      currency="$"
+      token={isAuthorizing ? ARBITRUM_USDC_MAINNET : undefined}
+      label={isAuthorizing ? lang('PerpsWithdrawalAuthorization') : undefined}
+    />
   );
 }
 

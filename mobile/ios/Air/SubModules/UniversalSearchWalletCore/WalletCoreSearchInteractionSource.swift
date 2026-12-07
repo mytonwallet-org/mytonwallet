@@ -151,7 +151,9 @@ public final class WalletCoreSearchInteractionStore: @unchecked Sendable {
         for persistedRecord in persistedRecords where
             !persistedRecord.entityID.isEmpty && persistedRecord.selectionCount > 0
         {
-            let entityID = SearchEntityID(persistedRecord.entityID)
+            let id = persistedRecord.entityID
+            if id.hasPrefix("token:"), !id.dropFirst("token:".count).contains(":") { continue }
+            let entityID = SearchEntityID(id)
             let record = WalletCoreSearchInteractionRecord(
                 entityID: entityID,
                 lastSelectedAt: persistedRecord.lastSelectedAt,

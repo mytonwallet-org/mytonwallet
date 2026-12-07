@@ -19,11 +19,12 @@ interface OwnProps {
   noChainIcon?: boolean;
   className?: string;
   testId?: string;
+  chainIconTestId?: string;
   onClick: NoneToVoidFunction;
 }
 
 function SelectTokenButton({
-  token, className, noChainIcon, testId, onClick,
+  token, className, noChainIcon, testId, chainIconTestId, onClick,
 }: OwnProps) {
   const { transitionRef } = useSelectorWidth(token);
   const buttonTransitionKeyRef = useRef(0);
@@ -50,23 +51,27 @@ function SelectTokenButton({
         className={buildClassName(styles.wrapper, className)}
         slideClassName={styles.slide}
       >
-        <button
-          type="button"
-          className={styles.button}
-          onClick={handleClick}
-        >
-          {tokenToRender && (
-            <TokenIcon
-              token={tokenToRender}
-              withChainIcon={!noChainIcon}
-              size="small"
-            />
-          )}
-          <div className={styles.content}>
-            <span>{tokenToRender?.symbol}</span>
-            <i className={buildClassName('icon-expand', styles.caretIcon)} aria-hidden />
-          </div>
-        </button>
+        {(isActive: boolean) => (
+          <button
+            type="button"
+            className={styles.button}
+            onClick={handleClick}
+          >
+            {tokenToRender && (
+              <TokenIcon
+                token={tokenToRender}
+                withChainIcon={!noChainIcon}
+                // The outgoing slide keeps its content until the fade ends, so only the active one carries the id
+                chainIconTestId={isActive ? chainIconTestId : undefined}
+                size="small"
+              />
+            )}
+            <div className={styles.content}>
+              <span>{tokenToRender?.symbol}</span>
+              <i className={buildClassName('icon-expand', styles.caretIcon)} aria-hidden />
+            </div>
+          </button>
+        )}
       </Transition>
     );
   }

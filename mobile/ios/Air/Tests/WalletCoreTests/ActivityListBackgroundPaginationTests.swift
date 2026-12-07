@@ -20,12 +20,12 @@ struct ActivityListBackgroundPaginationTests {
             try MAccount(id: accountId, title: "Pagination test", type: .view,
                          byChain: ["ton": AccountChain(address: "test")]).insert(db)
             try _ActivityStore.AccountState(accountId: accountId, byId: [:], idsMain: [],
-                idsBySlug: ["toncoin": []], isHistoryEndReachedBySlug: ["toncoin": false]).insert(db)
+                idsByTokenId: ["toncoin": []], isHistoryEndReachedByTokenId: ["toncoin": false]).insert(db)
         }
         let pages = Pages(outcome: outcome)
-        let store = _ActivityStore { _, limit, slug, cursor in
+        let store = _ActivityStore { _, limit, tokenId, cursor in
             #expect(limit == 60)
-            #expect(slug == "toncoin")
+            #expect(tokenId == "ton:native")
             return try await pages.fetch(cursor: cursor)
         }
         await store.use(db: db)
@@ -104,7 +104,7 @@ struct ActivityListBackgroundPaginationTests {
                 return try JSONDecoder().decode(ApiActivity.self, from: Data("""
                 {"kind":"transaction","id":"tx-\(number)","timestamp":\(30_000_000 - number * 1000),
                  "amount":"-1000000000","fromAddress":"from","toAddress":"to","fee":"0",
-                 "slug":"toncoin","isIncoming":false,"status":"confirmed","shouldHide":\(page < 4 || outcome == .noProgress)}
+                 "tokenId":"ton:native","isIncoming":false,"status":"confirmed","shouldHide":\(page < 4 || outcome == .noProgress)}
                 """.utf8))
             }
             return ApiActivitySliceResult(activities: activities, hasMore: true)

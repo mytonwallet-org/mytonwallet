@@ -1,4 +1,4 @@
-import type { ApiBalanceBySlug, ApiBaseCurrency, ApiCurrencyRates, ApiStakingState } from '../../api/types';
+import type { ApiBalanceByTokenId, ApiBaseCurrency, ApiCurrencyRates, ApiStakingState } from '../../api/types';
 import type { AccountSettings, GlobalState } from '../types';
 
 import { Big } from '../../lib/big.js';
@@ -24,9 +24,9 @@ export interface MultipleAccountsBalances {
 // or the currency rate change. Other updates get the same object back, so a list row wrapped in `memo` skips its
 // re-render. The total is summed straight from the raw balances, without building a sorted `UserToken` list.
 const selectAccountBalanceMemoizedFor = withCache((_accountId: string) => memoize((
-  balancesBySlug: ApiBalanceBySlug | undefined,
+  balancesByTokenId: ApiBalanceByTokenId | undefined,
   tokenInfo: GlobalState['tokenInfo'],
-  deletedSlugs: string[] | undefined,
+  deletedTokenIds: string[] | undefined,
   stakingStates: ApiStakingState[] | undefined,
   baseCurrencyRate: string,
   shortBaseSymbol: string,
@@ -35,7 +35,7 @@ const selectAccountBalanceMemoizedFor = withCache((_accountId: string) => memoiz
     primaryValue: value,
     primaryWholePart: wholePart,
     primaryFractionPart: fractionPart,
-  } = calculateTotalBalanceValue(balancesBySlug, tokenInfo, deletedSlugs, stakingStates, baseCurrencyRate);
+  } = calculateTotalBalanceValue(balancesByTokenId, tokenInfo, deletedTokenIds, stakingStates, baseCurrencyRate);
 
   return { value, wholePart, fractionPart, currencySymbol: shortBaseSymbol };
 }));
@@ -61,11 +61,11 @@ export function selectMultipleAccountsBalances(
   let total = Big(0);
 
   for (const accountId of accountIds) {
-    const balancesBySlug = byAccountId[accountId]?.balances?.bySlug;
+    const balancesByTokenId = byAccountId[accountId]?.balances?.byTokenId;
     const balance = selectAccountBalanceMemoizedFor(accountId)(
-      balancesBySlug,
-      selectAccountTokenInfoMemoizedFor(accountId)(balancesBySlug, tokenInfo),
-      settingsByAccountId[accountId]?.deletedSlugs,
+      balancesByTokenId,
+      selectAccountTokenInfoMemoizedFor(accountId)(balancesByTokenId, tokenInfo),
+      settingsByAccountId[accountId]?.deletedTokenIds,
       stakingStatesByAccountId[accountId],
       baseCurrencyRate,
       shortBaseSymbol,

@@ -1,6 +1,6 @@
 //
 //  ExchangeRateHelpers.swift
-//  MyTonWalletAir
+//  MyWalletAir
 //
 //  Created by Sina on 10/18/24.
 //

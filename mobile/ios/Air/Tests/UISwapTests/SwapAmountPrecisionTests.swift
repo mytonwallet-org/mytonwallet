@@ -8,6 +8,15 @@ import WalletContext
 @Suite("Swap amount precision")
 @MainActor
 struct SwapAmountPrecisionTests {
+    @Test(arguments: [nil, BigInt(5_000_000)])
+    func `TON diesel stays inside the gross selling amount`(backendMax: BigInt?) {
+        let maximum = getMaxSwapAmount(.init(
+            swapType: .onChain, tokenBalance: 5_000_000, tokenIn: .TON_USDT,
+            fullNetworkFee: .init(token: 200_000, native: 0, stars: nil), maxAmountFromBackend: backendMax
+        ))
+        #expect(maximum == 5_000_000)
+    }
+
     @Test(arguments: [SwapSide.selling, .buying])
     func `BSC USDT quote at full balance stays spendable`(side: SwapSide) async throws {
         let selling = ApiToken.BSC_USDT_MAINNET
@@ -19,12 +28,12 @@ struct SwapAmountPrecisionTests {
             byChain: [.bnb: AccountChain(address: "bnb-address")]
         )
         let snapshot = SwapAccountSnapshot(account: account, balances: [
-            selling.slug: balance,
-            buying.slug: 1_000_000_000_000_000_000,
+            selling.tokenId: balance,
+            buying.tokenId: 1_000_000_000_000_000_000,
         ])
         let response = try JSONDecoder().decode(ApiSwapEstimateResponse.self, from: Data("""
         {
-          "route": "dex", "from": "\(selling.slug)", "to": "\(buying.slug)",
+          "route": "dex", "from": "\(selling.tokenId)", "to": "\(buying.tokenId)",
           "fromAmount": "3.896806132893454993", "toAmount": "0.006000000000000001",
           "toMinAmount": "0.0059", "impact": 0, "dieselStatus": "not-available",
           "networkFee": "0.00001", "realNetworkFee": "0.00001", "swapFee": "0",
@@ -51,7 +60,7 @@ struct SwapAmountPrecisionTests {
             $0[_BalancesStore.self] = .liveValue
         } operation: {
             SwapInputModel(
-                sellingTokenSlug: selling.slug, buyingTokenSlug: buying.slug, tokenBalance: balance,
+                sellingToken: selling, buyingToken: buying, tokenBalance: balance,
                 accountContext: AccountContext(source: .constant(account))
             )
         }
@@ -81,7 +90,7 @@ struct SwapAmountPrecisionTests {
         #expect(validator.validationIssue(
             input: validationInput(amount: balance + 1), swapEstimate: estimate, account: snapshot
         ) == .insufficientBalance)
-        let withoutGas = SwapAccountSnapshot(account: account, balances: [selling.slug: balance])
+        let withoutGas = SwapAccountSnapshot(account: account, balances: [selling.tokenId: balance])
         #expect(validator.validationIssue(
             input: validationInput(amount: balance), swapEstimate: estimate, account: withoutGas
         ) == .insufficientFee)

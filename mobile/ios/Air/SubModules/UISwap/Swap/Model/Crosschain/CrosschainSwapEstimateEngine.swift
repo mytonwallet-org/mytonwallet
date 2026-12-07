@@ -11,7 +11,7 @@ func crosschainNetworkFeeDraftAmount(
     guard sellingToken.isNative else {
         return nil
     }
-    return isMaxAmount ? account.balances[sellingToken.slug] : amount
+    return isMaxAmount ? account.balances[sellingToken.tokenId] : amount
 }
 
 func crosschainAdjustedNativeMaxAmount(
@@ -25,7 +25,7 @@ func crosschainAdjustedNativeMaxAmount(
         swapType.cexTopology != .toWallet,
         isMaxAmount,
         sellingToken.isNative,
-        let tokenBalance = account.balances[sellingToken.slug],
+        let tokenBalance = account.balances[sellingToken.tokenId],
         let networkFee
     else {
         return nil
@@ -58,8 +58,8 @@ func crosschainAdjustedNativeMaxAmount(
     guard let fee else {
         return nil
     }
-    let tokenBalance = account.balances[selling.token.slug] ?? 0
-    let nativeBalance = account.balances[selling.token.nativeTokenSlug] ?? 0
+    let tokenBalance = account.balances[selling.token.tokenId] ?? 0
+    let nativeBalance = account.balances[selling.token.nativeTokenId] ?? 0
     let maxAmount = getMaxSwapAmount(.init(
         swapType: swapType,
         tokenBalance: tokenBalance,
@@ -141,8 +141,8 @@ func crosschainAdjustedNativeMaxAmount(
             let toAddress = account.getAddress(chain: buying.token.chain)
             let shouldForceChangelly = swapType.cexTopology == .toWallet && fromAddress == nil
             let request = ApiSwapEstimateRequest(
-                from: selling.token.swapIdentifier,
-                to: buying.token.swapIdentifier,
+                from: selling.token.tokenId,
+                to: buying.token.tokenId,
                 slippage: nil,
                 fromAmount: fromAmount,
                 toAmount: nil,
@@ -277,7 +277,7 @@ func crosschainAdjustedNativeMaxAmount(
         SwapQuoteDiagnostics.receivedNetworkFee(draft)
         if draft.fullNativeFee == nil, let error = draft.error {
             // A draft for more than the balance fails on the amount, not the fee: the quote stays and the validator reports the balance
-            let isAmountAboveBalance = amount.map { $0 > account.balances[sellingToken.slug] ?? 0 } ?? false
+            let isAmountAboveBalance = amount.map { $0 > account.balances[sellingToken.tokenId] ?? 0 } ?? false
             if error != .insufficientBalance || !isAmountAboveBalance {
                 throw error
             }

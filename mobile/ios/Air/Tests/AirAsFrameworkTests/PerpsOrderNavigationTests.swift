@@ -20,6 +20,52 @@ final class PerpsOrderNavigationTests: XCTestCase {
         }
     }
 
+    func testReceiptOpensItsMarketWithoutDuplicatingItOnTheStack() async throws {
+        try await runWithOrder { coordinator, origin, _, fill in
+            let navigation = UINavigationController(rootViewController: origin)
+            coordinator.showFill(fill.id, from: origin)
+            let sheet = try XCTUnwrap(origin.presentation as? UINavigationController)
+            let receipt = try XCTUnwrap(sheet.topViewController as? PerpsPositionReceiptVC)
+            let openMarket = try XCTUnwrap(receipt.onOpenMarket)
+
+            openMarket(origin)
+            let market = try XCTUnwrap(navigation.topViewController as? PerpsMarketVC)
+            XCTAssertEqual(market.tokenId, "perps/hyperliquid:xyz:NVDA")
+            openMarket(market)
+            XCTAssertEqual(navigation.viewControllers, [origin, market])
+        }
+    }
+
+    func testReceiptOpensItsWalletsMarketFromAnotherWalletsMarketOrPosition() async throws {
+        try await runWithOrder { coordinator, origin, operation, fill in
+            coordinator.showFill(fill.id, from: origin)
+            let sheet = try XCTUnwrap(origin.presentation as? UINavigationController)
+            let receipt = try XCTUnwrap(sheet.topViewController as? PerpsPositionReceiptVC)
+            let openMarket = try XCTUnwrap(receipt.onOpenMarket)
+
+            let otherAccountId = "other-mainnet"
+            let otherWallet = PerpsCoordinator(accountId: otherAccountId, store: coordinator.store)
+            let position = ApiPerpsAccountPosition(id: otherAccountId + "/" + operation.assetId, assetId: operation.assetId,
+                dex: "xyz", side: .long, collateral: "100", equity: "100",
+                raw: .init(leverage: .init(value: 2), positionValue: "200", unrealizedPnl: "0"))
+            for positions in [[], [position]] {
+                let snapshot = ApiPerpsAccountSnapshot(positions: positions, totalEquity: "100", totalPnl: "0",
+                                                       timestamp: 0, unavailableDexs: [])
+                coordinator.store.walletCore(event: .updatePerpsPositions(.init(accountId: otherAccountId, snapshot: snapshot)))
+                let root = UIViewController()
+                let navigation = UINavigationController(rootViewController: root)
+                otherWallet.showMarket(operation.assetId, from: root)
+                let underlyingScreen = try XCTUnwrap(navigation.topViewController)
+                XCTAssertTrue(positions.isEmpty ? underlyingScreen is PerpsMarketVC : underlyingScreen is PerpsPositionVC)
+
+                openMarket(underlyingScreen)
+
+                XCTAssertEqual((navigation.topViewController as? PerpsMarketVC)?.accountId, operation.accountId)
+                XCTAssertEqual(navigation.viewControllers.count, 3)
+            }
+        }
+    }
+
     func testReceiptInfoReturnsToTheSameReceiptWithoutStackingSheets() async throws {
         try await runWithOrder { coordinator, origin, _, fill in
             coordinator.showFill(fill.id, from: origin)
@@ -34,7 +80,7 @@ final class PerpsOrderNavigationTests: XCTestCase {
                 let status = try XCTUnwrap(navigation.topViewController as? PerpsOperationVC)
                 XCTAssertEqual(navigation.viewControllers.count, 2)
                 XCTAssertNil(navigation.presentedViewController)
-                try tapStatusAction(status)
+                try tapStatusDetails(status)
                 await Task.yield()
                 XCTAssertTrue(navigation.topViewController === receipt)
                 XCTAssertEqual(navigation.viewControllers.count, 1)
@@ -54,8 +100,8 @@ final class PerpsOrderNavigationTests: XCTestCase {
             navigation.loadViewIfNeeded()
 
             for _ in 0..<3 {
-                try tapStatusAction(status)
-                try tapStatusAction(status)
+                try tapStatusDetails(status)
+                try tapStatusDetails(status)
                 await Task.yield()
                 let receipt = try XCTUnwrap(navigation.topViewController as? PerpsPositionReceiptVC)
                 receipt.loadViewIfNeeded()
@@ -68,7 +114,7 @@ final class PerpsOrderNavigationTests: XCTestCase {
                 XCTAssertEqual(navigation.viewControllers.count, 1)
             }
 
-            try tapStatusAction(status)
+            try tapStatusDetails(status)
             navigation.popViewController(animated: false)
             XCTAssertTrue(navigation.topViewController === status)
         }
@@ -83,7 +129,7 @@ final class PerpsOrderNavigationTests: XCTestCase {
             navigation.loadViewIfNeeded()
             status.traitOverrides.horizontalSizeClass = .compact
             status.traitOverrides.verticalSizeClass = .regular
-            try tapStatusAction(status)
+            try tapStatusDetails(status)
             let receipt = try XCTUnwrap(navigation.topViewController as? PerpsPositionReceiptVC)
             receipt.prepareForPresentation(from: origin)
             receipt.loadViewIfNeeded()
@@ -116,18 +162,19 @@ final class PerpsOrderNavigationTests: XCTestCase {
     }
 
     func testRecoveryActionsStayAvailableFromTheReceipt() async throws {
-        for (state, actionTitle) in [("unknown", "PerpsAllowNewOrders"), ("partial", "PerpsWithdrawReleased"), ("failed", "Close")] {
-            try await runWithOrder(state: state, hasNoFill: state == "failed") { coordinator, origin, operation, fill in
-                let activityId = state == "failed"
-                    ? PerpsTradeActivity(failedOrder: operation, asset: coordinator.store.asset(id: operation.assetId)!).id : fill.id
-                coordinator.showFill(activityId, from: origin)
+        for (state, actionTitle) in [("unknown", nil), ("partial", "PerpsWithdrawReleased")] as [(String, String?)] {
+            try await runWithOrder(state: state) { coordinator, origin, _, fill in
+                coordinator.showFill(fill.id, from: origin)
                 let navigation = try XCTUnwrap(origin.presentation as? UINavigationController)
                 let receipt = try XCTUnwrap(navigation.topViewController as? PerpsPositionReceiptVC)
                 navigation.loadViewIfNeeded()
                 try tapReceiptInfo(receipt)
                 await Task.yield()
                 let status = try XCTUnwrap(navigation.topViewController as? PerpsOperationVC)
-                XCTAssertEqual(try findStatusAction(status).title(for: .normal), lang(actionTitle))
+                XCTAssertEqual(try findStatusContent(status).rootView.presentation.data.actionTitle, actionTitle.map { lang($0) })
+                if let actionTitle {
+                    XCTAssertEqual(try findStatusAction(status).title(for: .normal), lang(actionTitle))
+                }
                 XCTAssertEqual(navigation.viewControllers.count, 2)
                 XCTAssertNil(navigation.presentedViewController)
             }
@@ -140,14 +187,21 @@ final class PerpsOrderNavigationTests: XCTestCase {
         content.rootView.onDetails()
     }
 
-    private func tapStatusAction(_ status: PerpsOperationVC) throws {
-        try findStatusAction(status).sendActions(for: .touchUpInside)
+    private func tapStatusDetails(_ status: PerpsOperationVC) throws {
+        let content = try findStatusContent(status)
+        XCTAssertTrue(content.rootView.presentation.data.canOpenReceipt)
+        content.rootView.onDetails()
+    }
+
+    private func findStatusContent(_ status: PerpsOperationVC) throws -> UIHostingController<PerpsOperationStatusView> {
+        status.loadViewIfNeeded()
+        return try XCTUnwrap(status.children.compactMap { $0 as? UIHostingController<PerpsOperationStatusView> }.first)
     }
 
     private func findStatusAction(_ status: PerpsOperationVC) throws -> WButton {
         status.loadViewIfNeeded()
         return try XCTUnwrap(findDescendants(status.view).compactMap { $0 as? WButton }
-            .first { $0.accessibilityIdentifier == "perps.operation.action" })
+            .first { $0.accessibilityIdentifier == "futures_operation_action" })
     }
 
     private func findDescendants(_ view: UIView) -> [UIView] {
@@ -163,7 +217,7 @@ final class PerpsOrderNavigationTests: XCTestCase {
         }
     }
 
-    private func runWithOrder(state: String = "completed", hasNoFill: Bool = false, hasNoWarning: Bool = false,
+    private func runWithOrder(state: String = "completed", hasNoWarning: Bool = false,
                            _ body: (PerpsCoordinator, PresentationRecorder, ApiPerpsOperation, ApiPerpsFill) async throws -> Void) async throws {
         _ = WalletResourcesBundle.bundle.load()
         let database = try DatabaseQueue()
@@ -191,7 +245,7 @@ final class PerpsOrderNavigationTests: XCTestCase {
                                           kind: "open", createdAt: 1794441780000)
         operation.state = state
         operation.stage = "finished"
-        operation.orderId = hasNoFill ? nil : 42
+        operation.orderId = 42
         operation.error = state == "completed" && !hasNoWarning ? "PerpsPartialFill" : nil
         operation.filledSize = "31.078"
         operation.averagePrice = "160.81"
@@ -204,7 +258,7 @@ final class PerpsOrderNavigationTests: XCTestCase {
         client.supported = { true }
         client.marketSnapshot = { market }
         client.positions = { _ in snapshot }
-        client.history = { _ in .init(fills: hasNoFill ? [] : [fill]) }
+        client.history = { _ in .init(fills: [fill]) }
         client.reconcile = { _, saved in saved }
         client.candles = { _, _ in [] }
         let store = PerpsStore(client: client, load: { [operation] }, save: { _ in },

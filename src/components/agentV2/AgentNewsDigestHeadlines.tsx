@@ -12,6 +12,7 @@ import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
 
 import AgentNewsIcon from './AgentNewsIcon';
+import AgentNewsPicture from './AgentNewsPicture';
 
 import styles from './AgentNews.module.scss';
 
@@ -23,22 +24,21 @@ interface OwnProps {
   remainder: number;
   /** When the digest came, as its card or post dates it, which the media viewer tells over its pictures */
   time: string;
-  /** In a post's text, under its title, which already stands at the text's inset */
+  /** In a discussion's post, whose pictures are its own */
   isInText?: boolean;
-  /** The list shows digests only, so the news the digest leaves out are not above it */
-  isInDigestsView?: boolean;
+  /** Nothing lists the news the digest leaves out below it: the Digests view of the feed, or a discussion */
+  hasNoNewsBelow?: boolean;
   onOpen: (eventId: number) => void;
 }
 
 /**
  * A digest's top headlines, as its card in the feed and its post at the top of its discussion show them: each a button
- * with a gray arrow where the "Discuss" strip has its own, opening its news item's discussion, then the news the digest
- * leaves out. A headline leads with its news item's picture, which opens the digest's pictures in the media viewer, or,
- * when another headline has one, with the News mark in its place; without any picture, each leads with a bullet by its
- * first line.
+ * with a gray arrow, opening its news item's discussion, then the news the digest leaves out. A headline leads with its
+ * news item's picture, which opens the digest's pictures in the media viewer, or, when another headline has one, with
+ * the News mark in its place; without any picture, each leads with a bullet by its first line.
  */
 function AgentNewsDigestHeadlines({
-  digestId, headlines, remainder, time, isInText = false, isInDigestsView = false, onOpen,
+  digestId, headlines, remainder, time, isInText = false, hasNoNewsBelow = false, onOpen,
 }: OwnProps) {
   const lang = useLang();
   const [failedImageUrls, setFailedImageUrls] = useState<Set<string>>();
@@ -61,30 +61,18 @@ function AgentNewsDigestHeadlines({
       : undefined
   ), [failedImageUrls, hasPictures, headlines, pictureSurface, time]);
 
-  const handlePictureClick = useLastCallback((e: React.MouseEvent<HTMLImageElement>) => {
-    openPicture(e.currentTarget);
-  });
-
-  // The picture is a button, which Enter and Space press
-  const handlePictureKeyDown = useLastCallback((e: React.KeyboardEvent<HTMLImageElement>) => {
-    if (e.key !== 'Enter' && e.key !== ' ') return;
-
-    e.preventDefault();
-    openPicture(e.currentTarget);
+  const handlePictureOpen = useLastCallback((picture: HTMLImageElement) => {
+    getActions().openMediaViewer({
+      mediaType: MediaType.AgentNews,
+      mediaId: picture.dataset.mediaViewerPictureId!,
+      pictures: pictures!,
+    });
   });
 
   // A picture that fails leaves the News mark in its place
   const handlePictureError = useLastCallback((imageUrl: string) => {
     setFailedImageUrls((urls) => new Set(urls).add(imageUrl));
   });
-
-  function openPicture(picture: HTMLImageElement) {
-    getActions().openMediaViewer({
-      mediaType: MediaType.AgentNews,
-      mediaId: picture.dataset.mediaViewerPictureId!,
-      pictures: pictures!,
-    });
-  }
 
   function renderLead(imageUrl?: string) {
     if (!hasPictures) return <span className={styles.digestBullet} aria-hidden />;
@@ -101,7 +89,7 @@ function AgentNewsDigestHeadlines({
 
   return (
     <>
-      <div className={buildClassName(styles.digestHeadlines, isInText && styles.digestHeadlinesInText)} role="list">
+      <div className={styles.digestHeadlines} role="list">
         {headlines.map(({ eventId, headline, imageUrl }) => (
           <div key={eventId} className={styles.digestHeadlineItem} role="listitem">
             <button
@@ -118,20 +106,14 @@ function AgentNewsDigestHeadlines({
             </button>
             {/* A button of its own over the row's lead, named by its headline as the post's picture is */}
             {imageUrl && !failedImageUrls?.has(imageUrl) && (
-              <img
+              <AgentNewsPicture
+                url={imageUrl}
                 className={styles.digestThumbnail}
-                src={imageUrl}
-                alt=""
-                role="button"
-                aria-label={headline}
-                tabIndex={0}
-                loading="lazy"
-                decoding="async"
-                draggable={false}
-                data-media-viewer-picture-id={getAgentNewsPictureId(pictureSurface, eventId)}
-                onClick={handlePictureClick}
-                onKeyDown={handlePictureKeyDown}
-                onError={() => handlePictureError(imageUrl)}
+                label={headline}
+                pictureId={getAgentNewsPictureId(pictureSurface, eventId)}
+                isLazy
+                onOpen={handlePictureOpen}
+                onError={handlePictureError}
               />
             )}
           </div>
@@ -141,12 +123,11 @@ function AgentNewsDigestHeadlines({
         <div
           className={buildClassName(
             styles.digestRemainder,
-            isInText && styles.digestRemainderInText,
             hasPictures && styles.digestRemainderWithPictures,
           )}
         >
           {lang(
-            isInDigestsView ? '$agent_digest_more_count' : '$agent_digest_more',
+            getRemainderLangKey(hasNoNewsBelow),
             { count: toNativeDigits(String(remainder)) },
             undefined,
             remainder,
@@ -158,3 +139,11 @@ function AgentNewsDigestHeadlines({
 }
 
 export default memo(AgentNewsDigestHeadlines);
+
+/**
+ * The line of the news the digest leaves out: in All News they are below it in the stream, newest first, while the
+ * Digests view and a discussion list no news to point at
+ */
+function getRemainderLangKey(hasNoNewsBelow: boolean) {
+  return hasNoNewsBelow ? '$agent_digest_more_count' : '$agent_digest_more_below';
+}

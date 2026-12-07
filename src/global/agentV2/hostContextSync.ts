@@ -10,12 +10,15 @@ import type { GlobalState } from '../../global/types';
 
 import {
   cancelAgentV2ActiveRunReplays,
+  getIsAgentV2ChatShown,
+  getIsAgentV2HostContextNeeded,
   getLatestAgentV2RuntimeGeneration,
+  subscribeToAgentV2ContextDemand,
   subscribeToAgentV2RuntimeReady,
 } from '../../util/agentV2Updates';
 import { areDeepEqual } from '../../util/areDeepEqual';
 import { callApi } from '../../api';
-import { selectAgentV2HostContext } from './buildHostContext';
+import { buildAgentV2HostAuthority, clearAgentV2HostContextCache, selectAgentV2HostContext } from './buildHostContext';
 
 const HOST_CONTEXT_UPDATE_DELAY_MS = 5_000;
 const HOST_CONTEXT_RETRY_INITIAL_DELAY_MS = 250;
@@ -63,14 +66,31 @@ const DEFAULT_DELIVERY_NOTIFIER: AgentV2HostContextDeliveryNotifier = {
 export function startAgentV2HostContextSync(
   deliveryNotifier: AgentV2HostContextDeliveryNotifier = DEFAULT_DELIVERY_NOTIFIER,
 ): NoneToVoidFunction {
+  let stopObserving: NoneToVoidFunction | undefined;
+
+  function updateDemand() {
+    stopObserving?.();
+    stopObserving = getIsAgentV2HostContextNeeded()
+      ? observeHostContext(deliveryNotifier, getIsAgentV2ChatShown()) : undefined;
+    if (!stopObserving) clearAgentV2HostContextCache();
+  }
+
+  const unsubscribe = subscribeToAgentV2ContextDemand(updateDemand);
+  updateDemand();
+  return () => {
+    unsubscribe();
+    stopObserving?.();
+  };
+}
+
+function observeHostContext(deliveryNotifier: AgentV2HostContextDeliveryNotifier, isChatShown: boolean) {
   const controller = createAgentV2HostContextDeliveryController({
-    getSnapshot: () => selectAgentV2HostContext(getGlobal()),
-    deliver: updateHostContext,
+    getSnapshot: () => isChatShown ? selectAgentV2HostContext(getGlobal()) : buildAgentV2HostAuthority(getGlobal()),
+    deliver: (snapshot) => updateHostContext(snapshot, !isChatShown),
     notifier: deliveryNotifier,
   });
   let previousGlobal = getGlobal();
-  // Projection and delivery run in their own task, outside global callbacks and UI rendering.
-  let updateTimer: ReturnType<typeof setTimeout> | undefined = setTimeout(updateSnapshot, 0);
+  let updateTimer: ReturnType<typeof setTimeout> | undefined;
 
   function updateSnapshot() {
     updateTimer = undefined;
@@ -88,6 +108,9 @@ export function startAgentV2HostContextSync(
       ));
     previousGlobal = global;
 
+    // Only a shown chat reads the wallet's prices and balances, which the SDK uploads while it is active. A run sends
+    // the context it starts with on its own.
+    if (!shouldUpdatePromptly && !isChatShown) return;
     if (updateTimer !== undefined) {
       if (!shouldUpdatePromptly) return;
       clearTimeout(updateTimer);
@@ -98,6 +121,7 @@ export function startAgentV2HostContextSync(
   }
 
   addCallback(onGlobalChange);
+  updateSnapshot();
 
   return () => {
     removeCallback(onGlobalChange);
@@ -246,8 +270,9 @@ export function createAgentV2HostContextDeliveryController({
   }
 }
 
-async function updateHostContext(hostContext: AgentV2HostContextSnapshot) {
-  const result = await callApi('updateAgentV2HostContext', hostContext);
+async function updateHostContext(hostContext: AgentV2HostContextSnapshot, isAuthorityOnly: boolean) {
+  const result = isAuthorityOnly ? await callApi('updateAgentV2HostContext', hostContext, true)
+    : await callApi('updateAgentV2HostContext', hostContext);
   if (result?.ok && result.value.authorityChanged && !result.value.preservesActiveRuns) {
     cancelAgentV2ActiveRunReplays();
   }

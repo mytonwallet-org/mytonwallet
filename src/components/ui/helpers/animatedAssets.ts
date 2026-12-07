@@ -56,6 +56,10 @@ import iconMarketDark from '../../../assets/lottie/market_dark.tgs';
 import iconMarketLight from '../../../assets/lottie/market_light.tgs';
 import iconMarketSolidDark from '../../../assets/lottie/market_solid_dark.tgs';
 import iconMarketSolidLight from '../../../assets/lottie/market_solid_light.tgs';
+import iconNewsDark from '../../../assets/lottie/news_dark.tgs';
+import iconNewsLight from '../../../assets/lottie/news_light.tgs';
+import iconNewsSolidDark from '../../../assets/lottie/news_solid_dark.tgs';
+import iconNewsSolidLight from '../../../assets/lottie/news_solid_light.tgs';
 import iconSellDark from '../../../assets/lottie/sell_dark.tgs';
 import iconSellLight from '../../../assets/lottie/sell_light.tgs';
 import iconSendDark from '../../../assets/lottie/send_dark.tgs';
@@ -130,6 +134,10 @@ import iconMarketPreviewDark from '../../../assets/lottiePreview/market_dark.png
 import iconMarketPreviewLight from '../../../assets/lottiePreview/market_light.png';
 import iconMarketSolidPreviewDark from '../../../assets/lottiePreview/market_solid_dark.png';
 import iconMarketSolidPreviewLight from '../../../assets/lottiePreview/market_solid_light.png';
+import iconNewsPreviewDark from '../../../assets/lottiePreview/news_dark.svg';
+import iconNewsPreviewLight from '../../../assets/lottiePreview/news_light.svg';
+import iconNewsSolidPreviewDark from '../../../assets/lottiePreview/news_solid_dark.svg';
+import iconNewsSolidPreviewLight from '../../../assets/lottiePreview/news_solid_light.svg';
 import iconSellPreviewDark from '../../../assets/lottiePreview/sell_dark.png';
 import iconSellPreviewLight from '../../../assets/lottiePreview/sell_light.png';
 import iconSendPreviewDark from '../../../assets/lottiePreview/send_dark.png';
@@ -196,6 +204,8 @@ export const ANIMATED_STICKERS_PATHS = {
     iconLong: iconLongLight,
     iconMarket: iconMarketLight,
     iconMarketSolid: iconMarketSolidLight,
+    iconNews: iconNewsLight,
+    iconNewsSolid: iconNewsSolidLight,
     iconSell: iconSellLight,
     iconSend: iconSendLight,
     iconSettings: iconSettingsLight,
@@ -228,6 +238,8 @@ export const ANIMATED_STICKERS_PATHS = {
       iconLong: iconLongPreviewLight,
       iconMarket: iconMarketPreviewLight,
       iconMarketSolid: iconMarketSolidPreviewLight,
+      iconNews: iconNewsPreviewLight,
+      iconNewsSolid: iconNewsSolidPreviewLight,
       iconSell: iconSellPreviewLight,
       iconSend: iconSendPreviewLight,
       iconSettings: iconSettingsPreviewLight,
@@ -262,6 +274,8 @@ export const ANIMATED_STICKERS_PATHS = {
     iconLong: iconLongDark,
     iconMarket: iconMarketDark,
     iconMarketSolid: iconMarketSolidDark,
+    iconNews: iconNewsDark,
+    iconNewsSolid: iconNewsSolidDark,
     iconSell: iconSellDark,
     iconSend: iconSendDark,
     iconSettings: iconSettingsDark,
@@ -294,6 +308,8 @@ export const ANIMATED_STICKERS_PATHS = {
       iconLong: iconLongPreviewDark,
       iconMarket: iconMarketPreviewDark,
       iconMarketSolid: iconMarketSolidPreviewDark,
+      iconNews: iconNewsPreviewDark,
+      iconNewsSolid: iconNewsSolidPreviewDark,
       iconSell: iconSellPreviewDark,
       iconSend: iconSendPreviewDark,
       iconSettings: iconSettingsPreviewDark,

@@ -1,9 +1,9 @@
 plugins {
-    id("org.mytonwallet.android.library")
+    id("io.mywallet.android.library")
 }
 
 android {
-    namespace = "org.mytonwallet.app_air.uisettings"
+    namespace = "io.mywallet.app_air.uisettings"
 }
 
 val airSubModulePath = project.property("airSubModulePath")
@@ -28,6 +28,7 @@ dependencies {
     implementation(project("$airSubModulePath:Ledger"))
     implementation(project("$airSubModulePath:UIReceive"))
     implementation(project("$airSubModulePath:UIPortfolio"))
+    implementation(project("$airSubModulePath:UIAgent"))
     implementation(project("$airSubModulePath:UIWidgetsConfigurations"))
     implementation(project("$airSubModulePath:NativeEnclave"))
     implementation(project("$airSubModulePath:vkryl:core"))

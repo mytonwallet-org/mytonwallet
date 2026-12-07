@@ -13,18 +13,19 @@ import android.util.SizeF
 import android.view.View
 import android.widget.RemoteViews
 import androidx.core.content.ContextCompat
+import io.mywallet.app_air.walletbasecontext.APP_SCHEME
+import io.mywallet.app_air.walletbasecontext.WBaseStorage
+import io.mywallet.app_air.walletbasecontext.localization.LocaleController
+import io.mywallet.app_air.walletbasecontext.localization.WLanguage
+import io.mywallet.app_air.walletbasecontext.utils.ApplicationContextHolder
+import io.mywallet.app_air.widgets.R
+import io.mywallet.app_air.widgets.utils.DeeplinkUtils
+import io.mywallet.app_air.widgets.utils.FontUtils
+import io.mywallet.app_air.widgets.utils.TextUtils
 import org.json.JSONObject
-import org.mytonwallet.app_air.walletbasecontext.APP_SCHEME
-import org.mytonwallet.app_air.walletbasecontext.WBaseStorage
-import org.mytonwallet.app_air.walletbasecontext.localization.LocaleController
-import org.mytonwallet.app_air.walletbasecontext.localization.WLanguage
-import org.mytonwallet.app_air.walletbasecontext.utils.ApplicationContextHolder
-import org.mytonwallet.app_air.widgets.R
-import org.mytonwallet.app_air.widgets.utils.DeeplinkUtils
-import org.mytonwallet.app_air.widgets.utils.FontUtils
-import org.mytonwallet.app_air.widgets.utils.TextUtils
 
 // TODO:: Support account id tint colors...
+// The launcher binds placed widgets to this class name, so the class stays in the `org.mytonwallet` package
 class ActionsWidget : AppWidgetProvider() {
     data class Config(
         val style: Style,

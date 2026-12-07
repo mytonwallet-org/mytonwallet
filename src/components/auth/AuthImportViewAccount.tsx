@@ -86,6 +86,7 @@ function AuthImportViewAccount({
     <div className={modalStyles.transitionContentWrapper}>
       <ModalHeader
         title={lang('View Mode')}
+        backButtonTestId={getTestId('nav_back')}
         onBackButtonClick={onCancel}
         onClose={onClose}
       />
@@ -106,6 +107,7 @@ function AuthImportViewAccount({
         <AddressInput
           ref={inputRef}
           testId={getTestId('view_address_input')}
+          pasteTestId={getTestId('view_paste')}
           value={value}
           address=""
           addressName=""

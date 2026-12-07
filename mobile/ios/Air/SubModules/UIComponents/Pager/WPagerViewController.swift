@@ -226,6 +226,7 @@ public final class WPagerViewController: UIViewController, UIScrollViewDelegate 
     public func select(index: Int, animated: Bool) {
         guard pages.indices.contains(index) else { return }
         if !isViewLoaded {
+            committedIndex = index
             selectedIndex = index
             appearanceIndex = index
             onSelectionChanged?(index)
@@ -255,23 +256,30 @@ public final class WPagerViewController: UIViewController, UIScrollViewDelegate 
         animate(to: index)
     }
 
-    /// Puts the pages in the order of `ids`, keeping their controllers and the selected page.
+    /// Applies the new pages, keeping the controllers of surviving pages and the selection.
     /// Indices change with the order and are not reported through the selection callbacks
-    public func reorderPages(_ ids: [String]) {
-        let currentIds = pages.map(\.id)
-        guard ids != currentIds else { return }
-        precondition(ids.count == currentIds.count && Set(ids) == Set(currentIds))
+    public func setPages(_ newPages: [Page]) {
+        let ids = newPages.map(\.id)
+        guard ids != pages.map(\.id) else { return }
         finishPaging()
-        let newIndices = currentIds.map { ids.firstIndex(of: $0)! }
-        pages = ids.map { id in pages[currentIds.firstIndex(of: id)!] }
-        cachedControllers = Dictionary(uniqueKeysWithValues: cachedControllers.map { (newIndices[$0.key], $0.value) })
-        hosts = Dictionary(uniqueKeysWithValues: hosts.map { (newIndices[$0.key], $0.value) })
-        selectedIndex = newIndices[selectedIndex]
-        committedIndex = newIndices[committedIndex]
-        appearanceIndex = newIndices[appearanceIndex]
-        destination = destination.map { newIndices[$0] }
+        let indices = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($0.element, $0.offset) })
+        let newIndices = pages.map { indices[$0.id] }
+        // The owner selects a surviving page before removing the active one
+        precondition(newIndices[selectedIndex] != nil)
+        for index in pages.indices where newIndices[index] == nil {
+            unmount(index)
+            cachedControllers[index] = nil
+        }
+        cachedControllers = Dictionary(uniqueKeysWithValues: cachedControllers.map { (newIndices[$0.key]!, $0.value) })
+        hosts = Dictionary(uniqueKeysWithValues: hosts.map { (newIndices[$0.key]!, $0.value) })
+        selectedIndex = newIndices[selectedIndex]!
+        committedIndex = newIndices[committedIndex]!
+        appearanceIndex = newIndices[appearanceIndex]!
+        destination = destination.flatMap { newIndices[$0] }
+        pages = newPages
         guard isViewLoaded else { return }
         resetSlots()
+        schedulePreparation()
     }
 
     /// Resolve the current input before an owner snapshots or moves this container.
@@ -558,14 +566,22 @@ public final class WPagerViewController: UIViewController, UIScrollViewDelegate 
 }
 
 extension WPagerViewController: WSegmentedPagingGestureTarget {
-    public func setAdditionalPagingGestureView(_ view: UIView?, isEnabled: @escaping () -> Bool = { true }) {
+    public func setAdditionalPagingGestureView(
+        _ view: UIView?,
+        allowsPagingFromInactiveTextInput: Bool = false,
+        isEnabled: @escaping () -> Bool = { true }
+    ) {
         if let gesture = additionalPagingGesture {
             endAdditionalPaging(translation: 0, velocity: 0, cancelled: true)
             gesture.isEnabled = false
             gesture.view?.removeGestureRecognizer(gesture)
         }
         additionalPagingGesture = view.map {
-            let gesture = WSegmentedPagingGesture(controller: self, isPagingEnabled: isEnabled)
+            let gesture = WSegmentedPagingGesture(
+                controller: self,
+                allowsPagingFromInactiveTextInput: allowsPagingFromInactiveTextInput,
+                isPagingEnabled: isEnabled
+            )
             $0.addGestureRecognizer(gesture)
             return gesture
         }
@@ -652,6 +668,13 @@ private final class PagerScrollView: UIScrollView {
     override func layoutSubviews() {
         layoutViewport()
         super.layoutSubviews()
+    }
+
+    /// A swipe that starts on a button in a page, such as a post's Discuss, pages the tabs as one on the page's text
+    /// does. UIKit's default keeps such a touch on the control. Sliders, switches and segmented controls keep their
+    /// horizontal drags.
+    override func touchesShouldCancel(in view: UIView) -> Bool {
+        view is UISlider || view is UISwitch || view is UISegmentedControl ? super.touchesShouldCancel(in: view) : true
     }
 
     func layoutViewport() {

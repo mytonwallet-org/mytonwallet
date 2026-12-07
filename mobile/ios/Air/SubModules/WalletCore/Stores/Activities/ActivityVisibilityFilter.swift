@@ -27,7 +27,7 @@ struct ActivityVisibilityFilter {
                     return false
                 }
                 if hideTinyTransfers {
-                    let tokenPriceUsd = TokenStore.tokens[activity.slug]?.priceUsd
+                    let tokenPriceUsd = TokenStore.tokens[activity.tokenId]?.priceUsd
                     if token != nil && tokenPriceUsd == 0 {
                         // Token pages should not hide zero-value tokens.
                         return true

@@ -2,20 +2,17 @@ import type { ApiTokenWithPrice } from '../../api/types';
 import type { GlobalState, NavigationTab } from '../types';
 import { ContentTab, SettingsState } from '../types';
 
+import { TONCOIN } from '../../config';
 import { INITIAL_STATE } from '../initialState';
-import { openFirstNavigationTab, openSection, updateTokens } from './misc';
+import { openFirstNavigationTab, openSection, updateBalances, updateTokens } from './misc';
 
-jest.mock('../../config', () => ({
-  __esModule: true,
-  ...jest.requireActual('../../config'),
-  IS_PERPS_SUPPORTED: true,
-}));
+const ACCOUNT_ID = 'mainnet-0';
 
-function makeToken(slug: string, priceUsd: number): ApiTokenWithPrice {
+function makeToken(tokenId: string, priceUsd: number): ApiTokenWithPrice {
   return {
-    slug,
-    name: slug,
-    symbol: slug.toUpperCase(),
+    tokenId,
+    name: tokenId,
+    symbol: tokenId.toUpperCase(),
     decimals: 9,
     chain: 'ton',
     priceUsd,
@@ -27,7 +24,7 @@ function makeGlobal(tokens: ApiTokenWithPrice[]): GlobalState {
   return {
     ...INITIAL_STATE,
     tokenInfo: {
-      bySlug: Object.fromEntries(tokens.map((token) => [token.slug, token])),
+      byTokenId: Object.fromEntries(tokens.map((token) => [token.tokenId, token])),
     },
   };
 }
@@ -41,14 +38,14 @@ describe('updateTokens', () => {
 
     const global = updateTokens(
       makeGlobal([retained, changed, removed]),
-      { [incoming.slug]: incoming },
+      { [incoming.tokenId]: incoming },
       'partial',
-      [removed.slug],
+      [removed.tokenId],
     );
 
-    expect(global.tokenInfo.bySlug).toEqual({
-      [retained.slug]: retained,
-      [incoming.slug]: incoming,
+    expect(global.tokenInfo.byTokenId).toEqual({
+      [retained.tokenId]: retained,
+      [incoming.tokenId]: incoming,
     });
   });
 
@@ -56,18 +53,20 @@ describe('updateTokens', () => {
     const retained = makeToken('retained', 1);
     const global = makeGlobal([retained]);
 
-    expect(updateTokens(global, { [retained.slug]: { ...retained } }, 'partial', ['absent'], true)).toBe(global);
-    expect(updateTokens(global, {}, 'partial', [retained.slug], true)).not.toBe(global);
-    expect(updateTokens(global, { [retained.slug]: makeToken('retained', 2) }, 'partial', [], true)).not.toBe(global);
+    expect(updateTokens(global, { [retained.tokenId]: { ...retained } }, 'partial', ['absent'], true)).toBe(global);
+    expect(updateTokens(global, {}, 'partial', [retained.tokenId], true)).not.toBe(global);
+    expect(updateTokens(global, { [retained.tokenId]: makeToken('retained', 2) }, 'partial', [], true)).not.toBe(
+      global,
+    );
   });
 
   it('replaces the token map for full updates', () => {
     const omitted = makeToken('omitted', 1);
     const incoming = makeToken('incoming', 2);
 
-    const global = updateTokens(makeGlobal([omitted]), { [incoming.slug]: incoming }, 'full');
+    const global = updateTokens(makeGlobal([omitted]), { [incoming.tokenId]: incoming }, 'full');
 
-    expect(global.tokenInfo.bySlug).toEqual({ [incoming.slug]: incoming });
+    expect(global.tokenInfo.byTokenId).toEqual({ [incoming.tokenId]: incoming });
   });
 
   it('replaces the token map but preserves existing prices for cache updates', () => {
@@ -75,9 +74,9 @@ describe('updateTokens', () => {
     const omitted = makeToken('omitted', 1);
     const incoming = makeToken('cached', 2);
 
-    const global = updateTokens(makeGlobal([cached, omitted]), { [incoming.slug]: incoming }, 'fromCache');
+    const global = updateTokens(makeGlobal([cached, omitted]), { [incoming.tokenId]: incoming }, 'fromCache');
 
-    expect(global.tokenInfo.bySlug).toEqual({ [incoming.slug]: cached });
+    expect(global.tokenInfo.byTokenId).toEqual({ [incoming.tokenId]: cached });
   });
 });
 
@@ -85,6 +84,7 @@ describe('openSection', () => {
   it('closes the other sections when Futures opens', () => {
     const global = openSection({
       ...INITIAL_STATE,
+      isFuturesEnabled: true,
       areSettingsOpen: true,
       isAgentOpen: true,
       isExploreOpen: true,
@@ -110,12 +110,13 @@ describe('openSection', () => {
 describe('openFirstNavigationTab', () => {
   const ACCOUNT_ID = '0-mainnet';
 
-  function makeStartGlobal(navigationTabOrder?: NavigationTab[], currentTokenSlug?: string): GlobalState {
+  function makeStartGlobal(navigationTabOrder?: NavigationTab[], currentTokenId?: string): GlobalState {
     return {
       ...INITIAL_STATE,
+      isFuturesEnabled: true,
       currentAccountId: ACCOUNT_ID,
       accounts: { byId: { [ACCOUNT_ID]: { type: 'mnemonic', byChain: {} } } },
-      byAccountId: { [ACCOUNT_ID]: { activeContentTab: ContentTab.Activity, currentTokenSlug } },
+      byAccountId: { [ACCOUNT_ID]: { activeContentTab: ContentTab.Activity, currentTokenId } },
       settings: { ...INITIAL_STATE.settings, navigationTabOrder, state: SettingsState.Language },
     } as GlobalState;
   }
@@ -160,8 +161,22 @@ describe('openFirstNavigationTab', () => {
   });
 
   it('keeps the wallet under a token screen restored from the cache', () => {
-    const global = makeStartGlobal(['market', 'wallet'], 'toncoin');
+    const global = makeStartGlobal(['market', 'wallet'], 'ton:native');
 
     expect(openFirstNavigationTab(global)).toBe(global);
+  });
+});
+
+describe('updateBalances', () => {
+  it('keeps the global when the balances of a chain do not change', () => {
+    const global = updateBalances({
+      ...INITIAL_STATE,
+      accounts: { byId: { [ACCOUNT_ID]: { type: 'mnemonic', byChain: { ton: { address: 'ton-address' } } } } },
+    } as GlobalState, ACCOUNT_ID, 'ton', { [TONCOIN.tokenId]: 5n });
+
+    expect(updateBalances(global, ACCOUNT_ID, 'ton', { [TONCOIN.tokenId]: 5n })).toBe(global);
+
+    const changed = updateBalances(global, ACCOUNT_ID, 'ton', { [TONCOIN.tokenId]: 6n });
+    expect(changed.byAccountId[ACCOUNT_ID].balances!.byTokenId[TONCOIN.tokenId]).toBe(6n);
   });
 });

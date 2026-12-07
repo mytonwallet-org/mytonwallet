@@ -3,10 +3,12 @@ import type {
   ApiFetchActivitySliceOptions,
   ApiNetwork,
   ApiNft,
+  ApiSwapActivity,
 } from '../../types';
 import type { SolanaParsedTransaction } from './types';
 
 import { SOLANA } from '../../../config';
+import { Big } from '../../../lib/big.js';
 import { throwIfAborted } from '../../../util/abortSignal';
 import { parseAccountId } from '../../../util/account';
 import { mergeSortedActivities, sortActivities } from '../../../util/activities/order';
@@ -14,12 +16,14 @@ import { fromDecimal, toDecimal } from '../../../util/decimals';
 import { fetchJson } from '../../../util/fetch';
 import isEmptyObject from '../../../util/isEmptyObject';
 import { logDebug, logDebugError } from '../../../util/logs';
-import { getChainBySlug } from '../../../util/tokens';
+import { getRelayableCexDepositHash } from '../../../util/swap/cexDepositFee';
+import { buildTokenId, parseTokenId } from '../../../util/tokenId';
+import { getChainByTokenId } from '../../../util/tokens';
 import { updateTokensMetadataByAddress } from './util/metadata';
 import { parseTxComment } from './util/programParsers';
 import { fetchStoredWallet } from '../../common/accounts';
 import { updateActivityMetadata } from '../../common/helpers';
-import { buildTokenSlug, getTokenBySlug } from '../../common/tokens';
+import { getTokenById } from '../../common/tokens';
 import { SEC } from '../../constants';
 import { getEnvironment } from '../../environment';
 import { NETWORK_CONFIG, SOLANA_PROGRAM_IDS, WSOL_MINT } from './constants';
@@ -32,7 +36,7 @@ enum MplCoreInstructionType {
 
 export async function fetchActivitySlice({
   accountId,
-  tokenSlug,
+  tokenId,
   toTimestamp,
   fromTimestamp,
   limit,
@@ -41,9 +45,9 @@ export async function fetchActivitySlice({
   const { network } = parseAccountId(accountId);
   const { address } = await fetchStoredWallet(accountId, 'solana');
 
-  if (tokenSlug) {
+  if (tokenId) {
     const { activities } = await getTokenActivitySlice(
-      network, address, tokenSlug, toTimestamp, fromTimestamp, limit, signal,
+      network, address, tokenId, toTimestamp, fromTimestamp, limit, signal,
     );
     return activities;
   } else {
@@ -54,7 +58,7 @@ export async function fetchActivitySlice({
 export async function getTokenActivitySlice(
   network: ApiNetwork,
   address: string,
-  slug?: string,
+  tokenId?: string,
   toTimestamp?: number,
   fromTimestamp?: number,
   limit?: number,
@@ -71,16 +75,16 @@ export async function getTokenActivitySlice(
     search_internal: false,
   };
 
-  if (!slug) {
+  if (!tokenId) {
     rawTransactions = await fetchSolTxs(network, address, true, options, signal);
   }
 
-  if (slug === SOLANA.slug) {
+  if (tokenId === SOLANA.tokenId) {
     rawTransactions = await fetchSolTxs(network, address, false, options, signal);
   }
 
-  if (slug && slug !== SOLANA.slug) {
-    const token = getTokenBySlug(slug);
+  if (tokenId && tokenId !== SOLANA.tokenId) {
+    const token = getTokenById(tokenId);
 
     if (token?.tokenWalletAddress && token.tokenAddress) {
       rawTransactions = await fetchSolTxs(network, token.tokenWalletAddress, false, options, signal);
@@ -112,7 +116,7 @@ async function getAllActivitySlice(
   limit?: number,
   signal?: AbortSignal,
 ) {
-  const txsBySlug: Record<string, ApiActivity[]> = {};
+  const txsByTokenId: Record<string, ApiActivity[]> = {};
 
   const { activities: txs } = await getTokenActivitySlice(
     network, address, undefined, toTimestamp, fromTimestamp, limit, signal,
@@ -120,18 +124,18 @@ async function getAllActivitySlice(
 
   for (const tx of txs) {
     if (tx.kind === 'transaction') {
-      txsBySlug[tx.slug] = [...(txsBySlug[tx.slug] || []), tx];
+      txsByTokenId[tx.tokenId] = [...(txsByTokenId[tx.tokenId] || []), tx];
     } else {
-      txsBySlug[tx.from] = [...(txsBySlug[tx.from] || []), tx];
-      txsBySlug[tx.to] = [...(txsBySlug[tx.to] || []), tx];
+      txsByTokenId[tx.from] = [...(txsByTokenId[tx.from] || []), tx];
+      txsByTokenId[tx.to] = [...(txsByTokenId[tx.to] || []), tx];
     }
   }
 
-  if (isEmptyObject(txsBySlug)) {
+  if (isEmptyObject(txsByTokenId)) {
     return [];
   }
 
-  return mergeSortedActivities(...Object.values(txsBySlug));
+  return mergeSortedActivities(...Object.values(txsByTokenId));
 }
 
 async function fetchSolTxs(
@@ -284,7 +288,7 @@ function transformParsedSwap(
 
   const fromAsset = tokenInputs.length
     ? {
-      asset: buildTokenSlug('solana', canonicalTokenInput.mint),
+      asset: buildTokenId('solana', canonicalTokenInput.mint),
       amount: toDecimal(
         tokenInputs
           .filter((e) => e.mint === canonicalTokenInput.mint)
@@ -293,13 +297,13 @@ function transformParsedSwap(
       ),
     }
     : {
-      asset: SOLANA.slug,
+      asset: SOLANA.tokenId,
       amount: toDecimal(BigInt(nativeInput?.amount || 0), SOLANA.decimals),
     };
 
   const toAsset = tokenOutputs.length
     ? {
-      asset: buildTokenSlug('solana', canonicalTokenOutput.mint),
+      asset: buildTokenId('solana', canonicalTokenOutput.mint),
       amount: toDecimal(
         tokenOutputs
           .filter((e) => e.mint === canonicalTokenOutput.mint)
@@ -308,7 +312,7 @@ function transformParsedSwap(
       ),
     }
     : {
-      asset: SOLANA.slug,
+      asset: SOLANA.tokenId,
       amount: toDecimal(BigInt(nativeOutput?.amount || 0), SOLANA.decimals),
     };
 
@@ -350,7 +354,7 @@ function transformParsedCNFTOperation(
     fromAddress: oldLeafOwner || '',
     toAddress: newLeafOwner || '',
     amount: 0n,
-    slug: SOLANA.slug,
+    tokenId: SOLANA.tokenId,
     isIncoming: newLeafOwner === address,
     normalizedAddress: address,
     fee: BigInt(tx.fee),
@@ -372,7 +376,7 @@ function transformUnparsedSwap(
   tx.tokenTransfers
     .filter((e) => e.toUserAccount === address)
     .forEach((e) => {
-      e.mint = e.mint === WSOL_MINT ? SOLANA.slug : buildTokenSlug('solana', e.mint);
+      e.mint = e.mint === WSOL_MINT ? SOLANA.tokenId : buildTokenId('solana', e.mint);
       if (!resultAssets.has(e.mint)) {
         resultAssets.set(e.mint, 0);
       }
@@ -383,7 +387,7 @@ function transformUnparsedSwap(
   tx.tokenTransfers
     .filter((e) => e.fromUserAccount === address)
     .forEach((e) => {
-      e.mint = e.mint === WSOL_MINT ? SOLANA.slug : buildTokenSlug('solana', e.mint);
+      e.mint = e.mint === WSOL_MINT ? SOLANA.tokenId : buildTokenId('solana', e.mint);
       if (!resultAssets.has(e.mint)) {
         resultAssets.set(e.mint, 0);
       }
@@ -435,7 +439,7 @@ function transformSimpleTransfer(
     fromAddress,
     toAddress,
     amount: isIncoming ? amount : -amount,
-    slug: SOLANA.slug,
+    tokenId: SOLANA.tokenId,
     isIncoming,
     normalizedAddress: address,
     fee: BigInt(tx.fee),
@@ -458,7 +462,7 @@ function transformTokenTransfer(
   const fromAddress = inTransfer ? inTransfer.fromUserAccount : outTransfer!.fromUserAccount;
   const toAddress = inTransfer ? inTransfer.toUserAccount : outTransfer!.toUserAccount;
 
-  const asset = getTokenBySlug(buildTokenSlug('solana', inTransfer?.mint || outTransfer?.mint || '')) || SOLANA;
+  const asset = getTokenById(buildTokenId('solana', inTransfer?.mint || outTransfer?.mint || '')) || SOLANA;
 
   const isIncoming = toAddress === address;
   const amount = fromDecimal(inTransfer?.tokenAmount || outTransfer?.tokenAmount || 0, asset.decimals);
@@ -471,7 +475,7 @@ function transformTokenTransfer(
     fromAddress,
     toAddress,
     amount: isIncoming ? amount : -amount,
-    slug: asset.slug,
+    tokenId: asset.tokenId,
     isIncoming,
     normalizedAddress: address,
     fee: BigInt(tx.fee),
@@ -505,7 +509,7 @@ function transformUnparsedNFTTransfer(
     fromAddress,
     toAddress,
     amount: 0n,
-    slug: SOLANA.slug,
+    tokenId: SOLANA.tokenId,
     isIncoming: toAddress === address,
     normalizedAddress: address,
     fee: BigInt(tx.fee),
@@ -538,7 +542,7 @@ function transformUnparsedMPLCoreNFTTransfer(
     fromAddress,
     toAddress,
     amount: 0n,
-    slug: SOLANA.slug,
+    tokenId: SOLANA.tokenId,
     isIncoming: toAddress === address,
     normalizedAddress: address,
     fee: BigInt(tx.fee),
@@ -571,7 +575,7 @@ export function transformParsedNFTSale(
     fromAddress,
     toAddress,
     amount: 0n,
-    slug: SOLANA.slug,
+    tokenId: SOLANA.tokenId,
     // For some reason in TON direction is swapped to opposite, so i just stay in this logic
     isIncoming: toAddress !== address,
     normalizedAddress: address,
@@ -673,7 +677,7 @@ export function transformSolanaTxToUnified(
     fromAddress,
     toAddress: fromAddress !== address ? address : tx.instructions.at(-1)!.programId,
     amount: 0n,
-    slug: SOLANA.slug,
+    tokenId: SOLANA.tokenId,
     isIncoming: fromAddress !== address,
     normalizedAddress: address,
     fee: BigInt(tx.fee),
@@ -690,28 +694,43 @@ export async function fetchActivityDetails(
   signal?: AbortSignal,
 ): Promise<ApiActivity | undefined> {
   // Only a swap row sent from Solana waits for the fee of its transaction
-  if (
-    !activity.shouldLoadDetails
-    || activity.kind !== 'swap'
-    || getChainBySlug(activity.from) !== 'solana'
-    || !activity.externalMsgHashNorm
-  ) {
+  if (!activity.shouldLoadDetails || activity.kind !== 'swap' || getChainByTokenId(activity.from) !== 'solana') {
+    return undefined;
+  }
+
+  const signature = activity.cex ? getRelayableCexDepositHash(activity) : activity.externalMsgHashNorm;
+  if (!signature) {
     return undefined;
   }
 
   const { network } = parseAccountId(accountId);
+  // The backend fee of a CEX row may be in the wrong currency, so without the transaction the row keeps waiting
+  const unread = activity.cex ? activity : undefined;
   let tx: SolanaParsedTransaction | undefined;
   try {
-    tx = await parseSolTx(network, activity.externalMsgHashNorm, signal);
+    tx = await parseSolTx(network, signature, signal);
   } catch (err) {
     throwIfAborted(signal);
-    // A failed request leaves the swap row with the fee the backend reported
+    // A failed request leaves a DEX swap row with the fee the backend reported
     logDebugError('fetchActivityDetails', 'solana', err);
-    return undefined;
+    return unread;
   }
   throwIfAborted(signal);
   if (!tx) {
-    return undefined;
+    return unread;
+  }
+
+  if (activity.cex) {
+    const { address } = await fetchStoredWallet(accountId, 'solana');
+    throwIfAborted(signal);
+    const relayerFee = getRelayerTokenFee(tx, address, activity);
+
+    return {
+      ...activity,
+      ...(relayerFee !== undefined && { networkFee: relayerFee }),
+      extra: { ...activity.extra, isGasless: relayerFee !== undefined },
+      shouldLoadDetails: undefined,
+    };
   }
 
   return {
@@ -719,4 +738,23 @@ export async function fetchActivityDetails(
     networkFee: toDecimal(BigInt(tx.fee), SOLANA.decimals),
     shouldLoadDetails: undefined,
   };
+}
+
+/**
+ * A relayer pays the network fee of a gasless deposit and takes the sold token for it in the same transaction,
+ * into an account that is not the fee payer's. So the fee is what left the wallet besides the deposit itself.
+ */
+function getRelayerTokenFee(tx: SolanaParsedTransaction, address: string, swap: ApiSwapActivity) {
+  if (tx.feePayer === address) {
+    return undefined;
+  }
+
+  const mint = parseTokenId(swap.from)?.address;
+  const payinAddress = swap.cex?.payinAddress;
+  const fee = tx.tokenTransfers
+    .filter((transfer) => transfer.fromUserAccount === address && transfer.mint === mint)
+    .filter(({ toUserAccount, toTokenAccount }) => toUserAccount !== payinAddress && toTokenAccount !== payinAddress)
+    .reduce((sum, { tokenAmount }) => sum.plus(tokenAmount), Big(0));
+
+  return fee.gt(0) ? fee.toString() : undefined;
 }

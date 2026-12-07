@@ -214,11 +214,11 @@ private func makeCollectiblesMenuConfig(
                 $0.chain == .ton && $0.address == ApiNft.TELEGRAM_USERNAMES_COLLECTION_ADDRESS
             }
             : nil
-        let mtwCards = collections.notTelegramGiftsCollections.first {
-            $0.chain == .ton && $0.address == MTW_CARDS_COLLECTION
+        let mwCards = collections.notTelegramGiftsCollections.first {
+            $0.chain == .ton && $0.address == MW_CARDS_COLLECTION
         }
         let notGifts = collections.notTelegramGiftsCollections.filter {
-            if $0.chain == .ton && $0.address == MTW_CARDS_COLLECTION {
+            if $0.chain == .ton && $0.address == MW_CARDS_COLLECTION {
                 return false
             }
             if IS_GRAM_WALLET && $0.chain == .ton && $0.address == ApiNft.TELEGRAM_USERNAMES_COLLECTION_ADDRESS {
@@ -302,17 +302,17 @@ private func makeCollectiblesMenuConfig(
             )
         }
 
-        if let mtwCards {
+        if let mwCards {
             items.append(
                 .action(
                     ContextMenuAction(
-                        title: mtwCards.name,
+                        title: mwCards.name,
                         icon: .airBundle("MenuInstallCard26"),
                         handler: {
                             AppActions.showAssets(
                                 accountSource: accountSource,
-                                selectedTab: .nftCollectionFilter(.collection(mtwCards)),
-                                collectionsFilter: .collection(mtwCards)
+                                selectedTab: .nftCollectionFilter(.collection(mwCards)),
+                                collectionsFilter: .collection(mwCards)
                             )
                         }
                     )
@@ -320,7 +320,7 @@ private func makeCollectiblesMenuConfig(
             )
         }
 
-        if !gifts.isEmpty || telegramUsernames != nil || mtwCards != nil {
+        if !gifts.isEmpty || telegramUsernames != nil || mwCards != nil {
             items.append(.separator)
         }
 

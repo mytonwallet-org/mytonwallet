@@ -2,7 +2,7 @@ import type {
   ApiAccountWithChain,
   ApiActivity,
   ApiActivityTimestamps,
-  ApiBalanceBySlug,
+  ApiBalanceByTokenId,
   ApiNftUpdate,
   ApiStakingState,
   ApiTonWallet,
@@ -12,9 +12,9 @@ import type {
   OnUpdatingStatusChange,
 } from '../../types';
 
-import { POPULAR_WALLET_VERSIONS, STAKED_TOKEN_SLUGS, TONCOIN } from '../../../config';
+import { POPULAR_WALLET_VERSIONS, STAKED_TOKEN_IDS, TONCOIN } from '../../../config';
 import { parseAccountId } from '../../../util/account';
-import { getActivityTokenSlugs } from '../../../util/activities';
+import { getActivityTokenIds } from '../../../util/activities';
 import { areDeepEqual } from '../../../util/areDeepEqual';
 import { focusAwareDelay } from '../../../util/focusAwareDelay';
 import { compact, pick } from '../../../util/iteratees';
@@ -601,7 +601,7 @@ export function setupStakingPolling(
   let lastStates: ApiStakingState[] | undefined;
   let pendingActionUntil = 0;
   let actionGeneration = 0;
-  let lastBalances: ApiBalanceBySlug | undefined;
+  let lastBalances: ApiBalanceByTokenId | undefined;
   const period = { ...STAKING_INTERVAL };
 
   const loop = pollingLoop({
@@ -667,8 +667,8 @@ export function setupStakingPolling(
   const polling = { accountId, poll };
   activeStakingPolling = polling;
   const stopBalanceUpdates = balancePolling.onUpdate((balances) => {
-    const hasBalanceChanged = lastBalances && Array.from(STAKED_TOKEN_SLUGS).some((slug) => (
-      (balances[slug] ?? 0n) !== (lastBalances![slug] ?? 0n)
+    const hasBalanceChanged = lastBalances && Array.from(STAKED_TOKEN_IDS).some((tokenId) => (
+      (balances[tokenId] ?? 0n) !== (lastBalances![tokenId] ?? 0n)
     ));
     lastBalances = balances;
 
@@ -692,10 +692,10 @@ async function loadInitialConfirmedActivities(accountId: string, onUpdate: OnApi
     const mainHistoryHasMore = mainActivities.length >= FIRST_TRANSACTIONS_LIMIT;
     mainActivities = await swapReplaceActivities(accountId, mainActivities, undefined, true);
 
-    const bySlug = {
+    const byTokenId = {
       // Loading the TON history is a side effect of loading the main history.
       // Because there is no way to load TON activities without loading activities of other tokens.
-      [TONCOIN.slug]: mainActivities.filter((activity) => getActivityTokenSlugs(activity).includes(TONCOIN.slug)),
+      [TONCOIN.tokenId]: mainActivities.filter((activity) => getActivityTokenIds(activity).includes(TONCOIN.tokenId)),
     };
 
     const newestActivityTimestamp = mainActivities[0]?.timestamp;
@@ -706,7 +706,7 @@ async function loadInitialConfirmedActivities(accountId: string, onUpdate: OnApi
       accountId,
       mainActivities,
       mainHistoryHasMore,
-      bySlug,
+      byTokenId,
     });
 
     return newestActivityTimestamp;
@@ -718,7 +718,7 @@ async function loadInitialConfirmedActivities(accountId: string, onUpdate: OnApi
       chain: 'ton',
       accountId,
       mainActivities: [],
-      bySlug: {},
+      byTokenId: {},
     });
     throw err;
   }

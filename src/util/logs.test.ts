@@ -136,3 +136,17 @@ describe('addLog folding', () => {
     expect(getLogs()).toHaveLength(999);
   });
 });
+
+describe('addLog size', () => {
+  it('keeps the start of an oversized argument and says how much was cut', () => {
+    const { addLog, getLogs } = loadLogs();
+    const url = `https://toncenter.test/accountStates?address=${'EQ'.repeat(20000)}`;
+
+    addLog({ message: 'Failed to fetch', args: [new Error(url)], level: 'debugError' });
+
+    const [arg] = getLogs()[0].args as string[];
+    expect(arg.length).toBeLessThan(10100);
+    expect(arg).toMatch(/^\{"name":"Error","message":"https:\/\/toncenter\.test/);
+    expect(arg).toMatch(/…\[\d+ chars truncated\]$/);
+  });
+});

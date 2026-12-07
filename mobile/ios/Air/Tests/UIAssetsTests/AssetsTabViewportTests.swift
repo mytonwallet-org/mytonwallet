@@ -19,7 +19,7 @@ final class AssetsTabViewportTests: XCTestCase {
         try makeMigrator().migrate(database)
         SettingsStore.liveValue.use(db: database)
         AppStorageHelper.hideNoCostTokens = false
-        BalancesStore.for(accountId: account.id).replace(chain: .ton, balances: ["toncoin": 1000000000])
+        BalancesStore.for(accountId: account.id).replace(chain: .ton, balances: [TONCOIN_TOKEN_ID: 1000000000])
         withDependencies { $0.context = .live } operation: {
             BalanceDataStore.walletCore(event: .rawBalancesChanged(accountId: account.id))
         }

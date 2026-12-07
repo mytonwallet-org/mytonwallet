@@ -1,20 +1,20 @@
 {
   "schemaVersion": 5,
-  "protocolVersion": 3,
+  "protocolVersion": 4,
   "fixtureInventorySha256": "c8714c4389e099470b35f9f0b22037a86a86603d882419847accbf31a269eb7d",
   "fixtureSha256ByName": {
-    "client-wire-compatibility.v1.json": "65eeee04c529fdfd3a09eee032f0260a0ffa7f639c5b12b7b1a91167bd91d023",
+    "client-wire-compatibility.v1.json": "c9b98e96af9b8aa6d66390d20b86a930c64995a10488de0e7c84eee17b02a843",
     "navigation-action-projection.v1.json": "ceb2878536e60aff9e87f359e6ba6b7812d462002a302ebc96b72870633b7b81",
     "p0-action-scope.v3.json": "4925ff50f2bec04fc7e21bb251444b761afdfe3ca11c446db51b122e6fa918f6",
     "privacy-storage-scopes.v2.json": "1ad456e47afea7ed2fdf948ff70200c5d3dd93810d6a5de3c306c83cabb122ec",
     "public-contract-fixture-inventory.v1.json": "c8714c4389e099470b35f9f0b22037a86a86603d882419847accbf31a269eb7d",
-    "public-wire.v1.json": "2c1ab09b1710c13cf716b58ce7f83d05cd5d042b7dbaf1b80965e44ab6923a73",
-    "run-origin-bindings.v1.json": "a08a980e2be402b11205c9f0bff44fe821749204b7bf6770951817fc8a7cb8d6",
+    "public-wire.v1.json": "202c784e427ca15f64bad63eae3fe16213cf3d88cb436fc4b55db7a0d6471b94",
+    "run-origin-bindings.v1.json": "47658cbd2145ee7011686e9990cfb079b7b0a8bfe8c5b547437566480ac2930a",
     "send-amount-normalization.v1.json": "9fee6301da4dc094255cbbc65baa5dd320cdf023f8e563ecb0de88ab02acec92",
     "terminal-structured-output-stream.v1.json": "a8a9e34601b156e682aad7fc85d298306615e916c27c9c010b537885329a5c46",
     "wallet-asset-symbol-matching.v1.json": "5096c06dbd171131256c13bf1c4fbe10a62f0d2580527b4a12e34ab4b9a47acc"
   },
   "walletFilterCatalogSha256": "cbb752f15d98c9b9928dcd1c7db5a3b0b89b61387a308d8b0394680862021168",
-  "publicTypesSha256": "4ba89da1a7d50036e17cbf84d2082d15f7cd1e46dad2cab6c7a8b6c6ba7cbddb",
-  "publicConstantsSha256": "d73a17ea1095bdc6e76578d11476e724fcdcfd288bd90b9fec1e1069770ec1d5"
+  "publicTypesSha256": "a1b7e2b58b3e12b34ab222838572eca44ff6ce4508d4cfa2f026912db559451b",
+  "publicConstantsSha256": "133d292ab12535d920b20432405b6376ee050f50a7cecbc199843834f6f3d966"
 }

@@ -145,6 +145,22 @@ describe('estimateMaxCostFromPrepareResult', () => {
 
     expect(estimateMaxCostFromPrepareResult(prepareResult)).toBe(24n);
   });
+
+  it('refuses a negative gas field, which the signed hash may leave out', () => {
+    const prepareResult: AlchemyPrepareCallsResult = {
+      type: 'user-operation-v070',
+      chainId: '0xaa36a7',
+      data: {
+        maxFeePerGas: '0x2',
+        callGasLimit: '0x3',
+        verificationGasLimit: '0x4',
+        preVerificationGas: '0x5',
+        paymasterPostOpGasLimit: '-12',
+      },
+    };
+
+    expect(() => estimateMaxCostFromPrepareResult(prepareResult)).toThrow('negative gas value');
+  });
 });
 
 describe('local digests', () => {

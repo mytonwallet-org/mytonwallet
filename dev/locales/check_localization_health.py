@@ -220,11 +220,30 @@ def source_paths(root):
             yield root / path, platform
 
 
+def read_pack(path, issues):
+    """A catalog and the same language's catalogs in subdirectories, which keep the texts of code some trees leave out;
+    returns the entries and the file each key comes from"""
+    catalog = read_catalog(path, issues)
+    if catalog is None:
+        return None, {}
+    origins = dict.fromkeys(catalog, path)
+    for part_path in sorted(path.parent.glob(f"*/{path.name}")):
+        part = read_catalog(part_path, issues) or {}
+        for key, entry in part.items():
+            if key in catalog:
+                issues.append(Issue(part_path, entry[0], "duplicate", f"{key!r} is also defined in {origins[key].name} of {origins[key].parent.name}. Remove the duplicate."))
+                continue
+            catalog[key] = entry
+            origins[key] = part_path
+    return catalog, origins
+
+
 def check_catalogs(root, directory, issues):
     catalogs = {}
+    origins = {}
     paths = sorted(directory.glob("*.yaml")) + sorted(directory.glob("*.yml"))
     for path in paths:
-        catalog = read_catalog(path, issues)
+        catalog, origins[path] = read_pack(path, issues)
         if catalog is not None:
             catalogs[path] = catalog
     base_path = directory / "en.yaml"
@@ -236,16 +255,16 @@ def check_catalogs(root, directory, issues):
     else:
         for path, catalog in catalogs.items():
             for key in sorted(base.keys() - catalog.keys()):
-                issues.append(Issue(path, 1, "missing-key", f"Add {key!r}; defined at {base_label}:{base[key][0]}."))
+                issues.append(Issue(path, 1, "missing-key", f"Add {key!r}; defined at {origins[base_path][key].relative_to(root)}:{base[key][0]}."))
             for key in sorted(catalog.keys() - base.keys()):
-                issues.append(Issue(path, catalog[key][0], "extra-key", f"{key!r} is absent from en.yaml. Correct the key or add it to every catalog."))
+                issues.append(Issue(origins[path][key], catalog[key][0], "extra-key", f"{key!r} is absent from en.yaml. Correct the key or add it to every catalog."))
             for key in sorted(catalog.keys() & base.keys()):
                 _, _, texts = catalog[key]
                 names = {name for _, text, _ in base[key][2] for name in importer.NAMED_PLACEHOLDER_RE.findall(text)}
                 for form, text, text_line in texts:
                     unknown = set(importer.NAMED_PLACEHOLDER_RE.findall(text)) - names
                     if unknown:
-                        issues.append(Issue(path, text_line, "placeholder", f"{key!r}" + (f".{form}" if form else "") + f": unknown placeholders {', '.join(sorted(unknown))}. Allowed by en.yaml: {', '.join(sorted(names)) or '(none)'}."))
+                        issues.append(Issue(origins[path][key], text_line, "placeholder", f"{key!r}" + (f".{form}" if form else "") + f": unknown placeholders {', '.join(sorted(unknown))}. Allowed by en.yaml: {', '.join(sorted(names)) or '(none)'}."))
     return base, len(paths)
 
 

@@ -12,9 +12,9 @@ import Dropdown, { type DropdownItem } from './Dropdown';
 
 import styles from './TokenDropdown.module.scss';
 
-export type TokenWithId = Pick<ApiTokenWithPrice, 'slug' | 'symbol' | 'image' | 'chain' | 'keywords'> & {
+export type TokenWithId = Pick<ApiTokenWithPrice, 'tokenId' | 'symbol' | 'image' | 'chain' | 'keywords'> & {
   /**
-   * The token unique id to use instead of slug.
+   * The token unique id to use instead of tokenId.
    * Made for cases when there multiple dropdown items with the same token.
    */
   id?: string;
@@ -28,9 +28,9 @@ interface OwnProps<T extends TokenWithId> {
   isInMode?: boolean;
   isDisabled?: boolean;
   testId?: string;
-  itemTestId?: string;
-  /** `id` is the token slug, unless an `id` property is specified explicitly in the `allTokens` items */
+  /** `id` is the token tokenId, unless an `id` property is specified explicitly in the `allTokens` items */
   onChange?: (id: string, token: T) => void;
+  onOpen?: NoneToVoidFunction;
 }
 
 const EMPTY_TOKEN_LIST: never[] = [];
@@ -43,8 +43,8 @@ function TokenDropdown<T extends TokenWithId>({
   isInMode,
   isDisabled,
   testId,
-  itemTestId,
   onChange,
+  onOpen,
 }: OwnProps<T>) {
   const lang = useLang();
 
@@ -61,11 +61,8 @@ function TokenDropdown<T extends TokenWithId>({
   );
 
   const items = useMemo(
-    () => allTokens.map((token) => {
-      const item = tokenToDropdownItem(token, withChainIcon);
-      return itemTestId ? { ...item, testId: itemTestId } : item;
-    }),
-    [allTokens, withChainIcon, itemTestId],
+    () => allTokens.map((token) => tokenToDropdownItem(token, withChainIcon)),
+    [allTokens, withChainIcon],
   );
 
   const tokenById = useMemo(
@@ -102,6 +99,7 @@ function TokenDropdown<T extends TokenWithId>({
       disabled={isDisabled}
       testId={testId}
       onChange={handleChange}
+      onOpen={onOpen}
     />
   );
 }
@@ -109,7 +107,7 @@ function TokenDropdown<T extends TokenWithId>({
 export default memo(TokenDropdown);
 
 export function getTokenId(token: TokenWithId) {
-  return token.id ?? token.slug;
+  return token.id ?? token.tokenId;
 }
 
 export function tokenToDropdownItem(token: TokenWithId, isMultichainAccount?: boolean): DropdownItem {
@@ -117,7 +115,7 @@ export function tokenToDropdownItem(token: TokenWithId, isMultichainAccount?: bo
     value: getTokenId(token),
     icon: token.image,
     iconClassName: getIsRwaStockToken(token) ? styles.rwaStockIcon : undefined,
-    overlayIcon: isMultichainAccount && !getIsNativeToken(token.slug) ? getChainNetworkIcon(token.chain) : undefined,
+    overlayIcon: isMultichainAccount && !getIsNativeToken(token.tokenId) ? getChainNetworkIcon(token.chain) : undefined,
     name: token.symbol,
   };
 }

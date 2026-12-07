@@ -105,7 +105,8 @@ final class AgentPreloader: WalletCoreData.EventsObserver {
         return model
     }
 
-    /// Keeps recent chats loaded after their screens close; queued questions and running answers outlive the limit
+    /// Keeps recent chats loaded after their screens close; queued questions, running answers and a message waiting for
+    /// the consent the chat asks for once it opens again outlive the limit
     func keepRecent(_ model: AgentV2Model) {
         guard model.threadId != nil || model.hasPendingDiscussionMessage else { return }
         if let index = recentModels.firstIndex(where: { $0 === model }) {
@@ -117,7 +118,7 @@ final class AgentPreloader: WalletCoreData.EventsObserver {
         var index = 0
         while index < recentModels.count - Self.recentModelLimit {
             if recentModels[index].hasQueuedQuestions || recentModels[index].hasActiveRun
-                || recentModels[index].hasPendingDiscussionMessage {
+                || recentModels[index].hasPendingDiscussionMessage || recentModels[index].hasPendingConsentRun {
                 index += 1
             } else {
                 recentModels.remove(at: index).releasePresentation()

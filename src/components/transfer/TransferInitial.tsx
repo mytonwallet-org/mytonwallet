@@ -11,6 +11,7 @@ import type { SavedAddress, UserToken } from '../../global/types';
 import type { LangFn } from '../../hooks/useLang';
 import type { ExplainedTransferFee } from '../../util/fee/transferFee';
 import type { FeePrecision, FeeTerms } from '../../util/fee/types';
+import type { TokenType } from '../../util/tokenSearch';
 import type { TransferError } from './helpers/resolveTransferError';
 import { ScamWarningType, TransferState } from '../../global/types';
 
@@ -35,9 +36,10 @@ import { getMaxTransferAmount, isBalanceSufficientForTransfer } from '../../util
 import getTestId from '../../util/getTestId';
 import { vibrate } from '../../util/haptics';
 import { isValidAddressOrDomain } from '../../util/isValidAddress';
+import resolveSlideTransitionName from '../../util/resolveSlideTransitionName';
 import { debounce } from '../../util/schedulers';
 import { trimStringByMaxBytes } from '../../util/text';
-import { getChainBySlug, getIsNativeToken, getIsServiceToken, getNativeToken } from '../../util/tokens';
+import { getChainByTokenId, getIsNativeToken, getIsServiceToken, getNativeToken } from '../../util/tokens';
 import { resolveTransferError } from './helpers/resolveTransferError';
 
 import useCurrentOrPrev from '../../hooks/useCurrentOrPrev';
@@ -50,6 +52,7 @@ import { useAmountInputState } from '../ui/hooks/useAmountInputState';
 
 import AccountSwitcherPill from '../common/AccountSwitcherPill';
 import FeeDetailsModal from '../common/FeeDetailsModal';
+import TokenSelector from '../common/TokenSelector';
 import AddressInput from '../ui/AddressInput';
 import AmountInput from '../ui/AmountInput';
 import Button from '../ui/Button';
@@ -75,7 +78,7 @@ interface StateProps {
   isActive: boolean;
   isLoading?: boolean;
   isComplete?: boolean;
-  tokenSlug: string;
+  tokenId: string;
   tokens?: UserToken[];
   savedAddresses?: SavedAddress[];
   nativeTokenBalance: bigint;
@@ -98,6 +101,11 @@ interface StateProps {
   hasMultipleAccounts?: boolean;
 }
 
+const enum Slide {
+  Form,
+  Tokens,
+}
+
 const COMMENT_MAX_SIZE_BYTES = 5000;
 const ACTIVE_STATES = new Set([TransferState.Initial, TransferState.None]);
 const AUTHORIZE_DIESEL_INTERVAL_MS = SECOND;
@@ -112,7 +120,7 @@ const ERROR_BUTTON_TEXTS: Record<TransferError, string> = {
 const runDebounce = debounce((cb) => cb(), 500, false);
 
 function TransferInitial({
-  tokenSlug,
+  tokenId,
   toAddress = '',
   resolvedAddress,
   toAddressName = '',
@@ -166,25 +174,26 @@ function TransferInitial({
   if (isNftTransfer) {
     const nftChain = nfts[0].chain;
     // Token and amount can't be selected in the NFT transfer form, so they are overwritten once for convenience
-    tokenSlug = getChainConfig(nftChain).nativeToken.slug;
+    tokenId = getChainConfig(nftChain).nativeToken.tokenId;
     amount = undefined;
   }
 
   const lang = useLang();
 
-  const transferToken = useMemo(() => tokens?.find((token) => token.slug === tokenSlug), [tokenSlug, tokens]);
+  const transferToken = useMemo(() => tokens?.find((token) => token.tokenId === tokenId), [tokenId, tokens]);
   const { amount: balance, symbol, chain } = transferToken || {};
 
   const renderedScamWarningType = useCurrentOrPrev(scamWarningType, true);
   const amountInputRef = useRef<HTMLInputElement>();
   const isDisabledDebounce = useRef<boolean>(false);
+  const [isTokenPickerOpen, openTokenPicker, closeTokenPicker] = useFlag();
   const [hasAddressFormatError, setHasAddressFormatError] = useState(false);
   const isAddressValid = chain ? isValidAddressOrDomain(toAddress, chain) : undefined;
   const doesSupportComment = chain && getChainConfig(chain).isTransferPayloadSupported;
   const doesSupportCommentEncryption = !!chain
     && getChainConfig(chain).isEncryptedCommentSupported
     && isEncryptedCommentSupported;
-  const transitionKey = useTransitionActiveKey(nfts?.length ? nfts : [tokenSlug]);
+  const transitionKey = useTransitionActiveKey(nfts?.length ? nfts : [tokenId]);
 
   const handleAddressInput = useLastCallback((newToAddress?: string, isValueReplaced?: boolean) => {
     // If value is replaced, callbacks must be executed immediately, without debounce
@@ -225,7 +234,7 @@ function TransferInitial({
 
   const maxAmount = getMaxTransferAmount({
     tokenBalance: balance,
-    tokenSlug,
+    tokenId,
     fullFee: safeExplainedFee.fullFee?.terms,
     canTransferFullBalance: safeExplainedFee.canTransferFullBalance,
   });
@@ -236,14 +245,14 @@ function TransferInitial({
     : undefined;
 
   const updateDieselState = useLastCallback(() => {
-    fetchTransferDieselState({ tokenSlug });
+    fetchTransferDieselState({ tokenId });
   });
 
   useInterval(updateDieselState, authorizeDieselInterval);
 
   const fullFee = useMemo(() => {
-    return getFullFee(safeExplainedFee.fullFee?.terms, tokenSlug);
-  }, [safeExplainedFee.fullFee, tokenSlug]);
+    return getFullFee(safeExplainedFee.fullFee?.terms, tokenId);
+  }, [safeExplainedFee.fullFee, tokenId]);
 
   useEffect(() => {
     if (
@@ -272,7 +281,7 @@ function TransferInitial({
         });
       } else {
         fetchTransferFee({
-          tokenSlug,
+          tokenId,
           toAddress,
           amount,
           comment,
@@ -291,7 +300,7 @@ function TransferInitial({
     }
   }, [
     isAmountMissing, binPayload, comment, shouldEncrypt, isAddressValid, isNftTransfer, nfts, stateInit, toAddress,
-    tokenSlug, amount,
+    tokenId, amount,
   ]);
 
   useEffect(() => {
@@ -308,8 +317,8 @@ function TransferInitial({
     if (isComplete) clearForm();
   }, [isComplete]);
 
-  const handleTokenChange = useLastCallback((slug: string) => {
-    changeTransferToken({ tokenSlug: slug });
+  const handleTokenChange = useLastCallback((selectedTokenId: string) => {
+    changeTransferToken({ tokenId: selectedTokenId });
   });
 
   function clearForm() {
@@ -404,7 +413,7 @@ function TransferInitial({
     vibrate();
 
     submitTransferInitial({
-      tokenSlug,
+      tokenId,
       amount: amount ?? 0n,
       toAddress,
       comment,
@@ -420,8 +429,8 @@ function TransferInitial({
   const [isFeeModalOpen, openFeeModal, closeFeeModal] = useFeeModal(safeExplainedFee);
 
   const tokensToSelect = useMemo(
-    () => (tokens ?? []).filter((token) => isSelectableToken(token, tokenSlug)),
-    [tokens, tokenSlug],
+    () => (tokens ?? []).filter((token) => isSelectableToken(token, tokenId)),
+    [tokens, tokenId],
   );
 
   const amountInputProps = useAmountInputState({
@@ -431,6 +440,10 @@ function TransferInitial({
     isAmountReadonly: isTransferReadonly,
     onAmountChange: handleAmountChange,
     onTokenChange: handleTokenChange,
+  });
+
+  const handleTokenSelect = useLastCallback((token: TokenType) => {
+    amountInputProps.onTokenChange(token.tokenId, token);
   });
 
   function renderButtonText() {
@@ -463,16 +476,17 @@ function TransferInitial({
         token={transferToken}
         precision={precision}
         isError={hasInsufficientFeeError}
+        detailsTestId={isActive ? getTestId('send_fee_details_button') : undefined}
         onDetailsClick={openFeeModal}
       />
     );
   }
 
-  return (
-    <>
+  function renderForm() {
+    return (
       <form
         data-transfer-form
-        data-transfer-token-slug={tokenSlug}
+        data-transfer-token-tokenId={tokenId}
         data-transfer-network={chain}
         className={modalStyles.transitionContent}
         onSubmit={handleSubmit}
@@ -544,7 +558,6 @@ function TransferInitial({
               ref={amountInputRef}
               maxAmount={maxAmount}
               token={transferToken}
-              allTokens={tokensToSelect}
               hasError={hasAmountError}
               hasMaxAmountError={hasAmountError}
               withChainIcon
@@ -552,8 +565,9 @@ function TransferInitial({
               isSensitiveDataHidden={isSensitiveDataHidden}
               testId={isActive ? getTestId('send_amount_input') : undefined}
               tokenSelectorTestId={isActive ? getTestId('send_token_selector') : undefined}
-              tokenRowTestId={isActive ? getTestId('token_selector_row') : undefined}
+              currencyToggleTestId={isActive ? getTestId('send_amount_currency_toggle') : undefined}
               onPressEnter={handleSubmit}
+              onTokenClick={openTokenPicker}
             />
           )}
 
@@ -597,6 +611,34 @@ function TransferInitial({
           </div>
         </Transition>
       </form>
+    );
+  }
+
+  function renderSlide(isSlideActive: boolean, _: boolean, currentKey: Slide) {
+    if (currentKey === Slide.Tokens) {
+      return (
+        <TokenSelector
+          isActive={isActive && isSlideActive}
+          accountTokens={tokensToSelect}
+          onTokenSelect={handleTokenSelect}
+          onBack={closeTokenPicker}
+          onClose={handleCloseClick}
+        />
+      );
+    }
+
+    return renderForm();
+  }
+
+  return (
+    <>
+      <Transition
+        name={resolveSlideTransitionName()}
+        slideClassName={modalStyles.transitionSlide}
+        activeKey={isTokenPickerOpen ? Slide.Tokens : Slide.Form}
+      >
+        {renderSlide}
+      </Transition>
       <FeeDetailsModal
         isOpen={isFeeModalOpen}
         onClose={closeFeeModal}
@@ -655,7 +697,7 @@ export default memo(
         amount,
         comment,
         shouldEncrypt,
-        tokenSlug,
+        tokenId,
         isLoading,
         state,
         nfts,
@@ -675,7 +717,7 @@ export default memo(
       const { baseCurrency = DEFAULT_PRICE_CURRENCY, isSensitiveDataHidden } = global.settings;
       const isActive = ACTIVE_STATES.has(state);
 
-      const chain = getChainBySlug(tokenSlug);
+      const chain = getChainByTokenId(tokenId);
       return {
         toAddress,
         resolvedAddress,
@@ -685,7 +727,7 @@ export default memo(
         comment,
         shouldEncrypt,
         nfts,
-        tokenSlug,
+        tokenId,
         binPayload,
         stateInit,
         tokens: selectCurrentAccountTokens(global),
@@ -696,7 +738,7 @@ export default memo(
         isLoading: isLoading && isActive,
         isComplete: state === TransferState.Complete,
         baseCurrency,
-        nativeTokenBalance: selectCurrentAccountTokenBalance(global, getNativeToken(chain).slug),
+        nativeTokenBalance: selectCurrentAccountTokenBalance(global, getNativeToken(chain).tokenId),
         diesel,
         isDieselAuthorizationStarted: accountState?.isDieselAuthorizationStarted,
         isMultisig: selectIsMultisigWallet(global, currentAccountId, chain),
@@ -721,10 +763,10 @@ function useFeeModal(explainedFee: ExplainedTransferFee) {
   return [isOpen, openIfAvailable, close] as const;
 }
 
-function isSelectableToken(token: UserToken, selectedTokenSlug: string) {
+function isSelectableToken(token: UserToken, selectedTokenId: string) {
   return token.type !== 'lp_token'
     || (token.amount > 0 && !token.isDisabled)
-    || token.slug === selectedTokenSlug;
+    || token.tokenId === selectedTokenId;
 }
 
 function getScamWarning(lang: LangFn, scamWarning: ScamWarningType | undefined) {
@@ -746,9 +788,9 @@ function getScamWarning(lang: LangFn, scamWarning: ScamWarningType | undefined) 
 }
 
 // Calculates fee in the token currency to keep abstraction from SDK native fee values
-function getFullFee(terms: FeeTerms<bigint> | undefined, tokenSlug: string): bigint | undefined {
+function getFullFee(terms: FeeTerms<bigint> | undefined, tokenId: string): bigint | undefined {
   if (!terms) return undefined;
   const tokenPart = terms.token ?? 0n;
-  const nativePart = getIsNativeToken(tokenSlug) ? (terms.native ?? 0n) : 0n;
+  const nativePart = getIsNativeToken(tokenId) ? (terms.native ?? 0n) : 0n;
   return tokenPart + nativePart;
 }

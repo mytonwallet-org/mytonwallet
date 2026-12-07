@@ -25,10 +25,10 @@ jest.mock('../chains', () => ({
 }));
 jest.mock('../chains/ton', () => ({}));
 jest.mock('../common/mnemonic', () => ({}));
+jest.mock('../common/operations', () => ({ removeOperations: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('../common/nftSync', () => ({ removeNftSyncSnapshots: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('../common/addresses', () => ({ tryUpdateKnownAddresses: jest.fn() }));
 jest.mock('../common/backend', () => ({ callBackendGet: jest.fn(), callBackendPost: jest.fn() }));
-jest.mock('../common/cache', () => ({ setBackendConfigCache: jest.fn() }));
 jest.mock('../common/heldTokens', () => ({
   forgetAllHeldTokens: jest.fn(), forgetHeldTokens: jest.fn(), forgetNetworkHeldTokens: jest.fn(),
   forgetOtherNetworksHeldTokens: jest.fn(), recordHeldTokens: jest.fn(),

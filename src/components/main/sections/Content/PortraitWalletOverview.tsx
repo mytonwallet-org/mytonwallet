@@ -11,6 +11,7 @@ import { TELEGRAM_GIFTS_SUPER_COLLECTION } from '../../../../config';
 import { getCollectionKey } from '../../../../global/helpers/nfts';
 import { selectActivityHistoryIds, selectCurrentAccountId } from '../../../../global/selectors';
 import getTestId from '../../../../util/getTestId';
+import { getUiAddon } from '../../../../addons';
 
 import useLang from '../../../../hooks/useLang';
 import useLastCallback from '../../../../hooks/useLastCallback';
@@ -57,6 +58,7 @@ function PortraitWalletOverview({
   const { setActiveContentTab } = getActions();
 
   const lang = useLang();
+  const { Header: AddonHeader, Section: AddonSection } = getUiAddon()?.wallet ?? {};
   const [selectedCollectionKey, setSelectedCollectionKey] = useState<string>();
 
   const { byKey: collectionByKey, nameByKey: collectionNameByKey, totalVisibleCount: totalNftsAmount } = collections;
@@ -108,6 +110,7 @@ function PortraitWalletOverview({
 
   return (
     <div className={styles.root}>
+      {AddonHeader && <AddonHeader />}
       <OverviewCell
         showAllIcon="showAll"
         showAllLabel={lang('Show All Assets')}
@@ -125,6 +128,7 @@ function PortraitWalletOverview({
       </OverviewCell>
 
       <WalletPositions />
+      {AddonSection && <AddonSection />}
 
       {totalNftsAmount > 0 && (
         <OverviewCell

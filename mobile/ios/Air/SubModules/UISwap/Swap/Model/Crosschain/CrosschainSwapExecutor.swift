@@ -90,9 +90,8 @@ import WalletCore
     ) async throws -> SwapExecutionResult {
         let networkFee = swapEstimate.realNetworkFee ?? swapEstimate.networkFee
         let request = ApiSwapCexBuildRequest(
-            from: sellingToken.swapIdentifier,
-            to: buyingToken.swapIdentifier,
-            fromChain: sellingToken.chain,
+            from: sellingToken.tokenId,
+            to: buyingToken.tokenId,
             cexLabel: swapEstimate.cexLabel,
             fromAmount: swapEstimate.fromAmount,
             toAmount: swapEstimate.toAmount,

@@ -74,18 +74,18 @@ jobs:
           WORK = tempfile.mkdtemp()
 
           PROFILES = [
-              ("IOS_PROVISION_PROFILE_BASE64", "MyTonWallet", "MyTonWallet app"),
-              ("IOS_PROVISION_PROFILE_WIDGET_BASE64", "MyTonWallet", "MyTonWallet widget"),
-              ("IOS_PROVISION_PROFILE_NOTIFICATION_BASE64", "MyTonWallet", "MyTonWallet notification"),
+              ("IOS_PROVISION_PROFILE_BASE64", "My Wallet", "My Wallet app"),
+              ("IOS_PROVISION_PROFILE_WIDGET_BASE64", "My Wallet", "My Wallet widget"),
+              ("IOS_PROVISION_PROFILE_NOTIFICATION_BASE64", "My Wallet", "My Wallet notification"),
               ("IOS_GRAM_PROVISION_PROFILE_BASE64", "Gram", "Gram app"),
               ("IOS_GRAM_PROVISION_PROFILE_WIDGET_BASE64", "Gram", "Gram widget"),
               ("IOS_GRAM_PROVISION_PROFILE_NOTIFICATION_BASE64", "Gram", "Gram notification"),
           ]
           if not os.environ.get("PUBLISH_REPO"):
               PROFILES.extend([
-                  ("IOS_PREVIEW_PROVISION_PROFILE_BASE64", "MyTonWallet", "Preview app"),
-                  ("IOS_PREVIEW_PROVISION_PROFILE_WIDGET_BASE64", "MyTonWallet", "Preview widget"),
-                  ("IOS_PREVIEW_PROVISION_PROFILE_NOTIFICATION_BASE64", "MyTonWallet", "Preview notification"),
+                  ("IOS_PREVIEW_PROVISION_PROFILE_BASE64", "My Wallet", "Preview app"),
+                  ("IOS_PREVIEW_PROVISION_PROFILE_WIDGET_BASE64", "My Wallet", "Preview widget"),
+                  ("IOS_PREVIEW_PROVISION_PROFILE_NOTIFICATION_BASE64", "My Wallet", "Preview notification"),
               ])
           # What signs a build is a pair, and the packaging step resolves its two halves
           # independently: the Gram variant takes the Gram certificate if that secret is set and the
@@ -96,7 +96,7 @@ jobs:
           # carry no such fallback - the Gram ones are installed only for the Gram variant - so the
           # variant each one belongs to is fixed by its secret name.
           PAIRS = [
-              ("MyTonWallet", ["IOS_CERTIFICATE_BASE64"], ["IOS_CERTIFICATE_PASSWORD"]),
+              ("My Wallet", ["IOS_CERTIFICATE_BASE64"], ["IOS_CERTIFICATE_PASSWORD"]),
               (
                   "Gram",
                   ["IOS_GRAM_CERTIFICATE_BASE64", "IOS_CERTIFICATE_BASE64"],
