@@ -173,6 +173,14 @@ def update_version_and_build_number
   version_name = (env_value('IS_RELEASE_CANDIDATE').nil? || rc_number.nil?) ? version : "#{version}-rc.#{rc_number}"
   android_set_version_name(version_name: version_name)
   android_set_version_code(version_code: build_number)
+  build_number
+end
+
+# The wrapper around the lane hides fastlane's output, so the reason travels through this file.
+def report_listing_failure(error)
+  UI.error("Store listing was not applied: #{error.message}")
+  path = env_value('LISTING_FAILURE_FILE')
+  File.write(path, "#{error.class}: #{error.message}".gsub(/\s+/, ' ')[0, 300]) if path
 end
 
 platform :android do
@@ -226,7 +234,7 @@ platform :android do
       UI.user_error!("ANDROID_ROLLOUT must be `full` or a fraction strictly between 0 and 1, got #{rollout.inspect}")
     end
 
-    update_version_and_build_number
+    version_code = update_version_and_build_number
 
     gradle(task: "clean")
     gradle(
@@ -253,10 +261,26 @@ platform :android do
       play_store_options[:rollout] = rollout_fraction.to_s
     end
 
-    if (listing = env_value('STORE_LISTING_PATH'))
-      play_store_options.merge!(metadata_path: File.join(listing, 'metadata'), sync_image_upload: true, skip_upload_changelogs: true)
-    end
     upload_to_play_store(play_store_options)
+
+    # The listing goes in an edit of its own: one that Play refuses must not take the bundle with it.
+    if (listing = env_value('STORE_LISTING_PATH'))
+      begin
+        upload_to_play_store(
+          package_name: $package_name,
+          json_key: $play_json_key_file,
+          track: 'production',
+          version_code: version_code,
+          metadata_path: File.join(listing, 'metadata'),
+          skip_upload_apk: true,
+          skip_upload_aab: true,
+          skip_upload_changelogs: true,
+          sync_image_upload: true
+        )
+      rescue StandardError => error
+        report_listing_failure(error)
+      end
+    end
   end
 
   lane :update_listing do
