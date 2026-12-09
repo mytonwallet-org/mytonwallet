@@ -81,6 +81,7 @@ abstract class WWindow :
         const val WIDE_LAYOUT_INNER_WIDTH_DP = 600
         const val CENTERED_WINDOW_MIN_HEIGHT_DP = 500
         const val MIN_BOTTOM_INSET_DP = 12
+        private const val CALLER_STACK_FRAMES = 20
     }
 
     private val touchBlockerView: View by lazy {
@@ -508,6 +509,15 @@ abstract class WWindow :
         }
         minimizedBrowserPresenter?.containerResized()
     }
+
+    // The log names whatever sends the app to the background, as nothing else shows it afterwards
+    override fun moveTaskToBack(nonRoot: Boolean): Boolean {
+        Logger.i(Logger.LogTag.SCREEN, "moveTaskToBack\n${callerStack()}")
+        return super.moveTaskToBack(nonRoot)
+    }
+
+    // The app's own frames come first, and the system's dispatch below them adds nothing
+    private fun callerStack() = Throwable().stackTrace.take(CALLER_STACK_FRAMES).joinToString("\n")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -1093,23 +1103,43 @@ abstract class WWindow :
         SCALE_OUT
     }
 
+    /**
+     * Dismisses the topmost presented navigation controller. With none presented, only a back
+     * press ([minimizeIfNothingToDismiss]) sends the app to the background, and any other call
+     * leaves the app where it is.
+     */
     fun dismissLastNav(
         animation: DismissAnimation = DismissAnimation.DEFAULT,
         animated: Boolean = true,
+        minimizeIfNothingToDismiss: Boolean = false,
         onCompletion: (() -> Unit)? = null
     ): Boolean {
         if (navAnimation == NavAnimation.PRESENT_WAITING_FOR_LAYOUT) {
             windowView.doOnLayout {
                 if (navAnimation == NavAnimation.PRESENT_WAITING_FOR_LAYOUT) {
-                    windowView.post { dismissLastNav(animation, animated, onCompletion) }
+                    windowView.post {
+                        dismissLastNav(
+                            animation,
+                            animated,
+                            minimizeIfNothingToDismiss,
+                            onCompletion
+                        )
+                    }
                 } else {
-                    dismissLastNav(animation, animated, onCompletion)
+                    dismissLastNav(animation, animated, minimizeIfNothingToDismiss, onCompletion)
                 }
             }
             return true
         }
         if (navigationControllers.size < 2) {
-            moveTaskToBack(true)
+            if (minimizeIfNothingToDismiss) {
+                moveTaskToBack(true)
+            } else {
+                Logger.w(
+                    Logger.LogTag.SCREEN,
+                    "dismissLastNav: nothing to dismiss, the app stays\n${callerStack()}"
+                )
+            }
             return false
         }
         val navigationController = navigationControllers.lastOrNull()

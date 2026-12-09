@@ -771,7 +771,11 @@ open class WNavigationController(
             return (window.imeInsets?.bottom ?: 0) > 0
         }
 
-    fun pop(animated: Boolean = true, onCompletion: (() -> Unit)? = null) {
+    fun pop(
+        animated: Boolean = true,
+        isBackPress: Boolean = false,
+        onCompletion: (() -> Unit)? = null
+    ) {
         if (viewControllers.lastOrNull()?.swipeTouchListener?.isPopInProgress == true) {
             // Pop is already in progress
             return
@@ -779,7 +783,10 @@ open class WNavigationController(
         if (viewControllers.size == 1) {
             if (window.isAnimating) return
             if (tabBarController?.switchToFirstTab() == true) return
-            window.dismissLastNav(onCompletion = onCompletion)
+            window.dismissLastNav(
+                onCompletion = onCompletion,
+                minimizeIfNothingToDismiss = isBackPress
+            )
             return
         }
         if (isBottomSheet && isKeyboardOpen) {
@@ -902,14 +909,14 @@ open class WNavigationController(
         if (viewControllers.lastOrNull()?.isBackAllowed == false) {
             if (window.isAnimating) return false
             if (tabBarController?.switchToFirstTab() == true) return false
-            if (window.dismissLastNav()) {
+            if (window.dismissLastNav(minimizeIfNothingToDismiss = true)) {
                 viewControllers.lastOrNull()?.viewWillDisappear()
                 return false
             }
             return true
         }
         if (viewControllers.lastOrNull()?.onBackPressed() == false) return false
-        pop()
+        pop(isBackPress = true)
         return false
     }
 
