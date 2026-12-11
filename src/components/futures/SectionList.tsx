@@ -64,7 +64,7 @@ function SectionList({
 
   if (isPositionsSection) {
     return (
-      <Screen screen="section" title={lang('Open Positions')} onBackClick={onBackClick}>
+      <Screen title={lang('Open Positions')} onBackClick={onBackClick}>
         <div className={styles.card}>
           <PositionList />
         </div>
@@ -92,7 +92,6 @@ function SectionList({
 
   return (
     <Screen
-      screen="section"
       title={section?.title ?? ''}
       bodyClassName={section ? styles.fullWidthBody : undefined}
       onBackClick={onBackClick}

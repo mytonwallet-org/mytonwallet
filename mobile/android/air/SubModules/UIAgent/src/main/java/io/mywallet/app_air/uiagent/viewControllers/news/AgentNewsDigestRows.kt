@@ -3,7 +3,7 @@ package io.mywallet.app_air.uiagent.viewControllers.news
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2NewsDigestHeadline
 
 /** What leads a digest's headline row */
-internal enum class AgentNewsDigestLead { BULLET, PICTURE, NEWS_MARK }
+internal enum class AgentNewsDigestLead { PICTURE, NEWS_MARK }
 
 /** How far a headline's picture has come */
 internal enum class AgentNewsDigestPictureState { NONE, LOADING, SHOWN, FAILED }
@@ -34,8 +34,8 @@ internal val AgentV2NewsDigestHeadline.pictureUrl: String?
     get() = imageUrl?.takeIf { it.isNotBlank() }
 
 /**
- * A digest's headline rows apart from their views: what leads each and where a tap goes. Without any picture every row
- * leads with a bullet; otherwise with its picture, or the News mark in its place. A picture that shows takes a tap of
+ * A digest's headline rows apart from their views: what leads each and where a tap goes. Every row leads with its
+ * picture, or with the News mark in its place. A picture that shows takes a tap of
  * its own, which opens the digest's pictures that show; anything else on the row opens its news item's discussion.
  */
 internal class AgentNewsDigestRows {
@@ -48,19 +48,16 @@ internal class AgentNewsDigestRows {
     var onHeadlineClick: ((AgentV2NewsDigestHeadline) -> Unit)? = null
     var onPictureClick: ((AgentNewsDigestPictures) -> Unit)? = null
 
-    val hasPictures: Boolean get() = leads.any { it != AgentNewsDigestLead.BULLET }
-
     // A row whose picture stays keeps how far it has come, as its view doesn't load it again
     fun update(headlines: List<AgentV2NewsDigestHeadline>) {
         val previous = this.headlines
         val previousStates = pictureStates
         this.headlines = headlines
-        val hasPictures = headlines.any { it.pictureUrl != null }
         leads = headlines.map {
-            when {
-                !hasPictures -> AgentNewsDigestLead.BULLET
-                it.pictureUrl != null -> AgentNewsDigestLead.PICTURE
-                else -> AgentNewsDigestLead.NEWS_MARK
+            if (it.pictureUrl != null) {
+                AgentNewsDigestLead.PICTURE
+            } else {
+                AgentNewsDigestLead.NEWS_MARK
             }
         }
         pictureStates = headlines.mapIndexed { index, headline ->
@@ -82,7 +79,7 @@ internal class AgentNewsDigestRows {
 
     /** Only a picture that shows takes a tap of its own; on its square while it loads or on the News mark the row does */
     fun isPictureTarget(index: Int): Boolean =
-        pictureStates[index] == AgentNewsDigestPictureState.SHOWN
+        pictureStates.getOrNull(index) == AgentNewsDigestPictureState.SHOWN
 
     /** Sends [row]'s taps to the headline at [index]: the row's to its discussion, the picture's to the viewer */
     fun bindRow(row: AgentNewsDigestRowTargets, index: Int) {
@@ -102,8 +99,9 @@ internal class AgentNewsDigestRows {
             }
         }
 
+    // A row a shorter digest bound since hides is no longer among the headlines
     fun clickRow(index: Int) {
-        onHeadlineClick?.invoke(headlines[index])
+        headlines.getOrNull(index)?.let { onHeadlineClick?.invoke(it) }
     }
 
     fun clickPicture(index: Int) {

@@ -5,6 +5,7 @@ import { withGlobal } from '../../global';
 import { ANIMATION_LEVEL_MIN } from '../../config';
 import buildClassName from '../../util/buildClassName';
 import { vibrate } from '../../util/haptics';
+import { CANVAS_STAND_IN_CLASS } from '../successToast/helpers/spinClasses';
 
 import useFlag from '../../hooks/useFlag';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
@@ -115,7 +116,7 @@ function GramDiamond({
         src={blueDiamondPreview}
         alt=""
         draggable={false}
-        className={buildClassName(styles.preview, isReady && styles.hidden)}
+        className={buildClassName(styles.preview, isReady && styles.hidden, CANVAS_STAND_IN_CLASS)}
       />
       <canvas
         ref={canvasRef}

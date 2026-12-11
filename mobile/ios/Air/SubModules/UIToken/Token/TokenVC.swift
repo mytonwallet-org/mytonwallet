@@ -4,6 +4,8 @@
 //  Created by Sina on 11/1/24.
 //
 
+import Dependencies
+import GraphKit
 import UIKit
 import SwiftUI
 import Perception
@@ -39,6 +41,7 @@ public class TokenVC: ActivityListViewController, SharedBottomToolbarContentProv
     )
 
     @AccountContext private var account: MAccount
+    @Dependency(\.sensitiveData) private var sensitiveData
     private let token: ApiToken
     private let isInModal: Bool
     private var accountContext: AccountContext { $account }
@@ -371,7 +374,68 @@ public class TokenVC: ActivityListViewController, SharedBottomToolbarContentProv
             },
             onAnalyze: nil
         )
+        cell.setActivityMarkers(makeChartActivityMarkers())
     }
+
+    private func updateChartActivityMarkers() {
+        let markers = makeChartActivityMarkers()
+        (visibleCustomSectionCell(id: chartCustomSectionID) as? TokenChartCell)?.setActivityMarkers(markers)
+    }
+
+    private func makeChartActivityMarkers() -> [CompactLineChartMarker] {
+        let isAmountHidden = sensitiveData.isHidden
+        guard !tokenVM.isHistoryRestored, let history = tokenVM.historyData, let activityViewModel,
+              let idsByDate = activityViewModel.idsByDate else { return [] }
+        let activities = idsByDate.values.joined().compactMap { activityViewModel.activity(forStableId: $0) }
+        let marks = TokenChartActivityMark.marks(history: history, activities: activities, tokenId: token.tokenId)
+        guard !marks.isEmpty else { return [] }
+        let activitiesById = Dictionary(activities.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let token = currentToken
+        let accountChains = account.supportedChains
+        return marks.map { mark in
+            Self.chartMarker(mark, activity: activitiesById[mark.id], token: token, accountChains: accountChains,
+                             isAmountHidden: isAmountHidden)
+        }
+    }
+
+    private static func chartMarker(_ mark: TokenChartActivityMark, activity: ApiActivity?, token: ApiToken,
+                                    accountChains: Set<ApiChain>, isAmountHidden: Bool) -> CompactLineChartMarker {
+        let image: UIImage? = switch mark.kind {
+        case .swap: .airBundle(mark.isIncoming ? "PerpsLong" : "PerpsShort")
+        case .transfer: UIImage(systemName: mark.isIncoming ? "arrow.down" : "arrow.up", withConfiguration: markerSymbolConfiguration)
+        case .staking: .airBundle("ActionButtonEarn")
+        }
+        let details = activity.map { activity in
+            CompactLineChartMarkerDetails(
+                timestamp: mark.timestamp,
+                title: activity.resolvedOptimisticDisplayTitle(accountChains: accountChains),
+                amount: chartMarkerAmount(activity, token: token),
+                amountColor: mark.isIncoming ? .air.positiveAmount : .label,
+                isAmountHidden: isAmountHidden
+            )
+        }
+        return CompactLineChartMarker(timestamp: mark.timestamp, value: mark.value, image: image ?? UIImage(),
+                                      color: mark.isIncoming ? .air.positiveAmount : .air.negativeAmount, details: details)
+    }
+
+    private static func chartMarkerAmount(_ activity: ApiActivity, token: ApiToken) -> String {
+        switch activity {
+        case .swap(let swap):
+            let amount = swap.toTokenId == token.tokenId
+                ? swap.toAmount.exactBigintAmount(decimals: token.decimals)
+                : -swap.fromAmount.exactBigintAmount(decimals: token.decimals)
+            return TokenAmount(amount, token).formatted(.defaultAdaptive, showPlus: true, roundHalfUp: false)
+        case .transaction(let transaction):
+            let hasSign = activity.amountDisplayMode == .normal
+            return TokenAmount(transaction.amount, token).formatted(.defaultAdaptive, showPlus: hasSign, showMinus: hasSign,
+                                                                    roundHalfUp: false)
+        case .perps:
+            // Never marked (`TokenChartActivityMark`)
+            return ""
+        }
+    }
+
+    private static let markerSymbolConfiguration = UIImage.SymbolConfiguration(weight: .bold)
 
     private func registerRangeGestureDependencies(for cell: TokenChartCell) {
         guard let navigationController,
@@ -505,6 +569,7 @@ public class TokenVC: ActivityListViewController, SharedBottomToolbarContentProv
         updateHeroVisibility()
         updateTradeActions()
         observe { [weak self] in self?.renderOperationBanners() }
+        observe { [weak self] in self?.updateChartActivityMarkers() }
     }
 
     public override func viewWillAppear(_ animated: Bool) {
@@ -903,5 +968,6 @@ extension TokenVC: TabItemTappedProtocol {
 extension TokenVC: ActivityListViewModelDelegate {
     public func activityViewModelChanged() {
         updateActivities(animated: true)
+        updateChartActivityMarkers()
     }
 }

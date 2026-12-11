@@ -1,9 +1,12 @@
 import type { TeactNode } from '../../lib/teact/teact';
-import React, { memo, useMemo } from '../../lib/teact/teact';
+import React, { memo, useMemo, useRef, useState } from '../../lib/teact/teact';
+
+import type { IAnchorPosition } from '../../global/types';
 
 import buildClassName from '../../util/buildClassName';
 
 import useFlag from '../../hooks/useFlag';
+import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
 
 import DropdownItemContent from './DropdownItemContent';
@@ -52,6 +55,7 @@ interface OwnProps<T extends string> {
   menuPositionX?: 'right' | 'left';
   menuPositionY?: 'top' | 'bottom';
   disabled?: boolean;
+  withPortal?: boolean;
   shouldTranslateOptions?: boolean;
   isLoading?: boolean;
   buttonPrefix?: TeactNode;
@@ -85,6 +89,7 @@ function Dropdown<T extends string>({
   menuPositionX = DEFAULT_MENU_POSITION_X,
   menuPositionY,
   disabled,
+  withPortal,
   shouldTranslateOptions,
   isLoading = false,
   buttonPrefix,
@@ -92,11 +97,26 @@ function Dropdown<T extends string>({
   onChange,
   onOpen,
 }: OwnProps<T>): TeactJsx {
+  const lang = useLang();
+  const rootRef = useRef<HTMLDivElement>();
+  const menuRef = useRef<HTMLDivElement>();
   const [isMenuOpen, openMenu, closeMenu] = useFlag();
+  const [menuAnchor, setMenuAnchor] = useState<IAnchorPosition>();
   const withMenu = !onOpen && items.length > 1;
   const isInteractive = withMenu || Boolean(onOpen);
   const isFullyInteractive = Boolean(label);
-  const open = onOpen ?? openMenu;
+
+  const openMenuInPortal = useLastCallback(() => {
+    const { left, right, bottom } = rootRef.current!.getBoundingClientRect();
+    setMenuAnchor({ x: lang.isRtl ? left : right, y: bottom });
+    openMenu();
+  });
+  const getTriggerElement = useLastCallback(() => rootRef.current);
+  const getRootElement = useLastCallback(() => document.body);
+  const getMenuElement = useLastCallback(() => menuRef.current);
+  const getLayout = useLastCallback(() => ({ withPortal: true }));
+
+  const open = onOpen ?? (withPortal ? openMenuInPortal : openMenu);
 
   const selectedItem = useMemo<DropdownItem<T>>(() => {
     let item = selectedValue !== undefined && items.find((i) => i.value === selectedValue);
@@ -145,6 +165,7 @@ function Dropdown<T extends string>({
 
   return (
     <div
+      ref={rootRef}
       className={fullClassName}
       data-testid={testId}
       onClick={isFullyInteractive && !disabled && isInteractive ? open : undefined}
@@ -169,9 +190,18 @@ function Dropdown<T extends string>({
 
       {withMenu && (
         <DropdownMenu
+          ref={menuRef}
           isOpen={isMenuOpen && !isLoading}
           menuPositionX={menuPositionX}
           menuPositionY={menuPositionY}
+          {...(withPortal && {
+            withPortal,
+            menuAnchor,
+            getTriggerElement,
+            getRootElement,
+            getMenuElement,
+            getLayout,
+          })}
           items={items}
           shouldTranslateOptions={shouldTranslateOptions}
           selectedValue={selectedValue}

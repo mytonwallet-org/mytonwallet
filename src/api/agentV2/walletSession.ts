@@ -51,6 +51,7 @@ export interface AgentV2WalletSessionUpdate {
 }
 
 interface PersistedWalletSession {
+  activeAccountRef?: string;
   authorityFingerprint: string;
   revision: number;
   sessionId: string;
@@ -87,6 +88,7 @@ export class AgentV2WalletSession {
   private revision: number;
   private host?: AgentV2HostContextSnapshot;
   private authorityFingerprint: string;
+  private restoredAccountRef?: string;
   private queryAuthorityFingerprint?: string;
   private authoritySnapshot = createWalletAuthoritySnapshot();
   private walletQueryStatus: AgentWalletQueryFeatureStatusV1 = 'disabled';
@@ -102,6 +104,7 @@ export class AgentV2WalletSession {
     this.sessionId = restored?.sessionId ?? this.randomUuid();
     this.revision = restored?.revision ?? 0;
     this.authorityFingerprint = restored?.authorityFingerprint ?? 'none';
+    this.restoredAccountRef = restored?.activeAccountRef;
     this.persistence = options.persistence;
     this.persist();
   }
@@ -116,11 +119,16 @@ export class AgentV2WalletSession {
       && nextQueryAuthorityFingerprint !== this.queryAuthorityFingerprint;
     const hasWalletContextChanged = hasAuthorityChanged || hasQueryAuthorityChanged;
     if (hasWalletContextChanged) this.revision += 1;
+    // A reload may reuse the active account reference only after the host confirms the same wallet authority.
+    if (!hasAuthorityChanged && nextSnapshot?.activeAccountId && this.restoredAccountRef) {
+      this.refs.getAccountRef(nextSnapshot.activeAccountId, this.restoredAccountRef);
+    }
+    this.restoredAccountRef = undefined;
     this.authorityFingerprint = nextAuthorityFingerprint;
     this.queryAuthorityFingerprint = nextQueryAuthorityFingerprint;
+    this.refs.reconcile(nextSnapshot, hasAuthorityChanged ? this.host : undefined);
     this.host = nextSnapshot;
     this.authoritySnapshot = authoritySnapshot;
-    this.refs.reconcile(nextSnapshot);
     this.persist();
     return { hasAuthorityChanged, hasWalletContextChanged };
   }
@@ -141,6 +149,7 @@ export class AgentV2WalletSession {
     this.revision = 0;
     this.host = undefined;
     this.authorityFingerprint = 'none';
+    this.restoredAccountRef = undefined;
     this.queryAuthorityFingerprint = undefined;
     this.authoritySnapshot = createWalletAuthoritySnapshot();
     this.walletQueryStatus = 'disabled';
@@ -164,6 +173,12 @@ export class AgentV2WalletSession {
     const accountId = host.activeAccountId;
     return accountId && session === this.sessionId && this.refs.accountRefs.get(accountId) === account
       ? accountId : undefined;
+  }
+
+  /** A cached page can appear before the restored session receives its first host snapshot. */
+  canShowFuturesLink(session: string, account: string) {
+    if (this.host) return this.resolveFuturesAccount(session, account) !== undefined;
+    return session === this.sessionId && account === this.restoredAccountRef;
   }
 
   snapshot(): AgentV2WalletSessionSnapshot {
@@ -280,6 +295,8 @@ export class AgentV2WalletSession {
     if (!this.persistence) return;
     const value = JSON.stringify({
       version: WALLET_SESSION_STORAGE_VERSION,
+      activeAccountRef: this.host?.activeAccountId
+        ? this.refs.accountRefs.get(this.host.activeAccountId) : this.restoredAccountRef,
       sessionId: this.sessionId,
       revision: this.revision,
       authorityFingerprint: this.authorityFingerprint,
@@ -329,7 +346,9 @@ export class AgentV2WalletSession {
 }
 
 function canOpenFuturesLink(host: AgentV2HostContextSnapshot, activeAccount?: AgentV2HostAccount) {
-  return host.uiCapabilities.supportsFuturesOpenLink && host.platform === 'classic' && host.client === 'web'
+  const supportsTradeForms = (host.platform === 'classic' && host.client === 'web')
+    || ((host.platform === 'ios' || host.platform === 'android') && host.client === 'native');
+  return APP_NAME === 'My Wallet' && host.uiCapabilities.supportsFuturesOpenLink && supportsTradeForms
     && host.isTestnet === false && activeAccount?.state === 'active' && !activeAccount.isViewOnly
     && activeAccount.accountType !== 'ledger';
 }
@@ -470,6 +489,7 @@ function parsePersistedWalletSession(value?: string | null): PersistedWalletSess
     const parsed = JSON.parse(value ?? 'null') as {
       version?: number;
       authorityFingerprint?: string;
+      activeAccountRef?: string;
       revision?: number;
       sessionId?: string;
     } | null;
@@ -484,6 +504,8 @@ function parsePersistedWalletSession(value?: string | null): PersistedWalletSess
     ) return undefined;
     return {
       authorityFingerprint: parsed.authorityFingerprint,
+      activeAccountRef: typeof parsed.activeAccountRef === 'string' && parsed.activeAccountRef.startsWith('account_')
+        && UUID_PATTERN.test(parsed.activeAccountRef.slice('account_'.length)) ? parsed.activeAccountRef : undefined,
       revision: parsed.revision,
       sessionId: parsed.sessionId,
     };

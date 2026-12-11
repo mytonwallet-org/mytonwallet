@@ -93,10 +93,10 @@ enum AgentSupportRequest {
     }
 
     /// Asks before a chat goes to a support operator. Call runs `onConfirm` only while `canConfirm` holds, which can
-    /// change while the sheet shows; Cancel sends nothing and runs `onCancel`. `isSeparateChat` is a request from
-    /// outside a chat, as the chat list's, which the operator answers in the chat support has or a new one.
-    /// `isProblemReport` asks whether to report a problem, and `isScreenshotAttached` tells that a shake's screenshot
-    /// goes with it.
+    /// change while the sheet shows; Cancel sends nothing and runs `onCancel`, as Learn more does before it opens the
+    /// privacy policy. `isSeparateChat` is a request from outside a chat, as the chat list's, which the operator answers
+    /// in the chat support has or a new one. `isProblemReport` asks whether to report a problem, and
+    /// `isScreenshotAttached` tells that a shake's screenshot goes with it.
     static func makeConfirmation(
         hasWalletAddresses: Bool,
         isSeparateChat: Bool = false,
@@ -122,6 +122,11 @@ enum AgentSupportRequest {
             preferredStyle: .alert
         )
         alert.addAction(UIAlertAction(title: lang("Cancel"), style: .cancel) { _ in onCancel() })
+        alert.addAction(UIAlertAction(title: lang("Learn more"), style: .default) { _ in
+            onCancel()
+            guard let url = URL(string: APP_PRIVACY_POLICY_URL) else { return }
+            AppActions.openInBrowser(url, title: lang("Privacy Policy"), injectDappConnect: false)
+        })
         let action = lang(isProblemReport ? "$agent_support_report_action" : "$agent_support_confirm_action")
         let call = UIAlertAction(title: action, style: .default) { _ in
             guard canConfirm() else { return }
@@ -147,6 +152,6 @@ enum AgentSupportRequest {
 
     /// The Call button of a sheet `makeConfirmation` made
     static func findCallAction(in alert: UIAlertController?) -> UIAlertAction? {
-        alert?.actions.first { $0.style != .cancel }
+        alert?.preferredAction
     }
 }

@@ -293,6 +293,11 @@ final class AgentComposerView: UIView {
         get { pendingAttachmentsView.onRemove }
         set { pendingAttachmentsView.onRemove = newValue }
     }
+    /// A tap on the thumbnail of a file the next message takes
+    var onOpenPendingAttachment: ((String) -> Void)? {
+        get { pendingAttachmentsView.onOpen }
+        set { pendingAttachmentsView.onOpen = newValue }
+    }
     /// The leading circle offers to attach pictures and videos, as support takes them; the field leaves room for it
     var isAttachOffered = false {
         didSet {
@@ -314,6 +319,10 @@ final class AgentComposerView: UIView {
             onLayoutHeightChanged?()
             updateActionButtons()
         }
+    }
+    /// The picture of the thumbnail of the pending file `id`, which the media viewer opens from and closes into
+    func getPendingAttachmentImageView(id: String) -> UIImageView? {
+        pendingAttachmentsView.getImageView(id: id)
     }
     /// The trailing circle offers support beside the empty field, as the chat list's does once it has chats
     var isSupportOffered = false {

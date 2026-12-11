@@ -141,23 +141,7 @@ public final class AgentNewsNotificationSettings {
     }
 
     func waitForReset(_ resetTask: Task<Outcome, Never>, timeout: Duration) async -> Outcome {
-        // A bridge request can ignore cancellation, so the timeout must not join its task
-        await withCheckedContinuation { continuation in
-            var pending: CheckedContinuation<Outcome, Never>? = continuation
-            let timeoutTask = Task { @MainActor in
-                do { try await Task.sleep(for: timeout) } catch { return }
-                guard let continuation = pending else { return }
-                pending = nil
-                continuation.resume(returning: .failed)
-            }
-            Task { @MainActor in
-                let result = await resetTask.value
-                guard let continuation = pending else { return }
-                pending = nil
-                timeoutTask.cancel()
-                continuation.resume(returning: result)
-            }
-        }
+        await resetTask.value(timeout: timeout) ?? .failed
     }
 
     public func start() {

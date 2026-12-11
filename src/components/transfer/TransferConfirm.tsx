@@ -5,9 +5,9 @@ import type { ApiToken } from '../../api/types';
 import type {
   Account, GlobalState, SavedAddress, UserToken,
 } from '../../global/types';
+import { TransferState } from '../../global/types';
 
 import {
-  ANIMATED_STICKER_SMALL_SIZE_PX,
   BURN_ADDRESS,
   BURN_CHUNK_DURATION_APPROX_SEC,
   NFT_BATCH_SIZE,
@@ -22,21 +22,19 @@ import { toDecimal } from '../../util/decimals';
 import { getLocalAddressName } from '../../util/getLocalAddressName';
 import { vibrate } from '../../util/haptics';
 import { getChainByTokenId } from '../../util/tokens';
-import { ANIMATED_STICKERS_PATHS } from '../ui/helpers/animatedAssets';
 
+import useCurrentOrPrev from '../../hooks/useCurrentOrPrev';
 import useHistoryBack from '../../hooks/useHistoryBack';
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
 
 import AmountWithFeeTextField from '../ui/AmountWithFeeTextField';
-import AnimatedIconWithPreview from '../ui/AnimatedIconWithPreview';
 import Button from '../ui/Button';
 import Fee from '../ui/Fee';
 import IconWithTooltip from '../ui/IconWithTooltip';
 import InteractiveTextField from '../ui/InteractiveTextField';
 import ModalHeader from '../ui/ModalHeader';
-import NftChips from './NftChips';
-import NftInfo from './NftInfo';
+import TransferConfirmationHeader from './TransferConfirmationHeader';
 
 import modalStyles from '../ui/Modal.module.scss';
 import styles from './Transfer.module.scss';
@@ -56,8 +54,20 @@ interface StateProps {
 }
 
 function TransferConfirm({
-  currentTransfer: {
-    tokenId,
+  currentTransfer,
+  token,
+  currentAccountId,
+  accounts,
+  isActive,
+  savedAddresses,
+  onBack,
+  onClose,
+}: OwnProps & StateProps) {
+  // The transfer is cleared once sent, but this screen stays visible during the success toast transition
+  const transfer = useCurrentOrPrev(
+    currentTransfer.state === TransferState.Confirm ? currentTransfer : undefined, true,
+  ) ?? currentTransfer;
+  const {
     amount,
     toAddress,
     resolvedAddress,
@@ -71,20 +81,12 @@ function TransferConfirm({
     binPayload,
     nfts,
     isGaslessWithStars,
-    diesel,
     stateInit,
     isOfframp,
     isNftBurn,
     explainedFee,
-  },
-  token,
-  currentAccountId,
-  accounts,
-  isActive,
-  savedAddresses,
-  onBack,
-  onClose,
-}: OwnProps & StateProps) {
+  } = transfer;
+  let { tokenId } = transfer;
   const { submitTransferConfirm } = getActions();
 
   const lang = useLang();
@@ -116,14 +118,6 @@ function TransferConfirm({
     vibrate();
     submitTransferConfirm();
   });
-
-  function renderNfts() {
-    if (nfts!.length === 1) {
-      return <NftInfo nft={nfts![0]} withMediaViewer />;
-    }
-
-    return <NftChips nfts={nfts!} />;
-  }
 
   function renderAmountWithFee() {
     if (!explainedFee?.realFee || !token) {
@@ -225,17 +219,7 @@ function TransferConfirm({
     <>
       <ModalHeader title={lang('Is it all ok?')} onClose={onClose} />
       <div className={modalStyles.transitionContent}>
-        {isNftTransfer ? renderNfts() : (
-          <AnimatedIconWithPreview
-            size={ANIMATED_STICKER_SMALL_SIZE_PX}
-            play={isActive}
-            noLoop={false}
-            nonInteractive
-            className={buildClassName(styles.sticker, styles.sticker_sizeSmall)}
-            tgsUrl={ANIMATED_STICKERS_PATHS.bill}
-            previewUrl={ANIMATED_STICKERS_PATHS.billPreview}
-          />
-        )}
+        <TransferConfirmationHeader transfer={transfer} token={token} isBurning={isBurning} />
         {!isNftBurn && (
           <>
             <div className={styles.label}>

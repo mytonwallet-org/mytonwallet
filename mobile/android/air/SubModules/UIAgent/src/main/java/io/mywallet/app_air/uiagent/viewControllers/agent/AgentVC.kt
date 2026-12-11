@@ -103,6 +103,7 @@ import io.mywallet.app_air.uiagent.viewControllers.news.AgentNewsSourceLinks
 import io.mywallet.app_air.uiagent.viewControllers.news.agentNewsDigestMediaViewerItem
 import io.mywallet.app_air.uiagent.viewControllers.news.agentNewsErrorText
 import io.mywallet.app_air.uiagent.viewControllers.news.agentNewsMediaViewerItem
+import io.mywallet.app_air.uiagent.viewControllers.news.canAgentNewsAnimate
 import io.mywallet.app_air.uiagent.viewControllers.news.makeAgentNewsAvatarSeed
 import io.mywallet.app_air.uiagent.viewControllers.threadList.AgentThreadReadState
 import io.mywallet.app_air.uicomponents.AnimationConstants
@@ -155,6 +156,7 @@ import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2SupportRequestSource
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2ThreadDigestCard
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2ThreadSummary
 import io.mywallet.app_air.walletcore.moshi.api.ApiUpdate
+import io.mywallet.app_air.walletcore.pushNotifications.AgentNewsFeedView
 import io.mywallet.app_air.walletcore.stores.AgentSupportEntryPoint
 import java.lang.ref.WeakReference
 import java.util.Date
@@ -184,7 +186,10 @@ class AgentVC(
     /** The feed's copy of the digest, whose post the discussion shows until its thread comes */
     private val digestPreview: AgentV2ThreadDigestCard? = null,
     discussionFollowups: List<String>? = null,
-    shouldDeferCreation: Boolean = false
+    shouldDeferCreation: Boolean = false,
+    /** The view of the feed whose layout the digest's post takes, the card's layout there */
+    private val digestFeedView: AgentNewsFeedView = AgentNewsFeedView.All,
+    shouldOpenAtNewsPost: Boolean = false
 ) : WViewController(context),
     WRecyclerViewAdapter.WRecyclerViewDataSource,
     AgentVM.Delegate,
@@ -255,6 +260,7 @@ class AgentVC(
         null
     }
     private val discussionChat: (AgentVM) -> Unit = ::attachCreatedModel
+    private val linkedNews = AgentLinkedNewsOpening(shouldOpenAtNewsPost)
     private val unreadOpening = AgentUnreadOpening(
         thread,
         hasOpening = chatOpening != null,
@@ -268,6 +274,7 @@ class AgentVC(
 
     private var unreadDividerMessageId: String? = null
     private val vm: AgentVM get() = checkNotNull(preparedVM)
+    private var futuresTradeJob: Job? = null
     private val creationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var creationJob: Job? = null
     private var openingSupportThreadsJob: Job? = null
@@ -463,6 +470,7 @@ class AgentVC(
         clipToPadding = false
         addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+                if (newState == RecyclerView.SCROLL_STATE_DRAGGING) linkedNews.isPending = false
                 viewport.onScrollStateChanged(newState)
                 if (newState != RecyclerView.SCROLL_STATE_IDLE) updateBlurViews(recyclerView)
             }
@@ -603,6 +611,7 @@ class AgentVC(
         setOnClickListener {
             cancelDictation()
             rowGlide.finish()
+            linkedNews.isPending = false
             viewport.scrollToLatest()
         }
     }
@@ -1049,6 +1058,7 @@ class AgentVC(
                 updatePendingAttachments()
             }
         }
+        composerView.onOpenAttachment = ::presentPendingMedia
         // The button keeps to the field's trailing edge
         composerView.onSideInsetChanged = { inset ->
             val shift = (AGENT_SCROLL_BUTTON_END.dp - inset).toFloat()
@@ -1453,13 +1463,10 @@ class AgentVC(
         val window = window ?: return
         val index = media.indexOfFirst { it.id == attachmentId }.takeIf { it >= 0 } ?: return
         val items = media.map { item ->
-            val isVideo = item.kind == AgentAttachmentKind.VIDEO
-            MediaViewerItem(
-                url = if (isVideo) getVideoPosterUrl(item) else item.url,
+            makeMediaViewerItem(
+                item,
                 date = { formatAgentChatTime(window, message.date) },
-                caption = message.text.takeIf { it.isNotEmpty() }?.let { text -> { text } },
-                accessibilityLabel = LocaleController.getString("Picture").takeUnless { isVideo },
-                video = if (isVideo) MediaViewerVideo(item.url, ::showVideoFailure) else null
+                caption = message.text.takeIf { it.isNotEmpty() }?.let { text -> { text } }
             )
         }
         MediaViewerVC.present(window, items, index) { shownIndex ->
@@ -1469,6 +1476,32 @@ class AgentVC(
                 .firstOrNull { it.messageId == message.id }
                 ?.makeAttachmentImageSource(shownId)
         }
+    }
+
+    // The pictures and videos picked for the next message open from their thumbnails, with no date until they are sent
+    private fun presentPendingMedia(attachmentId: String) {
+        val window = window ?: return
+        val media = pendingAttachments.map { it.messageAttachment }.filter { it.isMedia }
+        val index = media.indexOfFirst { it.id == attachmentId }.takeIf { it >= 0 } ?: return
+        view.hideKeyboard()
+        MediaViewerVC.present(window, media.map { makeMediaViewerItem(it) }, index) { shownIndex ->
+            media.getOrNull(shownIndex)?.let { composerView.makeAttachmentSource(it.id) }
+        }
+    }
+
+    private fun makeMediaViewerItem(
+        attachment: AgentMessageAttachment,
+        date: (() -> String?)? = null,
+        caption: ((textSize: Float) -> CharSequence)? = null
+    ): MediaViewerItem {
+        val isVideo = attachment.kind == AgentAttachmentKind.VIDEO
+        return MediaViewerItem(
+            url = if (isVideo) getVideoPosterUrl(attachment) else attachment.url,
+            date = date,
+            caption = caption,
+            accessibilityLabel = LocaleController.getString("Picture").takeUnless { isVideo },
+            video = if (isVideo) MediaViewerVideo(attachment.url, ::showVideoFailure) else null
+        )
     }
 
     // A video the user sends has its first frame in a file; one from history, the frame its tile read, written to one.
@@ -1775,7 +1808,8 @@ class AgentVC(
      * Flies a news card from the feed into this chat's news post. The card's picture takes its place over [root] at
      * once, at [frame] in the window, so the feed hides the card itself; its [parts] fly apart into the post's. Until this chat's header shows, the flight
      * stays under the feed's, whose bottom edge is at [feedHeaderBottom] in the window. Returns whether the card
-     * flies, which it does not with animations off.
+     * flies, which it does not with animations off, nor in a debug build with the system's animators off, as E2E runs
+     * it.
      */
     internal fun prepareNewsPostArrival(
         snapshot: Bitmap,
@@ -1785,7 +1819,7 @@ class AgentVC(
         feedHeaderBottom: Int
     ): Boolean {
         newsPostArrival?.cancel()
-        if (!WGlobalStorage.getAreAnimationsActive()) return false
+        if (!canAgentNewsAnimate) return false
         val arrival = AgentNewsPostArrival(
             snapshot,
             frame,
@@ -2275,11 +2309,8 @@ class AgentVC(
     private val canDeleteChat: Boolean
         get() {
             if (isDeletingChat) return false
-            val model =
-                preparedVM
-                    ?: return chatOpening?.isConsentGiven == true && news == null &&
-                        digestId == null
-            return model.canDeleteChat
+            val model = preparedVM ?: return chatOpening != null && news == null && digestId == null
+            return model.isThreadStarted
         }
 
     // The conversation can be reported from the start: while its thread is being created, the report waits for it
@@ -2718,6 +2749,8 @@ class AgentVC(
             // As on iOS, a discussion that holds only its post opens at its top, where the card from the feed lands
             // and where a tapped suggestion leaves the post as its question comes under it, rather than at its end
             // with the suggestions in view and the post's top cut off
+            linkedNews.isPending -> showLinkedNewsPost()
+
             isShowingOnlyNewsPost -> viewport.showInitialChatAtTop()
 
             opensAtUnreadDivider && unreadDividerIndex >= 0 ->
@@ -3094,9 +3127,18 @@ class AgentVC(
         }
     }
 
+    private fun showLinkedNewsPost() {
+        viewport.showInitialChatAtTop()
+        preparedVM?.let(linkedNews::onHistoryChanged)
+    }
+
     override fun onMessagesPrepended(messages: List<AgentMessage>) {
         animateFromIndex = -1
         applyTimeline(buildTimelineItems(messages), TimelineUpdate.RELOAD)
+        if (linkedNews.isPending) {
+            showLinkedNewsPost()
+            return
+        }
         viewport.restoreSharedScrollPosition()
         chatRecyclerView.doOnNextLayout {
             viewport.restorePendingPosition()
@@ -3104,6 +3146,7 @@ class AgentVC(
     }
 
     override fun onMessageAdded(message: AgentMessage, animated: Boolean) {
+        if (message.role == AgentMessageRole.USER) linkedNews.isPending = false
         val sentSource = pendingSentSource.takeIf { message.role == AgentMessageRole.USER }
         pendingSentSource = null
         updateSupportPresentation()
@@ -3981,7 +4024,9 @@ class AgentVC(
     }
 
     override fun onOlderMessagesLoadingChanged() {
-        historySpinner.setLoading(preparedVM?.isLoadingOlderMessages == true)
+        val isLoading = preparedVM?.isLoadingOlderMessages == true
+        historySpinner.setLoading(isLoading)
+        if (linkedNews.isPending && !isLoading) showLinkedNewsPost()
         updateHeaderButtons()
     }
 
@@ -4163,7 +4208,20 @@ class AgentVC(
      */
     private fun openAnswerLink(url: String) {
         cancelDictation()
-        AgentNewsSourceLinks.openAnswer(context, window, url)
+        if (AgentTextLinks.isFuturesTradeLink(url)) {
+            futuresTradeJob?.cancel()
+            val tabs = navigationController?.let(AgentNavigation::findTabs)
+            if (tabs == null) {
+                showAlert(
+                    LocaleController.getString("Error"),
+                    LocaleController.getString("This action is no longer available.")
+                )
+                return
+            }
+            futuresTradeJob = creationScope.launch { tabs.openAgentFuturesTrade(this@AgentVC, url) }
+        } else {
+            AgentNewsSourceLinks.openAnswer(context, window, url)
+        }
     }
 
     // An existing chat whose messages are still to load shows placeholder bubbles in place of its timeline, which
@@ -4220,7 +4278,8 @@ class AgentVC(
             preparedVM?.currentThread?.news,
             news,
             preparedVM?.currentThread?.digest ?: digestPreview,
-            discussionFollowups = discussionFollowups.takeIf { preparedVM == null }
+            discussionFollowups = discussionFollowups.takeIf { preparedVM == null },
+            digestFeedView = digestFeedView
         )
         // The line of an operator's joining is left out: the header's subtitle names the operator, and their replies do
         val shownItems = messageItems.filterNot {

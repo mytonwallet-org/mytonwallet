@@ -7,18 +7,18 @@ import type {
   ApiPerpsQuote,
   ApiPerpsSnapshot,
 } from '../../api/types';
-import type { GlobalState, PerpsAccountSnapshot } from '../types';
+import type { GlobalState, PerpsAccountSnapshot, PerpsTradeState } from '../types';
 
 import * as config from '../../config';
 import { buildPerpsMarketFixture } from '../../../tests/helpers/perpsMarket';
 import { INITIAL_STATE } from '../initialState';
 import { updateAccountPerps, updatePerpsMarket, updatePerpsSnapshot } from '../reducers/perps';
+import { selectOperationBannerKeys } from './operations';
 import {
   isPerpsSnapshotStale,
   selectCanReadPerps,
   selectHasOtherPerpsAccount,
   selectIsPerpsOnboardingExpected,
-  selectPerpsBannerOperation,
   selectPerpsMarketAssetsById,
   selectPerpsTradeBlockReason,
   selectPerpsUnavailableReason,
@@ -147,53 +147,141 @@ describe('selectHasOtherPerpsAccount', () => {
   });
 });
 
-describe('selectPerpsBannerOperation', () => {
-  it('shows accepted close proceeds for a day', () => {
-    const payout: Partial<ApiPerpsOperation> = {
-      id: 'close-payout', kind: 'close', state: 'completed', stage: 'finished',
-      orderId: 42, orderStatus: 'filled', withdrawalAmount: '99.97',
-    };
+describe('selectOperationBannerKeys', () => {
+  const USDC_TOKEN_ID = 'arbitrum:0xaf88d065e77c8cC2239327C5EDb3A432268e5831';
 
-    expect(selectPerpsBannerOperation(buildGlobal({
-      operations: [{ ...payout, createdAt: Date.now() - 23 * 60 * 60 * 1000 }],
-    }))?.id).toBe('close-payout');
-    expect(selectPerpsBannerOperation(buildGlobal({
-      operations: [{ ...payout, createdAt: Date.now() - 25 * 60 * 60 * 1000 }],
-    }))).toBeUndefined();
+  it('shows the operation in progress and the newest stopped one, and none for a completed one', () => {
+    const global = buildGlobal({
+      operations: [
+        { id: 'running', state: 'running', stage: 'deposit' },
+        { id: 'filled', state: 'completed' },
+        { id: 'rejected', state: 'failed', error: 'PerpsOrderRejected' },
+      ],
+    });
+
+    expect(selectOperationBannerKeys(global, {})).toEqual({ inProgress: 'perps:running', stopped: 'perps:rejected' });
+    expect(selectOperationBannerKeys(buildGlobal({ operations: [{ state: 'completed' }] }), {})).toEqual({});
   });
 
-  it('restores an older card after the current account finishes its trade toast', () => {
-    const global = buildGlobal({ operations: [{ id: 'older', state: 'running' }, { id: 'trade', state: 'running' }] });
-    global.perps.feedback = { accountId: ACCOUNT_ID, operationId: 'trade', phase: 'running' };
-    global.byAccountId[ACCOUNT_ID].perpsReceipts = { trade: { quote: {} as ApiPerpsQuote } };
-
-    expect(selectPerpsBannerOperation(global)).toBeUndefined();
-    global.byAccountId[ACCOUNT_ID].perpsOperations!.trade.state = 'completed';
-    global.perps.feedback.phase = 'done';
-    expect(selectPerpsBannerOperation(global)).toBeUndefined();
-    global.perps.feedback = undefined;
-    expect(selectPerpsBannerOperation(global)?.id).toBe('older');
+  it.each<[string, Partial<ApiPerpsOperation>]>([
+    ['a partial fill', { state: 'completed', error: 'PerpsPartialFill' }],
+    ['refused proceeds', { kind: 'close', state: 'completed', error: 'PerpsWithdrawalRejected: x' }],
+    ['a failed withdrawal', { kind: 'withdraw', assetId: 'USDC', state: 'failed' }],
+  ])('counts %s as stopped', (_, operation) => {
+    expect(selectOperationBannerKeys(buildGlobal({ operations: [{ id: 'op', ...operation }] }), {}).stopped)
+      .toBe('perps:op');
   });
 
-  it('keeps cards visible when an incomplete toast cannot render', () => {
-    const global = buildGlobal({ operations: [{ id: 'older', state: 'running' }] });
-    global.perps.feedback = { accountId: ACCOUNT_ID, operationId: 'missing', phase: 'running' };
+  it('gives no banner to a failure that only sent the user back to the review', () => {
+    const global = buildGlobal({ operations: [{ state: 'failed', error: 'PerpsQuoteExpired' }] });
 
-    expect(selectPerpsBannerOperation(global)?.id).toBe('older');
+    expect(selectOperationBannerKeys(global, {})).toEqual({});
   });
 
-  it('skips an operation whose banner the user hid until its state changes', () => {
-    const global = buildGlobal({ operations: [{ id: 'op-1', state: 'running' }] });
+  it('gives no banner to an order that sent nothing, and keeps the banner of an earlier one that stopped', () => {
+    const global = buildGlobal({
+      operations: [
+        { id: 'rejected', state: 'failed', error: 'PerpsOrderRejected' },
+        { id: 'unsent', state: 'failed', stage: 'preparing', error: 'PerpsInsufficientUsdc' },
+      ],
+    });
 
-    expect(selectPerpsBannerOperation(global)?.id).toBe('op-1');
-    expect(selectPerpsBannerOperation({
-      ...global,
-      perps: { ...global.perps, hiddenOperationStates: { 'op-1': 'running' } },
-    })).toBeUndefined();
-    expect(selectPerpsBannerOperation({
+    expect(selectOperationBannerKeys(global, {})).toEqual({ stopped: 'perps:rejected' });
+  });
+
+  it('hides a stopped operation once a later order or withdrawal puts its funds to use', () => {
+    const global = buildGlobal({
+      operations: [{ id: 'rejected', state: 'failed' }, { id: 'withdrawal', kind: 'withdraw', state: 'completed' }],
+    });
+
+    expect(selectOperationBannerKeys(global, {}).stopped).toBeUndefined();
+  });
+
+  it('hides an operation whose banner the user closed until its state changes', () => {
+    const global = buildGlobal({ operations: [{ id: 'op-1', state: 'failed' }] });
+
+    expect(selectOperationBannerKeys(global, {}).stopped).toBe('perps:op-1');
+    expect(selectOperationBannerKeys({
       ...global,
       perps: { ...global.perps, hiddenOperationStates: { 'op-1': 'failed' } },
-    })?.id).toBe('op-1');
+    }, {}).stopped).toBeUndefined();
+    expect(selectOperationBannerKeys({
+      ...global,
+      perps: { ...global.perps, hiddenOperationStates: { 'op-1': 'running' } },
+    }, {}).stopped).toBe('perps:op-1');
+  });
+
+  it('leaves a failure to its toast while the toast tells it, and shows its banner after', () => {
+    const global = buildGlobal({ operations: [{ id: 'trade', state: 'failed' }] });
+    global.perps.feedback = { accountId: ACCOUNT_ID, operationId: 'trade', phase: 'failed' };
+    global.byAccountId[ACCOUNT_ID].perpsReceipts = { trade: { quote: {} as ApiPerpsQuote } };
+
+    expect(selectOperationBannerKeys(global, {}).stopped).toBeUndefined();
+    expect(selectOperationBannerKeys({ ...global, perps: { ...global.perps, feedback: undefined } }, {}).stopped)
+      .toBe('perps:trade');
+  });
+
+  it('leaves an order to the toast of its start while the toast shows, and shows its banner after', () => {
+    const global = buildGlobal({ operations: [{ id: 'trade', state: 'running', stage: 'trade' }] });
+    const withToast = (operationId: string): GlobalState => ({
+      ...global,
+      successToast: { tone: 'green', detail: '', assets: [], id: 1, target: { type: 'perpsOperation', operationId } },
+    });
+
+    expect(selectOperationBannerKeys(withToast('trade'), {}).inProgress).toBeUndefined();
+    expect(selectOperationBannerKeys(withToast('other'), {}).inProgress).toBe('perps:trade');
+    expect(selectOperationBannerKeys(global, {}).inProgress).toBe('perps:trade');
+  });
+
+  it('keeps the slot of an order its toast tells of empty, rather than giving it to an older order', () => {
+    const global = buildGlobal({
+      operations: [
+        { id: 'older', state: 'running', createdAt: 1 },
+        { id: 'newer', state: 'running', createdAt: 2 },
+      ],
+    });
+    global.perps.feedback = { accountId: ACCOUNT_ID, operationId: 'newer', phase: 'done' };
+    global.byAccountId[ACCOUNT_ID].perpsReceipts = { newer: { quote: {} as ApiPerpsQuote } };
+
+    expect(selectOperationBannerKeys(global, {}).inProgress).toBeUndefined();
+    expect(selectOperationBannerKeys({ ...global, perps: { ...global.perps, feedback: undefined } }, {}).inProgress)
+      .toBe('perps:newer');
+  });
+
+  it('leaves an order to its confirmation while the confirmation sends it', () => {
+    const global = buildGlobal({ operations: [{ id: 'trade', state: 'running' }] });
+    const trade = { id: 'confirmation', accountId: ACCOUNT_ID, operationId: 'trade' } as PerpsTradeState;
+
+    expect(selectOperationBannerKeys({
+      ...global,
+      perps: { ...global.perps, trade: { ...trade, step: 'progress' } },
+    }, {}).inProgress).toBeUndefined();
+    expect(selectOperationBannerKeys({
+      ...global,
+      perps: { ...global.perps, trade: { ...trade, step: 'status' } },
+    }, {}).inProgress).toBe('perps:trade');
+  });
+
+  it('keeps the banner when a toast without its quote cannot show', () => {
+    const global = buildGlobal({ operations: [{ id: 'trade', state: 'failed' }] });
+    global.perps.feedback = { accountId: ACCOUNT_ID, operationId: 'trade', phase: 'failed' };
+
+    expect(selectOperationBannerKeys(global, {}).stopped).toBe('perps:trade');
+  });
+
+  it('shows a market the banners of its own orders, and a wallet token those of the orders that move it', () => {
+    const global = buildGlobal({
+      operations: [
+        { id: 'eth', assetId: ETH_ID, state: 'running' },
+        { id: 'withdrawal', kind: 'withdraw', assetId: 'USDC', state: 'failed' },
+      ],
+    });
+
+    expect(selectOperationBannerKeys(global, { assetId: ETH_ID })).toEqual({ inProgress: 'perps:eth' });
+    expect(selectOperationBannerKeys(global, { assetId: BTC_ID })).toBeUndefined();
+    expect(selectOperationBannerKeys(global, { isFutures: true }))
+      .toEqual({ inProgress: 'perps:eth', stopped: 'perps:withdrawal' });
+    expect(selectOperationBannerKeys(global, { tokenId: USDC_TOKEN_ID })).toEqual({ stopped: 'perps:withdrawal' });
   });
 });
 
@@ -334,7 +422,7 @@ function buildGlobal({
             assetId: BTC_ID,
             kind: 'open',
             state: 'running',
-            stage: 'preparing',
+            stage: operation.state === 'failed' ? 'finished' : 'preparing',
             createdAt: index,
             ...operation,
           } as ApiPerpsOperation];

@@ -2,7 +2,7 @@ import type { Log } from '../../util/logs';
 import type { Account } from '../types';
 
 import {
-  APP_COMMIT_HASH, APP_ENV, APP_VERSION, IS_EXTENSION, IS_GRAM_WALLET, IS_TELEGRAM_APP,
+  APP_COMMIT_HASH, APP_ENV, APP_VERSION, IDB_ENGINE_STORAGE_KEY, IS_EXTENSION, IS_GRAM_WALLET, IS_TELEGRAM_APP,
 } from '../../config';
 import { copyTextToClipboard } from '../../util/clipboard';
 import { getBuildPlatform, getFlagsValue } from '../../util/getBuildPlatform';
@@ -85,6 +85,7 @@ export async function collectLogs({
       accountsInfo,
       // The boot that found the storage missing logs it once, and the bounded log buffer drops that entry in time
       storageLossEvidence: getIndexedDbLossEvidence(),
+      newestStorageEngine: getNewestStorageEngine(),
       diskStorage,
       apiLogsTimedOut: isApiLogsTimedOut || undefined,
       logs: [
@@ -97,6 +98,16 @@ export async function collectLogs({
     undefined,
     2,
   );
+}
+
+// The newest engine that has opened IndexedDB here. If `userAgent` shows an older engine, the app shows the update
+// screen instead of the wallets.
+function getNewestStorageEngine() {
+  try {
+    return localStorage.getItem(IDB_ENGINE_STORAGE_KEY) ?? undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 // `undefined` means the shell has no such method, while an `error` means it has one and could not answer

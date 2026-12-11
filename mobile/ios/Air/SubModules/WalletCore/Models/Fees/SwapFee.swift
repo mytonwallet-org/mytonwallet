@@ -123,7 +123,8 @@ public func explainSwapFee(_ input: ExplainSwapFeeInput) -> ExplainedSwapFee {
         dieselStatus: input.dieselStatus,
         nativeTokenInBalance: nativeTokenInBalance
     ) {
-        if tokenIn.chain.isEvm {
+        // A CEX deposit diesel is charged in the token on top of the deposit, and is shown as the whole network fee
+        if tokenIn.chain.isEvm || input.swapType.route == .cex {
             return explainPaymasterSwapFee(networkFee: networkFee, dieselFee: dieselFee)
         }
         return explainGaslessSwapFee(
@@ -162,6 +163,10 @@ public func getMaxSwapAmount(_ input: MaxSwapAmountInput) -> BigInt? {
         maxAmount = min(maxAmount, quotedMax)
     }
     return max(.zero, maxAmount)
+}
+
+public func canCexDepositBeGasless(_ token: ApiToken) -> Bool {
+    token.chain.isSupported && token.chain.isCexDepositGaslessSupported && !token.isNative
 }
 
 private func explainGasfullSwapFee(
@@ -257,7 +262,7 @@ private func shouldSwapBeGasless(
     dieselStatus: DieselStatus?,
     nativeTokenInBalance: BigInt?
 ) -> Bool {
-    guard swapType.route == .dex else { return false }
+    guard swapType.route == .dex || canCexDepositBeGasless(tokenIn) else { return false }
     guard !tokenIn.isNative else { return false }
     guard let dieselStatus, dieselStatus != .notAvailable else { return false }
     guard let networkFee, let nativeTokenInBalance else { return false }

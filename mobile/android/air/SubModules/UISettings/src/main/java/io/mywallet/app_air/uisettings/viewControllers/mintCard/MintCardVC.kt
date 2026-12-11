@@ -86,8 +86,10 @@ import io.mywallet.app_air.walletcore.moshi.MApiSwapAsset
 import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
 import io.mywallet.app_air.walletcore.stores.AccountStore
 import io.mywallet.app_air.walletcore.stores.ActivityStore
+import io.mywallet.app_air.walletcore.stores.ConfigStore
 import io.mywallet.app_air.walletcore.stores.EnvironmentStore
 import io.mywallet.app_air.walletcore.stores.NftStore
+import io.mywallet.app_air.walletcore.stores.RestrictedFeature
 import io.mywallet.app_air.walletcore.stores.TokenStore
 import java.lang.ref.WeakReference
 import java.math.BigInteger
@@ -564,6 +566,10 @@ class MintCardVC(context: Context, accountId: String? = AccountStore.activeAccou
 
     override fun onWalletEvent(walletEvent: WalletEvent) {
         when (walletEvent) {
+            WalletEvent.ConfigReceived -> {
+                if (ConfigStore.isRestricted(RestrictedFeature.NFT_PURCHASE)) closeAsRestricted()
+            }
+
             WalletEvent.AccountConfigReceived,
             WalletEvent.TokensChanged -> {
                 cardsInfo = MintCardHelpers.cardsInfo(displayedAccount.accountId ?: "")
@@ -904,6 +910,8 @@ class MintCardVC(context: Context, accountId: String? = AccountStore.activeAccou
     }
 
     private fun onUpgradePressed(cardInfo: MCardInfo?) {
+        // A config update may restrict minting while this screen is open
+        if (ConfigStore.isRestricted(RestrictedFeature.NFT_PURCHASE)) return
         val accountId = displayedAccount.accountId ?: return
         val account = AccountStore.accountById(accountId) ?: return
         if (!isDisplayedAccountActive(accountId)) return
@@ -928,6 +936,15 @@ class MintCardVC(context: Context, accountId: String? = AccountStore.activeAccou
         }
 
         if (!enoughMycoin) {
+            // With every kind of swap closed the shortfall cannot be swapped for here
+            if (!account.supportsSwap) {
+                showAlert(
+                    LocaleController.getString("Insufficient Balance"),
+                    LocaleController.getString("Please top up your %token% balance.")
+                        .replace("%token%", mycoin.symbol)
+                )
+                return
+            }
             startSwapForShortfall(accountId, cardInfo, mycoin)
             return
         }
@@ -1052,6 +1069,11 @@ class MintCardVC(context: Context, accountId: String? = AccountStore.activeAccou
     }
 
     private fun submitMintWithToken(cardInfo: MCardInfo, startedAt: Long, token: String) {
+        // Minting may close while the passcode or biometric prompt is open
+        if (ConfigStore.isRestricted(RestrictedFeature.NFT_PURCHASE)) {
+            closeAsRestricted()
+            return
+        }
         val options = buildTransferOptions(cardInfo, token)
         if (options == null) {
             showMintSubmissionError(MBridgeError.Type.UNEXPECTED_ERROR)
@@ -1127,6 +1149,20 @@ class MintCardVC(context: Context, accountId: String? = AccountStore.activeAccou
         }
     }
 
+    /** Minting closed while this screen was open: the screen goes, with a passcode or Ledger confirmation it awaits */
+    private fun closeAsRestricted() {
+        stopAutoConfirmProgress()
+        val win = window ?: return
+        val flow = flowNav
+        flowNav = null
+        if (flow != null && win.navigationControllers.contains(flow)) {
+            win.dismissNav(navigationController, animated = false)
+            win.dismissNav(flow)
+        } else {
+            win.dismissNav(navigationController)
+        }
+    }
+
     private fun stopAutoConfirmProgress() {
         if (!isAutoConfirmSubmitting) return
         isAutoConfirmSubmitting = false
@@ -1166,7 +1202,7 @@ class MintCardVC(context: Context, accountId: String? = AccountStore.activeAccou
         if (win != null && win.navigationControllers.lastOrNull() === flowNav) {
             win.dismissNav(navigationController, animated = false)
             win.dismissLastNav(onCompletion = showToast)
-        } else if (win != null && flowNav == null) {
+        } else if (win != null && win.navigationControllers.lastOrNull() === navigationController) {
             win.dismissLastNav(onCompletion = showToast)
         } else {
             showToast()
@@ -1183,6 +1219,8 @@ class MintCardVC(context: Context, accountId: String? = AccountStore.activeAccou
             navigationController: WNavigationController,
             accountId: String? = AccountStore.activeAccountId
         ) {
+            // The card entry points and the mint link all end here, so a link cannot open what the buttons hide
+            if (ConfigStore.isRestricted(RestrictedFeature.NFT_PURCHASE)) return
             if (navigationController.window.topViewController is MintCardVC) return
             val nav = object : WNavigationController(
                 navigationController.window,

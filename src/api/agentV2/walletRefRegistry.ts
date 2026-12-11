@@ -1,5 +1,7 @@
 import type { AgentV2HostContextSnapshot } from './types';
 
+import { areDeepEqual } from '../../util/areDeepEqual';
+
 interface AgentV2AssetRefBinding {
   accountId: string;
   tokenId: string;
@@ -35,7 +37,8 @@ export class AgentV2WalletRefRegistry {
   // Keep account identity for deleted entries while the host still reports their state.
   // Addresses/contacts follow host presence. Asset refs live until their account is removed
   // or deleted: additional positions may refer to assets absent from holdings.
-  reconcile(snapshot?: AgentV2HostContextSnapshot) {
+  reconcile(snapshot?: AgentV2HostContextSnapshot, previous?: AgentV2HostContextSnapshot) {
+    const previousAccounts = previous && new Map(previous.accounts.map((account) => [account.accountId, account]));
     const accountKeys = new Set<string>();
     const addressKeys = new Set<string>();
     const contactKeys = new Set<string>();
@@ -48,6 +51,13 @@ export class AgentV2WalletRefRegistry {
     };
     for (const account of snapshot?.accounts ?? []) {
       accountKeys.add(account.accountId);
+      const prior = previousAccounts?.get(account.accountId);
+      const ref = this.accountRefById.get(account.accountId);
+      if (prior && ref
+        && (prior.accountType !== account.accountType || !areDeepEqual(prior.addresses, account.addresses))) {
+        this.accountRefById.delete(account.accountId);
+        this.accountIdByRef.delete(ref);
+      }
       this.getAccountRef(account.accountId);
       if (account.state === 'deleted') continue;
       this.assetAccountIds.add(account.accountId);
@@ -95,10 +105,10 @@ export class AgentV2WalletRefRegistry {
     this.assetAccountIds.clear();
   }
 
-  getAccountRef(accountId: string) {
+  getAccountRef(accountId: string, restoredRef?: string) {
     let ref = this.accountRefById.get(accountId);
     if (!ref) {
-      ref = `account_${crypto.randomUUID()}`;
+      ref = restoredRef ?? `account_${crypto.randomUUID()}`;
       this.accountRefById.set(accountId, ref);
       this.accountIdByRef.set(ref, accountId);
     }

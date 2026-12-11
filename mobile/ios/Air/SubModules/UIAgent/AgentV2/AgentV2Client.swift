@@ -48,6 +48,8 @@ protocol AgentV2Client: AgentSupportUploadClient, Sendable {
     /// Whether a chat that support has takes the user's files; nil when unknown
     /// Throws when the SDK could not be asked, which leaves the status as last known
     func supportAttachmentsStatus() async throws -> ApiAgentV2SupportAttachmentsStatus?
+    func hasSecretPhrase(_ text: String) async throws -> Bool
+    func hasPrivateKey(_ text: String) async throws -> Bool
     /// The state of the account's total balance, once it is known
     func hintWalletState(of account: MAccount) -> ApiAgentV2HintWalletState?
     func loadAvailability() async
@@ -196,6 +198,14 @@ final class LiveAgentV2Client: AgentV2Client {
 
     func supportAttachmentsStatus() async throws -> ApiAgentV2SupportAttachmentsStatus? {
         try await Api.getAgentV2SupportAttachmentsStatus()
+    }
+
+    func hasSecretPhrase(_ text: String) async throws -> Bool {
+        try await Api.getHasAgentV2SecretPhrase(text)
+    }
+
+    func hasPrivateKey(_ text: String) async throws -> Bool {
+        try await Api.getHasAgentV2PrivateKey(text)
     }
 
     func uploadSupportAttachment(

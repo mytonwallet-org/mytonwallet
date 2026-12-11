@@ -33,6 +33,7 @@ export enum ElectronAction {
 
   RESTORE_STORAGE = 'restore-storage',
   GET_DISK_STORAGE_SNAPSHOT = 'get-disk-storage-snapshot',
+  FLUSH_STORAGE = 'flush-storage',
 
   OPEN_WALLET_CONNECT_PAY_COLLECT = 'open-wallet-connect-pay-collect',
   CLOSE_WALLET_CONNECT_PAY_COLLECT = 'close-wallet-connect-pay-collect',
@@ -85,12 +86,14 @@ export interface ElectronApi {
 
   setIsTrayIconEnabled: (value: boolean) => Promise<void>;
   getIsTrayIconEnabled: () => Promise<boolean>;
-  setIsAutoUpdateEnabled: (value: boolean) => Promise<void>;
+  // `false` when the setting stays as it was; older shells answer nothing
+  setIsAutoUpdateEnabled: (value: boolean) => Promise<boolean | void>;
   getIsAutoUpdateEnabled: () => Promise<boolean>;
   changeAppLayout: (layout: AppLayout) => Promise<void>;
 
   restoreStorage: () => Promise<void>;
   getDiskStorageSnapshot: () => Promise<DiskStorageSnapshot | { error: string }>;
+  flushStorage: () => Promise<void>;
 
   openWalletConnectPayCollect: (
     url: string,

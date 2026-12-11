@@ -174,11 +174,8 @@ internal class AgentChatOpening(
      * for the chat the thread opens, see [releaseHeldReports]
      */
     val canReportProblem: Boolean
-        get() = !isDeferredDiscussion && isConsentGiven && error == null && !isDeleted
-
-    /** The user's consent, or while it is read, the consent the client already knows is given */
-    val isConsentGiven: Boolean
-        get() = hasConsent ?: client.isConsentKnownGiven
+        get() = !isDeferredDiscussion && (hasConsent ?: client.isConsentKnownGiven) &&
+            error == null && !isDeleted
 
     val isSupportRequestVisible: Boolean
         get() = isAgentSupportVisible && isSupportHandoffAllowed && !isDeleted

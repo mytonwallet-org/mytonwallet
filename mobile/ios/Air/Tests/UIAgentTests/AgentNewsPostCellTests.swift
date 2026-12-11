@@ -24,8 +24,8 @@ final class AgentNewsPostCellTests: XCTestCase {
     }
 
     /// Sources lists the sources the app can open, each by its name or its site, and opens the one picked; Copy gives
-    /// the full post, and Share its headline and its short link in the language it was shown in
-    func testNewsMenuListsTheSourcesCopiesTheFullPostAndSharesTheHeadlineWithItsLink() throws {
+    /// the full post, and Share only its short link in the language it was shown in
+    func testNewsMenuListsTheSourcesCopiesTheFullPostAndSharesOnlyItsLink() throws {
         let news = makeNews()
         var openedSources: [String] = []
         var sharedItems: [Any]?
@@ -60,9 +60,8 @@ final class AgentNewsPostCellTests: XCTestCase {
         XCTAssertEqual(pasteboard.string, "Headline\n\nA bold report.\nSecond paragraph.\n\nhttps://example.com/first")
         actions[1].handler?()
         let shared = try XCTUnwrap(sharedItems)
-        XCTAssertEqual(shared.count, 2)
-        XCTAssertEqual(shared.first as? String, "Headline")
-        XCTAssertEqual(shared.last as? URL, URL(string: "https://my.tt/agent?news=3&lang=ru&utm_source=pulse_share"))
+        XCTAssertEqual(shared.count, 1)
+        XCTAssertEqual(shared.first as? URL, URL(string: "https://my.tt/agent?news=3&lang=ru&utm_source=pulse_share"))
         let text = "Headline\n\nA bold report.\nSecond paragraph.\n\nhttps://example.com/first"
         XCTAssertEqual(AgentNewsPostView.Content(news: news).copyText, text)
 
@@ -117,9 +116,9 @@ final class AgentNewsPostCellTests: XCTestCase {
         XCTAssertEqual(post.accessibilityLabel, "Headline, \(AgentNewsFeedContent.formatDiscussionTime(for: noBody.publishedAt))")
     }
 
-    /// A digest's post is the feed's: News's avatar with the time under it, the digest's title and its headlines listed
-    /// in its box, each opening its news item, and the news it leaves out, without a picture or a source to open,
-    /// keeping the post's menu
+    /// A digest's post opened from elsewhere than the digests view is laid out as in All News, without a time: the
+    /// digests' target in the avatar's place and the digest's title beside it, its headlines listed under them, each
+    /// opening its news item, with nothing under them, without a picture or a source to open, keeping the post's menu
     func testDigestPostListsTheDigestsHeadlinesWithoutSourceOrPicture() throws {
         let digest = try JSONDecoder().decode(ApiAgentV2ThreadDigestCard.self, from: Data("""
         {"id":"en:2026-11-08T18:00:00.000Z","windowEnd":"2026-11-08T18:00:00.000Z","total":26,
@@ -130,15 +129,11 @@ final class AgentNewsPostCellTests: XCTestCase {
         cell.layoutIfNeeded()
         let post = try XCTUnwrap((cell.accessibilityElements as? [UIView])?.first)
         let title = lang("$agent_digest_title")
-        let remainder = L10n.agentDigestMoreCount(count: 24)
-        XCTAssertTrue(descendants(cell).compactMap { $0 as? UILabel }.contains { $0.text == title && !$0.isHidden })
-        XCTAssertTrue(descendants(cell).compactMap { $0 as? UILabel }.contains { $0.text == remainder && !$0.isHidden })
+        let labels = descendants(cell).compactMap { $0 as? UILabel }.filter { isShown($0, in: cell) }
+        XCTAssertEqual(Set(labels.compactMap(\.text)), [title, "Binance restored its tokens", "BlackRock sold Bitcoin"])
+        XCTAssertFalse(isShown(cell.newsView.postView.avatarView, in: cell))
         XCTAssertEqual(post.accessibilityIdentifier, "AgentDigestPost-\(digest.id)")
-        XCTAssertEqual(
-            post.accessibilityLabel,
-            "\(title), Binance restored its tokens, BlackRock sold Bitcoin, \(remainder), "
-                + AgentNewsFeedContent.formatDiscussionTime(for: digest.windowEnd)
-        )
+        XCTAssertEqual(post.accessibilityLabel, "\(title), Binance restored its tokens, BlackRock sold Bitcoin")
         XCTAssertEqual(
             post.accessibilityCustomActions?.map(\.name),
             [lang("More actions"), "Binance restored its tokens", "BlackRock sold Bitcoin"]
@@ -156,18 +151,118 @@ final class AgentNewsPostCellTests: XCTestCase {
         cell.onDigestHeadlineTap = { openedEventIds.append($0) }
         headlines[1].sendActions(for: .touchUpInside)
         XCTAssertEqual(openedEventIds, [2])
-        // The arrows are gray and end the same distance from the box's edge, which is the post's: the box's 12 pt inset
-        // less the 7 pt the rows reach past it
-        let arrows = descendants(cell).compactMap { $0 as? UIImageView }.filter { $0.image == AgentNewsDigestHeadlinesView.arrowImage }
-        XCTAssertEqual(arrows.count, 2)
-        for arrow in arrows {
-            XCTAssertEqual(arrow.tintColor, UIColor.air.secondaryLabel)
-            let frame = arrow.convert(arrow.bounds, to: cell.postView)
-            XCTAssertEqual(cell.postView.bounds.width - frame.maxX, 5, accuracy: 0.5)
+        // The headlines' squares stand at the post's leading edge, under the target, and their text past them
+        let postView = cell.newsView.postView
+        for text in ["Binance restored its tokens", "BlackRock sold Bitcoin"] {
+            let label = try XCTUnwrap(labels.first { $0.text == text })
+            XCTAssertEqual(
+                label.convert(label.bounds, to: postView).minX, AgentNewsDigestHeadlinesView.textLeading, accuracy: 0.5
+            )
         }
-        // A tap on the arrow, past the text's inset, still opens its row
-        let arrowCenter = arrows[0].convert(CGPoint(x: arrows[0].bounds.midX, y: arrows[0].bounds.midY), to: cell)
-        XCTAssertTrue(cell.hitTest(arrowCenter, with: nil) === headlines[0])
+    }
+
+    /// A digest's post opened from the digests view starts with its headlines, without the target or a title, as its
+    /// card there does, the first row where a news post's avatar starts, VoiceOver reading it by its headlines, and
+    /// flies as its headlines alone, each apart from its square
+    func testDigestPostFromTheDigestsViewStartsWithItsHeadlines() throws {
+        let digest = ApiAgentV2ThreadDigestCard(
+            id: "digest-1",
+            windowEnd: "2026-11-08T18:00:00.000Z",
+            total: 3,
+            top: [ApiAgentV2DigestHeadline(eventId: 1, headline: "Binance restored its tokens")]
+        )
+        let cell = AgentNewsPostCell(frame: CGRect(x: 0, y: 0, width: 402, height: 600))
+        cell.configure(with: AgentNewsPostView.Content(digest: digest, feedView: .digests))
+        cell.layoutIfNeeded()
+        let post = try XCTUnwrap((cell.accessibilityElements as? [UIView])?.first)
+        let shownTexts = Set(
+            descendants(cell).compactMap { $0 as? UILabel }.filter { isShown($0, in: cell) }.compactMap(\.text)
+        )
+        XCTAssertEqual(shownTexts, ["Binance restored its tokens"])
+        XCTAssertFalse(descendants(cell).contains { $0 is AgentNewsDigestMarkView && isShown($0, in: cell) })
+        XCTAssertTrue(isShown(post, in: cell))
+        XCTAssertEqual(post.accessibilityIdentifier, "AgentDigestPost-\(digest.id)")
+        XCTAssertEqual(post.accessibilityLabel, "Binance restored its tokens")
+        XCTAssertEqual(
+            post.accessibilityCustomActions?.map(\.name), [lang("More actions"), "Binance restored its tokens"]
+        )
+        let parts = cell.newsView.postView.makeFlightParts()
+        XCTAssertEqual(parts.map(\.kind), [.digestHeadline(1), .digestSquare(1)])
+        let squareSize = AgentNewsStreamMetrics.avatarSize
+        XCTAssertEqual(parts.last?.frame.size, CGSize(width: squareSize, height: squareSize))
+        XCTAssertEqual(parts.last?.frame.minX ?? -1, 0, accuracy: 0.5)
+
+        // The first row's square and headline start where a news post's avatar does, at the post's top
+        let newsCell = AgentNewsPostCell(frame: CGRect(x: 0, y: 0, width: 402, height: 600))
+        newsCell.configure(with: makeNews())
+        newsCell.layoutIfNeeded()
+        let avatar = newsCell.newsView.postView.avatarView
+        let headline = try XCTUnwrap(
+            descendants(cell).compactMap { $0 as? UILabel }.first { $0.text == "Binance restored its tokens" }
+        )
+        XCTAssertEqual(
+            headline.convert(headline.bounds, to: cell).minY,
+            avatar.convert(avatar.bounds, to: newsCell).minY,
+            accuracy: 0.5
+        )
+    }
+
+    /// An unread digest in the digests view, which leaves out its title, shows its dot after its first headline as an
+    /// unread news post shows one after its headline: at the text's end, as far past the headline, level with its first
+    /// line's capitals, the headline still starting at the post's top, and VoiceOver reads it as unread
+    func testUnreadDigestInTheDigestsViewShowsItsDotAfterItsFirstHeadline() throws {
+        _ = WalletResourcesBundle.bundle.load()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 800))
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let headline = "Binance restored the tokens it had paused while it moved its wallets to another network"
+        let digestPost = AgentNewsStreamPostView()
+        digestPost.configure(
+            digestHeadlines: [
+                ApiAgentV2DigestHeadline(eventId: 1, headline: headline),
+                ApiAgentV2DigestHeadline(eventId: 2, headline: "BlackRock sold Bitcoin"),
+            ],
+            isInDigestsView: true,
+            date: Date(),
+            time: "21:00"
+        )
+        let newsPost = AgentNewsStreamPostView()
+        newsPost.configure(
+            headline: headline,
+            body: "A report.",
+            pictureURL: nil,
+            time: "21:00",
+            avatarSeed: "news-1",
+            avatarEmoji: nil
+        )
+        var dots: [CGRect] = []
+        var headlines: [CGRect] = []
+        for post in [digestPost, newsPost] {
+            post.setUnread(true)
+            window.addSubview(post)
+            post.widthAnchor.constraint(equalToConstant: 370).isActive = true
+            post.frame = CGRect(x: 16, y: 100, width: 370, height: 0)
+            post.updateTextWidths(forPostWidth: 370)
+            post.frame.size.height = post.systemLayoutSizeFitting(
+                CGSize(width: 370, height: UIView.layoutFittingCompressedSize.height),
+                withHorizontalFittingPriority: .required,
+                verticalFittingPriority: .fittingSizeLevel
+            ).height
+            post.layoutIfNeeded()
+            post.layoutIfNeeded()
+            let shownDots = descendants(post).filter { $0 is AgentUnreadBadgeView && isShown($0, in: post) }
+            XCTAssertEqual(shownDots.count, 1)
+            let dot = try XCTUnwrap(shownDots.first)
+            let label = try XCTUnwrap(descendants(post).compactMap { $0 as? UILabel }.first { $0.text == headline })
+            dots.append(dot.convert(dot.bounds, to: post))
+            headlines.append(label.convert(label.bounds, to: post))
+        }
+        XCTAssertEqual(dots[0].maxX, 370, accuracy: 0.5)
+        XCTAssertEqual(dots[0].minX - headlines[0].maxX, AgentNewsStreamMetrics.titleDotSpacing, accuracy: 0.5)
+        XCTAssertEqual(dots[0].minX - headlines[0].maxX, dots[1].minX - headlines[1].maxX, accuracy: 0.5)
+        XCTAssertEqual(dots[0].midY - headlines[0].minY, dots[1].midY - headlines[1].minY, accuracy: 1)
+        XCTAssertEqual(headlines[0].minY, 0, accuracy: 0.5)
+        XCTAssertEqual(digestPost.accessibilityPostElement.accessibilityValue, lang("Unread"))
     }
 
     func testFailedImageIsHiddenAndRequestsHeightUpdate() async throws {
@@ -266,7 +361,8 @@ final class AgentNewsPostCellTests: XCTestCase {
     }
 
     /// A post flies as its avatar, time and content, each a picture at its place in the post, which a flight moves
-    /// between the feed's layout, the content beside the avatar, and a discussion's, the content under it
+    /// between the feed's layout, the content beside the avatar, and a discussion's, the content under a header of a
+    /// small avatar, "News", which fades in, and the time at its end
     func testFlightPartsArePicturesOfThePostsPartsAtTheirPlaces() throws {
         _ = WalletResourcesBundle.bundle.load()
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 800))
@@ -275,6 +371,8 @@ final class AgentNewsPostCellTests: XCTestCase {
             headline: "Headline", body: "A report.", pictureURL: nil, time: "21:00", avatarSeed: "news-1", avatarEmoji: nil
         )
         window.addSubview(post)
+        // The post is as wide as a feed's row lays it out
+        post.widthAnchor.constraint(equalToConstant: 370).isActive = true
         window.isHidden = false
         defer { window.isHidden = true }
         func layOut() {
@@ -307,8 +405,15 @@ final class AgentNewsPostCellTests: XCTestCase {
 
         post.isHeadedByAvatar = true
         layOut()
-        let discussionParts = post.makeFlightParts().map(\.frame)
-        XCTAssertGreaterThan(discussionParts[1].minX, discussionParts[0].maxX)
+        let discussion = post.makeFlightParts()
+        XCTAssertEqual(discussion.map(\.kind), [.avatar, .time, .content, .author])
+        XCTAssertEqual(post.authorLabel.text, lang("News"))
+        let discussionParts = discussion.map(\.frame)
+        XCTAssertEqual(discussionParts[0].size, CGSize(width: 22, height: 22))
+        XCTAssertGreaterThan(discussionParts[3].minX, discussionParts[0].maxX)
+        XCTAssertGreaterThan(discussionParts[1].minX, discussionParts[3].maxX)
+        XCTAssertEqual(discussionParts[1].maxX, 370, accuracy: 0.5)
+        XCTAssertEqual(discussionParts[1].midY, discussionParts[0].midY, accuracy: 1)
         XCTAssertGreaterThan(discussionParts[2].minY, discussionParts[0].maxY)
         XCTAssertEqual(discussionParts[2].minX, 0, accuracy: 0.5)
     }
@@ -541,8 +646,8 @@ final class AgentNewsPostCellTests: XCTestCase {
         XCTAssertTrue(buttons.allSatisfy { abs($0.bounds.width - $0.intrinsicContentSize.width) < 1 })
     }
 
-    /// The post opens as Threads opens one, without a bubble: its avatar and its time head it, and its headline runs
-    /// under them as wide as the Agent's answers, without the source's name
+    /// The post opens as Telegram heads a channel's post, without a bubble: its small avatar, "News" and the time at the
+    /// header's end head it, and its headline runs under them as wide as the Agent's answers, without the source's name
     func testPostIsHeadedByItsAvatarAndTimeOverItsText() throws {
         let cell = AgentNewsPostCell(frame: CGRect(x: 0, y: 0, width: 402, height: 100))
         let news = makeNews()
@@ -557,10 +662,10 @@ final class AgentNewsPostCellTests: XCTestCase {
         let time = post.timeLabel.convert(post.timeLabel.bounds, to: cell)
         let headline = try XCTUnwrap(descendants(cell).compactMap { $0 as? UILabel }.first { $0.text == news.headline })
         let headlineFrame = headline.convert(headline.bounds, to: cell)
-        // The 40 pt avatar 16 pt from the leading edge, as the answers' text, the time 10 pt after it, and the headline
-        // 10 pt under it, from its leading edge to 16 pt from the trailing one
-        XCTAssertEqual(avatar, CGRect(x: 16, y: avatar.minY, width: 40, height: 40))
-        XCTAssertEqual(time.minX, 66, accuracy: 0.5)
+        // The 22 pt avatar 16 pt from the leading edge, as the answers' text, the time at the header's end, and the
+        // headline 10 pt under it, from its leading edge to 16 pt from the trailing one
+        XCTAssertEqual(avatar, CGRect(x: 16, y: avatar.minY, width: 22, height: 22))
+        XCTAssertEqual(time.maxX, 402 - 16, accuracy: 0.5)
         XCTAssertEqual(time.midY, avatar.midY, accuracy: 0.5)
         XCTAssertEqual(headlineFrame.minX, 16, accuracy: 0.5)
         XCTAssertEqual(headlineFrame.maxX, 402 - 16, accuracy: 0.5)
@@ -696,6 +801,15 @@ final class AgentNewsPostCellTests: XCTestCase {
             verticalFittingPriority: .fittingSizeLevel
         ).height
         cell.layoutIfNeeded()
+    }
+
+    private func isShown(_ view: UIView, in root: UIView) -> Bool {
+        var current: UIView? = view
+        while let ancestor = current, ancestor !== root {
+            if ancestor.isHidden { return false }
+            current = ancestor.superview
+        }
+        return true
     }
 
     private func descendants(_ view: UIView) -> [UIView] {

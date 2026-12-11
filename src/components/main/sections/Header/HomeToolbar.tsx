@@ -2,7 +2,7 @@ import type { TeactNode } from '../../../../lib/teact/teact';
 import React, {
   memo, useEffect, useRef, useState,
 } from '../../../../lib/teact/teact';
-import { getActions, withGlobal } from '../../../../global';
+import { getActions, getGlobal, withGlobal } from '../../../../global';
 
 import type { Account, GlobalState, OpenableSection } from '../../../../global/types';
 import type { HomeToolbarLook } from '../../../../hooks/useHomeToolbarLook';
@@ -49,6 +49,7 @@ import useSearchSuspension from '../../../search/hooks/useSearchSuspension';
 
 import SearchPanelAsync, { SEARCH_TRANSITION_DURATION_MS } from '../../../search/SearchPanelAsync';
 import Button from '../../../ui/Button';
+import { DEFAULT_PORTAL_CONTAINER_SELECTOR } from '../../../ui/Portal';
 import WalletAvatar from '../../../ui/WalletAvatar';
 import AppLockButton from './actionButtons/AppLockButton';
 import BackButton from './actionButtons/BackButton';
@@ -145,6 +146,35 @@ function HomeToolbar({
   useSearchSuspension(isSearchResultScreenOpen, otherSearchResultScreenCount, searchInputRef, search, activeSection);
 
   useEffect(() => (isSearchOpen ? captureEscKeyListener(closeSearch) : undefined), [isSearchOpen]);
+
+  // A press beside the open search, as on the background around its landscape results, closes it. The menus and
+  // modals the search opens show in the portals, outside the toolbar, and the lock screen covers the search without
+  // closing it. Pointer events rather than mouse ones, as WebKit on a touch screen sends no `mousedown` for a tap on an
+  // element without a click handler, such as that background. A touch or a pen closes it only as it lifts, since one
+  // that scrolls the left column ends in `pointercancel` instead.
+  useEffect(() => {
+    if (!isSearchOpen) return undefined;
+
+    const closeOnPressOutside = (e: PointerEvent) => {
+      if (getGlobal().isAppLockActive) return;
+
+      const target = e.target as Element;
+      if (!rootRef.current!.contains(target) && !target.closest(DEFAULT_PORTAL_CONTAINER_SELECTOR)) closeSearch();
+    };
+    const handlePointerDown = (e: PointerEvent) => {
+      if (e.pointerType === 'mouse') closeOnPressOutside(e);
+    };
+    const handlePointerUp = (e: PointerEvent) => {
+      if (e.pointerType !== 'mouse') closeOnPressOutside(e);
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('pointerup', handlePointerUp);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('pointerup', handlePointerUp);
+    };
+  }, [isSearchOpen]);
 
   // The search may close without the field, e.g. on an account switch, and the keyboard must close with it
   useEffect(() => {

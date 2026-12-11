@@ -31,15 +31,6 @@ extension Api {
         return try await bridge.callApi("swapEstimate", accountId, request, decoding: ApiSwapEstimateResponse.self)
     }
     
-    public static func swapGetPairs(tokenId: String) async throws -> [MPair] {
-        if let pairs = TokenStore.swapPairs[tokenId] {
-            return pairs
-        }
-        let pairs = try await bridge.callApi("swapGetPairs", tokenId, decoding: [MPair].self)
-        TokenStore.swapPairs[tokenId] = pairs
-        return pairs
-    }
-    
     public static func swapCexValidateAddress(params: ApiSwapCexValidateAddressParams) async throws -> ApiSwapCexValidateAddressResult {
         try await bridge.callApi("swapCexValidateAddress", params, decoding: ApiSwapCexValidateAddressResult.self)
     }
@@ -48,8 +39,19 @@ extension Api {
         return try await bridge.callApi("swapCexCreateTransaction", accountId, enclaveToken, request, decoding: ApiSwapCexCreateTransactionResult.self)
     }
 
-    public static func swapCexSubmit(chain: ApiChain, options: ApiSubmitTransferOptions, swapId: String) async throws -> ApiSwapSubmitResult {
-        try await bridge.callApi("swapCexSubmit", chain, options, swapId, decoding: ApiSwapSubmitResult.self)
+    /// What the relayer would take in the sold token for a CEX deposit. `nil` leaves the deposit on the native fee.
+    public static func swapCexEstimateGaslessDeposit(chain: ApiChain, options: ApiGaslessCexDepositOptions) async throws -> ApiGaslessCexDepositEstimate? {
+        try await bridge.callApiOptional("swapCexEstimateGaslessDeposit", chain, options, decodingOptional: ApiGaslessCexDepositEstimate.self)
+    }
+
+    /// Tells whether a relayed CEX deposit can be sent under `dieselFeeCap`, before the exchange order it would leave unpaid is created
+    public static func swapCexCheckGaslessDeposit(chain: ApiChain, options: ApiGaslessCexDepositOptions, dieselFeeCap: BigInt) async throws -> ApiGaslessCexDepositCheck {
+        try await bridge.callApi("swapCexCheckGaslessDeposit", chain, options, dieselFeeCap, decoding: ApiGaslessCexDepositCheck.self)
+    }
+
+    /// A `dieselFeeCap` sends the deposit through the gasless relayer, refusing a relayer fee in the token above it
+    public static func swapCexSubmit(chain: ApiChain, options: ApiSubmitTransferOptions, swapId: String, dieselFeeCap: BigInt?) async throws -> ApiSwapSubmitResult {
+        try await bridge.callApi("swapCexSubmit", chain, options, swapId, dieselFeeCap, decoding: ApiSwapSubmitResult.self)
     }
 
     public static func confirmSwapMfaRequest(accountId: String, swapId: String, txHash: String) async throws {
@@ -167,6 +169,31 @@ public struct ApiSwapCexValidateAddressParams: Encodable, Sendable {
 public struct ApiSwapCexValidateAddressResult: Decodable, Sendable {
     public var result: Bool
     public var message: String?
+}
+
+public struct ApiGaslessCexDepositOptions: Encodable, Equatable, Sendable {
+    public var accountId: String
+    public var amount: BigInt
+    public var tokenAddress: String?
+
+    public init(accountId: String, amount: BigInt, tokenAddress: String?) {
+        self.accountId = accountId
+        self.amount = amount
+        self.tokenAddress = tokenAddress
+    }
+}
+
+/// What the relayer takes in the sold token for a CEX deposit. The SDK adds its reserve to it in `feeCap`.
+public struct ApiGaslessCexDepositEstimate: Decodable, Equatable, Sendable {
+    public let status: DieselStatus
+    public let amount: BigInt
+    /// The fee to show and to leave under Max, and the most the relayer may take when the deposit is sent
+    public let feeCap: BigInt
+}
+
+/// `error` names why the relayed deposit cannot be sent
+public struct ApiGaslessCexDepositCheck: Decodable, Sendable {
+    public let error: String?
 }
 
 public struct ApiSwapCexCreateTransactionResult: Decodable, Sendable {

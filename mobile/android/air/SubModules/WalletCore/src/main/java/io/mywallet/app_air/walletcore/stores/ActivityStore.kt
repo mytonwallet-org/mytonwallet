@@ -17,6 +17,9 @@ import io.mywallet.app_air.walletcore.helpers.ActivityHelpers
 import io.mywallet.app_air.walletcore.helpers.ActivityHelpers.Companion.isSuitableToGetTimestamp
 import io.mywallet.app_air.walletcore.helpers.PoisoningCacheHelper
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
+import io.mywallet.app_air.walletcore.moshi.ActivityExtra
+import io.mywallet.app_air.walletcore.moshi.ApiNft
+import io.mywallet.app_air.walletcore.moshi.ApiTransactionStatus
 import io.mywallet.app_air.walletcore.moshi.ApiTransactionType
 import io.mywallet.app_air.walletcore.moshi.MApiActivitiesPatch
 import io.mywallet.app_air.walletcore.moshi.MApiFetchSwapItem
@@ -145,6 +148,24 @@ internal fun processReplacedStableIdsFromSdkPatch(
     }
 }
 
+/**
+ * A row reported again under its id is the row the account holds, and keeps the stable id it took from the row it
+ * replaced. The SDK names no replacement for it, as when a TON trace whose ids have settled is confirmed under the id
+ * of its pending row. The held row is dropped or written over before the SDK patch is applied, so the sheet the send
+ * opened on the local row would otherwise never learn that the transfer was confirmed.
+ */
+internal fun keepStableIdsOfReportedActivities(
+    reportedActivities: List<MApiTransaction>,
+    getHeldActivity: (String) -> MApiTransaction?
+) {
+    for (activity in reportedActivities) {
+        if (activity.replacedStableId != null) continue
+        val heldActivity =
+            getHeldActivity(activity.id)?.takeIf { it.kind == activity.kind } ?: continue
+        activity.replacedStableId = heldActivity.replacedStableId
+    }
+}
+
 /** Applies the SDK by-ID patch verbatim; presentation indexes are updated separately. */
 internal fun <T> applyAuthoritativePatchById(
     byId: MutableMap<String, T>,
@@ -203,6 +224,369 @@ internal fun <K, T> applyPatchToPendingBuckets(
             .takeIf { it.isNotEmpty() }
             ?.let { key to it }
     }.toMap()
+}
+
+/** The activities that enter the main history and the history of each token */
+internal data class HistoryEntries<T>(val main: List<T>, val byTokenId: Map<String, List<T>>)
+
+/**
+ * Splits the given activities by the histories they enter. A new activity enters the main history and the histories
+ * of its tokens. One the account lists already enters only the histories that hold it: it is reported again when it
+ * changes, however old it is (a swap the backend settled), and a history that is not loaded as far as that activity
+ * would hold it below a gap, or alone, and then be paged on from it past everything that came after.
+ */
+internal fun <T> selectHistoryEntries(
+    activities: List<T>,
+    mainIds: Collection<String>,
+    idsByTokenId: Map<String, Collection<String>>,
+    getId: (T) -> String,
+    getTokenIds: (T) -> List<String>
+): HistoryEntries<T> {
+    val mainIdSet = mainIds.toSet()
+    val idSetByTokenId = idsByTokenId.mapValues { it.value.toSet() }
+    val main = mutableListOf<T>()
+    val byTokenId = linkedMapOf<String, MutableList<T>>()
+
+    for (activity in activities) {
+        val id = getId(activity)
+        val tokenIds = getTokenIds(activity)
+        val isInMain = id in mainIdSet
+        val isListed = isInMain || tokenIds.any { idSetByTokenId[it]?.contains(id) == true }
+
+        if (!isListed || isInMain) main.add(activity)
+        for (tokenId in tokenIds) {
+            if (!isListed || idSetByTokenId[tokenId]?.contains(id) == true) {
+                byTokenId.getOrPut(tokenId) { mutableListOf() }.add(activity)
+            }
+        }
+    }
+    return HistoryEntries(main, byTokenId)
+}
+
+/** How many activities one `refreshHeldActivities` request may name: the backend reads no more */
+internal const val MAX_HELD_ACTIVITIES = 100
+
+/** What a snapshot of the backend transport does to the activities an account holds, beside storing its page */
+internal data class AccountSnapshotPlan(
+    /** The held activities the account forgets */
+    val removedIds: Set<String>,
+    /** Whether the history beyond the page is forgotten: it is read again from the backend as the user scrolls */
+    val isHistoryDropped: Boolean,
+    /** The held rows to name to the backend, which answers with what they are now (`refreshHeldActivities`) */
+    val heldIds: List<String>
+)
+
+/**
+ * Decides what a snapshot page leaves of the activities the account holds ([held], with [heldMainIds] as its main
+ * history).
+ *
+ * The page is the pending list of every chain. The backend pushes nothing the snapshot carries, and the next pending
+ * list of a chain only when it differs from the snapshot's. So a pending activity the page lacks was finalized under
+ * another id or dropped while the subscription was away, and no later update removes it.
+ *
+ * The page holds every activity newer than its oldest one. The history held before it stays when the page reaches
+ * it, which a settled activity of a chain they share shows. Otherwise what happened between the two is in neither,
+ * and the history would be paged on from below that gap, so it is forgotten. A page that is the whole history leaves
+ * no gap, whatever it lacks.
+ *
+ * A snapshot carries one page, and a push comes for a change the backend sees while subscribed. A pending row of the
+ * backend older than the page that settled meanwhile gets neither, so the backend is told which ones are still held:
+ * the swaps and the perps operations, and the local rows that stand for them until their backend rows come, which only
+ * those replace. More of them than one request names is a history gone stale, which reading it again settles.
+ *
+ * With [pageChains] the page is that of those chains alone, and the wallet reads the others itself: the pending rows
+ * and the history it forgets are those of its chains only.
+ */
+internal fun planAccountSnapshot(
+    held: Map<String, MApiTransaction>,
+    heldMainIds: List<String>,
+    page: List<MApiTransaction>,
+    hasMore: Boolean,
+    pageChains: Set<MBlockchain>? = null
+): AccountSnapshotPlan {
+    val pageIds = page.mapTo(HashSet()) { it.id }
+    val beyondPage = held.values.filter { it.id !in pageIds && !it.isLocal() }
+    val beyondPageOfChains = pageChains
+        ?.let { chains -> beyondPage.filter { isOfChains(it, chains) } }
+        ?: beyondPage
+
+    val stalePendingIds = beyondPageOfChains
+        .filter { ActivityHelpers.isIndexed(it) && ActivityHelpers.isChainPending(it) }
+        .mapTo(LinkedHashSet()) { it.id }
+    val heldIds = held.values
+        .filter { it.id !in pageIds && it.isOfBackend() && it.isPendingForUser() }
+        .map { it.id }
+
+    val doesPageReachHistory = heldMainIds.any { id ->
+        id in pageIds && held[id]?.let(ActivityHelpers::isSuitableToGetTimestamp) == true
+    }
+    val isHistoryDropped = (hasMore && !doesPageReachHistory) || heldIds.size > MAX_HELD_ACTIVITIES
+
+    return if (isHistoryDropped) {
+        AccountSnapshotPlan(beyondPageOfChains.mapTo(LinkedHashSet()) { it.id }, true, emptyList())
+    } else {
+        AccountSnapshotPlan(stalePendingIds, false, heldIds)
+    }
+}
+
+/** Whether the activity touches one of the chains, a swap by either side */
+private fun isOfChains(activity: MApiTransaction, chains: Set<MBlockchain>) =
+    ActivityHelpers.getActivityChains(activity).any { it in chains }
+
+/**
+ * The pending list of every chain a stored snapshot page leaves, as the account holds the rows of the page ([stored]):
+ * a row the account has seen settle stays settled when the page still shows it pending. With [pageChains] the page is
+ * the pending list of those chains alone: the held pending rows that touch none of them stay ([heldPendingByChain]),
+ * beside the rows of the page listed under the same chain.
+ */
+internal fun groupSnapshotPendingByChain(
+    page: List<MApiTransaction>,
+    stored: Map<String, MApiTransaction>,
+    heldPendingByChain: Map<MBlockchain, List<MApiTransaction>> = emptyMap(),
+    pageChains: Set<MBlockchain>? = null
+): Map<MBlockchain, List<MApiTransaction>> {
+    val pagePendingByChain = page
+        .mapNotNull { stored[it.id] }
+        .filter {
+            ActivityHelpers.isIndexed(it) && !it.isLocal() && ActivityHelpers.isChainPending(it)
+        }
+        .groupBy { ActivityHelpers.getActivityChain(it) }
+        .mapNotNull { (chain, pendingActivities) -> chain?.let { it to pendingActivities } }
+        .toMap()
+
+    if (pageChains == null) return pagePendingByChain
+
+    val pageIds = page.mapTo(HashSet()) { it.id }
+    val keptPendingByChain = heldPendingByChain.mapValues { (_, activities) ->
+        activities.filter { it.id !in pageIds && !isOfChains(it, pageChains) }
+    }
+    return (keptPendingByChain.keys + pagePendingByChain.keys)
+        .associateWith { keptPendingByChain[it].orEmpty() + pagePendingByChain[it].orEmpty() }
+        .filterValues { it.isNotEmpty() }
+}
+
+/** The main history a snapshot page leaves, and whether it ends there: `null` leaves that as it was */
+internal data class SnapshotMainHistory(val ids: List<String>, val isEndReached: Boolean?)
+
+/**
+ * Merges a snapshot page ([pageIds]) into the main history the account holds ([heldMainIds]).
+ *
+ * A page that reaches the history held ([isHistoryDropped] false) is added above it, and the history ends where it did:
+ * the history held goes on below the page as it went. A page of some chains comes so on each retry of a chain the
+ * snapshot failed for, whose rows are held as well.
+ *
+ * Otherwise the page of some chains of the account ([isPageOfSomeChains]) is the first page of those chains, merged as
+ * a chain merges its own (`initialActivities`): a page with more beyond it bounds the history at its end, until the
+ * pages that follow reach as far, and only a history left empty ends with it.
+ */
+internal fun mergeSnapshotMainHistory(
+    pageIds: List<String>,
+    heldMainIds: List<String>,
+    byId: Map<String, MApiTransaction>,
+    hasMore: Boolean,
+    isPageOfSomeChains: Boolean,
+    isHistoryDropped: Boolean
+): SnapshotMainHistory {
+    val isHistoryKept = hasMore && !isHistoryDropped
+    if (!isPageOfSomeChains) {
+        return SnapshotMainHistory(
+            ActivityHelpers.mergeSortedActivityIds(pageIds, heldMainIds, byId),
+            if (isHistoryKept) null else !hasMore
+        )
+    }
+
+    val ids = if (hasMore && isHistoryDropped) {
+        ActivityHelpers.mergeActivityIdsToMaxTime(pageIds, heldMainIds, byId)
+    } else {
+        ActivityHelpers.mergeSortedActivityIds(pageIds, heldMainIds, byId)
+    }
+    val isEndReached = when {
+        isHistoryKept -> null
+        hasMore -> false
+        ids.isEmpty() -> true
+        pageIds.isNotEmpty() -> false
+        else -> null
+    }
+    return SnapshotMainHistory(ids, isEndReached)
+}
+
+/**
+ * What a snapshot does beside storing its page: which rows of it get what new activities get (the incoming sound, the
+ * NFTs they move, a bought NFT shown), and whether the lists keep what they show.
+ */
+internal data class SnapshotEffects(
+    val newActivities: List<MApiTransaction>,
+    /** False when the lists show the history anew, from the main history the store keeps */
+    val isListKept: Boolean
+)
+
+/**
+ * Decides [SnapshotEffects]. A snapshot comes on every connect and on each retry of a chain it failed for, and carries
+ * what came while the subscription was away, which the backend does not push. So the rows of the page the account has
+ * not held as settled ([held]) are new activities, as they would have come without the transport, once the account has
+ * a history loaded ([hadHistory]): its first load is no news, as a chain's first page is not.
+ *
+ * The lists keep what they show, which may be paged far past what the store keeps, unless the page is the first load
+ * or forgets the history beyond it ([isHistoryDropped]).
+ */
+internal fun planSnapshotEffects(
+    page: List<MApiTransaction>,
+    held: Map<String, MApiTransaction>,
+    hadHistory: Boolean,
+    isHistoryDropped: Boolean
+): SnapshotEffects = SnapshotEffects(
+    newActivities = if (hadHistory) {
+        page.filter { held[it.id]?.isPending() != false }
+    } else {
+        emptyList()
+    },
+    isListKept = hadHistory && !isHistoryDropped
+)
+
+/** What a new confirmed activity does to the NFTs the account holds */
+internal sealed class NftMove {
+    abstract val nft: ApiNft
+
+    /** The NFT came in. A bought one ([isBought]) shows even from a collection that is not trusted. */
+    data class Received(override val nft: ApiNft, val isBought: Boolean) : NftMove()
+
+    data class Sent(override val nft: ApiNft) : NftMove()
+
+    /** The NFT stays with the wallet, put on auction or taken off it */
+    data class SaleChanged(override val nft: ApiNft) : NftMove()
+}
+
+private const val ZERION_NFT_PROVIDER = "zerion"
+
+/** The reconciliation operation of a perps row, followed by the journal id of the row */
+private const val PERPS_OPERATION_ID_PREFIX = "perps:"
+
+/** Renewing a domain or changing its records leaves the domain with the wallet */
+private val DNS_TRANSACTION_TYPES = setOf(
+    ApiTransactionType.DNS_CHANGE_ADDRESS,
+    ApiTransactionType.DNS_CHANGE_SITE,
+    ApiTransactionType.DNS_CHANGE_STORAGE,
+    ApiTransactionType.DNS_CHANGE_SUBDOMAINS,
+    ApiTransactionType.DNS_DELETE,
+    ApiTransactionType.DNS_RENEW
+)
+
+/**
+ * Decides how the new confirmed [activities] move the NFTs of the account, before the NFT polling sees it, which runs
+ * at long intervals. The moves come from oldest to newest, so an NFT received and then sent within one update ends up
+ * not owned.
+ *
+ * The stream repeats activities the account holds as confirmed ([held]), for example after an account switch. Those
+ * moved their NFTs already, and an old transfer applied again would remove an NFT that has come back since.
+ */
+internal fun planNftMoves(
+    activities: List<MApiTransaction>,
+    held: Map<String, MApiTransaction>,
+    getStoredNft: (address: String) -> ApiNft?
+): List<NftMove> {
+    val moves = mutableListOf<NftMove>()
+    // The NFTs as the moves planned so far leave them, null for one sent
+    val movedNftByAddress = HashMap<String, ApiNft?>()
+    fun getNft(address: String) =
+        if (address in movedNftByAddress) movedNftByAddress[address] else getStoredNft(address)
+
+    val transactions = activities
+        .filterIsInstance<MApiTransaction.Transaction>()
+        .distinctBy { it.id }
+        .sortedWith(compareBy({ it.timestamp }, { it.id }))
+    for (activity in transactions) {
+        val nft = activity.nft ?: continue
+        if (activity.status == ApiTransactionStatus.FAILED || activity.isPending()) continue
+        if (activity.isLocal() || held[activity.id]?.isPending() == false) continue
+        if (activity.type in DNS_TRANSACTION_TYPES) continue
+
+        // The wallet still owns an NFT on auction, so only its sale state changes
+        if (activity.type == ApiTransactionType.NFT_AUCTION_START ||
+            activity.type == ApiTransactionType.NFT_AUCTION_CANCEL
+        ) {
+            val storedNft = getNft(nft.address) ?: continue
+            val updatedNft =
+                storedNft.copy(isOnSale = activity.type == ApiTransactionType.NFT_AUCTION_START)
+            movedNftByAddress[nft.address] = updatedNft
+            moves.add(NftMove.SaleChanged(updatedNft))
+            continue
+        }
+
+        // A trade (a marketplace purchase or sale) carries the direction of the coins, not of the NFT
+        val isTrade = activity.type == ApiTransactionType.NFT_TRADE
+        val isNftIncoming = if (isTrade) !activity.isIncoming else activity.isIncoming
+        if (isNftIncoming) {
+            val receivedNft = mergeReportedNft(getNft(nft.address), nft)
+            movedNftByAddress[nft.address] = receivedNft
+            moves.add(NftMove.Received(receivedNft, isBought = isTrade))
+        } else if (isTrade || getNft(nft.address)?.isOnSale != true) {
+            // Only the NFT polling tells a sale contract from a new owner, so taking an NFT to its sale contract
+            // looks like a send. An NFT known to be on sale stays, and a trade sells it.
+            movedNftByAddress[nft.address] = null
+            moves.add(NftMove.Sent(nft))
+        }
+    }
+    return moves
+}
+
+/**
+ * The NFT an incoming activity reports, as the account keeps it. Zerion reports a sparse copy, so the gallery data held
+ * stays, and an explicit spam verdict from either side.
+ */
+private fun mergeReportedNft(storedNft: ApiNft?, reportedNft: ApiNft): ApiNft {
+    val reportedSpamInfo = reportedNft.spamInfo
+    if (storedNft == null || reportedSpamInfo?.provider != ZERION_NFT_PROVIDER) return reportedNft
+
+    return storedNft.copy(
+        isHidden = storedNft.isHidden == true || reportedNft.isHidden == true,
+        spamInfo = if (reportedSpamInfo.isSpam == true && storedNft.spamInfo?.isSpam != true) {
+            reportedSpamInfo
+        } else {
+            storedNft.spamInfo ?: reportedSpamInfo
+        }
+    )
+}
+
+/**
+ * What turning the backend transport off does to the activities of an account ([accountId]): the perps rows go, as
+ * nothing refreshes them then (those of the backend, and the local ones only a backend row would replace), and the
+ * transfers they hid show again. Null when the account holds none. The swap rows of the backend stay: the polling that
+ * takes over refreshes the rows under those ids itself.
+ */
+internal fun planFuturesRemoval(
+    accountId: String,
+    activities: Collection<MApiTransaction>
+): MApiActivitiesPatch? {
+    val rows = activities.filterIsInstance<MApiTransaction.Perps>()
+    if (rows.isEmpty()) return null
+    val rowByOperationId = rows.associateBy { "$PERPS_OPERATION_ID_PREFIX${it.parsedTxId.hash}" }
+
+    val releasedLegs = activities.mapNotNull { activity ->
+        if (activity !is MApiTransaction.Transaction ||
+            !activity.isHiddenUnderFutures
+        ) {
+            return@mapNotNull null
+        }
+        rowByOperationId[activity.extra?.reconciliation?.operationId]?.let {
+            releaseFuturesLeg(activity, it)
+        }
+    }
+    return MApiActivitiesPatch(
+        accountId = accountId,
+        upsert = releasedLegs,
+        removeIds = rows.map { it.id }
+    )
+}
+
+/** The transfer a perps row hid, as the lists show it without the row */
+private fun releaseFuturesLeg(
+    leg: MApiTransaction.Transaction,
+    row: MApiTransaction.Perps
+): MApiTransaction.Transaction {
+    val extra = leg.extra?.copy(reconciliation = null)?.takeIf { it != ActivityExtra() }
+    // A CCTP burn is typed by the chain parser; the origin transfer of a Near Intents deposit is typed here
+    val type = if (row.isDeposit) ApiTransactionType.PERPS_DEPOSIT else leg.type
+    return leg.copy(shouldHide = null, extra = extra, type = type)
 }
 
 /**
@@ -632,13 +1016,12 @@ object ActivityStore : IStore, WalletCore.EventObserver {
         )
 
         // Filter out local and pending transactions (they're handled separately)
-        val filteredActivities = ActivityHelpers.filter(
+        val filteredActivities = ActivityHelpers.filterIndexed(
             accountId,
             activitiesToSave.filter {
                 !it.isLocal() &&
                     (it as? MApiTransaction.Transaction)?.isPending() != true
             },
-            false,
             tokenId
         )
 
@@ -802,17 +1185,228 @@ object ActivityStore : IStore, WalletCore.EventObserver {
                 setNewestActivitiesByTokenId(accountId)
             }
 
-            // Notify observers
-            val walletEvent = WalletEvent.ReceivedNewActivities(
-                accountId = accountId,
-                newActivities = allActivities,
-                eventType = WalletEvent.ReceivedNewActivities.EventType.ACCOUNT_INITIALIZE
-            )
-            WalletCore.notifyEvent(walletEvent)
+            // A chain the snapshot failed for reports an empty first page on each retry. With a history listed that
+            // changes nothing, and listing the history anew would drop the rows paged past what the store keeps.
+            if (allActivities.isNotEmpty() || accountState.idsMain.isEmpty()) {
+                val walletEvent = WalletEvent.ReceivedNewActivities(
+                    accountId = accountId,
+                    newActivities = allActivities,
+                    eventType = WalletEvent.ReceivedNewActivities.EventType.ACCOUNT_INITIALIZE
+                )
+                WalletCore.notifyEvent(walletEvent)
+            }
 
             scheduleCexSwapRefreshIfNeeded()
 
             endTransaction()
+        }
+    }
+
+    /**
+     * Applies the snapshot of a backend transport subscription: one page of the main history, merged by the backend
+     * for all the wallets of the account.
+     *
+     * The backend pushes nothing the snapshot carries, so only the snapshot can replace what the wallet created
+     * locally or saw pending before it: the SDK reconciles those rows against the page first.
+     *
+     * With [pageChains] the page is that of those chains alone, and the wallet reads the others itself
+     * ([initialActivities]).
+     *
+     * A snapshot comes on every connect, so the rows it brings get what new activities get, and the lists keep what
+     * they show, unless it is the first load or forgets the history ([planSnapshotEffects]).
+     */
+    fun initialAccountActivities(
+        context: Context,
+        accountId: String,
+        activities: List<MApiTransaction>,
+        hasMore: Boolean,
+        pageChains: Set<MBlockchain>? = null
+    ) {
+        backgroundQueue.execute {
+            Logger.i(
+                Logger.LogTag.ACTIVITY_STORE,
+                "InitialAccountActivities accountId=$accountId activities=${activities.size} hasMore=$hasMore"
+            )
+
+            val accountState = getOrCreateAccountState(accountId)
+            val pageIds = activities.mapTo(HashSet()) { it.id }
+            val previousActivities =
+                (accountState.localTransactions + accountState.pendingTransactions)
+                    .filter { it.id !in pageIds }
+                    .distinctBy { it.id }
+            val reconciliation = if (previousActivities.isEmpty()) {
+                null
+            } else {
+                reconcileActivityUpdateOnSdk(
+                    accountId = accountId,
+                    previousActivities = previousActivities,
+                    confirmedActivities = activities,
+                    pendingActivities = null
+                )
+            }
+
+            // As for the timestamps the SDK is given at the start, which decide whether the chains report new
+            // activities or a first page
+            val hadHistory = WGlobalStorage.hasCachedActivities(accountId, null)
+
+            beginTransaction()
+            try {
+                // Without the SDK the raw page is stored, and no replacement or visibility is inferred here
+                val page = reconciliation?.confirmedActivities ?: activities
+                val patch = reconciliation?.patch
+                patch?.replacedIds?.let {
+                    processReplacedStableIdsFromSdkPatch(
+                        previousActivities = previousActivities,
+                        replacementActivities = page + patch.upsert,
+                        replacedIds = it
+                    )
+                }
+                val pendingById = accountState.pendingTransactions.associateBy { it.id }
+                val heldPageActivities = page.mapNotNull { activity ->
+                    (accountState.cachedTransactions[activity.id] ?: pendingById[activity.id])
+                        ?.let { activity.id to it }
+                }.toMap()
+
+                val plan = storeAccountSnapshotOnQueue(accountId, page, hasMore, pageChains)
+                // The rest of the patch concerns the rows held before the snapshot
+                patch?.let {
+                    applyActivitiesPatch(
+                        accountId,
+                        it.copy(upsert = it.upsert.filter { activity -> activity.id !in pageIds })
+                    )
+                }
+                persistIdsToStorage(accountId)
+                setNewestActivitiesByTokenId(accountId)
+                applyMintedCards(accountId, page.filter { it.shouldHide != true })
+
+                val effects =
+                    planSnapshotEffects(page, heldPageActivities, hadHistory, plan.isHistoryDropped)
+                playIncomingTransactionSound(context, accountId, effects.newActivities)
+                notifiedIds.addAll(page.map { it.id })
+                applyNftsFromActivities(accountId, effects.newActivities, heldPageActivities)
+                removeFuturesActivitiesIfTransportOff(accountId, page + patch?.upsert.orEmpty())
+
+                if (plan.heldIds.isNotEmpty()) refreshHeldActivities(accountId, plan.heldIds)
+                if (effects.isListKept) {
+                    notifyActivityEventOnQueue(
+                        accountId,
+                        page.filter(ActivityHelpers::isIndexed),
+                        WalletEvent.ReceivedNewActivities.EventType.UPDATE
+                    )
+                } else {
+                    notifyActivityEventOnQueue(
+                        accountId,
+                        page,
+                        WalletEvent.ReceivedNewActivities.EventType.ACCOUNT_INITIALIZE
+                    )
+                }
+            } finally {
+                endTransaction()
+            }
+        }
+    }
+
+    /**
+     * Stores a snapshot page, and returns what it does to the history held ([planAccountSnapshot]): with the pending
+     * rows of the backend the account still holds beyond it.
+     *
+     * The page is the pending list of every chain as well (of its own, with [pageChains]), and enters the token
+     * histories that are loaded: the activities that came while the subscription was away are in none of them, and
+     * nothing else adds an activity above the ones a history holds. A history that is not loaded takes none, as it is
+     * read from its top anyway.
+     */
+    private fun storeAccountSnapshotOnQueue(
+        accountId: String,
+        page: List<MApiTransaction>,
+        hasMore: Boolean,
+        pageChains: Set<MBlockchain>?
+    ): AccountSnapshotPlan {
+        val accountState = getOrCreateAccountState(accountId)
+        // The token histories kept only in the storage are loaded, so that what the snapshot forgets leaves them too
+        for (tokenId in WGlobalStorage.getActivityIdsTokenIds(accountId)) {
+            getActivityIds(accountId, tokenId)
+        }
+
+        val plan = planAccountSnapshot(
+            held = accountState.pendingTransactions.associateBy { it.id } +
+                accountState.cachedTransactions +
+                accountState.localTransactions.associateBy { it.id },
+            heldMainIds = getActivityIds(accountId, null),
+            page = page,
+            hasMore = hasMore,
+            pageChains = pageChains
+        )
+        if (plan.removedIds.isNotEmpty()) {
+            plan.removedIds.forEach(accountState.cachedTransactions::remove)
+            removeActivityIdsFromLists(accountState, plan.removedIds)
+        }
+        if (plan.isHistoryDropped) {
+            for (tokenId in accountState.idsByTokenId.keys) {
+                WGlobalStorage.setIsHistoryEndReached(accountId, tokenId, false)
+            }
+        }
+
+        for (activity in page) {
+            updateCachedTransaction(
+                accountId,
+                ActivityHelpers.preserveStatusProgress(
+                    accountState.cachedTransactions[activity.id],
+                    activity
+                )
+            )
+        }
+        val byId = accountState.cachedTransactions
+        val mainHistory = mergeSnapshotMainHistory(
+            pageIds = page.map { it.id },
+            heldMainIds = accountState.idsMain,
+            byId = byId,
+            hasMore = hasMore,
+            isPageOfSomeChains = pageChains != null,
+            isHistoryDropped = plan.isHistoryDropped
+        )
+        accountState.idsMain = mainHistory.ids
+        mainHistory.isEndReached?.let { WGlobalStorage.setIsHistoryEndReached(accountId, null, it) }
+
+        val newestActivitiesByTokenId = mutableMapOf<String, JSONObject>()
+        for ((tokenId, tokenActivities) in groupActivitiesByTokenId(page)) {
+            val heldTokenIds = accountState.idsByTokenId[tokenId] ?: continue
+            val tokenIds = ActivityHelpers.mergeSortedActivityIds(
+                newIds = tokenActivities.map { it.id },
+                existingIds = heldTokenIds,
+                byId = byId
+            )
+            accountState.idsByTokenId[tokenId] = tokenIds
+            tokenIds.firstNotNullOfOrNull { id -> byId[id]?.takeIf(::isSuitableToGetTimestamp) }
+                ?.let { newestActivitiesByTokenId[tokenId] = it.toDictionary() }
+        }
+        updateNewestActivitiesByTokenId(accountId, newestActivitiesByTokenId)
+
+        accountState.pendingTransactionsByChain = groupSnapshotPendingByChain(
+            page,
+            byId,
+            accountState.pendingTransactionsByChain,
+            pageChains
+        )
+
+        return plan
+    }
+
+    private fun refreshHeldActivities(accountId: String, activityIds: List<String>) {
+        // The SDK takes the rows, not their ids: it ends a held exchange the backend has deleted as expired
+        val accountState = accountStates[accountId] ?: return
+        val pendingById = accountState.pendingTransactions.associateBy { it.id }
+        val localById = accountState.localTransactions.associateBy { it.id }
+        val activities = activityIds.mapNotNull { id ->
+            accountState.cachedTransactions[id] ?: pendingById[id] ?: localById[id]
+        }
+        mainHandler.post {
+            WalletCore.call(
+                ApiMethod.WalletData.RefreshHeldActivities(accountId, activities)
+            ) { _, err ->
+                if (err != null) {
+                    Logger.e(Logger.LogTag.ACTIVITY_STORE, "refreshHeldActivities: $err")
+                }
+            }
         }
     }
 
@@ -860,13 +1454,17 @@ object ActivityStore : IStore, WalletCore.EventObserver {
                     accountId,
                     pendingCexSwapActivities(accountId),
                     newActivities
-                )
+                ),
+                chain = chain
             )
             val confirmedActivities = reconciliation?.confirmedActivities ?: newActivities
             val reconciledPendingActivities = reconciliation?.pendingActivities ?: pendingActivities
 
             beginTransaction()
             try {
+                val accountCache = accountStates[accountId]?.cachedTransactions.orEmpty()
+                val heldActivities = newActivities.mapNotNull { accountCache[it.id] }
+                    .associateBy { it.id }
                 processReceivedActivitiesOnQueue(
                     context = context,
                     accountId = accountId,
@@ -881,10 +1479,14 @@ object ActivityStore : IStore, WalletCore.EventObserver {
                 )
                 storeActivitiesByTokenIdOnQueue(
                     accountId,
-                    confirmedActivities.filter {
-                        it.shouldHide !=
-                            true
-                    }
+                    confirmedActivities.filter(ActivityHelpers::isIndexed)
+                )
+                // The transfers of the chain move the NFTs, whatever row the SDK shows for them
+                applyNftsFromActivities(accountId, newActivities, heldActivities)
+                removeFuturesActivitiesIfTransportOff(
+                    accountId,
+                    newActivities + pendingActivities.orEmpty() +
+                        reconciliation?.patch?.upsert.orEmpty()
                 )
             } finally {
                 endTransaction()
@@ -902,7 +1504,8 @@ object ActivityStore : IStore, WalletCore.EventObserver {
         previousActivities: List<MApiTransaction>,
         confirmedActivities: List<MApiTransaction>,
         pendingActivities: List<MApiTransaction>?,
-        contextActivities: List<MApiTransaction>? = null
+        contextActivities: List<MApiTransaction>? = null,
+        chain: MBlockchain? = null
     ): MApiReconcileActivityUpdateResult? = try {
         WalletCore.call(
             ApiMethod.WalletData.ReconcileActivityUpdate(
@@ -910,7 +1513,8 @@ object ActivityStore : IStore, WalletCore.EventObserver {
                 previousActivities = previousActivities,
                 confirmedActivities = confirmedActivities,
                 pendingActivities = pendingActivities,
-                contextActivities = contextActivities
+                contextActivities = contextActivities,
+                chain = chain
             )
         )
     } catch (error: CancellationException) {
@@ -935,11 +1539,29 @@ object ActivityStore : IStore, WalletCore.EventObserver {
                 maxCount = newLocalTransactions.size + 20,
                 isLocal = { it.isLocal() }
             )
+            // The backend may report a transfer pending before the SDK reports its local row, as the web
+            // lists the pending rows among the others. The pending row replaces the local one then, and
+            // takes its place for whoever follows the local row, such as the sheet the send opens, as it
+            // would the other way round.
+            val chainActivities =
+                (existingChainActivities + accountState.pendingTransactions).distinctBy { it.id }
+            // The local row of a perps operation stands for the transfer the wallet has just sent, which is a
+            // local row as well: the SDK has to see it to hide it under the operation, and to give it back. It also
+            // has to see the backend row of the operation, however far down the history that row is, to drop a local
+            // row the SDK reports after it.
+            val contextActivities = if (newLocalTransactions.any { it is MApiTransaction.Perps }) {
+                ActivityHelpers.selectFuturesReconciliationActivities(
+                    accountState.cachedTransactions.values
+                ) + accountState.localTransactions + newLocalTransactions
+            } else {
+                null
+            }
             val reconciliation = reconcileActivityUpdateOnSdk(
                 accountId = accountId,
                 previousActivities = newLocalTransactions.toList(),
-                confirmedActivities = existingChainActivities,
-                pendingActivities = null
+                confirmedActivities = chainActivities,
+                pendingActivities = null,
+                contextActivities = contextActivities
             )
             val patch = reconciliation?.patch
             val patchUpsertById = patch?.upsert?.associateBy { it.id } ?: emptyMap()
@@ -982,6 +1604,10 @@ object ActivityStore : IStore, WalletCore.EventObserver {
             if (confirmedTransactions.isNotEmpty()) {
                 storeActivitiesByTokenIdOnQueue(accountId, confirmedTransactions)
             }
+            removeFuturesActivitiesIfTransportOff(
+                accountId,
+                localTransactions.toList() + patch?.upsert.orEmpty()
+            )
 
             // Notify observers
             val walletEvent = WalletEvent.ReceivedNewActivities(
@@ -1010,8 +1636,9 @@ object ActivityStore : IStore, WalletCore.EventObserver {
     ) {
         beginTransaction()
         try {
+            val entries = selectAccountHistoryEntries(accountId, newActivities)
             val newestActivitiesByTokenId = mutableMapOf<String, JSONObject>()
-            for ((tokenId, tokenIdActivities) in groupActivitiesByTokenId(newActivities)) {
+            for ((tokenId, tokenIdActivities) in entries.byTokenId) {
                 setListTransactionsOnQueue(
                     accountId = accountId,
                     tokenId = tokenId,
@@ -1029,13 +1656,25 @@ object ActivityStore : IStore, WalletCore.EventObserver {
             setListTransactionsOnQueue(
                 accountId = accountId,
                 tokenId = null,
-                activitiesToSave = newActivities,
+                activitiesToSave = entries.main,
                 afterPaginate = false
             )
         } finally {
             endTransaction()
         }
     }
+
+    private fun selectAccountHistoryEntries(
+        accountId: String,
+        activities: List<MApiTransaction>
+    ): HistoryEntries<MApiTransaction> = selectHistoryEntries(
+        activities = activities,
+        mainIds = getActivityIds(accountId, null),
+        idsByTokenId = activities.flatMap(ActivityHelpers::getActivityTokenIds).distinct()
+            .associateWith { getActivityIds(accountId, it) },
+        getId = { it.id },
+        getTokenIds = ActivityHelpers::getActivityTokenIds
+    )
 
     // Core Activity Processing ////////////////////////////////////////////////////////////////////
 
@@ -1077,6 +1716,10 @@ object ActivityStore : IStore, WalletCore.EventObserver {
             }
 
             val accountState = getOrCreateAccountState(accountId)
+            val heldPendingById = accountState.pendingTransactions.associateBy { it.id }
+            keepStableIdsOfReportedActivities(
+                reportedActivities = pendingAndNewActivities + sdkPatch?.upsert.orEmpty()
+            ) { accountState.cachedTransactions[it] ?: heldPendingById[it] }
             val replacedPendingIds = selectPendingIdsToReplace(
                 current = accountState.pendingTransactionsByChain,
                 key = pendingChain,
@@ -1092,12 +1735,7 @@ object ActivityStore : IStore, WalletCore.EventObserver {
             replacePendingTransactions(accountId, pendingChain, pendingActivities)
 
             // Apply filters
-            val filteredActivities = ActivityHelpers.filter(
-                accountId,
-                newActivities,
-                false,
-                null
-            )
+            val filteredActivities = ActivityHelpers.filterIndexed(accountId, newActivities, null)
 
             // Update in-memory cache
             updateInMemoryCache(
@@ -1115,12 +1753,10 @@ object ActivityStore : IStore, WalletCore.EventObserver {
                 setNewestActivitiesByTokenId(accountId)
             }
 
-            // Auto-install My Wallet card and unhide a bought NFT from an activity that carries an NFT.
             if (eventType == WalletEvent.ReceivedNewActivities.EventType.UPDATE) {
                 val mintCandidates = sdkPatch?.takeIf { it.accountId == accountId }?.upsert
                     ?: pendingAndNewActivities
                 applyMintedCards(accountId, mintCandidates.filter { it.shouldHide != true })
-                applyNftsFromActivities(accountId, filteredActivities)
             }
 
             // Play notification sound for incoming transactions
@@ -1134,7 +1770,7 @@ object ActivityStore : IStore, WalletCore.EventObserver {
                 val updatedActivities = selectUpdatedVisibleActivities(
                     updatedIds = (filteredActivities.map { it.id } + sdkUpdatedIds).distinct(),
                     byId = accountState.cachedTransactions,
-                    isVisible = { it.shouldHide != true }
+                    isVisible = ActivityHelpers::isIndexed
                 )
                 notifyActivityEventOnQueue(accountId, updatedActivities, eventType)
             }
@@ -1207,30 +1843,36 @@ object ActivityStore : IStore, WalletCore.EventObserver {
         }
     }
 
-    private fun applyNftsFromActivities(accountId: String, activities: List<MApiTransaction>) {
-        val incomingNfts = activities.mapNotNull { activity ->
-            if (activity !is MApiTransaction.Transaction) return@mapNotNull null
-            if (activity.isPending() || activity.isLocal()) return@mapNotNull null
-            val nft = activity.nft ?: return@mapNotNull null
-            // `nftTrade` (marketplace buy/sell) reports `isIncoming` for the TONCOIN leg,
-            // not the NFT leg, so it must be inverted.
-            val isNftIncoming = if (activity.type == ApiTransactionType.NFT_TRADE) {
-                !activity.isIncoming
-            } else {
-                activity.isIncoming
-            }
-            if (!isNftIncoming) null else activity.type to nft
-        }
-        if (incomingNfts.isEmpty()) return
+    /**
+     * Moves the NFTs of the account by its new confirmed [activities] (`planNftMoves`), and installs an incoming My
+     * Wallet card. [heldActivities] are the rows the account held of them before the update.
+     */
+    private fun applyNftsFromActivities(
+        accountId: String,
+        activities: List<MApiTransaction>,
+        heldActivities: Map<String, MApiTransaction>
+    ) {
+        val moves =
+            planNftMoves(activities, heldActivities) { NftStore.getCachedNft(accountId, it) }
+        if (moves.isEmpty()) return
         ensureMainThread {
-            for ((type, nft) in incomingNfts) {
-                NftStore.applyIncomingMwCard(accountId, nft)
-                // Buying an NFT is an explicit intent to own it, so it stays visible even if its
-                // collection is untrusted
-                if (type == ApiTransactionType.NFT_TRADE) {
-                    NftStore.showNft(accountId, nft)
+            for (move in moves) {
+                when (move) {
+                    is NftMove.Received -> {
+                        NftStore.applyIncomingMwCard(accountId, move.nft)
+                        NftStore.add(accountId, move.nft)
+                        if (move.isBought) NftStore.showNft(accountId, move.nft)
+                    }
+
+                    is NftMove.Sent -> {
+                        NftStore.pruneOwnedMwCardAddress(accountId, move.nft.address)
+                        NftStore.removeByAddress(accountId, move.nft.address)
+                    }
+
+                    is NftMove.SaleChanged -> NftStore.add(accountId, move.nft)
                 }
             }
+            if (moves.any { it is NftMove.Sent }) NftStore.checkCardNftOwnership(accountId)
         }
     }
 
@@ -1249,7 +1891,7 @@ object ActivityStore : IStore, WalletCore.EventObserver {
                 System.currentTimeMillis() / 1000 - activity.timestamp / 1000 <
                     NEW_TRANSACTION_THRESHOLD_SECONDS
             activity is MApiTransaction.Transaction &&
-                activity.shouldHide != true &&
+                !ActivityHelpers.isHiddenFromList(activity) &&
                 activity.type != ApiTransactionType.APPROVAL &&
                 activity.isIncoming &&
                 !activity.isPending() &&
@@ -1476,6 +2118,71 @@ object ActivityStore : IStore, WalletCore.EventObserver {
         }
     }
 
+    /**
+     * Forgets the perps rows in every account once the transport is off, and shows the transfers they hid
+     * (`planFuturesRemoval`). The CEX swaps the wallet holds are followed again.
+     */
+    fun removeTransportActivities() {
+        backgroundQueue.execute {
+            beginTransaction()
+            try {
+                for ((accountId, accountState) in accountStates) {
+                    removeTransportActivitiesOnQueue(accountId, accountState)
+                }
+            } finally {
+                endTransaction()
+            }
+            cancelCexSwapRefreshTick()
+            scheduleCexSwapRefreshIfNeeded(immediate = true)
+        }
+    }
+
+    private fun removeTransportActivitiesOnQueue(
+        accountId: String,
+        accountState: AccountActivityState
+    ) {
+        val activities = (
+            accountState.cachedTransactions.values +
+                accountState.localTransactions +
+                accountState.pendingTransactions
+            ).distinctBy { it.id }
+        val patch = planFuturesRemoval(accountId, activities) ?: return
+
+        // The token histories kept only in the storage are loaded, so that the rows leave them too
+        for (tokenId in WGlobalStorage.getActivityIdsTokenIds(accountId)) {
+            getActivityIds(accountId, tokenId)
+        }
+        getActivityIds(accountId, null)
+        val updatedIds = applyActivitiesPatch(accountId, patch)
+        notifyActivityEventOnQueue(
+            accountId,
+            selectUpdatedVisibleActivities(
+                updatedIds = updatedIds,
+                byId = accountState.cachedTransactions,
+                isVisible = ActivityHelpers::isIndexed
+            ),
+            WalletEvent.ReceivedNewActivities.EventType.UPDATE
+        )
+    }
+
+    /**
+     * Only the transport keeps a perps row up to date, so the rows go once it is off ([removeTransportActivities]). An
+     * update the SDK sent before it switched can still bring one after that, and it goes as they did.
+     */
+    private fun removeFuturesActivitiesIfTransportOff(
+        accountId: String,
+        incoming: List<MApiTransaction>
+    ) {
+        if (ConfigStore.isTransportEnabled || incoming.none { it is MApiTransaction.Perps }) return
+        val accountState = accountStates[accountId] ?: return
+        beginTransaction()
+        try {
+            removeTransportActivitiesOnQueue(accountId, accountState)
+        } finally {
+            endTransaction()
+        }
+    }
+
     private fun cancelCexSwapRefreshTick() {
         if (!hasPendingCexSwapTick) return
         mainHandler.removeCallbacks(cexSwapRefreshTick)
@@ -1490,6 +2197,8 @@ object ActivityStore : IStore, WalletCore.EventObserver {
      */
     private fun scheduleCexSwapRefreshIfNeeded(immediate: Boolean = false) {
         if (hasPendingCexSwapTick) return
+        // The backend transport follows the swaps itself and pushes every change of their rows
+        if (ConfigStore.isTransportEnabled) return
 
         val accountId = AccountStore.activeAccountId
         if (accountId == null || pendingCexSwapIds(accountId).isEmpty()) return
@@ -1513,6 +2222,7 @@ object ActivityStore : IStore, WalletCore.EventObserver {
 
     /** Snapshot pending ids on backgroundQueue, then fire fetchSwaps; apply result on backgroundQueue. */
     private fun refreshPendingCexSwaps() {
+        if (ConfigStore.isTransportEnabled) return
         val accountId = AccountStore.activeAccountId ?: return
         val pendingCexSwaps = pendingCexSwapActivities(accountId)
         val items = pendingCexSwapIds(accountId)
@@ -1545,13 +2255,12 @@ object ActivityStore : IStore, WalletCore.EventObserver {
         priorityActivities: List<MApiTransaction> = emptyList()
     ): List<MApiTransaction> {
         val accountState = accountStates[accountId]
-        val cexProjectionActivities = accountState?.cachedTransactions?.values
-            ?.filter { it.extra?.reconciliation?.reason == "cex-swap" }
-            .orEmpty()
+        val cachedActivities = accountState?.cachedTransactions?.values.orEmpty()
+        val cexProjectionActivities =
+            cachedActivities.filter { it.extra?.reconciliation?.reason == "cex-swap" } +
+                ActivityHelpers.selectFuturesReconciliationActivities(cachedActivities)
         // The swap of a Futures deposit says nothing without the transfer it is matched to
-        val pendingDeposits = accountState?.cachedTransactions?.values
-            ?.filter { it.extra?.perpsDeposit?.isPending == true }
-            .orEmpty()
+        val pendingDeposits = cachedActivities.filter { it.extra?.perpsDeposit?.isPending == true }
         val recentActivities = buildList {
             accountState?.idsMain?.forEach { id -> accountState.cachedTransactions[id]?.let(::add) }
             accountState?.idsByTokenId?.values?.forEach { ids ->
@@ -1595,7 +2304,7 @@ object ActivityStore : IStore, WalletCore.EventObserver {
             val updatedActivities = selectUpdatedVisibleActivities(
                 updatedIds = updatedIds,
                 byId = accountState.cachedTransactions,
-                isVisible = { it.shouldHide != true }
+                isVisible = ActivityHelpers::isIndexed
             )
             WalletCore.notifyEvent(
                 WalletEvent.ReceivedNewActivities(
@@ -1659,7 +2368,7 @@ object ActivityStore : IStore, WalletCore.EventObserver {
         for (activity in patch.upsert) {
             // SDK patch upserts are authoritative. Native status/metadata rules must not rewrite them.
             PoisoningCacheHelper.updatePoisoningCache(accountId, activity)
-            if (activity.shouldHide != true) {
+            if (ActivityHelpers.isIndexed(activity)) {
                 visibleUpserts.add(activity)
             } else {
                 hiddenUpsertIds.add(activity.id)
@@ -1690,9 +2399,9 @@ object ActivityStore : IStore, WalletCore.EventObserver {
         activities: List<MApiTransaction>
     ): Boolean {
         var changed = false
-        val newMainIds = activities.map { it.id }
+        val entries = selectAccountHistoryEntries(accountId, activities)
         val nextMainIds = ActivityHelpers.mergeSortedActivityIds(
-            newIds = newMainIds,
+            newIds = entries.main.map { it.id },
             existingIds = accountState.idsMain,
             byId = accountState.cachedTransactions,
             fallback = activities
@@ -1703,10 +2412,10 @@ object ActivityStore : IStore, WalletCore.EventObserver {
         }
 
         val newestActivitiesByTokenId = mutableMapOf<String, JSONObject>()
-        for ((tokenId, tokenIdActivities) in groupActivitiesByTokenId(activities)) {
+        for ((tokenId, tokenIdActivities) in entries.byTokenId) {
             val nextTokenIdIds = ActivityHelpers.mergeSortedActivityIds(
                 newIds = tokenIdActivities.map { it.id },
-                existingIds = accountState.idsByTokenId[tokenId] ?: emptyList(),
+                existingIds = getActivityIds(accountId, tokenId),
                 byId = accountState.cachedTransactions,
                 fallback = tokenIdActivities
             )

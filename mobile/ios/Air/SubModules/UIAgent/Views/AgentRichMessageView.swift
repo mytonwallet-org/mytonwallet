@@ -13,6 +13,10 @@ private enum AgentRichMessageMetrics {
     static let tableBorderWidth: CGFloat = 1
     static let maximumRenderedRows = 200
     static let maximumRenderedCells = 1_000
+    /// A streamed table's height follows its rows as they come in as an answer's text grows
+    static let revealHeightSmoothingTau: TimeInterval = 0.14
+    static let revealHeightFrameDtCap: TimeInterval = 0.05
+    static let revealHeightSettleThreshold: CGFloat = 0.5
 }
 
 enum AgentMessageTableRenderer {
@@ -73,6 +77,8 @@ final class AgentRichMessageView: UIStackView {
     /// How far past the text's sides a table wider than the text scrolls, to the screen's edges for an answer without
     /// a bubble; it starts and ends lined up with the text. Takes effect at the next `configure`.
     var tableSideBleed: CGFloat = 0
+    /// A table's height changed as the rows of a streamed table came in
+    var onPreferredHeightChanged: (() -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -117,7 +123,8 @@ final class AgentRichMessageView: UIStackView {
     }
 
     /// `isStreaming`: the answer is still arriving, at the end of its last block, where a marker not yet closed waits
-    /// for its text rather than showing
+    /// for its text rather than showing. `revealsTableText`: the tables are a streamed answer's, whose text new to them
+    /// comes in as the answer's text does while the view is on screen.
     func configure(
         blocks: [AgentMessageBlock],
         textColor: UIColor,
@@ -126,13 +133,11 @@ final class AgentRichMessageView: UIStackView {
         markdownProfile: AgentMessageMarkdownProfile,
         baseFont: UIFont = AgentMessageTextRenderer.baseFont,
         isStreaming: Bool = false,
+        reusingTables: Bool = false,
+        revealsTableText: Bool = false,
         onURLTap: ((URL) -> Void)?
     ) {
-        arrangedSubviews.forEach { view in
-            removeArrangedSubview(view)
-            view.removeFromSuperview()
-        }
-
+        let previousViews = arrangedSubviews
         displayText = blocks.map { block in
             switch block {
             case .text(let text):
@@ -147,6 +152,7 @@ final class AgentRichMessageView: UIStackView {
         }.joined(separator: "\n")
 
         for (index, block) in blocks.enumerated() {
+            let previous = index < previousViews.count ? previousViews[index] : nil
             let view: UIView
             switch block {
             case .text(let text):
@@ -160,7 +166,14 @@ final class AgentRichMessageView: UIStackView {
                     onURLTap: onURLTap
                 )
             case .table(let table):
-                let tableView = AgentTableBlockView()
+                let tableView: AgentTableBlockView
+                if reusingTables, let existing = previous as? AgentTableBlockView,
+                   existing.scrollView.sideBleed == tableSideBleed {
+                    tableView = existing
+                } else {
+                    tableView = AgentTableBlockView()
+                }
+                tableView.scrollView.onShownHeightChanged = { [weak self] in self?.onPreferredHeightChanged?() }
                 tableView.configure(
                     table: table,
                     textColor: textColor,
@@ -169,6 +182,7 @@ final class AgentRichMessageView: UIStackView {
                     detectsLinks: detectsLinks,
                     markdownProfile: markdownProfile,
                     baseFont: baseFont,
+                    revealsNewText: revealsTableText && window != nil,
                     onURLTap: onURLTap
                 )
                 view = tableView
@@ -182,9 +196,12 @@ final class AgentRichMessageView: UIStackView {
                 fullWidth.isActive = true
                 view = codeView
             }
-            addArrangedSubview(view)
+            guard view !== previous else { continue }
+            previous?.removeFromSuperview()
+            insertArrangedSubview(view, at: index)
             view.widthAnchor.constraint(lessThanOrEqualToConstant: maximumContentWidth).isActive = true
         }
+        previousViews.dropFirst(blocks.count).forEach { $0.removeFromSuperview() }
     }
 
     private func makeTextView(
@@ -390,7 +407,8 @@ private final class AgentTableBlockView: UIStackView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    /// `sideBleed`: how far past the stack's sides the table scrolls
+    /// `sideBleed`: how far past the stack's sides the table scrolls. `revealsNewText`: text new to a streamed table
+    /// on screen comes in as an answer's text does.
     func configure(
         table: AgentMessageTable,
         textColor: UIColor,
@@ -399,8 +417,10 @@ private final class AgentTableBlockView: UIStackView {
         detectsLinks: Bool,
         markdownProfile: AgentMessageMarkdownProfile,
         baseFont: UIFont,
+        revealsNewText: Bool,
         onURLTap: ((URL) -> Void)?
     ) {
+        (arrangedSubviews.first as? AgentRichTextView)?.removeFromSuperview()
         if let title = table.title, !title.isEmpty {
             let caption = AgentRichTextView()
             caption.configure(
@@ -413,7 +433,7 @@ private final class AgentTableBlockView: UIStackView {
                 onURLTap: onURLTap
             )
             caption.accessibilityTraits.insert(.header)
-            addArrangedSubview(caption)
+            insertArrangedSubview(caption, at: 0)
         }
 
         scrollView.configure(
@@ -423,8 +443,10 @@ private final class AgentTableBlockView: UIStackView {
             detectsLinks: detectsLinks,
             markdownProfile: markdownProfile,
             baseFont: baseFont,
+            revealsNewText: revealsNewText,
             onURLTap: onURLTap
         )
+        guard scrollView.superview == nil else { return }
         guard sideBleed > 0 else {
             addArrangedSubview(scrollView)
             return
@@ -449,6 +471,8 @@ private final class AgentTableBlockView: UIStackView {
 private final class AgentTableScrollView: UIScrollView {
     private let tableView = AgentTableGridView()
     private var maximumContentWidth: CGFloat = 0
+    /// The table's height changed as the rows of a streamed table came in
+    var onShownHeightChanged: (() -> Void)?
     /// How far the view reaches past the text on each side, which its content is inset by
     var sideBleed: CGFloat = 0 {
         didSet {
@@ -470,6 +494,12 @@ private final class AgentTableScrollView: UIScrollView {
         addSubview(tableView)
         setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         setContentHuggingPriority(.required, for: .vertical)
+        tableView.onShownHeightChanged = { [weak self] in
+            guard let self else { return }
+            invalidateIntrinsicContentSize()
+            setNeedsLayout()
+            onShownHeightChanged?()
+        }
     }
 
     @available(*, unavailable)
@@ -494,6 +524,7 @@ private final class AgentTableScrollView: UIScrollView {
         detectsLinks: Bool,
         markdownProfile: AgentMessageMarkdownProfile,
         baseFont: UIFont,
+        revealsNewText: Bool,
         onURLTap: ((URL) -> Void)?
     ) {
         self.maximumContentWidth = maximumContentWidth
@@ -503,6 +534,7 @@ private final class AgentTableScrollView: UIScrollView {
             detectsLinks: detectsLinks,
             markdownProfile: markdownProfile,
             baseFont: baseFont,
+            revealsNewText: revealsNewText,
             onURLTap: onURLTap
         )
         invalidateIntrinsicContentSize()
@@ -532,14 +564,46 @@ private final class AgentTableGridView: UIView {
         let placement: AgentPlacedTableCell
     }
 
+    /// What the cells are drawn with, which a cell keeps its view under only while it stays the same
+    private struct CellStyle: Equatable {
+        let textColor: UIColor
+        let detectsLinks: Bool
+        let markdownProfile: AgentMessageMarkdownProfile
+        let baseFont: UIFont
+        let opensLinks: Bool
+    }
+
+    /// A cell's place in the grid, which a cell growing as its text streams in keeps
+    private struct CellPlace: Hashable {
+        let row: Int
+        let column: Int
+    }
+
+    /// The height shown changed, as the rows of a streamed table come in
+    var onShownHeightChanged: (() -> Void)?
     private var renderedCells: [RenderedCell] = []
+    private var cellStyle: CellStyle?
     private var tableSize = CGSize(width: 1, height: 1)
+    private var rowOrigins: [CGFloat] = []
     private var isBordered = true
+    /// Brings a streamed table's characters in at the pace an answer's text comes in
+    private var revealPacer: AgentTextRevealController?
+    /// The cells whose characters wait to come in, in reading order, each with how many of its characters
+    private var revealQueue: [(view: AgentTableCellView, count: Int)] = []
+    private var queuedCharacterCount = 0
+    private var revealedCharacterCount = 0
+    private var revealTickID: UUID?
+    /// The rows above the first one none of whose characters has come in, which alone show with their lines
+    private var shownRowCount = Int.max
+    /// The table shows down to its shown rows, the height following them as they come in
+    private var shownHeight: CGFloat = 1
+    private var lastHeightTime: CFTimeInterval?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isOpaque = false
         clipsToBounds = true
+        contentMode = .redraw
         layer.cornerRadius = AgentRichMessageMetrics.tableCornerRadius
         layer.cornerCurve = .continuous
     }
@@ -549,27 +613,76 @@ private final class AgentTableGridView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    override var intrinsicContentSize: CGSize { tableSize }
+    deinit {
+        if let revealTickID {
+            DispatchQueue.main.async {
+                AgentDisplayLinkDriver.shared.remove(revealTickID)
+            }
+        }
+    }
 
+    override var intrinsicContentSize: CGSize { CGSize(width: tableSize.width, height: shownHeight) }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        // A chat out of sight shows its tables whole
+        if window == nil {
+            completeReveal()
+        }
+    }
+
+    /// The text comes in as an answer's does only while the app's animations run
+    private var canAnimateReveal: Bool {
+        UIView.areAnimationsEnabled && !UIAccessibility.isReduceMotionEnabled
+    }
+
+    /// A cell at the same place with the same content and style keeps its view, so a table still arriving makes views
+    /// for the row arriving alone rather than for every row it shows. With `revealsNewText`, for a streamed table on
+    /// screen, text new to the table comes in as an answer's text does, the cell growing with it keeping its view.
     func configure(
         table: AgentMessageTable,
         textColor: UIColor,
         detectsLinks: Bool,
         markdownProfile: AgentMessageMarkdownProfile,
         baseFont: UIFont,
+        revealsNewText: Bool,
         onURLTap: ((URL) -> Void)?
     ) {
-        subviews.forEach { $0.removeFromSuperview() }
-        renderedCells.removeAll(keepingCapacity: true)
-
+        if !canAnimateReveal {
+            completeReveal()
+        }
+        let isRevealing = revealsNewText && canAnimateReveal
         let table = AgentMessageTableRenderer.limitedForRendering(table)
         let grid = AgentMessageBlockParser.resolveGrid(table)
         isBordered = table.isBordered
+        let style = CellStyle(
+            textColor: textColor,
+            detectsLinks: detectsLinks,
+            markdownProfile: markdownProfile,
+            baseFont: baseFont,
+            opensLinks: onURLTap != nil
+        )
+        let isSameStyle = style == cellStyle
+        cellStyle = style
+        let previousCells = Dictionary(
+            renderedCells.map { (CellPlace(row: $0.placement.row, column: $0.placement.column), $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
 
+        var cells: [RenderedCell] = []
+        cells.reserveCapacity(grid.cells.count)
         for placement in grid.cells {
-            let cellView = AgentTableCellView(
+            let previous = previousCells[CellPlace(row: placement.row, column: placement.column)]
+            if isSameStyle, let previous, previous.placement == placement {
+                cells.append(previous)
+                continue
+            }
+            let isGrowing = isSameStyle && previous.map { Self.isSameShape(placement, $0.placement) } == true
+            let cellView = isGrowing ? previous!.view : AgentTableCellView(
                 verticalAlignment: placement.cell.verticalAlignment
             )
+            let previousText = previous?.view.text
+            let previousReveal = isGrowing ? previous!.view.textReveal : nil
             cellView.configure(
                 cell: placement.cell,
                 textColor: textColor,
@@ -578,12 +691,180 @@ private final class AgentTableGridView: UIView {
                 baseFont: baseFont,
                 onURLTap: onURLTap
             )
-            addSubview(cellView)
-            renderedCells.append(RenderedCell(view: cellView, placement: placement))
+            if cellView.superview !== self {
+                addSubview(cellView)
+            }
+            cells.append(RenderedCell(view: cellView, placement: placement))
+            guard isRevealing else { continue }
+            // A cell takes in the text past what it showed, a cell new to the table all of it
+            var keptStartTimes: [CFTimeInterval] = []
+            if let previousText {
+                guard cellView.text.hasPrefix(previousText) else { continue }
+                keptStartTimes = previousReveal?.startTimes
+                    ?? Array(repeating: -.infinity, count: previousText.count)
+            }
+            let addedCount = cellView.beginReveal(keeping: keptStartTimes) - (previousReveal?.waitingCount ?? 0)
+            if addedCount > 0 {
+                revealQueue.append((cellView, addedCount))
+                queuedCharacterCount += addedCount
+            }
         }
+        let keptViews = Set(cells.map { ObjectIdentifier($0.view) })
+        for cell in renderedCells where !keptViews.contains(ObjectIdentifier(cell.view)) {
+            cell.view.removeFromSuperview()
+        }
+        // Characters of cells gone from the table count as come in
+        let goneEntries = revealQueue.filter { !keptViews.contains(ObjectIdentifier($0.view)) }
+        revealedCharacterCount += goneEntries.reduce(0) { $0 + $1.count }
+        revealQueue.removeAll { !keptViews.contains(ObjectIdentifier($0.view)) }
+        renderedCells = cells
         applyGridLayout(grid: grid)
+        updateReveal(isArriving: revealsNewText)
         setNeedsDisplay()
         invalidateIntrinsicContentSize()
+    }
+
+    /// Two placements of a cell alike but for its text
+    private static func isSameShape(_ placement: AgentPlacedTableCell, _ other: AgentPlacedTableCell) -> Bool {
+        let cell = placement.cell
+        let otherCell = other.cell
+        return cell.isHeader == otherCell.isHeader && cell.isPlainText == otherCell.isPlainText
+            && cell.alignment == otherCell.alignment && cell.verticalAlignment == otherCell.verticalAlignment
+            && cell.columnSpan == otherCell.columnSpan && cell.rowSpan == otherCell.rowSpan
+    }
+
+    /// Paces the characters waiting to come in, or once the table has stopped arriving lets them catch up, and shows
+    /// the rows that have come in
+    private func updateReveal(isArriving: Bool) {
+        let isRevealInProgress = !revealQueue.isEmpty || renderedCells.contains { $0.view.textReveal != nil }
+        guard isRevealInProgress else {
+            completeReveal()
+            return
+        }
+        let pacer = revealPacer ?? AgentTextRevealController(initialRevealedCount: 0, initialLength: 0)
+        revealPacer = pacer
+        if isArriving {
+            pacer.observeUpdate(latestLength: queuedCharacterCount, at: CACurrentMediaTime())
+        } else {
+            pacer.finalize(finalLength: queuedCharacterCount)
+        }
+        updateShownRows()
+        // A table new to the answer starts from its first row, which grows in with its first characters
+        let shownRowsHeight = getShownRowsHeight()
+        if shownRowsHeight < shownHeight {
+            setShownHeight(shownRowsHeight)
+        }
+        if revealTickID == nil {
+            revealTickID = AgentDisplayLinkDriver.shared.add { [weak self] in
+                self?.handleRevealTick()
+            }
+        }
+    }
+
+    private func handleRevealTick() {
+        guard window != nil, canAnimateReveal else {
+            completeReveal()
+            return
+        }
+        let now = CACurrentMediaTime()
+        if let revealPacer {
+            revealCharacters(revealPacer.tick(now: now).revealedGlyphCount - revealedCharacterCount, at: now)
+        }
+        var isAnimating = false
+        for cell in renderedCells where cell.view.updateReveal(at: now) {
+            isAnimating = true
+        }
+        updateShownRows()
+        let isHeightSettled = updateShownHeight(at: now)
+        guard revealQueue.isEmpty, !isAnimating, isHeightSettled else { return }
+        stopRevealTicks()
+        if revealPacer?.isFinalizing == true {
+            completeReveal()
+        }
+    }
+
+    /// Brings in the next `count` waiting characters, in reading order
+    private func revealCharacters(_ count: Int, at time: CFTimeInterval) {
+        var remaining = count
+        while remaining > 0, !revealQueue.isEmpty {
+            let entry = revealQueue[0]
+            let revealed = min(remaining, entry.count)
+            entry.view.textReveal?.reveal(revealed, at: time)
+            remaining -= revealed
+            revealedCharacterCount += revealed
+            if revealed == entry.count {
+                revealQueue.removeFirst()
+            } else {
+                revealQueue[0].count -= revealed
+            }
+        }
+    }
+
+    /// The rows show down to the first one none of whose characters has come in, its lines coming with its first
+    private func updateShownRows() {
+        var waitingRows = Set<Int>()
+        var startedRows = Set<Int>()
+        for cell in renderedCells {
+            if cell.view.textReveal?.isWaitingWhole == true {
+                waitingRows.insert(cell.placement.row)
+            } else if !cell.view.text.isEmpty {
+                startedRows.insert(cell.placement.row)
+            }
+        }
+        let rowCount = waitingRows.subtracting(startedRows).min() ?? Int.max
+        guard rowCount != shownRowCount else { return }
+        shownRowCount = rowCount
+        setNeedsDisplay()
+    }
+
+    private func getShownRowsHeight() -> CGFloat {
+        rowOrigins.indices.contains(shownRowCount) ? rowOrigins[shownRowCount] : tableSize.height
+    }
+
+    /// Moves the height shown toward the shown rows' as an answer's text grows; `true` once it is there
+    private func updateShownHeight(at time: CFTimeInterval) -> Bool {
+        let target = getShownRowsHeight()
+        guard abs(target - shownHeight) >= AgentRichMessageMetrics.revealHeightSettleThreshold else {
+            setShownHeight(target)
+            lastHeightTime = nil
+            return true
+        }
+        let elapsed = min(time - (lastHeightTime ?? time), AgentRichMessageMetrics.revealHeightFrameDtCap)
+        lastHeightTime = time
+        let smoothing = min(1, elapsed / AgentRichMessageMetrics.revealHeightSmoothingTau)
+        setShownHeight(shownHeight + (target - shownHeight) * smoothing)
+        return false
+    }
+
+    private func setShownHeight(_ height: CGFloat) {
+        guard height != shownHeight else { return }
+        shownHeight = height
+        invalidateIntrinsicContentSize()
+        onShownHeightChanged?()
+    }
+
+    /// Shows the whole table at once, every cell's text in
+    private func completeReveal() {
+        stopRevealTicks()
+        for cell in renderedCells {
+            cell.view.finishReveal()
+        }
+        revealPacer = nil
+        revealQueue = []
+        queuedCharacterCount = 0
+        revealedCharacterCount = 0
+        lastHeightTime = nil
+        if shownRowCount != Int.max {
+            shownRowCount = Int.max
+            setNeedsDisplay()
+        }
+        setShownHeight(tableSize.height)
+    }
+
+    private func stopRevealTicks() {
+        guard let revealTickID else { return }
+        AgentDisplayLinkDriver.shared.remove(revealTickID)
+        self.revealTickID = nil
     }
 
     override func draw(_ rect: CGRect) {
@@ -595,8 +876,9 @@ private final class AgentTableGridView: UIView {
         ).addClip()
 
         // Telegram's grey table: the header row a shade off the bubble, the other rows on the bubble itself
+        let shownCells = renderedCells.filter { $0.placement.row < shownRowCount }
         AgentTableColors.headerFill.setFill()
-        for renderedCell in renderedCells where renderedCell.placement.cell.isHeader {
+        for renderedCell in shownCells where renderedCell.placement.cell.isHeader {
             context.fill(renderedCell.view.frame)
         }
 
@@ -604,7 +886,7 @@ private final class AgentTableGridView: UIView {
             let lineWidth = AgentRichMessageMetrics.tableBorderWidth
             context.setStrokeColor(AgentTableColors.border.cgColor)
             context.setLineWidth(lineWidth)
-            for renderedCell in renderedCells {
+            for renderedCell in shownCells {
                 let frame = renderedCell.view.frame
                 if frame.minX > 0 {
                     context.move(to: CGPoint(x: frame.minX, y: frame.minY))
@@ -692,7 +974,7 @@ private final class AgentTableGridView: UIView {
         }
 
         let columnOrigins = origins(for: columnWidths)
-        let rowOrigins = origins(for: rowHeights)
+        rowOrigins = origins(for: rowHeights)
         for renderedCell in renderedCells {
             let placement = renderedCell.placement
             guard columnOrigins.indices.contains(placement.column),
@@ -749,6 +1031,10 @@ private final class AgentTableGridView: UIView {
 
 @MainActor
 private final class AgentTableCellView: UIView {
+    /// The cell's text coming in, while it does
+    private(set) var textReveal: AgentTableTextReveal?
+    /// The text the cell shows, or brings in
+    private(set) var text = ""
     private let textView = AgentRichTextView()
     private let verticalAlignment: AgentMessageTableVerticalAlignment
 
@@ -788,6 +1074,7 @@ private final class AgentTableCellView: UIView {
         baseFont: UIFont,
         onURLTap: ((URL) -> Void)?
     ) {
+        textReveal = nil
         textView.configure(
             text: cell.text,
             textColor: textColor,
@@ -799,6 +1086,34 @@ private final class AgentTableCellView: UIView {
             alignment: cell.alignment,
             onURLTap: onURLTap
         )
+        text = textView.attributedText?.string ?? ""
+    }
+
+    /// Starts bringing in the text's characters past those of `startTimes`, which carry on as they were; returns how
+    /// many wait to come in
+    func beginReveal(keeping startTimes: [CFTimeInterval]) -> Int {
+        let reveal = AgentTableTextReveal(textView: textView, keeping: startTimes)
+        guard !reveal.isFinished else {
+            reveal.finish()
+            return 0
+        }
+        textReveal = reveal
+        return reveal.waitingCount
+    }
+
+    /// Shows the text's characters as far as they have come in by `time`; `false` once the whole text shows
+    func updateReveal(at time: CFTimeInterval) -> Bool {
+        guard let textReveal else { return false }
+        textReveal.update(at: time)
+        guard textReveal.isFinished else { return true }
+        finishReveal()
+        return false
+    }
+
+    /// Shows the whole text at once
+    func finishReveal() {
+        textReveal?.finish()
+        textReveal = nil
     }
 
     func height(forWidth width: CGFloat) -> CGFloat {

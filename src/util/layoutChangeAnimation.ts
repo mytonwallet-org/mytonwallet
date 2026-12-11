@@ -41,7 +41,7 @@ export function animateContentShift(element: HTMLElement, scrollContainerSelecto
 }
 
 // The element has already moved to its new position, and it starts `x` and `y` pixels away from it
-export function animateShift(element: HTMLElement, x: number, y: number, duration?: number) {
+export function animateShift(element: HTMLElement, x: number, y: number, duration?: number, easing?: string) {
   if (getIsAnimationDisabled()) return;
 
   element.animate([
@@ -49,6 +49,7 @@ export function animateShift(element: HTMLElement, x: number, y: number, duratio
     { transform: 'none' },
   ], {
     ...getTiming(element, duration),
+    ...(easing && { easing }),
     // A shift that starts while another one runs continues from where the element is, without a jump
     composite: 'add',
     // Chrome may start a composited animation slightly after the frame it was made in, so the element holds its old

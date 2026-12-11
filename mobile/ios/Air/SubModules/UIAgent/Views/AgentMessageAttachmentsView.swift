@@ -639,6 +639,8 @@ final class AgentPendingAttachmentsView: UIView {
     private static let removeSize: CGFloat = 22
 
     var onRemove: ((String) -> Void)?
+    /// Called by a tap on a thumbnail, with its attachment's id
+    var onOpen: ((String) -> Void)?
     private var items: [(id: String, view: UIView, imageView: UIImageView, removeButton: UIButton)] = []
 
     func configure(attachments: [AgentSupportAttachment]) {
@@ -651,6 +653,9 @@ final class AgentPendingAttachmentsView: UIView {
             view.clipsToBounds = true
             let imageView = UIImageView()
             imageView.contentMode = .scaleAspectFill
+            // The media viewer flies from the picture with its corners
+            imageView.layer.cornerRadius = Self.cornerRadius
+            imageView.layer.cornerCurve = .continuous
             imageView.clipsToBounds = true
             view.addSubview(imageView)
             if attachment.kind == .video {
@@ -664,6 +669,13 @@ final class AgentPendingAttachmentsView: UIView {
                 play.frame = CGRect(x: 0, y: 0, width: Self.itemSize, height: Self.itemSize)
                 view.addSubview(play)
             }
+            let id = attachment.id
+            let openButton = UIButton(type: .custom)
+            openButton.accessibilityLabel = lang(attachment.kind == .video ? "$agent_support_video" : "Picture")
+            openButton.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            openButton.frame = CGRect(x: 0, y: 0, width: Self.itemSize, height: Self.itemSize)
+            openButton.addAction(UIAction { [weak self] _ in self?.onOpen?(id) }, for: .touchUpInside)
+            view.addSubview(openButton)
             let removeButton = UIButton(type: .system)
             removeButton.setImage(UIImage(
                 systemName: "xmark.circle.fill",
@@ -675,7 +687,6 @@ final class AgentPendingAttachmentsView: UIView {
             removeButton.layer.shadowRadius = 2
             removeButton.layer.shadowOffset = .zero
             removeButton.accessibilityLabel = lang("Remove")
-            let id = attachment.id
             removeButton.addAction(UIAction { [weak self] _ in self?.onRemove?(id) }, for: .touchUpInside)
             view.addSubview(removeButton)
             view.isAccessibilityElement = false
@@ -692,6 +703,11 @@ final class AgentPendingAttachmentsView: UIView {
             return (id: id, view: view, imageView: imageView, removeButton: removeButton)
         }
         setNeedsLayout()
+    }
+
+    /// The picture of the thumbnail of attachment `id`, which the media viewer opens from and closes into
+    func getImageView(id: String) -> UIImageView? {
+        items.first { $0.id == id }?.imageView
     }
 
     override func layoutSubviews() {

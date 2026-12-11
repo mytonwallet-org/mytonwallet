@@ -62,8 +62,11 @@ import { getAccountCache, getStakingCommonCache, updateAccountCache } from '../.
 import { getTokenByAddress, getTokenById } from '../../common/tokens';
 import { isKnownStakingPool } from '../../common/utils';
 import { MINUTE } from '../../constants';
+import { isBackendTransportEnabled } from '../../transport/config';
 import { STAKE_COMMENT, TON_GAS, UNSTAKE_COMMENT } from './constants';
 import { checkTransactionDraft, submitGasfullTransfer } from './transfer';
+
+import { getBackendTransportSdk } from '../../transport/BackendTransportSdk';
 
 const ETHENA_LOCK_READ_WINDOW = 10 * MINUTE;
 
@@ -769,6 +772,31 @@ function getLiquidStakingTimeRange(commonData: ApiStakingCommonData) {
   };
 }
 
+/**
+ * The staking states the backend transport sends, checked and completed as the legacy flow built them on the device:
+ * - A nominators pool the app does not know means a malicious backend (`fetchBackendStakingState`), so the whole update
+ *   is refused and the previous staking stays.
+ * - A jetton pool the app does not know is left out (`getStakingStates`).
+ * - The backend learns of a stake only once its records catch up, so the time of the last stake this device made holds
+ *   back the instant unstake as well (`buildLiquidState`).
+ */
+export function adaptTransportStakingStates(
+  accountId: string,
+  address: string,
+  states: ApiStakingState[],
+): ApiStakingState[] | undefined {
+  if (states.some((state) => state.type === 'nominators' && !isKnownStakingPool(state.pool))) {
+    return undefined;
+  }
+
+  const { stakedAt = 0 } = getAccountCache(accountId, address);
+  const isInstantUnstake = Date.now() - stakedAt > VALIDATION_PERIOD_MS && !getDevSettings().simulateLongUnstaking;
+
+  return states
+    .filter((state) => state.type !== 'jetton' || isKnownJettonStakingPool(state.pool, state.tokenAddress))
+    .map((state) => (state.type === 'liquid' && !isInstantUnstake ? { ...state, instantAvailable: 0n } : state));
+}
+
 export async function getBackendStakingState(accountId: string): Promise<ApiBackendStakingState> {
   const account = await fetchStoredChainAccount(accountId, 'ton');
   return fetchBackendStakingState(account.byChain.ton.address, account.type === 'view');
@@ -831,12 +859,15 @@ export async function submitUnstakeEthenaLocked(
   enclaveToken: string | undefined,
   state: ApiEthenaStakingState,
 ) {
+  const { network } = parseAccountId(accountId);
   const { address } = await fetchStoredWallet(accountId, 'ton');
+  // Derived rather than taken from the state, which the backend transport builds
+  const tsUsdeWalletAddress = await resolveTokenWalletAddress(network, address, TON_TSUSDE.tokenAddress);
 
   const result = await submitGasfullTransfer({
     accountId,
     enclaveToken,
-    toAddress: state.tsUsdeWalletAddress,
+    toAddress: tsUsdeWalletAddress,
     amount: TON_GAS.unstakeEthenaLocked,
     payload: TsUSDeWallet.transferTimelockedMessage({
       jettonAmount: state.unstakeRequestAmount,
@@ -865,6 +896,14 @@ export async function submitUnstakeEthenaLocked(
 }
 
 export async function getStakingCommonData(): Promise<ApiStakingCommonData> {
+  if (isBackendTransportEnabled()) {
+    const data = await getBackendTransportSdk('mainnet').ton.getCommonData();
+    return {
+      ...data,
+      jettonPools: data.jettonPools.filter(({ pool, token }) => isKnownJettonStakingPool(pool, token)),
+    };
+  }
+
   const tonClient = getTonClient('mainnet');
   const response = await callBackendGet<ApiStakingCommonResponse>('/staking/common');
   const knownJettonPools = response.jettonPools.filter(({ pool, token }) => isKnownJettonStakingPool(pool, token));

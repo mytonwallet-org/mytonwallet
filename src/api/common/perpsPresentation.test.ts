@@ -476,6 +476,24 @@ test('minimum amount covers both bridge and margin limits and distinguishes a mi
   })).toThrow(expect.objectContaining({ minimumReduction: '0.2' }));
 });
 
+test('a reduction whose order is worth less than the market minimum is refused', () => {
+  const position = normalizePerpsPosition('a', asset, raw);
+  const resolve = (amount: string) => resolvePerpsDraft({
+    ...params, position, draft: { ...params.draft, editing: true, amount },
+  });
+  // At 10x, releasing 1 USDC sells 0.0001 BTC: $10 at the $100,000 mark, but $9.55 at the $95,500 limit its build
+  // takes at the default 5% slippage. Releasing 1.1 USDC sells 0.00011 BTC, $10.505 at that limit.
+  expect(() => resolve('99.5')).toThrow('PerpsOrderTooSmall');
+  expect(() => resolve('99')).toThrow('PerpsOrderTooSmall');
+  expect(resolve('98.9').kind).toBe('reduce');
+  // The build sizes the order at the mid: 0.00011 BTC there, though 0.0001 BTC at a mark lagging at $110,000
+  const lagging = { ...asset, context: { ...asset.context, markPx: '110000', midPx: '100000' } };
+  expect(resolvePerpsDraft({
+    ...params, asset: lagging, position: normalizePerpsPosition('a', lagging, raw),
+    draft: { ...params.draft, editing: true, amount: '98.9' },
+  }).kind).toBe('reduce');
+});
+
 test('insufficient balance reports the incremental payment and only a known fee', () => {
   const quote = resolvePerpsDraft({
     ...params, position: normalizePerpsPosition('a', asset, raw),
@@ -852,17 +870,17 @@ describe('reviewed slippage', () => {
   });
 });
 
-test('an increase that clears the $10 order keeps its amount, and a small reduce keeps its amount', () => {
+test('an increase or a reduction that clears the $10 order keeps its amount', () => {
   const position = normalizePerpsPosition(params.accountId, asset, raw);
   const increase = resolvePerpsDraft({ ...params, position,
     draft: { ...params.draft, editing: true, amount: '101' } });
   const reduce = resolvePerpsDraft({ ...params, position,
-    draft: { ...params.draft, editing: true, amount: '99.5' } });
+    draft: { ...params.draft, editing: true, amount: '98.8' } });
   expect(increase.modify).toMatchObject({ depositAmount: '1.2', reduceOnly: false });
-  expect(reduce.modify).toMatchObject({ depositAmount: '0.5', reduceOnly: true });
+  expect(reduce.modify).toMatchObject({ depositAmount: '1.2', reduceOnly: true });
   expect(() => validatePerpsReviewedBuild(reduce, asset, {
     marketReferencePrice: '100010', action: {
-      orders: [{ a: 0, b: false, r: true, s: '0.00005', p: '95010', t: { limit: { tif: 'Ioc' } } }],
+      orders: [{ a: 0, b: false, r: true, s: '0.00012', p: '95010', t: { limit: { tif: 'Ioc' } } }],
     },
   })).not.toThrow();
 });

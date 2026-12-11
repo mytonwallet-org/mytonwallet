@@ -17,6 +17,7 @@ import useLang from '../../../../hooks/useLang';
 import useLastCallback from '../../../../hooks/useLastCallback';
 import useWalletOverview from './hooks/useWalletOverview';
 
+import OperationBanners from '../../../common/OperationBanners';
 import WalletPositions from '../../../futures/positions/WalletPositions';
 import TabList from '../../../ui/TabList';
 import Activities from './Activities';
@@ -110,6 +111,7 @@ function PortraitWalletOverview({
 
   return (
     <div className={styles.root}>
+      <OperationBanners />
       {AddonHeader && <AddonHeader />}
       <OverviewCell
         showAllIcon="showAll"

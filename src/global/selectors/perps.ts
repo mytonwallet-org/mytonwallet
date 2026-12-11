@@ -1,25 +1,39 @@
 import type {
   ApiBaseCurrency,
+  ApiFuturesActivity,
   ApiPerpsAccountPosition,
+  ApiPerpsFill,
   ApiPerpsFundingSource,
   ApiPerpsListedAsset,
   ApiPerpsMarketAsset,
   ApiPerpsOperation,
   ApiPerpsOperationKind,
-  ApiPriceHistoryPeriod,
 } from '../../api/types';
 import type {
-  Account, GlobalState, PerpsAccountSnapshot, PerpsChartState, PerpsCurrency, PerpsHistoryState, PerpsTradeState,
+  Account,
+  GlobalState,
+  PerpsAccountSnapshot,
+  PerpsChartState,
+  PerpsCurrency,
+  PerpsHistoryState,
+  PerpsOpenedTrade,
+  PerpsTradeState,
 } from '../types';
 
 import { IS_PERPS_SUPPORTED } from '../../config';
 import { Big } from '../../lib/big.js';
-import { DAY, MINUTE, SECOND } from '../../util/dateFormat';
+import { getIsActivityPendingForUser } from '../../util/activities';
+import { MINUTE, SECOND } from '../../util/dateFormat';
 import { buildCollectionByKey } from '../../util/iteratees';
 import memoize from '../../util/memoize';
 import { getPerpsBalanceFundingRequirements } from '../../api/common/perpsPresentation';
 import {
-  getIsPerpsAccountDisabled, isPerpsNumber, isPerpsTradeFilled, PERPS_ONBOARDING_BANNER_ID,
+  buildFuturesActivityFill,
+  findPerpsOperationFill,
+  getIsPerpsAccountDisabled,
+  getPerpsUncertainStep,
+  isPerpsNumber,
+  PERPS_ONBOARDING_BANNER_ID,
 } from '../helpers/perps';
 import {
   selectAccountState,
@@ -33,6 +47,7 @@ import {
   selectNetworkAccounts,
   selectOpenSection,
 } from './accounts';
+import { resolveReplacedActivityId } from './activities';
 import { selectDeveloperSettingsOverrides } from './settings';
 
 const PERPS_OPERATION_PENDING = 'PerpsOperationPending';
@@ -60,6 +75,18 @@ export function selectIsFuturesEnabled(global: GlobalState) {
   return IS_PERPS_SUPPORTED && global.isFuturesEnabled === true;
 }
 
+export function selectIsFuturesTabActive(global: GlobalState) {
+  return Boolean(global.isFuturesOpen && !global.perps.navigation.isOpenedFromWallet);
+}
+
+/**
+ * Whether Futures is known to be off: this build has none, or the backend config says so. Until the config arrives
+ * a build with Futures does not know, and its wallet lists a perps operation as its row meanwhile.
+ */
+export function selectIsFuturesDisabled(global: GlobalState) {
+  return !IS_PERPS_SUPPORTED || global.isFuturesEnabled === false;
+}
+
 export function selectCanReadPerps(global: GlobalState) {
   return selectIsFuturesEnabled(global)
     && selectCurrentNetwork(global) === 'mainnet'
@@ -84,6 +111,10 @@ export function selectPerpsRegionBlockReason(global: GlobalState, kind?: ApiPerp
   if (access === 'close_only' && kind !== 'close' && kind !== 'reduce') return PERPS_REGION_CLOSE_ONLY;
 
   return undefined;
+}
+
+export function getIsPerpsRegionReason(reason?: string) {
+  return reason === PERPS_REGION_CLOSE_ONLY || reason === PERPS_REGION_RESTRICTED;
 }
 
 /** The reason is fixed by switching to another wallet, so the screen explains it even to a viewed wallet */
@@ -114,6 +145,10 @@ export function selectCurrentAccountPerps(global: GlobalState) {
   return selectCurrentAccountState(global)?.perps;
 }
 
+export function selectAccountPerps(global: GlobalState, accountId: string) {
+  return selectAccountState(global, accountId)?.perps;
+}
+
 const selectPerpsMarketAssetsByIdMemoized = memoize((assets: ApiPerpsMarketAsset[]) => {
   return buildCollectionByKey(assets, 'id');
 });
@@ -137,6 +172,43 @@ export function selectPerpsMarketAssetsByName(global: GlobalState) {
 
 export function selectPerpsMarketAsset(global: GlobalState, assetId: string): ApiPerpsMarketAsset | undefined {
   return selectPerpsMarketAssetsById(global)?.[assetId];
+}
+
+const buildFuturesRowTrade = memoize((
+  activity: ApiFuturesActivity,
+  asset: ApiPerpsMarketAsset | undefined,
+  fills: ApiPerpsFill[] | undefined,
+): PerpsOpenedTrade | undefined => {
+  const { operation } = activity;
+  if (!operation) return undefined;
+
+  const fill = findPerpsOperationFill(operation, fills, undefined, asset?.name)
+    ?? buildFuturesActivityFill(activity, asset);
+
+  return fill && { fill, isPending: getIsActivityPendingForUser(activity) };
+});
+
+/**
+ * The trade whose receipt is open, and whether its operation is still under way. A row of the wallet feed is read as
+ * it is now: the backend settles a row that another device sent, which no operation of this app follows, and a local
+ * row gives way to the backend row of its operation.
+ */
+export function selectPerpsOpenedTrade(global: GlobalState): PerpsOpenedTrade | undefined {
+  const openedActivity = global.perps.openedActivity;
+  if (!openedActivity || 'fill' in openedActivity) return openedActivity;
+
+  const activities = selectCurrentAccountState(global)?.activities;
+  const activity = activities?.byId[resolveReplacedActivityId(activities, openedActivity.walletActivityId)];
+
+  return activity?.kind === 'perps' ? selectFuturesRowTrade(global, activity) : undefined;
+}
+
+/** The trade of a perps row of the wallet feed: the one the Futures history has loaded, or what the row knows of it */
+export function selectFuturesRowTrade(global: GlobalState, activity: ApiFuturesActivity) {
+  const assetId = activity.operation?.assetId;
+  const asset = assetId ? selectPerpsMarketAsset(global, assetId) : undefined;
+
+  return buildFuturesRowTrade(activity, asset, selectCurrentAccountPerps(global)?.history?.fills);
 }
 
 /** The description of the market. The catalogue may leave it out, and the market detail brings it then. */
@@ -212,32 +284,18 @@ export function selectPerpsOperations(global: GlobalState) {
 }
 
 export function selectPerpsToastFeedback(global: GlobalState) {
-  const { feedback } = global.perps;
-  if (!feedback || feedback.accountId !== selectCurrentAccountId(global)
-    || (feedback.phase === 'failed' && selectOpenSection(global) === 'futures')) return undefined;
+  const { feedback, trade } = global.perps;
+  const isOtherAccount = feedback?.accountId !== selectCurrentAccountId(global);
+  if (!feedback || isOtherAccount || trade?.operationId === feedback.operationId) return undefined;
 
   const account = selectCurrentAccountState(global);
   const operation = account?.perpsOperations?.[feedback.operationId];
-  return operation && operation.kind !== 'withdraw' && operation.kind !== 'leverage'
-    && account?.perpsReceipts?.[feedback.operationId]?.quote ? feedback : undefined;
-}
+  if (!operation || operation.kind === 'leverage') return undefined;
+  // On Futures a failure is told by its banner, while a step whose outcome is unknown gets the toast as well
+  if (feedback.phase === 'failed' && selectOpenSection(global) === 'futures'
+    && !getPerpsUncertainStep(operation, account?.operations)) return undefined;
 
-/** The newest visible operation, shared by the home screen and the current Futures screen */
-export function selectPerpsBannerOperation(global: GlobalState): ApiPerpsOperation | undefined {
-  if (selectPerpsToastFeedback(global)) return undefined;
-
-  const { hiddenOperationStates } = global.perps;
-
-  return selectPerpsOperations(global)?.find((operation) => {
-    const { id, state, kind, createdAt } = operation;
-    if (hiddenOperationStates?.[id] === state) return false;
-    if (global.perps.awaitingPositionId === id || isPerpsOperationBlocking(operation)) return true;
-
-    // A finished withdrawal, payout or failure shows its result for a day, unless the user closes it earlier
-    const isPayout = kind === 'withdraw' || (isPerpsTradeFilled(operation) && operation.withdrawalAmount !== undefined);
-    const isFailure = state === 'failed' || (state === 'completed' && Boolean(operation.error));
-    return (isPayout || isFailure) && Date.now() - createdAt < DAY;
-  });
+  return operation.kind === 'withdraw' || account?.perpsReceipts?.[feedback.operationId]?.quote ? feedback : undefined;
 }
 
 /** A pending operation leaves the trade buttons enabled, so that a tap opens the status of that operation */
@@ -346,12 +404,13 @@ const isPerpsBalanceEnough = memoize((
 
 /**
  * Until the user picks a source, an open pays from the Futures Balance when it covers the order, and from the wallet
- * otherwise. Returns the source the trade should switch to, or `undefined` when it keeps its own.
+ * otherwise, with the token the form picked. Returns the source the trade should switch to, or `undefined` when it
+ * keeps its own.
  */
 export function selectPerpsAutomaticFundingSource(
   global: GlobalState, trade: PerpsTradeState,
 ): ApiPerpsFundingSource | undefined {
-  if (trade.kind !== 'open' || trade.hasSelectedFundingSource || trade.depositTokenId) return undefined;
+  if (trade.kind !== 'open' || trade.hasSelectedFundingSource) return undefined;
 
   const source = selectIsPerpsBalanceEnough(global, trade.assetId, trade.leverage, trade.amount) ? 'balance' : 'bridge';
   return source === (trade.fundingSource ?? 'bridge') ? undefined : source;
@@ -365,30 +424,6 @@ export function selectIsPerpsBalanceEnough(global: GlobalState, assetId: string,
   return Boolean(asset && isPerpsNumber(minimum) && isPerpsBalanceEnough(
     asset, balances?.[asset.dex], leverage, minimum, amount,
   ));
-}
-
-export function selectPerpsListedAsset(global: GlobalState, assetId: string) {
-  return global.perpsAssets?.byId[assetId];
-}
-
-export function selectPerpsAssetDetail(
-  global: GlobalState,
-  accountId: string | undefined,
-  assetId: string | undefined,
-) {
-  if (!accountId || !assetId) return undefined;
-
-  return global.byAccountId[accountId]?.perpsAssetDetailById?.[assetId];
-}
-
-export function selectPerpsAssetChart(
-  global: GlobalState,
-  assetId: string | undefined,
-  period: ApiPriceHistoryPeriod,
-) {
-  if (!assetId) return undefined;
-
-  return global.perpsAssetChart?.byAssetId[assetId]?.[period];
 }
 
 function isFresh(maxAge: number, fetchedAt?: number) {

@@ -1,6 +1,6 @@
 import { parseJsonWithBigInts } from '@solana/rpc-spec-types';
 
-import { BRILLIANT_API_BASE_URL, HYPERLIQUID_INFO_URL } from '../../config';
+import { APP_ENV, BRILLIANT_API_BASE_URL, HYPERLIQUID_INFO_URL, IS_STAGING } from '../../config';
 import { Big } from '../../lib/big.js';
 import { mergeAbortSignalsWithTimeout } from '../../util/abortSignal';
 import { fetchJson, handleFetchErrors } from '../../util/fetch';
@@ -10,6 +10,11 @@ import { getBackendHeaders } from './backend';
 const NODE_INFO_TYPES = new Set<unknown>([
   'clearinghouseState', 'spotClearinghouseState', 'meta', 'userAbstraction', 'frontendOpenOrders',
 ]);
+/**
+ * Wallet history the backend serves from hl-data. Only the staging backend has the route; the production one still
+ * refuses these types with 422, so only staging and development builds ask the backend for them.
+ */
+const BACKEND_HISTORY_TYPES = new Set<unknown>(IS_STAGING || APP_ENV === 'development' ? ['userFills'] : []);
 const HYPERLIQUID_INFO_TIMEOUT_MS = 10_000;
 
 /** `POST /info`. The body `type` selects the read; the payload is whatever Hyperliquid returns. */
@@ -17,13 +22,15 @@ export async function postHyperliquidInfo(body: Record<string, unknown>, source?
   const init = {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   };
-  const isNodeRead = !source && NODE_INFO_TYPES.has(body.type);
-  if (isNodeRead) {
+  const isHistoryRead = !source && BACKEND_HISTORY_TYPES.has(body.type);
+  const isBackendRead = isHistoryRead || (!source && NODE_INFO_TYPES.has(body.type));
+  if (isBackendRead) {
     const backendInit = { ...init, headers: { ...init.headers, ...getBackendHeaders() } };
     const { signal, cleanup } = mergeAbortSignalsWithTimeout(HYPERLIQUID_INFO_TIMEOUT_MS);
     try {
       const response = await fetch(`${BRILLIANT_API_BASE_URL}/hyperliquid/info`, { ...backendInit, signal });
-      if (response.status !== 503) {
+      // A 503 is the backend's signal to read the public API. For history so is a 422 from a backend without its route.
+      if (response.status !== 503 && !(isHistoryRead && response.status === 422)) {
         await handleFetchErrors(response);
         if (body.type === 'frontendOpenOrders') return parseJsonWithBigInts(await response.text());
         return await response.json() as unknown;
@@ -38,7 +45,7 @@ export async function postHyperliquidInfo(body: Record<string, unknown>, source?
     }
   }
 
-  const options = { timeouts: HYPERLIQUID_INFO_TIMEOUT_MS, ...(isNodeRead && { retries: 1 }) };
+  const options = { timeouts: HYPERLIQUID_INFO_TIMEOUT_MS, ...(isBackendRead && { retries: 1 }) };
   if (body.type === 'frontendOpenOrders') {
     const text = await fetchJson(HYPERLIQUID_INFO_URL, undefined, init, { ...options, shouldReturnText: true });
     return parseJsonWithBigInts(text);

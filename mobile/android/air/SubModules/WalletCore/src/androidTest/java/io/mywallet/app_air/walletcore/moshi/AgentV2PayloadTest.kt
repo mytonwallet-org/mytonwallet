@@ -3,6 +3,7 @@ package io.mywallet.app_air.walletcore.moshi
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2AssetRef
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2EntryPoint
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2FollowUpReference
+import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2FuturesTrade
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2SupportRequestSource
 import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
 import org.json.JSONArray
@@ -13,6 +14,25 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class AgentV2PayloadTest {
+    @Test
+    fun futuresFormReadsTheAccountAndPrefillReturnedByTheWalletSession() {
+        val adapter = MoshiBuilder.build().adapter(AgentV2FuturesTrade::class.java)
+        val trade = adapter.fromJson(
+            """{"kind":"open","accountId":"2-mainnet","assetId":"hyperliquid:hl:ETH","side":"short","collateralUsdc":"12.50","leverage":3}"""
+        )
+        assertEquals(
+            AgentV2FuturesTrade(
+                "open",
+                "2-mainnet",
+                "hyperliquid:hl:ETH",
+                MApiPerpsSide.SHORT,
+                "12.50",
+                3
+            ),
+            trade
+        )
+    }
+
     @Test
     fun commandsPreserveEntryPointsAndOmitAbsentFields() {
         val entryPoints = listOf(

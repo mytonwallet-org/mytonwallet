@@ -556,7 +556,6 @@ extension SwapVC: TokenSelectionVCDelegate {
             swapTokenSelectionVC = TokenSelectionVC(
                 forceAvailable: swapModel.input.sellingToken?.tokenId,
                 disabledTokenId: tradeModel?.token.tokenId,
-                otherSymbolOrMinterAddress: nil,
                 showOnlyMyAssets: tradeModel != nil,
                 myAssetsDisplayMode: .swap,
                 title: lang(tradeModel == nil ? "You Sell" : "Pay With"),
@@ -573,7 +572,6 @@ extension SwapVC: TokenSelectionVCDelegate {
                 extraWalletTokenIds: ApiChain.allCases
                     .filter(\.isOnchainSwapSupported)
                     .map(\.nativeToken.tokenId),
-                otherSymbolOrMinterAddress: nil,
                 myAssetsDisplayMode: .swap,
                 title: lang(tradeModel == nil ? "You Buy" : "You Receive"),
                 delegate: self,

@@ -93,6 +93,7 @@ import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import io.mywallet.app_air.walletcore.moshi.MApiTransaction
 import io.mywallet.app_air.walletcore.stores.AccountStore
 import io.mywallet.app_air.walletcore.stores.ConfigStore
+import io.mywallet.app_air.walletcore.stores.RestrictedFeature
 import io.mywallet.app_air.walletcore.stores.TokenStore
 import java.lang.ref.WeakReference
 import kotlinx.coroutines.launch
@@ -130,7 +131,8 @@ class SendVC(
 
     private val isOffRampAllowed: Boolean
         get() {
-            return activeAccount?.supportsBuyWithCard == true && ConfigStore.isLimited != true
+            return activeAccount?.supportsBuyWithCard == true &&
+                !ConfigStore.isRestricted(RestrictedFeature.OFF_RAMP)
         }
 
     private val supportsCommentEncryption: Boolean

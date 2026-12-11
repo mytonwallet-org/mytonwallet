@@ -25,7 +25,7 @@ export async function settlePullRequest({
   for (let attempt = 1; attempt <= HEAD_CHECK_ATTEMPTS; attempt += 1) {
     try {
       const { data: current } = await github.rest.pulls.get({ ...context.repo, pull_number: pullRequest.number });
-      isCurrent = current.head.sha === pullRequest.head.sha;
+      isCurrent = current.state === 'open' && current.head.sha === pullRequest.head.sha;
       break;
     } catch (err) {
       if (attempt === HEAD_CHECK_ATTEMPTS) {
@@ -34,7 +34,7 @@ export async function settlePullRequest({
     }
   }
   if (!isCurrent) {
-    core.notice('The pull request head moved; skipping the heavy jobs');
+    core.notice('The pull request head moved or the pull request was closed; skipping the heavy jobs');
   }
   return isCurrent;
 }

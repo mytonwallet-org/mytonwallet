@@ -1,8 +1,8 @@
-import React, { memo, useEffect, useLayoutEffect, useRef } from '../../lib/teact/teact';
-import { getActions, withGlobal } from '../../global';
+import React, { memo, requestAfterRender, useEffect, useLayoutEffect, useRef } from '../../lib/teact/teact';
+import { getActions, getGlobal, withGlobal } from '../../global';
 
 import type { ApiStakingState } from '../../api/types';
-import type { Theme } from '../../global/types';
+import type { NavigationTab, Theme } from '../../global/types';
 
 import { IS_EXPLORER } from '../../config';
 import { requestForcedReflow } from '../../lib/fasterdom/fasterdom';
@@ -20,12 +20,14 @@ import {
   selectIsOffRampAllowed,
   selectIsStakingDisabled,
   selectIsSwapDisabled,
+  selectOpenSection,
 } from '../../global/selectors';
 import { useAccentColor } from '../../util/accentColor';
 import { getIsAccountContentTransitionActive } from '../../util/accountContentTransition';
 import buildClassName from '../../util/buildClassName';
 import { animateContentShift } from '../../util/layoutChangeAnimation';
 import { getStakingStateStatus } from '../../util/staking';
+import { isAddonTab } from '../../addons';
 import { getIsMainActive } from './helpers/getIsMainActive';
 import { openStaking } from './helpers/openStaking';
 import { getScrollableContainer, getScrollContainerClosestSelector } from './helpers/scrollableContainer';
@@ -139,6 +141,8 @@ function Main({
   const landscapeContainerRef = useRef<HTMLDivElement>();
   const navBarAndWalletListRef = useRef<HTMLDivElement>();
   const sidebarRef = useRef<HTMLDivElement>();
+  const agentReselectRef = useRef<NoneToVoidFunction>();
+  const newsReselectRef = useRef<NoneToVoidFunction>();
 
   const [isFocused, markIsFocused, unmarkIsFocused] = useFlag(!isBackgroundModeActive());
 
@@ -184,6 +188,28 @@ function Main({
 
   const appTheme = useAppTheme(theme);
   useAccentColor(isPortrait ? portraitContainerRef : landscapeContainerRef, appTheme, accentColorIndex);
+
+  const handleTabReselect = useLastCallback((tab: NavigationTab) => {
+    if (tab === 'agent') {
+      agentReselectRef.current?.();
+      return;
+    }
+    if (tab === 'news') {
+      newsReselectRef.current?.();
+      return;
+    }
+
+    // A detail view hides the main screen with `display: none` (see `Transition.scss`).
+    // The browser ignores scroll requests until that screen is visible again.
+    requestAfterRender(() => {
+      if ((isAddonTab(tab) ? 'addon' : tab) !== (selectOpenSection(getGlobal()) ?? 'wallet')) return;
+
+      requestForcedReflow(() => {
+        accountContentRef.current?.querySelector(`[data-landscape-scroll-tab="${tab}"]`)
+          ?.scrollTo({ top: 0, behavior: 'instant' });
+      });
+    });
+  });
 
   const handleBannersHeightChange = useLastCallback((prevHeight: number, nextHeight: number) => {
     // An account switch replaces the content under a crossfade, so there is nothing to shift
@@ -318,7 +344,7 @@ function Main({
 
           <div ref={navBarAndWalletListRef} inert={isAccountInert}>
             <div ref={accountNavRef} className={styles.accountRegion}>
-              <LandscapeNavBar />
+              <LandscapeNavBar onTabReselect={handleTabReselect} />
             </div>
             <div ref={accountListRef} className={styles.accountRegion}>
               <WalletList />
@@ -338,7 +364,13 @@ function Main({
           >
             {isWalletOpening
               ? <MainContentSkeleton isViewMode />
-              : <LandscapeLayout onStakedTokenClick={openStaking} />}
+              : (
+                <LandscapeLayout
+                  agentReselectRef={agentReselectRef}
+                  newsReselectRef={newsReselectRef}
+                  onStakedTokenClick={openStaking}
+                />
+              )}
           </div>
           <HomeToolbar />
         </div>

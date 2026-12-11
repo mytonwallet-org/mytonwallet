@@ -8,6 +8,7 @@ import {
   buildPerpsActivityItems,
   buildPositionActivityItems,
   buildPositionChartAnnotations,
+  getPerpsFillInvested,
   mergeAccountFills,
   readActivityLeverage,
 } from './perpsActivity';
@@ -243,5 +244,29 @@ describe('buildPerpsActivityItems', () => {
 
     expect(buildPerpsActivityItems(fills, assetsByName).map(({ key }) => key)).toEqual(['btc']);
     expect(buildPerpsActivityItems(fills)).toHaveLength(2);
+  });
+});
+
+describe('getPerpsFillInvested', () => {
+  it.each([
+    [
+      'the collateral an increase added',
+      { eventKind: 'increased', collateralBefore: '50', collateralAfter: '80' },
+      '30',
+    ],
+    ['the whole collateral of an open', { eventKind: 'opened', collateralAfter: '25' }, '25'],
+    [
+      'nothing for an increase without the collateral before',
+      { eventKind: 'increased', collateralAfter: '80' },
+      undefined,
+    ],
+    ['nothing without the collateral after', { eventKind: 'increased', collateralBefore: '50' }, undefined],
+    [
+      'nothing when no collateral was added',
+      { eventKind: 'increased', collateralBefore: '50', collateralAfter: '50' },
+      undefined,
+    ],
+  ])('reads %s', (_, collateral, expected) => {
+    expect(getPerpsFillInvested({ coin: 'BTC', time: 1, ...collateral } as ApiPerpsFill)).toBe(expected);
   });
 });

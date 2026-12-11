@@ -79,11 +79,10 @@ struct SwapEstimatePipelineTests {
 
     @Test
     @MainActor
-    func `TON on chain swaps allow buy amount input when pair allows reverse`() {
+    func `TON on chain swaps allow buy amount input`() {
         let mode = resolveBuyAmountInputMode(
             swapType: .onChain,
-            sellingChain: .ton,
-            isReverseProhibited: false
+            sellingChain: .ton
         )
 
         #expect(mode == .enabled)
@@ -91,35 +90,10 @@ struct SwapEstimatePipelineTests {
 
     @Test
     @MainActor
-    func `TON on chain swaps do not map unknown pair state to disabled UI`() {
+    func `Solana on chain swaps disable buy amount input`() {
         let mode = resolveBuyAmountInputMode(
             swapType: .onChain,
-            sellingChain: .ton,
-            isReverseProhibited: nil
-        )
-
-        #expect(mode == .enabled)
-    }
-
-    @Test
-    @MainActor
-    func `TON on chain swaps disable buy amount when pair prohibits reverse`() {
-        let mode = resolveBuyAmountInputMode(
-            swapType: .onChain,
-            sellingChain: .ton,
-            isReverseProhibited: true
-        )
-
-        #expect(mode == .disabled)
-    }
-
-    @Test
-    @MainActor
-    func `Solana on chain swaps disable buy amount input even when pair allows reverse`() {
-        let mode = resolveBuyAmountInputMode(
-            swapType: .onChain,
-            sellingChain: .solana,
-            isReverseProhibited: false
+            sellingChain: .solana
         )
 
         #expect(mode == .disabled)
@@ -149,9 +123,9 @@ struct SwapEstimatePipelineTests {
 
     @Test
     @MainActor
-    func `pair resolver rejects external to external without loading pairs`() async throws {
+    func `pair resolver rejects external to external without loading pairs`() {
         let resolver = SwapPairResolver()
-        let resolution = try await resolver.resolve(
+        let resolution = resolver.resolve(
             selling: token(tokenId: "ethereum-eth", symbol: "ETH", chain: .ethereum),
             buying: token(tokenId: "solana-sol", symbol: "SOL", chain: .solana),
             accountChains: [.ton]
@@ -751,6 +725,46 @@ struct SwapEstimatePipelineTests {
             swapEstimate: quote,
             account: account
         ) == nil)
+    }
+
+    @Test
+    func `max of a gasless deposit shows and leaves the fee cap the SDK reserves`() async throws {
+        let usdt = ApiToken.TON_USDT
+        let account = SwapAccountSnapshot(
+            account: MAccount(
+                id: "test-mainnet",
+                title: nil,
+                type: .mnemonic,
+                byChain: [.ton: AccountChain(address: "ton-address")]
+            ),
+            balances: [usdt.tokenId: 20_000_000]
+        )
+        var requestedOptions: [ApiGaslessCexDepositOptions] = []
+        let engine = CrosschainSwapEstimateEngine(fetchGaslessDepositEstimate: { _, options in
+            requestedOptions.append(options)
+            return try JSONDecoder().decode(
+                ApiGaslessCexDepositEstimate.self,
+                from: Data(#"{"status":"available","amount":"bigint:150000","feeCap":"bigint:180000"}"#.utf8)
+            )
+        })
+
+        let quote = try await engine.enrich(
+            estimate: makeCexEstimate(fromAmount: 20, toAmount: 0.3),
+            selling: TokenAmount(20_000_000, usdt),
+            swapType: .crosschainFromWallet,
+            isMaxAmount: true,
+            account: account,
+            networkFee: MDouble("0.05"),
+            realNetworkFee: nil
+        )
+
+        // The relayer is asked about the whole 20 USDT and quotes 0.15 USDT, of which the SDK reserves 0.18 USDT
+        #expect(requestedOptions == [
+            ApiGaslessCexDepositOptions(accountId: "test-mainnet", amount: 20_000_000, tokenAddress: usdt.tokenAddress)
+        ])
+        #expect(quote.dieselStatus == .available)
+        #expect(quote.dieselFee?.bigintAmount(decimals: usdt.decimals) == 180_000)
+        #expect(quote.fromAmount.bigintAmount(decimals: usdt.decimals) == 19_820_000)
     }
 
     @Test

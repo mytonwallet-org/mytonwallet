@@ -77,6 +77,18 @@ export function formatCurrency(
   return addCurrency(formatted, currency);
 }
 
+/**
+ * An amount in a base currency, such as a balance or a payment but never a price, rounded half up to the fraction
+ * digits the currency gives amounts. An amount smaller than that step, such as $0.40, keeps its digits instead of zero.
+ */
+export function roundCurrencyAmount(value: number | string | Big, currency: ApiBaseCurrency) {
+  const { amountDecimals } = CURRENCIES[currency];
+  const amount = new Big(value);
+  if (amount.abs().lt(new Big(1).div(10 ** amountDecimals))) return { value: amount.toFixed() };
+
+  return { value: amount.round(amountDecimals, Big.roundHalfUp).toFixed(), fractionDigits: amountDecimals };
+}
+
 export function formatCurrencyExtended(
   value: number | string, currency: string, noSign = false, fractionDigits?: number, isZeroNegative?: boolean,
 ) {

@@ -22,11 +22,14 @@ export const GRID_MAX_ITEMS = 6 * 2;
 interface OwnProps {
   section: MarketSection;
   showAllLabel?: string;
+  isStale?: boolean;
   onTokenClick: (tokenId: string) => void;
   onShowAllClick: (sectionId: string) => void;
 }
 
-function Section({ section, showAllLabel, onTokenClick, onShowAllClick }: OwnProps) {
+function Section({
+  section, showAllLabel, isStale, onTokenClick, onShowAllClick,
+}: OwnProps) {
   const { id, title, layout, visibleLimit, hasMore, tokens } = section;
 
   const lang = useLang();
@@ -51,7 +54,7 @@ function Section({ section, showAllLabel, onTokenClick, onShowAllClick }: OwnPro
         return (
           <div ref={moversRef} className={buildClassName(styles.movers, 'no-swipe')}>
             {visibleTokens.map((token) => (
-              <MoverCard key={token.tokenId} token={token} onClick={onTokenClick} />
+              <MoverCard key={token.tokenId} token={token} isStale={isStale} onClick={onTokenClick} />
             ))}
           </div>
         );
@@ -59,7 +62,7 @@ function Section({ section, showAllLabel, onTokenClick, onShowAllClick }: OwnPro
         return (
           <div className={buildClassName(styles.card, styles.grid)}>
             {visibleTokens.map((token) => (
-              <GridItem key={token.tokenId} token={token} onClick={onTokenClick} />
+              <GridItem key={token.tokenId} token={token} isStale={isStale} onClick={onTokenClick} />
             ))}
           </div>
         );
@@ -67,7 +70,7 @@ function Section({ section, showAllLabel, onTokenClick, onShowAllClick }: OwnPro
         return (
           <div className={buildClassName(styles.card, styles.rows)}>
             {visibleTokens.map((token) => (
-              <TokenRow key={token.tokenId} token={token} onClick={onTokenClick} />
+              <TokenRow key={token.tokenId} token={token} isStale={isStale} onClick={onTokenClick} />
             ))}
           </div>
         );

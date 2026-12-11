@@ -2,20 +2,24 @@ import React, { memo, useEffect, useMemo, useState } from '../../lib/teact/teact
 import { getActions, withGlobal } from '../../global';
 
 import type { ApiNft } from '../../api/types';
-import type { GlobalState, SavedAddress } from '../../global/types';
+import type { Account, GlobalState, SavedAddress } from '../../global/types';
+import type { ConfirmationAsset } from '../common/helpers/confirmationHeader';
 import { DomainLinkingState } from '../../global/types';
 
 import { TONCOIN } from '../../config';
 import {
   selectCurrentAccount,
+  selectCurrentAccountId,
   selectCurrentAccountState,
   selectCurrentToncoinBalance,
+  selectNetworkAccounts,
   selectTonDnsLinkedAddress,
 } from '../../global/selectors';
 import { getDoesUsePinPad } from '../../util/biometrics';
 import buildClassName from '../../util/buildClassName';
 import { isValidAddressOrDomain } from '../../util/isValidAddress';
 import resolveSlideTransitionName from '../../util/resolveSlideTransitionName';
+import { getTransferRecipient } from '../common/helpers/confirmationHeader';
 
 import useInterval from '../../hooks/useInterval';
 import useLang from '../../hooks/useLang';
@@ -23,8 +27,8 @@ import useLastCallback from '../../hooks/useLastCallback';
 import useModalTransitionKeys from '../../hooks/useModalTransitionKeys';
 import useSyncEffectWithPrevDeps from '../../hooks/useSyncEffectWithPrevDeps';
 
+import ConfirmationHeader from '../common/ConfirmationHeader';
 import MfaConfirm from '../common/MfaConfirm';
-import TransactionBanner from '../common/TransactionBanner';
 import LedgerConfirmOperation from '../ledger/LedgerConfirmOperation';
 import LedgerConnect from '../ledger/LedgerConnect';
 import NftInfo from '../transfer/NftInfo';
@@ -47,6 +51,8 @@ interface StateProps {
   savedAddresses?: SavedAddress[];
   currentTonAddress?: string;
   currentLinkedWalletAddress?: string;
+  currentAccountId?: string;
+  accounts?: Record<string, Account>;
 }
 
 function LinkingDomainModal({
@@ -68,6 +74,8 @@ function LinkingDomainModal({
   savedAddresses,
   currentTonAddress,
   currentLinkedWalletAddress,
+  currentAccountId,
+  accounts,
 }: StateProps) {
   const {
     startDomainLinking,
@@ -85,6 +93,18 @@ function LinkingDomainModal({
   const isOpen = state !== DomainLinkingState.None && !isMediaViewerOpen;
   const { renderingKey, nextKey } = useModalTransitionKeys(state ?? 0, isOpen);
   const domainNft = address ? byAddress?.[address] : undefined;
+  const domainAssets = useMemo((): ConfirmationAsset[] => [{
+    type: 'nft', name: domainNft?.name ?? lang('Domain'), thumbnail: domainNft?.thumbnail,
+  }], [domainNft, lang]);
+  const linkedWalletAddress = resolvedWalletAddress || walletAddress;
+  const recipient = useMemo(() => (isUnlinking ? undefined : getTransferRecipient({
+    address: linkedWalletAddress,
+    addressName: walletAddressName,
+    chain: 'ton',
+    currentAccountId: currentAccountId!,
+    accounts,
+    savedAddresses,
+  })), [accounts, currentAccountId, isUnlinking, linkedWalletAddress, savedAddresses, walletAddressName]);
   const isInsufficientBalance = realFee ? tonBalance < realFee : undefined;
   const feeTerms = useMemo(() => (realFee ? { native: realFee } : undefined), [realFee]);
   const modalTitle = isUnlinking
@@ -123,9 +143,10 @@ function LinkingDomainModal({
   }, [domainNft, isOpen]);
 
   const handleAuthorize = useLastCallback((enclaveToken: string) => {
-    if (canSubmit) {
-      submitDomainLinking({ enclaveToken });
-    }
+    if (!canSubmit) return false;
+
+    submitDomainLinking({ enclaveToken });
+    return undefined;
   });
 
   const handleHardwareSubmit = useLastCallback(() => {
@@ -204,10 +225,10 @@ function LinkingDomainModal({
           onCancel={cancelDomainLinking}
           onUpdate={clearDomainLinkingError}
         >
-          <TransactionBanner
-            imageUrl={domainNft?.thumbnail}
-            text={domainNft?.name ?? '1 domain'}
-            className={!getDoesUsePinPad() ? styles.transactionBanner : undefined}
+          <ConfirmationHeader
+            assets={domainAssets}
+            subtitlePrefix={recipient && lang('to')}
+            recipient={recipient}
           />
         </PasswordForm>
       </>
@@ -293,6 +314,8 @@ export default memo(
       savedAddresses: accountState?.savedAddresses,
       currentLinkedWalletAddress,
       currentTonAddress: currentAccount?.byChain.ton?.address,
+      currentAccountId: selectCurrentAccountId(global),
+      accounts: selectNetworkAccounts(global),
     };
   })(LinkingDomainModal),
 );

@@ -1,8 +1,13 @@
-import type { ApiPerpsAccountPosition, ApiPerpsFill, ApiPerpsOperation, ApiPerpsQuote } from '../../api/types';
+import type {
+  ApiFuturesActivity, ApiOperation, ApiPerpsAccountPosition, ApiPerpsFill, ApiPerpsOperation, ApiPerpsQuote,
+} from '../../api/types';
 import type { Account, PerpsAccountSnapshot, PerpsTradeState } from '../types';
 
+import { Big } from '../../lib/big.js';
 import {
+  buildFuturesActivityFill,
   buildPerpsDraft,
+  findPerpsOperationFill,
   findPerpsReceiptPosition,
   getIsPerpsAccountDisabled,
   getPerpsErrorCode,
@@ -10,6 +15,8 @@ import {
   getPerpsErrorKey,
   getPerpsFractionAmount,
   isPerpsAmountEqual,
+  isPerpsOrderAwaitingTrade,
+  isPerpsTradeUnderWay,
 } from './perps';
 
 const BASE_TRADE: PerpsTradeState = {
@@ -56,13 +63,12 @@ describe('buildPerpsDraft', () => {
     expect(buildPerpsDraft(EDIT_TRADE)).toMatchObject({ amount: '120', editing: true, leverage: 2 });
   });
 
-  it('resizes a share of the exact current collateral', () => {
+  it('quotes the amount filled by a signed adjustment', () => {
     expect(buildPerpsDraft({ ...EDIT_TRADE, amount: '75.18', fraction: -25 })).toEqual({
       assetId: BASE_TRADE.assetId,
       side: 'long',
       leverage: 2,
-      fraction: -25,
-      amount: '100.234567',
+      amount: '75.18',
       editing: true,
     });
   });
@@ -164,35 +170,20 @@ describe('isPerpsAmountEqual', () => {
 
 describe('getPerpsFractionAmount', () => {
   it('fills a share of the collateral the wallet can open with, in cents', () => {
-    const trade: PerpsTradeState = {
-      ...BASE_TRADE,
-      kind: 'open',
-      funding: {
-        requiredUsdc: '0',
-        requiredBridgeFeeUsdc: '0',
-        requiredGasUsdc: '0',
-        requiredEth: '0',
-        requiredEthUsd: '0',
-        usdcBalance: '0',
-        availableCollateral: '51.005',
-        ethBalance: '0',
-        needsUsdc: false,
-        needsEth: false,
-      },
-    };
-
-    expect(getPerpsFractionAmount(trade, 50)).toBe('25.5');
-    expect(getPerpsFractionAmount({ ...trade, funding: { ...trade.funding!, availableCollateral: '12.345678' } }, 100))
+    expect(getPerpsFractionAmount('51.005', 50)).toBe('25.5');
+    expect(getPerpsFractionAmount('12.345678', 100))
       .toBe('12.34');
   });
 
-  it('changes the current collateral by the percentage', () => {
-    expect(getPerpsFractionAmount(EDIT_TRADE, -25)).toBe('75.17');
-    expect(getPerpsFractionAmount(EDIT_TRADE, 5)).toBe('105.24');
+  it('compounds signed adjustments on the entered amount', () => {
+    const increased = getPerpsFractionAmount('37.41', 125, 2, Big.roundHalfUp);
+    expect(increased).toBe('46.76');
+    expect(getPerpsFractionAmount(increased, 95, 2, Big.roundHalfUp)).toBe('44.42');
   });
 
-  it('waits for the collateral a new position can take', () => {
-    expect(getPerpsFractionAmount({ ...BASE_TRADE, kind: 'open' }, 25)).toBeUndefined();
+  it('waits for the amount a percentage applies to', () => {
+    expect(getPerpsFractionAmount(undefined, 25)).toBeUndefined();
+    expect(getPerpsFractionAmount('', 125)).toBeUndefined();
   });
 });
 
@@ -202,16 +193,189 @@ describe('findPerpsReceiptPosition', () => {
   } as ApiPerpsOperation;
   const quote = { side: 'long', leverage: 5 } as ApiPerpsQuote;
   const position = {
-    assetId: BASE_TRADE.assetId, dex: '', side: 'long', size: '0.2', raw: { leverage: { value: 5 } },
+    assetId: BASE_TRADE.assetId, dex: '', side: 'long', size: '0.2',
+    raw: { leverage: { value: 5 }, liquidationPx: '48000' },
   } as ApiPerpsAccountPosition;
   const snapshot = { positions: [position], unavailableDexs: [], timestamp: 2 } as unknown as PerpsAccountSnapshot;
 
-  it.each([
-    ['the size after the fill in another notation', '0.20', position],
-    ['another size', '0.21', undefined],
-  ])('compares the position with %s', (_, sizeAfter, expected) => {
-    const fill = { sizeAfter } as ApiPerpsFill;
+  it('captures the matching size without copying the live liquidation price into history', () => {
+    const fill = { sizeAfter: '0.20' } as ApiPerpsFill;
+    const saved = findPerpsReceiptPosition(operation, quote, snapshot, fill);
 
-    expect(findPerpsReceiptPosition(operation, quote, snapshot, fill)).toBe(expected);
+    expect(saved?.size).toBe('0.2');
+    expect(saved?.raw.liquidationPx).toBeNull();
+    expect(position.raw.liquidationPx).toBe('48000');
+  });
+
+  it('ignores a position with another size', () => {
+    const fill = { sizeAfter: '0.21' } as ApiPerpsFill;
+
+    expect(findPerpsReceiptPosition(operation, quote, snapshot, fill)).toBeUndefined();
+  });
+});
+
+describe('isPerpsTradeUnderWay', () => {
+  const trade = { id: 'o', accountId: 'a', assetId: 'hyperliquid:hl:BTC', createdAt: 1 } as const;
+
+  it.each([
+    ['running', 'trade', true],
+    ['running', 'deposit', true],
+    ['partial', 'withdrawal', true],
+    ['unknown', 'trade', true],
+    ['running', 'preparing', false],
+    ['completed', 'finished', false],
+    ['failed', 'finished', false],
+  ] as const)('a trade %s at %s is under way: %p', (state, stage, expected) => {
+    expect(isPerpsTradeUnderWay({ ...trade, kind: 'open', state, stage } as ApiPerpsOperation)).toBe(expected);
+  });
+
+  it('never counts a balance withdrawal, which shows whatever its state', () => {
+    const withdrawal = { ...trade, kind: 'withdraw', state: 'running', stage: 'withdrawal' } as ApiPerpsOperation;
+    expect(isPerpsTradeUnderWay(withdrawal)).toBe(false);
+  });
+});
+
+describe('isPerpsOrderAwaitingTrade', () => {
+  const MINUTE = 60 * 1000;
+  const now = 100 * MINUTE;
+  const order = {
+    id: 'o', accountId: 'a', assetId: 'hyperliquid:hl:BTC', kind: 'open', state: 'completed', stage: 'finished',
+    createdAt: now - 3 * MINUTE, orderId: 42,
+  } as ApiPerpsOperation;
+
+  it('keeps an order completed minutes ago in place of its trade', () => {
+    expect(isPerpsOrderAwaitingTrade(order, undefined, undefined, now)).toBe(true);
+  });
+
+  it('counts from the completion of its long operation, as an order paid from the wallet waits for its deposit', () => {
+    const paidFromWallet = { ...order, createdAt: now - 9 * MINUTE };
+    function buildLongOperations(updatedAt: number, state: ApiOperation['state'] = 'completed') {
+      return [{ id: 'o', state, updatedAt } as ApiOperation];
+    }
+
+    function isAwaiting(longOperations: ApiOperation[]) {
+      return isPerpsOrderAwaitingTrade(paidFromWallet, longOperations, undefined, now);
+    }
+
+    expect(isAwaiting(buildLongOperations(now - MINUTE))).toBe(true);
+    expect(isAwaiting(buildLongOperations(now - 6 * MINUTE))).toBe(false);
+    expect(isAwaiting(buildLongOperations(now - MINUTE, 'running'))).toBe(false);
+  });
+
+  it('gives way to its trade once the history lists it', () => {
+    const fills = [{ activityId: 't', oid: 42, time: now } as ApiPerpsFill];
+
+    expect(isPerpsOrderAwaitingTrade(order, undefined, fills, now)).toBe(false);
+  });
+
+  it('keeps an order the backend placed once its deposit arrived, known only by that activity, until its trade', () => {
+    const placedByBackend = { ...order, orderId: undefined };
+    const longOperations = [{
+      id: 'o', kind: 'perpsOrder', state: 'completed', updatedAt: now - MINUTE, order: { activityId: 'backend' },
+    } as ApiOperation];
+    const fills = [{ activityId: 'backend', time: now } as ApiPerpsFill];
+
+    expect(isPerpsOrderAwaitingTrade(placedByBackend, longOperations, undefined, now)).toBe(true);
+    expect(isPerpsOrderAwaitingTrade(placedByBackend, longOperations, fills, now)).toBe(false);
+  });
+
+  it.each([
+    ['still running', { state: 'running', stage: 'trade' }],
+    ['failed', { state: 'failed' }],
+    ['without an order on the venue', { orderId: undefined }],
+    ['a change of the leverage', { kind: 'leverage' }],
+    ['a balance withdrawal', { kind: 'withdraw' }],
+    ['paid from the balance and started more than 5 minutes ago', { createdAt: now - 6 * MINUTE }],
+  ] as const)('leaves out an order %s', (_, change) => {
+    const changed = { ...order, ...change } as ApiPerpsOperation;
+
+    expect(isPerpsOrderAwaitingTrade(changed, undefined, undefined, now)).toBe(false);
+  });
+});
+
+describe('findPerpsOperationFill', () => {
+  const operation = { orderId: 7, assetId: 'hyperliquid:hl:BTC' };
+
+  function makeFill(patch: Partial<ApiPerpsFill>) {
+    return { activityId: 'trade', coin: 'BTC', oid: 7, ...patch } as ApiPerpsFill;
+  }
+
+  it('finds the trade of the order in the market of the operation', () => {
+    const fills = [
+      makeFill({ activityId: 'trade-ETH', assetId: 'hyperliquid:hl:ETH', coin: 'ETH' }),
+      makeFill({ activityId: 'trade-BTC', assetId: 'hyperliquid:hl:BTC' }),
+    ];
+
+    expect(findPerpsOperationFill(operation, fills)?.activityId).toBe('trade-BTC');
+  });
+
+  it('tells the market of a trade that names no asset by its wire name', () => {
+    const fills = [makeFill({ activityId: 'trade-ETH', coin: 'ETH' }), makeFill({ activityId: 'trade-BTC' })];
+
+    expect(findPerpsOperationFill(operation, fills, undefined, 'BTC')?.activityId).toBe('trade-BTC');
+  });
+});
+
+describe('buildFuturesActivityFill', () => {
+  function makeFuturesActivity(patch: Partial<ApiFuturesActivity> = {}) {
+    return {
+      kind: 'perps',
+      id: 'journal-1::backend-perps',
+      timestamp: 1_800_000_000_000,
+      status: 'completed',
+      direction: 'deposit',
+      stage: 'executed',
+      source: 'bridge',
+      tokenId: 'arbitrum:0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
+      amount: '99.8',
+      hashes: ['0xburn'],
+      operation: {
+        kind: 'open', positionId: 'position-1', assetId: 'hyperliquid:xyz:TSLA', side: 'long', leverage: 5, orderId: 7,
+      },
+      deposit: { grossAmount: '100', bridgeFee: '0.2', creditedAmount: '99.8', txHash: '0xburn' },
+      ...patch,
+    } as ApiFuturesActivity;
+  }
+
+  it('tells the receipt what the journal knows of the trade', () => {
+    expect(buildFuturesActivityFill(makeFuturesActivity(), { name: 'xyz:TSLA' })).toEqual({
+      activityId: 'journal-1',
+      assetId: 'hyperliquid:xyz:TSLA',
+      leverage: 5,
+      coin: 'xyz:TSLA',
+      oid: 7,
+      time: 1_800_000_000_000,
+      feeToken: 'USDC',
+      eventKind: 'opened',
+      positionSide: 'long',
+      deposit: { grossAmount: '100', bridgeFee: '0.2', creditedAmount: '99.8', txHash: '0xburn' },
+    });
+  });
+
+  it('names a market the catalogue has not loaded by its ticker', () => {
+    expect(buildFuturesActivityFill(makeFuturesActivity())!.coin).toBe('TSLA');
+  });
+
+  it('carries the withdrawal of a close', () => {
+    const withdrawal = {
+      amount: '120', bridgeFee: '0.2', receivedAmount: '119.8', status: 'completed' as const, txHash: '0xmint',
+    };
+    const closed = makeFuturesActivity({
+      direction: 'withdraw',
+      stage: 'withdrawn',
+      operation: { kind: 'close', positionId: 'position-1', assetId: 'hyperliquid:hl:BTC', side: 'short' },
+      withdrawal,
+    } as Partial<ApiFuturesActivity>);
+
+    expect(buildFuturesActivityFill(closed)).toMatchObject({ eventKind: 'closed', positionSide: 'short', withdrawal });
+  });
+
+  it('has no receipt for a leverage change or a bare transfer', () => {
+    const leverage = makeFuturesActivity({
+      operation: { kind: 'leverage', positionId: 'position-1', assetId: 'hyperliquid:hl:BTC', side: 'long' },
+    });
+
+    expect(buildFuturesActivityFill(leverage)).toBeUndefined();
+    expect(buildFuturesActivityFill(makeFuturesActivity({ operation: undefined }))).toBeUndefined();
   });
 });

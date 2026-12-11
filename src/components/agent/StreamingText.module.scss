@@ -1,3 +1,5 @@
+@use "agentSkeleton";
+
 // A heading stands 6 px further from the text over it than a paragraph does, as Telegram's headings stand 10 px over
 // their text where its paragraphs stand 4 px
 $headingExtraGap: 0.375rem;
@@ -71,9 +73,28 @@ $headingExtraGap: 0.375rem;
   font-size: calc(1em + 0.0625rem);
 }
 
-.markdownSegment + .markdownSegment {
+.markdownSegment + .markdownSegment,
+.tableSegment + .markdownSegment > :global(p:first-child) {
   // The paragraphs of a streaming answer are as far apart as once it is complete, so nothing moves when it ends
   margin-top: var(--agent-paragraph-gap, 1rem);
+}
+
+// Lists and code blocks keep their own margins on either side of a table.
+.markdownSegment:has(> :is(ul, ol, :global(.agent-code-block)):last-child) + .tableSegment,
+.tableSegment + .markdownSegment {
+  margin-top: 0;
+}
+
+.rowSkeletonBar {
+  display: inline-block;
+
+  width: min(65%, 5rem);
+  height: 0.5rem;
+  border-radius: 0.25rem;
+
+  vertical-align: middle;
+
+  @include agentSkeleton.band-shimmer;
 }
 
 // A streaming paragraph that opens with a heading stands as far from the one over it as once the answer is complete

@@ -41,6 +41,11 @@ public extension ApiActivity {
 
     /// The title the activity's type gives it, whatever an add-on calls it
     var coreDisplayTitle: ApiTransactionTypeTitles {
+        // A perps row reads as the operation the user asked for from its first moment, whatever its progress
+        if case .perps(let perps) = self {
+            let title = perps.title
+            return [title, title, title]
+        }
         let isPerpsTransfer = type == .perpsDeposit || type == .perpsWithdraw
         let displayType = isPerpsTransfer && ConfigStore.shared.config?.isFuturesEnabled != true ? nil : type
         let base: ApiTransactionTypeTitles = switch displayType {
@@ -171,6 +176,14 @@ public func activityAccessoryStatus(for activity: ApiActivity) -> ActivityAccess
         case .completed:
             return nil
         }
+    case .perps(let perps):
+        if perps.status == "failed" {
+            return .failed
+        }
+        if perps.status == "expired" {
+            return .expired
+        }
+        return perps.isPending ? .pendingTrusted : nil
     }
 }
 
@@ -245,6 +258,9 @@ public extension ApiActivity {
     private var indigo: [UIColor] { UIColor.air.indigoGradient }
     
     var iconColors: [UIColor] {
+        if let perps, perps.isError {
+            return red
+        }
         let colors: [UIColor] = switch self.type {
         case .stake:
             indigo
@@ -317,6 +333,8 @@ public extension ApiActivity {
                 tx.tokenId == tokenId
             case .swap(let swap):
                 swap.toTokenId == tokenId || swap.fromTokenId == tokenId
+            case .perps:
+                getActivityTokenIds(self).contains(tokenId)
             }
         } else {
             return true
@@ -353,7 +371,7 @@ public extension ApiActivity {
                 return false
             }
             return abs(bigIntToDouble(amount: transaction.amount, decimals: token.decimals)) * (token.priceUsd ?? 0) < TINY_TRANSFER_MAX_COST
-        case .swap:
+        case .swap, .perps:
             return false
         }
     }
@@ -389,6 +407,9 @@ public extension ApiActivity {
             }
         case .swap:
             return .swap
+        case .perps(let perps):
+            // An order whose withdrawal never reached the wallet moved no money of the wallet
+            return perps.hasWalletLeg ? .normal : .hide
         }
     }
 

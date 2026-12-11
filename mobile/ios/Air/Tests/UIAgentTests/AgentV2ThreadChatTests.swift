@@ -4977,7 +4977,10 @@ final class AgentV2ThreadChatTests: XCTestCase {
             var sheet = try XCTUnwrap(sheets.last)
             XCTAssertEqual(sheet.title, lang("$agent_support_confirm_title"))
             XCTAssertEqual(sheet.message, lang("$agent_support_confirm_text"))
-            XCTAssertEqual(sheet.actions.map(\.title), [lang("Cancel"), lang("$agent_support_confirm_action")])
+            XCTAssertEqual(
+                sheet.actions.map(\.title),
+                [lang("Cancel"), lang("Learn more"), lang("$agent_support_confirm_action")]
+            )
             XCTAssertEqual(sheet.actions.first?.style, .cancel)
             XCTAssertTrue(sheet.preferredAction === sheet.actions.last)
             performAlertAction(titled: lang("Cancel"), in: sheet)
@@ -6050,6 +6053,8 @@ private final class ThreadChatClient: AgentV2Client, AgentThreadListClient, Wall
         acceptConsentCallCount += 1
         hasConsent = true
     }
+    func hasSecretPhrase(_ text: String) async throws -> Bool { false }
+    func hasPrivateKey(_ text: String) async throws -> Bool { false }
     func updateHostContext(_ context: ApiAgentV2HostContext?) async throws {
         hostContextUpdateCallCount += 1
         if hostContextFailuresRemaining > 0 {

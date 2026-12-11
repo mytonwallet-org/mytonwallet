@@ -1,8 +1,11 @@
-import type { ApiSwapAsset, ApiTokenWithPrice, ApiTransaction } from '../../api/types';
+import type { ApiActivity, ApiSwapAsset, ApiTokenWithPrice, ApiTransaction } from '../../api/types';
 
 import { TINY_TRANSFER_MAX_COST } from '../../config';
-import { isScamTransaction } from '../../util/activities';
+import {
+  getActivityTokenIds, getIsActivityHiddenFromList, getIsHiddenNftActivity, isScamTransaction,
+} from '../../util/activities';
 import { toBig } from '../../util/decimals';
+import { getIsTransactionWithPoisoning } from '../../util/poisoningHash';
 
 export function getIsTinyOrScamTransaction(transaction: ApiTransaction, token?: ApiTokenWithPrice) {
   if (isScamTransaction(transaction)) return true;
@@ -34,4 +37,45 @@ function getIsSameEvmAddress(left: string | undefined, right: string) {
     && left.startsWith('0x')
     && right.startsWith('0x')
     && left.toLowerCase() === right.toLowerCase();
+}
+
+export function filterActivityIds(
+  allActivityIds: readonly string[],
+  byId: Record<string, ApiActivity>,
+  tokenId: string | undefined,
+  tokensByTokenId: Record<string, ApiTokenWithPrice>,
+  areTinyTransfersHidden?: boolean,
+  alwaysShownItemIds?: string[],
+  blacklistedNftAddresses?: string[],
+  whitelistedNftAddresses?: string[],
+  areUnverifiedNftsHidden?: boolean,
+  isFuturesDisabled?: boolean,
+) {
+  return allActivityIds.filter((id) => {
+    const activity = byId?.[id];
+    if (!activity) return false;
+
+    if (getIsActivityHiddenFromList(activity, isFuturesDisabled)) return false;
+
+    if (activity?.kind === 'swap') {
+      return !tokenId || activity.from === tokenId || activity.to === tokenId;
+    } else if (activity?.kind === 'perps') {
+      // The history of a token lists the perps operations that move it; an order that brought the wallet nothing
+      // moves none
+      return !tokenId || getActivityTokenIds(activity).includes(tokenId);
+    } else {
+      return activity?.tokenId
+        && (!tokenId || activity.tokenId === tokenId)
+        && (
+          !areTinyTransfersHidden
+          || (tokenId && tokensByTokenId[activity.tokenId]?.priceUsd === 0)
+          || !getIsTinyOrScamTransaction(activity, tokensByTokenId[activity.tokenId])
+          || alwaysShownItemIds?.includes(activity.tokenId)
+        )
+        && !getIsHiddenNftActivity(
+          activity, blacklistedNftAddresses, whitelistedNftAddresses, areUnverifiedNftsHidden,
+        )
+        && !getIsTransactionWithPoisoning(activity);
+    }
+  });
 }

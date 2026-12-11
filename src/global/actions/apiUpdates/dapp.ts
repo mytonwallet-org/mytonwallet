@@ -9,6 +9,7 @@ import {
   clearCurrentSignature,
   clearCurrentTransfer,
   clearDappConnectRequest,
+  updateCurrentDappTransfer,
   updateCurrentSignature,
   updateCurrentTransfer,
   updateCurrentTransferByCheckResult,
@@ -188,8 +189,7 @@ addActionHandler('apiUpdate', (global, actions, update) => {
       // Closing the modal would reject that request as if the user had declined it.
       const { state, promiseId } = global.currentDappTransfer;
       if (state !== TransferState.None && promiseId === update.promiseId) {
-        actions.closeDappTransfer();
-        actions.showToast({ message: getTranslation('Successfully Sent'), icon: 'icon-check' });
+        setGlobal(updateCurrentDappTransfer(global, { state: TransferState.Complete }));
       }
       break;
     }

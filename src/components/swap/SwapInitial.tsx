@@ -2,7 +2,7 @@ import React, { memo, useEffect, useMemo, useRef, useState } from '../../lib/tea
 import { getActions, getGlobal, withGlobal } from '../../global';
 
 import type { ApiToken } from '../../api/types';
-import type { ActionPayloads, AssetPairs, GlobalState, UserSwapToken } from '../../global/types';
+import type { ActionPayloads, GlobalState, UserSwapToken } from '../../global/types';
 import type { LangFn } from '../../hooks/useLang';
 import type { ExplainedSwapFee } from '../../util/fee/swapFee';
 import type { FeePrecision, FeeTerms } from '../../util/fee/types';
@@ -16,6 +16,7 @@ import {
   selectAreProviderTermsAccepted,
   selectCurrentAccountId,
   selectCurrentCexProviderName,
+  selectIsGaslessPreferred,
   selectSwapTokens,
   selectSwapType,
 } from '../../global/selectors';
@@ -56,8 +57,8 @@ interface StateProps {
   currentSwap: GlobalState['currentSwap'];
   tokens?: UserSwapToken[];
   swapType: SwapType;
+  isGaslessPreferred: boolean;
   isSensitiveDataHidden?: true;
-  pairsByTokenId?: Record<string, AssetPairs>;
   isComplete?: boolean;
   areProviderTermsAccepted?: boolean;
   cexProviderName?: string;
@@ -87,8 +88,8 @@ function SwapInitial({
   isActive,
   isComplete,
   swapType,
+  isGaslessPreferred,
   isSensitiveDataHidden,
-  pairsByTokenId,
   areProviderTermsAccepted,
   cexProviderName,
 }: OwnProps & StateProps) {
@@ -127,7 +128,7 @@ function SwapInitial({
     hasFeeError,
     isPriceImpactError,
     isCrosschain,
-  } = useSwapFormState(currentSwap, tokens, swapType);
+  } = useSwapFormState(currentSwap, tokens, swapType, isGaslessPreferred);
 
   const handleIntermediateHintClick = useLastCallback((tokenId: string) => {
     setSwapTokenOut({ tokenId });
@@ -135,7 +136,6 @@ function SwapInitial({
 
   const [isBuyAmountInputDisabled, handleBuyAmountInputClick] = useReverseProhibited(
     swapType,
-    pairsByTokenId,
     currentTokenInTokenId,
     currentTokenOutTokenId,
     showToast,
@@ -445,8 +445,8 @@ export default memo(
         currentSwap: global.currentSwap,
         tokens: selectSwapTokens(global),
         swapType: selectSwapType(global),
+        isGaslessPreferred: selectIsGaslessPreferred(global),
         isSensitiveDataHidden: global.settings.isSensitiveDataHidden,
-        pairsByTokenId: global.swapPairs?.byTokenId,
         isComplete: global.currentSwap.state === SwapState.Complete,
         areProviderTermsAccepted: selectAreProviderTermsAccepted(global),
         cexProviderName: selectCurrentCexProviderName(global),
@@ -458,7 +458,6 @@ export default memo(
 
 function useReverseProhibited(
   swapType: SwapType,
-  pairsByTokenId: Record<string, AssetPairs> | undefined,
   currentTokenInTokenId: string,
   currentTokenOutTokenId: string,
   showToast: (arg: ActionPayloads['showToast']) => void,
@@ -468,7 +467,6 @@ function useReverseProhibited(
     currentTokenInTokenId,
     currentTokenOutTokenId,
     swapType,
-    pairsByTokenId,
   );
   const isBuyAmountInputDisabled = isReverseProhibited;
 

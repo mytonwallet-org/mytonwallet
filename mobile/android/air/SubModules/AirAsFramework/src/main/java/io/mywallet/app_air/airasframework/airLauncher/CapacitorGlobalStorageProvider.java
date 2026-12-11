@@ -315,6 +315,7 @@ public class CapacitorGlobalStorageProvider implements IGlobalStorageProvider {
             setEmptyObject("byAccountId." + accountId + ".activities.newestActivitiesByTokenId", PERSIST_NO);
             setEmptyObject("tokenPriceHistory.byTokenId", PERSIST_NO);
         }
+        WGlobalStorage.INSTANCE.clearTokenHistoryEndReached();
         doNotSynchronize.decrementAndGet();
     }
 

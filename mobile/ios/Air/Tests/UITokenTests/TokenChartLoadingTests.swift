@@ -1,3 +1,4 @@
+import GraphKit
 import GRDB
 import Testing
 import UIKit
@@ -228,6 +229,34 @@ struct TokenChartLoadingTests {
     }
 
     @Test
+    func `a held point of the stock history names the stock on the title line`() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.close() }
+        let backfill = ApiPriceHistoryBackfill(symbol: "QQQ", points: [[1, 100], [2, 110]])
+        fixture.configure([[3, 120], [4, 130]], backfill: backfill)
+        let stock = L10n.underlyingStock(symbol: "QQQ")
+        let value = try #require(fixture.label(withIdentifier: "token_price_value"))
+        let caption = try #require(fixture.label(withIdentifier: "token_price_change"))
+
+        try fixture.select(CompactLineChartSelection(point: CompactLineChartPoint(timestamp: 1, value: 100), index: 0))
+        fixture.window.layoutIfNeeded()
+        let stockLabel = try #require(fixture.label(containing: stock))
+        #expect(stockLabel.text?.hasPrefix(lang("Price")) == true)
+        #expect(stockLabel.frame.maxY <= value.frame.minY)
+        #expect(caption.text?.contains(stock) == false)
+        #expect(caption.text?.isEmpty == false)
+
+        try fixture.select(CompactLineChartSelection(point: CompactLineChartPoint(timestamp: 3, value: 120), index: 2))
+        #expect(fixture.label(containing: stock) == nil)
+        #expect(fixture.label(withText: lang("Price")) != nil)
+
+        try fixture.select(CompactLineChartSelection(point: CompactLineChartPoint(timestamp: 2, value: 110), index: 1))
+        try fixture.select(nil)
+        #expect(fixture.label(containing: stock) == nil)
+        #expect(fixture.label(withText: lang("Price")) != nil)
+    }
+
+    @Test
     func `supplied market quote and currency are independent of the token quote`() async throws {
         let fixture = try await Fixture()
         defer { fixture.close() }
@@ -446,11 +475,32 @@ struct TokenChartLoadingTests {
         }
 
         func label(withText text: String) -> UILabel? {
+            label { $0.text == text }
+        }
+
+        func label(containing text: String) -> UILabel? {
+            label { $0.text?.contains(text) == true }
+        }
+
+        func label(withIdentifier identifier: String) -> UILabel? {
+            label { $0.accessibilityIdentifier == identifier }
+        }
+
+        private func label(where matches: (UILabel) -> Bool) -> UILabel? {
             func find(in view: UIView) -> UILabel? {
-                if let label = view as? UILabel, label.text == text { return label }
-                return view.subviews.lazy.compactMap { find(in: $0) }.first
+                if let label = view as? UILabel, matches(label) { return label }
+                for subview in view.subviews {
+                    if let label = find(in: subview) { return label }
+                }
+                return nil
             }
             return find(in: view)
+        }
+
+        /// Selects a point as a finger holding the chart does
+        func select(_ selection: CompactLineChartSelection?) throws {
+            let graph = try #require(Mirror(reflecting: view).descendant("graph") as? CompactLineChart)
+            graph.selectionDidChange?(selection)
         }
 
         func selectPeriod(_ index: Int) throws {

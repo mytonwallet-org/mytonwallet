@@ -49,6 +49,7 @@ import io.mywallet.app_air.walletcore.moshi.MApiSwapAsset
 import io.mywallet.app_air.walletcore.moshi.PERPS_PAYMENT_TOKEN_ID
 import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
 import io.mywallet.app_air.walletcore.stores.AccountStore
+import io.mywallet.app_air.walletcore.stores.ConfigStore
 import io.mywallet.app_air.walletcore.stores.PerpsStore
 import io.mywallet.app_air.walletcore.stores.TokenStore
 import java.math.BigDecimal
@@ -394,8 +395,11 @@ abstract class FuturesAmountVC(context: Context) :
                 model.isPreparingReview = false
             }
             val quote = result.quote
+            val refusal = quote?.let { ConfigStore.perpsRegionAccess.tradeRefusalCode(it.kind) }
             if (quote == null || FuturesPositionChange.of(quote) == null) {
                 request.onRejected(result)
+            } else if (refusal != null) {
+                request.onRejected(FuturesQuoteResult(null, refusal))
             } else {
                 push(
                     FuturesModifyReviewVC(

@@ -8,7 +8,9 @@ import type { Color as PendingIndicatorColor } from './ActivityStatusIcon';
 
 import { UNKNOWN_TOKEN, WHOLE_PART_DELIMITER } from '../../../../config';
 import { resolveSwapAsset } from '../../../../global/helpers';
-import { getIsActivityPendingForUser, getShouldSkipSwapWaitingStatus } from '../../../../util/activities';
+import {
+  getIsSwapFailed, getIsSwapPendingForUser, getShouldSkipSwapWaitingStatus, getSwapTitle,
+} from '../../../../util/activities';
 import { getAssetAmountFractionDigits } from '../../../../util/assetPrecision';
 import buildClassName from '../../../../util/buildClassName';
 import { formatTime } from '../../../../util/dateFormat';
@@ -40,9 +42,6 @@ type OwnProps = {
 };
 
 const SWAP_HEIGHT = 4; // rem
-const CEX_PENDING_STATUSES = new Set(['new', 'waiting', 'confirming', 'exchanging', 'sending', 'hold']);
-const CEX_EXPIRED_STATUSES = new Set(['failed', 'expired', 'refunded', 'overdue']);
-const ONCHAIN_ERROR_STATUSES = new Set(['expired', 'failed']);
 
 function Swap({
   ref,
@@ -94,10 +93,8 @@ function Swap({
 
   const fromAmount = Number(activity.fromAmount);
   const toAmount = Number(activity.toAmount);
-  const isPending = getIsActivityPendingForUser(activity)
-    || CEX_PENDING_STATUSES.has(cex?.status ?? '');
-  const isError = ONCHAIN_ERROR_STATUSES.has(status)
-    || CEX_EXPIRED_STATUSES.has(cex?.status ?? '');
+  const isPending = getIsSwapPendingForUser(activity);
+  const isError = getIsSwapFailed(activity);
   const isHold = cex?.status === 'hold';
   function renderIcon() {
     let statusClass: string | undefined = styles.colorSwap;
@@ -231,17 +228,6 @@ function Swap({
     );
   }
 
-  function renderTitle() {
-    if (activity.lifi?.outcome === 'partial') return lang('Action Partially Completed');
-    if (isHold || isError || isFuture) {
-      return lang('$swap_action');
-    } else if (isPending) {
-      return lang('Swapping');
-    }
-
-    return lang('Swapped');
-  }
-
   return (
     <Button
       ref={ref as RefObject<HTMLButtonElement>}
@@ -258,7 +244,7 @@ function Swap({
       {renderIcon()}
       <div className={styles.header}>
         <div className={buildClassName(styles.operationName, isFuture && styles.atMiddle)}>
-          {renderTitle()}
+          {getSwapTitle(activity, lang, isFuture)}
         </div>
         {renderFromAmount()}
       </div>

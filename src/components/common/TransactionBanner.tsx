@@ -1,5 +1,5 @@
 import type { TeactNode } from '../../lib/teact/teact';
-import { useMemo } from '../../lib/teact/teact';
+import { useMemo, useRef } from '../../lib/teact/teact';
 import React, { memo } from '../../lib/teact/teact';
 
 import type { ApiSwapAsset, ApiToken } from '../../api/types';
@@ -9,8 +9,10 @@ import buildClassName from '../../util/buildClassName';
 import { compact, unique } from '../../util/iteratees';
 import getChainNetworkIcon from '../../util/swap/getChainNetworkIcon';
 import { getIsNativeToken } from '../../util/tokens';
+import { SPIN_CARD_CLASS, SPIN_COIN_CLASS } from '../successToast/helpers/spinClasses';
 
 import useLang from '../../hooks/useLang';
+import useSuccessToastSource from '../successToast/hooks/useSuccessToastSource';
 
 import NftImage from './NftImage';
 import TokenIcon from './TokenIcon';
@@ -46,6 +48,9 @@ function TransactionBanner({
   isTextHidden,
 }: OwnProps) {
   const lang = useLang();
+  const ref = useRef<HTMLDivElement>();
+
+  useSuccessToastSource(ref);
 
   const fullClassName = buildClassName(
     styles.root,
@@ -64,7 +69,7 @@ function TransactionBanner({
     return (
       <div className={buildClassName(styles.nftIcon, Array.isArray(imageUrl) && imageUrl.length > 1 && styles.stacked)}>
         {imageUrls.length ? imageUrls.map((image) => (
-          <NftImage key={image} url={image} className={styles.image} />
+          <NftImage key={image} url={image} className={buildClassName(styles.image, SPIN_CARD_CLASS)} />
         )) : (
           <NftImage className={styles.image} />
         )}
@@ -81,12 +86,13 @@ function TransactionBanner({
   }
 
   return (
-    <div className={fullClassName}>
+    <div ref={ref} className={fullClassName}>
       {tokenIn && !isNftTransaction && (
         <TokenIcon
           token={tokenIn}
           withChainIcon={withChainIcon}
           size="small"
+          iconClassName={SPIN_COIN_CLASS}
         />
       )}
       {isNftTransaction && renderNftIcon()}
@@ -113,6 +119,7 @@ function TransactionBanner({
           token={tokenOut}
           withChainIcon={withChainIcon}
           size="small"
+          iconClassName={SPIN_COIN_CLASS}
         />
       )}
     </div>

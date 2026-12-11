@@ -9,6 +9,7 @@ import type {
 import { getIsSupportedChain } from '../../util/chain';
 import { callBackendGet } from '../common/backend';
 import { getSwapItemTokenId } from '../common/swap';
+import { getBackendTransportSdk, isBackendTransportEnabled } from '../transport';
 
 /**
  * The catalogue also covers chains only swaps and the CEX providers use, and a card for one of them
@@ -32,10 +33,10 @@ function enrichMarketResponse(response: ApiMarketAssetsResponse): ApiMarketAsset
 }
 
 export async function fetchMarketAssets(langCode?: LangCode): Promise<ApiMarketAssetsResponseWithTokenId | undefined> {
-  const response = await callBackendGet<ApiMarketAssetsResponse>(
-    '/market/assets',
-    langCode ? { langCode } : undefined,
-  );
+  const params = langCode ? { langCode } : undefined;
+  const response = isBackendTransportEnabled()
+    ? await getBackendTransportSdk('mainnet').getMarketData(params)
+    : await callBackendGet<ApiMarketAssetsResponse>('/market/assets', params);
 
   return enrichMarketResponse(response);
 }

@@ -33,6 +33,8 @@ interface ApiTransactionCommonOptions {
 
 export interface ApiCheckTransactionDraftOptions extends ApiTransactionCommonOptions {
   allowGasless?: boolean;
+  /** A developer setting: the diesel is priced as if the wallet had no native token, whatever its balance */
+  isGaslessPreferred?: boolean;
 }
 
 export interface ApiSubmitTransferOptions extends ApiSubmitGasfullTransferOptions {
@@ -74,6 +76,11 @@ export interface ApiSubmitGasfullTransferOptions extends ApiTransactionCommonOpt
 export interface ApiSubmitGaslessTransferOptions extends ApiSubmitGasfullTransferOptions {
   tokenAddress: string;
   dieselAmount: bigint;
+  /**
+   * The most the relayer may take in the token. An EVM paymaster prices the operation again before it is signed and
+   * is refused above this; a TON or Solana transfer signs the quoted `dieselAmount` itself.
+   */
+  dieselFeeCap?: bigint;
   isGaslessWithStars?: boolean;
   gaslessTransaction?: string;
 }

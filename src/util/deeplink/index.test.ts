@@ -74,6 +74,9 @@ const TEST_STATE_INIT = 'te6ccgEBAgEACwACATQBAQAI_____w\\=\\=';
 const TEST_COMMENT = 'My Wallet';
 const TEST_AMOUNT = 1n;
 const TEST_TRON_AMOUNT_77 = 77000000n; // 77 TRX in smallest units (6 decimals)
+// Notcoin, whose short backend slug `ton-eqavlwfdxg` the static legacy map lacks
+const TEST_NOT_TOKEN_ADDRESS = 'EQAvlWFDxGF2lXm67y4yzC17wYKD9A0guwPkMs1gOsM__NOT';
+const TEST_NOT_TOKEN_ID = `ton:${TEST_NOT_TOKEN_ADDRESS}`;
 
 // Test timestamps
 const EXPIRED_TIMESTAMP = 946684800; // 1 January 2000 (definitely in the past)
@@ -470,17 +473,16 @@ describe('processSelfDeeplink', () => {
     });
 
     it('resolves the backend\'s short slug of a token the static legacy map does not know', async () => {
-      const notId = 'ton:EQAvlWFDxGF2lXm67y4yzC17wYKD9A0guwPkMs1gOsM__NOT';
       mockGlobal.swapTokenInfo = { byTokenId: {
         [TONCOIN.tokenId]: { tokenId: TONCOIN.tokenId } as any,
-        [notId]: { tokenId: notId, chain: 'ton', tokenAddress: notId.slice('ton:'.length) } as any,
+        [TEST_NOT_TOKEN_ID]: { tokenId: TEST_NOT_TOKEN_ID, chain: 'ton', tokenAddress: TEST_NOT_TOKEN_ADDRESS } as any,
       } };
 
       expect(await processSelfDeeplink('https://my.tt/swap?in=toncoin&out=ton-eqavlwfdxg')).toBe(true);
 
       expect(mockActions.showError).not.toHaveBeenCalled();
       expect(mockActions.startSwap).toHaveBeenCalledWith(expect.objectContaining({
-        tokenInId: TONCOIN.tokenId, tokenOutId: notId,
+        tokenInId: TONCOIN.tokenId, tokenOutId: TEST_NOT_TOKEN_ID,
       }));
     });
 
@@ -553,6 +555,29 @@ describe('processSelfDeeplink', () => {
       expect(mockActions.startSwap).toHaveBeenCalledWith({
         tokenInId: TONCOIN.tokenId,
         tokenOutId: 'ton-new',
+        amountIn: DEFAULT_SWAP_AMOUNT,
+      });
+    });
+
+    it('resolves the backend\'s short slug of a token that only the swap token list loaded later knows', async () => {
+      setTimeout(() => {
+        mockGlobal.swapTokenInfo = {
+          byTokenId: {
+            ...mockGlobal.swapTokenInfo.byTokenId,
+            [TEST_NOT_TOKEN_ID]: {
+              tokenId: TEST_NOT_TOKEN_ID, chain: 'ton', tokenAddress: TEST_NOT_TOKEN_ADDRESS,
+            } as any,
+          },
+          isLoaded: true,
+        };
+      }, 150);
+
+      expect(await processSelfDeeplink('mtw://swap?in=toncoin&out=ton-eqavlwfdxg')).toBe(true);
+
+      expect(mockActions.showError).not.toHaveBeenCalled();
+      expect(mockActions.startSwap).toHaveBeenCalledWith({
+        tokenInId: TONCOIN.tokenId,
+        tokenOutId: TEST_NOT_TOKEN_ID,
         amountIn: DEFAULT_SWAP_AMOUNT,
       });
     });
@@ -1021,6 +1046,7 @@ describe('processSelfDeeplink', () => {
         // The link names the short-link host whatever the flavor's self hosts are
         expect(url).toBe('https://my.tt/agent?news=1234&lang=en&utm_source=pulse_share');
         expect(await processDeeplink(url)).toBe(true);
+        expect(await processDeeplink('https://my.tt/news/6?lang=en')).toBe(true);
         // In any order of its parameters
         expect(await processDeeplink('https://my.tt/agent?lang=en&news=5')).toBe(true);
       } finally {
@@ -1028,7 +1054,8 @@ describe('processSelfDeeplink', () => {
       }
 
       expect(mockActions.openAgentNewsDiscussion).toHaveBeenNthCalledWith(1, { eventId: 1234 });
-      expect(mockActions.openAgentNewsDiscussion).toHaveBeenNthCalledWith(2, { eventId: 5 });
+      expect(mockActions.openAgentNewsDiscussion).toHaveBeenNthCalledWith(2, { eventId: 6 });
+      expect(mockActions.openAgentNewsDiscussion).toHaveBeenNthCalledWith(3, { eventId: 5 });
     });
 
     // Gram takes the short-link host as its own for news alone

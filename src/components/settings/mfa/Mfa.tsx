@@ -10,7 +10,6 @@ import useLastCallback from '../../../hooks/useLastCallback';
 import useScrolledState from '../../../hooks/useScrolledState';
 
 import Button from '../../ui/Button';
-import ModalHeader from '../../ui/ModalHeader';
 import InstallMfa from './InstallMfa';
 import ManageMfa from './ManageMfa';
 
@@ -18,7 +17,6 @@ import settingsStyles from '../Settings.module.scss';
 
 interface OwnProps {
   isActive: boolean;
-  isInsideModal?: boolean;
   isSlideActive?: boolean;
   currentAccountId: string;
 
@@ -46,7 +44,6 @@ interface StateProps {
 function Mfa(
   {
     onBackClick,
-    isInsideModal,
     isSlideActive,
     isActive,
     openMfaPassword,
@@ -60,10 +57,7 @@ function Mfa(
 
   const lang = useLang();
 
-  const {
-    handleScroll: handleContentScroll,
-    isScrolled,
-  } = useScrolledState();
+  const { handleScroll: handleContentScroll } = useScrolledState();
 
   const isInstalled = !!mfa;
 
@@ -83,20 +77,12 @@ function Mfa(
 
   return (
     <div className={settingsStyles.slide}>
-      {isInsideModal ? (
-        <ModalHeader
-          onBackButtonClick={onBack}
-          className={settingsStyles.modalHeader}
-          withNotch={isScrolled}
-        />
-      ) : (
-        <div className={settingsStyles.header}>
-          <Button isSimple isText onClick={onBack} className={settingsStyles.headerBack}>
-            <i className={buildClassName(settingsStyles.iconChevron, 'icon-chevron-left')} aria-hidden />
-            <span>{lang('Back')}</span>
-          </Button>
-        </div>
-      )}
+      <div className={settingsStyles.header}>
+        <Button isSimple isText onClick={onBack} className={settingsStyles.headerBack}>
+          <i className={buildClassName(settingsStyles.iconChevron, 'icon-chevron-left')} aria-hidden />
+          <span>{lang('Back')}</span>
+        </Button>
+      </div>
 
       <div
         className={buildClassName(settingsStyles.content, 'custom-scroll')}

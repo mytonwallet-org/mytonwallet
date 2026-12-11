@@ -77,9 +77,9 @@ jobs:
               ("IOS_PROVISION_PROFILE_BASE64", "My Wallet", "My Wallet app"),
               ("IOS_PROVISION_PROFILE_WIDGET_BASE64", "My Wallet", "My Wallet widget"),
               ("IOS_PROVISION_PROFILE_NOTIFICATION_BASE64", "My Wallet", "My Wallet notification"),
-              ("IOS_GRAM_PROVISION_PROFILE_BASE64", "Gram", "Gram app"),
-              ("IOS_GRAM_PROVISION_PROFILE_WIDGET_BASE64", "Gram", "Gram widget"),
-              ("IOS_GRAM_PROVISION_PROFILE_NOTIFICATION_BASE64", "Gram", "Gram notification"),
+              ("IOS_GRAM_PROVISION_PROFILE_BASE64", "Gram Wallet", "Gram Wallet app"),
+              ("IOS_GRAM_PROVISION_PROFILE_WIDGET_BASE64", "Gram Wallet", "Gram Wallet widget"),
+              ("IOS_GRAM_PROVISION_PROFILE_NOTIFICATION_BASE64", "Gram Wallet", "Gram Wallet notification"),
           ]
           if not os.environ.get("PUBLISH_REPO"):
               PROFILES.extend([
@@ -98,7 +98,7 @@ jobs:
           PAIRS = [
               ("My Wallet", ["IOS_CERTIFICATE_BASE64"], ["IOS_CERTIFICATE_PASSWORD"]),
               (
-                  "Gram",
+                  "Gram Wallet",
                   ["IOS_GRAM_CERTIFICATE_BASE64", "IOS_CERTIFICATE_BASE64"],
                   ["IOS_GRAM_CERTIFICATE_PASSWORD", "IOS_CERTIFICATE_PASSWORD"],
               ),

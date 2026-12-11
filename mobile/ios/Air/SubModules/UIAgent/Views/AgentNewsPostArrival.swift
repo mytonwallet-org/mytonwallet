@@ -13,13 +13,27 @@ protocol AgentNewsFlightSource: AnyObject {
 
 /// A part of a post that flies on its own between the feed's layout of the post and a discussion's
 struct AgentNewsFlightPart {
-    enum Kind {
+    enum Kind: Equatable {
         case avatar
         case time
+        /// "News" heading a discussion's post, which the feed's post has no place for
+        case author
         case content
-        /// A digest's box of headlines
-        case digestBox
+        /// A digest's headline of the news item with this event ID, each flying on its own
+        case digestHeadline(Int)
+        /// The square leading that headline, with its picture, flying apart from the headline's text
+        case digestSquare(Int)
         case picture
+
+        /// Both posts show the part as the same picture, at the same size on the way
+        var isPicture: Bool {
+            switch self {
+            case .avatar, .digestSquare, .picture:
+                return true
+            case .time, .author, .content, .digestHeadline:
+                return false
+            }
+        }
     }
 
     let kind: Kind
@@ -343,14 +357,22 @@ final class AgentNewsPostArrival {
     }
 
     /// Pairs the card's parts with the stand-in's and puts them in the flight in place of the card and the stand-in,
-    /// which stay out of sight. A card without parts, or a stand-in missing one of them, flies whole.
+    /// which stay out of sight. "News", which only the stand-in has, fades in where it stands. A card without parts, or
+    /// a stand-in missing one of its other parts, flies whole.
     private func preparePartFlights(into standIn: AgentNewsPostCell) {
         let sourceParts = (card as? AgentNewsFlightSnapshotView)?.parts ?? []
         let targetParts = standIn.newsView.postView.makeFlightParts()
-        let flights: [(source: AgentNewsFlightPart, target: AgentNewsFlightPart)] = sourceParts.compactMap { source in
-            targetParts.first { $0.kind == source.kind }.map { (source: source, target: $0) }
+        guard !sourceParts.isEmpty else { return }
+        var flights: [(source: AgentNewsFlightPart, target: AgentNewsFlightPart)] = []
+        for source in sourceParts {
+            guard let target = targetParts.first(where: { $0.kind == source.kind }) else { return }
+            flights.append((source: source, target: target))
         }
-        guard !flights.isEmpty, flights.count == sourceParts.count, flights.count == targetParts.count else { return }
+        for target in targetParts where !sourceParts.contains(where: { $0.kind == target.kind }) {
+            guard target.kind == .author else { return }
+            let source = AgentNewsFlightPart(kind: target.kind, view: UIView(), frame: target.frame)
+            flights.append((source: source, target: target))
+        }
         // The discussion's picture may still be loading where the feed's has loaded
         for flight in flights where flight.source.kind == .picture {
             guard let target = flight.target.view as? UIImageView, target.image == nil else { continue }
@@ -386,43 +408,23 @@ final class AgentNewsPostArrival {
                 )
                 continue
             }
-            if flight.source.kind == .digestBox {
-                // The box's edges move and stretch from the feed's column to the discussion's width, its headlines
-                // cross-fading into the discussion's wrapping
-                let frame = CGRect(
-                    x: Self.interpolate(source.minX, target.minX, progress),
-                    y: Self.interpolate(source.minY, target.minY, progress),
-                    width: Self.interpolate(source.width, target.width, progress),
-                    height: Self.interpolate(source.height, target.height, progress)
-                )
-                for part in [flight.source, flight.target] {
+            if flight.source.kind == .time {
+                // The time fades where it stands, the feed's under the avatar and the discussion's at the header's end,
+                // rather than cross the post between them
+                for (part, frame) in [(flight.source, source), (flight.target, target)] {
                     part.view.transform = .identity
                     part.view.frame = frame
                 }
-                flight.source.view.alpha = 1 - arrival
-                flight.target.view.alpha = arrival
-                continue
-            }
-            if flight.source.kind == .time {
-                // The time keeps its own size and font, its leading edge and middle moving from under the avatar to
-                // beside it
-                let minX = Self.interpolate(source.minX, target.minX, progress)
-                let midY = Self.interpolate(source.midY, target.midY, progress)
-                for (part, frame) in [(flight.source, source), (flight.target, target)] {
-                    part.view.transform = .identity
-                    part.view.frame = CGRect(
-                        x: minX, y: midY - frame.height / 2, width: frame.width, height: frame.height
-                    )
-                }
             } else {
-                // The avatar and the content keep their proportions, as wide as the place they move through
+                // The avatar keeps its proportions, as wide as the place it moves through. Text keeps its size, as the
+                // feed's and the discussion's wrap it at their own widths, and only moves, cross-fading.
                 let origin = CGPoint(
                     x: Self.interpolate(source.minX, target.minX, progress),
                     y: Self.interpolate(source.minY, target.minY, progress)
                 )
                 let width = Self.interpolate(source.width, target.width, progress)
                 for (part, frame) in [(flight.source, source), (flight.target, target)] {
-                    let scale = width / max(1, frame.width)
+                    let scale = flight.source.kind == .avatar ? width / max(1, frame.width) : 1
                     part.view.transform = CGAffineTransform(scaleX: scale, y: scale)
                     part.view.bounds = CGRect(origin: .zero, size: frame.size)
                     part.view.center = CGPoint(
@@ -431,8 +433,17 @@ final class AgentNewsPostArrival {
                     )
                 }
             }
-            flight.source.view.alpha = 1 - arrival
-            flight.target.view.alpha = arrival
+            if flight.source.kind.isPicture {
+                // The stand-in's picture comes in over the card's over the first half and the card's goes over the
+                // second, so a picture both show at the same place never thins half-way
+                flight.source.view.alpha = 1 - min(max((arrival - 0.5) * 2, 0), 1)
+                flight.target.view.alpha = min(arrival * 2, 1)
+            } else {
+                // Text, which the feed and the discussion wrap apart, and the time, which stands apart in each,
+                // cross-fade, so neither shows twice in full
+                flight.source.view.alpha = 1 - arrival
+                flight.target.view.alpha = arrival
+            }
         }
     }
 

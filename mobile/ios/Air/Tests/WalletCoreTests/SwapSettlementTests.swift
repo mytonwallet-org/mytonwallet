@@ -48,7 +48,8 @@ struct SwapSettlementTests {
         let state = await store.getAccountState(accountId)
         let expected = isPollingResponse ? settled : pending
         #expect(state.byId?[pending.id] == expected)
-        #expect(state.idsByTokenId?[expected.swap!.to] == [pending.id])
+        // A listed swap stays in the token histories it is in, whichever token the row names now
+        #expect(state.idsByTokenId?[settled.swap!.to] == [pending.id])
         #expect(state.byId?[source.id] == incomingSource)
         #expect(state.idsMain == [pending.id])
     }

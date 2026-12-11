@@ -54,6 +54,7 @@ import io.mywallet.app_air.walletcore.moshi.ApiNft
 import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
 import io.mywallet.app_air.walletcore.stores.AccountStore
 import io.mywallet.app_air.walletcore.stores.ConfigStore
+import io.mywallet.app_air.walletcore.stores.RestrictedFeature
 import java.lang.ref.WeakReference
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -279,10 +280,10 @@ class WalletCustomizationVC private constructor(
     }
 
     private fun openUpgradeCard(accountId: String) {
+        // Neither minting nor the card store opens while NFT purchases are restricted
+        if (ConfigStore.isRestricted(RestrictedFeature.NFT_PURCHASE)) return
         val account = AccountStore.accountById(accountId)
-        val eligible = account?.isMainnet == true &&
-            !account.isViewOnly &&
-            ConfigStore.isLimited != true
+        val eligible = account?.isMainnet == true && !account.isViewOnly
         if (eligible && MintCardHelpers.shouldOpenUpgrade(accountId)) {
             navigationController?.let { MintCardVC.present(it, accountId) }
             return
@@ -345,6 +346,8 @@ class WalletCustomizationVC private constructor(
                     rightMargin = ViewConstants.HORIZONTAL_PADDINGS.dp + 16.dp
                 }
             )
+            // Getting cards buys them, as on iOS
+            if (ConfigStore.isRestricted(RestrictedFeature.NFT_PURCHASE)) return@apply
             addView(
                 getMoreCardsButton,
                 LinearLayout.LayoutParams(MATCH_PARENT, 50.dp).apply {

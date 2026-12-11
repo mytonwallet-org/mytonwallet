@@ -53,6 +53,10 @@ export function findNativeToken(chain: string | undefined): ApiToken | undefined
   return findChainConfig(chain)?.nativeToken;
 }
 
+export function getTradePriceUsd(token: Pick<ApiTokenWithPrice, 'priceUsd' | 'priceUsdForTrade'>) {
+  return token.priceUsdForTrade ?? token.priceUsd;
+}
+
 export function getIsRwaStockToken(token?: ApiToken | UserToken | UserSwapToken | ApiSwapAsset | TokenWithId) {
   return token?.keywords?.includes(RWA_STOCK_KEYWORD) ?? false;
 }

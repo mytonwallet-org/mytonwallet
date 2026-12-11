@@ -77,14 +77,6 @@
   margin-bottom: 0 !important;
 }
 
-.sticker {
-  margin: 0 auto 1.25rem;
-
-  &_sizeSmall {
-    margin: -0.375rem auto 1.25rem;
-  }
-}
-
 .buttonLoading .buttonText {
   visibility: hidden;
   opacity: 0;
@@ -332,10 +324,6 @@
 .error {
   color: var(--color-transaction-amount-red-text);
   background-color: var(--color-transaction-amount-red-bg);
-}
-
-.spinner {
-  margin: 2rem auto;
 }
 
 .formSlide {

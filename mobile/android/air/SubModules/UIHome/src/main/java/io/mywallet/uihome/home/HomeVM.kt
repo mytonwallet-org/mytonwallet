@@ -186,20 +186,14 @@ class HomeVM(private val mode: MScreenMode, delegate: Delegate) : WalletCore.Eve
             return
         }
 
-        // make sure assets are loaded
+        // make sure assets are loaded (SDK pushes them via updateSwapTokens)
         if (!TokenStore.swapAssetsLoaded) {
             Logger.d(Logger.LogTag.HomeVM, "dataUpdated: Swap assets not loaded yet")
             if (!swapAssetsRetryScheduled) {
                 swapAssetsRetryScheduled = true
                 swapAssetsRetryHandler.postDelayed({
-                    if (!TokenStore.swapAssetsLoaded) {
-                        TokenStore.loadSwapAssets(true) { _, _ ->
-                            swapAssetsRetryScheduled = false
-                            if (!isDestroyed) dataUpdated(updateBalance)
-                        }
-                    } else {
-                        swapAssetsRetryScheduled = false
-                    }
+                    swapAssetsRetryScheduled = false
+                    if (!isDestroyed) dataUpdated(updateBalance)
                 }, 5000)
             }
             return

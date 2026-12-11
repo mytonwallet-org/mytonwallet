@@ -1,0 +1,17 @@
+@use "../../styles/mixins";
+
+// Under the field's end, where the field's own error would stand
+.counter {
+  position: absolute;
+  bottom: -1.125rem;
+  inset-inline-end: 0;
+
+  font-size: 0.75rem;
+  color: var(--color-gray-2);
+
+  @include mixins.transition("opacity 150ms");
+
+  &:global(.not-open) {
+    opacity: 0;
+  }
+}

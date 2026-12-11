@@ -1,14 +1,16 @@
-import type { ApiSwapActivity, ApiTransactionActivity } from '../../api/types';
+import type { ApiFuturesActivity, ApiSwapActivity, ApiTransactionActivity } from '../../api/types';
 import type { GlobalState } from '../types';
 
 import { TRC20_USDT_MAINNET, TRX } from '../../config';
 import { INITIAL_STATE } from '../initialState';
 import {
+  addInitialAccountActivities,
   addInitialActivities,
   addNewActivities,
   addPastActivities,
   applyActivitiesPatch,
   removeActivities,
+  removeFuturesActivities,
   replaceCurrentActivityId,
   updateActivity,
 } from './activities';
@@ -55,6 +57,22 @@ function makeActivity(
     isIncoming: true,
     status,
     timestamp,
+  };
+}
+
+/** A transfer the backend sent hidden under the perps operation it funds */
+function hideUnderFutures<T extends ApiTransactionActivity>(transfer: T) {
+  return {
+    ...transfer,
+    shouldHide: true,
+    extra: {
+      reconciliation: {
+        operationId: 'perps:journal-1',
+        sourceActionIds: ['journal-1::backend-perps', transfer.id],
+        hiddenSourceActionIds: [transfer.id],
+        reason: 'perps-transfer' as const,
+      },
+    },
   };
 }
 
@@ -127,6 +145,57 @@ describe('approval history cache', () => {
       [approval.id]: revokedApproval,
       [otherCall.id]: otherCall,
     });
+  });
+});
+
+describe('addInitialAccountActivities', () => {
+  it('takes the snapshot as the pending list of every chain', () => {
+    let global = buildGlobal();
+    const stalePending = makeActivity('ton-stale', 'ton:native', 300, 'pending');
+    const keptPending = makeActivity('sol-kept', 'solana:native', 200, 'pending');
+    global = addNewActivities(global, ACCOUNT_ID, [stalePending], 'ton');
+    global = addNewActivities(global, ACCOUNT_ID, [keptPending], 'solana');
+
+    const newPending = makeActivity('sol-new', 'solana:native', 400, 'pending');
+    const hiddenPending = { ...makeActivity('sol-hidden', 'solana:native', 350, 'pending'), shouldHide: true };
+    const settled = makeActivity('ton-100', 'ton:native', 100);
+    global = addInitialAccountActivities(
+      global,
+      ACCOUNT_ID,
+      [newPending, hiddenPending, keptPending, settled],
+      false,
+    );
+
+    const activities = global.byAccountId[ACCOUNT_ID].activities!;
+    expect(activities.byId['ton-stale']).toBeUndefined();
+    expect(activities.idsMain).toEqual(['sol-new', 'sol-hidden', 'sol-kept', 'ton-100']);
+    expect(activities.idsByTokenId?.['ton:native']).toBeUndefined();
+    // A hidden activity is in no pending index
+    expect(activities.pendingActivityIds).toEqual({ solana: ['sol-new', 'sol-kept'] });
+  });
+
+  it('keeps a pending transfer hidden under a perps operation in the pending list', () => {
+    let global = buildGlobal();
+    const futuresTransfer = hideUnderFutures(makeActivity('ton-perps', 'ton:native', 300, 'pending'));
+
+    global = addInitialAccountActivities(global, ACCOUNT_ID, [futuresTransfer], false);
+
+    const activities = global.byAccountId[ACCOUNT_ID].activities!;
+    expect(activities.idsMain).toEqual(['ton-perps']);
+    // The next pending list of the chain replaces it like any other pending activity
+    expect(activities.pendingActivityIds).toEqual({ ton: ['ton-perps'] });
+  });
+
+  it('stops tracking a pending activity the snapshot carries as settled', () => {
+    let global = buildGlobal();
+    global = addNewActivities(global, ACCOUNT_ID, [makeActivity('sol-1', 'solana:native', 200, 'pending')], 'solana');
+
+    global = addInitialAccountActivities(global, ACCOUNT_ID, [makeActivity('sol-1', 'solana:native', 200)], false);
+
+    const activities = global.byAccountId[ACCOUNT_ID].activities!;
+    expect(activities.byId['sol-1'].status).toBe('completed');
+    expect(activities.idsMain).toEqual(['sol-1']);
+    expect(activities.pendingActivityIds).toEqual({});
   });
 });
 
@@ -493,6 +562,74 @@ describe('applyActivitiesPatch', () => {
     expect(activities.pendingActivityIds?.ton ?? []).not.toContain(source.id);
   });
 
+  it('keeps the chain transfer hidden under a perps operation in the indexes', () => {
+    let global = buildGlobal();
+    const transfer = makeActivity('perps-transfer', 'ton:native', 1000, 'pending');
+    const hiddenTransfer = hideUnderFutures(transfer);
+
+    global = addNewActivities(global, ACCOUNT_ID, [transfer], 'ton');
+    global = applyActivitiesPatch(global, ACCOUNT_ID, { upsert: [hiddenTransfer], removeIds: [] });
+
+    // A wallet without Futures lists the transfer in place of the operation, so the lists hold both
+    const activities = global.byAccountId[ACCOUNT_ID].activities!;
+    expect(activities.byId[transfer.id]).toBe(hiddenTransfer);
+    expect(activities.idsMain).toContain(transfer.id);
+    expect(activities.idsByTokenId?.['ton:native']).toContain(transfer.id);
+    expect(activities.pendingActivityIds?.ton).toContain(transfer.id);
+  });
+
+  it('keeps the transfer the SDK predicted for a perps operation among the local ones', () => {
+    let global = buildGlobal();
+    const predicted = makeActivity('message-hash::local', 'ton:native', 1000, 'pending');
+    const hiddenLocal = hideUnderFutures(predicted);
+
+    global = addNewActivities(global, ACCOUNT_ID, [predicted]);
+    global = applyActivitiesPatch(global, ACCOUNT_ID, { upsert: [hiddenLocal], removeIds: [] });
+
+    // The next update finds it there: to give it back if the operation stops short, or to replace it with the
+    // transfer the chain reports
+    const activities = global.byAccountId[ACCOUNT_ID].activities!;
+    expect(activities.byId[predicted.id]).toBe(hiddenLocal);
+    expect(activities.localActivityIds).toContain(predicted.id);
+    expect(activities.idsMain).toContain(predicted.id);
+  });
+
+  it('takes a hidden perps row out of the indexes like any other hidden activity', () => {
+    let global = buildGlobal();
+    const row = {
+      kind: 'perps',
+      id: 'journal-1::backend-perps',
+      timestamp: 1000,
+      status: 'pendingTrusted',
+      direction: 'deposit',
+      stage: 'pending',
+      source: 'bridge',
+      tokenId: 'ton:native',
+      amount: '5',
+      hashes: [],
+    } as ApiFuturesActivity;
+    const failedRow = {
+      ...row,
+      status: 'failed',
+      shouldHide: true,
+      extra: {
+        reconciliation: {
+          operationId: 'perps:journal-1',
+          sourceActionIds: [row.id],
+          hiddenSourceActionIds: [],
+          reason: 'perps-transfer',
+        },
+      },
+    } as ApiFuturesActivity;
+
+    global = addNewActivities(global, ACCOUNT_ID, [row]);
+    global = applyActivitiesPatch(global, ACCOUNT_ID, { upsert: [failedRow], removeIds: [] });
+
+    const activities = global.byAccountId[ACCOUNT_ID].activities!;
+    expect(activities.byId[row.id]).toBe(failedRow);
+    expect(activities.idsMain).not.toContain(row.id);
+  });
+
   it('indexes visible SDK upserts and keeps newest activity references authoritative', () => {
     let global = buildGlobal();
     const canonical = makeActivity('canonical', 'ton:native', 1000, 'completed');
@@ -550,3 +687,38 @@ function makeTonSwap(
     ...overrides,
   };
 }
+
+describe('removeFuturesActivities', () => {
+  function makeFuturesRow(id: string, patch: Partial<ApiFuturesActivity> = {}) {
+    return {
+      kind: 'perps',
+      id,
+      timestamp: 1000,
+      status: 'pendingTrusted',
+      direction: 'deposit',
+      stage: 'pending',
+      source: 'bridge',
+      tokenId: 'ton:native',
+      amount: '5',
+      hashes: [],
+      ...patch,
+    } as ApiFuturesActivity;
+  }
+
+  it('forgets the backend and the local perps rows, which nothing follows without the transport', () => {
+    let global = buildGlobal();
+    const transfer = hideUnderFutures(makeActivity('0xburn', 'ton:native', 900));
+    const backendRow = makeFuturesRow('journal-1::backend-perps', { extra: transfer.extra });
+    // A withdrawal on its way, which only the backend row of the transport would settle
+    const localRow = makeFuturesRow('journal-2::local', { direction: 'withdraw', stage: 'withdrawPending' });
+
+    global = addNewActivities(global, ACCOUNT_ID, [transfer, backendRow, localRow]);
+    global = removeFuturesActivities(global);
+
+    const activities = global.byAccountId[ACCOUNT_ID].activities!;
+    expect(activities.byId[backendRow.id]).toBeUndefined();
+    expect(activities.byId[localRow.id]).toBeUndefined();
+    expect(activities.idsMain).toEqual([transfer.id]);
+    expect(activities.byId[transfer.id].shouldHide).toBeFalsy();
+  });
+});

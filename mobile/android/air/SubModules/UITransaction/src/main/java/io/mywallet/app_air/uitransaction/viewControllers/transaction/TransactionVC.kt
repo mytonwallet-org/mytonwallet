@@ -155,19 +155,24 @@ class TransactionVC(
 
     private fun adjustTransactionStatusForUi(transaction: MApiTransaction): MApiTransaction {
         when (transaction) {
-            is MApiTransaction.Swap -> {
+            // A perps operation is shown by the Futures receipt, and never comes here
+            is MApiTransaction.Swap, is MApiTransaction.Perps -> {
                 return transaction
             }
 
             is MApiTransaction.Transaction -> {
                 if (!transaction.isIncoming && (transaction.isPending() || transaction.isLocal())) {
-                    return transaction.copy(status = ApiTransactionStatus.CONFIRMED)
+                    return transaction.copy(status = ApiTransactionStatus.CONFIRMED).also {
+                        it.replacedStableId = transaction.replacedStableId
+                    }
                 }
                 return transaction
             }
         }
     }
 
+    // Set only from activities as the store sends them: `transaction`, and the details requested with it, can show a
+    // sent transfer as confirmed while it is pending
     private var isPendingTransaction = tx is MApiTransaction.Transaction && tx.isPending()
     private var transaction = adjustTransactionStatusForUi(tx)
 
@@ -248,6 +253,8 @@ class TransactionVC(
                     )
                 }
             }
+
+            is MApiTransaction.Perps -> Unit
         }
         WSensitiveDataContainer(
             lbl,
@@ -295,6 +302,8 @@ class TransactionVC(
                     )
                 }
             }
+
+            is MApiTransaction.Perps -> Unit
         }
         WSensitiveDataContainer(lbl, WSensitiveDataContainer.MaskConfig(8, 2, Gravity.CENTER))
     }
@@ -837,6 +846,8 @@ class TransactionVC(
                 )
                 feeRow?.let { detailsRowViews.add(it) }
             }
+
+            is MApiTransaction.Perps -> Unit
         }
 
         detailsRowViews.addAll(createIdRows(idRowsKey()))
@@ -1259,6 +1270,8 @@ class TransactionVC(
                 firstLabel.contentView.setTextColor(WColor.PrimaryText.color)
                 secondLabel.contentView.setTextColor(WColor.Green.color)
             }
+
+            is MApiTransaction.Perps -> Unit
         }
         transactionAddressHeader?.updateTheme()
         transactionAddressView?.updateTheme()
@@ -1534,12 +1547,14 @@ class TransactionVC(
         if (isUnstakeResult) return false
         if (AccountStore.activeAccount?.supportsSend != true) return false
         return when (val transaction = transaction) {
-            is MApiTransaction.Swap -> true
+            is MApiTransaction.Swap -> AccountStore.activeAccount?.supportsSwap == true
+
+            is MApiTransaction.Perps -> false
 
             is MApiTransaction.Transaction -> {
                 when {
                     transaction.type == ApiTransactionType.APPROVAL ||
-                        transaction.isPending() -> false
+                        isPendingTransaction -> false
 
                     transaction.isStaking -> when (transaction.type) {
                         ApiTransactionType.STAKE ->
@@ -1572,6 +1587,7 @@ class TransactionVC(
         val amount = when (transaction) {
             is MApiTransaction.Transaction -> transaction.fee
             is MApiTransaction.Swap -> transaction.networkFee?.toBigInteger(feeToken.decimals)
+            is MApiTransaction.Perps -> null
         }?.takeIf { it > BigInteger.ZERO } ?: return null
         val equivalent = (amount.doubleAbsRepresentation(feeToken.decimals) * price).toString(
             decimals = feeToken.decimals,
@@ -1586,6 +1602,8 @@ class TransactionVC(
             is MApiTransaction.Swap ->
                 transaction.status.uiStatus ==
                     MApiTransaction.UIStatus.PENDING
+
+            is MApiTransaction.Perps -> false
         }
         return (if (isPending) MFeePrecision.APPROXIMATE.prefix else "") + equivalent
     }
@@ -1638,6 +1656,8 @@ class TransactionVC(
                     appendNonNative = true
                 )
             }
+
+            is MApiTransaction.Perps -> return null
         }
     }
 
@@ -2021,8 +2041,6 @@ class TransactionVC(
                 }
                 if (err == null && res != null && transaction.shouldLoadDetails == true) {
                     ActivityStore.updateCachedTransaction(accountId, res)
-                    isPendingTransaction =
-                        res is MApiTransaction.Transaction && res.isPending()
                     transaction = adjustTransactionStatusForUi(res)
                     setNavSubtitle(transactionNavSubtitle())
                     updateCexFooter()
@@ -2096,6 +2114,8 @@ class TransactionVC(
                     )
                 )
             }
+
+            is MApiTransaction.Perps -> return
         }
 
         window.present(navVC, onCompletion = {

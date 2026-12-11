@@ -31,6 +31,7 @@ object WCacheStorage {
     private const val CACHE_PREF_PORTFOLIO = "portfolio."
     private const val CACHE_INITIAL_SCREEN = "initialScreen"
     private const val CACHE_AGENT_CLIENT_ID = "agentClientId"
+    private const val CACHE_RESTRICTED_FEATURES = "restrictedFeatures"
 
     fun init(context: Context) {
         sharedPreferences = context.getSharedPreferences(CACHE_PREF_NAME, Context.MODE_PRIVATE)
@@ -287,6 +288,14 @@ object WCacheStorage {
                 remove(CACHE_AGENT_CLIENT_ID)
             }
         }
+    }
+
+    /** The names of the features the last config restricted, for links that open before the next config */
+    fun getRestrictedFeatures(): Set<String>? =
+        sharedPreferences.getStringSet(CACHE_RESTRICTED_FEATURES, null)
+
+    fun setRestrictedFeatures(value: Set<String>) {
+        sharedPreferences.edit { putStringSet(CACHE_RESTRICTED_FEATURES, value) }
     }
 
     fun clearDownloadedData(): Boolean {

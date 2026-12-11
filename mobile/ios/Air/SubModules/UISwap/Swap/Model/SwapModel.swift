@@ -457,20 +457,14 @@ private extension SwapModel {
             estimate.refreshInterval = estimateRefreshInterval
         }
         let account = currentAccountSnapshot()
-        let context = try await SwapQuoteDiagnostics.step("pairs") {
-            try await contextModel.updateContext(
-                selling: estimateInput.selling.token,
-                buying: estimateInput.buying.token,
-                accountChains: account.supportedChains
-            )
-        }
-        guard request == currentEstimateRequest else { throw CancellationError() }
-        swapType = context.swapType
-        isValidPair = isSwapPairInAccountScope(
+        let context = contextModel.updateContext(
             selling: estimateInput.selling.token,
             buying: estimateInput.buying.token,
             accountChains: account.supportedChains
         )
+        guard request == currentEstimateRequest else { throw CancellationError() }
+        swapType = context.swapType
+        isValidPair = context.isValidPair
         input.updateBuyingAmountInputDisabled(context.isBuyAmountInputDisabled)
         guard request == currentEstimateRequest else { throw CancellationError() }
         return try await flow(for: context.swapType).estimate(

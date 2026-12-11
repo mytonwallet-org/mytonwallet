@@ -66,8 +66,10 @@ let CALL_API = """
     }
 """
 
-private func makeInitApi(langCode: String) -> String {
+/// `isTransportEnabled`: the SDK makes its first requests through the source the app chose
+private func makeInitApi(langCode: String, isTransportEnabled: Bool) -> String {
     let langCodeJSON = String(data: try! JSONEncoder().encode(langCode), encoding: .utf8)!
+    let isTransportEnabledJSON = isTransportEnabled ? "true" : "false"
     return """
         window.airBridge.initApi(
             (data) => {
@@ -77,7 +79,8 @@ private func makeInitApi(langCode: String) -> String {
                 isElectron: false,
                 isIosApp: true,
                 isAndroidApp: false,
-                langCode: \(langCodeJSON)
+                langCode: \(langCodeJSON),
+                isTransportEnabled: \(isTransportEnabledJSON)
             }
         )
     """
@@ -470,7 +473,10 @@ public class JSWebViewBridge: UIViewController {
     
     private func injectIfNeeded(attempt: Int = 0) {
         // inject the js codes for My Wallet logic here
-        let initApi = makeInitApi(langCode: LocalizationSupport.shared.langCode)
+        let initApi = makeInitApi(
+            langCode: LocalizationSupport.shared.langCode,
+            isTransportEnabled: ConfigStore.shared.isTransportEnabled
+        )
         webView?.evaluateJavaScript(initApi) { [weak self] (result, error) in
             if let error = error {
                 TonConnectTrace.record("SDK initApi injection failed attempt=\(attempt + 1): \(error.localizedDescription)")
@@ -495,6 +501,7 @@ public class JSWebViewBridge: UIViewController {
                 StartupTrace.markOnce("bridge.injected")
                 StartupTrace.endInterval("bridge.startup", details: "result=ready")
                 WalletContextManager.delegate?.bridgeIsReady()
+                Task { @MainActor in PerpsStore.shared.bridgeDidBecomeReady() }
                 self?.onBridgeReady?()
                 self?.onBridgeReady = nil
             }
@@ -806,6 +813,15 @@ extension JSWebViewBridge: WKScriptMessageHandler { // todo: move to a separate 
                         log.fault("failed to decode initialActivities \(error, .public)")
                     }
                     break
+
+                case "initialAccountActivities":
+                    do {
+                        let update = try JSONSerialization.decode(ApiUpdate.InitialAccountActivities.self, from: data)
+                        log.info("initialAccountActivities - \(update.accountId, .public)")
+                        WalletCoreData.notify(event: .initialAccountActivities(update))
+                    } catch {
+                        log.fault("failed to decode initialAccountActivities \(error, .public)")
+                    }
                     
                 case "updateBalances":
                     do {
@@ -1158,6 +1174,14 @@ extension JSWebViewBridge: WKScriptMessageHandler { // todo: move to a separate 
                         WalletCoreData.notify(event: .updatePerpsAssets(update))
                     } catch {
                         log.error("updatePerpsAssets: \(error, .public)")
+                    }
+
+                case "updatePerpsPrices":
+                    do {
+                        let update = try JSONSerialization.decode(ApiUpdate.UpdatePerpsPrices.self, from: data)
+                        WalletCoreData.notify(event: .updatePerpsPrices(update))
+                    } catch {
+                        log.error("updatePerpsPrices: \(error, .public)")
                     }
 
                 case "perpsOperationUpdated":

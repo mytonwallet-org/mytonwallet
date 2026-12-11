@@ -28,6 +28,7 @@ import io.mywallet.app_air.walletcore.stores.AccountStore
 import io.mywallet.app_air.walletcore.stores.AddressStore
 import io.mywallet.app_air.walletcore.stores.ConfigStore
 import io.mywallet.app_air.walletcore.stores.NftStore
+import io.mywallet.app_air.walletcore.stores.PerpsStore
 import io.mywallet.app_air.walletcore.stores.TokenStore
 import java.math.BigInteger
 import java.math.RoundingMode
@@ -203,6 +204,51 @@ data class ApiSwapCexTransaction(
     @Json(name = "supportUrl") val supportUrl: String? = null,
     @Json(name = "supportEmail") val supportEmail: String? = null
 )
+
+/** The position trade a perps activity belongs to */
+@JsonClass(generateAdapter = true)
+data class ApiFuturesActivityOperation(
+    /** `open`, `increase`, `reduce`, `close`, `leverage` or `liquidate` */
+    @Json(name = "kind") val kind: String,
+    @Json(name = "positionId") val positionId: String,
+    /** Catalogue id of the market */
+    @Json(name = "assetId") val assetId: String,
+    @Json(name = "side") val side: MApiPerpsSide,
+    @Json(name = "leverage") val leverage: Int? = null,
+    /** Exchange order id, once the order was accepted: the Futures history names the same order by it */
+    @Json(name = "orderId") val orderId: Long? = null,
+    /** What the fill of a reduce or a close realized, in USDC, before fees: positive is a profit */
+    @Json(name = "realizedPnl") val realizedPnl: String? = null
+) {
+    /** The event of the Futures history the trade is. A leverage change is none. */
+    val fillEventKind: String?
+        get() = FILL_EVENT_BY_KIND[kind]
+
+    /**
+     * The market and the position of the trade, as in "BTC 10x Long". A market the catalogue has not loaded is named
+     * by the ticker of its id, as in "BTC" for `hyperliquid:hl:BTC`.
+     */
+    val positionLabel: String
+        get() {
+            val symbol = PerpsStore.assetsById[assetId]?.symbol ?: assetId.substringAfterLast(':')
+            val position = leverage?.let { "${it}x ${side.title}" } ?: side.title
+            return if (LocaleController.isRTL) {
+                "\u200F$symbol \u2068$position\u2069"
+            } else {
+                "$symbol $position"
+            }
+        }
+
+    private companion object {
+        val FILL_EVENT_BY_KIND = mapOf(
+            "open" to "opened",
+            "increase" to "increased",
+            "reduce" to "reduced",
+            "close" to "closed",
+            "liquidate" to "liquidated"
+        )
+    }
+}
 
 sealed class MApiTransaction : WEquatable<MApiTransaction> {
     abstract val id: String
@@ -442,6 +488,94 @@ sealed class MApiTransaction : WEquatable<MApiTransaction> {
             }
     }
 
+    /**
+     * A perps operation that moves the wallet's money: a row of the backend journal the backend transport sends
+     * (`<journalId>::backend-perps`), or the local row the SDK shows until that row comes. Its words are kept as the
+     * SDK spells them, so one this build does not know decodes and goes back to the SDK as it came.
+     *
+     * [status] is the outcome and [stage] only how far the money got. A row is `pending` (local) or `pendingTrusted`
+     * on its way, `completed` at the end, and `failed` only for a deposit whose order did not run: that row is hidden,
+     * and the transfer of the wallet stands for it.
+     */
+    @JsonClass(generateAdapter = true)
+    data class Perps(
+        @Json(name = "id") override val id: String,
+        @Json(name = "shouldHide") override val shouldHide: Boolean? = null,
+        @Json(name = "externalMsgHashNorm") override val externalMsgHashNorm: String? = null,
+        @Json(name = "traceId") override val traceId: String? = null,
+        @Json(name = "shouldLoadDetails") override val shouldLoadDetails: Boolean? = null,
+        @Json(name = "extra") override val extra: ActivityExtra? = null,
+        @Json(name = "kind") override val kind: String = "perps",
+        @Json(name = "timestamp") override val timestamp: Long,
+
+        @Json(name = "status") val status: String,
+        /** The token the wallet sends or receives */
+        @Json(name = "tokenId") val tokenId: String,
+        /** Human amount of that token, unsigned: [direction] tells which way it goes */
+        @Json(name = "amount") val amount: String,
+        /** The chain transactions of the wallet's transfer, as the journal names them */
+        @Json(name = "hashes") val hashes: List<String> = emptyList(),
+        /** The trade the operation belongs to. A deposit or a withdrawal on its own has none. */
+        @Json(name = "operation") val operation: ApiFuturesActivityOperation? = null,
+        /** `deposit` or `withdraw` */
+        @Json(name = "direction") val direction: String,
+        /** `pending`, `deposited`, `executed` for a deposit; `executed`, `withdrawPending`, `withdrawn` otherwise */
+        @Json(name = "stage") val stage: String,
+        /** Of a deposit: `bridge` burns USDC on Arbitrum, `nearIntents` swaps another asset */
+        @Json(name = "source") val source: String? = null,
+        @Json(name = "deposit") val deposit: MApiPerpsActivityDeposit? = null,
+        @Json(name = "withdrawal") val withdrawal: MApiPerpsActivityWithdrawal? = null
+    ) : MApiTransaction() {
+        val isDeposit: Boolean
+            get() = direction == DIRECTION_DEPOSIT
+
+        val isUnderWay: Boolean
+            get() = status == STATUS_PENDING || status == STATUS_PENDING_TRUSTED
+
+        val isFailed: Boolean
+            get() = status == STATUS_FAILED || status == STATUS_EXPIRED
+
+        /**
+         * Whether the wallet's money moves, or may still move, with the operation. A deposit that failed is the
+         * transfer the wallet made, which stands for it; a withdrawal that stopped at its order brought the wallet
+         * nothing.
+         */
+        val hasWalletLeg: Boolean
+            get() = if (isDeposit) {
+                status != STATUS_FAILED
+            } else {
+                !(status == STATUS_COMPLETED && stage == STAGE_EXECUTED)
+            }
+
+        val token: MToken?
+            get() = TokenStore.getToken(tokenId)
+
+        /** The trade the wallet asked for, or the bare transfer when it funds or settles no trade */
+        override val title: String
+            get() = LocaleController.getString(
+                when (operation?.kind) {
+                    "open" -> "\$futures_operation_open"
+                    "increase" -> "\$futures_operation_increase"
+                    "reduce" -> "\$futures_operation_reduce"
+                    "close" -> "\$futures_operation_close"
+                    "leverage" -> "\$futures_operation_leverage"
+                    "liquidate" -> "Position Liquidated"
+                    else -> if (isDeposit) "Futures Deposit" else "Futures Withdrawal"
+                }
+            )
+
+        companion object {
+            const val STATUS_PENDING = "pending"
+            const val STATUS_PENDING_TRUSTED = "pendingTrusted"
+            const val STATUS_CONFIRMED = "confirmed"
+            private const val STATUS_COMPLETED = "completed"
+            private const val STATUS_FAILED = "failed"
+            private const val STATUS_EXPIRED = "expired"
+            private const val DIRECTION_DEPOSIT = "deposit"
+            private const val STAGE_EXECUTED = "executed"
+        }
+    }
+
     @JsonClass(generateAdapter = false)
     enum class UIStatus {
         @Json(name = "hold")
@@ -461,6 +595,9 @@ sealed class MApiTransaction : WEquatable<MApiTransaction> {
     }
 
     companion object {
+        /** The reconciliation reason of a perps row and of the transfer it stands for */
+        const val PERPS_TRANSFER_REASON = "perps-transfer"
+
         fun fromJson(jsonObject: JSONObject): MApiTransaction? {
             val adapter = WalletCore.moshi.adapter(MApiTransaction::class.java)
             return adapter.fromJson(jsonObject.toString())
@@ -480,6 +617,9 @@ sealed class MApiTransaction : WEquatable<MApiTransaction> {
         is Transaction -> {
             id
         }
+
+        // The id of a perps row is its journal id, and no transaction of a chain
+        is Perps -> null
     }
 
     // The trace ID is the hash every TON explorer finds; a DEX swap row without it is named by its message hash,
@@ -492,6 +632,8 @@ sealed class MApiTransaction : WEquatable<MApiTransaction> {
         }
 
         is Transaction -> if (hasTransactionHash()) getTxHash() else null
+
+        is Perps -> null
     }
 
     // Mirrors getIsActivityWithHash in src/util/activities/index.ts
@@ -522,6 +664,10 @@ sealed class MApiTransaction : WEquatable<MApiTransaction> {
         is Transaction -> {
             tokenId
         }
+
+        is Perps -> {
+            tokenId
+        }
     }
 
     var replacedStableId: String? = null
@@ -536,13 +682,19 @@ sealed class MApiTransaction : WEquatable<MApiTransaction> {
             status == ApiTransactionStatus.PENDING ||
                 status == ApiTransactionStatus.PENDING_TRUSTED
         }
+
+        // A row of the backend is no activity of a chain, which is what "pending" is about
+        is Perps -> {
+            isUnderWay && !isBackendPerpsId()
+        }
     }
 
     // Whether the user is still waiting for the activity. A Futures deposit paid through NEAR Intents
     // is waited for after the chain has confirmed its transfer, until the exchange credits the Futures
     // balance or gives it up. `isPending` stays the chain's own answer, which the stores go by.
-    fun isPendingForUser(): Boolean =
-        isPending() || (this is Transaction && extra?.perpsDeposit?.isPending == true)
+    fun isPendingForUser(): Boolean = isPending() ||
+        (this is Transaction && extra?.perpsDeposit?.isPending == true) ||
+        (this is Perps && isUnderWay)
 
     fun isTrustedPending(): Boolean = when (this) {
         is Swap -> {
@@ -552,11 +704,33 @@ sealed class MApiTransaction : WEquatable<MApiTransaction> {
         is Transaction -> {
             status == ApiTransactionStatus.PENDING_TRUSTED
         }
+
+        is Perps -> {
+            status == Perps.STATUS_PENDING_TRUSTED
+        }
     }
 
     fun isLocal(): Boolean = id.endsWith(":local") == true
 
     fun isBackendSwapId(): Boolean = id.endsWith(":backend-swap") == true
+
+    /** A perps row the backend built from its journal (`<journalId>::backend-perps`) */
+    fun isBackendPerpsId(): Boolean = id.endsWith(":backend-perps")
+
+    /**
+     * Whether the row is the backend's: a swap or perps row of the backend, or the local one of the SDK that stands
+     * for it until it comes (`getBackendRowId` in the SDK, which names such a row by that of the backend)
+     */
+    fun isOfBackend(): Boolean =
+        isBackendSwapId() || isBackendPerpsId() || (isLocal() && (this is Swap || this is Perps))
+
+    /**
+     * Whether the activity is the transfer a perps row stands for, hidden under that row. A perps row that is
+     * hidden itself carries the same metadata and is not one.
+     */
+    val isHiddenUnderFutures: Boolean
+        get() = this is Transaction && shouldHide == true &&
+            extra?.reconciliation?.reason == PERPS_TRANSFER_REASON
 
     fun isPoisoning(accountId: String): Boolean =
         PoisoningCacheHelper.getIsTransactionWithPoisoning(accountId, this)
@@ -636,6 +810,7 @@ sealed class MApiTransaction : WEquatable<MApiTransaction> {
                 return status != comparing.status || cex?.status != comparing.cex?.status ||
                     hashes.size != comparing.hashes.size
             }
+            if (this is Perps) return this != comparing
             if (this is Transaction) {
                 if (comparing !is Transaction) return true
                 return isLocal() != comparing.isLocal() ||
@@ -790,6 +965,8 @@ sealed class MApiTransaction : WEquatable<MApiTransaction> {
                 is Swap -> {
                     subtitle(ignoreInProgress = false)
                 }
+
+                is Perps -> null
             }
         }
 
@@ -803,6 +980,8 @@ sealed class MApiTransaction : WEquatable<MApiTransaction> {
                 is Swap -> {
                     cex?.status?.color ?: status.color
                 }
+
+                is Perps -> WColor.SecondaryText
             }
         }
 
@@ -814,6 +993,7 @@ sealed class MApiTransaction : WEquatable<MApiTransaction> {
 
     enum class UnusualTxType(val rawValue: String) {
         BACKEND_SWAP("backend-swap"),
+        BACKEND_PERPS("backend-perps"),
         LOCAL("local"),
         ADDITIONAL("additional");
 

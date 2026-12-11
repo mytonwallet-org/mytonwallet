@@ -737,4 +737,5 @@ class ActivityCell(
 private fun MApiTransaction.amountPrecisions(): List<Int?> = when (this) {
     is MApiTransaction.Transaction -> listOf(token?.amountPrecision)
     is MApiTransaction.Swap -> listOf(fromToken?.amountPrecision, toToken?.amountPrecision)
+    is MApiTransaction.Perps -> listOf(token?.amountPrecision)
 }

@@ -141,13 +141,23 @@ final class SettingsMorphTransition: NSObject, UIViewControllerAnimatedTransitio
         let glassContainer = UIVisualEffectView(effect: glassEffect)
         glassContainer.frame = overlay.bounds
         overlay.addSubview(glassContainer)
-        let tabsGlass = makeGlass()
-        let accountGlass = makeGlass()
-        glassContainer.contentView.addSubview(tabsGlass)
-        glassContainer.contentView.addSubview(accountGlass)
+        // `animateLiquid` keeps the glasses apart only while its first one leads, so each glass keeps its side of the
+        // bar: the back button's becomes whichever of the tabs and the avatar leads, and the trailing buttons' the other
+        let isAccountLeading = isRTL ? source.avatarGlassFrame.midX > source.segmentedFrame.midX
+            : source.avatarGlassFrame.midX < source.segmentedFrame.midX
+        let leadingGlass = makeGlass()
+        let trailingGlass = makeGlass()
+        let accountGlass = isAccountLeading ? leadingGlass : trailingGlass
+        glassContainer.contentView.addSubview(leadingGlass)
+        glassContainer.contentView.addSubview(trailingGlass)
+        let rootFrames = isAccountLeading
+            ? (leading: source.avatarGlassFrame, trailing: source.segmentedFrame)
+            : (leading: source.segmentedFrame, trailing: source.avatarGlassFrame)
 
+        // The labels fold toward the Settings glass the tabs' glass morphs with
+        let foldsLeft = isAccountLeading == isRTL
         let labels = makeContent(source.segmentedSnapshot)
-        labels.layer.anchorPoint = CGPoint(x: isRTL ? 1 : 0, y: 0.5)
+        labels.layer.anchorPoint = CGPoint(x: foldsLeft ? 0 : 1, y: 0.5)
         labels.frame = source.segmentedFrame
         overlay.addSubview(labels)
         let symbol = UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold, scale: .large)
@@ -155,16 +165,17 @@ final class SettingsMorphTransition: NSObject, UIViewControllerAnimatedTransitio
         let qr = makeIcon(UIImage.airBundle("QRIcon").withRenderingMode(.alwaysTemplate))
         let more = makeIcon(UIImage(systemName: "ellipsis", withConfiguration: symbol))
         let icons = [chevron, qr, more]
-        tabsGlass.contentView.addSubview(chevron)
-        accountGlass.contentView.addSubview(qr)
-        accountGlass.contentView.addSubview(more)
-        let layoutContent: (CGRect, CGRect) -> Void = { [source] tabsFrame, accountFrame in
-            chevron.center = CGPoint(x: backFrame.midX - tabsFrame.minX, y: tabsFrame.height / 2)
-            qr.center = CGPoint(x: (isRTL ? trailingFrame.minX + 77 : trailingFrame.maxX - 77) - accountFrame.minX,
-                                y: accountFrame.height / 2)
-            more.center = CGPoint(x: (isRTL ? trailingFrame.minX + 23 : trailingFrame.maxX - 23) - accountFrame.minX,
-                                  y: accountFrame.height / 2)
-            let remaining = isRTL ? source.segmentedFrame.maxX - tabsFrame.minX : tabsFrame.maxX - source.segmentedFrame.minX
+        leadingGlass.contentView.addSubview(chevron)
+        trailingGlass.contentView.addSubview(qr)
+        trailingGlass.contentView.addSubview(more)
+        let layoutContent: (CGRect, CGRect) -> Void = { [source] leadingGlassFrame, trailingGlassFrame in
+            chevron.center = CGPoint(x: backFrame.midX - leadingGlassFrame.minX, y: leadingGlassFrame.height / 2)
+            qr.center = CGPoint(x: (isRTL ? trailingFrame.minX + 77 : trailingFrame.maxX - 77) - trailingGlassFrame.minX,
+                                y: trailingGlassFrame.height / 2)
+            more.center = CGPoint(x: (isRTL ? trailingFrame.minX + 23 : trailingFrame.maxX - 23) - trailingGlassFrame.minX,
+                                  y: trailingGlassFrame.height / 2)
+            let tabsFrame = isAccountLeading ? trailingGlassFrame : leadingGlassFrame
+            let remaining = foldsLeft ? tabsFrame.maxX - source.segmentedFrame.minX : source.segmentedFrame.maxX - tabsFrame.minX
             let fold = min(max(remaining / max(source.segmentedFrame.width, 1), 0.3), 1)
             labels.transform = CGAffineTransform(scaleX: fold, y: 1)
         }
@@ -229,10 +240,12 @@ final class SettingsMorphTransition: NSObject, UIViewControllerAnimatedTransitio
 
         let fromTransform = fromView.transform
         let toTransform = toView.transform
-        let fromTabs = isPush ? source.segmentedFrame : backFrame
-        let toTabs = isPush ? backFrame : source.segmentedFrame
-        let fromAccount = isPush ? source.avatarGlassFrame : trailingFrame
-        let toAccount = isPush ? trailingFrame : source.avatarGlassFrame
+        let fromLeading = isPush ? rootFrames.leading : backFrame
+        let toLeading = isPush ? backFrame : rootFrames.leading
+        let fromTrailing = isPush ? rootFrames.trailing : trailingFrame
+        let toTrailing = isPush ? trailingFrame : rootFrames.trailing
+        // The press that starts the morph lifts the avatar's glass into Settings and the back button's out of it
+        let pressedGlass = isPush ? accountGlass : leadingGlass
         let direction: CGFloat = isRTL ? -1 : 1
         let screenWidth = container.bounds.width * direction
         cleanup = {
@@ -249,9 +262,9 @@ final class SettingsMorphTransition: NSObject, UIViewControllerAnimatedTransitio
             finish()
             context.completeTransition(!context.transitionWasCancelled)
         }
-        animateLiquid(tabsGlass, accountGlass,
-                      from: (fromTabs, fromAccount), to: (toTabs, toAccount), spring: Self.glass,
-                      lifts: isPush ? (0, source.pressLift - 1) : (source.pressLift - 1, 0),
+        animateLiquid(leadingGlass, trailingGlass,
+                      from: (fromLeading, fromTrailing), to: (toLeading, toTrailing), spring: Self.glass,
+                      lifts: pressedGlass === leadingGlass ? (source.pressLift - 1, 0) : (0, source.pressLift - 1),
                       isRTL: isRTL, width: width, layout: layoutContent, completion: pieceDone)
 
         setIcons(icons, visible: !isPush)
@@ -279,7 +292,6 @@ final class SettingsMorphTransition: NSObject, UIViewControllerAnimatedTransitio
                 content.addSubview(avatarGlow)
                 glows.append(avatarGlow)
             }
-            let pressedGlass = isPush ? accountGlass : tabsGlass
             let glassGlow = UIView(frame: pressedGlass.contentView.bounds)
             glassGlow.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             glassGlow.backgroundColor = .white
@@ -426,7 +438,7 @@ final class SettingsMorphTransition: NSObject, UIViewControllerAnimatedTransitio
             let p = CGFloat(spring.value(at: min(t, spring.settlingDuration)))
             var l = Self.swollen(Self.capsule(from: from.left, to: to.left, p), leftSwell.value(t))
             var r = Self.swollen(Self.capsule(from: from.right, to: to.right, p), rightSwell.value(t))
-            // Keep the gap open: the shrinking left capsule yields first, then the right one.
+            // Keep the gap open: the left capsule yields down to a circle first, then the right one.
             var missing = requiredGap(t) - (r.minX - l.maxX)
             if missing > 0 {
                 let fromLeft = min(missing, max(l.width - l.height, 0))

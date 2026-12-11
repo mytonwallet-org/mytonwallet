@@ -1,5 +1,6 @@
 package io.mywallet.app_air.uifutures.viewControllers.operations
 
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
@@ -51,9 +52,15 @@ object OperationToastController : WalletCore.EventObserver {
     private val hideAfterCompletion = Runnable { if (!isDragging) hide(animated = true) }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
-    /** Follows a stored operation, which the In Progress sections then leave to the toast */
+    /**
+     * Follows a stored operation the user has just started or resumed, which the In Progress sections then leave to the
+     * toast, and which keeps the app running off screen while it runs
+     */
     fun follow(operation: MApiOperation) {
         OperationsPresentation.toastOperationId = operation.id
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            OperationsKeepAlive.follow(operation.id)
+        }
         show(OperationSubject(operation.id))
         WalletCore.notifyEvent(WalletEvent.OperationsUpdated)
     }

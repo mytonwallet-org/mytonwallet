@@ -1,28 +1,34 @@
 import React, { memo } from '../../../lib/teact/teact';
 import { getActions } from '../../../global';
 
-import type { ApiPerpsFill, ApiPerpsMarketAsset, ApiPerpsOperation } from '../../../api/types';
-import type { PerpsCurrency } from '../../../global/types';
+import type { ApiPerpsFill, ApiPerpsMarketAsset, ApiPerpsOperation, ApiPerpsQuote } from '../../../api/types';
+import type { PerpsUncertainStep } from '../../../global/helpers/perps';
+import type { AppTheme, PerpsCurrency } from '../../../global/types';
 import type { LangFn } from '../../../util/langProvider';
 
-import { getPerpsFillKey } from '../../../global/helpers/perps';
+import { getPerpsFillKey, getPerpsUncertainHintKey } from '../../../global/helpers/perps';
 import buildClassName from '../../../util/buildClassName';
-import { formatChartDate, formatDayAndTime } from '../../../util/dateFormat';
+import { formatDayAndTime } from '../../../util/dateFormat';
 import {
   formatLeverageDirection,
   formatPerpsMoneyRounded,
   formatPerpsSignedMoneyRounded,
   formatPerpsUsdc,
-  getOperationBannerTitle,
+  getFillActivityTitle,
+  getOperationActivityTitle,
   getPerpsPnlCaptionKey,
   getPerpsValueTone,
   getSideLabel,
 } from '../helpers/formatPerps';
+import { getPerpsFillInvested, getPerpsQuoteInvested } from '../helpers/perpsActivity';
 import { PERPS_ROW_AMOUNT_MASK } from '../helpers/sensitiveDataMasks';
 
 import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
 
+import TokenLabel from '../../common/TokenLabel';
+import ActivityStatusIcon from '../../main/sections/Content/ActivityStatusIcon';
+import PlotMarkerDetails from '../../tokenInfo/sections/PlotMarkerDetails';
 import SensitiveData from '../../ui/SensitiveData';
 
 import styles from './ActivityRow.module.scss';
@@ -34,14 +40,18 @@ interface OwnProps {
   leverage?: number;
   currency: PerpsCurrency;
   isSensitiveDataHidden?: true;
+  appTheme: AppTheme;
   onClick: (fill: ApiPerpsFill) => void;
+}
+
+interface FillAmountText {
+  text: string;
+  tone?: 'positive' | 'negative';
 }
 
 const FillAmount = memo(function FillAmount({
   fill, currency, isSensitiveDataHidden, className,
 }: Pick<OwnProps, 'fill' | 'currency' | 'isSensitiveDataHidden'> & { className: string }) {
-  const lang = useLang();
-
   return (
     <SensitiveData
       isActive={isSensitiveDataHidden}
@@ -50,13 +60,13 @@ const FillAmount = memo(function FillAmount({
       align="right"
       className={className}
     >
-      {renderFillAmount(fill, currency, lang)}
+      {renderFillAmount(fill, currency)}
     </SensitiveData>
   );
 });
 
 function ActivityRow({
-  fill, asset, leverage, currency, isSensitiveDataHidden, onClick,
+  fill, asset, leverage, currency, isSensitiveDataHidden, appTheme, onClick,
 }: OwnProps) {
   const lang = useLang();
 
@@ -66,25 +76,26 @@ function ActivityRow({
 
   const symbol = asset?.symbol ?? fill.coin;
   const badge = getFillBadge(lang, fill, leverage ?? fill.leverage);
+  const isFailed = fill.status === 'failed';
 
   return (
     <button type="button" className={styles.row} onClick={handleClick}>
       <span
         className={buildClassName(
           styles.icon,
-          (fill.eventKind === 'liquidated' || fill.isPartialLiquidation || fill.status === 'failed')
-          && styles.iconLiquidated,
+          (fill.eventKind === 'liquidated' || fill.isPartialLiquidation || isFailed) && styles.iconRed,
         )}
         aria-hidden
       >
         <i className={getIconGlyph(fill)} />
+        {isFailed && <ActivityStatusIcon isError appTheme={appTheme} />}
       </span>
       <span className={styles.text}>
         <span className={styles.titleRow}>
-          <span className={styles.title}>{getFillTitle(lang, fill, symbol)}</span>
-          {badge && <span className={styles.badge}>{badge}</span>}
+          <span className={styles.title}>{getFillActivityTitle(lang, fill, symbol)}</span>
+          {badge && <TokenLabel label={badge} />}
         </span>
-        <span className={styles.date}>{formatDayAndTime(lang, fill.time)}</span>
+        {renderStateAndDate(lang, fill.time, isFailed ? lang('Failed') : undefined)}
       </span>
       <span className={styles.amountColumn}>
         <FillAmount
@@ -93,9 +104,10 @@ function ActivityRow({
           isSensitiveDataHidden={isSensitiveDataHidden}
           className={styles.amount}
         />
-        {fill.status !== 'failed' && (
+        {/* The caption tells a profit from a loss, so it hides with the amount */}
+        {fill.status !== 'failed' && !(isSensitiveDataHidden && isRealizingPnl(fill)) && (
           <span className={styles.amountDetail}>
-            {lang(isRealizingPnl(fill) ? getPerpsPnlCaptionKey(fill.netPnl) : 'Trade Size')}
+            {lang(getFillCaptionKey(fill))}
           </span>
         )}
       </span>
@@ -109,85 +121,135 @@ export function CompactActivityList({
   const lang = useLang();
   const symbol = asset?.symbol ?? fills[0].coin;
 
-  const isSingle = fills.length === 1;
-
   return (
-    <>
-      {isSingle && <span className={styles.compactTime}>{formatChartDate(lang.code!, fills[0].time)}</span>}
-      {fills.map((fill) => (
-        <span key={getPerpsFillKey(fill)} className={styles.compactRow}>
-          <span className={styles.text}>
-            <span className={buildClassName(styles.title, styles.compactTitle)}>
-              {getFillTitle(lang, fill, symbol)}
-            </span>
-            {!isSingle && <span className={styles.date}>{formatChartDate(lang.code!, fill.time)}</span>}
-          </span>
-          <FillAmount
-            fill={fill}
-            currency={currency}
-            isSensitiveDataHidden={isSensitiveDataHidden}
-            className={buildClassName(styles.amount, styles.compactAmount)}
-          />
-        </span>
-      ))}
-    </>
+    <PlotMarkerDetails
+      rows={fills.map((fill) => {
+        const { text, tone } = getFillAmount(fill, currency, lang);
+
+        return {
+          key: getPerpsFillKey(fill),
+          time: fill.time,
+          title: getFillActivityTitle(lang, fill, symbol),
+          amount: text,
+          amountTone: tone,
+        };
+      })}
+      isSensitiveDataHidden={isSensitiveDataHidden}
+    />
   );
 }
 
 export const OperationActivityRow = memo(function OperationActivityRow({
-  operation, isSensitiveDataHidden,
-}: { operation: ApiPerpsOperation; isSensitiveDataHidden?: true }) {
+  operation, quote, symbol, currency, isSensitiveDataHidden, uncertainStep, appTheme,
+}: {
+  operation: ApiPerpsOperation;
+  quote?: ApiPerpsQuote;
+  symbol?: string;
+  currency: PerpsCurrency;
+  isSensitiveDataHidden?: true;
+  /** The step that stopped where what it did may have gone through, so the row tells where to look, not that it failed */
+  uncertainStep?: PerpsUncertainStep;
+  appTheme: AppTheme;
+}) {
   const { openPerpsOperation } = getActions();
   const lang = useLang();
   const handleClick = useLastCallback(() => openPerpsOperation({ operationId: operation.id }));
   const isWithdrawal = operation.kind === 'withdraw';
-  const isFailed = operation.state === 'failed';
-  const amount = operation.balanceWithdrawal?.receiveAmount ?? operation.withdrawalAmount;
+  const isFailed = operation.state === 'failed' && !uncertainStep;
+  const isPending = !isFailed && !uncertainStep && operation.state !== 'completed';
+  const phase = isFailed ? 'failed' : isPending ? 'underWay' : 'done';
+  const state = uncertainStep ? lang(getPerpsUncertainHintKey(uncertainStep))
+    : isFailed ? lang('Failed') : isPending ? lang('In Progress') : undefined;
+  // A reduce or a close shows what its review expects to reach the wallet, as on iOS and Android, until its trade
+  // tells the profit or the loss
+  const isClosing = isReceiving(operation);
+  const invested = !isWithdrawal && quote ? getPerpsQuoteInvested(quote) : undefined;
+  const amount = isWithdrawal
+    ? (operation.balanceWithdrawal?.receiveAmount ?? operation.withdrawalAmount)
+    : isClosing ? quote?.estimatedReceiveAmount : invested ?? quote?.notional;
+  const badge = quote && !isWithdrawal
+    ? formatLeverageDirection(lang, quote.leverage, quote.side)
+    : undefined;
 
   return (
     <button type="button" className={styles.row} onClick={handleClick}>
-      <span className={styles.icon} aria-hidden>
-        <i className={isFailed ? 'icon-exclamation' : 'icon-send-alt'} />
+      <span className={buildClassName(styles.icon, isFailed && styles.iconRed)} aria-hidden>
+        <i className={isReceiving(operation) ? 'icon-receive-alt' : 'icon-send-alt'} />
+        <ActivityStatusIcon isPending={isPending} isError={isFailed} appTheme={appTheme} />
       </span>
       <span className={styles.text}>
         <span className={styles.titleRow}>
-          <span className={styles.title}>{getOperationBannerTitle(lang, operation)}</span>
-          {isFailed && <span className={styles.badge}>{lang('Failed')}</span>}
+          <span className={styles.title}>
+            {getOperationActivityTitle(lang, operation, symbol, phase, Boolean(uncertainStep))}
+          </span>
+          {badge && <TokenLabel label={badge} />}
         </span>
-        <span className={styles.date}>{formatDayAndTime(lang, operation.createdAt)}</span>
+        {renderStateAndDate(lang, operation.createdAt, state)}
       </span>
-      {isWithdrawal && amount !== undefined && (
-        <SensitiveData
-          isActive={isSensitiveDataHidden}
-          {...PERPS_ROW_AMOUNT_MASK}
-          seed={operation.id}
-          align="right"
-          className={styles.amount}
-        >
-          {formatPerpsUsdc(amount)}
-        </SensitiveData>
+      {amount !== undefined && (
+        <span className={styles.amountColumn}>
+          <SensitiveData
+            isActive={isSensitiveDataHidden}
+            {...PERPS_ROW_AMOUNT_MASK}
+            seed={operation.id}
+            align="right"
+            className={styles.amount}
+          >
+            {isWithdrawal ? formatPerpsUsdc(amount) : formatPerpsMoneyRounded(amount, currency)}
+          </SensitiveData>
+          {!isWithdrawal && !isClosing && (
+            <span className={styles.amountDetail}>{lang(invested !== undefined ? 'Invested' : 'Trade Size')}</span>
+          )}
+        </span>
       )}
     </button>
   );
 });
 
-export default memo(ActivityRow);
-
-// A reduce, a close or a liquidation shows the profit or the loss it realized, and other trades show their size, as on
-// iOS. The collateral before and after a trade shows in its receipt.
-function renderFillAmount(fill: ApiPerpsFill, currency: PerpsCurrency, lang: LangFn) {
-  if (fill.status === 'failed') {
-    return <span className={styles.negative}>{lang('Failed')}</span>;
-  }
-  if (!isRealizingPnl(fill)) return formatPerpsMoneyRounded(fill.notional, currency);
-
-  const tone = getPerpsValueTone(fill.netPnl);
-
+function renderStateAndDate(lang: LangFn, time: number, state?: string) {
   return (
-    <span className={tone && styles[tone]}>
-      {formatPerpsSignedMoneyRounded(fill.netPnl, currency)}
+    <span className={styles.date}>
+      {state && <span className={styles.state}>{state}</span>}
+      {state && ' ∙ '}
+      {formatDayAndTime(lang, time)}
     </span>
   );
+}
+
+function isReceiving({ kind }: ApiPerpsOperation) {
+  return kind === 'reduce' || kind === 'close';
+}
+
+export default memo(ActivityRow);
+
+function renderFillAmount(fill: ApiPerpsFill, currency: PerpsCurrency) {
+  if (fill.status === 'failed') return formatPerpsMoneyRounded(fill.notional, currency);
+
+  const { text, tone } = getTradeAmount(fill, currency);
+
+  return tone ? <span className={styles[tone]}>{text}</span> : text;
+}
+
+function getFillAmount(fill: ApiPerpsFill, currency: PerpsCurrency, lang: LangFn): FillAmountText {
+  if (fill.status === 'failed') return { text: lang('Failed'), tone: 'negative' };
+
+  return getTradeAmount(fill, currency);
+}
+
+// A reduce, a close or a liquidation shows the profit or the loss it realized, and other trades show what they put in,
+// as on iOS. The collateral before and after a trade shows in its receipt.
+function getTradeAmount(fill: ApiPerpsFill, currency: PerpsCurrency): FillAmountText {
+  if (!isRealizingPnl(fill)) {
+    return { text: formatPerpsMoneyRounded(getPerpsFillInvested(fill) ?? fill.notional, currency) };
+  }
+
+  return { text: formatPerpsSignedMoneyRounded(fill.netPnl, currency), tone: getPerpsValueTone(fill.netPnl) };
+}
+
+function getFillCaptionKey(fill: ApiPerpsFill) {
+  if (isRealizingPnl(fill)) return getPerpsPnlCaptionKey(fill.netPnl);
+
+  return getPerpsFillInvested(fill) !== undefined ? 'Invested' : 'Trade Size';
 }
 
 function isRealizingPnl({ eventKind }: ApiPerpsFill) {
@@ -201,20 +263,12 @@ function getFillBadge(lang: LangFn, { positionSide }: ApiPerpsFill, leverage?: n
   return leverage ? formatLeverageDirection(lang, leverage, positionSide) : getSideLabel(lang, positionSide);
 }
 
-function getFillTitle(lang: LangFn, fill: ApiPerpsFill, symbol: string) {
-  if (!fill.eventKind) return symbol;
-
-  const key = fill.isPartialLiquidation
-    ? '$perps_activity_partially_liquidated'
-    : `$perps_activity_${fill.eventKind}`;
-  return lang(key, { asset: symbol }) as string;
-}
-
-function getIconGlyph({ eventKind, isPartialLiquidation, status }: ApiPerpsFill) {
-  if (status === 'failed' || isPartialLiquidation) return 'icon-exclamation';
+function getIconGlyph({ eventKind, isPartialLiquidation }: ApiPerpsFill) {
+  // A reduction a liquidation forced shows as a liquidation, as the whole one does
+  if (isPartialLiquidation) return 'icon-exclamation-mark';
   switch (eventKind) {
     case 'liquidated':
-      return 'icon-exclamation';
+      return 'icon-exclamation-mark';
     case 'reduced':
     case 'closed':
       return 'icon-receive-alt';

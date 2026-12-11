@@ -284,6 +284,8 @@ struct TokenBackgroundUpdateTests {
         SettingsStore.liveValue.use(db: db)
         defer { SettingsStore.liveValue.clean() }
         await _ActivityStore.shared.use(db: db)
+        // The stored token verdict is dropped at load, so the end of history is set as an empty page would set it.
+        await _ActivityStore.shared.updateActivitiesIsHistoryEndReached(accountId: account.id, tokenId: TONCOIN_TOKEN_ID, isReached: true)
         BalancesStore.for(accountId: account.id).replace(chain: .ton, balances: [TONCOIN_TOKEN_ID: balance])
         defer { BalancesStore.for(accountId: account.id).replaceAll(byChain: [:]) }
         try await withDependencies {

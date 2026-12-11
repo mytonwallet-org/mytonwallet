@@ -1,4 +1,4 @@
-import React from '../../lib/teact/teact';
+import React, { requestAfterRender } from '../../lib/teact/teact';
 import TeactDOM from '../../lib/teact/teact-dom';
 
 import type { AgentAnswerTableV1 } from '../../api/agentV2/protocol/types';
@@ -225,7 +225,7 @@ describe('StreamingText', () => {
   it('adds the letters that lengthen the tail to its nodes and replaces them on other changes', async () => {
     const props = { isStreaming: true, shouldAnimate: false, shouldCommitMarkdownTail: false };
     await renderText({ ...props, text: 'Growing **bold te' });
-    const tail = getTextElement().lastElementChild!;
+    const tail = getMarkdownTail();
     const boldText = tail.querySelector('strong')!.firstChild;
 
     // Inside the bold run, after it, before and after a space that `renderMarkdown` leaves after the paragraph
@@ -255,7 +255,7 @@ describe('StreamingText', () => {
   ])('adds the letters that lengthen %s to its text node', async (_, shownText, text, selector) => {
     const props = { isStreaming: true, shouldAnimate: false, shouldCommitMarkdownTail: false };
     await renderText({ ...props, text: shownText });
-    const tail = getTextElement().lastElementChild!;
+    const tail = getMarkdownTail();
     const textNode = tail.querySelector(selector)!.firstChild;
 
     await renderText({ ...props, text });
@@ -267,7 +267,7 @@ describe('StreamingText', () => {
   it('replaces the tail whose nodes no longer match its markup', async () => {
     const props = { isStreaming: true, shouldAnimate: false, shouldCommitMarkdownTail: false };
     await renderText({ ...props, text: '- First\n- Seco' });
-    const tail = getTextElement().lastElementChild!;
+    const tail = getMarkdownTail();
     const item = tail.querySelector('li:last-child')!;
     item.replaceChildren(document.createElement('span'));
 
@@ -331,6 +331,205 @@ describe('StreamingText', () => {
     });
     expect(root.querySelector('li strong')?.textContent).toBe('Low');
     expect(getTextElement().textContent).toBe('Fees:Low');
+  });
+
+  it('keeps pipe-led code visible after a literal fence marker', async () => {
+    const props = { isStreaming: true, shouldAnimate: false, shouldCommitMarkdownTail: false };
+    const code = '~~~\n| foo';
+    await renderText({ ...props, text: '```md\n' + code });
+    expect(root.querySelector('pre code')?.textContent).toBe(code);
+  });
+
+  it('keeps a pipe at the start of a line inside inline code', async () => {
+    const props = { isStreaming: true, shouldAnimate: false, shouldCommitMarkdownTail: false };
+    await renderText({ ...props, text: '`left\n| right' });
+    expect(root.querySelector('code')?.textContent).toBe('left | right');
+    await renderText({ ...props, text: '`left\n| right`' });
+    expect(root.querySelector('code')?.textContent).toBe('left | right');
+  });
+
+  it('keeps a table example inside multiline code while its closing backtick arrives', async () => {
+    const props = { isStreaming: true, shouldAnimate: false, shouldCommitMarkdownTail: false };
+    const example = 'before\n| A | B |\n| --- | --- |\n';
+    await renderText({ ...props, text: 'Example `' + example });
+    expect(root.querySelector('table')).toBeNull();
+    await renderText({ ...props, text: 'Example `' + example + 'after`' });
+    expect(root.querySelector('code')?.textContent).toBe('before | A | B | | --- | --- | after');
+  });
+
+  it('holds ambiguous table markup after an unmatched backtick until the paragraph ends', async () => {
+    const props = { isStreaming: true, shouldAnimate: false, shouldCommitMarkdownTail: false };
+    const text = 'Prices `USD\n| Asset | Price |\n| --- | --- |\n| TON | 3 |\n';
+    await renderText({ ...props, text });
+    expect(getTextElement().textContent).not.toContain('|');
+    await renderText({ ...props, text: text + '  ' });
+    expect(root.querySelector('table')).toBeNull();
+    await renderText({ ...props, text: text + '  \nMore' });
+    expect(root.querySelector('td')?.textContent).toBe('TON');
+    expect(root.querySelector('p')?.textContent).toBe('Prices `USD');
+  });
+
+  it('holds the table header after a list item with an unmatched backtick', async () => {
+    await renderText({
+      text: '- Note: `x\n- Item\n| Header | Value |\n| ---',
+      isStreaming: true,
+      shouldAnimate: false,
+      shouldCommitMarkdownTail: false,
+    });
+    expect(root.querySelectorAll('li')[1].textContent).toBe('Item');
+    expect(getTextElement().textContent).not.toContain('|');
+  });
+
+  it('reveals Markdown table rows without flashing their source or replacing earlier rows', async () => {
+    const props = { isStreaming: true, shouldAnimate: false, shouldCommitMarkdownTail: false };
+    const header = '| Asset | Growth |\n';
+    const heading = header + '| --- | --- |\n';
+    await renderText({ ...props, text: header + '| --' });
+    expect(getTextElement().textContent).toBe('');
+
+    await renderText({ ...props, text: heading });
+    const table = root.querySelector('table')!;
+    expect(table.tHead!.textContent).toBe('AssetGrowth');
+    expect(table.tBodies[0].rows).toHaveLength(0);
+
+    const first = heading + '| **A7A5** | 5% |\n';
+    await renderText({ ...props, text: first });
+    const row = table.tBodies[0].rows[0];
+    expect(row.querySelector('strong')?.textContent).toBe('A7A5');
+
+    // The row still arriving shows its cells as far as they have come, without their markup
+    await renderText({ ...props, text: first + '| **Bit' });
+    const arrivingRow = table.tBodies[0].rows[1];
+    expect(Array.from(arrivingRow.cells, (cell) => cell.textContent)).toEqual(['Bit', '']);
+    const arrivingText = arrivingRow.querySelector('strong')!.firstChild;
+    await renderText({ ...props, text: first + '| **Bitway** | 2' });
+    expect(Array.from(arrivingRow.cells, (cell) => cell.textContent)).toEqual(['Bitway', '2']);
+    // Its letters go into the text it shows
+    expect(arrivingRow.querySelector('strong')!.firstChild).toBe(arrivingText);
+
+    const second = first + '| **Bitway** | 2% |';
+    await renderText({ ...props, text: second, isStreaming: false, shouldCommitMarkdownTail: true });
+    expect(root.querySelector('table')).toBe(table);
+    expect(table.tBodies[0].rows[0]).toBe(row);
+    expect(table.tBodies[0].rows[1]).toBe(arrivingRow);
+    expect(arrivingRow.textContent).toBe('Bitway2%');
+  });
+
+  it('reveals the letters of a table row as it arrives, with the glow of streamed text', async () => {
+    const originalAnimate = Object.getOwnPropertyDescriptor(Element.prototype, 'animate');
+    Object.defineProperty(Element.prototype, 'animate', {
+      configurable: true,
+      value: jest.fn(() => buildAnimation()),
+    });
+    jest.spyOn(document, 'createRange').mockImplementation(buildRange);
+
+    try {
+      const props = { isStreaming: true, shouldAnimate: true, shouldCommitMarkdownTail: false };
+      const table = '| Asset | Growth |\n| --- | --- |\n| TON | 5% |\n';
+      await renderText({ ...props, text: table });
+      await pause(400);
+      const coverCount = root.querySelectorAll('[data-agent-streaming-reveal-edge-text]').length;
+
+      await renderText({ ...props, text: `${table}| Bitcoin | 2% |` });
+      const shownTexts = new Set<string>();
+      for (let frame = 0; frame < 40 && !shownTexts.has('Bitcoin2%'); frame++) {
+        await pause(16);
+        shownTexts.add(root.querySelector('tbody')!.rows[1]?.textContent ?? '');
+      }
+
+      // The row comes in letter by letter rather than whole
+      expect(Array.from(shownTexts).some((text) => text && 'Bitcoin2%'.startsWith(text) && text !== 'Bitcoin2%'))
+        .toBe(true);
+      expect(shownTexts.has('Bitcoin2%')).toBe(true);
+      const coverTexts = Array.from(
+        root.querySelectorAll<HTMLElement>('[data-agent-streaming-reveal-edge-text]'),
+        (cover) => cover.dataset.agentStreamingRevealEdgeText,
+      ).slice(coverCount);
+      expect(coverTexts.join('')).toContain('Bitcoin');
+    } finally {
+      restoreProperty(Element.prototype, 'animate', originalAnimate);
+    }
+  });
+
+  it('shows a placeholder for a table row that has arrived without any text after 250 ms', async () => {
+    jest.useFakeTimers({ doNotFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'queueMicrotask'] });
+    async function advanceTime(ms: number) {
+      await jest.advanceTimersByTimeAsync(ms);
+      await new Promise<void>(requestAfterRender);
+    }
+
+    try {
+      const header = '| Asset | Growth |\n| --- | --- |\n';
+      const first = header + '| TON | 5% |\n';
+      const render = (text: string, isStreaming = true) => TeactDOM.render(
+        <StreamingText
+          text={text}
+          isStreaming={isStreaming}
+          shouldAnimate={false}
+          shouldCommitMarkdownTail={!isStreaming}
+          areLinksEnabled
+        />,
+        root,
+      );
+      render(header);
+      await advanceTime(350);
+      const body = root.querySelector('tbody')!;
+      expect(body.rows).toHaveLength(0);
+
+      render(header + '| T');
+      await advanceTime(20);
+      expect(Array.from(body.rows, (row) => row.textContent)).toEqual(['T']);
+      render(first + '|');
+      await advanceTime(170);
+      render(first + '| ');
+      await advanceTime(79);
+      expect(body.rows).toHaveLength(1);
+      await advanceTime(1);
+      expect(body.rows[1].getAttribute('aria-hidden')).toBe('true');
+      expect(body.rows[1].cells).toHaveLength(2);
+      // Its first letter takes the placeholder's place
+      render(first + '| B');
+      await advanceTime(20);
+      expect(body.rows[1].getAttribute('aria-hidden')).toBeNull();
+      expect(Array.from(body.rows[1].cells, (cell) => cell.textContent)).toEqual(['B', '']);
+
+      const second = first + '| Bitcoin | 2% |\n';
+      render(second + '| E');
+      await advanceTime(100);
+      expect(Array.from(body.rows, (row) => row.textContent)).toEqual(['TON5%', 'Bitcoin2%', 'E']);
+      render(second + '\n| Unrelated');
+      await advanceTime(350);
+      expect(body.rows).toHaveLength(2);
+      render(second + '| Last | 3% |', false);
+      await advanceTime(100);
+      expect(body.rows[2].textContent).toBe('Last3%');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('keeps Markdown rows mounted after a wallet table as another row arrives', async () => {
+    const props = {
+      isStreaming: true, shouldAnimate: false, shouldCommitMarkdownTail: false,
+      tables: [{ id: 't1', content: { kind: 'display' as const, headers: ['Account'], rows: [['Main']], notes: [] } }],
+      tableReferences: [{ tableId: 't1', textOffset: 0 }],
+    };
+    const first = '| Asset | Growth |\n| --- | --- |\n| A7A5 | 5% |\n';
+    await renderText({ ...props, text: first });
+    const table = root.querySelectorAll('table')[1];
+    const row = table.tBodies[0].rows[0];
+    await renderText({ ...props, text: first + '| Bitway | 2% |\n' });
+    expect(root.querySelectorAll('table')[1]).toBe(table);
+    expect(table.tBodies[0].rows[0]).toBe(row);
+    expect(table.tBodies[0].rows[1].textContent).toBe('Bitway2%');
+
+    const text = first + '| Bitway | 2% |\n';
+    await renderText({
+      ...props, text,
+      tables: [...props.tables, { ...props.tables[0], id: 't2' }],
+      tableReferences: [...props.tableReferences, { tableId: 't2', textOffset: text.length }],
+    });
+    expect(root.querySelectorAll('table')[1]).toBe(table);
   });
 
   it('holds back a bullet whose bold text has not come in after a table, then shows it bold', async () => {
@@ -839,6 +1038,10 @@ describe('StreamingText', () => {
   >>) {
     TeactDOM.render(<StreamingText areLinksEnabled shouldCommitMarkdownTail {...props} />, root);
     await pause(20);
+  }
+
+  function getMarkdownTail() {
+    return getTextElement().querySelector('[data-agent-answer-prose]')!.lastElementChild!;
   }
 
   function getTextElement() {

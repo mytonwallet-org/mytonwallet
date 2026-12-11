@@ -5,6 +5,7 @@ import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2NewsFeedDigest
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2NewsFeedItem
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2ThreadDigestCard
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2ThreadSummary
+import io.mywallet.app_air.walletcore.pushNotifications.AgentNewsFeedView
 
 /** A chat the feed opens over itself, so Back returns to the feed */
 internal sealed interface AgentNewsChatTarget {
@@ -14,18 +15,25 @@ internal sealed interface AgentNewsChatTarget {
     /** A news item the feed hasn't loaded, from a digest's headline */
     data class News(val headline: AgentV2NewsDigestHeadline) : AgentNewsChatTarget
 
-    /** A digest's discussion the user has written in, which opens as it is */
-    data class Discussion(val thread: AgentV2ThreadSummary) : AgentNewsChatTarget
+    /**
+     * A digest's discussion the user has written in, which opens as it is, its post looking as the digest's card does in
+     * [feedView]
+     */
+    data class Discussion(
+        val thread: AgentV2ThreadSummary,
+        val feedView: AgentNewsFeedView = AgentNewsFeedView.All
+    ) : AgentNewsChatTarget
 
     /**
      * A visit to a digest's discussion, which starts it or finds the one it has, showing the digest's post from the
-     * feed's copy of it until its thread comes
+     * feed's copy of it until its thread comes, the post looking as the digest's card does in [feedView]
      */
     data class Digest(
         val id: String,
         val preview: AgentV2ThreadDigestCard? = null,
         val discussionFollowups: List<String>? = null,
-        val shouldDeferCreation: Boolean = false
+        val shouldDeferCreation: Boolean = false,
+        val feedView: AgentNewsFeedView = AgentNewsFeedView.All
     ) : AgentNewsChatTarget
 }
 
@@ -39,18 +47,20 @@ internal fun resolveAgentDigestHeadlineTarget(
 
 /**
  * A digest's Discuss opens its discussion as it is once [findStartedThread] finds the user has written there, otherwise
- * a visit to it
+ * a visit to it. Either way the post looks as the digest's card does in [feedView], the view Discuss is in.
  */
 internal fun resolveAgentDigestDiscussionTarget(
     digest: AgentV2NewsFeedDigest,
+    feedView: AgentNewsFeedView,
     findStartedThread: (String) -> AgentV2ThreadSummary?
 ): AgentNewsChatTarget = digest.discussion?.threadId?.let(findStartedThread)
-    ?.let(AgentNewsChatTarget::Discussion)
+    ?.let { AgentNewsChatTarget.Discussion(it, feedView) }
     ?: AgentNewsChatTarget.Digest(
         digest.id,
         AgentV2ThreadDigestCard(digest.id, digest.deliveredAt, digest.total, digest.top),
         digest.discussionFollowups,
-        shouldDeferCreation = digest.discussion == null
+        shouldDeferCreation = digest.discussion == null,
+        feedView = feedView
     )
 
 /**

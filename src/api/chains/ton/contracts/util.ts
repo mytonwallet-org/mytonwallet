@@ -9,8 +9,10 @@ import { raceWithAbortSignal } from '../../../../util/abortSignal';
 import safeExec from '../../../../util/safeExec';
 import { getTonClient } from '../util/tonCore';
 import { ApiServerError } from '../../../errors';
+import { isBackendTransportEnabled } from '../../../transport/config';
 import { getW5WalletExtensionAddresses } from '../wallet';
 
+import { getBackendTransportSdk } from '../../../transport/BackendTransportSdk';
 import { getContractCode } from './MfaExtension';
 import { MfaMaster } from './MfaMaster';
 
@@ -25,6 +27,16 @@ export async function resolveMfaExtensionAddress(
   walletAddress: Address,
   signal?: AbortSignal,
 ) {
+  if (isBackendTransportEnabled()) {
+    return raceWithAbortSignal(
+      () => getBackendTransportSdk(network).ton.resolveMfaExtensionAddress({
+        network,
+        walletAddress: walletAddress.toString(),
+      }),
+      signal,
+    );
+  }
+
   const extensions = await getW5WalletExtensionAddresses(network, walletAddress.toString(), signal);
 
   const extensionCodeHashLibraryRef = getContractCode().hash();

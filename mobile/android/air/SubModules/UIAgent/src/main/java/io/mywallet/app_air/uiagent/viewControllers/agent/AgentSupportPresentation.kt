@@ -1,5 +1,7 @@
 package io.mywallet.app_air.uiagent.viewControllers.agent
 
+import android.text.Spannable
+import android.text.SpannableStringBuilder
 import io.mywallet.app_air.uiagent.agentV2.AgentV2Client
 import io.mywallet.app_air.uiagent.agentV2.LiveAgentV2Client
 import io.mywallet.app_air.uiagent.agentV2.isAgentSupportHandoffDeclared
@@ -8,10 +10,13 @@ import io.mywallet.app_air.uiagent.viewControllers.threadList.agentThreadActivit
 import io.mywallet.app_air.uicomponents.R as UIComponentsR
 import io.mywallet.app_air.uicomponents.base.WViewController
 import io.mywallet.app_air.uicomponents.base.showAlert
+import io.mywallet.app_air.uicomponents.helpers.spans.WClickableSpan
+import io.mywallet.app_air.walletbasecontext.R as BaseR
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletbasecontext.utils.ApplicationContextHolder
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
+import io.mywallet.app_air.walletcore.models.InAppBrowserConfig
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2SupportReplyTime
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2SupportRequestSource
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2ThreadListItem
@@ -278,14 +283,18 @@ internal class AgentSupportRequestConfirmation(
         present { title, text, action, onAction, cancel, onSecondaryAction, onDismiss ->
             val dialog = viewController.showAlert(
                 title,
-                text,
+                SpannableStringBuilder(text).insert(
+                    questionText.length,
+                    makePrivacyPolicyLink(viewController)
+                ),
                 button = action,
                 buttonPressed = {
                     isConfirmed = true
                     onAction()
                 },
                 secondaryButton = cancel,
-                secondaryButtonPressed = onSecondaryAction
+                secondaryButtonPressed = onSecondaryAction,
+                allowLinkInText = true
             )
             dialog.setOnDismissListener {
                 onDismiss()
@@ -294,6 +303,32 @@ internal class AgentSupportRequestConfirmation(
             dialog::dismiss
         }
     }
+
+    /** Learn more, which ends the question and opens the privacy policy */
+    private fun makePrivacyPolicyLink(viewController: WViewController) =
+        SpannableStringBuilder(" ").apply {
+            val start = length
+            append(LocaleController.getString("Learn more"))
+            setSpan(
+                WClickableSpan(
+                    viewController.context.getString(BaseR.string.app_privacy_policy_url)
+                ) { url ->
+                    WalletCore.notifyEvent(
+                        WalletEvent.OpenUrlWithConfig(
+                            InAppBrowserConfig(
+                                url,
+                                injectDappConnect = false,
+                                injectDarkModeStyles = true,
+                                title = LocaleController.getString("Privacy Policy")
+                            )
+                        )
+                    )
+                },
+                start,
+                length,
+                Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+        }
 
     /** Shows the sheet through [showAlert]: Call confirms, and Cancel only closes the sheet */
     internal fun present(

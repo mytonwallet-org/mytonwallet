@@ -10,6 +10,7 @@ import io.mywallet.app_air.uiagent.viewControllers.agent.AgentHint
 import io.mywallet.app_air.uibrowser.search.AppSearchEntries
 import io.mywallet.app_air.uibrowser.search.AppSearchEntry
 import io.mywallet.app_air.uibrowser.search.FuturesSearch
+import io.mywallet.app_air.uibrowser.search.SearchResultRanker
 import io.mywallet.app_air.uibrowser.search.SearchTarget
 import io.mywallet.app_air.uibrowser.search.TokenSearchMatching
 import io.mywallet.app_air.uibrowser.search.UniversalSearchHit
@@ -374,8 +375,8 @@ class ExploreVM(delegate: Delegate) :
             }
 
             WalletEvent.ConfigReceived -> {
-                delegate.get()?.updateEmptyView()
-                delegate.get()?.sitesUpdated()
+                // The config decides which sites show, so the lists are filtered again
+                filterAndShowSites()
                 // Contact Support among the suggestions follows its entry point, which a config can change alone
                 if (lastSupportConfig != AgentSearchSuggestions.isSupportSuggested) {
                     lastSupportConfig = AgentSearchSuggestions.isSupportSuggested
@@ -1238,10 +1239,17 @@ class ExploreVM(delegate: Delegate) :
             )
         }
 
-        val popularTokenIds = matchedTokens.mapNotNullTo(HashSet()) { token ->
+        // The match cache keeps the tokens as they were before a price update, and a balance
+        // built on an old price would leave the result equal to the one already shown
+        val currentTokens = matchedTokens.map { token ->
+            searchContext.ensureActive()
+            TokenStore.getToken(token.tokenId) ?: token
+        }
+        val popularTokenIds = currentTokens.mapNotNullTo(HashSet()) { token ->
             token.tokenId.takeIf { token.isPopular }
         }
-        return matchedTokens
+        // This order only decides which tokens the limit keeps, as the ranker orders the rows.
+        val candidates = currentTokens
             .asSequence()
             .map { token ->
                 searchContext.ensureActive()
@@ -1264,8 +1272,26 @@ class ExploreVM(delegate: Delegate) :
                     left.compareByDisplayOrder(right, ignorePriorities = !account.isNew)
                 }
             }
-            .take(SEARCH_SECTION_ITEMS_LIMIT)
             .toList()
+        val wordQuery = UniversalSearchQuery(keyword)
+        val heldWordMatchIds = currentTokens.mapNotNullTo(HashSet()) { token ->
+            searchContext.ensureActive()
+            token.tokenId.takeIf {
+                (balances?.get(token.tokenId)?.signum() ?: 0) > 0 &&
+                    SearchResultRanker.hasMarketPrice(token) &&
+                    TokenSearchMatching.matchesEveryTermByWord(token, wordQuery)
+            }
+        }
+        val bestToken = SearchResultRanker.bestToken(
+            keyword,
+            candidates.take(SEARCH_SECTION_ITEMS_LIMIT)
+        ) ?: candidates.firstOrNull()
+        return SearchResultRanker.keepTokenCandidates(
+            candidates,
+            reserved = bestToken,
+            leadsSection = { it.token in heldWordMatchIds },
+            limit = SEARCH_SECTION_ITEMS_LIMIT
+        )
     }
 
     private fun recentTokens(
@@ -1441,10 +1467,7 @@ class ExploreVM(delegate: Delegate) :
         return allSites
             .filter {
                 searchContext.ensureActive()
-                (
-                    ConfigStore.isLimited != true || (it is MExploreSite && !it.canBeRestricted) ||
-                        it is ApiDapp
-                    ) &&
+                (it !is MExploreSite || it.canBeShown) &&
                     (
                         it.name?.lowercase()?.contains(query) == true ||
                             (

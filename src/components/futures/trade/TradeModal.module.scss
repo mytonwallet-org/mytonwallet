@@ -62,6 +62,33 @@
   background-color: var(--color-background-first);
 }
 
+.riskCard {
+  display: flex;
+  flex-shrink: 0;
+  gap: 0.75rem;
+  align-items: center;
+
+  padding: 0.875rem 1.25rem 0.875rem 0.75rem;
+  border-radius: 1.5rem;
+
+  background-color: var(--color-background-first);
+}
+
+.riskIcon {
+  flex-shrink: 0;
+  width: 2.5rem;
+  height: 2.5rem;
+}
+
+.riskText {
+  margin: 0;
+
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.25rem;
+  color: var(--color-black);
+}
+
 .cardGroup {
   display: flex;
   flex-direction: column;
@@ -99,53 +126,19 @@
 }
 
 .operation {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 0.5rem;
-  justify-content: center;
-
   margin: 0;
 
-  font-size: 1rem;
-  font-weight: 600;
-  line-height: 1.25rem;
+  font-size: 1.0625rem;
+  font-weight: 400;
+  line-height: 1.375rem;
   color: var(--color-black);
   text-align: center;
-
-  @include mixins.respond-above(xs) {
-    font-size: 0.9375rem;
-  }
-}
-
-.operationLabel {
-  color: var(--color-transaction-amount-green-text);
-}
-
-.operationLabelShort {
-  color: var(--color-transaction-amount-red-text);
 }
 
 .progress {
   gap: 1rem;
   align-items: center;
   justify-content: center;
-}
-
-.spinner {
-  margin-top: 1rem;
-}
-
-.progressText {
-  margin: 0;
-
-  font-size: 0.9375rem;
-  font-weight: 600;
-  line-height: 1.25rem;
-  color: var(--color-gray-2);
-
-  @include mixins.respond-above(xs) {
-    font-size: 0.875rem;
-  }
 }
 
 .errorText {
@@ -181,6 +174,30 @@
   }
 }
 
+.statusTitleRow {
+  display: flex;
+  gap: 0.25rem;
+  align-items: center;
+  justify-content: center;
+}
+
+.statusBadge {
+  padding: 0.1875rem 0.1875rem 0.125rem;
+  border-radius: 0.25rem;
+
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 0.75rem;
+  color: var(--color-orange);
+
+  background: var(--color-background-yellow);
+
+  &_failed {
+    color: var(--color-transaction-amount-red-text);
+    background: var(--color-transaction-amount-red-bg);
+  }
+}
+
 .receiptDate {
   font-size: 0.75rem;
   font-weight: 600;
@@ -190,6 +207,12 @@
   @include mixins.respond-above(xs) {
     font-size: 0.6875rem;
   }
+}
+
+.receiptDetails {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
 }
 
 .receiptContent {
@@ -290,4 +313,44 @@
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
+}
+
+.resultButtons {
+  --color-gray-button-background: var(--color-gray-button-background-light);
+  --color-gray-button-background-hover: var(--color-gray-button-background-light-hover);
+
+  display: flex;
+  justify-content: center;
+  margin-top: -0.25rem;
+}
+
+.resultButton {
+  min-width: auto !important;
+  height: auto !important;
+  padding: 0.75rem 1.25rem !important;
+  border-radius: 0 !important;
+
+  line-height: 1rem !important;
+
+  &:first-child {
+    border-start-start-radius: var(--border-radius-buttons) !important;
+    border-end-start-radius: var(--border-radius-buttons) !important;
+  }
+
+  &:last-child {
+    border-start-end-radius: var(--border-radius-buttons) !important;
+    border-end-end-radius: var(--border-radius-buttons) !important;
+  }
+
+  & + & {
+    box-shadow: inset 0.025rem 0 0 0 var(--color-separator)
+  }
+}
+
+// The class is doubled to outweigh the dropdown's own styles of its arrow
+.slippageDropdown.slippageDropdown :global(.icon-expand) {
+  margin-block: 0;
+  margin-inline: 0.25rem 0;
+  font-size: 0.5625rem;
+  color: var(--color-gray-2);
 }

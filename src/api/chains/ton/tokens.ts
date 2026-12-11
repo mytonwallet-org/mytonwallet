@@ -524,8 +524,11 @@ export async function importUnknownTokens(
   ));
 }
 
-// Using `withCacheAsync` mainly to prevent concurrent execution
-const importUnknownToken = withCacheAsync(importToken);
+// `'never'` states what this wrapper is for: `importToken` returns nothing and its whole effect is
+// the token update it dispatches, so there is no answer worth keeping. What is worth having is the
+// in-flight promise, which makes the parallel `importUnknownTokens` fan-out import each address
+// once instead of once per holder.
+const importUnknownToken = withCacheAsync(importToken, 'never');
 
 export async function loadTokenBalances(
   network: ApiNetwork,

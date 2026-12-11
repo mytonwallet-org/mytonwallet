@@ -36,6 +36,16 @@ import {
   shouldBlockUnsupportedNearIntentsMemo,
 } from './swap';
 
+function withGaslessPreferred(global: GlobalState, isGaslessPreferred: true | undefined): GlobalState {
+  return {
+    ...global,
+    settings: {
+      ...global.settings,
+      developerSettingsOverrides: { ...global.settings.developerSettingsOverrides, isGaslessPreferred },
+    },
+  };
+}
+
 jest.mock('../../../api', () => ({
   callApi: jest.fn(),
 }));
@@ -415,9 +425,10 @@ describe('estimateSwap', () => {
     fromMax: '1000',
   };
 
+  /** The relayer has no price for the deposit: the wallet pays its fee in the native token */
   function mockApi(draft: unknown) {
     (callApi as jest.Mock).mockImplementation((method: string) => Promise.resolve(
-      method === 'swapEstimate' ? cexEstimate : draft,
+      method === 'swapEstimate' ? cexEstimate : method === 'swapCexEstimateGaslessDeposit' ? undefined : draft,
     ));
   }
 
@@ -605,7 +616,8 @@ describe('estimateSwap', () => {
       // The transfer costs 0.005 SOL; the relayer charges 1% of the moved amount and no less than 0.35 USDC
       const relayerFee = bigintMax((options?.amount ?? 0n) / 100n, 350_000n);
       return Promise.resolve(method === 'swapCexEstimateGaslessDeposit'
-        ? { status: 'available', amount: relayerFee }
+        // The SDK reserves a fifth more, rounded up to a whole token unit
+        ? { status: 'available', amount: relayerFee, feeCap: (relayerFee * 120n + 99n) / 100n }
         : { explainedFee: { fullFee: { nativeSum: 5_000_000n }, realFee: { nativeSum: 5_000_000n } } });
     });
   }
@@ -646,6 +658,70 @@ describe('estimateSwap', () => {
 
     expect(callApi).not.toHaveBeenCalledWith('swapCexEstimateGaslessDeposit', 'solana', expect.anything());
     expect(result).toMatchObject({ dieselStatus: 'not-available', amountIn: '356.218776' });
+  });
+
+  describe('when the developer prefers gasless', () => {
+    afterEach(() => setGlobal(withGaslessPreferred(getGlobal(), undefined)));
+
+    it('asks the relayer for a deposit even with SOL for its fee', async () => {
+      setSolanaUsdcSwap(5_000_000n);
+      setGlobal(withGaslessPreferred(getGlobal(), true));
+
+      const result = await estimateSwap(getGlobal(), () => false);
+
+      expect(callApi).toHaveBeenCalledWith('swapCexEstimateGaslessDeposit', 'solana', expect.objectContaining({
+        isGaslessPreferred: true,
+      }));
+      // 1% of the 356.218776 USDC balance quoted, a fifth more reserved
+      expect(result).toMatchObject({ dieselStatus: 'available', dieselFee: '4.274625' });
+    });
+  });
+
+  function setDepositWithoutNativeToken(
+    token: typeof TON_USDT_MAINNET | typeof BASE_USDC_MAINNET,
+    nativeToken: typeof TONCOIN | typeof BASE,
+    diesel: { status: string; amount: bigint; feeCap: bigint },
+  ) {
+    const base = getGlobal();
+    setGlobal(updateCurrentSwap({
+      ...base,
+      accounts: {
+        ...base.accounts,
+        byId: {
+          [ACCOUNT_ID]: {
+            type: 'mnemonic',
+            title: 'Test',
+            byChain: { [token.chain]: { address: 'Address1' }, solana: { address: 'So1' } },
+          },
+        },
+      },
+      byAccountId: {
+        [ACCOUNT_ID]: { balances: { byTokenId: { [token.tokenId]: 20_000_000n, [nativeToken.tokenId]: 0n } } },
+      },
+      swapTokenInfo: { ...base.swapTokenInfo, byTokenId: { [token.tokenId]: token, [SOLANA.tokenId]: SOLANA } },
+    } as unknown as GlobalState, { tokenInId: token.tokenId, tokenOutId: SOLANA.tokenId, amountIn: '10' }));
+    (callApi as jest.Mock).mockImplementation((method: string) => {
+      if (method === 'swapEstimate') return Promise.resolve({ ...cexEstimate, from: token.tokenId });
+
+      return Promise.resolve(method === 'swapCexEstimateGaslessDeposit'
+        ? diesel
+        : { explainedFee: { fullFee: { nativeSum: 50_000_000n }, realFee: { nativeSum: 50_000_000n } } });
+    });
+  }
+
+  it.each([
+    ['TON', TON_USDT_MAINNET, TONCOIN],
+    ['Base', BASE_USDC_MAINNET, BASE],
+  ] as const)('lets a diesel pay a %s deposit fee in the token', async (_, token, nativeToken) => {
+    setDepositWithoutNativeToken(token, nativeToken, { status: 'available', amount: 150_000n, feeCap: 180_000n });
+
+    const result = await estimateSwap(getGlobal(), () => false);
+
+    expect(callApi).toHaveBeenCalledWith('swapCexEstimateGaslessDeposit', token.chain, expect.objectContaining({
+      tokenAddress: token.tokenAddress,
+    }));
+    // 0.15 quoted, 0.18 reserved for the quote to move before the deposit is sent
+    expect(result).toMatchObject({ route: 'cex', dieselStatus: 'available', dieselFee: '0.18' });
   });
 
   it('prices on-chain native Max via swapEstimate and ordinary swaps against their amount', async () => {
@@ -989,6 +1065,24 @@ describe('estimateSwap', () => {
       fromAddress: undefined, toAddress: 'So1', cexLabel: 'changelly',
     }));
     expect((callApi as jest.Mock).mock.calls[0][2]).not.toHaveProperty('nativeBalance');
+  });
+
+  it.each([2.41, -1])('keeps a price impact of %p as reported', async (impact) => {
+    const base = getGlobal();
+    setGlobal(updateCurrentSwap({
+      ...base,
+      swapTokenInfo: {
+        ...base.swapTokenInfo,
+        byTokenId: { [BASE.tokenId]: BASE, [BASE_USDC_MAINNET.tokenId]: BASE_USDC_MAINNET },
+      },
+    } as unknown as GlobalState, { tokenInId: BASE.tokenId, tokenOutId: BASE_USDC_MAINNET.tokenId }));
+    (callApi as jest.Mock).mockImplementation((method: string) => Promise.resolve(
+      method === 'swapEstimate' ? { ...dexEstimate, impact } : undefined,
+    ));
+
+    const result = await estimateSwap(getGlobal(), () => false);
+
+    expect(result).toMatchObject({ priceImpact: impact });
   });
 
   it('blocks the swap when the source chain cannot price the transfer', async () => {
@@ -1432,6 +1526,58 @@ describe('submitSwapCex', () => {
     expect(request).not.toHaveProperty('slippage');
   });
 
+  it('sends the deposit of a swap the user closed while it waited, leaving the closed swap as it is', async () => {
+    setGlobal(updateCurrentSwap(getGlobal(), { swapId: 'shown-swap' }));
+    mockCexSubmitResult({ swapId: SWAP_ID });
+    closeSwapWhileWaiting();
+
+    await submitSwapCex();
+
+    expect(callApi).toHaveBeenCalledWith('swapCexSubmit', 'ton', expect.anything(), SWAP_ID, undefined);
+    expect(getGlobal().currentSwap).toMatchObject({ state: SwapState.None, swapId: undefined });
+  });
+
+  it('tells that the deposit of a swap the user closed failed', async () => {
+    setGlobal(updateCurrentSwap(getGlobal(), { swapId: 'shown-swap' }));
+    mockCexSubmitResult({ error: 'Deposit failed' });
+    closeSwapWhileWaiting();
+
+    await submitSwapCex();
+
+    expect(showError).toHaveBeenCalledWith(expect.anything(), expect.anything(), { error: 'Deposit failed' });
+    expect(getGlobal().currentSwap).toMatchObject({ state: SwapState.None, error: undefined });
+  });
+
+  function closeSwapWhileWaiting() {
+    jest.spyOn(schedulers, 'pause').mockImplementation(() => {
+      setGlobal(updateCurrentSwap(getGlobal(), { state: SwapState.None, swapId: undefined }));
+      return Promise.resolve();
+    });
+  }
+
+  it('sends the deposit gasless when the developer prefers it, whatever the native balance', async () => {
+    const global = updateCurrentSwap(getGlobal(), { dieselStatus: 'available', dieselFee: '0.18' });
+    setGlobal(withGaslessPreferred({
+      ...global,
+      byAccountId: { [ACCOUNT_ID]: { balances: { byTokenId: { [TONCOIN.tokenId]: 1_000_000_000n } } } },
+    } as unknown as GlobalState, true));
+    mockCexSubmitResult({ swapId: SWAP_ID });
+
+    try {
+      await submitSwapCex();
+    } finally {
+      setGlobal(withGaslessPreferred(getGlobal(), undefined));
+    }
+
+    expect(callApi).toHaveBeenCalledWith(
+      'swapCexCheckGaslessDeposit',
+      'ton',
+      expect.objectContaining({ isGaslessPreferred: true }),
+      180_000n,
+    );
+    expect(callApi).toHaveBeenCalledWith('swapCexSubmit', 'ton', expect.anything(), SWAP_ID, 180_000n, true);
+  });
+
   describe('of a Solana token without SOL', () => {
     beforeEach(() => {
       const global = getGlobal();
@@ -1548,6 +1694,8 @@ describe('submitSwapCex', () => {
             swap: { id: SWAP_ID, fromAmount: '10', networkFee: '0.05', cex: { payinAddress: 'UQpayin' } },
             activity: { id: 'activity' },
           });
+        case 'swapCexCheckGaslessDeposit':
+          return Promise.resolve({ isGasless: true });
         case 'swapCexSubmit': {
           const { state, isLoading } = getGlobal().currentSwap;
           swapsBeforeDeposit.push({ state, isLoading });

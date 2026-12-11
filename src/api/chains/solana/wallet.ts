@@ -52,6 +52,28 @@ export async function getTokenBalance(
   return BigInt(res.result.token_accounts[0]?.amount ?? 0);
 }
 
+export async function getHasTokenAccounts(network: ApiNetwork, address: string) {
+  const request = {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: '1',
+      method: 'getTokenAccounts',
+      params: {
+        owner: address,
+        limit: 1,
+        options: { showZeroBalance: true },
+      },
+    }),
+  };
+
+  const { rpcUrl } = NETWORK_CONFIG[network];
+  const { result } = await fetchJson<SolanaSplTokenAccountsByAddressRaw>(rpcUrl, undefined, request);
+
+  return result.token_accounts.length > 0;
+}
+
 export async function getWalletLastTransaction(network: ApiNetwork, address: string) {
   const client = getSolanaClient(network);
 
@@ -210,6 +232,7 @@ export const getIsWalletActive = withCacheAsync(
 
     return isWalletActive.result;
   },
+  'truthy',
 );
 
 export function extractIndexFromPath(path: string) {

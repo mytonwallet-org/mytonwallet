@@ -4,6 +4,7 @@ import { getActions, withGlobal } from '../../global';
 
 import type { ApiBaseCurrency, ApiStakingState } from '../../api/types';
 import type { GlobalState, Theme, UserToken } from '../../global/types';
+import type { ConfirmationAsset } from '../common/helpers/confirmationHeader';
 import { ApiTransactionDraftError } from '../../api/types';
 import { StakingState } from '../../global/types';
 
@@ -35,6 +36,7 @@ import resolveSlideTransitionName from '../../util/resolveSlideTransitionName';
 import { getIsLongUnstake, getUnstakeableBalance, getUnstakeTime } from '../../util/staking';
 import { getIsMobileTelegramApp } from '../../util/windowEnvironment';
 import { ANIMATED_STICKERS_PATHS } from '../ui/helpers/animatedAssets';
+import buildStakingSuccessToast from './helpers/buildStakingSuccessToast';
 
 import useAppTheme from '../../hooks/useAppTheme';
 import useForceUpdate from '../../hooks/useForceUpdate';
@@ -43,13 +45,13 @@ import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
 import useModalTransitionKeys from '../../hooks/useModalTransitionKeys';
 import useSyncEffect from '../../hooks/useSyncEffect';
+import useSuccessToastCompletion from '../successToast/hooks/useSuccessToastCompletion';
 import { useAmountInputState } from '../ui/hooks/useAmountInputState';
 
 import AccountSwitcherPill from '../common/AccountSwitcherPill';
 import AccountSwitcherSlide from '../common/AccountSwitcherSlide';
+import ConfirmationHeader from '../common/ConfirmationHeader';
 import MfaConfirm from '../common/MfaConfirm';
-import TransactionBanner from '../common/TransactionBanner';
-import TransferResult from '../common/TransferResult';
 import LedgerConfirmOperation from '../ledger/LedgerConfirmOperation';
 import LedgerConnect from '../ledger/LedgerConnect';
 import AmountInput from '../ui/AmountInput';
@@ -143,6 +145,10 @@ function UnstakeModal({
   const unstakeAmount = isOnlyFullAmount ? unstakeableBalance : inputAmount;
   const [successUnstakeAmount, setSuccessUnstakeAmount] = useState<bigint | undefined>(undefined);
 
+  const unstakeAssets = useMemo((): ConfirmationAsset[] | undefined => (
+    token && unstakeAmount ? [{ type: 'token', token, amount: unstakeAmount }] : undefined
+  ), [token, unstakeAmount]);
+
   const unstakeTime = getUnstakeTime(stakingState);
   const isLongUnstake = stakingState ? getIsLongUnstake(stakingState, unstakeAmount) : undefined;
 
@@ -151,7 +157,17 @@ function UnstakeModal({
   const forceUpdate = useForceUpdate();
   const appTheme = useAppTheme(theme);
 
-  const { renderingKey, nextKey, updateNextKey } = useModalTransitionKeys(state, isOpen);
+  const getSuccessToast = useLastCallback(() => buildStakingSuccessToast(
+    lang,
+    getIsMobileTelegramApp() || isLongUnstakeRequested ? 'unstakeRequest' : 'unstake',
+    token!,
+    successUnstakeAmount!,
+    isSensitiveDataHidden,
+  ));
+  const shownState = useSuccessToastCompletion(
+    state, state === StakingState.UnstakeComplete, getSuccessToast, cancelStaking,
+  );
+  const { renderingKey, nextKey, updateNextKey } = useModalTransitionKeys(shownState, isOpen);
 
   const isAmountGreaterThanBalance = unstakeAmount !== undefined
     && (!unstakeableBalance || unstakeAmount > unstakeableBalance);
@@ -240,20 +256,14 @@ function UnstakeModal({
     submitStaking({ isUnstaking: true });
   });
 
-  function renderTransactionBanner() {
-    if (!token || !unstakeAmount) return undefined;
+  function renderConfirmationHeader() {
+    if (!unstakeAssets) return undefined;
 
     return (
-      <TransactionBanner
-        tokenIn={token}
-        withChainIcon
-        color="green"
-        text={formatCurrency(
-          toDecimal(unstakeAmount, token.decimals),
-          token.symbol,
-          getAssetAmountFractionDigits(token, toDecimal(unstakeAmount, token.decimals)),
-        )}
-        className={!getDoesUsePinPad() ? styles.transactionBanner : undefined}
+      <ConfirmationHeader
+        assets={unstakeAssets}
+        amountSign="plus"
+        subtitle={lang('Request for unstaking')}
       />
     );
   }
@@ -441,40 +451,8 @@ function UnstakeModal({
           onCancel={handleBackClick}
           onUpdate={clearStakingError}
         >
-          {renderTransactionBanner()}
+          {renderConfirmationHeader()}
         </PasswordForm>
-      </>
-    );
-  }
-
-  function renderComplete(isActive: boolean) {
-    const title = getIsMobileTelegramApp() || isLongUnstakeRequested
-      ? lang('Unstake Requested')
-      : lang('Unstaked');
-
-    return (
-      <>
-        <ModalHeader
-          title={title}
-          onClose={cancelStaking}
-        />
-
-        <div className={modalStyles.transitionContent}>
-          <TransferResult
-            color={!isLongUnstakeRequested ? 'green' : undefined}
-            playAnimation={isActive}
-            amount={successUnstakeAmount}
-            tokenSymbol={token?.symbol}
-            decimals={token?.decimals}
-            noSign
-          />
-
-          {isLongUnstakeRequested && renderUnstakeTimer()}
-
-          <div className={modalStyles.buttons}>
-            <Button onClick={cancelStaking} isPrimary>{lang('Close')}</Button>
-          </div>
-        </div>
       </>
     );
   }
@@ -516,9 +494,6 @@ function UnstakeModal({
             />
           </>
         );
-
-      case StakingState.UnstakeComplete:
-        return renderComplete(isActive);
 
       case StakingState.UnstakeSelectAccount:
         return (

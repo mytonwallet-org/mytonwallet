@@ -16,10 +16,11 @@ import styles from './Market.module.scss';
 
 interface OwnProps {
   token: MarketToken;
+  isStale?: boolean;
   onClick: (tokenId: string) => void;
 }
 
-function TokenRow({ token, onClick }: OwnProps) {
+function TokenRow({ token, isStale, onClick }: OwnProps) {
   const { tokenId, token: apiToken, priceText, change, withChainIcon } = token;
 
   const handleClick = useLastCallback(() => {
@@ -39,7 +40,7 @@ function TokenRow({ token, onClick }: OwnProps) {
           {apiToken.symbol}
           {Boolean(apiToken.label) && <TokenLabel label={apiToken.label} isRwaStock={getIsRwaStockToken(apiToken)} />}
         </span>
-        <span className={styles.rowSubtitle}>
+        <span className={buildClassName(styles.rowSubtitle, styles.dimmable, isStale && styles.stale)}>
           {priceText}
           <TokenChange change={change} />
         </span>

@@ -85,8 +85,8 @@ import WalletContext
             tokenIn: sellingToken,
             networkFee: state.cexEstimate?.networkFee,
             realNetworkFee: state.cexEstimate?.realNetworkFee,
-            dieselStatus: nil,
-            dieselFee: nil,
+            dieselStatus: state.cexEstimate?.dieselStatus,
+            dieselFee: state.cexEstimate?.dieselFee,
             nativeTokenInBalance: nativeTokenInBalance
         ))
         return SwapMaxAmountContext(

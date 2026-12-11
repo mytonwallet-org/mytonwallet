@@ -35,6 +35,8 @@ import io.mywallet.app_air.walletcore.moshi.MApiEvmSwapCall
 import io.mywallet.app_air.walletcore.moshi.MApiEvmSwapTransactionRequest
 import io.mywallet.app_air.walletcore.moshi.MApiFetchSwapItem
 import io.mywallet.app_air.walletcore.moshi.MApiFetchSwapsResult
+import io.mywallet.app_air.walletcore.moshi.MApiGaslessCexDepositEstimate
+import io.mywallet.app_air.walletcore.moshi.MApiGaslessCexDepositOptions
 import io.mywallet.app_air.walletcore.moshi.MApiGetAddressInfoResult
 import io.mywallet.app_air.walletcore.moshi.MApiLedgerAccountInfo
 import io.mywallet.app_air.walletcore.moshi.MApiMarketAssetsResponse
@@ -54,7 +56,6 @@ import io.mywallet.app_air.walletcore.moshi.MApiPerpsQuote
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsSnapshot
 import io.mywallet.app_air.walletcore.moshi.MApiReconcileActivityUpdateResult
 import io.mywallet.app_air.walletcore.moshi.MApiSubmitTransferOptions
-import io.mywallet.app_air.walletcore.moshi.MApiSwapAsset
 import io.mywallet.app_air.walletcore.moshi.MApiSwapBuildRequest
 import io.mywallet.app_air.walletcore.moshi.MApiSwapBuildResponse
 import io.mywallet.app_air.walletcore.moshi.MApiSwapCexCreateTransactionRequest
@@ -65,7 +66,6 @@ import io.mywallet.app_air.walletcore.moshi.MApiSwapDefaultsRequest
 import io.mywallet.app_air.walletcore.moshi.MApiSwapEstimateRequest
 import io.mywallet.app_air.walletcore.moshi.MApiSwapEstimateResponse
 import io.mywallet.app_air.walletcore.moshi.MApiSwapHistoryItem
-import io.mywallet.app_air.walletcore.moshi.MApiSwapPairAsset
 import io.mywallet.app_air.walletcore.moshi.MApiSwapTransfer
 import io.mywallet.app_air.walletcore.moshi.MApiTokenDetails
 import io.mywallet.app_air.walletcore.moshi.MApiTransaction
@@ -88,6 +88,7 @@ import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2Attachment
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2CachedMessages
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2EntryPoint
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2FollowUpReference
+import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2FuturesTrade
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2HintsResponse
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2HostContextUpdate
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2MutationResult
@@ -154,6 +155,18 @@ abstract class ApiMethod<T> {
             override val type: Type = Boolean::class.java
             override val arguments: String = ArgumentsBuilder()
                 .string(text)
+                .build()
+        }
+
+        /**
+         * Switches the account data between the backend transport and the direct requests of the wallet. From then on
+         * the backend config no longer switches it in this SDK.
+         */
+        class SetIsTransportEnabled(isEnabled: Boolean) : ApiMethod<Unit>() {
+            override val name: String = "setIsTransportEnabled"
+            override val type: Type = Unit::class.java
+            override val arguments: String = ArgumentsBuilder()
+                .boolean(isEnabled)
                 .build()
         }
 
@@ -371,10 +384,15 @@ abstract class ApiMethod<T> {
             previousActivities: List<MApiTransaction>,
             confirmedActivities: List<MApiTransaction>,
             pendingActivities: List<MApiTransaction>?,
-            contextActivities: List<MApiTransaction>? = null
+            contextActivities: List<MApiTransaction>? = null,
+            chain: MBlockchain? = null
         ) : ApiMethod<MApiReconcileActivityUpdateResult>() {
+            /** [chain] is the one a `newActivities` update names, which tells who sent it when it brings no activity */
             @JsonClass(generateAdapter = true)
-            data class Options(val contextActivities: List<MApiTransaction>? = null)
+            data class Options(
+                val contextActivities: List<MApiTransaction>? = null,
+                val chain: MBlockchain? = null
+            )
 
             override val name: String = "reconcileActivityUpdate"
             override val type: Type = MApiReconcileActivityUpdateResult::class.java
@@ -386,7 +404,23 @@ abstract class ApiMethod<T> {
                     pendingActivities,
                     Types.newParameterizedType(List::class.java, MApiTransaction::class.java)
                 )
-                .jsObject(Options(contextActivities), Options::class.java)
+                .jsObject(Options(contextActivities, chain), Options::class.java)
+                .build()
+        }
+
+        /**
+         * To be called after an `initialAccountActivities` update is applied, with the pending rows of the backend
+         * (`:backend-swap`, `:backend-perps`) the app still holds that the update did not carry. The backend
+         * transport answers with `newActivities` updates of those rows as they are now, and the SDK with one that
+         * ends as expired a held exchange the backend has deleted. It refuses more than 100 rows.
+         */
+        class RefreshHeldActivities(accountId: String, activities: List<MApiTransaction>) :
+            ApiMethod<Unit>() {
+            override val name: String = "refreshHeldActivities"
+            override val type: Type = Unit::class.java
+            override val arguments: String = ArgumentsBuilder()
+                .string(accountId)
+                .jsArray(activities, MApiTransaction::class.java)
                 .build()
         }
 
@@ -676,22 +710,6 @@ abstract class ApiMethod<T> {
                 .build()
         }
 
-        class SwapGetAssets : ApiMethod<List<MApiSwapAsset>>() {
-            override val name: String = "swapGetAssets"
-            override val type: Type =
-                Types.newParameterizedType(List::class.java, MApiSwapAsset::class.java)
-            override val arguments: String = ArgumentsBuilder().build()
-        }
-
-        class SwapGetPairs(tokenId: String) : ApiMethod<List<MApiSwapPairAsset>>() {
-            override val name: String = "swapGetPairs"
-            override val type: Type =
-                Types.newParameterizedType(List::class.java, MApiSwapPairAsset::class.java)
-            override val arguments: String = ArgumentsBuilder()
-                .string(tokenId)
-                .build()
-        }
-
         class SwapCexEstimate(accountId: String, request: MApiSwapEstimateRequest) :
             ApiMethod<MApiSwapCexEstimateResponse>() {
             override val name: String = "swapEstimate"
@@ -777,17 +795,51 @@ abstract class ApiMethod<T> {
                 .build()
         }
 
+        class SwapCexEstimateGaslessDeposit(
+            chain: MBlockchain,
+            options: MApiGaslessCexDepositOptions,
+            moshi: Moshi? = null
+        ) : ApiMethod<MApiGaslessCexDepositEstimate?>() {
+            override val name: String = "swapCexEstimateGaslessDeposit"
+            override val type: Type = MApiGaslessCexDepositEstimate::class.java
+            override val arguments: String = ArgumentsBuilder(moshi)
+                .string(chain.name)
+                .jsObject(options, MApiGaslessCexDepositOptions::class.java)
+                .build()
+        }
+
+        /** Answers with an error when the relayer would refuse the deposit or take more than `dieselFeeCap` for it */
+        class SwapCexCheckGaslessDeposit(
+            chain: MBlockchain,
+            options: MApiGaslessCexDepositOptions,
+            dieselFeeCap: BigInteger,
+            moshi: Moshi? = null
+        ) : ApiMethod<Any?>() {
+            override val name: String = "swapCexCheckGaslessDeposit"
+            override val type: Type = Any::class.java
+            override val arguments: String = ArgumentsBuilder(moshi)
+                .string(chain.name)
+                .jsObject(options, MApiGaslessCexDepositOptions::class.java)
+                .bigInt(dieselFeeCap)
+                .build()
+        }
+
         class SwapCexSubmit(
             chain: MBlockchain,
             options: MApiSubmitTransferOptions,
-            swapId: String
+            swapId: String,
+            /** Sends the deposit through the gasless relayer, refusing a relayer fee in the token above this */
+            dieselFeeCap: BigInteger?,
+            moshi: Moshi? = null
         ) : ApiMethod<ApiSubmitTransferResult>() {
             override val name: String = "swapCexSubmit"
             override val type: Type = ApiSubmitTransferResult::class.java
-            override val arguments: String = ArgumentsBuilder()
+            override val arguments: String = ArgumentsBuilder(moshi)
                 .string(chain.name)
                 .jsObject(options, MApiSubmitTransferOptions::class.java)
                 .string(swapId)
+                // The SDK takes any value in this position, `null` included, for a cap
+                .apply { dieselFeeCap?.let { bigInt(it) } }
                 .build()
         }
     }
@@ -1306,6 +1358,15 @@ abstract class ApiMethod<T> {
                 .build()
         }
 
+        /** Turns the price stream of every market on or off; each change arrives as `updatePerpsPrices`. */
+        class WatchPrices(isWatching: Boolean) : ApiMethod<Unit>() {
+            override val name: String = "perpsWatchPrices"
+            override val type: Type = Unit::class.java
+            override val arguments: String = ArgumentsBuilder()
+                .boolean(isWatching)
+                .build()
+        }
+
         class GetMarketSnapshot(langCode: String?) : ApiMethod<MApiPerpsMarketSnapshot>() {
             override val name: String = "perpsGetMarketSnapshot"
             override val type: Type = MApiPerpsMarketSnapshot::class.java
@@ -1328,13 +1389,17 @@ abstract class ApiMethod<T> {
         }
 
         /** A page of activity, newest first; without a cursor, the latest one. */
-        class GetActivityHistory(accountId: String, cursor: String? = null) :
-            ApiMethod<MApiPerpsActivityHistory>() {
+        class GetActivityHistory(
+            accountId: String,
+            cursor: String? = null,
+            usePublicApi: Boolean = false
+        ) : ApiMethod<MApiPerpsActivityHistory>() {
             override val name: String = "perpsGetActivityHistory"
             override val type: Type = MApiPerpsActivityHistory::class.java
             override val arguments: String = ArgumentsBuilder()
                 .string(accountId)
-                .apply { cursor?.let { jsonObject(JSONObject().put("cursor", it)) } }
+                .jsonObject(JSONObject().put("cursor", cursor))
+                .apply { if (usePublicApi) string("public") }
                 .build()
         }
 
@@ -1818,6 +1883,12 @@ abstract class ApiMethod<T> {
     }
 
     object AgentV2 {
+        class ResolveFuturesTradeLink(url: String) : ApiMethod<AgentV2FuturesTrade?>() {
+            override val name = "resolveAgentV2FuturesTradeLink"
+            override val type: Type = AgentV2FuturesTrade::class.java
+            override val arguments = ArgumentsBuilder().string(url).build()
+        }
+
         class GetConsent : ApiMethod<Boolean>() {
             override val name = "getAgentV2Consent"
             override val type: Type = Boolean::class.java

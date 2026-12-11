@@ -161,6 +161,37 @@ describe('Futures review', () => {
     expect(getGlobal().perps.trade).toMatchObject({ step: 'password', quote: { id: 'latest-quote' } });
   });
 
+  it('shows the slippage of the order and reviews it again with another one', async () => {
+    setGlobal(updatePerpsTrade(getGlobal(), { quote: { ...buildQuote(), slippage: 0.02 } }));
+    TeactDOM.render(<Review asset={ASSET} />, root);
+    await flushUi();
+
+    expect(getSlippageButton(root).textContent).toBe('2%');
+
+    getSlippageButton(root).click();
+    await flushUi();
+    jest.mocked(callApiWithThrow).mockResolvedValueOnce({ ...buildQuote(), id: 'wider-quote', slippage: 0.05 });
+    // The menu renders outside the review, in `document.body`
+    getButton('5%', document.body).click();
+    // The menu delays renders while it animates
+    await jest.advanceTimersByTimeAsync(1000);
+
+    expect(callApiWithThrow).toHaveBeenCalledWith(
+      'perpsPrepareOrder', ACCOUNT_ID, expect.objectContaining({ slippage: 0.05 }),
+    );
+    expect(getGlobal().perps).toMatchObject({ slippage: 0.05, trade: { quote: { id: 'wider-quote' } } });
+    expect(getGlobal().perps.trade?.reviewNotice).toBeUndefined();
+    expect(getSlippageButton(root).textContent).toBe('5%');
+  });
+
+  it('shows no slippage for a leverage change, which places no order', async () => {
+    setGlobal(updatePerpsTrade(getGlobal(), { quote: { ...buildQuote(), kind: 'leverage' } }));
+    TeactDOM.render(<Review asset={ASSET} />, root);
+    await flushUi();
+
+    expect(root.textContent).not.toContain('Max. Slippage');
+  });
+
   it('offers to refresh a review whose quote failed to update', async () => {
     jest.mocked(callApiWithThrow).mockRejectedValueOnce(new Error('PerpsUnavailable'));
     TeactDOM.render(<Review />, root);
@@ -408,6 +439,13 @@ function getRowValue(container: HTMLElement, label: string) {
     .find((span) => span.firstChild?.textContent === label);
 
   return labelElement?.nextElementSibling?.textContent;
+}
+
+function getSlippageButton(container: HTMLElement) {
+  const label = Array.from(container.querySelectorAll('span'))
+    .find((span) => span.firstChild?.textContent === 'Max. Slippage');
+
+  return label!.nextElementSibling!.querySelector('button')!;
 }
 
 async function flushUi() {

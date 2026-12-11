@@ -36,10 +36,6 @@ interface OwnProps {
 
 interface StateProps {
   chartsByPeriod?: Partial<Record<ApiPriceHistoryPeriod, PerpsChartState>>;
-  /**
-   * The market price and day change. The chart shows the price until its points load, and the day change on the `1D`
-   * period without a selection.
-   */
   context?: ApiPerpsMarketAsset['context'];
   currency: PerpsCurrency;
 }
@@ -86,10 +82,8 @@ function Chart({
 
   const lastPoint = history?.length ? history[history.length - 1] : undefined;
   const selectedPoint = selectedIndex >= 0 ? history?.[selectedIndex] : undefined;
-  const shownPoint = selectedPoint ?? lastPoint;
-  // Before the points arrive, the chart shows the mark price, as on iOS
-  const shownPrice = shownPoint?.[1]
-    ?? (isPerpsNumber(context?.markPx) ? Number(convertPerpsMoney(context.markPx, currency)) : undefined);
+  const shownPrice = selectedPoint?.[1]
+    ?? (isPerpsNumber(context?.markPx) ? Number(convertPerpsMoney(context.markPx, currency)) : lastPoint?.[1]);
 
   const initialPoint = useMemo(() => history && findInitialPoint(history), [history]);
   // The day change comes from the market, which compares the mark price with the price a day ago, as on iOS
@@ -98,7 +92,7 @@ function Chart({
     isPointSelected: Boolean(selectedPoint),
     dayChangePercent: context?.percentChange24h,
     initialPrice: initialPoint?.[1],
-    price: shownPoint?.[1],
+    price: shownPrice,
   });
 
   // The selection points into the shown series, so a new period drops it

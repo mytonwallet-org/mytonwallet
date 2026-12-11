@@ -1,7 +1,7 @@
 import type { LangCode } from '../global/types';
 
 import {
-  IS_EXTENSION, IS_FIREFOX_EXTENSION, IS_TELEGRAM_APP, LANG_LIST, LEGACY_APP_HOSTS, NO_LEDGER,
+  IS_EXPLORER, IS_EXTENSION, IS_FIREFOX_EXTENSION, IS_TELEGRAM_APP, LANG_LIST, LEGACY_APP_HOSTS, NO_LEDGER,
 } from '../config';
 import { requestForcedReflow } from '../lib/fasterdom/fasterdom';
 import { DETACHED_TAB_URL } from './ledger/tab';
@@ -37,6 +37,8 @@ export const IS_FIREFOX = navigator.userAgent.includes('Firefox/');
 export const IS_TOUCH_ENV = window.matchMedia('(pointer: coarse)').matches;
 export const IS_CHROME_EXTENSION = Boolean(window.chrome?.system);
 export const IS_ELECTRON = Boolean(window.electron);
+// Also true in a shell whose preload failed, where the storage guard still has to run
+export const IS_ELECTRON_ENGINE = IS_ELECTRON || /\bElectron\//.test(navigator.userAgent);
 export const IS_WEB = !IS_ELECTRON && !IS_EXTENSION && !IS_TELEGRAM_APP;
 export const IS_LEGACY_APP_HOST = IS_WEB && LEGACY_APP_HOSTS.includes(window.location.hostname);
 // On the deprecated host, new-wallet creation is hidden to steer newcomers to the current site. `?old-but-gold` is
@@ -67,7 +69,49 @@ export const IS_CLIPBOARDS_SUPPORTED = !(IS_TELEGRAM_APP || IS_FIREFOX_EXTENSION
 
 export const REM = parseInt(getComputedStyle(document.documentElement).fontSize, 10);
 
-export function setScrollbarWidthProperty() {
+export function setupDocumentEnvironment() {
+  const { documentElement } = document;
+
+  if (IS_IOS) {
+    documentElement.classList.add('is-ios', 'is-mobile');
+  } else if (IS_ANDROID) {
+    documentElement.classList.add('is-android', 'is-mobile');
+  } else if (IS_MAC_OS) {
+    documentElement.classList.add('is-macos');
+  } else if (IS_WINDOWS) {
+    documentElement.classList.add('is-windows');
+  } else if (IS_LINUX) {
+    documentElement.classList.add('is-linux');
+  }
+  if (IS_SAFARI) {
+    documentElement.classList.add('is-safari');
+  }
+  if (IS_OPERA) {
+    documentElement.classList.add('is-opera');
+  }
+  if (IS_FIREFOX) {
+    documentElement.classList.add('is-firefox');
+  }
+  if (IS_EXTENSION) {
+    documentElement.classList.add('is-extension');
+  }
+  if (IS_ELECTRON) {
+    documentElement.classList.add('is-electron');
+  }
+  if (IS_EXPLORER) {
+    documentElement.classList.add('is-explorer');
+  }
+  if (IS_TELEGRAM_APP) {
+    documentElement.classList.add('is-telegram-app');
+  }
+  if (getIsMobileTelegramApp()) {
+    documentElement.classList.add('is-mobile-telegram-app');
+  }
+
+  setScrollbarWidthProperty();
+}
+
+function setScrollbarWidthProperty() {
   const el = document.createElement('div');
   el.style.cssText = 'overflow-x: hidden; overflow-y: scroll; visibility:hidden; position:absolute;';
   el.classList.add('custom-scroll');

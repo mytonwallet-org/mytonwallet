@@ -131,10 +131,6 @@
 
   transition: opacity 200ms;
 
-  .minified > & {
-    height: 4.75rem;
-  }
-
   @media (max-height: 55rem) {
     height: 4rem;
   }

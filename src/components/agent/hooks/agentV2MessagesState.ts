@@ -1373,13 +1373,14 @@ function completeMessage(
   state: AgentV2MessagesState,
   action: Extract<AgentV2MessagesStateAction, { kind: 'messageCompleted' }>,
 ): AgentV2MessagesState {
+  // An answer the agent finished without a client tool is still complete
+  const isComplete = action.finishReason === 'complete' || action.finishReason === 'tool_unavailable';
   const updated = updateMessage(state, action.messageId, (message) => ({
     ...message,
     isTyping: undefined,
     isStreaming: undefined,
-    shouldCommitMarkdownTail: action.finishReason === 'complete',
-    // An answer the agent finished without a client tool is still stored as complete
-    ...(action.finishReason === 'complete' || action.finishReason === 'tool_unavailable' ? { isComplete: true } : {}),
+    shouldCommitMarkdownTail: isComplete,
+    ...(isComplete ? { isComplete: true } : {}),
   }));
   const operationBinding = getRunOperationBinding(state.run);
   // An interrupted local operation keeps its indicator until the controller reports the run's outcome

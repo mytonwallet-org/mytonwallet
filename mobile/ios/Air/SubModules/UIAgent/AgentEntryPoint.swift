@@ -97,15 +97,17 @@ public enum AgentEntryPoint {
     }
 
     @MainActor
-    public static func makeNewsChatViewController(eventId: Int) async throws -> UIViewController {
-        try await makeNewsChatViewController(eventId: eventId, client: LiveAgentNewsFeedClient(), preloader: .shared)
+    public static func makeNewsChatViewController(eventId: Int, fromLink: Bool = false) async throws -> UIViewController {
+        let chat = try await makeNewsChatViewController(eventId: eventId, client: LiveAgentNewsFeedClient(), preloader: .shared)
+        chat.shouldOpenAtNewsPost = fromLink
+        return chat
     }
 
     /// The news item's discussion, as a digest's headline opens it: the chat the app has loaded for it opens at once;
     /// otherwise the item comes from the feed, and the post of a discussion it already has waits for the thread, which
     /// the user may have written in
     @MainActor
-    static func makeNewsChatViewController(eventId: Int, client: AgentNewsFeedClient, preloader: AgentPreloader) async throws -> UIViewController {
+    static func makeNewsChatViewController(eventId: Int, client: AgentNewsFeedClient, preloader: AgentPreloader) async throws -> AgentVC {
         if let discussion = preloader.loadedNewsDiscussion(eventId: eventId) {
             return AgentVC(model: discussion)
         }

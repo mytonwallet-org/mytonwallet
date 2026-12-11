@@ -1,3 +1,5 @@
+import { SELF_PROTOCOL } from './constants';
+
 const ASSET_ID = /^hyperliquid%3A[a-z0-9_-]+%3A[A-Za-z0-9._-]+$/u;
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const POSITION_PARAMS = new Set(['side', 'session', 'account']);
@@ -7,6 +9,16 @@ export function getFuturesTradeKind(pathname: string) {
   if (!pathname.startsWith('/futures/')) return undefined;
   const kind = pathname.split('/')[2];
   return kind === 'open' || kind === 'close' || kind === 'edit' ? kind : undefined;
+}
+
+/** Parses an app link from an agent answer before the wallet session resolves its account. */
+export function parseAgentFuturesTradeLink(value: string) {
+  const prefix = `${SELF_PROTOCOL}futures/`;
+  if (!value.startsWith(prefix) || /[\s\\#\p{Cc}]/u.test(value)) return undefined;
+  const query = value.indexOf('?');
+  if (query === -1) return undefined;
+  const path = `/${value.slice(SELF_PROTOCOL.length, query)}`;
+  return parseFuturesTradeLink(path, new URLSearchParams(value.slice(query + 1)), '');
 }
 
 export function parseFuturesTradeLink(pathname: string, params: URLSearchParams, hash: string) {

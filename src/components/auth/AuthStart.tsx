@@ -2,7 +2,7 @@ import React, { memo, useEffect, useRef } from '../../lib/teact/teact';
 import { getActions, withGlobal } from '../../global';
 
 import {
-  APP_INSTALL_URL, APP_NAME, IS_EXPLORER, IS_GRAM_WALLET, NEW_APP_URL,
+  APP_INSTALL_URL, APP_NAME, IS_EXPLORER, NEW_APP_URL,
   PRODUCTION_URL,
 } from '../../config';
 import renderText from '../../global/helpers/renderText';
@@ -14,20 +14,14 @@ import {
   IS_LEGACY_APP_HOST, IS_NEW_WALLET_CREATION_HIDDEN,
 } from '../../util/windowEnvironment';
 
-import useFlag from '../../hooks/useFlag';
 import useLang from '../../hooks/useLang';
-import useMediaTransition from '../../hooks/useMediaTransition';
-import { CLOSE_DURATION } from '../../hooks/useShowTransition';
-import useTimeout from '../../hooks/useTimeout';
 
 import Button from '../ui/Button';
 import AuthLegalNotice from './AuthLegalNotice';
+import WelcomeLogo from './WelcomeLogo';
 import WelcomeParticles from './WelcomeParticles';
 
 import styles from './Auth.module.scss';
-
-import logoWebpPath from '../../assets/logo.webp';
-import gramWalletLogoPath from '../../assets/logoGramWallet.svg';
 
 interface OwnProps {
   isActive?: boolean;
@@ -54,11 +48,6 @@ function AuthStart({
 
   const lang = useLang();
   const interactionRef = useRef<HTMLDivElement>();
-  const [isLogoReady, markLogoReady] = useFlag();
-  const [isLogoAnimated, markLogoAnimated] = useFlag();
-  const logoRef = useMediaTransition<HTMLImageElement>(isLogoReady);
-
-  useTimeout(markLogoAnimated, isLogoReady ? CLOSE_DURATION : undefined, [isLogoReady]);
 
   useEffect(() => {
     const logo = interactionRef.current!;
@@ -105,16 +94,7 @@ function AuthStart({
             className={styles.logoParticles}
           />
           <div ref={interactionRef} className={styles.logoInteraction}>
-            <img
-              ref={logoRef}
-              src={IS_GRAM_WALLET ? gramWalletLogoPath : logoWebpPath}
-              alt={APP_NAME}
-              className={buildClassName(
-                styles.logo,
-                isLogoAnimated && styles.logoReadyToScale,
-              )}
-              onLoad={markLogoReady}
-            />
+            <WelcomeLogo />
           </div>
         </div>
 

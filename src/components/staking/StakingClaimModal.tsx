@@ -3,6 +3,7 @@ import { getActions, withGlobal } from '../../global';
 
 import type { ApiEthenaStakingState, ApiJettonStakingState } from '../../api/types';
 import type { UserToken } from '../../global/types';
+import type { ConfirmationAsset } from '../common/helpers/confirmationHeader';
 import { StakingState } from '../../global/types';
 
 import { TONCOIN } from '../../config';
@@ -15,29 +16,25 @@ import {
   selectHasMultipleAccounts,
   selectIsHardwareAccount,
 } from '../../global/selectors';
-import { getAssetAmountFractionDigits } from '../../util/assetPrecision';
 import { getDoesUsePinPad } from '../../util/biometrics';
 import buildClassName from '../../util/buildClassName';
-import { toDecimal } from '../../util/decimals';
 import { getTonStakingFees } from '../../util/fee/getTonOperationFees';
-import { formatCurrency } from '../../util/formatNumber';
 import { getIsViewAccountDisabled } from '../../util/isViewAccount';
 import resolveSlideTransitionName from '../../util/resolveSlideTransitionName';
-import { shortenAddress } from '../../util/shortenAddress';
+import buildStakingSuccessToast from './helpers/buildStakingSuccessToast';
 
 import useInterval from '../../hooks/useInterval';
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
 import useModalTransitionKeys from '../../hooks/useModalTransitionKeys';
+import useSuccessToastCompletion from '../successToast/hooks/useSuccessToastCompletion';
 
 import AccountSwitcherPill from '../common/AccountSwitcherPill';
 import AccountSwitcherSlide from '../common/AccountSwitcherSlide';
+import ConfirmationHeader from '../common/ConfirmationHeader';
 import MfaConfirm from '../common/MfaConfirm';
-import TransactionBanner from '../common/TransactionBanner';
-import TransferResult from '../common/TransferResult';
 import LedgerConfirmOperation from '../ledger/LedgerConfirmOperation';
 import LedgerConnect from '../ledger/LedgerConnect';
-import Button from '../ui/Button';
 import Fee from '../ui/Fee';
 import Modal from '../ui/Modal';
 import ModalHeader from '../ui/ModalHeader';
@@ -53,7 +50,6 @@ interface StateProps {
   isOpen?: boolean;
   tokens?: UserToken[];
   isLoading?: boolean;
-  address?: string;
   error?: string;
   state?: StakingState;
   mfaRequestHash?: string;
@@ -78,7 +74,6 @@ function StakingClaimModal({
   isOpen,
   tokens,
   isLoading,
-  address,
   error,
   state = StakingState.ClaimPassword,
   mfaRequestHash,
@@ -114,8 +109,19 @@ function StakingClaimModal({
 
   const { gas: networkFee, real: realNetworkFee } = getTonStakingFees(stakingState?.type).claim!;
   const isNativeEnough = nativeBalance > networkFee;
-  const { renderingKey, nextKey, updateNextKey } = useModalTransitionKeys(state, Boolean(isOpen));
-  const confirmTitle = lang(stakingState?.type === 'ethena' ? 'Confirm Unstaking' : 'Confirm Rewards Claim');
+  const rewardAssets = useMemo((): ConfirmationAsset[] => (
+    token ? [{ type: 'token', token, amount: rewardAmount }] : []
+  ), [rewardAmount, token]);
+  const isUnlock = stakingState?.type === 'ethena';
+  const confirmTitle = lang(isUnlock ? 'Confirm Unstaking' : 'Confirm Rewards Claim');
+
+  const getSuccessToast = useLastCallback(() => (
+    buildStakingSuccessToast(lang, isUnlock ? 'unstake' : 'claim', token!, rewardAmount, isSensitiveDataHidden)
+  ));
+  const shownState = useSuccessToastCompletion(
+    state, state === StakingState.ClaimComplete, getSuccessToast, cancelStakingClaim,
+  );
+  const { renderingKey, nextKey, updateNextKey } = useModalTransitionKeys(shownState, Boolean(isOpen));
 
   useInterval(() => {
     if (state === StakingState.ClaimConfirmMfa && mfaRequestHash) {
@@ -124,8 +130,9 @@ function StakingClaimModal({
   }, state === StakingState.ClaimConfirmMfa ? 1000 : undefined);
 
   const handleAuthorize = useLastCallback((enclaveToken: string) => {
-    if (!isNativeEnough) return;
+    if (!isNativeEnough) return false;
     submitStakingClaim({ enclaveToken });
+    return undefined;
   });
 
   const handleHardwareSubmit = useLastCallback(() => {
@@ -150,22 +157,13 @@ function StakingClaimModal({
       styles.operationInfoFee,
       !getDoesUsePinPad() && styles.operationInfoFeeWithGap,
     );
-    const content = isSensitiveDataHidden
-      ? `*** ${token!.symbol}`
-      : formatCurrency(
-        toDecimal(rewardAmount, token!.decimals),
-        token!.symbol,
-        getAssetAmountFractionDigits(token!, toDecimal(rewardAmount, token!.decimals)),
-      );
 
     return (
       <>
-        <TransactionBanner
-          tokenIn={token}
-          withChainIcon
-          text={content}
-          className={!getDoesUsePinPad() ? styles.transactionBanner : undefined}
-          secondText={address && shortenAddress(address)}
+        <ConfirmationHeader
+          assets={rewardAssets}
+          amountSign="plus"
+          subtitle={lang(isUnlock ? 'Request for unstaking' : 'Accumulated Rewards')}
         />
         <div className={feeClassName}>
           {token && renderText(lang('$fee_value_bold', {
@@ -263,32 +261,6 @@ function StakingClaimModal({
             />
           </>
         );
-
-      case StakingState.ClaimComplete:
-        return (
-          <>
-            <ModalHeader title={lang('Unstaked')} onClose={cancelStakingClaim} />
-            <div className={modalStyles.transitionContent}>
-              <TransferResult
-                isSensitiveDataHidden={isSensitiveDataHidden}
-                color="green"
-                playAnimation={isActive}
-                amount={rewardAmount}
-                tokenSymbol={token?.symbol}
-                decimals={token?.decimals}
-                noSign
-              />
-
-              <div className={styles.unstakeInfo}>
-                {lang('$unstake_information_instantly')}
-              </div>
-
-              <div className={modalStyles.buttons}>
-                <Button onClick={cancelStakingClaim} isPrimary>{lang('Close')}</Button>
-              </div>
-            </div>
-          </>
-        );
     }
   }
 
@@ -314,7 +286,7 @@ function StakingClaimModal({
 
 export default memo(withGlobal((global): StateProps => {
   const accountId = selectCurrentAccountId(global);
-  const { byChain, title: accountTitle } = selectAccount(global, accountId!) || {};
+  const { title: accountTitle } = selectAccount(global, accountId!) || {};
   const isHardwareAccount = selectIsHardwareAccount(global);
 
   const {
@@ -336,7 +308,6 @@ export default memo(withGlobal((global): StateProps => {
     tokens,
     isLoading,
     error,
-    address: byChain?.ton?.address,
     isHardwareAccount,
     isSensitiveDataHidden: global.settings.isSensitiveDataHidden,
     accountId,

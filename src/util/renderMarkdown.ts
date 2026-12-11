@@ -14,6 +14,27 @@ export const MARKDOWN_ITALIC_PATTERN = /(^|[^\w*])\*(\S(?:[^*\n]|\*(?!\*))*?)\*(
 // One to six hashes and a space open a heading
 const MARKDOWN_HEADING_PATTERN = /^(#{1,6}) +(\S.*)$/u;
 
+const UNORDERED_LIST_ITEM_PATTERN = /^[-+*]\s+(\S[\s\S]*)$/u;
+const ORDERED_LIST_ITEM_PATTERN = /^(\d+)[.)]\s+(\S[\s\S]*)$/u;
+
+const MARKDOWN_FENCE_PATTERN = /^\s*(`{3,}|~{3,})([A-Za-z0-9_+-]*)\s*$/u;
+
+export function getMarkdownFenceAfterLine(line: string, openFence?: string) {
+  const match = MARKDOWN_FENCE_PATTERN.exec(line);
+  if (!openFence) return match?.[1];
+  return match && !match[2] && match[1].startsWith(openFence) ? undefined : openFence;
+}
+
+export function hasOpenMarkdownCodeSpan(text: string) {
+  return text.replace(MARKDOWN_ESCAPE_PATTERN, '').split('`').length % 2 === 0;
+}
+
+export function isMarkdownParagraphLine(line: string) {
+  const trimmed = line.trim();
+  return Boolean(trimmed) && !MARKDOWN_FENCE_PATTERN.test(trimmed) && !MARKDOWN_HEADING_PATTERN.test(trimmed)
+    && !UNORDERED_LIST_ITEM_PATTERN.test(line) && !ORDERED_LIST_ITEM_PATTERN.test(line);
+}
+
 function escapeHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
@@ -81,17 +102,7 @@ export default function renderMarkdown(
   { areLinksEnabled, codeCopyLabel }: RenderMarkdownOptions,
 ): RenderedMarkdown {
   const trailingInlineWhitespace = text.match(/[^\S\r\n]+$/u)?.[0] ?? '';
-  const codeBlocks: string[] = [];
-  const withCodePlaceholders = text.replace(
-    /^```([A-Za-z0-9_+-]*)[^\S\r\n]*\n([\s\S]*?)(?:^```\s*$|(?![\s\S]))/gmu,
-    (_match, language: string, code: string) => {
-      const index = codeBlocks.length;
-      const literalCode = removeAnswerLinkMarkers(code.trimEnd());
-      codeBlocks.push(renderCodeBlock(language, literalCode, codeCopyLabel));
-      return `\n%%AGENT_CODE_BLOCK_${index}%%\n`;
-    },
-  );
-  const lines = withCodePlaceholders.replace(/\r\n/gu, '\n').split('\n');
+  const lines = text.replace(/\r\n/gu, '\n').split('\n');
   const html: string[] = [];
   let paragraphLines: string[] = [];
 
@@ -110,15 +121,19 @@ export default function renderMarkdown(
       continue;
     }
 
-    const codeBlock = /^%%AGENT_CODE_BLOCK_(\d+)%%$/u.exec(trimmed);
-    if (codeBlock) {
+    const fence = MARKDOWN_FENCE_PATTERN.exec(line);
+    if (fence && index + 1 < lines.length) {
       flushParagraph();
-      html.push(codeBlocks[Number(codeBlock[1])] ?? `<p>${escapeHtml(trimmed)}</p>`);
+      const codeStart = index + 1;
+      index = codeStart;
+      while (index < lines.length && getMarkdownFenceAfterLine(lines[index], fence[1])) index++;
+      const code = lines.slice(codeStart, index).join('\n').trimEnd();
+      html.push(renderCodeBlock(fence[2], removeAnswerLinkMarkers(code), codeCopyLabel));
       index += 1;
       continue;
     }
 
-    const table = parseAgentV2Table(lines, index);
+    const table = parseAgentV2Table(lines, index, index - paragraphLines.length);
     if (table) {
       flushParagraph();
       html.push(renderAgentV2Table(table, areLinksEnabled));
@@ -136,8 +151,8 @@ export default function renderMarkdown(
       continue;
     }
 
-    const unordered = /^[-+*]\s+(\S[\s\S]*)$/u.exec(line);
-    const ordered = /^(\d+)[.)]\s+(\S[\s\S]*)$/u.exec(line);
+    const unordered = UNORDERED_LIST_ITEM_PATTERN.exec(line);
+    const ordered = ORDERED_LIST_ITEM_PATTERN.exec(line);
     if (unordered || ordered) {
       flushParagraph();
       const tag = unordered ? 'ul' : 'ol';
@@ -145,8 +160,8 @@ export default function renderMarkdown(
       while (index < lines.length) {
         const candidate = lines[index];
         const match = tag === 'ul'
-          ? /^[-+*]\s+(\S[\s\S]*)$/u.exec(candidate)
-          : /^(\d+)[.)]\s+(\S[\s\S]*)$/u.exec(candidate);
+          ? UNORDERED_LIST_ITEM_PATTERN.exec(candidate)
+          : ORDERED_LIST_ITEM_PATTERN.exec(candidate);
         if (!match) break;
         const content = tag === 'ul' ? match[1] : match[2];
         items.push(`<li>${renderAgentV2Inline(content, areLinksEnabled)}</li>`);
@@ -178,12 +193,16 @@ function renderCodeBlock(language: string, code: string, copyLabel: string) {
 }
 
 interface AgentV2Table {
+  hasPendingCodeSpan: boolean;
   header: string[];
   rows: string[][];
   endIndex: number;
 }
 
-function parseAgentV2Table(lines: string[], startIndex: number): AgentV2Table | undefined {
+export function parseAgentV2Table(
+  lines: string[], startIndex: number, paragraphStart: number, completeLineCount = lines.length,
+): AgentV2Table | undefined {
+  if (startIndex + 1 >= completeLineCount) return undefined;
   const header = parseAgentV2TableRow(lines[startIndex]);
   const separator = parseAgentV2TableRow(lines[startIndex + 1]);
   if (!header || !separator || header.length !== separator.length
@@ -191,20 +210,30 @@ function parseAgentV2Table(lines: string[], startIndex: number): AgentV2Table | 
     return undefined;
   }
 
+  let hasPendingCodeSpan = false;
+  if (paragraphStart < startIndex && hasOpenMarkdownCodeSpan(lines.slice(paragraphStart, startIndex).join('\n'))) {
+    let index = startIndex;
+    while (index < lines.length && isMarkdownParagraphLine(lines[index])) {
+      if (lines[index].replace(MARKDOWN_ESCAPE_PATTERN, '').includes('`')) return undefined;
+      index++;
+    }
+    // Whitespace at the stream edge can still be followed by the closing backtick.
+    hasPendingCodeSpan = index >= completeLineCount;
+  }
+
   const rows: string[][] = [];
   let index = startIndex + 2;
-  while (index < lines.length) {
+  while (index < completeLineCount) {
     const row = parseAgentV2TableRow(lines[index]);
     if (!row || row.length !== header.length) break;
     rows.push(row);
     index += 1;
   }
-  if (rows.length === 0) return undefined;
 
-  return { header, rows, endIndex: index };
+  return { header, rows, endIndex: index, hasPendingCodeSpan };
 }
 
-function parseAgentV2TableRow(line: string | undefined): string[] | undefined {
+export function parseAgentV2TableRow(line: string | undefined): string[] | undefined {
   const row = line?.trim();
   if (!row?.startsWith('|') || !row.endsWith('|')) return undefined;
 
@@ -231,16 +260,19 @@ function parseAgentV2TableRow(line: string | undefined): string[] | undefined {
 }
 
 function renderAgentV2Table(table: AgentV2Table, areLinksEnabled: boolean): string {
-  const header = table.header
-    .map((cell) => `<th scope="col">${renderAgentV2Inline(cell, areLinksEnabled)}</th>`)
-    .join('');
-  const body = table.rows.map((row) => (
-    `<tr>${row.map((cell) => `<td>${renderAgentV2Inline(cell, areLinksEnabled)}</td>`).join('')}</tr>`
-  )).join('');
+  const header = renderAgentV2TableCells(table.header, true, areLinksEnabled);
+  const body = table.rows.map((row) => `<tr>${renderAgentV2TableCells(row, false, areLinksEnabled)}</tr>`).join('');
   return `<table class="custom-scroll-x"><thead><tr>${header}</tr></thead><tbody>${body}</tbody></table>`;
 }
 
-function renderAgentV2Inline(text: string, areLinksEnabled: boolean): string {
+export function renderAgentV2TableCells(cells: string[], isHeader: boolean, areLinksEnabled: boolean) {
+  return cells.map((cell) => {
+    const html = renderAgentV2Inline(cell, areLinksEnabled);
+    return isHeader ? `<th scope="col">${html}</th>` : `<td>${html}</td>`;
+  }).join('');
+}
+
+export function renderAgentV2Inline(text: string, areLinksEnabled: boolean): string {
   let tokenPrefix = '%%AGENT_INLINE_';
   while (text.includes(tokenPrefix)) tokenPrefix += '_';
   const escapedPattern = new RegExp(`${tokenPrefix}ESCAPED_(\\d+)%%`, 'gu');

@@ -1,4 +1,4 @@
-import React, { memo, useMemo } from '../../lib/teact/teact';
+import React, { memo, type TeactNode, useMemo } from '../../lib/teact/teact';
 
 import type {
   AgentAnswerLinkV1,
@@ -6,7 +6,6 @@ import type {
   AgentAnswerTableV1,
 } from '../../api/agentV2/protocol/types';
 
-import { closeStreamingMarkdownTail } from '../../util/agent/streamingMarkdown';
 import renderMarkdown from '../../util/renderMarkdown';
 import { buildAnswerMessageBlocks } from './helpers/answerMessage';
 
@@ -21,27 +20,25 @@ export interface AnswerTableProps {
 interface OwnProps extends AnswerTableProps {
   text: string;
   areLinksEnabled: boolean;
-  isStreaming?: boolean;
+  renderProse?: (text: string, isTail: boolean) => TeactNode;
 }
 
 function AnswerMessageContent({
-  text, tables, tableReferences, areLinksEnabled, isStreaming = false,
+  text, tables, tableReferences, areLinksEnabled, renderProse,
 }: OwnProps) {
   const lang = useLang();
   const codeCopyLabel = lang('Copy');
-  const blocks = useMemo(() => {
-    const answerBlocks = buildAnswerMessageBlocks(text, tables, tableReferences);
-    const lastBlock = answerBlocks[answerBlocks.length - 1];
-    if (!isStreaming || !('text' in lastBlock)) return answerBlocks;
+  const blocks = useMemo(
+    () => buildAnswerMessageBlocks(text, tables, tableReferences),
+    [text, tables, tableReferences],
+  );
 
-    // The text after the last table is the one still coming in
-    return [...answerBlocks.slice(0, -1), { ...lastBlock, text: closeStreamingMarkdownTail(lastBlock.text) }];
-  }, [isStreaming, text, tables, tableReferences]);
-
-  return blocks.map((block) => 'table' in block ? (
+  return blocks.map((block, index) => 'table' in block ? (
     <div key={block.key} data-agent-answer-table={block.table.id}>
       <AnswerTable table={block.table} />
     </div>
+  ) : renderProse ? (
+    <div key={block.key} data-agent-answer-prose>{renderProse(block.text, index === blocks.length - 1)}</div>
   ) : (
     <MarkdownBlock key={block.key} text={block.text} areLinksEnabled={areLinksEnabled} codeCopyLabel={codeCopyLabel} />
   ));

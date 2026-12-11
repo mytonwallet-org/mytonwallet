@@ -11,7 +11,7 @@ struct SwapCexSubmissionTests {
     func `order creation timeout is safe to retry because no deposit was submitted`() async throws {
         let support = SwapCexSupport(
             createTransaction: { _, _, _ in throw URLError(.timedOut) },
-            submit: { _, _, _ in
+            submit: { _, _, _, _ in
                 Issue.record("Order creation did not complete")
                 throw TestError.unexpectedSubmission
             }
@@ -32,7 +32,7 @@ struct SwapCexSubmissionTests {
         let cause = addressRejection(method: "swapCexCreateTransaction")
         let support = SwapCexSupport(
             createTransaction: { _, _, _ in throw cause },
-            submit: { _, _, _ in
+            submit: { _, _, _, _ in
                 submitCount += 1
                 throw TestError.unexpectedSubmission
             }
@@ -59,7 +59,7 @@ struct SwapCexSubmissionTests {
         var didSubmit = false
         let support = SwapCexSupport(
             createTransaction: { _, _, _ in response },
-            submit: { _, _, _ in
+            submit: { _, _, _, _ in
                 didSubmit = true
                 throw TestError.unexpectedSubmission
             }
@@ -80,7 +80,7 @@ struct SwapCexSubmissionTests {
         var didSubmit = false
         let support = SwapCexSupport(
             createTransaction: { _, _, _ in response },
-            submit: { _, _, _ in
+            submit: { _, _, _, _ in
                 didSubmit = true
                 throw SdkError.sdkNotReady(methodName: "swapCexSubmit", reason: "Bridge disconnected")
             }
@@ -105,7 +105,7 @@ struct SwapCexSubmissionTests {
         let response = try createResult()
         let support = SwapCexSupport(
             createTransaction: { _, _, _ in response },
-            submit: { _, _, _ in
+            submit: { _, _, _, _ in
                 try JSONDecoder().decode(ApiSwapSubmitResult.self, from: Data(#"{"error":"InsufficientBalance"}"#.utf8))
             }
         )
@@ -130,7 +130,7 @@ struct SwapCexSubmissionTests {
                 #expect(request.cexLabel == .changelly)
                 return response
             },
-            submit: { chain, options, swapId in
+            submit: { chain, options, swapId, _ in
                 submitCount += 1
                 #expect(chain == .ton)
                 #expect(swapId == "swap-id")
@@ -153,7 +153,7 @@ struct SwapCexSubmissionTests {
         let response = try createResult(removing: "networkFee")
         let support = SwapCexSupport(
             createTransaction: { _, _, _ in response },
-            submit: { _, _, _ in
+            submit: { _, _, _, _ in
                 Issue.record("External funding must not submit a deposit")
                 throw TestError.unexpectedSubmission
             }
@@ -164,7 +164,110 @@ struct SwapCexSubmissionTests {
         #expect(result.swapId == nil)
     }
 
-    private func perform(_ support: SwapCexSupport, shouldTransfer: Bool = true) async throws -> SwapExecutionResult {
+    @Test
+    func `gasless deposit the relayer refuses leaves no exchange order to pay`() async throws {
+        var checkedOptions: [ApiGaslessCexDepositOptions] = []
+        var checkedCaps: [BigInt] = []
+        var didCreateOrder = false
+        let support = SwapCexSupport(
+            checkGaslessDeposit: { _, options, dieselFeeCap in
+                checkedOptions.append(options)
+                checkedCaps.append(dieselFeeCap)
+                return try JSONDecoder().decode(
+                    ApiGaslessCexDepositCheck.self,
+                    from: Data(#"{"error":"EvmGaslessFeeAboveLimit"}"#.utf8)
+                )
+            },
+            createTransaction: { _, _, _ in
+                didCreateOrder = true
+                throw TestError.unexpectedSubmission
+            },
+            submit: { _, _, _, _ in throw TestError.unexpectedSubmission }
+        )
+
+        do {
+            _ = try await perform(support, dieselFeeCap: 180_000)
+            Issue.record("Expected the relayer refusal")
+        } catch {
+            let result: ActionSubmissionResult<SwapExecutionResult> = actionSubmissionFailure(for: error)
+            guard case .notCommitted(let underlying) = result,
+                  case .apiReturnedError(let message, _, _)? = underlying as? SdkError else {
+                Issue.record("The refusal must be known not submitted")
+                return
+            }
+            #expect(message == "EvmGaslessFeeAboveLimit")
+        }
+        // The 36.45 USDT of the order, asked about under the 0.18 USDT fee the quote showed
+        #expect(checkedOptions == [
+            ApiGaslessCexDepositOptions(accountId: "test-mainnet", amount: 36_450_000, tokenAddress: ApiToken.TON_USDT.tokenAddress)
+        ])
+        #expect(checkedCaps == [180_000])
+        #expect(!didCreateOrder)
+    }
+
+    @Test
+    func `deposit whose quote showed a gasless fee is capped at that fee`() async throws {
+        // 0.18 USDT in the 6 decimals of the token
+        let expected: [BigInt?] = [180_000]
+        let caps = try await submittedDieselFeeCaps(dieselFee: "0.18")
+        #expect(caps == expected)
+    }
+
+    @Test
+    func `deposit whose quote showed the native fee is sent without a gasless fee cap`() async throws {
+        let expected: [BigInt?] = [nil]
+        let caps = try await submittedDieselFeeCaps(dieselFee: nil)
+        #expect(caps == expected)
+    }
+
+    /// The gasless fee caps of the deposits sent for a quote from a wallet without TON for the 0.03 TON network fee
+    private func submittedDieselFeeCaps(dieselFee: String?) async throws -> [BigInt?] {
+        var estimate = try JSONDecoder().decode(ApiSwapCexEstimateResponse.self, from: Data(#"""
+        {
+          "route":"cex", "cexLabel":"changelly", "from":"ton-usdt", "fromAmount":"36.45",
+          "to":"litecoin:native", "toAmount":"0.6", "swapFee":"0.004", "fromMin":"1", "fromMax":"1000"
+        }
+        """#.utf8))
+        estimate.networkFee = MDouble("0.03")
+        if let dieselFee {
+            estimate.dieselStatus = .available
+            estimate.dieselFee = MDouble(dieselFee)
+        }
+        let response = try createResult()
+        var caps: [BigInt?] = []
+        let executor = CrosschainSwapExecutor(support: SwapCexSupport(
+            checkGaslessDeposit: { _, _, _ in
+                try JSONDecoder().decode(ApiGaslessCexDepositCheck.self, from: Data(#"{"isGasless":true}"#.utf8))
+            },
+            createTransaction: { _, _, _ in response },
+            submit: { _, _, _, dieselFeeCap in
+                caps.append(dieselFeeCap)
+                return try JSONDecoder().decode(ApiSwapSubmitResult.self, from: Data("{}".utf8))
+            }
+        ))
+        _ = try await executor.performSwap(
+            swapType: .crosschainFromWallet,
+            swapEstimate: estimate,
+            sellingToken: .TON_USDT,
+            buyingToken: .LITECOIN,
+            account: SwapAccountSnapshot(
+                account: MAccount(
+                    id: "test-mainnet", title: nil, type: .mnemonic,
+                    byChain: [.ton: AccountChain(address: "ton-address")]
+                ),
+                balances: [:]
+            ),
+            payoutAddress: "recipient-address",
+            enclaveToken: "test-token"
+        )
+        return caps
+    }
+
+    private func perform(
+        _ support: SwapCexSupport,
+        shouldTransfer: Bool = true,
+        dieselFeeCap: BigInt? = nil
+    ) async throws -> SwapExecutionResult {
         try await support.swapCexCreateTransaction(
             accountId: "test-mainnet",
             sellingToken: .TON_USDT,
@@ -173,6 +276,7 @@ struct SwapCexSubmissionTests {
                 cexLabel: .changelly, fromAmount: MDouble(36.45), toAddress: "recipient-address"
             ),
             shouldTransfer: shouldTransfer,
+            dieselFeeCap: dieselFeeCap,
             enclaveToken: "test-token"
         )
     }

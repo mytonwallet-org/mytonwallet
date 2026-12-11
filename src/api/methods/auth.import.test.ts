@@ -595,7 +595,7 @@ describe('resetAccounts', () => {
       chains.ton.dns.clearCache.mock.invocationCallOrder[0],
     );
     if (nextAccountId !== undefined) {
-      expect(activateAccount).toHaveBeenCalledWith(nextAccountId, undefined);
+      expect(activateAccount).toHaveBeenCalledWith(nextAccountId, undefined, undefined, undefined);
       expect(chains.ton.dns.clearCache.mock.invocationCallOrder[0]).toBeLessThan(
         jest.mocked(activateAccount).mock.invocationCallOrder[0],
       );
@@ -608,7 +608,7 @@ describe('resetAccounts', () => {
 
     await expect(removeAccount('0-ton-testnet', '1-ton-mainnet')).resolves.toBeUndefined();
 
-    expect(activateAccount).toHaveBeenCalledWith('1-ton-mainnet', undefined);
+    expect(activateAccount).toHaveBeenCalledWith('1-ton-mainnet', undefined, undefined, undefined);
     expect(chains.ton.dns.clearCache).not.toHaveBeenCalled();
     expect(logDebugError).toHaveBeenCalledWith('removeAccount: check remaining accounts', error);
   });

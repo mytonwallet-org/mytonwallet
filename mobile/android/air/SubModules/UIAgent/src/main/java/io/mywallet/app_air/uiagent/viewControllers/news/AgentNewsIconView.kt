@@ -8,15 +8,10 @@ import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.view.View
-import io.mywallet.app_air.uiagent.R
 import io.mywallet.app_air.uicomponents.image.Content
 import io.mywallet.app_air.uicomponents.widgets.WThemedView
-import io.mywallet.app_air.walletbasecontext.utils.getDrawableCompat
 
-/**
- * The News avatar: the Agent's mark gradient with a white pulse line, or a digest's with the target
- * of the digests' switch
- */
+/** The News mark: the Agent's mark gradient with a white pulse line */
 internal class AgentNewsIconView(context: Context) :
     View(context),
     WThemedView {
@@ -36,16 +31,6 @@ internal class AgentNewsIconView(context: Context) :
         lineTo(22.5f, 17f)
         lineTo(26f, 17f)
     }
-
-    private val target = context.getDrawableCompat(R.drawable.ic_agent_news_digests)?.mutate()
-
-    /** A digest's avatar, with the target in place of the pulse line */
-    var isDigest = false
-        set(value) {
-            if (field == value) return
-            field = value
-            invalidate()
-        }
 
     init {
         id = generateViewId()
@@ -72,15 +57,6 @@ internal class AgentNewsIconView(context: Context) :
         val top = (height - size) / 2
         val radius = size * Content.STOCK_TOKEN_CORNER_RADIUS_RATIO
         canvas.drawRoundRect(left, top, left + size, top + size, radius, radius, circlePaint)
-        val target = target
-        if (isDigest && target != null) {
-            val targetSize = (size * TARGET_SHARE).toInt()
-            val targetLeft = (width - targetSize) / 2
-            val targetTop = (height - targetSize) / 2
-            target.setBounds(targetLeft, targetTop, targetLeft + targetSize, targetTop + targetSize)
-            target.draw(canvas)
-            return
-        }
         canvas.save()
         canvas.translate((width - size) / 2, (height - size) / 2)
         canvas.scale(size / PULSE_BOX, size / PULSE_BOX)
@@ -95,8 +71,5 @@ internal class AgentNewsIconView(context: Context) :
     private companion object {
         const val PULSE_BOX = 32f
         const val PULSE_STROKE = 2.2f
-
-        // The target's share of the avatar, as on iOS and the web
-        const val TARGET_SHARE = 0.5f
     }
 }

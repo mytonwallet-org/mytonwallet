@@ -17,10 +17,11 @@ import styles from './Market.module.scss';
 
 interface OwnProps {
   token: MarketToken;
+  isStale?: boolean;
   onClick: (tokenId: string) => void;
 }
 
-function MoverCard({ token, onClick }: OwnProps) {
+function MoverCard({ token, isStale, onClick }: OwnProps) {
   const { tokenId, token: apiToken, name, priceText, change, sparkline, tintColor, withChainIcon } = token;
 
   const handleClick = useLastCallback(() => {
@@ -38,10 +39,12 @@ function MoverCard({ token, onClick }: OwnProps) {
       data-testid={getTestId('market_mover')}
       onClick={handleClick}
     >
-      {sparkline && <Sparkline points={sparkline} />}
+      {sparkline && (
+        <Sparkline points={sparkline} className={buildClassName(styles.dimmable, isStale && styles.stale)} />
+      )}
       <TokenIcon token={apiToken} withChainIcon={withChainIcon} iconClassName={styles.moverIcon} />
       <span className={styles.moverName}>{name}</span>
-      <span className={styles.moverPrice}>
+      <span className={buildClassName(styles.moverPrice, styles.dimmable, isStale && styles.stale)}>
         {priceText}
         <TokenChange change={change} />
       </span>

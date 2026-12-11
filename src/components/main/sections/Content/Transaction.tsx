@@ -11,6 +11,7 @@ import type {
   ApiTransactionType,
   ApiYieldType,
 } from '../../../../api/types';
+import type { ActivityOperationStatus } from '../../../../global/selectors';
 import type { Account, AppTheme, SavedAddress } from '../../../../global/types';
 import type { Layout } from '../../../../hooks/useMenuPosition';
 import type { DropdownItem } from '../../../ui/Dropdown';
@@ -81,6 +82,7 @@ type OwnProps = {
   isFuturesEnabled?: boolean;
   /** Names transfers to and from the addon; nothing while it is off */
   addonTransferData?: unknown;
+  operationStatus?: ActivityOperationStatus;
   savedAddresses: SavedAddress[] | undefined;
   doesNftExist?: boolean;
   isSensitiveDataHidden?: boolean;
@@ -121,6 +123,7 @@ function Transaction({
   appTheme,
   isFuturesEnabled,
   addonTransferData,
+  operationStatus,
   withChainIcon,
   doesNftExist,
   isSensitiveDataHidden,
@@ -326,8 +329,8 @@ function Transaction({
           </span>
         )}
         <ActivityStatusIcon
-          isPending={getIsActivityPendingForUser(transaction)}
-          isError={status === 'failed'}
+          isPending={operationStatus ? operationStatus === 'pending' : getIsActivityPendingForUser(transaction)}
+          isError={status === 'failed' || operationStatus === 'failed'}
           color={pendingIndicatorColor}
           appTheme={appTheme}
         />
@@ -400,8 +403,10 @@ function Transaction({
     const children: TeactNode[] = [];
     const delimiter = `${WHOLE_PART_DELIMITER}∙${WHOLE_PART_DELIMITER}`;
 
-    if (transaction.status === 'failed') {
+    if (transaction.status === 'failed' || operationStatus === 'failed') {
       children.push(delimiter, lang('Failed'));
+    } else if (operationStatus === 'pending') {
+      children.push(delimiter, lang('In Progress'));
     }
 
     if (shouldShowTransactionAddress(transaction).includes('list')) {

@@ -169,7 +169,6 @@ function WalletConnectPayModal({
           submitLabel={submitLabel}
           cancelLabel={lang('Cancel')}
           noAutoConfirm
-          noAnimatedIcon
           containerClassName={styles.passwordFormContent}
           onAuthorize={handleAuthorize}
           onCancel={handleBackClick}

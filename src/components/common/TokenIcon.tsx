@@ -7,6 +7,7 @@ import buildClassName from '../../util/buildClassName';
 import { preloadedImageUrls } from '../../util/preloadImage';
 import getChainNetworkIcon from '../../util/swap/getChainNetworkIcon';
 import { getIsNativeStakedToken, getIsNativeToken, getIsRwaStockToken } from '../../util/tokens';
+import { ATTACHMENT_CLASS } from '../successToast/helpers/spinClasses';
 
 import useLastCallback from '../../hooks/useLastCallback';
 
@@ -121,7 +122,7 @@ function TokenIcon({
           src={getChainNetworkIcon(chain)}
           data-account-crossfade-image
           alt=""
-          className={styles.blockchainIcon}
+          className={buildClassName(styles.blockchainIcon, ATTACHMENT_CLASS)}
           draggable={false}
           data-testid={chainIconTestId}
           data-chain={chainIconTestId ? chain : undefined}

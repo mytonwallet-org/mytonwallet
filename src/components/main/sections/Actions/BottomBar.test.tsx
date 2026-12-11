@@ -26,7 +26,7 @@ addActionHandler('switchToWallet', () => {
 function Harness({ isHidden }: { isHidden: boolean }) {
   useHideBottomBar(isHidden);
 
-  return <BottomBar />;
+  return <BottomBar onTabReselect={jest.fn()} />;
 }
 
 describe('BottomBar', () => {

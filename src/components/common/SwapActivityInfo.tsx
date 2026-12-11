@@ -89,6 +89,7 @@ function SwapActivityInfo({
           chain={chain}
           address={hash}
           addressUrl={getExplorerTransactionUrl(chain, { hash, traceId }, undefined, selectedExplorerIds?.[chain])}
+          traceId={traceId}
           isTransaction
           copyNotification={lang('Transaction ID Copied')}
         />

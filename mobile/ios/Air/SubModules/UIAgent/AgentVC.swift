@@ -235,6 +235,7 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver, Agen
     private lazy var scrollToBottomButtonBottomToHintsConstraint = scrollToBottomButton.bottomAnchor.constraint(equalTo: hintsContainerView.topAnchor, constant: -AgentVCLayout.scrollToBottomButtonSpacing)
 
     var hasPerformedInitialScroll = false
+    var shouldOpenAtNewsPost = false
     /// A discussion holding only its post keeps it at its top through every layout, as the header settles over it and
     /// the follow-ups come under it, until the user scrolls
     var isHoldingNewsPostAtTop = false
@@ -295,6 +296,8 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver, Agen
     private var isThreadDeleted = false
     var newsPostArrival: AgentNewsPostArrival?
     let feedDigest: ApiAgentV2ThreadDigestCard?
+    /// The feed's view the digest's card was opened from, whose header the post takes
+    let feedView: ApiAgentV2NewsFeedView
     /// A digest headline's news item is loading to open over the chat
     private var isOpeningDigestHeadline = false
     /// The placeholder bubbles of a discussion whose post is loading
@@ -319,11 +322,13 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver, Agen
     init(
         model: AgentModel,
         feedDigest: ApiAgentV2ThreadDigestCard? = nil,
+        feedView: ApiAgentV2NewsFeedView = .all,
         dictationController: AgentDictationController = AgentDictationController(),
         reactionToasts: AgentReactionToasts = .shared
     ) {
         self.model = model
         self.feedDigest = feedDigest
+        self.feedView = feedView
         self.reactionToasts = reactionToasts
         let openingModel = model as? AgentV2Model
         let initialOpeningInputItemID = openingModel?.isOpening == true ? openingModel?.openingInputItemID : nil
@@ -401,7 +406,7 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver, Agen
               let navigationController,
               let index = navigationController.viewControllers.firstIndex(of: self) else { return }
         var viewControllers = navigationController.viewControllers
-        let replacement = AgentVC(model: openingModel.presentationModel, feedDigest: feedDigest)
+        let replacement = AgentVC(model: openingModel.presentationModel, feedDigest: feedDigest, feedView: feedView)
         if index == 0, let column = navigationController.parent as? AgentNewsDiscussionColumn {
             column.installCloseButton(on: replacement)
         }
@@ -730,7 +735,7 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver, Agen
         collectionView.contentInsetAdjustmentBehavior = .automatic
         collectionView.delegate = self
         collectionView.preservePositionDuringLayout = { [weak self] layout in
-            if let self, self.isHoldingNewsPostAtTop, self.isShowingOnlyNewsPost {
+            if let self, self.isHoldingNewsPostAtTop, self.isShowingOnlyNewsPost || self.shouldOpenAtNewsPost {
                 layout()
                 self.keepNewsPostAtTop()
                 return
@@ -792,6 +797,9 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver, Agen
         }
         composerView.onRemovePendingAttachment = { [weak self] id in
             self?.removePendingAttachment(id: id)
+        }
+        composerView.onOpenPendingAttachment = { [weak self] id in
+            self?.openPendingAttachment(id: id)
         }
         composerView.onLayoutHeightChanged = { [weak self] in
             self?.view.setNeedsLayout()
@@ -1064,9 +1072,9 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver, Agen
     }
 
     /// The "…" button shows once the chat has something in it, or is about to: a question being answered shows it from
-    /// the start. A news discussion the user hasn't written in shows it only while its menu has an item, such as Report
-    /// a Problem once the user has allowed the Agent. It stays in place while deletion closes the chat. Its menu opens
-    /// with Contact Support while the chat offers it.
+    /// the start. A news discussion the user hasn't written in shows it while its menu has an item, such as Report a
+    /// Problem once the user has allowed the Agent, and dimmed from the start while that item is to come. It stays in
+    /// place while deletion closes the chat. Its menu opens with Contact Support while the chat offers it.
     func updateNavigationMenuAvailability() {
         guard !isThreadDeleted else { return }
         let canUseMenu = model.isMenuSupportRequestVisible || model.canCloseSupport || chatActions.canDeleteChat
@@ -1200,7 +1208,9 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver, Agen
             guard let self,
                   case .message(let message)? = self.model.item(for: itemID),
                   let model = self.model as? AgentV2Model,
-                  let post = model.newsPostContent(for: message, feedDigest: self.feedDigest) else { return }
+                  let post = model.newsPostContent(
+                      for: message, feedDigest: self.feedDigest, feedView: self.feedView
+                  ) else { return }
             self.newsPostArrival?.hidePost(in: cell)
             cell.configure(with: post)
             cell.configureFollowups(message.controls, isLoading: model.isLoadingPostFollowups(for: message))
@@ -1761,17 +1771,22 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver, Agen
         updateSendButtonState()
     }
 
-    private func loadOlderMessagesIfNeeded() {
-        guard hasPerformedInitialScroll,
-              paginationTask == nil,
-              isNearTopForLoadingOlder,
-              paginationAnchor() != nil else { return }
+    func loadOlderMessagesIfNeeded() {
+        guard hasPerformedInitialScroll, paginationTask == nil else { return }
+        if shouldOpenAtNewsPost && isHoldingNewsPostAtTop {
+            guard let chat = model as? AgentV2Model, chat.newsPostItemID == nil, chat.olderMessagesCursor != nil,
+                  !chat.hasActiveRun, !chat.isShowingCachedMessages else { return }
+        } else {
+            guard isNearTopForLoadingOlder, paginationAnchor() != nil else { return }
+        }
         let operationID = UUID()
         let initialReloadGeneration = paginationReloadGeneration
         paginationOperationID = operationID
         requiredPaginationReloadGeneration = nil
         paginationTask = Task { [weak self] in
             guard let model = self?.model else { return }
+            let chat = model as? AgentV2Model
+            let cursor = chat?.olderMessagesCursor
             let didLoad = await model.loadOlderMessages()
             guard !Task.isCancelled,
                   let self,
@@ -1781,7 +1796,8 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver, Agen
                 return
             }
             let requiredGeneration = self.paginationReloadGeneration
-            guard requiredGeneration > initialReloadGeneration else {
+            // A page of duplicates advances the cursor without triggering a timeline reload.
+            guard requiredGeneration > initialReloadGeneration || cursor != chat?.olderMessagesCursor else {
                 self.finishPagination(operationID: operationID)
                 return
             }
@@ -1795,6 +1811,9 @@ public final class AgentVC: WViewController, WalletCoreData.EventsObserver, Agen
               let requiredGeneration = requiredPaginationReloadGeneration,
               completedPaginationReloadGeneration >= requiredGeneration else { return }
         finishPagination(operationID: operationID)
+        if shouldOpenAtNewsPost && isHoldingNewsPostAtTop {
+            loadOlderMessagesIfNeeded()
+        }
     }
 
     private func finishPagination(operationID: UUID) {
@@ -2081,6 +2100,7 @@ extension AgentVC: UICollectionViewDelegate, UIGestureRecognizerDelegate {
     }
 
     public func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        (cell as? AgentNewsPostCell)?.isOnScreen = true
         if collectionView === self.collectionView, let cell = cell as? AgentTypingIndicatorCell,
            let itemID = messageItemID(at: indexPath), revealedTypingIndicatorIDs.insert(itemID).inserted,
            view.window != nil {
@@ -2099,6 +2119,7 @@ extension AgentVC: UICollectionViewDelegate, UIGestureRecognizerDelegate {
     }
 
     public func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        (cell as? AgentNewsPostCell)?.isOnScreen = false
         guard collectionView === self.collectionView else { return }
         // A cell that dissolved with its row, or moved with it, once taken for another, shows that one, where the layout
         // puts it

@@ -1,7 +1,7 @@
 import React, { memo } from '../../../lib/teact/teact';
 import { getActions } from '../../../global';
 
-import type { PerpsTradeState } from '../../../global/types';
+import type { PerpsCurrency, PerpsTradeState } from '../../../global/types';
 
 import buildClassName from '../../../util/buildClassName';
 import { vibrate } from '../../../util/haptics';
@@ -24,12 +24,13 @@ import styles from './TradeModal.module.scss';
 interface OwnProps {
   isActive: boolean;
   trade: PerpsTradeState;
+  currency: PerpsCurrency;
 }
 
 /**
  * Reviews a withdrawal of the largest amount a single withdrawal can move from the Hyperliquid balance to the wallet
  */
-function BalanceWithdrawal({ isActive, trade }: OwnProps) {
+function BalanceWithdrawal({ isActive, trade, currency }: OwnProps) {
   const { confirmPerpsBalanceWithdrawal, cancelPerpsTrade } = getActions();
   const lang = useLang();
 
@@ -53,7 +54,7 @@ function BalanceWithdrawal({ isActive, trade }: OwnProps) {
       />
       {balanceWithdrawal && (
         <div className={buildClassName(modalStyles.transitionContent, styles.content)}>
-          <BalanceWithdrawalSummary withdrawal={balanceWithdrawal} />
+          <BalanceWithdrawalSummary withdrawal={balanceWithdrawal} currency={currency} />
 
           {reviewNotice && !error && <WarningMessage>{lang(reviewNotice)}</WarningMessage>}
           <WithdrawalDetails withdrawal={balanceWithdrawal} isReview />

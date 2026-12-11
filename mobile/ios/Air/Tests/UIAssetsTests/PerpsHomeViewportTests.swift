@@ -149,7 +149,7 @@ struct PerpsHomeViewportTests {
         try withDependencies { $0.context = .live } operation: {
             _ = WalletResourcesBundle.bundle.load()
             let market = MarketSectionDisplayData(id: "featured", title: "", layout: .largeHorizontal, tokens: (0..<6).map {
-                .init(id: "token-\($0)", token: .TONCOIN, name: "Token \($0)", price: "$5", change: "+1%", isPositive: true)
+                .init(id: "token-\($0)", token: .TONCOIN, name: "Token \($0)", price: "$5", change: .init("+1%", tone: .positive))
             }, showsSeeAll: false)
             let grid = MarketSectionDisplayData(id: "popular", title: "Popular", layout: .grid,
                                                tokens: Array(market.tokens.prefix(4)), showsSeeAll: true)

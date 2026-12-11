@@ -28,6 +28,12 @@ extension Api {
         }
     }
     
+    /// Switches the account data between the backend transport and the direct requests of the wallet, for as long as
+    /// the SDK runs: the backend config no longer switches it
+    public static func setIsTransportEnabled(_ isEnabled: Bool) async throws {
+        try await bridge.callApiVoid("setIsTransportEnabled", isEnabled)
+    }
+
     public static func getLogs() async throws -> Any? {
         try await bridge.callApiRaw("getLogs")
     }

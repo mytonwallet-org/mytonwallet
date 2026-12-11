@@ -18,6 +18,8 @@ public final class PerpsOrderVC: WViewController, WalletCoreData.EventsObserver 
     private var infoButton: TradeInfoBarButton?
     private var didRefreshInitialFunding = false
     private var isVisible = false
+    /// Called as the form appears and disappears
+    public var onVisibilityChanged: ((Bool) -> Void)?
     private var estimateRefreshSuspended = false
     private var hasPendingFundingRefresh = false
     private var estimateRefreshFailures = 0
@@ -49,6 +51,7 @@ public final class PerpsOrderVC: WViewController, WalletCoreData.EventsObserver 
     public override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         isVisible = true
+        onVisibilityChanged?(true)
         if !didRefreshInitialFunding {
             didRefreshInitialFunding = true
             refreshFunding()
@@ -59,6 +62,7 @@ public final class PerpsOrderVC: WViewController, WalletCoreData.EventsObserver 
     public override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         isVisible = false
+        onVisibilityChanged?(false)
         infoButton?.interaction.dismiss()
         updateEstimateRefreshActivity()
     }
@@ -110,6 +114,11 @@ public final class PerpsOrderVC: WViewController, WalletCoreData.EventsObserver 
     @discardableResult
     public func update(data: PerpsOrderDisplayData, for request: PerpsOrderRequest? = nil) -> Bool {
         state.update(data: data, for: request)
+    }
+
+    /// Shows the streamed mark price in the title without a new estimate
+    public func showPrice(_ price: String) {
+        state.showPrice(price)
     }
 
     /// Origin tokens the payment picker offers. A late catalogue does not replace the quote on screen.

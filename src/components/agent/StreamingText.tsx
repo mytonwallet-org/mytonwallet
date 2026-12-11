@@ -1,4 +1,4 @@
-import React, { memo } from '../../lib/teact/teact';
+import React, { memo, useMemo } from '../../lib/teact/teact';
 
 import type { AnswerTableProps } from './AnswerMessageContent';
 
@@ -11,6 +11,7 @@ import styles from './StreamingText.module.scss';
 interface OwnProps extends AnswerTableProps {
   text: string;
   isStreaming: boolean;
+  isSettled?: boolean;
   shouldAnimate: boolean;
   revealSessionKey?: string;
   shouldRevealFromStart?: boolean;
@@ -26,6 +27,7 @@ function StreamingText({
   tableReferences,
   links,
   isStreaming,
+  isSettled,
   shouldAnimate,
   revealSessionKey,
   shouldRevealFromStart = false,
@@ -43,18 +45,29 @@ function StreamingText({
   } = useStreamingText({
     text,
     isStreaming,
-    shouldAnimate,
+    shouldAnimate: shouldAnimate && !isSettled,
     revealSessionKey,
     shouldRevealFromStart,
     onRevealProgress,
     onRevealComplete,
   });
 
+  // Time the incoming line, even when the reveal is still catching up with earlier rows
+  const pendingRowStart = useMemo(() => {
+    if (!isStreaming) return undefined;
+    const start = text.lastIndexOf('\n') + 1;
+    return text.slice(start).trimStart().startsWith('|') ? start : undefined;
+  }, [isStreaming, text]);
+  const pendingRowSince = useMemo(
+    () => (pendingRowStart !== undefined ? performance.now() : undefined),
+    [pendingRowStart],
+  );
+
   return (
     <div
       ref={containerRef}
-      className={styles.container}
-      data-agent-streaming-container
+      className={isSettled ? undefined : styles.container}
+      data-agent-streaming-container={!isSettled || undefined}
     >
       <StreamingTextContent
         contentRef={contentRef}
@@ -62,16 +75,21 @@ function StreamingText({
         tables={tables}
         tableReferences={tableReferences}
         links={links}
+        isSettled={isSettled}
         phase={visualPhase}
-        shouldCommitMarkdownTail={shouldCommitMarkdownTail}
+        pendingRowSince={pendingRowStart !== undefined && visibleText.length > pendingRowStart
+          ? pendingRowSince : undefined}
+        shouldCommitMarkdownTail={Boolean(isSettled) || shouldCommitMarkdownTail}
         areLinksEnabled={areLinksEnabled}
       />
-      <span
-        ref={revealEdgeLayerRef}
-        className={styles.revealEdgeLayer}
-        data-agent-streaming-reveal-edge
-        aria-hidden
-      />
+      {!isSettled && (
+        <span
+          ref={revealEdgeLayerRef}
+          className={styles.revealEdgeLayer}
+          data-agent-streaming-reveal-edge
+          aria-hidden
+        />
+      )}
     </div>
   );
 }

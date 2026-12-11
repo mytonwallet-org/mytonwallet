@@ -1,4 +1,4 @@
-import type { ApiPerpsMarketAsset, ApiPerpsQuote } from '../../../api/types';
+import type { ApiPerpsFill, ApiPerpsMarketAsset, ApiPerpsOperation, ApiPerpsQuote } from '../../../api/types';
 import type { PerpsCurrency } from '../../../global/types';
 import type { LangFn } from '../../../util/langProvider';
 
@@ -7,6 +7,7 @@ import { MISSING_VALUE } from '../../../util/formatNumber';
 import {
   formatPerpsFeedbackMoney,
   formatPerpsFeeRounded,
+  formatPerpsFillSlippage,
   formatPerpsFundingPercent,
   formatPerpsMoney,
   formatPerpsMoneyRounded,
@@ -15,9 +16,13 @@ import {
   formatPerpsRoundedNumber,
   formatPerpsSignedMoney,
   formatPerpsSignedMoneyRounded,
+  formatPerpsSlippage,
   formatPerpsUsdcRounded,
+  getFillActivityTitle,
+  getOperationActivityTitle,
   getPerpsErrorText,
   getPerpsValueTone,
+  getUncertainOperationTitle,
 } from './formatPerps';
 
 const lang = ((key: string, vars?: Record<string, string>) => (
@@ -95,9 +100,10 @@ describe('rounded amounts of a review', () => {
     expect(formatPerpsUsdcRounded('0.021')).toBe('0.021 USDC');
   });
 
-  it('rounds bitcoins up to four decimals and keeps the digits of a smaller amount', () => {
+  it('rounds bitcoins half up to four decimals and keeps the digits of a smaller amount', () => {
     expect(formatPerpsMoneyRounded('308.9', BTC)).toBe('0.0031 BTC');
-    expect(formatPerpsMoneyRounded('30.0001', BTC)).toBe('0.0004 BTC');
+    expect(formatPerpsMoneyRounded('35', BTC)).toBe('0.0004 BTC');
+    expect(formatPerpsMoneyRounded('34.99', BTC)).toBe('0.0003 BTC');
     expect(formatPerpsMoneyRounded('1230', BTC)).toBe('0.0123 BTC');
     expect(formatPerpsMoneyRounded('123456', BTC)).toBe('1.2346 BTC');
     expect(formatPerpsMoneyRounded('5', BTC)).toBe('0.00005 BTC');
@@ -165,6 +171,23 @@ describe('getPerpsErrorText', () => {
       .toBe(`$perps_minimum_amount ${shown} USDC`);
   });
 
+  it.each([
+    ['about four significant digits', 'TON', 3.2, '3.129'],
+    ['at least whole cents', 'TRX', 0.3, '33.37'],
+    ['as many decimals as a small amount needs', 'BTC', 100_000, '0.0001001'],
+  ])('tells a minimum in the token the order pays with, rounded up to %s, as on iOS', (_, symbol, priceUsd, shown) => {
+    // 10.001 USDC is shown as 10.01, and 10.01 / 3.2 = 3.128125, 10.01 / 0.3 = 33.3666…, 10.01 / 100000 = 0.0001001
+    expect(getPerpsErrorText(lang, 'PerpsAmountTooSmall', { minimumAmount: '10.001' }, { symbol, priceUsd }))
+      .toBe(`$perps_minimum_amount ${shown} ${symbol}`);
+  });
+
+  it('tells a minimum in USDC when the order pays with USDC', () => {
+    const payment = { symbol: 'USDC', priceUsd: 0.9998 };
+
+    expect(getPerpsErrorText(lang, 'PerpsAmountTooSmall', { minimumAmount: '10' }, payment))
+      .toBe('$perps_minimum_amount 10 USDC');
+  });
+
   it('tells by how much a reduce must exceed the bridge fee', () => {
     expect(getPerpsErrorText(lang, 'PerpsAmountTooSmall', { minimumReduction: '1.2345678' }))
       .toBe('$perps_minimum_reduction 1.234568');
@@ -188,5 +211,69 @@ describe('getPerpsErrorText', () => {
     expect(getPerpsErrorText(lang, 'PerpsInsufficientBalance', { requiredBalance: '3.01' }))
       .toBe('PerpsInsufficientBalance');
     expect(getPerpsErrorText(lang, 'PerpsQuoteExpired', { minimumAmount: '10' })).toBe('PerpsQuoteExpired');
+  });
+});
+
+describe('slippage', () => {
+  it.each([[0.005, '0.5%'], [0.01, '1%'], [0.02, '2%'], [0.05, '5%']])('offers %p as %s', (slippage, expected) => {
+    expect(formatPerpsSlippage(slippage)).toBe(expected);
+  });
+
+  it.each([
+    ['-0.001234', '−0.12%'], ['0.0015', '+0.15%'], ['-0.0215', '−2.15%'], ['0.00004', '0%'],
+  ])('shows the slippage of a trade %s as %s', (slippage, expected) => {
+    expect(formatPerpsFillSlippage(slippage)).toBe(expected);
+  });
+});
+
+describe('activity titles', () => {
+  function buildOperation(operation: Partial<ApiPerpsOperation>) {
+    return {
+      id: 'op', assetId: 'BTC', kind: 'close', state: 'failed', createdAt: 0, ...operation,
+    } as ApiPerpsOperation;
+  }
+
+  it('names what didn\'t happen once an order failed, as a failed swap, rather than the trade it didn\'t make', () => {
+    const operation = buildOperation({ kind: 'close' });
+
+    expect(getOperationActivityTitle(lang, operation, 'BTC', 'failed')).toBe('$perps_activity_close_action BTC');
+    expect(getOperationActivityTitle(lang, operation, 'BTC', 'underWay')).toBe('$perps_activity_closing BTC');
+    expect(getOperationActivityTitle(lang, operation, 'BTC', 'done')).toBe('$perps_activity_closed BTC');
+  });
+
+  it('names the withdrawal of a close that filled and stopped at sending its proceeds', () => {
+    const operation = buildOperation({ kind: 'close', orderId: 1, orderStatus: 'filled' });
+
+    expect(getOperationActivityTitle(lang, operation, 'BTC', 'failed')).toBe('Futures Withdrawal');
+  });
+
+  it('reads an order that may have gone through as under way, and a filled close as its withdrawal', () => {
+    expect(getOperationActivityTitle(lang, buildOperation({ kind: 'close' }), 'BTC', 'failed', true))
+      .toBe('$perps_activity_closing BTC');
+    expect(getOperationActivityTitle(
+      lang, buildOperation({ kind: 'close', orderId: 1, orderStatus: 'filled' }), 'BTC', 'done', true,
+    )).toBe('Futures Withdrawal');
+  });
+
+  it('titles the banner and the toast of what may have gone through as while that step ran', () => {
+    const quote = buildQuote({ leverage: 2, side: 'long' });
+    const operation = buildOperation({ kind: 'close', withdrawalAmount: '12' });
+
+    expect(getUncertainOperationTitle(lang, operation, 'trade', { quote, symbol: 'BTC' })).toBe(
+      'Closing %leverage% %side% %asset% 2x $perps_feedback_long BTC',
+    );
+    expect(getUncertainOperationTitle(lang, operation, 'deposit', { quote, symbol: 'BTC' }))
+      .toBe('$perps_adding 20 USDC');
+    expect(getUncertainOperationTitle(lang, operation, 'withdrawal', { quote, symbol: 'BTC' }))
+      .toBe('$perps_withdrawing 12 USDC');
+    expect(getUncertainOperationTitle(lang, operation, 'withdrawal', { isSensitiveDataHidden: true }))
+      .toBe('$perps_withdrawing ••••');
+  });
+
+  it('names a failed trade by its action and a trade by what it did', () => {
+    const fill = { coin: 'BTC', eventKind: 'closed', time: 0, feeToken: 'USDC' } as ApiPerpsFill;
+
+    expect(getFillActivityTitle(lang, { ...fill, status: 'failed' }, 'BTC')).toBe('$perps_activity_close_action BTC');
+    expect(getFillActivityTitle(lang, fill, 'BTC')).toBe('$perps_activity_closed BTC');
   });
 });

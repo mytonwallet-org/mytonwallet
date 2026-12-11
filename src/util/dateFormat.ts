@@ -133,6 +133,11 @@ export function formatDayAndTime(lang: LangFn, time: number) {
   return `${day} · ${formatTime(time)}`;
 }
 
+/** When saved data was read: a time today, or a day and time before */
+export function formatSavedTime(lang: LangFn, readAt: number, now: number) {
+  return getDayStartAt(readAt) === getDayStartAt(now) ? formatTime(readAt) : formatDayAndTime(lang, readAt);
+}
+
 export function formatTime(datetime: string | number) {
   const date = new Date(datetime);
 

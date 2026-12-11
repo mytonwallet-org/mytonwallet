@@ -9,7 +9,6 @@ interface StateProps {
   isRequested: boolean;
 }
 
-/** The trade and receipt modals. They mount once a trade or a receipt opens, so the chunk does not load at startup */
 function LazyModals({ isRequested }: StateProps) {
   const chunk = useChunk(loadChunk, isRequested);
 
@@ -25,5 +24,5 @@ function LazyModals({ isRequested }: StateProps) {
 }
 
 export default memo(withGlobal((global): StateProps => ({
-  isRequested: Boolean(global.perps.trade || global.perps.openedActivity),
+  isRequested: Boolean(global.perps.trade || global.perps.openedActivity || global.perps.feedback),
 }))(LazyModals));

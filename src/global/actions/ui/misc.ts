@@ -38,7 +38,7 @@ import {
 import { getUiAddon, selectIsAddonEnabled } from '../../../addons';
 import { callApi } from '../../../api';
 import { holdAccountCreationSession } from '../../helpers/auth';
-import { closeAllOverlays, parsePlainAddressQr, resolveReplacedActivityId } from '../../helpers/misc';
+import { closeAllOverlays, parsePlainAddressQr } from '../../helpers/misc';
 import { getProviderTermsVersion } from '../../helpers/providerTerms';
 import { addActionHandler, getGlobal, setGlobal } from '../../index';
 import {
@@ -61,6 +61,7 @@ import {
 } from '../../reducers';
 import { clearTokenPriceHistory } from '../../reducers/tokens';
 import {
+  resolveReplacedActivityId,
   selectAccountSettings,
   selectCurrentAccount,
   selectCurrentAccountId,
@@ -86,7 +87,14 @@ const APP_BUILD_INFO_URL = 'build.txt';
 let appBuildCheck: Promise<void> | undefined;
 
 addActionHandler('showActivityInfo', (global, actions, { id }) => {
-  const currentActivityId = resolveReplacedActivityId(selectCurrentAccountState(global)?.activities, id);
+  const activities = selectCurrentAccountState(global)?.activities;
+  const currentActivityId = resolveReplacedActivityId(activities, id);
+
+  // A perps operation is a trade, and Futures shows its receipt. The transaction and swap modals know none.
+  if (activities?.byId[currentActivityId]?.kind === 'perps') {
+    actions.openFuturesWalletActivity({ id: currentActivityId });
+    return undefined;
+  }
 
   return updateCurrentAccountState(global, { currentActivityId });
 });
@@ -361,6 +369,11 @@ addActionHandler('addAccount2', (global, actions, { method, enclaveToken }) => {
   global = clearCurrentSwap(global);
 
   setGlobal(global);
+
+  // Settings outranks the Auth screen on a phone, so it has to close for the flow to show
+  if (global.appState === AppState.Auth && global.areSettingsOpen) {
+    actions.closeSettings();
+  }
 
   if (isMnemonicImport) {
     actions.startImportingWallet({ enclaveToken });
@@ -950,22 +963,30 @@ addActionHandler('openFuturesPosition', (global, _, { assetId }) => {
 // The Wallet screen also opens a Futures section, so this action opens Futures. A tap on its tab would reset the screen.
 addActionHandler('openFuturesSection', (global, actions, { sectionId }) => {
   if (!selectIsFuturesEnabled(global)) return undefined;
-  setGlobal(updatePerpsNavigation(global, { screen: 'section', sectionId }));
+  setGlobal(updatePerpsNavigation(global, {
+    screen: 'section',
+    sectionId,
+    ...(selectIsWalletTabActive(global) && { isOpenedFromWallet: true }),
+  }));
   actions.openFutures(undefined, { forceOnHeavyAnimation: true });
 });
 
 addActionHandler('closeFuturesScreen', (global, actions) => {
-  const { navigation } = global.perps;
-  if (navigation.screen === 'home') return undefined;
+  const { screen, sectionId, isOpenedFromWallet } = global.perps.navigation;
+  if (screen === 'home') return undefined;
 
-  // The screen stays while Futures slides away, and `switchToFutures` starts Futures from its home next time
-  if (navigation.isOpenedFromWallet) {
-    actions.switchToWallet();
-    return undefined;
+  if (screen !== 'section' && sectionId) {
+    return updatePerpsNavigation(global, {
+      screen: 'section',
+      sectionId,
+      ...(isOpenedFromWallet && { isOpenedFromWallet }),
+    });
   }
 
-  if (navigation.screen !== 'section' && navigation.sectionId) {
-    return updatePerpsNavigation(global, { screen: 'section', sectionId: navigation.sectionId });
+  // The screen stays while Futures slides away, and `switchToFutures` starts Futures from its home next time
+  if (isOpenedFromWallet) {
+    actions.switchToWallet();
+    return undefined;
   }
 
   return updatePerpsNavigation(global, { screen: 'home' });
@@ -1006,6 +1027,10 @@ addActionHandler('closeFullscreen', (global) => {
 });
 
 addActionHandler('setIsSensitiveDataHidden', (global, actions, { isHidden }) => {
+  if (isHidden && !global.settings.isSensitiveDataHidden) {
+    global = { ...global, successToast: undefined };
+  }
+
   // The toggle answers a tap, so it does not wait for heavy animations to end
   setGlobal(updateSettings(global, { isSensitiveDataHidden: isHidden ? true : undefined }), {
     forceOnHeavyAnimation: true,

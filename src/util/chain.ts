@@ -143,6 +143,11 @@ export interface ChainConfig {
   foreignStakingTokenAddresses?: string[];
   /** Whether our own backend socket (src/api/common/backendSocket.ts) supports this chain */
   doesBackendSocketSupport: boolean;
+  /**
+   * Whether the backend transport serves this EVM chain (`isTransportServingChain`). An EVM chain the app adds before
+   * the backend serves it leaves this unset, and the SDK reads the chain itself, as it does without the transport.
+   */
+  doesBackendTransportSupport?: boolean;
   /** Whether the SDK allows to import tokens by address */
   canImportTokens: boolean;
   /** If `true`, the Send form UI will show a scam warning if the wallet has tokens but not enough gas to sent them */
@@ -161,6 +166,8 @@ export interface ChainConfig {
   /** The tokenId of the USDT token in this chain, if it has USDT */
   usdtTokenId: Record<ApiNetwork, string | undefined>;
   usdcTokenId?: Record<ApiNetwork, string | undefined>;
+  /** Additional official stablecoins eligible for dollar pricing during Buy/Sell amount entry */
+  additionalTradeStablecoinIds?: string[];
   /** The token tokenIds of this chain added to new accounts by default. */
   defaultEnabledTokenIds: Record<ApiNetwork, string[]>;
   /** The token tokenIds of this chain supported by the crosschain (CEX) swap mechanism. */
@@ -295,6 +302,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     shouldShowScamWarningIfNotEnoughGas: false,
     doesSupportPushNotifications: true,
     feeCheckAddress: 'UQBE5NzPPnfb6KAy7Rba2yQiuUnihrfcFw96T-p5JtZjAl_c',
+    isCexDepositGaslessSupported: true,
     usdtTokenId: {
       mainnet: TON_USDT_MAINNET.tokenId,
       testnet: TON_USDT_TESTNET.tokenId,
@@ -469,6 +477,9 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
       mainnet: SOLANA_USDC_MAINNET.tokenId,
       testnet: undefined,
     },
+    additionalTradeStablecoinIds: [
+      'solana:USDSwr9ApdHk5bvJKMjzff41FfuX8bSxdKcR81vTwcA', // USDS
+    ],
     defaultEnabledTokenIds: {
       mainnet: [SOLANA.tokenId],
       testnet: [SOLANA.tokenId],
@@ -537,9 +548,11 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     nativeToken: ETH,
     displayColor: '#627EEA',
     doesBackendSocketSupport: false,
+    doesBackendTransportSupport: true,
     canImportTokens: false,
     shouldShowScamWarningIfNotEnoughGas: false,
     feeCheckAddress: EVM_FEE_CHECK_ADDRESS,
+    isCexDepositGaslessSupported: true,
     usdtTokenId: {
       mainnet: ETH_USDT_MAINNET.tokenId,
       testnet: ETH_USDT_MAINNET.tokenId,
@@ -548,6 +561,9 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
       mainnet: ETH_USDC_MAINNET.tokenId,
       testnet: undefined,
     },
+    additionalTradeStablecoinIds: [
+      'ethereum:0xdC035D45d973E3EC169d2276DDab16f1e407384F', // USDS
+    ],
     defaultEnabledTokenIds: {
       mainnet: [ETH.tokenId],
       testnet: [ETH.tokenId],
@@ -606,9 +622,11 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     nativeToken: BASE,
     displayColor: '#0052FF',
     doesBackendSocketSupport: false,
+    doesBackendTransportSupport: true,
     canImportTokens: false,
     shouldShowScamWarningIfNotEnoughGas: false,
     feeCheckAddress: EVM_FEE_CHECK_ADDRESS,
+    isCexDepositGaslessSupported: true,
     usdtTokenId: {
       mainnet: BASE_USDT_MAINNET.tokenId,
       testnet: BASE_USDT_MAINNET.tokenId,
@@ -617,6 +635,9 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
       mainnet: BASE_USDC_MAINNET.tokenId,
       testnet: undefined,
     },
+    additionalTradeStablecoinIds: [
+      'base:0x820C137fa70C8691f0e44Dc420a5e53c168921Dc', // USDS
+    ],
     defaultEnabledTokenIds: {
       mainnet: [BASE.tokenId],
       testnet: [BASE.tokenId],
@@ -671,9 +692,11 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     nativeToken: BNB,
     displayColor: '#F39D08',
     doesBackendSocketSupport: false,
+    doesBackendTransportSupport: true,
     canImportTokens: false,
     shouldShowScamWarningIfNotEnoughGas: false,
     feeCheckAddress: EVM_FEE_CHECK_ADDRESS,
+    isCexDepositGaslessSupported: true,
     usdtTokenId: {
       mainnet: BSC_USDT_MAINNET.tokenId,
       testnet: BSC_USDT_MAINNET.tokenId,
@@ -732,13 +755,18 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     nativeToken: POLYGON,
     displayColor: '#8247E5',
     doesBackendSocketSupport: false,
+    doesBackendTransportSupport: true,
     canImportTokens: false,
     shouldShowScamWarningIfNotEnoughGas: false,
     feeCheckAddress: EVM_FEE_CHECK_ADDRESS,
+    isCexDepositGaslessSupported: true,
     usdtTokenId: {
       mainnet: '',
       testnet: '',
     },
+    additionalTradeStablecoinIds: [
+      'polygon:0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359', // USDC
+    ],
     defaultEnabledTokenIds: {
       mainnet: [POLYGON.tokenId],
       testnet: [POLYGON.tokenId],
@@ -793,9 +821,11 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     nativeToken: ARBITRUM,
     displayColor: '#28A0F0',
     doesBackendSocketSupport: false,
+    doesBackendTransportSupport: true,
     canImportTokens: false,
     shouldShowScamWarningIfNotEnoughGas: false,
     feeCheckAddress: EVM_FEE_CHECK_ADDRESS,
+    isCexDepositGaslessSupported: true,
     usdtTokenId: {
       mainnet: '',
       testnet: '',
@@ -804,6 +834,9 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
       mainnet: ARBITRUM_USDC_MAINNET.tokenId,
       testnet: undefined,
     },
+    additionalTradeStablecoinIds: [
+      'arbitrum:0x6491c05A82219b8D1479057361ff1654749b876b', // USDS
+    ],
     defaultEnabledTokenIds: {
       mainnet: [ARBITRUM.tokenId],
       testnet: [ARBITRUM.tokenId],
@@ -858,13 +891,19 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     nativeToken: OPTIMISM,
     displayColor: '#FF4F4F',
     doesBackendSocketSupport: false,
+    doesBackendTransportSupport: true,
     canImportTokens: false,
     shouldShowScamWarningIfNotEnoughGas: false,
     feeCheckAddress: EVM_FEE_CHECK_ADDRESS,
+    isCexDepositGaslessSupported: true,
     usdtTokenId: {
       mainnet: '',
       testnet: '',
     },
+    additionalTradeStablecoinIds: [
+      'optimism:0x4F13a96EC5C4Cf34e442b46Bbd98a0791F20edC3', // USDS
+      'optimism:0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85', // USDC
+    ],
     defaultEnabledTokenIds: {
       mainnet: [OPTIMISM.tokenId],
       testnet: [OPTIMISM.tokenId],
@@ -919,13 +958,18 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     nativeToken: MONAD,
     displayColor: '#5F51AA',
     doesBackendSocketSupport: false,
+    doesBackendTransportSupport: true,
     canImportTokens: false,
     shouldShowScamWarningIfNotEnoughGas: false,
     feeCheckAddress: EVM_FEE_CHECK_ADDRESS,
+    isCexDepositGaslessSupported: true,
     usdtTokenId: {
       mainnet: '',
       testnet: '',
     },
+    additionalTradeStablecoinIds: [
+      'monad:0x754704Bc059F8C67012fEd69BC8A327a5aafb603', // USDC
+    ],
     defaultEnabledTokenIds: {
       mainnet: [MONAD.tokenId],
       testnet: [MONAD.tokenId],
@@ -980,13 +1024,19 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     nativeToken: AVALANCHE,
     displayColor: '#A32F22',
     doesBackendSocketSupport: false,
+    doesBackendTransportSupport: true,
     canImportTokens: false,
     shouldShowScamWarningIfNotEnoughGas: false,
     feeCheckAddress: EVM_FEE_CHECK_ADDRESS,
+    isCexDepositGaslessSupported: true,
     usdtTokenId: {
       mainnet: AVALANCHE_USDT_MAINNET.tokenId,
       testnet: AVALANCHE_USDT_MAINNET.tokenId,
     },
+    additionalTradeStablecoinIds: [
+      'avalanche:0x86Ff09db814ac346a7C6FE2Cd648F27706D1D470', // USDS
+      'avalanche:0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E', // USDC
+    ],
     defaultEnabledTokenIds: {
       testnet: [AVALANCHE.tokenId],
       mainnet: [AVALANCHE.tokenId],
@@ -1040,9 +1090,11 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     nativeToken: HYPERLIQUID,
     displayColor: '#00AF98',
     doesBackendSocketSupport: false,
+    doesBackendTransportSupport: true,
     canImportTokens: false,
     shouldShowScamWarningIfNotEnoughGas: false,
     feeCheckAddress: EVM_FEE_CHECK_ADDRESS,
+    isCexDepositGaslessSupported: true,
     usdtTokenId: {
       mainnet: undefined,
       testnet: undefined,
@@ -1109,9 +1161,11 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     nativeToken: ROBINHOOD,
     displayColor: '#CCFF00',
     doesBackendSocketSupport: false,
+    doesBackendTransportSupport: true,
     canImportTokens: false,
     shouldShowScamWarningIfNotEnoughGas: false,
     feeCheckAddress: EVM_FEE_CHECK_ADDRESS,
+    isCexDepositGaslessSupported: true,
     usdtTokenId: {
       mainnet: undefined,
       testnet: undefined,
@@ -1170,13 +1224,19 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     nativeToken: ARC,
     displayColor: '#708BB8',
     doesBackendSocketSupport: false,
+    doesBackendTransportSupport: true,
     canImportTokens: false,
     shouldShowScamWarningIfNotEnoughGas: false,
     feeCheckAddress: EVM_FEE_CHECK_ADDRESS,
+    isCexDepositGaslessSupported: true,
     usdtTokenId: {
       mainnet: undefined,
       testnet: undefined,
     },
+    additionalTradeStablecoinIds: [
+      ARC.tokenId,
+      'arc:0x3600000000000000000000000000000000000000', // USDC
+    ],
     defaultEnabledTokenIds: {
       mainnet: [ARC.tokenId],
       testnet: [ARC.tokenId],
@@ -1587,6 +1647,13 @@ export const getStablecoinTokenIds = /* #__PURE__ */ withCache((): ReadonlySet<s
       ]);
     }),
   );
+});
+
+export const getTradeStablecoinTokenIds = /* #__PURE__ */ withCache((): ReadonlySet<string> => {
+  return new Set([
+    ...getStablecoinTokenIds(),
+    ...Object.values(CHAIN_CONFIG).flatMap(({ additionalTradeStablecoinIds }) => additionalTradeStablecoinIds ?? []),
+  ]);
 });
 
 export const getDefaultEnabledTokenIds = /* #__PURE__ */ withCache((network: ApiNetwork): ReadonlySet<string> => {

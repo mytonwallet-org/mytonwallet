@@ -38,6 +38,7 @@ object EthereumConfig : MBlockchainConfig {
 
     override val isOnchainSwapSupported = true
     override val canSwapByBuyAmount = true
+    override val isCexDepositGaslessSupported = true
 
     override val isCommentSupported = false
     override val isEncryptedCommentSupported = false

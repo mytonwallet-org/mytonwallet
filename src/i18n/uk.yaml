@@ -2203,7 +2203,6 @@ Insufficient Liquidity: Недостатньо ліквідності
 Too Small Amount: Занадто мала сума
 
 News: "Новини"
-Crypto Market News: "Новини крипторинку"
 $agent_news_new: "Нові"
 $agent_news_open_source: "Відкрити джерело"
 $agent_news_sources: "Джерела"
@@ -2215,16 +2214,6 @@ $agent_news_read_more_accessibility: "Докладніше про новину �
 $agent_news_continue_discussion_accessibility: "Продовжити обговорення новини «%headline%»"
 $agent_news_ask_placeholder: "Запитайте про цю новину"
 $agent_news_quote_accessibility: "Новина MyPulse: %headline%"
-$agent_news_unread_count:
-  oneValue: "%count% непрочитана новина"
-  fewValue: "%count% непрочитані новини"
-  manyValue: "%count% непрочитаних новин"
-  otherValue: "%count% непрочитаної новини"
-$agent_news_unread_digests_count:
-  oneValue: "%count% непрочитане зведення"
-  fewValue: "%count% непрочитані зведення"
-  manyValue: "%count% непрочитаних зведень"
-  otherValue: "%count% непрочитаного зведення"
 Explorer mode: Режим дослідника
 Open a link to a wallet, transfer, token or collectible to see its details here.: Відкрийте посилання на гаманець, переказ, токен або NFT, щоб переглянути тут деталі.
 
@@ -2333,8 +2322,8 @@ $perps_open_interest_hint: "Загальна вартість контракті
 "PerpsReviewChanged": "Ордер змінився. Поверніться та перевірте його ще раз."
 "PerpsInsufficientUsdc": "Недостатньо USDC в Arbitrum з урахуванням комісії мосту."
 "EvmUserOperationMismatch": "Оплата газу не збігається з цією транзакцією."
-"EvmUserOperationPending": "Транзакцію надіслано, але її результат поки невідомий. Не надсилайте її повторно: перевірте історію за кілька хвилин."
 "EvmGaslessFeeAboveLimit": "Зараз комісія мережі надто висока, щоб сплатити її цим токеном. Спробуйте пізніше."
+"EvmUserOperationPending": "Транзакцію надіслано, але її результат поки невідомий. Не надсилайте її повторно: перевірте історію за кілька хвилин."
 "PerpsInsufficientBalance": "Недостатньо USDC на балансі ф’ючерсів з урахуванням торгових комісій."
 "PerpsInsufficientDeposit": "Недостатньо цього токена для депозиту."
 "PerpsMarketNeedsUnifiedAccount": "Цей ринок не можна поповнити з гаманця з поточним типом акаунта Hyperliquid."
@@ -2388,6 +2377,14 @@ Could not save the image. Please try again.: Не вдалося зберегт�
 "$perps_activity_reduced": "Зменшення %asset%"
 "$perps_activity_closed": "Закриття %asset%"
 "$perps_activity_liquidated": "Ліквідація %asset%"
+"$perps_activity_opening": "Йде відкриття %asset%"
+"$perps_activity_increasing": "Йде збільшення %asset%"
+"$perps_activity_reducing": "Йде зменшення %asset%"
+"$perps_activity_closing": "Йде закриття %asset%"
+"$perps_activity_open_action": "Відкриття %asset%"
+"$perps_activity_increase_action": "Збільшення %asset%"
+"$perps_activity_reduce_action": "Зменшення %asset%"
+"$perps_activity_close_action": "Закриття %asset%"
 
 "PerpsInsufficientGas": "Недостатньо ETH в Arbitrum для комісії мережі. USDC для позиції не покривають цю комісію."
 "PerpsFundingMissingTitle": "Немає USDC або ETH в Arbitrum"
@@ -2518,7 +2515,7 @@ $toolbar_full_title: Панель заповнена
 $toolbar_full_hint: Приберіть кнопку, щоб додати іншу
 $send_only_chain_and_token: Надсилайте на цю адресу лише %symbol%, %tokenSymbol% або інші активи мережі %chain%. Надсилання інших токенів призведе до їх втрати.
 $agent_digest_unavailable: "Це зведення більше недоступне"
-$agent_digest_title: "Головне за добу"
+$agent_digest_title: "Головне за день"
 $agent_digest_discussion_title: "Новини %date%"
 $agent_digest_meta:
   oneValue: "%count% новина"
@@ -2535,15 +2532,12 @@ $agent_digest_more_count:
   fewValue: "і ще %count% новини"
   manyValue: "і ще %count% новин"
   otherValue: "і ще %count% новини"
-$agent_digest_settings_title: "Зведення та сповіщення"
-$agent_digest_settings_text: "Раз на добу в стрічці з’являється зведення — головні новини за день."
 $agent_digest_time: "Час зведення"
 $agent_digest_time_hint: "Зведення з’явиться в стрічці в цей час, навіть якщо сповіщення вимкнені."
 $agent_digest_notifications_off: "Вимкнені"
 $agent_digest_notifications_daily: "Зведення раз на день"
 $agent_digest_notifications_daily_hint: "Одне сповіщення о %time% з головними новинами дня."
 $agent_digest_notifications_every: "Кожна новина"
-$agent_digest_sheet_title: "Щоденне зведення"
 $agent_dictation_microphone_denied_device: "Дозвольте доступ до мікрофона в налаштуваннях пристрою, щоб диктувати."
 "$perps_funding_usdc_fees": "Щоб відкрити позицію, потрібно щонайменше %minUSDC% USDC в Arbitrum: %amount% USDC і %fees% USDC на комісії."
 "$perps_funding_usdc_increase_fees": "Щоб збільшити цю позицію, потрібно щонайменше %minUSDC% USDC в Arbitrum: %amount% USDC і %fees% USDC на комісії."
@@ -2552,15 +2546,12 @@ $agent_feedback_support_liked_toast: "Дякуємо! Оцінку буде пе
 $agent_feedback_support_disliked_toast: "Команда підтримки розгляне цю відповідь."
 $agent_support_contact: "Зв’язатися з підтримкою"
 $agent_support_confirm_title: "Покликати оператора?"
-$agent_support_confirm_text: "Оператор підтримки побачить цей чат, адреси гаманця та коди нещодавніх помилок застосунку й відповість у цьому чаті."
-$agent_support_confirm_text_no_wallet: "Оператор підтримки побачить цей чат і коди нещодавніх помилок застосунку та відповість у цьому чаті."
+$agent_support_confirm_text: "Оператор підтримки побачить цей чат, адреси гаманця, версію застосунку та коди нещодавніх помилок і відповість у цьому чаті. Моделі ШІ допомагають стисло викласти й перекласти розмову для оператора."
+$agent_support_confirm_text_no_wallet: "Оператор підтримки побачить цей чат, версію застосунку та коди нещодавніх помилок і відповість у цьому чаті. Моделі ШІ допомагають стисло викласти й перекласти розмову для оператора."
 $agent_support_confirm_action: "Покликати"
 $agent_support_rate_limited: "Сьогодні ви надто часто зверталися до підтримки. Спробуйте завтра або напишіть @mysupport у Telegram."
 $agent_news_digests_empty: "Зведень поки немає"
-$agent_news_view_all: "Усі новини"
 $agent_news_view_digests: "Зведення"
-$agent_digest_hours: "Години"
-$agent_digest_minutes: "Хвилини"
 $swap_one_to_one: Вигідніший курс (1:1) доступний від %value%.
 $swap_better_rate_minimum: "Вигідніший курс доступний від %value%."
 $agent_daily_limit_resets_at: "Денний ліміт агента вичерпано. Оновиться о %time%."
@@ -2643,8 +2634,8 @@ $swap_cex_aml_screening_with_provider: "правил ризиків і комп�
 $agent_dictation_release_to_stop: "Відпустіть, щоб зупинити"
 $agent_dictation_release_to_cancel: "Відпустіть, щоб скасувати"
 $agent_dictation_release_to_send: "Відпустіть, щоб надіслати"
-$agent_support_confirm_separate_chat_text: "Оператор підтримки побачить адреси гаманця та коди нещодавніх помилок застосунку й відповість в окремому чаті."
-$agent_support_confirm_separate_chat_text_no_wallet: "Оператор підтримки побачить коди нещодавніх помилок застосунку та відповість в окремому чаті."
+$agent_support_confirm_separate_chat_text: "Оператор підтримки побачить адреси гаманця, версію застосунку та коди нещодавніх помилок і відповість в окремому чаті. Моделі ШІ допомагають стисло викласти й перекласти розмову для оператора."
+$agent_support_confirm_separate_chat_text_no_wallet: "Оператор підтримки побачить версію застосунку та коди нещодавніх помилок і відповість в окремому чаті. Моделі ШІ допомагають стисло викласти й перекласти розмову для оператора."
 Toolbars and Buttons: Панелі й кнопки
 Top Bar: Верхня панель
 Under the Card: Під карткою
@@ -2775,6 +2766,11 @@ Scroll To Top: Прокрутити догори
 "$perps_operation_finish": "Завершити виведення"
 "$perps_operation_in_balance": "Кошти на балансі ф’ючерсів"
 "$perps_operation_nothing_changed": "Нічого не змінилося"
+"$futures_operation_open": "Відкрити позицію"
+"$futures_operation_close": "Закрити позицію"
+"$futures_operation_increase": "Збільшити позицію"
+"$futures_operation_reduce": "Зменшити позицію"
+"$futures_operation_leverage": "Змінити плече"
 "$operation_step_deposit": "Надсилаємо депозит"
 "$operation_step_arrival": "Чекаємо на зарахування коштів"
 "$operation_step_authorize": "Підтвердьте, щоб завершити"
@@ -2820,3 +2816,13 @@ $card_actions_full_kept_hint: Частину місць займають дії,
 "$perps_current_price_hint": "Поточна маркувальна ціна активу, за якою розраховується прибуток або збиток вашої позиції."
 "$perps_chart_entry": "Вхід"
 "$perps_chart_liquidation": "Лікв."
+$try_again_in_seconds:
+  zeroValue: "Спробуйте знову через %count% секунд"
+  oneValue: "Спробуйте знову через %count% секунду"
+  fewValue: "Спробуйте знову через %count% секунди"
+  manyValue: "Спробуйте знову через %count% секунд"
+$try_again_in_minutes:
+  zeroValue: "Спробуйте знову через %count% хвилин"
+  oneValue: "Спробуйте знову через %count% хвилину"
+  fewValue: "Спробуйте знову через %count% хвилини"
+  manyValue: "Спробуйте знову через %count% хвилин"

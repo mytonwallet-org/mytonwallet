@@ -7,7 +7,6 @@ import { AppState, AuthState } from '../../types';
 import {
   DEFAULT_TRANSFER_TOKEN_ID,
   IS_EXPLORER,
-  IS_EXTENSION,
   IS_TELEGRAM_APP,
   TEST_MNEMONIC,
   TEST_PASSWORD,
@@ -25,23 +24,12 @@ import {
 import { clearIndexedDbLossEvidence } from '../../../util/indexedDbLoss';
 import { omit } from '../../../util/iteratees';
 import { clearPreviousLangpacks, getTranslation, setLanguage } from '../../../util/langProvider';
+import { logDebugError } from '../../../util/logs';
 import { initializeSounds } from '../../../util/notificationSound';
 import switchAnimationLevel from '../../../util/switchAnimationLevel';
 import switchTheme, { setStatusBarStyle } from '../../../util/switchTheme';
 import { initTelegramWithGlobal } from '../../../util/telegram';
-import {
-  getIsMobileTelegramApp,
-  IS_ANDROID,
-  IS_ELECTRON,
-  IS_FIREFOX,
-  IS_IOS,
-  IS_LINUX,
-  IS_MAC_OS,
-  IS_OPERA,
-  IS_SAFARI,
-  IS_WINDOWS,
-  setScrollbarWidthProperty,
-} from '../../../util/windowEnvironment';
+import { IS_ELECTRON, setupDocumentEnvironment } from '../../../util/windowEnvironment';
 import { callApi, callApiWithThrow } from '../../../api';
 import { enclave } from '../../../enclave';
 import { errorCodeToMessage } from '../../helpers/errors';
@@ -50,14 +38,17 @@ import { isErrorTransferResult } from '../../helpers/transfer';
 import { addActionHandler, getGlobal, setGlobal } from '../../index';
 import {
   addRecentTokenId,
+  removeFuturesActivities,
   updateCurrentAccountId,
   updateCurrentAccountState,
+  updateSettings,
 } from '../../reducers';
 import { createAccountsFromGlobal, updateAuth } from '../../reducers/misc';
 import {
   selectCurrentAccountId,
   selectCurrentAccountState,
   selectCurrentNetwork,
+  selectIsTransportEnabled,
   selectNetworkAccounts,
   selectNetworkAccountsMemoized,
   selectNewestActivityTimestamps,
@@ -67,45 +58,7 @@ const ANIMATION_DELAY_MS = 320;
 
 addActionHandler('init', (global, actions) => {
   requestMutation(() => {
-    const { documentElement } = document;
-
-    if (IS_IOS) {
-      documentElement.classList.add('is-ios', 'is-mobile');
-    } else if (IS_ANDROID) {
-      documentElement.classList.add('is-android', 'is-mobile');
-    } else if (IS_MAC_OS) {
-      documentElement.classList.add('is-macos');
-    } else if (IS_WINDOWS) {
-      documentElement.classList.add('is-windows');
-    } else if (IS_LINUX) {
-      documentElement.classList.add('is-linux');
-    }
-    if (IS_SAFARI) {
-      documentElement.classList.add('is-safari');
-    }
-    if (IS_OPERA) {
-      documentElement.classList.add('is-opera');
-    }
-    if (IS_FIREFOX) {
-      documentElement.classList.add('is-firefox');
-    }
-    if (IS_EXTENSION) {
-      documentElement.classList.add('is-extension');
-    }
-    if (IS_ELECTRON) {
-      documentElement.classList.add('is-electron');
-    }
-    if (IS_EXPLORER) {
-      documentElement.classList.add('is-explorer');
-    }
-    if (IS_TELEGRAM_APP) {
-      documentElement.classList.add('is-telegram-app');
-    }
-    if (getIsMobileTelegramApp()) {
-      documentElement.classList.add('is-mobile-telegram-app');
-    }
-
-    setScrollbarWidthProperty();
+    setupDocumentEnvironment();
 
     actions.afterInit();
   });
@@ -281,6 +234,22 @@ addActionHandler('dismissToast', (global) => {
   };
 });
 
+addActionHandler('showSuccessToast', (global, actions, payload) => {
+  return {
+    ...global,
+    successToast: {
+      ...payload,
+      id: (global.successToast?.id ?? 0) + 1,
+      accountId: selectCurrentAccountId(global),
+      isSensitiveDataHidden: global.settings.isSensitiveDataHidden,
+    },
+  };
+});
+
+addActionHandler('dismissSuccessToast', (global) => {
+  return { ...global, successToast: undefined };
+});
+
 addActionHandler('toggleTonProxy', (global, actions, { isEnabled }) => {
   void callApi('doProxy', isEnabled);
 
@@ -307,6 +276,24 @@ addActionHandler('toggleDeeplinkHook', (global, actions, { isEnabled }) => {
       isDeeplinkHookEnabled: isEnabled,
     },
   };
+});
+
+addActionHandler('toggleTransport', async (global, actions, { isEnabled }) => {
+  // The switch is stored only once the SDK runs on the source it names: a stale flag would stop what the app polls
+  try {
+    await callApiWithThrow('setIsTransportEnabled', isEnabled);
+  } catch (err) {
+    logDebugError('toggleTransport', err);
+    return;
+  }
+
+  global = getGlobal();
+  if (selectIsTransportEnabled(global) && !isEnabled) global = removeFuturesActivities(global);
+
+  // Stored whichever way it is switched: from then on the backend config does not decide
+  setGlobal(updateSettings(global, {
+    developerSettingsOverrides: { ...global.settings.developerSettingsOverrides, isTransportEnabled: isEnabled },
+  }));
 });
 
 addActionHandler('signOut', async (global, actions, payload) => {

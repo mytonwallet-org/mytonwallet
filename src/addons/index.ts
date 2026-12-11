@@ -20,6 +20,8 @@ export interface UiAddon {
   Screen: FC<{ isActive?: boolean }>;
   /** Modals and toasts, rendered while the addon is enabled */
   Overlays?: FC;
+  /** Rows the addon adds to the overrides of Developer Options, shown while it is enabled */
+  DeveloperOptions?: FC;
   tab: {
     label: string;
     /** A new tab goes right after the first of these a saved order has */
@@ -52,12 +54,20 @@ export interface UiAddon {
       UiAddonTransferLabel | undefined
     );
   };
+  /** The addon's long operations among the banners that follow operations, and on their transfers in Activity */
+  operations?: UiAddonOperations;
+  /** Opens what a success toast of the addon names as its `addon` target */
+  openToastTarget?: (data: unknown) => void;
   /** The addon's items in the app's search, and the search of its own section */
   search?: UiAddonSearch;
   /** Handlers of the dialog actions the addon adds */
   dialogActions?: Record<string, NoneToVoidFunction>;
   /** Versions of the provider terms the addon adds, keyed by `ProviderTerms` */
   providerTermsVersions?: Record<keyof AddonProviderTerms, number>;
+  /** Applied as an account's operations change, with what they were before */
+  onOperationsUpdate?: (
+    global: GlobalState, accountId: string, previous: ApiOperation[], next: ApiOperation[],
+  ) => GlobalState;
   /** Called with the operations of an account seen completing */
   onOperationsComplete?: (global: GlobalState, accountId: string, operations: ApiOperation[]) => void;
   /** Applied when the app locks */
@@ -70,6 +80,32 @@ export interface UiAddon {
   cachedKeys?: (keyof GlobalState)[];
   /** Applied to the cached state before it is saved */
   reduceCache?: (cached: GlobalState, global: GlobalState) => GlobalState;
+}
+
+export interface UiAddonOperations {
+  /** The banners of the account's operations of the addon */
+  selectBanners: (global: GlobalState, operations: ApiOperation[]) => UiAddonOperationBanner[];
+  /** The activity whose transfer started the operation, which shows how the operation goes */
+  getActivityId: (operation: ApiOperation) => string | undefined;
+  /** The banner of one of the operations, loaded once one shows */
+  loadBanner: () => Promise<FC<UiAddonOperationBannerProps>>;
+}
+
+export interface UiAddonOperationBanner {
+  id: string;
+  createdAt: number;
+  /** One that stopped or waits for the user takes `stopped` */
+  slot: 'inProgress' | 'stopped';
+  /** The tokens whose pages show it */
+  tokenIds: string[];
+  /** A toast tells of the operation now, or its confirmation sends it, so it holds its slot without a banner */
+  isHidden?: boolean;
+}
+
+export interface UiAddonOperationBannerProps {
+  operationId: string;
+  accountId?: string;
+  operation?: ApiOperation;
 }
 
 export interface UiAddonSearch {

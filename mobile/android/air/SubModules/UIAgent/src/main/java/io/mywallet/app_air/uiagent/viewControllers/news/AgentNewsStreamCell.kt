@@ -56,6 +56,7 @@ import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2NewsDigestHeadline
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2NewsFeedDigest
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2NewsFeedItem
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2ThreadDigestCard
+import io.mywallet.app_air.walletcore.pushNotifications.AgentNewsFeedView
 import java.util.Date
 import kotlin.math.roundToInt
 
@@ -191,7 +192,7 @@ internal class AgentNewsStreamCell(context: Context, textCache: AgentMessageText
             // Discuss's pill stands at the text's leading edge, as far under the post as above the
             // hairline
             topToBottom(discussStrip, postView, PILL_SPACING.toFloat())
-            toStart(discussStrip, PILL_START.toFloat())
+            toStart(discussStrip, NEWS_PILL_START.toFloat())
             centerYToCenterY(actions, discussStrip)
             toEnd(actions, ACTIONS_END.toFloat())
             topToBottom(separator, discussStrip, PILL_SPACING.toFloat())
@@ -205,6 +206,8 @@ internal class AgentNewsStreamCell(context: Context, textCache: AgentMessageText
             showMenu(menuTouch.take(this))
             true
         }
+        // A digest's headlines light up past the post's sides, to the row's
+        clipChildren = false
         background = rowRipple
         setOnClickListener { onRowClick() }
         sourcesButton.setOnClickListener { showSourcesMenu() }
@@ -254,27 +257,19 @@ internal class AgentNewsStreamCell(context: Context, textCache: AgentMessageText
     }
 
     /**
-     * A digest: the News avatar and the digest's title, how many news it covers, its top headlines
-     * in a box, and Discuss. In the digests view the box's last line only counts the rest; in all
-     * news the rest are below it.
+     * A digest as [view] shows it: its title, which Digests leaves out, its time and its top
+     * headlines, and Discuss under them
      */
-    fun configure(digest: AgentV2NewsFeedDigest, isInDigestsView: Boolean) {
+    fun configure(digest: AgentV2NewsFeedDigest, view: AgentNewsFeedView) {
         updateThemeIfChanged()
         val date = parseAgentV2Timestamp(digest.deliveredAt)
         post = AgentNewsPostContent(
             AgentV2ThreadDigestCard(digest.id, digest.deliveredAt, digest.total, digest.top)
         )
         postDate = date
-        val remainder = (digest.total - digest.top.size).takeIf { it > 0 }?.let {
-            LocaleController.getPlural(
-                it,
-                if (isInDigestsView) "\$agent_digest_more_count" else "\$agent_digest_more_below"
-            )
-        }
         postView.configureDigest(
-            digest.total,
+            view,
             digest.top,
-            remainder,
             date?.let { formatAgentChatTime(context, it) }.orEmpty()
         )
         discussStrip.configureDiscuss(LocaleController.getString("\$agent_digest_title"))
@@ -429,9 +424,9 @@ internal class AgentNewsStreamCell(context: Context, textCache: AgentMessageText
     }
 
     private companion object {
-        // Discuss's pill stands at the text's leading edge, 12 dp under the post and over the
-        // hairline
-        val PILL_START = AgentNewsStreamMetrics.LEADING_INSET + AgentNewsStreamMetrics.TEXT_START
+        // Discuss's pill stands at the post's text, 12 dp under the post and over the hairline
+        const val NEWS_PILL_START =
+            AgentNewsStreamMetrics.LEADING_INSET + AgentNewsStreamMetrics.TEXT_START
         const val PILL_SPACING = 12
 
         // The actions' icons, as small as the time, with room around them for a finger

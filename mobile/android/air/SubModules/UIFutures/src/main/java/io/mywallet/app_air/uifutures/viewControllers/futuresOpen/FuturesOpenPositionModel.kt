@@ -12,7 +12,6 @@ import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.futuresPaymentS
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.getDepositBuyToken
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.notEnoughText
 import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.toFundsHint
-import io.mywallet.app_air.uifutures.viewControllers.futuresEdit.toPerpsAmount
 import io.mywallet.app_air.uiswap.screens.tokenTrade.TokenTradeAmountInput
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletbasecontext.utils.toString
@@ -34,15 +33,17 @@ import java.math.RoundingMode
 class FuturesOpenPositionModel(
     asset: MApiPerpsListedAsset,
     val side: MApiPerpsSide,
-    private val accountId: String?
+    private val accountId: String?,
+    collateralUsdc: String? = null,
+    initialLeverage: Int? = null
 ) : FuturesAmountModel {
     /** Replaced by each snapshot, so the mark price stays current. */
     var asset = asset
     override var isCoinAmount = false
         private set
-    override var input = TokenTradeAmountInput()
+    override var input = TokenTradeAmountInput(collateralUsdc.orEmpty())
         private set
-    override var leverage: Int = DEFAULT_LEVERAGE.coerceAtMost(asset.maxLeverage)
+    override var leverage: Int = initialLeverage ?: DEFAULT_LEVERAGE.coerceAtMost(asset.maxLeverage)
         private set
     override var isFundedFromBalance = false
         private set
@@ -78,16 +79,20 @@ class FuturesOpenPositionModel(
     override val inputDecimals: Int
         get() = if (isCoinAmount) asset.szDecimals else USD_DECIMALS
 
-    val margin: Double
+    private val marginUsd: BigDecimal
         get() {
-            val value = BigDecimal(input.amount(inputDecimals), inputDecimals).toDouble()
-            val usd = if (isCoinAmount) value * coinMarginPrice else value
-            return BigDecimal.valueOf(usd).setScale(USD_DECIMALS, RoundingMode.DOWN).toDouble()
+            val amount = BigDecimal(input.amount(inputDecimals), inputDecimals)
+            if (!isCoinAmount) return amount
+            return BigDecimal.valueOf(amount.toDouble() * coinMarginPrice)
+                .setScale(USD_DECIMALS, RoundingMode.DOWN)
         }
+
+    val margin: Double
+        get() = marginUsd.toDouble()
 
     val currentKey: EstimateKey
         get() = EstimateKey(
-            margin.toPerpsAmount(),
+            marginUsd.stripTrailingZeros().toPlainString(),
             leverage,
             isFundedFromBalance,
             selectedDeposit?.tokenId

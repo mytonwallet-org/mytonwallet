@@ -7,6 +7,7 @@ import type {
 } from '../../types/methods';
 
 import { IS_GRAM_WALLET } from '../../../config';
+import { createCallbackManager } from '../../../util/callbacks';
 import { reportApiChunkLoadError } from '../../../util/chunkLoading';
 import { logDebugApi, logDebugError } from '../../../util/logs';
 import { createConnector, createExtensionConnector } from '../../../util/PostMessageConnector';
@@ -20,6 +21,9 @@ const HEALTH_CHECK_TIMEOUT = 150;
 // How long a worker is allowed to spend booting before silence counts as death rather than
 // as a slow start. Measured from the moment THIS worker was created.
 const WORKER_BOOT_BUDGET = 5000; // 5 sec
+
+const readyCallbacks = createCallbackManager<NoneToVoidFunction>();
+export const onApiReady = readyCallbacks.addCallback;
 
 let updateCallback: OnApiUpdate;
 let worker: Worker | undefined;
@@ -141,7 +145,11 @@ function trackReadiness(promise: Promise<void>) {
   const state = workerState;
 
   void promise.then(
-    () => { state.isReady = true; },
+    () => {
+      if (initPromise !== promise) return;
+      state.isReady = true;
+      readyCallbacks.runCallbacks();
+    },
     () => undefined,
   );
 

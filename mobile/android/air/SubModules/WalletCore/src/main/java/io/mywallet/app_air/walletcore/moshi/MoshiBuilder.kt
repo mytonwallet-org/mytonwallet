@@ -9,6 +9,7 @@ import io.mywallet.app_air.walletcore.moshi.adapter.BigIntegerJsonAdapter
 import io.mywallet.app_air.walletcore.moshi.adapter.EnumJsonAdapterFactory
 import io.mywallet.app_air.walletcore.moshi.adapter.JSONArrayAdapter
 import io.mywallet.app_air.walletcore.moshi.adapter.JSONObjectAdapter
+import io.mywallet.app_air.walletcore.moshi.adapter.KnownActivitiesAdapterFactory
 import io.mywallet.app_air.walletcore.moshi.adapter.LenientJsonAdapterFactory
 import io.mywallet.app_air.walletcore.moshi.adapter.MfaRecoveryUpdateAdapter
 import io.mywallet.app_air.walletcore.moshi.adapter.MfaUpdateAdapter
@@ -40,6 +41,7 @@ class MoshiBuilder {
             .add(JSONObjectAdapter())
             .add(LenientJsonAdapterFactory(MApiPerpsOnboarding::class.java))
             .add(OperationFieldsAdapterFactory)
+            .add(KnownActivitiesAdapterFactory)
             .add(
                 PolymorphicJsonAdapterFactory.of(StakingState::class.java, "type")
                     .withSubtype(StakingState.Liquid::class.java, "liquid")
@@ -52,6 +54,7 @@ class MoshiBuilder {
                 PolymorphicJsonAdapterFactory.of(MApiTransaction::class.java, "kind")
                     .withSubtype(MApiTransaction.Transaction::class.java, "transaction")
                     .withSubtype(MApiTransaction.Swap::class.java, "swap")
+                    .withSubtype(MApiTransaction.Perps::class.java, "perps")
                     .withDefaultValue(null)
             )
             .add(
@@ -104,6 +107,7 @@ class MoshiBuilder {
                     .withSubtype(ApiUpdate.ApiUpdateConfig::class.java, "updateConfig")
                     .withSubtype(ApiUpdate.ApiUpdateNftSent::class.java, "nftSent")
                     .withSubtype(ApiUpdate.ApiUpdatePerpsAssets::class.java, "updatePerpsAssets")
+                    .withSubtype(ApiUpdate.ApiUpdatePerpsPrices::class.java, "updatePerpsPrices")
                     .withSubtype(
                         ApiUpdate.ApiUpdatePerpsOperationUpdated::class.java,
                         "perpsOperationUpdated"
@@ -140,6 +144,10 @@ class MoshiBuilder {
                     .withSubtype(
                         ApiUpdate.ApiUpdateInitialActivities::class.java,
                         "initialActivities"
+                    )
+                    .withSubtype(
+                        ApiUpdate.ApiUpdateInitialAccountActivities::class.java,
+                        "initialAccountActivities"
                     )
                     .withSubtype(
                         ApiUpdate.ApiUpdateWalletVersions::class.java,

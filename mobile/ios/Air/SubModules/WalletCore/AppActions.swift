@@ -45,7 +45,8 @@ public enum AssetListInitialPosition: Hashable, Sendable {
     static func hideNft(accountId: String, nft: ApiNft, onHidden: (() -> Void)?)
     static func lockApp(animated: Bool)
     static func makeProtectedActionActivityDetailsPresentation(accountId: String, activity: ApiActivity, context: ActivityDetailsContext) async throws -> ActivityDetailsPresentation
-    static func openInBrowser(_ url: URL, title: String?, injectDappConnect: Bool, historyTag: String?)
+    static func openAgentFuturesTrade(_ url: URL)
+    static func openInBrowser(_ url: URL, title: String?, injectDappConnect: Bool, historyTag: String?, traceId: String?)
     static func openTipsChannel()
     static func repeatActivity(accountContext: AccountContext, _ activity: ApiActivity)
     static func reportNft(accountId: String, nft: ApiNft, onConfirmed: (() -> Void)?)
@@ -177,6 +178,14 @@ public extension AppActionsProtocol {
         Self.openInBrowser(url, title: title, injectDappConnect: injectDappConnect, historyTag: nil)
     }
 
+    static func openInBrowser(_ url: URL, title: String?, injectDappConnect: Bool, historyTag: String?) {
+        Self.openInBrowser(url, title: title, injectDappConnect: injectDappConnect, historyTag: historyTag, traceId: nil)
+    }
+
+    static func openInBrowser(_ url: URL, traceId: String?) {
+        Self.openInBrowser(url, title: nil, injectDappConnect: true, historyTag: nil, traceId: traceId)
+    }
+
     static func showThirdPartyProviders() {
         Self.openInBrowser(URL(string: APP_THIRD_PARTY_PROVIDERS_URL)!, title: nil, injectDappConnect: false)
     }
@@ -246,7 +255,7 @@ private class DummyAppActionProtocolImpl: AppActionsProtocol {
     static func makeProtectedActionActivityDetailsPresentation(accountId: String, activity: ApiActivity, context: ActivityDetailsContext) async throws -> ActivityDetailsPresentation {
         ActivityDetailsPresentation(viewController: UIViewController(), animateAlongside: {})
     }
-    static func openInBrowser(_ url: URL, title: String?, injectDappConnect: Bool, historyTag: String?) { }
+    static func openInBrowser(_ url: URL, title: String?, injectDappConnect: Bool, historyTag: String?, traceId: String?) { }
     static func openTipsChannel() { }
     static func repeatActivity(accountContext: AccountContext, _ activity: ApiActivity) { }
     static func reportNft(accountId: String, nft: ApiNft, onConfirmed: (() -> Void)?) { onConfirmed?() }
@@ -289,6 +298,7 @@ private class DummyAppActionProtocolImpl: AppActionsProtocol {
     static func showLinkDomain(accountSource: AccountSource, nftAddress: String) { }
     static func showLinkDomain(accountSource: AccountSource, nftAddress: String, nft: ApiNft?) { }
     static func showUnlinkDomain(accountSource: AccountSource, nftAddress: String, nft: ApiNft?) { }
+    static func openAgentFuturesTrade(_ url: URL) { }
     static func showPerps(accountId: String, positionId: String?, showsAllPositions: Bool) { }
     static func showPerpsMarket(accountId: String, assetId: String) { }
     static func showPerpsPosition(accountId: String, positionId: String) { }

@@ -13,6 +13,8 @@ public class WImageView: UIImageView {
     private static let fadeInDuration: TimeInterval = 0.2
 
     private var imageLoadGeneration = 0
+    /// The address `loadImage` shows the picture of
+    private var imageURL: URL?
 
     /// Whether the picture at `url` is in memory, which `loadImage` shows at once rather than after it loads
     public static func isImageInMemory(url: URL) -> Bool {
@@ -45,6 +47,7 @@ public class WImageView: UIImageView {
         let generation = imageLoadGeneration
         kf.cancelDownloadTask()
         image = nil
+        imageURL = url
         guard let url else {
             completion?(false)
             return
@@ -63,8 +66,16 @@ public class WImageView: UIImageView {
         }
     }
 
+    /// Puts the picture shown from `loadImage` in memory, so another view that loads the same address shows it at once
+    /// rather than reading it from the disk or the network again
+    public func keepImageInMemory() {
+        guard let image, let imageURL else { return }
+        ImageCache.default.memoryStorage.store(value: image, forKey: imageURL.cacheKey)
+    }
+
     public func loadImage(for token: ApiToken) {
         imageLoadGeneration += 1
+        imageURL = nil
         if let image = token.image?.nilIfEmpty {
             kf.cancelDownloadTask()
             kf.setImage(with: URL(string: image),

@@ -56,7 +56,7 @@ public struct TappableTransactionId: View {
                         icon: .airBundle("SendGlobe"),
                         handler: {
                             let url = ExplorerHelper.txUrl(chain: chain, txHash: txId, isTraceId: isTraceId)
-                            AppActions.openInBrowser(url)
+                            AppActions.openInBrowser(url, traceId: isTraceId ? txId : nil)
                         }
                     )
                 ),

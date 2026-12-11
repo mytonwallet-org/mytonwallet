@@ -12,14 +12,15 @@ struct ActivityVisibilityFilter {
     ) -> [String]? {
         guard let ids else { return nil }
         if let limit, limit <= 0 { return [] }
+        let isFuturesDisabled = getIsFuturesDisabled()
         let visible = ids.lazy.filter { id in
             guard let activity = activitiesById?[id] else { return false }
+            if getIsActivityHiddenFromList(activity, isFuturesDisabled: isFuturesDisabled) {
+                return false
+            }
 
             switch activity {
             case .transaction(let transaction):
-                if activity.shouldHide == true {
-                    return false
-                }
                 if NftStore.shouldHideTransaction(accountId: accountId, transaction: transaction) {
                     return false
                 }
@@ -37,7 +38,10 @@ struct ActivityVisibilityFilter {
                 return true
 
             case .swap:
-                return activity.shouldHide != true
+                return true
+            case .perps:
+                // The history of a token lists the perps operations that move it
+                return token.map { getActivityTokenIds(activity).contains($0.tokenId) } ?? true
             }
         }
         return Array(visible.prefix(limit ?? ids.count))

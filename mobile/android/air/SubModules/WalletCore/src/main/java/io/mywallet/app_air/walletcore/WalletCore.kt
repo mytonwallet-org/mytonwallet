@@ -36,7 +36,6 @@ import io.mywallet.app_air.walletcore.models.MAssetsAndActivityData
 import io.mywallet.app_air.walletcore.models.MBridgeError
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import io.mywallet.app_air.walletcore.models.blockchain.getStablecoinTokenIds
-import io.mywallet.app_air.walletcore.moshi.MApiTransaction
 import io.mywallet.app_air.walletcore.moshi.MoshiBuilder
 import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
 import io.mywallet.app_air.walletcore.moshi.api.ApiUpdate
@@ -495,7 +494,7 @@ object WalletCore {
                 val readyCallbackCount = pendingBridgeSetupCallbacks.size
                 pendingBridge = null
                 bridge = newBridge
-                previousBridge?.let(::disposeBridge)
+                previousBridge?.let(::disposeActiveBridge)
                 Logger.i(
                     Logger.LogTag.JS_WEBVIEW_BRIDGE,
                     "setupBridge: promoted bridgeId=${newBridge.id} previousBridgeId=${previousBridge?.id} callbacks=$readyCallbackCount"
@@ -506,7 +505,7 @@ object WalletCore {
                     } catch (error: Throwable) {
                         if (bridge !== newBridge) return@launch
                         bridge = null
-                        disposeBridge(newBridge)
+                        disposeActiveBridge(newBridge)
                         Logger.e(
                             Logger.LogTag.AIR_APPLICATION,
                             "Token identity migration did not finish: ${error.stackTraceToString()}"
@@ -556,6 +555,12 @@ object WalletCore {
         deadBridge.dispose()
     }
 
+    // The SDK stops with the bridge it ran in, and so does every operation it ran
+    private fun disposeActiveBridge(activeBridge: JSWebViewBridge) {
+        disposeBridge(activeBridge)
+        notifyEvent(WalletEvent.BridgeDestroyed)
+    }
+
     private fun completePendingBridgeSetup(isReady: Boolean) {
         val callbacks = pendingBridgeSetupCallbacks.toList()
         pendingBridgeSetupCallbacks.clear()
@@ -568,7 +573,8 @@ object WalletCore {
         bridge = null
         pendingBridge = null
         completePendingBridgeSetup(false)
-        activeBridge?.let(::disposeBridge)
+        // Called on the main thread, so the observers hear `BridgeDestroyed` before they are dropped
+        activeBridge?.let(::disposeActiveBridge)
         if (loadingBridge !== activeBridge) loadingBridge?.let(::disposeBridge)
         observers.clear()
         eventObservers.clear()
@@ -595,7 +601,7 @@ object WalletCore {
             when (role) {
                 "active" -> {
                     bridge = null
-                    disposeBridge(goneBridge)
+                    disposeActiveBridge(goneBridge)
                     if (pendingBridge != null) {
                         Logger.i(
                             Logger.LogTag.JS_WEBVIEW_BRIDGE,
@@ -787,17 +793,6 @@ object WalletCore {
         observers[type]?.remove(observer)
     }
 
-    private fun List<MApiTransaction?>.knownActivities(updateType: String): List<MApiTransaction> {
-        val known = filterNotNull()
-        if (known.size != size) {
-            Logger.w(
-                Logger.LogTag.WALLET_CORE,
-                "$updateType: dropped ${size - known.size} activities of unknown kind"
-            )
-        }
-        return known
-    }
-
     fun <T : ApiUpdate> notifyApiUpdate(update: T) {
         when (update) {
             is ApiUpdate.ApiUpdateDappConnectComplete,
@@ -879,6 +874,8 @@ object WalletCore {
 
             is ApiUpdate.ApiUpdateConfig -> {
                 ConfigStore.init(update)
+                ConfigStore.saveToCache()
+                ConfigStore.applyTransportConfig(update)
                 ensureMainThread {
                     notifyEvent(WalletEvent.ConfigReceived)
                 }
@@ -928,7 +925,7 @@ object WalletCore {
 
             is ApiUpdate.ApiUpdateNewActivities -> {
                 if (AccountStore.activeAccountId != update.accountId) return
-                val pendingActivities = update.pendingActivities?.knownActivities("newActivities")
+                val pendingActivities = update.pendingActivities
                 pendingActivities?.takeIf { it.isNotEmpty() }?.let {
                     ensureMainThread {
                         notifyEvent(WalletEvent.ReceivedPendingActivities(update.accountId, it))
@@ -937,7 +934,7 @@ object WalletCore {
                 ActivityStore.newActivities(
                     context = bridge?.context ?: ApplicationContextHolder.applicationContext,
                     accountId = update.accountId,
-                    newActivities = update.activities?.knownActivities("newActivities").orEmpty(),
+                    newActivities = update.activities.orEmpty(),
                     pendingActivities = pendingActivities,
                     chain = update.chain
                 )
@@ -945,8 +942,7 @@ object WalletCore {
 
             is ApiUpdate.ApiUpdateNewLocalActivities -> {
                 if (AccountStore.activeAccountId != update.accountId) return
-                val localActivities =
-                    update.activities?.knownActivities("newLocalActivities") ?: return
+                val localActivities = update.activities ?: return
                 ActivityStore.receivedLocalTransactions(
                     update.accountId,
                     localActivities.toTypedArray()
@@ -955,9 +951,9 @@ object WalletCore {
             }
 
             is ApiUpdate.ApiUpdateBalances -> {
-                val balances = update.balances?.let(::HashMap) ?: return
+                val balances = update.balances ?: return
                 ensureMainThread {
-                    BalanceStore.setBalances(update.accountId, balances, false) {
+                    BalanceStore.setBalances(update.accountId, balances, update.chain) {
                         if (AccountStore.activeAccountId != update.accountId) {
                             notifyEvent(WalletEvent.NotActiveAccountBalanceChanged)
                         } else {
@@ -974,6 +970,9 @@ object WalletCore {
                 ensureMainThread {
                     NftStore.setExpirationByAddress(update.accountId, expirationByAddress)
                     NftStore.setLinkedAddressByAddress(update.accountId, linkedAddressByAddress)
+                    update.nfts?.takeIf { it.isNotEmpty() }?.let {
+                        NftStore.addUnordered(update.accountId, it.values)
+                    }
                     notifyEvent(WalletEvent.NftDomainDataUpdated)
                 }
             }
@@ -991,6 +990,10 @@ object WalletCore {
             }
 
             is ApiUpdate.ApiUpdatePerpsAssets -> notifyEvent(WalletEvent.PerpsAssetsUpdated)
+
+            is ApiUpdate.ApiUpdatePerpsPrices -> {
+                ensureMainThread { PerpsStore.applyPrices(update.prices) }
+            }
 
             is ApiUpdate.ApiUpdatePerpsOperationUpdated -> {
                 ensureMainThread { PerpsStore.receiveOperationUpdate(update.operation) }
@@ -1030,6 +1033,17 @@ object WalletCore {
                     chain = update.chain,
                     mainActivities = update.mainActivities,
                     byTokenId = update.byTokenId
+                )
+            }
+
+            is ApiUpdate.ApiUpdateInitialAccountActivities -> {
+                if (AccountStore.activeAccountId != update.accountId) return
+                ActivityStore.initialAccountActivities(
+                    context = bridge?.context ?: ApplicationContextHolder.applicationContext,
+                    accountId = update.accountId,
+                    activities = update.activities,
+                    hasMore = update.hasMore,
+                    pageChains = update.chains?.toSet()
                 )
             }
 

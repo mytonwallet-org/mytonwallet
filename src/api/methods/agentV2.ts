@@ -34,6 +34,7 @@ export {
   reportAgentV2Problem,
   resolveAgentV2Action,
   resolveAgentV2FuturesAccount,
+  resolveAgentV2FuturesTradeLink,
   retryAgentV2Run,
   startAgentV2Run,
   stopAgentV2Run,

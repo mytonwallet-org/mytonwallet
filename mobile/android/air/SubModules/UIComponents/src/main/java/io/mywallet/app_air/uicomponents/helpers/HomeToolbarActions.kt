@@ -7,6 +7,7 @@ import io.mywallet.app_air.walletcontext.models.MToolbarConfiguration
 import io.mywallet.app_air.walletcontext.models.MToolbarItem
 import io.mywallet.app_air.walletcore.models.MAccount
 import io.mywallet.app_air.walletcore.stores.ConfigStore
+import io.mywallet.app_air.walletcore.stores.RestrictedFeature
 
 object HomeToolbarActions {
     fun getIdentifier(item: MToolbarItem): HeaderActionsView.Identifier = when (item) {
@@ -130,16 +131,20 @@ object HomeToolbarActions {
         }
     }
 
-    private fun isSupported(item: MToolbarItem, account: MAccount): Boolean {
-        val areCardPaymentsAllowed = ConfigStore.isLimited != true
-        return when (item) {
-            MToolbarItem.FUND -> account.supportsReceiveScreen
-            MToolbarItem.BUY -> account.supportsBuyWithCard && areCardPaymentsAllowed
-            MToolbarItem.SELL -> account.supportsSellOnCard && areCardPaymentsAllowed
-            MToolbarItem.TRADE -> account.supportsSwap
-            MToolbarItem.SEND -> account.supportsSend
-            MToolbarItem.EARN -> account.supportsEarn
-            else -> true
-        }
+    private fun isSupported(item: MToolbarItem, account: MAccount): Boolean = when (item) {
+        MToolbarItem.FUND -> account.supportsReceiveScreen
+
+        MToolbarItem.BUY -> account.supportsBuyWithCard && account.supportsOnRamp
+
+        MToolbarItem.SELL ->
+            account.supportsSellOnCard && !ConfigStore.isRestricted(RestrictedFeature.OFF_RAMP)
+
+        MToolbarItem.TRADE -> account.supportsSwap
+
+        MToolbarItem.SEND -> account.supportsSend
+
+        MToolbarItem.EARN -> account.supportsEarn
+
+        else -> true
     }
 }

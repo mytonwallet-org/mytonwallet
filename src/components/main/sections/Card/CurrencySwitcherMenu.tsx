@@ -16,7 +16,7 @@ import {
 } from '../../../../global/selectors';
 import buildClassName from '../../../../util/buildClassName';
 import { calculateFullBalance } from '../../../../util/calculateFullBalance';
-import { formatCurrency, getShortCurrencySymbol } from '../../../../util/formatNumber';
+import { formatCurrency, getShortCurrencySymbol, roundCurrencyAmount } from '../../../../util/formatNumber';
 
 import useLang from '../../../../hooks/useLang';
 import useLastCallback from '../../../../hooks/useLastCallback';
@@ -84,11 +84,8 @@ function CurrencySwitcherMenu({
         const balanceInCurrency = totalBalanceInUsd.mul(currencyRates[currency as ApiBaseCurrency]);
 
         const currencySymbol = getShortCurrencySymbol(currency as ApiBaseCurrency);
-        const formattedBalance = formatCurrency(
-          balanceInCurrency.toString(),
-          currencySymbol,
-          currency === 'BTC' ? 6 : 2,
-        );
+        const { value, fractionDigits } = roundCurrencyAmount(balanceInCurrency, currency as ApiBaseCurrency);
+        const formattedBalance = formatCurrency(value, currencySymbol, fractionDigits);
 
         return {
           value: currency as keyof typeof CURRENCIES,

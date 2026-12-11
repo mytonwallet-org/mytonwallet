@@ -93,7 +93,7 @@ public final class PerpsOperationVC: WViewController, UISheetPresentationControl
         super.viewDidAppear(animated)
         isVisible = true
         updateContent()
-        store.watch(accountId: accountId, every: .seconds(5), by: self)
+        store.watch(accountId: accountId, every: .seconds(5), by: self, isWatchingOperation: true)
     }
 
     public override func viewWillDisappear(_ animated: Bool) {

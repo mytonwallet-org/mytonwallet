@@ -167,8 +167,9 @@ class AppearanceToolbarPreviewView(context: Context) :
         set(value) {
             if (field == value) return
             field = value
-            // Laid out as it attaches, then in this mode
-            if (configured) applyBarOnly()
+            // Laid out in this mode as it attaches
+            if (!configured) return
+            applyBarOnly()
             update(animated = false)
         }
 
@@ -659,7 +660,11 @@ class AppearanceToolbarPreviewView(context: Context) :
             toCenterX(resetLabel, 20f)
             toBottom(resetLabel)
         }
-        if (isBarOnly) applyBarOnly()
+        if (isBarOnly) {
+            applyBarOnly()
+            // The arrangement was read before this mode was set
+            update(animated = false)
+        }
         updateResetRow()
 
         updateTheme()

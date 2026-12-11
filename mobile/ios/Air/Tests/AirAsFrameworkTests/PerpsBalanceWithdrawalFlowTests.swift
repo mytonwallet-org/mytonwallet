@@ -1,5 +1,6 @@
 import Dependencies
 import GRDB
+import ProtectedAction
 import SwiftUI
 import UIKit
 import XCTest
@@ -69,6 +70,72 @@ final class PerpsBalanceWithdrawalFlowTests: XCTestCase {
             XCTAssertEqual(state.data.notice, lang("PerpsBalanceWithdrawalUpdated"))
             XCTAssertTrue(state.canConfirm)
             XCTAssertEqual(submitted, 0)
+        }
+    }
+
+    /// The amounts on screen are what the user confirmed, so a fresh quote with the same ones needs no second tap.
+    func testAnExpiredConfirmationWithUnchangedAmountsGoesOnToAuthenticationWithoutANotice() async throws {
+        var prepared = 0
+        var client = try client()
+        client.prepareBalanceWithdrawal = { _ in
+            prepared += 1
+            return Self.quote(amount: "1.47", receiveAmount: "1.27", expiresAt: prepared == 1 ? 0 : 4_000_000_000_000)
+        }
+        let previousExecutor = ProtectedActionExecutor
+        ProtectedActionExecutor = CancellingExecutor.self
+        CancellingExecutor.calls = 0
+        defer { ProtectedActionExecutor = previousExecutor }
+        try await withCoordinator(client: client) { coordinator, origin, window, _ in
+            coordinator.showBalanceWithdrawal(from: origin)
+            try await waitUntil(window) { origin.presentedViewController != nil }
+            defer { origin.dismiss(animated: false) }
+            let review = try XCTUnwrap((origin.presentedViewController as? UINavigationController)?
+                .viewControllers.first as? PerpsBalanceWithdrawalReviewVC)
+            review.loadViewIfNeeded()
+            let state = try XCTUnwrap(review.children
+                .compactMap { $0 as? UIHostingController<PerpsBalanceWithdrawalReviewView> }.first?.rootView.state)
+
+            state.confirm()
+            try await waitUntil(window) { CancellingExecutor.calls == 1 && state.pendingRequestID == nil }
+            XCTAssertEqual(prepared, 2)
+            XCTAssertNil(state.data.notice)
+            XCTAssertTrue(state.canConfirm)
+        }
+    }
+
+    /// Going on to authentication with the changed amounts acknowledges them, as the password step does on web.
+    func testACancelledAuthenticationReturnsToTheChangedAmountsWithoutTheNotice() async throws {
+        var prepared = 0
+        var client = try client()
+        client.prepareBalanceWithdrawal = { _ in
+            prepared += 1
+            return prepared == 1
+                ? Self.quote(amount: "1.47", receiveAmount: "1.27", expiresAt: 0)
+                : Self.quote(amount: "1.17", receiveAmount: "0.97", expiresAt: 4_000_000_000_000)
+        }
+        let previousExecutor = ProtectedActionExecutor
+        ProtectedActionExecutor = CancellingExecutor.self
+        CancellingExecutor.calls = 0
+        defer { ProtectedActionExecutor = previousExecutor }
+        try await withCoordinator(client: client) { coordinator, origin, window, _ in
+            coordinator.showBalanceWithdrawal(from: origin)
+            try await waitUntil(window) { origin.presentedViewController != nil }
+            defer { origin.dismiss(animated: false) }
+            let review = try XCTUnwrap((origin.presentedViewController as? UINavigationController)?
+                .viewControllers.first as? PerpsBalanceWithdrawalReviewVC)
+            review.loadViewIfNeeded()
+            let state = try XCTUnwrap(review.children
+                .compactMap { $0 as? UIHostingController<PerpsBalanceWithdrawalReviewView> }.first?.rootView.state)
+
+            state.confirm()
+            try await waitUntil(window) { prepared == 2 && state.pendingRequestID == nil }
+            XCTAssertEqual(state.data.notice, lang("PerpsBalanceWithdrawalUpdated"))
+            XCTAssertEqual(CancellingExecutor.calls, 0)
+
+            state.confirm()
+            try await waitUntil(window) { CancellingExecutor.calls == 1 && state.pendingRequestID == nil }
+            XCTAssertEqual(state.data.receiveAmount.amount, 970_000)
+            XCTAssertNil(state.data.notice)
         }
     }
 
@@ -240,12 +307,26 @@ final class PerpsBalanceWithdrawalFlowTests: XCTestCase {
         client.supported = { true }
         client.marketSnapshot = { market }
         client.positions = { _ in snapshot }
-        client.history = { _ in .init(fills: []) }
+        client.history = { _, _ in .init(fills: []) }
         return client
     }
 
     private nonisolated static func quote(amount: String, receiveAmount: String, expiresAt: Int64) -> ApiPerpsBalanceWithdrawalQuote {
         .init(id: "quote-\(expiresAt)", accountId: accountId, destination: "0x1234567890123456789012345678901234567890",
               balance: "1.5", amount: amount, bridgeFee: "0.2", receiveAmount: receiveAmount, expiresAt: expiresAt)
+    }
+}
+
+/// Stands for an authentication the user cancels
+@MainActor
+private enum CancellingExecutor: ProtectedActionExecuting {
+    static var calls = 0
+
+    static func execute<HeaderView: ConfirmationContent, Result: MfaProtectedActionResult>(
+        _ action: ProtectedAction<HeaderView, Result>,
+        in context: ExecutionContext
+    ) async -> Outcome<Result> {
+        calls += 1
+        return .cancelled
     }
 }

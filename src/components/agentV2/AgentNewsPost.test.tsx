@@ -117,26 +117,27 @@ describe('AgentNewsPost', () => {
     expect(root.querySelectorAll(PLACEHOLDER_SELECTOR)).toHaveLength(3);
   });
 
-  it('shows a digest\'s post: its time, title and count, the headlines as in the feed, its suggestions', async () => {
+  it('shows a digest\'s post: its title by its target, its headlines alone as posts, its suggestions', async () => {
     const onOpenDigestNews = jest.fn();
+    // As All News shows the digest
     renderPost(FOLLOWUPS, { digest: DIGEST, onOpenDigestNews });
     await advance(100);
 
     const postProps = jest.mocked(AgentNewsPostContent).mock.calls.at(-1)![0];
     // The headlines are copied one per line
     expect(postProps.news).toEqual({ headline: '$agent_digest_title', body: '• News headline\n• Other headline' });
-    expect(postProps.timeDateTime).toBe(DIGEST.windowEnd);
+    // As in the feed, without a time
+    expect(postProps.time).toBeUndefined();
     // A digest has no picture, and News's own avatar
     expect(postProps.pictureId).toBeUndefined();
     expect(postProps.avatar).toBeUndefined();
     // In the page, where the app's click handlers listen
     const content = document.body.appendChild(document.createElement('div'));
     TeactDOM.render(<div>{postProps.content}</div>, content);
-    expect(content.querySelector('h3')!.textContent).toBe('$agent_digest_title');
-    expect(content.textContent).toContain('$agent_digest_meta 7');
     const headlines = content.querySelectorAll<HTMLButtonElement>('[data-agent-news-digest-headline]');
     expect(Array.from(headlines, (headline) => headline.textContent)).toEqual(['News headline', 'Other headline']);
-    expect(content.textContent).toContain('$agent_digest_more_count 5');
+    expect(content.querySelector('h3')!.textContent).toBe('$agent_digest_title');
+    expect(content.textContent).not.toContain('$agent_digest_more');
     headlines[1].click();
     expect(onOpenDigestNews).toHaveBeenCalledWith(8);
     TeactDOM.render(undefined, content);
@@ -144,6 +145,18 @@ describe('AgentNewsPost', () => {
     expect(root.querySelector('[data-agent-digest-post-id="digest-1"]')).not.toBeNull();
     expect(root.querySelector('[data-agent-news-post-key="digest-digest-1"]')).not.toBeNull();
     expect(root.querySelectorAll(FOLLOWUP_SELECTOR)).toHaveLength(2);
+  });
+
+  it('starts the post of a digest opened from the Digests view with its headlines, as its card does', async () => {
+    renderPost(FOLLOWUPS, { digest: DIGEST, isFromDigestsView: true });
+    await advance(100);
+
+    const content = document.body.appendChild(document.createElement('div'));
+    TeactDOM.render(<div>{jest.mocked(AgentNewsPostContent).mock.calls.at(-1)![0].content}</div>, content);
+    expect(content.querySelector('h3')).toBeNull();
+    expect(content.textContent).toBe('News headlineOther headline');
+    TeactDOM.render(undefined, content);
+    content.remove();
   });
 
   it('opens its picture in the viewer, which shares it in the discussion\'s language, apart from the app\'s', () => {
@@ -170,11 +183,12 @@ describe('AgentNewsPost', () => {
   function renderPost(
     followups?: AgentPublicFollowUpV2[],
     {
-      hasLoadFailed = false, shouldShowFollowups = true, digest, onOpenDigestNews,
+      hasLoadFailed = false, shouldShowFollowups = true, digest, isFromDigestsView, onOpenDigestNews,
     }: {
       hasLoadFailed?: boolean;
       shouldShowFollowups?: boolean;
       digest?: AgentThreadDigestCardV2;
+      isFromDigestsView?: boolean;
       onOpenDigestNews?: (eventId: number) => void;
     } = {},
   ) {
@@ -184,6 +198,7 @@ describe('AgentNewsPost', () => {
     TeactDOM.render(
       <AgentNewsPost
         {...(digest ? { digest } : { news: NEWS })}
+        isFromDigestsView={isFromDigestsView}
         message={message}
         isDisabled={false}
         shouldShowFollowups={shouldShowFollowups}

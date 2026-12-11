@@ -17,6 +17,17 @@ describe('error encoding', () => {
     expect(decoded.code).toBe('auth_already_configured');
   });
 
+  it('keeps the end of a passcode cooldown across the hop', () => {
+    const error = Object.assign(new Error('PasscodeAuth: Too many wrong passcodes'), {
+      code: 'passcode_cooldown',
+      cooldownEnd: 1_700_000_060_000,
+    });
+
+    const decoded = decodeError(encodeError(error)) as Error & { cooldownEnd?: number };
+
+    expect(decoded.cooldownEnd).toBe(1_700_000_060_000);
+  });
+
   it('drops a code that is not a string', () => {
     const error = Object.assign(new Error('quota'), { name: 'QuotaExceededError', code: 22 });
 

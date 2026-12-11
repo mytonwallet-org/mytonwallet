@@ -360,11 +360,7 @@ async function sendPimlicoBatchUserOp(
 
     const maxCost = BigInt(estimate.maxCost);
 
-    if (maxCostLimit !== undefined && maxCost > maxCostLimit) {
-      return { error: EvmSmartAccountError.UserOperationMismatch };
-    }
-
-    if (!isPaymasterDebitWithinTolerance(chainId, maxCost)) {
+    if ((maxCostLimit !== undefined && maxCost > maxCostLimit) || !isPaymasterDebitWithinTolerance(chainId, maxCost)) {
       return { error: EvmSmartAccountError.GaslessFeeAboveLimit };
     }
 
@@ -485,7 +481,10 @@ export async function submitBatchUserOp(
   return submitAlchemyBatchUserOp(chain, network, address, privateKey, transactions, options);
 }
 
-/** Does not wait for a block, so the caller can show the operation as sent while its outcome is still open */
+/**
+ * Does not wait for a block, so the caller can show the operation as sent while its outcome is still open.
+ * An operation priced above `maxCostLimit` in the gas token is refused before it is signed.
+ */
 export function sendGaslessBatchUserOp(
   chain: EVMChain,
   network: ApiNetwork,
@@ -493,8 +492,9 @@ export function sendGaslessBatchUserOp(
   privateKey: string,
   transactions: EvmMetaTransaction[],
   gasToken: string,
+  maxCostLimit?: bigint,
 ): Promise<SentPimlicoUserOp | { error: ApiAnyDisplayError }> {
-  return sendPimlicoBatchUserOp(chain, network, address, privateKey, transactions, gasToken);
+  return sendPimlicoBatchUserOp(chain, network, address, privateKey, transactions, gasToken, maxCostLimit);
 }
 
 /** Reads what became of an Alchemy operation `onSent` reported. Only an included revert consumed the signed

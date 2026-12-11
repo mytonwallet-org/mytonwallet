@@ -294,6 +294,8 @@ export function updateTokens(
       result[token.tokenId] = {
         ...token,
         priceUsd: existingToken?.priceUsd ?? token.priceUsd,
+        priceUsdForTrade: existingToken?.priceUsd !== undefined
+          ? existingToken.priceUsdForTrade : token.priceUsdForTrade,
         percentChange24h: existingToken?.percentChange24h ?? token.percentChange24h,
       };
       return result;

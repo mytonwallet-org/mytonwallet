@@ -3,6 +3,7 @@
 <resources>
     <item name="futures_home_content" type="id" />
     <item name="futures_market_row" type="id" />
+    <item name="futures_positions_row" type="id" />
     <!-- On a market these read Long and Short; with an open position the same buttons read Edit and Close -->
     <item name="futures_market_long" type="id" />
     <item name="futures_market_short" type="id" />
@@ -23,4 +24,8 @@
     <item name="futures_order_amount" type="id" />
     <item name="futures_order_review" type="id" />
     <item name="futures_order_unavailable" type="id" />
+    <item name="futures_order_leverage" type="id" />
+    <item name="futures_leverage_input" type="id" />
+    <item name="futures_leverage_max" type="id" />
+    <item name="futures_leverage_done" type="id" />
 </resources>

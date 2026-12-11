@@ -1,8 +1,59 @@
+import Foundation
 import Testing
 @testable import WalletCore
 
 @Suite("TokenStore Merge")
 struct TokenStoreMergeTests {
+    @Test
+    func `SDK entry price survives both decoders and cache serialization`() throws {
+        let payload: [String: Any] = [
+            "tokenId": ApiToken.TON_USDT.tokenId, "name": "Tether USD", "symbol": "USDT", "decimals": 6, "chain": "ton",
+            "priceUsd": 0.999, "priceUsdForTrade": 1.0,
+        ]
+        let data = try JSONSerialization.data(withJSONObject: payload)
+        let token = try JSONDecoder().decode(ApiToken.self, from: data)
+        #expect(token.priceUsd == 0.999)
+        #expect(token.priceUsdForTrade == 1)
+        #expect(try ApiToken(any: payload) == token)
+        #expect(try JSONDecoder().decode(ApiToken.self, from: JSONEncoder().encode(token)) == token)
+    }
+
+    @Test
+    func `a malformed price leaves the token without prices instead of failing its update`() throws {
+        let payload: [String: Any] = [
+            "tokenId": ApiToken.TON_USDT.tokenId, "name": "Tether USD", "symbol": "USDT", "decimals": 6, "chain": "ton",
+            "priceUsd": "0.999", "priceUsdForTrade": "0.999",
+        ]
+        let token = try JSONDecoder().decode(ApiToken.self, from: JSONSerialization.data(withJSONObject: payload))
+        #expect(token.priceUsd == nil)
+        #expect(token.priceUsdForTrade == nil)
+    }
+
+    @Test(arguments: [true, false])
+    func `entry price follows the selected market quote`(arePricesFresh: Bool) {
+        var cached = makeToken(localizedName: nil, image: nil, priceUsd: 0.999)
+        cached.priceUsdForTrade = 1
+        var incoming = makeToken(localizedName: nil, image: nil, priceUsd: 0.98)
+        incoming.priceUsdForTrade = 0.98
+
+        let merged = TokenStore._merge(cached: cached, incoming: incoming, arePricesFresh: arePricesFresh)
+
+        #expect(merged.priceUsd == (arePricesFresh ? 0.98 : 0.999))
+        #expect(merged.priceUsdForTrade == (arePricesFresh ? 0.98 : 1))
+    }
+
+    @Test
+    func `fresh legacy quote clears an entry price belonging to an older quote`() {
+        var cached = makeToken(localizedName: nil, image: nil, priceUsd: 0.999)
+        cached.priceUsdForTrade = 1
+        let incoming = makeToken(localizedName: nil, image: nil, priceUsd: 0.98)
+
+        let merged = TokenStore._merge(cached: cached, incoming: incoming, arePricesFresh: true)
+
+        #expect(merged.priceUsd == 0.98)
+        #expect(merged.priceUsdForTrade == nil)
+    }
+
     @Test
     func `incoming missing localized name clears cached language value`() {
         let cached = makeToken(localizedName: "Тезер", image: "https://example.com/token.png")

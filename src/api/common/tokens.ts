@@ -3,6 +3,7 @@ import { Address } from '@ton/core';
 import {
   type ApiChain,
   type ApiCurrencyRates,
+  type ApiSwapAsset,
   type ApiTokenPriceDetails,
   type ApiTokenUpdateKind,
   type ApiTokenWithMaybePrice,
@@ -14,36 +15,52 @@ import { CURRENCIES } from '../../config';
 import { throwIfAborted } from '../../util/abortSignal';
 import { areDeepEqual } from '../../util/areDeepEqual';
 import { pricePrecisionFromUsdPrice } from '../../util/assetPrecision';
-import { getChainConfig, getSupportedChains, getTokenInfo } from '../../util/chain';
+import { getChainConfig, getSupportedChains, getTokenInfo, getTradeStablecoinTokenIds } from '../../util/chain';
 import { isUsableRate } from '../../util/currencyRates';
 import { HOUR } from '../../util/dateFormat';
 import Deferred from '../../util/Deferred';
 import isEmptyObject from '../../util/isEmptyObject';
-import { buildCollectionByKey, isLiteralObject, omitUndefined } from '../../util/iteratees';
+import { buildCollectionByKey, isLiteralObject, omit, omitUndefined } from '../../util/iteratees';
 import { logDebugError } from '../../util/logs';
 import { buildTokenId } from '../../util/tokenId';
 import { tokenRepository } from '../db';
 import { ApiServerError } from '../errors';
+import { isBackendTransportEnabled } from '../transport/config';
 import { callBackendGet, callBackendPost } from './backend';
 import { getHeldTokenIds } from './heldTokens';
+
+import { getBackendTransportSdk } from '../transport/BackendTransportSdk';
 
 /** A backstop for the token details payload, which is normally bounded by the number of the tokens on the device */
 const MAX_POST_TOKENS = 1500;
 const LEGACY_ASSETS_RETRY_DELAY = HOUR;
+const MAX_STABLECOIN_PRICE_DEVIATION = 0.01;
 
 type BackendTokenCatalog = {
   version: string;
-  assets: Omit<ApiTokenWithPrice, 'priceUsd' | 'percentChange24h'>[];
+  assets: (Omit<ApiTokenWithPrice, 'priceUsd' | 'percentChange24h' | 'chain'> & {
+    chain: string;
+    shouldNotSwap?: boolean;
+    isSwapRestricted?: boolean;
+  })[];
 };
 type BackendTokenPrices = {
   catalogVersion: string;
   prices: Record<string, [number, number | null]>;
   rates?: ApiCurrencyRates;
+  swapPolicyVersion?: string;
 };
 
 let backendTokenCatalog: (BackendTokenCatalog & { langCode?: string }) | undefined;
 const backendCatalogRequests = new Map<string, Promise<BackendTokenCatalog>>();
 let legacyAssetsUntil = 0;
+/** Set once `/assets/prices` returns `swapPolicyVersion` — swap list is driven by catalog. */
+let backendSwapPolicyVersion: string | undefined;
+/** Last priced catalog rows (all chains) for building `swapTokenInfo`. */
+let lastCatalogSwapSource: Array<ApiSwapAsset & {
+  shouldNotSwap?: boolean;
+  isSwapRestricted?: boolean;
+}> | undefined;
 
 export type TokenDetailsOptions = {
   langCode?: string;
@@ -100,6 +117,10 @@ export async function loadTokensCache() {
 }
 
 export function fetchBackendTokenDetails(assets: string[], langCode?: string): Promise<ApiTokenPriceDetails[]> {
+  if (isBackendTransportEnabled()) {
+    return getBackendTransportSdk('mainnet').getNonBackendAssets({ assets, langCode });
+  }
+
   return callBackendPost<ApiTokenPriceDetails[]>(buildTokenDetailsPath(langCode), { assets });
 }
 
@@ -168,8 +189,31 @@ export async function updateTokensFromBackend(
     if (generation !== uiGeneration) return;
     arePricesFresh = true;
     sendUpdateTokens(onUpdate);
+    const swapTokens = getCatalogSwapAssets();
+    if (swapTokens) {
+      onUpdate({ type: 'updateSwapTokens', tokens: swapTokens });
+    }
   }, nonBackendTokenDetails, true);
   await update;
+}
+
+export function isCatalogDrivenSwapEnabled() {
+  return backendSwapPolicyVersion !== undefined;
+}
+
+export function buildSwapAssetsFromCatalog(
+  tokens: Array<ApiSwapAsset & { shouldNotSwap?: boolean; isSwapRestricted?: boolean }>,
+): Record<string, ApiSwapAsset> {
+  const result: Record<string, ApiSwapAsset> = {};
+  for (const { shouldNotSwap, isSwapRestricted, ...asset } of tokens) {
+    if (shouldNotSwap || isSwapRestricted) continue;
+    result[asset.tokenId] = asset;
+  }
+  return result;
+}
+
+function isWalletCatalogChain(chain: string): chain is ApiChain {
+  return getSupportedChains().includes(chain as ApiChain);
 }
 
 export async function fetchBackendTokens(
@@ -183,53 +227,103 @@ export async function fetchBackendTokens(
 
   try {
     let catalog = backendTokenCatalog?.langCode === langCode ? backendTokenCatalog : undefined;
-    const pricesRequest = callBackendGet<BackendTokenPrices>('/assets/prices');
+    const pricesRequest = isBackendTransportEnabled()
+      ? getBackendTransportSdk('mainnet').getAssetsPrices()
+      : callBackendGet<BackendTokenPrices>('/assets/prices');
+
     const catalogRequest = !catalog ? fetchBackendTokenCatalog(langCode).then(
       (value) => ({ value }),
       (error: unknown) => ({ error }),
     ) : undefined;
 
-    const { catalogVersion, prices, rates } = await pricesRequest;
+    const { catalogVersion, prices, rates, swapPolicyVersion } = await pricesRequest;
     onCurrencyRates?.(isCurrencyRates(rates) ? rates : undefined);
+
     if (Date.now() < legacyAssetsUntil) {
       onCurrencyRates?.(undefined);
       return callBackendGet<ApiTokenWithPrice[]>('/assets', { langCode });
     }
+
     const catalogResult = catalogRequest ? await catalogRequest : { value: catalog! };
+
     if ('error' in catalogResult) throw catalogResult.error;
+
     catalog = catalogResult.value;
 
-    if (!catalogRequest && catalog.version !== catalogVersion) {
+    const policyChanged = swapPolicyVersion !== undefined
+      && swapPolicyVersion !== backendSwapPolicyVersion;
+
+    let isCatalogRefreshFailed = false;
+    if (!catalogRequest && (catalog.version !== catalogVersion || policyChanged)) {
       try {
         catalog = { ...await fetchBackendTokenCatalog(langCode, catalogVersion), langCode };
       } catch (err) {
         if (err instanceof ApiServerError && err.statusCode === 404) throw err;
         logDebugError('fetchBackendTokenCatalog', err);
+        isCatalogRefreshFailed = true;
       }
     }
 
+    // The policy counts as applied once a catalog loaded under it, so a failed load is tried again on the next call
+    if (swapPolicyVersion !== undefined && !isCatalogRefreshFailed) {
+      backendSwapPolicyVersion = swapPolicyVersion;
+    }
+
     const hasMatchingVersion = catalog.version === catalogVersion;
-    return catalog.assets.map((token) => {
+
+    const pricedCatalog = catalog.assets.map((token) => {
       const priceUsd = hasMatchingVersion ? prices[token.tokenId]?.[0] : undefined;
       return {
         ...token,
         priceUsd,
-        // A missing change keeps the cached value, or becomes zero for a newly discovered token
         percentChange24h: hasMatchingVersion ? prices[token.tokenId]?.[1] ?? undefined : undefined,
-        // Catalog may omit precision; derive only then so an explicit backend value is kept
         ...(priceUsd !== undefined && token.precision === undefined && {
           precision: pricePrecisionFromUsdPrice(priceUsd),
         }),
       };
     });
+
+    if (swapPolicyVersion !== undefined) {
+      lastCatalogSwapSource = pricedCatalog.map((token) => ({
+        name: token.name,
+        symbol: token.symbol,
+        chain: token.chain,
+        tokenId: token.tokenId,
+        decimals: token.decimals,
+        precision: token.precision,
+        isPopular: Boolean(token.isPopular),
+        priceUsd: token.priceUsd ?? 0,
+        priceUsdForTrade: getTokenPriceUsdForTrade(token.tokenId, token.priceUsd ?? 0),
+        image: token.image,
+        tokenAddress: token.tokenAddress,
+        keywords: token.keywords,
+        color: token.color,
+        label: token.label,
+        shouldNotSwap: token.shouldNotSwap,
+        isSwapRestricted: token.isSwapRestricted,
+      }));
+    }
+
+    return pricedCatalog.flatMap((token) => {
+      if (!isWalletCatalogChain(token.chain)) return [];
+      // Swap policy flags stay on the catalog swap source, not wallet tokenInfo.
+      return [{ ...omit(token, ['shouldNotSwap', 'isSwapRestricted']), chain: token.chain }];
+    });
   } catch (err) {
     if (err instanceof ApiServerError && err.statusCode === 404) {
       legacyAssetsUntil = Date.now() + LEGACY_ASSETS_RETRY_DELAY;
     }
+
     if (Date.now() >= legacyAssetsUntil) throw err;
+
     onCurrencyRates?.(undefined);
     return callBackendGet<ApiTokenWithPrice[]>('/assets', { langCode });
   }
+}
+
+export function getCatalogSwapAssets(): Record<string, ApiSwapAsset> | undefined {
+  if (!lastCatalogSwapSource) return undefined;
+  return buildSwapAssetsFromCatalog(lastCatalogSwapSource);
 }
 
 function isCurrencyRates(rates: unknown): rates is ApiCurrencyRates {
@@ -343,6 +437,41 @@ export async function updateTokens(
   }
 }
 
+/**
+ * Caches the off-catalog tokens of a source that keeps their data current, as the backend transport does: a token the
+ * cache lacks is added, and one it holds takes a new price, and an image when it has none. The price stays when the
+ * backend prices the token (`isPriceFromBackend`), and a token of the backend catalog stays as the catalog gives it.
+ * A held image stays, as `mergeTokenWithCache` keeps it: the balances and the activities of one chain may name the same
+ * image through different proxies, and taking each in turn would swap the icon on every update.
+ */
+export async function updateOffCatalogTokens(tokens: ApiTokenWithMaybePrice[], sendUpdate?: NoneToVoidFunction) {
+  const changedTokens = tokens.filter((token) => {
+    const cachedToken = tokensCache.byTokenId[token.tokenId] as ApiTokenWithPrice | undefined;
+    if (!cachedToken) return true;
+    // The catalog lacks the token program, which a transfer of a Solana Token-2022 token needs, and the code hash of a
+    // TON minter, which tells a priceless or service token; a catalog token takes only these (`mergeTokenWithCache`),
+    // as from the chain data the wallet read itself
+    if (token.type !== undefined && cachedToken.type === undefined) return true;
+    if (token.codeHash !== undefined && cachedToken.codeHash === undefined) return true;
+    if (cachedToken.isFromBackend) return false;
+
+    return (token.image !== undefined && !cachedToken.image)
+      || (token.priceUsd !== undefined && token.priceUsd !== cachedToken.priceUsd && !cachedToken.isPriceFromBackend);
+  });
+  if (!changedTokens.length) return;
+
+  // A token found again keeps the image the cache holds (`mergeTokenWithCache`), so an image for a token held without
+  // one goes in first
+  for (const { tokenId, image } of changedTokens) {
+    const cachedToken = tokensCache.byTokenId[tokenId] as ApiTokenWithPrice | undefined;
+    if (cachedToken && !cachedToken.isFromBackend && !cachedToken.image && image !== undefined) {
+      cacheToken({ ...cachedToken, image });
+    }
+  }
+
+  await updateTokens(changedTokens, sendUpdate, undefined, true);
+}
+
 function mergeTokenWithCache(
   token: ApiTokenWithMaybePrice,
   detailsByTokenId: Record<string, TokenDetailsUpdate>,
@@ -380,8 +509,16 @@ function mergeTokenWithCache(
 }
 
 function cacheToken(token: ApiTokenWithPrice) {
+  token.priceUsdForTrade = getTokenPriceUsdForTrade(token.tokenId, token.priceUsd);
   tokensCache.byTokenId[token.tokenId] = token;
   indexTokenAddress(token);
+}
+
+export function getTokenPriceUsdForTrade(tokenId: string, priceUsd: number) {
+  return getTradeStablecoinTokenIds().has(tokenId)
+    && priceUsd > 1 - MAX_STABLECOIN_PRICE_DEVIATION
+    && priceUsd < 1 + MAX_STABLECOIN_PRICE_DEVIATION
+    ? 1 : priceUsd;
 }
 
 function indexTokenAddress({ tokenId, tokenAddress }: ApiTokenWithPrice) {

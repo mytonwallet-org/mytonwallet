@@ -62,6 +62,8 @@ final class AgentV2HostContextProvider: WalletCoreData.EventsObserver, @unchecke
         self.client = client
         self.dynamicAuthorityUpdateRetryDelay = dynamicAuthorityUpdateRetryDelay
         self.activeAccount = activeAccount
+        NotificationCenter.default.addObserver(self, selector: #selector(futuresAvailabilityChanged),
+                                               name: ConfigStore.futuresAvailabilityDidChange, object: nil)
     }
 
     deinit {
@@ -141,6 +143,10 @@ final class AgentV2HostContextProvider: WalletCoreData.EventsObserver, @unchecke
               !isRunActive() else { return }
         scheduledUpdate = .none
         scheduleUpdate(immediately: false)
+    }
+
+    @objc private func futuresAvailabilityChanged() {
+        if lifecycleState.isStarted { scheduleUpdate(immediately: true) }
     }
 
     func walletCore(event: WalletCoreData.Event) {
@@ -293,6 +299,7 @@ final class AgentV2HostContextProvider: WalletCoreData.EventsObserver, @unchecke
         let timeZone: String
         let appVersion: String?
         let theme: String
+        var supportsFuturesOpenLink = false
     }
 
     private func makeSnapshot() async -> ApiAgentV2HostContext {
@@ -327,7 +334,8 @@ final class AgentV2HostContextProvider: WalletCoreData.EventsObserver, @unchecke
             currencyRate: baseCurrency == .USD ? 1 : TokenStore.currencyRates[baseCurrency.rawValue]?.value,
             timeZone: TimeZone.autoupdatingCurrent.identifier,
             appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
-            theme: UIApplication.shared.sceneKeyWindow?.traitCollection.userInterfaceStyle == .dark ? "dark" : "light"
+            theme: UIApplication.shared.sceneKeyWindow?.traitCollection.userInterfaceStyle == .dark ? "dark" : "light",
+            supportsFuturesOpenLink: activeAccount.map { PerpsAvailability.canRead($0) && !$0.isView && !$0.isHardware } ?? false
         )
         return await Self.makeSnapshot(input: input)
     }
@@ -353,6 +361,7 @@ final class AgentV2HostContextProvider: WalletCoreData.EventsObserver, @unchecke
                 supportsWalletDirectory: true,
                 supportsMessageEdit: false,
                 supportsRegenerate: true,
+                supportsFuturesOpenLink: input.supportsFuturesOpenLink,
                 supportsSendRecipientWithoutAsset: true,
                 supportsSupportHandoff: Self.supportsSupportHandoff,
                 supportsSupportAttachments: Self.supportsSupportAttachments

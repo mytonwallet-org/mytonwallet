@@ -134,8 +134,11 @@ object OperationsStore : IStore, WalletCore.EventObserver {
 
             is WalletEvent.AccountRemoved -> {
                 loads.remove(walletEvent.accountId)?.cancel()
-                operations.remove(walletEvent.accountId)
                 loadedAccountIds.remove(walletEvent.accountId)
+                // The SDK sends no update for the operations it deletes with the account
+                if (operations.remove(walletEvent.accountId) != null) {
+                    WalletCore.notifyEvent(WalletEvent.OperationsUpdated)
+                }
             }
 
             else -> {}

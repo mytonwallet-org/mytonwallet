@@ -94,7 +94,7 @@ class WalletCreationVM(delegate: Delegate) {
                             put(tokenId, BigInteger.ZERO)
                         }
                     }
-                    BalanceStore.setBalances(account.accountId, seededBalances, true)
+                    BalanceStore.setBalances(account.accountId, seededBalances, chain = null)
                     AirPushNotifications.subscribe(account, ignoreIfLimitReached = true)
                 }
                 WalletCore.activateAccount(

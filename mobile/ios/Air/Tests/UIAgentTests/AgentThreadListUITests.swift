@@ -399,48 +399,15 @@ final class AgentThreadListUITests: XCTestCase {
         }
     }
 
-    func testChatRowsOfferRenamePinAndDeleteOnlyWithConsent() async throws {
+    func testChatRowsOfferRenamePinAndDeleteWithoutConsent() async throws {
         _ = WalletResourcesBundle.bundle.load()
-        let client = try ThreadListUIClient()
-        let model = AgentThreadListModel(client: client, newsClient: ThreadListNewsClient())
-        var isConsentGiven = false
-        let (controller, _, window, collection) = try await showLoadedList(
-            of: model, hasConsent: false, isConsentKnownGiven: { isConsentGiven }
-        )
+        let model = AgentThreadListModel(client: try ThreadListUIClient(), newsClient: ThreadListNewsClient())
+        let (_, _, window, collection) = try await showLoadedList(of: model, hasConsent: false)
         defer { window.isHidden = true }
-        // The SDK renames, pins and deletes a chat only once the user has allowed the Agent, as the menu, the swipe and
-        // VoiceOver's actions offer them
-        func assertActions(offered: Bool, line: UInt = #line) throws {
-            collection.layoutIfNeeded()
-            let cell = try XCTUnwrap(collection.cellForItem(at: IndexPath(item: 0, section: 0)) as? AgentThreadCell)
-            XCTAssertEqual(cell.contextMenuConfigurationProvider?() != nil, offered, line: line)
-            XCTAssertEqual(cell.isEditable(), offered, line: line)
-            XCTAssertEqual(
-                cell.accessibilityCustomActions?.map(\.name) ?? [],
-                offered ? [lang("Unpin"), lang("Rename"), lang("Delete")] : [],
-                line: line
-            )
-        }
-        try assertActions(offered: false)
-
-        // Consent given in a chat reaches the list with the chat's change
-        isConsentGiven = true
-        controller.walletCore(event: .agentV2(.threadChanged(threadId: client.thread.id, thread: client.thread)))
-        try assertActions(offered: true)
-
-        // A strip left open once the consent is gone, as after an account reset, runs none of its actions
+        collection.layoutIfNeeded()
         let cell = try XCTUnwrap(collection.cellForItem(at: IndexPath(item: 0, section: 0)) as? AgentThreadCell)
-        var dispatchedCount = 0
-        cell.renameAction = { dispatchedCount += 1 }
-        cell.pinAction = { dispatchedCount += 1 }
-        cell.deleteAction = { dispatchedCount += 1 }
-        cell.isEditable = { false }
-        let actionButtons = descendants(cell).compactMap { $0 as? UIButton }.filter {
-            [lang("Rename"), lang("Pin"), lang("Unpin"), lang("Delete")].contains($0.accessibilityLabel)
-        }
-        XCTAssertEqual(actionButtons.count, 3)
-        actionButtons.forEach { $0.sendActions(for: .touchUpInside) }
-        XCTAssertEqual(dispatchedCount, 0)
+        XCTAssertNotNil(cell.contextMenuConfigurationProvider?())
+        XCTAssertEqual(cell.accessibilityCustomActions?.map(\.name), [lang("Unpin"), lang("Rename"), lang("Delete")])
     }
 
     func testRunUpdatesShowTheAgentsStepOnTheThreadRowUntilTheAnswerCompletes() async throws {
@@ -1320,9 +1287,6 @@ final class AgentThreadListUITests: XCTestCase {
                 }
                 confirm()
                 confirm()
-                if isConsentKnownGiven {
-                    XCTAssertNotNil(presenter.presentedViewController, "Known consent must show the confirmation synchronously")
-                }
                 try await waitUntil { presenter.presentedViewController is UIAlertController }
                 let alert = try XCTUnwrap(presenter.presentedViewController as? UIAlertController)
                 // Consent that failed to load may still be given, so the question names the addresses
@@ -1332,6 +1296,34 @@ final class AgentThreadListUITests: XCTestCase {
                     : "$agent_support_confirm_separate_chat_text_no_wallet"))
                 XCTAssertEqual(client.consentRequestCount, isConsentKnownGiven ? 0 : 1)
             }
+        }
+    }
+
+    func testSettingsSupportConfirmationShowsWithoutTheReplyTimeWhenTheServerIsSlow() async throws {
+        _ = WalletResourcesBundle.bundle.load()
+        for isServerSlow in [false, true] {
+            let client = FakeAgentV2Client()
+            client.isAgentSupportEnabled = true
+            client.isConsentKnownGiven = true
+            client.supportReplyTimeResult = ApiAgentV2SupportReplyTime(isOnShift: true, replyMinutes: 5, backAt: nil)
+            client.blocksSupportReplyTime = isServerSlow
+            let presenter = UIViewController()
+            let window = makeKeyWindow(showing: presenter)
+            defer {
+                client.resumeSupportReplyTime()
+                presenter.dismiss(animated: false)
+                window.isHidden = true
+            }
+            AgentThreadListVC.confirmSupportRequest(
+                over: presenter, client: client, hasWalletAccount: { true }, onConfirm: { _ in }
+            )
+            try await waitUntil { presenter.presentedViewController is UIAlertController }
+            let alert = try XCTUnwrap(presenter.presentedViewController as? UIAlertController)
+            let question = lang("$agent_support_confirm_separate_chat_text")
+            XCTAssertEqual(
+                alert.message,
+                isServerSlow ? question : "\(question)\n\n\(L10n.agentSupportReplyMinutes(minutes: 5))"
+            )
         }
     }
 
@@ -1647,6 +1639,46 @@ final class AgentThreadListUITests: XCTestCase {
         XCTAssertTrue(alert.preferredAction === alert.actions.last)
     }
 
+    /// A paste into the rename dialog's nearly full title puts in only what fits and keeps the title's end, however
+    /// UIKit tells the field of it: asking first with the paste's range and text, or once the text has changed with the
+    /// caret still where the paste began
+    func testPasteIntoANearlyFullChatTitleKeepsItsEnd() async throws {
+        _ = WalletResourcesBundle.bundle.load()
+        let model = AgentThreadListModel(client: try ThreadListUIClient(), newsClient: ThreadListNewsClient())
+        let (controller, navigation, window, collection) = try await showLoadedList(of: model)
+        defer {
+            navigation.dismiss(animated: false)
+            window.isHidden = true
+        }
+        collection.layoutIfNeeded()
+        let cell = try XCTUnwrap(collection.cellForItem(at: IndexPath(item: 0, section: 0)) as? AgentThreadCell)
+        cell.renameAction?()
+        let alert = try XCTUnwrap(controller.presentedViewController as? UIAlertController)
+        let field = try XCTUnwrap(alert.textFields?.first)
+        let title = String(repeating: "a", count: 77) + "Z"
+        func type(_ text: String, caret: Int) {
+            field.text = text
+            let position = field.position(from: field.beginningOfDocument, offset: caret)!
+            field.selectedTextRange = field.textRange(from: position, to: position)
+            field.sendActions(for: .editingChanged)
+        }
+        func getCaret() -> Int? {
+            field.selectedTextRange.map { field.offset(from: field.beginningOfDocument, to: $0.end) }
+        }
+
+        type(title, caret: title.utf16.count)
+        let delegate = try XCTUnwrap(field.delegate)
+        let start = NSRange(location: 0, length: 0)
+        XCTAssertEqual(delegate.textField?(field, shouldChangeCharactersIn: start, replacementString: "1234"), false)
+        XCTAssertEqual(field.text, "12" + title)
+        XCTAssertEqual(getCaret(), 2)
+
+        type(title, caret: title.utf16.count)
+        type("1234" + title, caret: 0)
+        XCTAssertEqual(field.text, "12" + title)
+        XCTAssertEqual(getCaret(), 2)
+    }
+
     func testRootCanHostTheQuestionFieldAndHandItBack() async throws {
         _ = WalletResourcesBundle.bundle.load()
         let model = AgentThreadListModel(client: try ThreadListUIClient(), newsClient: ThreadListNewsClient())
@@ -1666,13 +1698,16 @@ final class AgentThreadListUITests: XCTestCase {
     func testFailedConsentCheckShowsTheChatsWithoutPresentingConsentOrHidingTheQuestionField() async throws {
         _ = WalletResourcesBundle.bundle.load()
         let model = AgentThreadListModel(client: try ThreadListUIClient(), newsClient: ThreadListNewsClient())
-        var didCheck = false
+        var consentReadCount = 0
         var hasConsent = false
         var supportChatCount = 0
+        let supportClient = FakeAgentV2Client()
+        supportClient.isAgentSupportEnabled = true
         let controller = AgentThreadListVC(
             model: model,
+            preloader: AgentPreloader(client: supportClient),
             loadConsent: {
-                didCheck = true
+                consentReadCount += 1
                 guard hasConsent else { throw URLError(.notConnectedToInternet) }
                 return true
             },
@@ -1687,7 +1722,7 @@ final class AgentThreadListUITests: XCTestCase {
         let navigation = ThreadListTestNavigationController(rootViewController: controller)
         let window = makeKeyWindow(showing: navigation)
         defer { window.isHidden = true }
-        try await waitUntil { didCheck }
+        try await waitUntil { consentReadCount == 1 }
         XCTAssertFalse(controller.bottomBar.isHidden)
         XCTAssertFalse(descendants(controller.view).contains { $0 is AgentConsentView })
         // The chats need no consent, so they load as they do without it
@@ -1696,12 +1731,9 @@ final class AgentThreadListUITests: XCTestCase {
 
         hasConsent = true
         controller.walletCore(event: .applicationWillEnterForeground)
-        try await waitUntil { model.serverListState == .loaded }
-        // The consent read again finds it given, so the chats can be renamed, pinned and deleted
-        try await waitUntil {
-            controller.view.layoutIfNeeded()
-            return self.descendants(controller.view).compactMap { $0 as? AgentThreadCell }.first?.isEditable() == true
-        }
+        try await waitUntil { consentReadCount == 2 && model.serverListState == .loaded }
+        // The second read finds the consent given, with which the headset beside the field offers support
+        try await waitUntil { controller.bottomBar.composerView.isSupportOffered }
         XCTAssertEqual(supportChatCount, 0, "A later consent check must not revive the support request")
         XCTAssertTrue(navigation.topViewController === controller)
     }
@@ -2734,12 +2766,11 @@ final class AgentThreadListUITests: XCTestCase {
         of model: AgentThreadListModel,
         rowCount: Int = 1,
         hasConsent: Bool = true,
-        isConsentKnownGiven: @escaping () -> Bool = { false },
         getCurrentDate: @escaping () -> Date = { .now }
     ) async throws -> (AgentThreadListVC, ThreadListTestNavigationController, UIWindow, UICollectionView) {
         let controller = AgentThreadListVC(
-            model: model, loadConsent: { hasConsent }, acceptConsent: {}, isConsentKnownGiven: isConsentKnownGiven,
-            loadSuggestions: { [] }, getCurrentDate: getCurrentDate
+            model: model, loadConsent: { hasConsent }, acceptConsent: {}, loadSuggestions: { [] },
+            getCurrentDate: getCurrentDate
         )
         let navigation = ThreadListTestNavigationController(rootViewController: controller)
         let window: UIWindow

@@ -3,6 +3,7 @@ import { getActions, withGlobal } from '../../../global';
 
 import type { ApiPerpsMarketAsset, ApiPerpsQuote } from '../../../api/types';
 import type { PerpsCurrency, PerpsTradeState } from '../../../global/types';
+import type { DropdownItem } from '../../ui/Dropdown';
 
 import {
   getDoesPerpsOperationNeedRiskDisclosure, getPerpsChargedAmount, isPerpsNumber,
@@ -14,9 +15,11 @@ import buildClassName from '../../../util/buildClassName';
 import { formatCurrency } from '../../../util/formatNumber';
 import { vibrate } from '../../../util/haptics';
 import { animateFadeIn, animateHeightReveal, animateShift } from '../../../util/layoutChangeAnimation';
+import { PERPS_SLIPPAGE_OPTIONS } from '../../../api/common/perps';
 import {
   formatPerpsMoney,
   formatPerpsMoneyRounded,
+  formatPerpsSlippage,
   formatPerpsUsdc,
   formatPerpsUsdcRounded,
   getOperationTitle,
@@ -33,8 +36,9 @@ import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
 import useTimeout from '../../../hooks/useTimeout';
 
-import TradeNotice from '../../swap/TradeNotice';
+import StatusRow from '../../common/StatusRow';
 import Button from '../../ui/Button';
+import Dropdown from '../../ui/Dropdown';
 import ModalFooter from '../../ui/ModalFooter';
 import ModalHeader from '../../ui/ModalHeader';
 import Spinner from '../../ui/Spinner';
@@ -48,8 +52,15 @@ import RemainingCollateral from './RemainingCollateral';
 import modalStyles from '../../ui/Modal.module.scss';
 import styles from './TradeModal.module.scss';
 
+import liquidationWarningUrl from '../../../assets/futures/liquidationWarning.svg';
+
 // A timer may fire a moment before the quote expires, and the refresh accepts only an expired quote
 const QUOTE_REFRESH_MARGIN = 250; // ms
+
+const SLIPPAGE_ITEMS: DropdownItem[] = PERPS_SLIPPAGE_OPTIONS.map((slippage) => ({
+  value: String(slippage),
+  name: formatPerpsSlippage(slippage),
+}));
 
 interface OwnProps {
   isActive: boolean;
@@ -62,13 +73,14 @@ interface StateProps {
   animationLevel: number;
   areRisksAccepted: boolean;
   currency: PerpsCurrency;
+  slippage?: number;
 }
 
 function TradeReview({
-  isActive, trade, asset, tradeBlockReason, animationLevel, areRisksAccepted, currency,
+  isActive, trade, asset, tradeBlockReason, animationLevel, areRisksAccepted, currency, slippage,
 }: OwnProps & StateProps) {
   const {
-    setPerpsTradeStep, cancelPerpsTrade, confirmPerpsTrade, preparePerpsTrade, acceptProviderTerms,
+    setPerpsTradeStep, cancelPerpsTrade, confirmPerpsTrade, preparePerpsTrade, acceptProviderTerms, setPerpsSlippage,
   } = getActions();
   const lang = useLang();
   const [isRiskDisclosureOpen, openRiskDisclosure, closeRiskDisclosure] = useFlag();
@@ -147,6 +159,10 @@ function TradeReview({
     preparePerpsTrade();
   });
 
+  const handleSlippageChange = useLastCallback((value: string) => {
+    setPerpsSlippage({ slippage: Number(value) });
+  });
+
   useHistoryBack({ isActive, onBack: handleBack });
 
   // The released margin is known only after the reduce or the close settles, so "You Receive" shows the SDK estimate
@@ -172,6 +188,7 @@ function TradeReview({
             label={lang('$perps_asset_price', { asset: symbol })}
             value={formatPerpsMoney(reviewed.markPrice, currency)}
           />
+          {renderSlippage(reviewed)}
           {/* The previous price alone would read as the new one, so it shows only next to an estimate */}
           <DetailRow
             label={lang('Liquidation Price')}
@@ -192,7 +209,10 @@ function TradeReview({
           />
         </div>
 
-        <TradeNotice message={lang('$perps_liquidation_acknowledgment')} />
+        <div className={styles.riskCard}>
+          <img src={liquidationWarningUrl} alt="" className={styles.riskIcon} />
+          <p className={styles.riskText}>{lang('$perps_liquidation_acknowledgment')}</p>
+        </div>
       </>
     );
   }
@@ -221,6 +241,7 @@ function TradeReview({
             label={lang('$perps_price_now', { asset: symbol })}
             value={formatPerpsMoney(reviewed.markPrice, currency)}
           />
+          {renderSlippage(reviewed)}
         </div>
         <div className={styles.card}>
           <DetailRow
@@ -230,6 +251,29 @@ function TradeReview({
           />
         </div>
       </>
+    );
+  }
+
+  function renderSlippage(reviewed: ApiPerpsQuote) {
+    if (reviewed.slippage === undefined) return undefined;
+
+    return (
+      <DetailRow
+        label={lang('Max. Slippage')}
+        hint={lang('$perps_max_slippage_hint')}
+        value={(
+          <Dropdown
+            items={SLIPPAGE_ITEMS}
+            selectedValue={String(slippage ?? reviewed.slippage)}
+            theme="inherit"
+            arrow="expand"
+            className={styles.slippageDropdown}
+            disabled={isPreparing}
+            withPortal
+            onChange={handleSlippageChange}
+          />
+        )}
+      />
     );
   }
 
@@ -255,13 +299,20 @@ function TradeReview({
 
               {hasReviewNotice && (
                 <div role="status">
-                  <WarningMessage className={styles.reviewNotice}>
-                    {hasPositionChanged
-                      ? getPerpsErrorText(lang, 'PerpsPositionChanged')
-                      : reviewNotice === 'PerpsReviewUpdated'
-                        ? lang('$perps_review_updated', {})
-                        : getPerpsErrorText(lang, reviewNotice)}
-                  </WarningMessage>
+                  {!hasPositionChanged && reviewNotice === 'PerpsReviewUpdated' ? (
+                    <StatusRow
+                      status={{
+                        icon: 'updated',
+                        title: lang('$perps_review_updated_title'),
+                        detail: lang('$perps_review_updated_message'),
+                        isWarning: true,
+                      }}
+                    />
+                  ) : (
+                    <WarningMessage className={styles.reviewNotice}>
+                      {getPerpsErrorText(lang, hasPositionChanged ? 'PerpsPositionChanged' : reviewNotice)}
+                    </WarningMessage>
+                  )}
                 </div>
               )}
             </>
@@ -332,6 +383,7 @@ export default memo(withGlobal<OwnProps>((global, { trade }): StateProps => {
     animationLevel: global.settings.animationLevel,
     areRisksAccepted: selectAreProviderTermsAccepted(global, 'futures'),
     currency: selectPerpsCurrency(global),
+    slippage: global.perps.slippage,
   };
 })(TradeReview));
 

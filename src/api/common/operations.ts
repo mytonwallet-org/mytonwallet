@@ -5,6 +5,7 @@ import { logDebugError } from '../../util/logs';
 import { createTaskQueue } from '../../util/schedulers';
 import { getApiAddonOperationHandler } from '../addons';
 import { getCurrentStorage, mutateStorageItem } from '../storages';
+import { reportPerpsOrder } from './perpsUsageReports';
 
 // A finished operation stays listed for a day, so its outcome is still there after a restart
 const FINISHED_RETENTION = DAY;
@@ -70,8 +71,10 @@ export function saveOperation<T extends ApiOperation>(operation: T, isNew = fals
   return writeQueue.run(async () => {
     let result: T = { ...operation, updatedAt: Date.now() };
     let isSkipped = false;
+    let previous: ApiOperation | undefined;
     await mutateStorageItem(getCurrentStorage(), 'operations', (all: Record<string, ApiOperation> = {}) => {
       const stored = all[operation.id];
+      previous = stored;
       if (stored?.state === 'cancelled' || (!stored && !isNew)) {
         result = { ...operation, ...stored, state: 'cancelled' };
         isSkipped = true;
@@ -84,6 +87,7 @@ export function saveOperation<T extends ApiOperation>(operation: T, isNew = fals
     // The record is stored by now, and the next write reports it if this report fails
     if (!isSkipped) {
       await emitOperations(result.accountId).catch((error: unknown) => logDebugError('saveOperation', error));
+      notifySaved(previous, result);
     }
     return result;
   }).catch((error: unknown) => {
@@ -197,6 +201,18 @@ export async function removeOperations(shouldRemove: (operation: ApiOperation) =
   await writeQueue.run(() => mutateStorageItem(getCurrentStorage(), 'operations',
     (all?: Record<string, ApiOperation>) => all
       && Object.fromEntries(Object.entries(all).filter(([, operation]) => !shouldRemove(operation)))));
+}
+
+function notifySaved(previous: ApiOperation | undefined, operation: ApiOperation) {
+  try {
+    if (operation.kind === 'perpsOrder') {
+      reportPerpsOrder(previous?.kind === 'perpsOrder' ? previous : undefined, operation);
+      return;
+    }
+    getApiAddonOperationHandler(operation.kind)?.onSave?.(previous, operation);
+  } catch (error) {
+    logDebugError('saveOperation', error);
+  }
 }
 
 function isExpired(operation: ApiOperation, now: number) {

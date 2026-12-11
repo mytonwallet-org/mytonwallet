@@ -262,7 +262,7 @@ class FuturesOperationVC(
     override fun viewWillAppear() {
         super.viewWillAppear()
         refresh()
-        PerpsStore.watch(this, POLL_INTERVAL_MS)
+        PerpsStore.watch(this, isWatchingOperation = true)
     }
 
     override fun viewWillDisappear() {
@@ -395,7 +395,6 @@ class FuturesOperationVC(
     private companion object {
         const val STATUS_TOP_MARGIN = 24
         const val BUTTON_BOTTOM_MARGIN = 16
-        const val POLL_INTERVAL_MS = 5_000L
         const val DATE_FORMAT = "MMM d, HH:mm"
     }
 }

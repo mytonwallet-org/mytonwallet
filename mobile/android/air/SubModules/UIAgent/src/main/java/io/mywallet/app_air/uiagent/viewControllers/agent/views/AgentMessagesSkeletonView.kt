@@ -31,14 +31,16 @@ import kotlin.math.roundToInt
  * text's lines between the sides' margins, as on iOS; only the user's questions keep their
  * bubbles. In the [Style.NEWS_POSTS] style, the News feed's posts stand in their place from the
  * top, as Threads shows its loading posts: an avatar, the headline's and the body's lines, a
- * picture in every other post, and Discuss under them.
+ * picture in every other post, and Discuss under them. In the [Style.PICTURE] style, a picture's
+ * square stands in its place while it loads, on [pictureCornerRadius] px corners.
  */
 internal class AgentMessagesSkeletonView(
     context: Context,
-    private val style: Style = Style.MESSAGES
+    private val style: Style = Style.MESSAGES,
+    private val pictureCornerRadius: Float = 0f
 ) : View(context),
     WThemedView {
-    enum class Style { MESSAGES, NEWS_POSTS }
+    enum class Style { MESSAGES, NEWS_POSTS, PICTURE }
     data class Placeholder(val frame: RectF, val isOutgoing: Boolean)
     private val placeholders = mutableListOf<Placeholder>()
 
@@ -193,6 +195,12 @@ internal class AgentMessagesSkeletonView(
         placeholders.clear()
         if (style == Style.NEWS_POSTS) {
             buildPosts(width, height)
+            return
+        }
+        if (style == Style.PICTURE) {
+            val frame = RectF(0f, 0f, width.toFloat(), height.toFloat())
+            shapes.addRoundRect(frame, pictureCornerRadius, pictureCornerRadius, Path.Direction.CW)
+            invalidate()
             return
         }
         val columnWidth = width - 2 * SIDE_INSET.dp

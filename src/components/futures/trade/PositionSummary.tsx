@@ -6,7 +6,7 @@ import type { PerpsCurrency } from '../../../global/types';
 import { isPerpsNumber } from '../../../global/helpers/perps';
 import { buildPerpsToken } from '../helpers/buildPerpsSections';
 import {
-  convertPerpsMoney, formatPerpsRoundedNumber, formatPositionLabel, getPerpsCurrencySymbol,
+  convertPerpsMoney, formatLeverageDirection, formatPerpsRoundedNumber, formatPositionLabel, getPerpsCurrencySymbol,
 } from '../helpers/formatPerps';
 
 import useLang from '../../../hooks/useLang';
@@ -20,8 +20,6 @@ interface OwnProps {
   /** The market icon goes above the amount, which then goes without its gray box */
   currency: PerpsCurrency;
   hasIcon?: boolean;
-  /** A line below names the position, so the label would repeat it */
-  isLabelHidden?: boolean;
   className?: string;
 }
 
@@ -30,7 +28,7 @@ interface OwnProps {
  * an edited one, or the profit or loss of a closed one
  */
 function PositionSummary({
-  quote, asset, currency, hasIcon, isLabelHidden, className,
+  quote, asset, currency, hasIcon, className,
 }: OwnProps) {
   const lang = useLang();
 
@@ -50,9 +48,11 @@ function PositionSummary({
       currency={getPerpsCurrencySymbol(currency)}
       formatAmount={formatAmount}
       token={token}
-      label={isLabelHidden ? undefined : formatPositionLabel(lang, asset?.symbol ?? '', quote.leverage, quote.side)}
+      badge={token ? formatLeverageDirection(lang, quote.leverage, quote.side) : undefined}
+      label={token ? undefined : formatPositionLabel(lang, asset?.symbol ?? '', quote.leverage, quote.side)}
       side={quote.side}
       withSign={isClose}
+      isToned={isClose && Boolean(token)}
       className={className}
     />
   );

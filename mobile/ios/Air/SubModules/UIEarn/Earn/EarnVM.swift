@@ -123,6 +123,15 @@ public final class EarnVM: WalletCoreData.EventsObserver {
                 }
             }
 
+        case .newSnapshotActivities(let accountId, let activities):
+            if accountId == self.currentAccountId {
+                // As from `newActivities`, which lists pending rows apart: a pending row is merged once it settles
+                let settledActivities = activities.filter { !getIsActivityPending($0) }
+                Task {
+                    await merger(newTransactions: settledActivities)
+                }
+            }
+
         default:
             break
         }

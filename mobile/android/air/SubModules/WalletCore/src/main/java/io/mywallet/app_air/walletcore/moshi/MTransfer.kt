@@ -31,7 +31,8 @@ data class MApiSubmitMultiTransferResult(
 data class MApiCheckTransactionDraftOptions(
     val accountId: String,
     val toAddress: String,
-    val amount: BigInteger,
+    /** Without an amount the SDK only estimates the fee and does not check the balance against it */
+    val amount: BigInteger?,
     val tokenAddress: String?,
     val stateInit: String?,
     val allowGasless: Boolean?,

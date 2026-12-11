@@ -21,6 +21,10 @@
   line-height: 1.333;
 }
 
+.chartTransition {
+  z-index: 1;
+}
+
 .slide {
   display: flex;
   flex-direction: column;
@@ -144,6 +148,8 @@
 }
 
 .timeRange {
+  // Keep the range buttons' layer below the chart's activity popup
+  isolation: isolate;
   align-self: center;
 
   // The ranges read along the plot, which is never mirrored

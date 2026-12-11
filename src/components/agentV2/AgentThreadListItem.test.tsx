@@ -3,7 +3,7 @@ import TeactDOM from '../../lib/teact/teact-dom';
 
 import type { AgentThreadListItemV2, AgentThreadSummaryV2 } from '../../api/agentV2/protocol/types';
 
-import { pause } from '../../util/schedulers';
+import { waitFor } from '../../util/schedulers';
 
 import AgentThreadListItem from './AgentThreadListItem';
 
@@ -45,7 +45,7 @@ describe('a chat with support in the chat list', () => {
     root.remove();
   });
 
-  async function renderRow(support?: AgentThreadSummaryV2['support'], thread?: Partial<AgentThreadSummaryV2>) {
+  function renderRow(support?: AgentThreadSummaryV2['support'], thread?: Partial<AgentThreadSummaryV2>) {
     const item = { ...ITEM, thread: { ...ITEM.thread, ...thread, support } };
     TeactDOM.render(
       <AgentThreadListItem
@@ -59,7 +59,6 @@ describe('a chat with support in the chat list', () => {
       />,
       root,
     );
-    await pause(20);
   }
 
   function getRow() {
@@ -68,8 +67,8 @@ describe('a chat with support in the chat list', () => {
 
   it.each(['waiting', 'operator', 'closed'] as const)(
     'goes by the support chat\'s name with the headset and no label: %s',
-    async (state) => {
-      await renderRow({ state });
+    (state) => {
+      renderRow({ state });
 
       expect(getRow().getAttribute('aria-label')!.startsWith('$agent_support_chat_title, Where is my transfer?, '))
         .toBe(true);
@@ -79,8 +78,8 @@ describe('a chat with support in the chat list', () => {
     },
   );
 
-  it('keeps a name the user gave the chat', async () => {
-    await renderRow({ state: 'operator' }, { title: 'My refund', hasCustomTitle: true });
+  it('keeps a name the user gave the chat', () => {
+    renderRow({ state: 'operator' }, { title: 'My refund', hasCustomTitle: true });
 
     expect(getRow().getAttribute('aria-label')!.startsWith('My refund, $agent_support_label, ')).toBe(true);
   });
@@ -88,19 +87,19 @@ describe('a chat with support in the chat list', () => {
   it('shows the online marker only while an operator is in the chat', async () => {
     const getDot = () => root.querySelector('.onlineDot');
 
-    await renderRow({ state: 'waiting' });
+    renderRow({ state: 'waiting' });
     expect(getDot()).toBeNull();
 
-    await renderRow({ state: 'operator' });
+    renderRow({ state: 'operator' });
     expect(getDot()).not.toBeNull();
 
-    await renderRow({ state: 'closed' });
-    await pause(250);
-    expect(getDot()).toBeNull();
+    renderRow({ state: 'closed' });
+    expect(getDot()).not.toBeNull();
+    expect(await waitFor(() => !getDot(), 10, 100)).toBe(true);
   });
 
-  it('keeps the chat\'s emoji and name without support', async () => {
-    await renderRow();
+  it('keeps the chat\'s emoji and name without support', () => {
+    renderRow();
 
     expect(getRow().getAttribute('aria-label')!.startsWith('Swap TON to USDT, ')).toBe(true);
     expect(getRow().textContent).toContain('💱');

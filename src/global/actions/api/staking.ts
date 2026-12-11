@@ -436,7 +436,6 @@ addActionHandler('submitStakingClaim', withEnclaveSessionRelease(async (global, 
   global = getGlobal();
 
   const stakingState = selectAccountStakingState(global, accountId) as ApiEthenaStakingState | ApiJettonStakingState;
-  const isEthenaStaking = stakingState.type === 'ethena';
 
   const result = await callApi(
     'submitStakingClaimOrUnlock',
@@ -458,7 +457,7 @@ addActionHandler('submitStakingClaim', withEnclaveSessionRelease(async (global, 
     });
   } else {
     global = updateCurrentStaking(global, {
-      state: isEthenaStaking ? StakingState.ClaimComplete : StakingState.None,
+      state: StakingState.ClaimComplete,
       mfaRequestHash: undefined,
     });
   }
@@ -505,10 +504,8 @@ addActionHandler('updateStakingMfaRequestStatus', async (global) => {
       break;
     }
     case StakingState.ClaimConfirmMfa: {
-      const isEthenaStaking = (stakingState as ApiEthenaStakingState | ApiJettonStakingState).type === 'ethena';
-
       global = updateCurrentStaking(global, {
-        state: isEthenaStaking ? StakingState.ClaimComplete : StakingState.None,
+        state: StakingState.ClaimComplete,
         mfaRequestHash: undefined,
       });
       break;

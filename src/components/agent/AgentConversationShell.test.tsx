@@ -136,6 +136,7 @@ interface RenderShellOptions {
   noComposer?: boolean;
   withoutComposer?: boolean;
   hasOlderMessages?: boolean;
+  olderMessagesCursor?: string;
   isLoadingOlderMessages?: boolean;
   historyMode?: 'continuous' | 'windowed';
   conversationSlot?: TeactNode;
@@ -3114,6 +3115,79 @@ describe('AgentConversationShell', () => {
     expect(geometry.scrollTop).toBe(700);
   });
 
+  it('opens a shared news post above the questions and returns to it on another link to the same chat', async () => {
+    const messages = buildMessages(10);
+    messages[0].isNewsPost = true;
+    messages[1].isOutgoing = true;
+    const save = jest.fn();
+    const loadOlderMessages = jest.fn();
+    const show = (
+      scrollToStartRequest?: number, olderMessagesCursor?: string, initial?: AgentConversationSession,
+    ) => renderShell({
+      messages: olderMessagesCursor ? messages.slice(1) : messages,
+      hasOlderMessages: Boolean(olderMessagesCursor),
+      olderMessagesCursor,
+      loadOlderMessages,
+      unreadMessageId: 7,
+      session: { save, scrollToStartRequest, initial },
+      renderMessage: (message) => (
+        <div key={message.id} data-agent-v2-message-id={message.id}>{message.text}</div>
+      ),
+    });
+    show(1, 'older');
+    const measureList = () => {
+      const element = root.querySelector('.custom-scroll') as HTMLDivElement;
+      const geometry = mockScrollGeometry(element, { scrollHeight: 3000, clientHeight: 500 });
+      mockMessageRects(geometry);
+      return geometry;
+    };
+    measureList();
+    await flushUi();
+    expect(loadOlderMessages).toHaveBeenCalledTimes(1);
+    // A failed page leaves the same cursor. The next layout must still find the post.
+    show(1, 'older');
+    await flushUi();
+    expect(loadOlderMessages).toHaveBeenCalledTimes(1);
+    switchLayout();
+    const saved = save.mock.calls.at(-1)![0];
+    TeactDOM.render(undefined, root);
+    await flushUi();
+    show(undefined, 'older', saved);
+    const geometry = measureList();
+    await flushUi();
+    expect(loadOlderMessages).toHaveBeenCalledTimes(2);
+    // A page of duplicates advances the cursor without adding any visible rows.
+    show(undefined, 'oldest');
+    await flushUi();
+    expect(loadOlderMessages).toHaveBeenCalledTimes(3);
+    show();
+    await flushUi();
+    expect(geometry.scrollTop).toBe(0);
+    expect(geometry.scrollPhase).toBe('mutate');
+
+    geometry.scrollTop = 800;
+    show();
+    await flushUi();
+    expect(geometry.scrollTop).toBe(800);
+    show(1);
+    await flushUi();
+    expect(geometry.scrollTop).toBe(0);
+    expect(geometry.scrollPhase).toBe('mutate');
+
+    // The reader takes over while another link is waiting for a page.
+    show(2, 'older');
+    await flushUi();
+    expect(loadOlderMessages).toHaveBeenCalledTimes(4);
+    root.querySelector('.custom-scroll')!.dispatchEvent(new WheelEvent('wheel'));
+    geometry.scrollTop = 640;
+    show(2, 'oldest');
+    await flushUi();
+    expect(loadOlderMessages).toHaveBeenCalledTimes(4);
+    show(2);
+    await flushUi();
+    expect(geometry.scrollTop).toBe(640);
+  });
+
   it('opens at the first unread message after a "New" line rather than at its end', async () => {
     const messages = buildMessages(10);
     renderShell({
@@ -3580,6 +3654,7 @@ describe('AgentConversationShell', () => {
     noComposer = false,
     withoutComposer = false,
     hasOlderMessages = false,
+    olderMessagesCursor,
     isLoadingOlderMessages = false,
     historyMode = 'windowed',
     conversationSlot,
@@ -3646,6 +3721,7 @@ describe('AgentConversationShell', () => {
           }}
           history={hasOlderMessages ? {
             hasOlderMessages,
+            olderMessagesCursor,
             isLoading: isLoadingOlderMessages,
             mode: historyMode,
             loadOlderMessages,
@@ -3837,11 +3913,13 @@ function mockScrollGeometry(
     scrollTop: 0,
     scrollHeight,
     positions: [] as number[],
+    scrollPhase: undefined as ReturnType<typeof getPhase> | undefined,
   };
 
   function setScrollTop(value: number) {
     geometry.scrollTop = Math.min(Math.max(value, 0), geometry.scrollHeight - clientHeight);
     geometry.positions.push(geometry.scrollTop);
+    geometry.scrollPhase = getPhase();
   }
 
   Object.defineProperties(element, {

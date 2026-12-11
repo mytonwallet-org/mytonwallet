@@ -1,6 +1,6 @@
 import type { ApiCurrencyRates, ApiTokenWithMaybePrice, ApiTokenWithPrice } from '../types';
 
-import { DEFAULT_RETRIES } from '../../config';
+import { DEFAULT_RETRIES, ETH_USDC_MAINNET } from '../../config';
 import { HOUR } from '../../util/dateFormat';
 import Deferred from '../../util/Deferred';
 import { buildTokenId } from '../../util/tokenId';
@@ -589,6 +589,37 @@ describe('backend token catalog and prices', () => {
     await sdk.fetchBackendTokens('en');
     expect(requestCount('/assets/catalog')).toBe(2 + DEFAULT_RETRIES);
     expect(requestCount('/assets')).toBe(0);
+  });
+
+  it('loads the catalog of a new swap policy again on the next call when its load failed', async () => {
+    replies['/assets/prices'].body = { ...replies['/assets/prices'].body as object, swapPolicyVersion: 'p1' };
+    await sdk.fetchBackendTokens('en');
+    replies['/assets/prices'].body = { ...replies['/assets/prices'].body as object, swapPolicyVersion: 'p2' };
+    replies['/assets/catalog'].error = new Error('Offline');
+    await sdk.fetchBackendTokens('en');
+    expect(requestCount('/assets/catalog')).toBe(1 + DEFAULT_RETRIES);
+
+    delete replies['/assets/catalog'].error;
+    await sdk.fetchBackendTokens('en');
+    expect(requestCount('/assets/catalog')).toBe(2 + DEFAULT_RETRIES);
+    await sdk.fetchBackendTokens('en');
+    expect(requestCount('/assets/catalog')).toBe(2 + DEFAULT_RETRIES);
+  });
+
+  it('sends the SDK entry price with catalog swap assets without changing their market price', async () => {
+    replies['/assets/prices'].body = {
+      catalogVersion: 'v1', prices: { [ETH_USDC_MAINNET.tokenId]: [0.999, 0] }, swapPolicyVersion: 'p1',
+    };
+    replies['/assets/catalog'].body = { version: 'v1', assets: [ETH_USDC_MAINNET] };
+    const onUpdate = jest.fn();
+    sdk.resumeTokenUpdates();
+
+    await sdk.updateTokensFromBackend(onUpdate);
+
+    expect(onUpdate).toHaveBeenCalledWith({
+      type: 'updateSwapTokens',
+      tokens: { [ETH_USDC_MAINNET.tokenId]: expect.objectContaining({ priceUsd: 0.999, priceUsdForTrade: 1 }) },
+    });
   });
 
   it.each([undefined, 'en'])('rejects a catalog failure without a cached ru catalog (cached language: %s)', async (

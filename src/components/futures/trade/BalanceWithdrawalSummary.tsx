@@ -1,28 +1,29 @@
 import React, { memo } from '../../../lib/teact/teact';
 
 import type { ApiPerpsBalanceWithdrawalQuote } from '../../../api/types';
+import type { PerpsCurrency } from '../../../global/types';
 
 import { ARBITRUM_USDC_MAINNET } from '../../../config';
+import { convertPerpsMoney, formatPerpsRoundedNumber, getPerpsCurrencySymbol } from '../helpers/formatPerps';
 
-import useLang from '../../../hooks/useLang';
+import useLastCallback from '../../../hooks/useLastCallback';
 
 import TradeSummary from './TradeSummary';
 
 interface OwnProps {
   withdrawal: ApiPerpsBalanceWithdrawalQuote;
-  isAuthorizing?: boolean;
+  currency: PerpsCurrency;
 }
 
-/** The USDC that a withdrawal from the Hyperliquid balance brings to the wallet */
-function BalanceWithdrawalSummary({ withdrawal, isAuthorizing }: OwnProps) {
-  const lang = useLang();
+function BalanceWithdrawalSummary({ withdrawal, currency }: OwnProps) {
+  const formatAmount = useLastCallback((amount: string) => formatPerpsRoundedNumber(amount, currency));
 
   return (
     <TradeSummary
-      amount={withdrawal.receiveAmount}
-      currency="$"
-      token={isAuthorizing ? ARBITRUM_USDC_MAINNET : undefined}
-      label={isAuthorizing ? lang('PerpsWithdrawalAuthorization') : undefined}
+      token={ARBITRUM_USDC_MAINNET}
+      amount={convertPerpsMoney(withdrawal.receiveAmount, currency)}
+      currency={getPerpsCurrencySymbol(currency)}
+      formatAmount={formatAmount}
     />
   );
 }

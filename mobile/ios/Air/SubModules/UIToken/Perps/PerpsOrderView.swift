@@ -30,7 +30,7 @@ final class PerpsOrderView: NativeTradeEntryView {
     init(state: PerpsOrderState, selectFunding: @escaping () -> Void, selectLeverage: @escaping () -> Void) {
         self.state = state
         let controls = NativeTradeInputControls(percentages: state.fractionPresets,
-            showsPositiveSign: state.data.editingPosition != nil, accessibilityPrefix: "futures_order",
+            keepsFractionsVisible: state.data.editingPosition != nil, accessibilityPrefix: "futures_order",
             onFraction: { [weak state] in state?.request(.fraction($0)) },
             onContinue: { [weak state] in state?.request(.review) })
         self.controls = controls
@@ -147,7 +147,7 @@ final class PerpsOrderView: NativeTradeEntryView {
         Self.setText(currentText, on: currentLabel, animated: animated)
         resetPresence.setContentVisible(state.hasPositionChanges, animated: animated)
         currentPresence.setContentVisible(state.hasPositionChanges, animated: animated)
-        let showsFractions = !showsFundingRequirement && data.status == .idle && (data.editingPosition != nil ? !state.hasPositionChanges : !data.input.hasAmount)
+        let showsOnlyFractions = data.editingPosition == nil && !showsFundingRequirement && data.status == .idle && !data.input.hasAmount
         if let requirement = data.fundingRequirement {
             showsUnavailableNotice = true
             unavailableNotice.update(.init(title: requirement.title, message: requirement.message, actionTitle: requirement.actionTitle), animated: animated)
@@ -163,7 +163,7 @@ final class PerpsOrderView: NativeTradeEntryView {
         unavailablePresence.setContentVisible(showsUnavailableNotice, animated: animated)
         controls.update(configuration: .init(title: .text(data.fundingRequirement?.buttonTitle ?? lang("Review")),
             isEnabled: state.canReview, showLoading: data.status == .loading && !showsFundingRequirement),
-            tintColor: AirTintColor, showsContinue: !showsFractions, fractionsEnabled: data.canUseFractions, animated: animated)
+            tintColor: AirTintColor, showsContinue: !showsOnlyFractions, fractionsEnabled: data.canUseFractions, animated: animated)
     }
 
     private static func setText(_ text: NSAttributedString, on label: UILabel, animated: Bool) {
@@ -192,7 +192,7 @@ final class PerpsOrderView: NativeTradeEntryView {
             ? max(showsFundingRequirement ? 78 : 0, unavailableNotice.sizeThatFits(CGSize(width: noticeWidth, height: .greatestFiniteMagnitude)).height) : 0
         let layout = NativeTradeLayout(size: bounds.size, bottomSafeArea: safeAreaInsets.bottom, navigationBarSpace: 64,
             feeHeight: metricsHeight, impactHeight: 0, hintHeight: noticeHeight,
-            amountSupplementHeight: currentPresence.showsContent ? 44 : 0)
+            amountSupplementHeight: currentPresence.showsContent ? 44 : 0, controlsRowHeight: controls.preferredHeight)
         let amount = layoutEntry(layout, amountTrailingInset: currentPresence.showsContent ? 44 : 0)
         placeInCard(resetPresence, CGRect(x: width - 48, y: amount.minY + (amount.height - 44) / 2, width: 44, height: 44))
         placeInCard(currentPresence, CGRect(x: 24, y: amount.maxY + 12, width: width - 48, height: 32))

@@ -97,8 +97,8 @@ open class NativeTradeEntryView: UIView {
         }
         scrollView.alwaysBounceVertical = layout.contentHeight > layout.scroll.height
         TradeMotion.place(controlsBackground, in: layout.controls)
-        TradeMotion.place(controls, in: CGRect(x: 24, y: 24, width: max(0, width - 48), height: 52))
-        TradeMotion.place(keypad, in: CGRect(x: 0, y: 88, width: width, height: layout.keypadHeight))
+        TradeMotion.place(controls, in: CGRect(x: 24, y: 24, width: max(0, width - 48), height: layout.controlsRowHeight))
+        TradeMotion.place(keypad, in: CGRect(x: 0, y: 24 + layout.controlsRowHeight + 12, width: width, height: layout.keypadHeight))
         amountField.maximumHeight = layout.maximumAmountHeight
         let amountWidth = max(1, width - 28 - amountTrailingInset)
         let fieldHeight = amountField.fittingHeight(forWidth: amountWidth)

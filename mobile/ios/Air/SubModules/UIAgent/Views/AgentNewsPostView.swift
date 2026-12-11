@@ -4,9 +4,10 @@ import UIComponents
 import WalletContext
 import WalletCore
 
-/// The post a news or digest discussion starts with, as Threads opens a post, without a bubble: the avatar of its topic
-/// and the time head it, and the headline, text and picture, or the digest's title and headlines, run under them as
-/// wide as the Agent's answers. The discussion hangs its follow-ups under it.
+/// The post a news or digest discussion starts with, without a bubble, as wide as the Agent's answers: a news item
+/// headed, as Telegram heads a channel's post, by the small avatar of its topic, "News" and the time, with the headline,
+/// text and picture under them, or the digest's box of headlines as the feed's view it was opened from shows it. The
+/// discussion hangs its follow-ups under it.
 final class AgentNewsPostView: UIView {
     struct Content: Equatable {
         let accessibilityIdentifier: String
@@ -19,17 +20,16 @@ final class AgentNewsPostView: UIView {
         /// What the menu's Sources lists
         let sources: [Source]
         let time: String
-        /// The thread of the news item's discussion, which colors the post's avatar, and the emoji the avatar shows; a
-        /// digest's avatar shows News's mark
+        /// The thread of the news item's discussion, which colors the post's avatar, and the emoji the avatar shows
         var threadId: String?
         var avatarEmoji: String?
-        /// A digest's top headlines, which the post lists as the digest's card does, and the line of the news it leaves out
+        /// A digest's top headlines, which the post lists as the digest's card does
         var digestHeadlines: [ApiAgentV2DigestHeadline] = []
-        var digestRemainder: String?
+        /// The feed's view the digest's discussion was opened from, whose look its post takes: its headlines alone in
+        /// the digests view; under its title in all news, as opened from elsewhere
+        var digestFeedView = ApiAgentV2NewsFeedView.all
         /// When the digest came, as the media viewer dates its headlines' pictures
         var digestDate = Date.distantPast
-        /// How many news the digest covers
-        var digestTotal = 0
 
         struct Source: Equatable {
             let name: String
@@ -63,17 +63,16 @@ final class AgentNewsPostView: UIView {
             self.time = time
         }
 
-        /// The post at the top of a digest discussion: its headlines listed as on its card
-        init(digest: ApiAgentV2ThreadDigestCard) {
+        /// The post at the top of a digest discussion: its headlines listed as on its card in `feedView`, the feed's
+        /// view the discussion was opened from
+        init(digest: ApiAgentV2ThreadDigestCard, feedView: ApiAgentV2NewsFeedView = .all) {
             accessibilityIdentifier = "AgentDigestPost-\(digest.id)"
             eventId = nil
             headline = lang("$agent_digest_title")
             body = nil
             digestHeadlines = digest.top
-            let remainder = digest.total - digest.top.count
-            digestRemainder = remainder > 0 ? L10n.agentDigestMoreCount(count: remainder) : nil
+            digestFeedView = feedView
             digestDate = AgentV2DateParser.date(digest.windowEnd)
-            digestTotal = digest.total
             imageURL = nil
             sourceURL = nil
             sources = []
@@ -100,12 +99,12 @@ final class AgentNewsPostView: UIView {
             AgentTextLinks.newsCopyText(headline: headline, body: body ?? digestText, sourceURL: sourceURL)
         }
 
-        /// What Share gives the share sheet: the headline and the news' short link in `locale`, the feed's language it
-        /// was shown in, or the app language's when it is unknown. A digest has no Share.
+        /// What Share gives the share sheet: only the news' short link in `locale`, the feed's language it was shown in,
+        /// or the app language's when it is unknown. A digest has no Share.
         func makeShareItems(locale: String?) -> [Any]? {
             guard let eventId else { return nil }
             let lang = AgentNewsFeedModel.getLocale(langCode: locale ?? LocalizationSupport.shared.langCode)
-            return [headline, ExplorerHelper.makeAgentNewsShareUrl(eventId: eventId, lang: lang)]
+            return [ExplorerHelper.makeAgentNewsShareUrl(eventId: eventId, lang: lang)]
         }
 
         /// The digest's headlines one per line
@@ -170,7 +169,7 @@ final class AgentNewsPostView: UIView {
     }
 
     /// The element VoiceOver reads as the post, with a digest's headlines, and its actions
-    var accessibilityContentElement: UIView { postView.contentStack }
+    var accessibilityContentElement: UIView { postView.accessibilityPostElement }
 
     /// The width the post has in a view `width` wide
     static func getPostWidth(forWidth width: CGFloat) -> CGFloat {
@@ -200,9 +199,8 @@ final class AgentNewsPostView: UIView {
             )
         } else {
             postView.configure(
-                digestTotal: content.digestTotal,
-                headlines: content.digestHeadlines,
-                remainder: content.digestRemainder,
+                digestHeadlines: content.digestHeadlines,
+                isInDigestsView: content.digestFeedView == .digests,
                 date: content.digestDate,
                 time: content.time
             )
@@ -214,16 +212,16 @@ final class AgentNewsPostView: UIView {
         updateAccessibilityActions()
     }
 
-    /// The post as VoiceOver reads it, a digest's headlines listed in it, once its body is drawn: a body with a table
-    /// or code waits for the post's width
+    /// The post as VoiceOver reads it, a digest by its title when it shows one and the news listed in it, once its body
+    /// is drawn: a body with a table or code waits for the post's width
     private func updateAccessibilityLabel() {
         guard let content else { return }
         accessibilityContentElement.accessibilityLabel = [
-            content.headline,
+            postView.title,
             postView.bodyText,
             content.digestHeadlines.map(\.headline).joined(separator: ", "),
-            content.digestRemainder,
-            content.time,
+            // A digest's post shows no time
+            content.eventId == nil ? nil : content.time,
         ].compactMap { $0?.nilIfEmpty }.joined(separator: ", ")
     }
 

@@ -10,6 +10,7 @@ import {
   signHyperliquidExchangeBuild,
   signHyperliquidExchangePayload,
   signHyperliquidWithdrawPermit,
+  signPerpsDepositCancel,
   submitPerpsCctpDepositTransfer,
 } from '../chains/evm/perps';
 import { fetchStoredAccount, fetchStoredChainAccount } from '../common/accounts';
@@ -20,6 +21,7 @@ import { fetchHyperliquidPositions, loadHyperliquidDexBooks } from '../common/hy
 import { PERPS_ACTIVITY_STATUS_POLL_INTERVAL_MS } from '../common/perps';
 import { swapGetHistoryItem } from '../common/swap';
 import { ApiServerError } from '../errors';
+import { setIsBackendTransportEnabled } from '../transport/config';
 import { getBackendAuthToken } from './other';
 import {
   estimatePerpsDepositFundingGasUsdc,
@@ -84,6 +86,7 @@ jest.mock('../chains/evm/perps', () => ({
   signHyperliquidExchangeBuild: jest.fn().mockResolvedValue({ r: '0x1', s: '0x2', v: 27 }),
   signHyperliquidExchangePayload: jest.fn().mockResolvedValue({}),
   signHyperliquidWithdrawPermit: jest.fn().mockResolvedValue({ r: '0x1', s: '0x2', v: 27 }),
+  signPerpsDepositCancel: jest.fn().mockResolvedValue('0xcancel'),
   submitPerpsCctpDepositTransfer: jest.fn(),
 }));
 
@@ -139,7 +142,7 @@ test('activity and position reads come from Hyperliquid and keep the request tim
   jest.mocked(loadHyperliquidDexBooks).mockResolvedValueOnce(dexBooks);
   jest.mocked(fetchHyperliquidPositions).mockResolvedValueOnce(positions as any);
   expect(await perpsGetActivities(request)).toEqual({ activitiesByChain: { hyperliquid: activities } });
-  expect(fetchHyperliquidActivities).toHaveBeenCalledWith('0x123', page);
+  expect(fetchHyperliquidActivities).toHaveBeenCalledWith('0x123', page, undefined);
   expect(await perpsGetPositions({ addressByChain: { hyperliquid: '0x123' } })).toEqual({
     positionsByChain: { hyperliquid: positions },
   });
@@ -412,6 +415,113 @@ test('open validates and signs the build before starting execution, then deposit
     expect.objectContaining(JOURNAL),
     expect.anything(),
   );
+});
+
+describe('the report of a deposit transfer', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  function mockAttachTxAnswers(...answers: (Error | undefined)[]) {
+    let attempts = 0;
+    jest.mocked(callBackendPost).mockImplementation((url) => {
+      if (url !== '/perps/position/attachTx') return Promise.resolve(url.endsWith('/build') ? build : trade);
+
+      const error = answers[attempts++];
+      return error ? Promise.reject(error) : Promise.resolve({ ...JOURNAL, address: request.address, context: {} });
+    });
+
+    return () => attempts;
+  }
+
+  test('is sent again until the backend records it', async () => {
+    const getAttempts = mockAttachTxAnswers(new Error('Failed to fetch'), new ApiServerError('HTTP Error 502', 502));
+
+    await executePerpsOpenPosition('1-mainnet', 'token', request, {});
+    await jest.advanceTimersByTimeAsync(60_000);
+
+    expect(getAttempts()).toBe(3);
+    expect(callBackendPost).toHaveBeenLastCalledWith('/perps/position/attachTx', {
+      chain: 'hyperliquid', address: request.address, ...JOURNAL, depositTxHash: '0xdeposit',
+    });
+  });
+
+  test('is not sent again once the backend refuses the request', async () => {
+    const getAttempts = mockAttachTxAnswers(new ApiServerError('Unknown perps positionId for address', 400));
+
+    await executePerpsOpenPosition('1-mainnet', 'token', request, {});
+    await jest.advanceTimersByTimeAsync(60_000);
+
+    expect(getAttempts()).toBe(1);
+  });
+});
+
+describe('a deposit the wallet could not send', () => {
+  const CANCEL = { chain: 'hyperliquid', address: request.address, ...JOURNAL };
+
+  function mockCancelAnswer(answer: Promise<unknown>) {
+    jest.mocked(callBackendPost).mockImplementation((url) => (url === '/perps/position/cancel'
+      ? answer
+      : Promise.resolve(url.endsWith('/build') ? build : trade)));
+  }
+
+  async function isSettled(promise: Promise<unknown>) {
+    let settled = false;
+    void promise.then(() => {
+      settled = true;
+    });
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    return settled;
+  }
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  test('stops the attempt that execute queued before the error reaches the user', async () => {
+    const error = EvmSmartAccountError.UserOperationMismatch;
+    const cancel = deferred<unknown>();
+    mockCancelAnswer(cancel.promise);
+    jest.mocked(submitPerpsCctpDepositTransfer).mockResolvedValueOnce({ error });
+
+    const result = executePerpsOpenPosition('1-mainnet', 'token', request, {});
+
+    expect(await isSettled(result)).toBe(false);
+    expect(signPerpsDepositCancel).toHaveBeenCalledWith(signer, JOURNAL.activityId);
+    expect(callBackendPost).toHaveBeenCalledWith('/perps/position/cancel', { ...CANCEL, error, signature: '0xcancel' });
+    expect(callBackendPost).not.toHaveBeenCalledWith('/perps/position/attachTx', expect.anything());
+
+    cancel.resolve({ activityStatus: 'failed' });
+    expect(await result).toEqual({ error });
+  });
+
+  test('returns the error after 10 seconds when the backend does not take the report', async () => {
+    jest.useFakeTimers();
+    const error = EvmSmartAccountError.UserOperationMismatch;
+    mockCancelAnswer(new Promise(() => undefined));
+    jest.mocked(submitPerpsCctpDepositTransfer).mockResolvedValueOnce({ error });
+
+    const result = executePerpsOpenPosition('1-mainnet', 'token', request, {});
+    await jest.advanceTimersByTimeAsync(9_999);
+    expect(await isSettled(result)).toBe(false);
+
+    await jest.advanceTimersByTimeAsync(1);
+    expect(await result).toEqual({ error });
+  });
+
+  test('leaves an operation the bundler still holds to wait for its credit', async () => {
+    mockCancelAnswer(Promise.resolve({ activityStatus: 'failed' }));
+    const error = EvmSmartAccountError.UserOperationPending;
+    jest.mocked(submitPerpsCctpDepositTransfer).mockResolvedValueOnce({ error });
+
+    await executePerpsOpenPosition('1-mainnet', 'token', request, {});
+
+    expect(callBackendPost).not.toHaveBeenCalledWith('/perps/position/cancel', expect.anything());
+  });
 });
 
 test.each([
@@ -1397,6 +1507,35 @@ describe('a Near Intents deposit', () => {
     jest.mocked(checkTransactionDraft).mockResolvedValue({} as any);
     jest.mocked(submitTransfer).mockResolvedValue({ activityId: '0xdeposit:0:local' });
     jest.mocked(swapGetHistoryItem).mockResolvedValue(swapItem as any);
+    // The cases below are of a wallet without the backend transport, but the last one
+    setIsBackendTransportEnabled(false);
+  });
+
+  afterEach(() => {
+    setIsBackendTransportEnabled(true);
+  });
+
+  test('that the wallet could not send stops the attempt that execute queued', async () => {
+    mockBackend();
+    jest.mocked(submitTransfer).mockResolvedValueOnce({ error: 'InsufficientBalance' });
+
+    expect(await executePerpsOpenFromNearIntents('1-mainnet', 'token', nearRequest, origin, {}))
+      .toEqual({ error: 'InsufficientBalance' });
+    await settleDepositReport();
+
+    expect(callBackendPost).toHaveBeenCalledWith('/perps/position/cancel', {
+      chain: 'hyperliquid', address: request.address, ...JOURNAL, error: 'InsufficientBalance', signature: '0xcancel',
+    });
+  });
+
+  test('awaiting its second factor leaves the attempt to wait for the credit', async () => {
+    mockBackend();
+    jest.mocked(submitTransfer).mockResolvedValueOnce({ mfaRequestHash: 'mfa-request' });
+
+    await executePerpsOpenFromNearIntents('1-mainnet', 'token', nearRequest, origin, {});
+    await settleDepositReport();
+
+    expect(callBackendPost).not.toHaveBeenCalledWith('/perps/position/cancel', expect.anything());
   });
 
   test('is built under the TON wallet that owns the swap history, with its proof', async () => {
@@ -1444,6 +1583,25 @@ describe('a Near Intents deposit', () => {
         ...swapItem, id: '4242::backend-swap', kind: 'swap', status: 'pendingTrusted', hashes: ['0xdeposit'],
       }],
     });
+  });
+
+  test('on the backend transport names the exchange alone and hands the platform no swap', async () => {
+    setIsBackendTransportEnabled(true);
+    mockBackend();
+
+    await executePerpsOpenFromNearIntents('1-mainnet', 'token', nearRequest, origin, {});
+    await settleDepositReport();
+
+    // The perps row of the deposit follows it there, and the transport never sends the swap a transfer would await
+    expect(submitTransfer).toHaveBeenCalledWith('ethereum', expect.objectContaining({
+      activityType: 'perps_deposit',
+      activityExtra: { perpsDeposit: { swapId: 'a16d2003', depositAddress: '0xDepositAddress' } },
+    }));
+    expect(callBackendPost).toHaveBeenCalledWith('/perps/position/attachTx', expect.objectContaining({
+      ...JOURNAL, depositTxHash: '0xdeposit',
+    }));
+    expect(swapGetHistoryItem).not.toHaveBeenCalled();
+    expect(onUpdate).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'newActivities' }));
   });
 
   test('of an account without a TON wallet is built without a history owner and shows no swap', async () => {

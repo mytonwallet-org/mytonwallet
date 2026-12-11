@@ -67,6 +67,7 @@ final class TokenExpandableChartView: UIView {
     private var price: Double?
     private var percentChange24h: Double?
     private var baseCurrency: MBaseCurrency = .USD
+    private var priceTitle: String?
     private var displayedPeriod: ApiPriceHistoryPeriod? = nil
     private var historyData: [[Double]]? = nil
     private var backfill: ApiPriceHistoryBackfill? = nil
@@ -195,6 +196,7 @@ final class TokenExpandableChartView: UIView {
         self.price = price
         self.percentChange24h = percentChange24h
         self.baseCurrency = baseCurrency
+        self.priceTitle = priceTitle
         self.historyData = historyData
         self.backfill = backfill
         self.isHistoryRestored = isHistoryRestored
@@ -205,7 +207,6 @@ final class TokenExpandableChartView: UIView {
         priceShine.setActive(isValueStale && price != nil, animated: !isFirstConfiguration)
         tokenIconView.config(with: token, isStaking: false, isWalletView: false, shouldShowChain: false)
         tokenIconView.alpha = showsTokenIcon ? 1 : 0
-        priceTitleLabel.text = priceTitle ?? lang("Price")
         priceLeadingConstraint.constant = showsTokenIcon ? 66 : 16
         if isHistoryRestored {
             lastSelection = nil
@@ -626,6 +627,8 @@ final class TokenExpandableChartView: UIView {
     // MARK: - Data mehods
 
     private func fillLabels() {
+        let title = priceTitle ?? lang("Price")
+        priceTitleLabel.text = title
         guard let tokenPrice = price else {
             // TODO: No price available message
             priceValueLabel.text = nil
@@ -641,11 +644,11 @@ final class TokenExpandableChartView: UIView {
             ])
             priceValueLabel.attributedText = attr
 
-            var selectionCaption = chartAxisDateFormatter.string(from: Date(timeIntervalSince1970: lastSelection.point.timestamp))
             if let backfill, lastSelection.point.timestamp < launchTimestamp(historyData: historyData) {
-                selectionCaption += " · " + L10n.underlyingStock(symbol: backfill.symbol)
+                priceTitleLabel.text = title + " · " + L10n.underlyingStock(symbol: backfill.symbol)
             }
-            let percent = NSAttributedString(string: selectionCaption, attributes: [
+            let selectionDate = chartAxisDateFormatter.string(from: Date(timeIntervalSince1970: lastSelection.point.timestamp))
+            let percent = NSAttributedString(string: selectionDate, attributes: [
                 .font: WTypography.uiFont(.supporting, content: .technical),
                 .foregroundColor: UIColor.air.secondaryLabel
             ])

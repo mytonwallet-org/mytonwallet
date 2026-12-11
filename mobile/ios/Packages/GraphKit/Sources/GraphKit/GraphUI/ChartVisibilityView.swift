@@ -122,11 +122,12 @@ private final class ChartVisibilityScrollView: UIScrollView {
     override func touchesShouldCancel(in view: UIView) -> Bool { true }
 }
 
-class ChartVisibilityView: UIView {
+/// The toggles under a chart that show and hide its lines, one per line in its color
+public class ChartVisibilityView: UIView {
     private let scrollView = ChartVisibilityScrollView()
     private var needsLeadingEdgeScroll = false
 
-    override init(frame: CGRect) {
+    public override init(frame: CGRect) {
         super.init(frame: frame)
         scrollView.isScrollEnabled = false
         scrollView.delaysContentTouches = false
@@ -141,7 +142,7 @@ class ChartVisibilityView: UIView {
     }
 
     /// Nil wraps every item onto as many rows as it takes
-    var maximumRowCount: Int? {
+    public var maximumRowCount: Int? {
         didSet {
             scrollView.isScrollEnabled = maximumRowCount != nil
             invalidateIntrinsicContentSize()
@@ -149,11 +150,12 @@ class ChartVisibilityView: UIView {
         }
     }
 
-    var isScrollable: Bool {
+    public var isScrollable: Bool {
         scrollView.isScrollEnabled && scrollView.contentSize.width > bounds.width
     }
 
-    var items: [ChartVisibilityItem] = [] {
+    /// Setting them shows every line again
+    public var items: [ChartVisibilityItem] = [] {
         didSet {
             if items.map(\.title) != oldValue.map(\.title) {
                 needsLeadingEdgeScroll = true
@@ -205,7 +207,7 @@ class ChartVisibilityView: UIView {
         }
     }
     
-    private(set) var selectedItems: [Bool] = []
+    public private(set) var selectedItems: [Bool] = []
     var isExpanded: Bool = true {
         didSet {
             invalidateIntrinsicContentSize()
@@ -215,14 +217,14 @@ class ChartVisibilityView: UIView {
 
     private var selectionViews: [ChartVisibilityItemView] = []
         
-    var selectionCallbackClosure: (([Bool]) -> Void)?
+    public var selectionCallbackClosure: (([Bool]) -> Void)?
 
     func setItemSelected(_ selected: Bool, at index: Int, animated: Bool) {
         self.selectedItems[index] = selected
         self.selectionViews[index].setChecked(isChecked: selected, animated: animated)
     }
     
-    func setItemsSelection(_ selection: [Bool]) {
+    public func setItemsSelection(_ selection: [Bool]) {
         assert(selection.count == items.count)
         self.selectedItems = selection
         for (index, selected) in self.selectedItems.enumerated() {
@@ -234,7 +236,7 @@ class ChartVisibilityView: UIView {
         selectionCallbackClosure?(selectedItems)
     }
     
-    override func layoutSubviews() {
+    public override func layoutSubviews() {
         super.layoutSubviews()
         
         updateFrames()
@@ -262,7 +264,7 @@ class ChartVisibilityView: UIView {
         }
     }
 
-    override var intrinsicContentSize: CGSize {
+    public override var intrinsicContentSize: CGSize {
         guard isExpanded else {
             var size = self.bounds.size
             size.height = 0
@@ -276,7 +278,7 @@ class ChartVisibilityView: UIView {
 }
 
 extension ChartVisibilityView: ChartThemeContainer {
-    func apply(theme: ChartTheme, strings: ChartStrings, animated: Bool) {
+    public func apply(theme: ChartTheme, strings: ChartStrings, animated: Bool) {
         UIView.perform(animated: animated) {
             self.backgroundColor = theme.chartBackgroundColor
         }

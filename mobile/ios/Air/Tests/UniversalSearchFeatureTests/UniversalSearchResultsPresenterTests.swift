@@ -413,7 +413,41 @@ struct UniversalSearchResultsPresenterTests {
         }
 
         #expect(result.amount == "FRAG")
+        #expect(!result.isAmountSensitive)
         #expect(result.balanceValue == nil)
+    }
+
+    @Test
+    func `held token marks its amount as the user's own`() throws {
+        let token = ApiToken(
+            tokenId: "ton-held-test",
+            name: "Held",
+            symbol: "HELD",
+            decimals: 9,
+            chain: .ton
+        )
+        let document = WalletCoreTokenSearchDocuments.document(token: token)
+        let presenter = UniversalSearchResultsPresenter(
+            tokenResolver: { _, tokenId in tokenId == token.tokenId ? token : nil },
+            tokenBalanceResolver: { _, tokenId in
+                tokenId == token.tokenId
+                    ? MTokenBalance(tokenId: token.tokenId, balance: 2_500_000_000, isStaking: false)
+                    : nil
+            }
+        )
+
+        let presentation = presenter.presentation(
+            for: rankedSnapshot(query: token.symbol, documents: [document]),
+            context: context
+        )
+        let item = try #require(presentation.sections.flatMap(\.items).first { $0.id == document.id.rawValue })
+        guard case .token(let result) = item.content else {
+            Issue.record("Expected a token result")
+            return
+        }
+
+        #expect(result.amount != token.symbol)
+        #expect(result.isAmountSensitive)
     }
 
     @Test(arguments: [

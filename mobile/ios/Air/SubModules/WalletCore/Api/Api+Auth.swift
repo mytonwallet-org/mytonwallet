@@ -47,8 +47,10 @@ extension Api {
     }
     
     /// - Important: Do not call this methods directly, use **AccountStore** instead
-    internal static func removeAccount(accountId: String, nextAccountId: String, newestActivityTimestamps: ApiActivityTimestamps?) async throws {
-        try await bridge.callApiVoid("removeAccount", accountId, nextAccountId, newestActivityTimestamps)
+    internal static func removeAccount(
+        accountId: String, nextAccountId: String, newestActivityTimestamps: ApiActivityTimestamps?, onlySwitchIfActive: Bool
+    ) async throws {
+        try await bridge.callApiVoid("removeAccount", accountId, nextAccountId, newestActivityTimestamps, onlySwitchIfActive)
     }
 
     internal static func repairInvalidBip39TonAuthTokens() async throws {

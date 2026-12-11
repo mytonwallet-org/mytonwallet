@@ -85,18 +85,17 @@ struct PerpsPositionEditStateTests {
         #expect(!openState.update(data: fixture()))
     }
 
-    @Test func `signed adjustments ask the SDK for a share of the current collateral at the current leverage`() {
+    @Test func `signed adjustments compound on the entered amount at the current leverage`() {
         var data = fixture()
-        data.input.amount = .init(text: "125.2")
+        data.input.amount = .init(text: "37.41")
         var requests: [PerpsOrderRequest] = []
         let state = PerpsOrderState(data: data) { requests.append($0) }
         state.request(.leverageChanged)
         state.request(.fraction(100))
         #expect(requests.isEmpty)
-        for value in [-25, -5, 5, 25] { state.request(.fraction(value)) }
-        #expect(requests.map(\.input.fraction) == [-25, -5, 5, 25])
-        // The fill rounds the exact collateral changed by the percentage to cents.
-        #expect(requests.map(\.input.amount.text) == ["75.16", "95.2", "105.22", "125.27"])
+        for value in [25, 25, -5, -25] { state.request(.fraction(value)) }
+        #expect(requests.allSatisfy { $0.input.intent == .amount })
+        #expect(requests.map(\.input.amount.text) == ["46.76", "58.45", "55.53", "41.65"])
         #expect(requests.allSatisfy { $0.input.leverage == 10 && $0.positionID == "position-1" })
     }
 
@@ -107,15 +106,15 @@ struct PerpsPositionEditStateTests {
         var requests: [PerpsOrderRequest] = []
         let state = PerpsOrderState(data: data) { requests.append($0) }
         state.request(.review)
-        state.request(.fraction(25))
         #expect(requests.isEmpty)
         state.request(.fraction(-25))
         let reduction = try #require(requests.last)
-        #expect(reduction.input.fraction == -25)
+        #expect(reduction.input.amount.text == "93.9")
+        #expect(reduction.input.fraction == nil)
         #expect(reduction.positionID == "position-1")
         #expect(!state.canReview)
         var response = fixture(change: .reduce)
-        response.input.amount = .init(text: "75.15")
+        response.input = reduction.input
         #expect(state.update(data: response, for: reduction))
         #expect(state.data.fundingRequirement == nil)
         #expect(state.canReview)

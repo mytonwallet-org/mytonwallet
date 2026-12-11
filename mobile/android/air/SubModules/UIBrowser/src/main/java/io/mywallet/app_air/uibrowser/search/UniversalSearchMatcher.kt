@@ -18,6 +18,8 @@ data class SearchMatch(
     val kind: SearchMatchKind,
     val fieldKind: SearchFieldKind,
     val matchedTermCount: Int,
+    /** The query terms matched by a whole word or its start, not inside a word or by a typo. */
+    val wordMatchedTermCount: Int,
     val totalTermCount: Int,
     val usedTransliteration: Boolean,
     val matchedValue: String
@@ -126,7 +128,7 @@ class UniversalSearchMatcher(
         val preparedFields = indexedDocument.fields
 
         bestExactIdentifier(preparedFields, query)?.let {
-            return it.toSearchMatch(query.termCount, query.termCount)
+            return it.toSearchMatch(query.termCount, query.termCount, query.termCount)
         }
 
         if (query.requiresExactIdentifierMatch) return null
@@ -137,7 +139,7 @@ class UniversalSearchMatcher(
         }
 
         bestPhraseMatch(preparedFields, query)?.let {
-            return it.toSearchMatch(query.termCount, query.termCount)
+            return it.toSearchMatch(query.termCount, query.termCount, query.termCount)
         }
 
         val termMatches = query.normalizedText.terms.mapNotNull { term ->
@@ -145,7 +147,9 @@ class UniversalSearchMatcher(
         }
         val strongest = termMatches.maxWithOrNull(MatchCandidate.COMPARATOR) ?: return null
 
-        return strongest.toSearchMatch(termMatches.size, query.termCount)
+        val wordMatchedTermCount =
+            termMatches.count { it.kind.weight >= SearchMatchKind.WORD_PREFIX.weight }
+        return strongest.toSearchMatch(termMatches.size, wordMatchedTermCount, query.termCount)
     }
 
     private fun bestExactIdentifier(
@@ -294,14 +298,16 @@ private class MatchCandidate(
     val usedTransliteration: Boolean,
     val matchedValue: String
 ) {
-    fun toSearchMatch(matchedTermCount: Int, totalTermCount: Int) = SearchMatch(
-        kind = kind,
-        fieldKind = fieldKind,
-        matchedTermCount = matchedTermCount,
-        totalTermCount = totalTermCount,
-        usedTransliteration = usedTransliteration,
-        matchedValue = matchedValue
-    )
+    fun toSearchMatch(matchedTermCount: Int, wordMatchedTermCount: Int, totalTermCount: Int) =
+        SearchMatch(
+            kind = kind,
+            fieldKind = fieldKind,
+            matchedTermCount = matchedTermCount,
+            wordMatchedTermCount = wordMatchedTermCount,
+            totalTermCount = totalTermCount,
+            usedTransliteration = usedTransliteration,
+            matchedValue = matchedValue
+        )
 
     companion object {
         // A direct spelling outranks a transliterated one; the value comparison only keeps the

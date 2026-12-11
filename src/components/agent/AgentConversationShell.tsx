@@ -296,6 +296,7 @@ export interface AgentConversationComposer {
 
 export interface AgentConversationHistory {
   hasOlderMessages: boolean;
+  olderMessagesCursor?: string;
   isLoading: boolean;
   mode: 'continuous' | 'windowed';
   loadOlderMessages: () => void | Promise<void>;
@@ -365,11 +366,14 @@ export interface AgentConversationSession {
    * is given or its first unread one
    */
   isPlaced?: boolean;
+  /** A layout switch interrupted a link's search for the news post. */
+  shouldScrollToStart?: boolean;
 }
 
 export interface AgentConversationSessionStore {
   /** What the chat kept when it was on screen last */
   initial?: AgentConversationSession;
+  scrollToStartRequest?: number;
   save: (session: AgentConversationSession) => void;
   /** The news feed keeps its place off screen and saves the anchor's stable news id for its next mount */
   shouldKeepPlaceOffScreen?: boolean;
@@ -499,6 +503,7 @@ function AgentConversationShell({
     onBack, onReportProblem, onRequestSupport, onCloseSupport, onScroll: onExternalScroll, onDelete,
   } = actions;
   const hasOlderMessages = history?.hasOlderMessages ?? false;
+  const olderMessagesCursor = history?.olderMessagesCursor;
   const isLoadingOlderMessages = history?.isLoading ?? false;
   const loadOlderMessages = history?.loadOlderMessages;
   const shouldUseContinuousHistory = history?.mode === 'continuous';
@@ -511,6 +516,15 @@ function AgentConversationShell({
   const bottomStickDependency = slots?.bottomStickDependency;
   // The session is read once: what the chat kept applies as it comes on screen again
   const initialSessionRef = useRef(session?.initial);
+  // A restored request precedes the first new link in this layout.
+  const scrollToStartRequest = session?.scrollToStartRequest ?? (initialSessionRef.current?.shouldScrollToStart
+    ? 0 : undefined);
+  const handledStartRequestRef = useRef<number>();
+  const requestedPageRef = useRef<{ request: number; cursor: string }>();
+  // Once the reader takes over, a page still in flight must not pull the list back to the post.
+  const cancelScrollToStart = useLastCallback(() => {
+    handledStartRequestRef.current = scrollToStartRequest;
+  });
   // Kept until the history shows whether the edited question is still there
   const pendingEditRef = useRef(session?.initial?.editedMessage);
   const [getInputValue, setInputValue] = useSignal(initialSessionRef.current?.draft ?? '');
@@ -571,6 +585,8 @@ function AgentConversationShell({
   const rootRef = useRef<HTMLDivElement>();
   // A chat that opens again where it was left starts away from its end, so nothing holds the list there
   const isAtBottomRef = useRef(!initialSessionRef.current?.scrollAnchor);
+  // The list stands at its top, where a discussion that holds only its post opens
+  const isAtTopRef = useRef(true);
   // Where the list last scrolled itself to its end
   const ownEndScrollTopRef = useRef<number>();
   // The scroll button asked for the latest messages while they were out of the rendered window
@@ -784,6 +800,7 @@ function AgentConversationShell({
 
   // `isQuestionShown` pins the last question, already in the list, rather than waiting for one to come
   const requestLiveTail = useLastCallback((followupId?: string, isQuestionShown = false) => {
+    if (!isQuestionShown) cancelScrollToStart();
     if (noLiveTail) {
       // The reserve of a question pinned before goes with it, so that it leaves no empty space under the new message
       resetLiveTail();
@@ -902,6 +919,7 @@ function AgentConversationShell({
     const isOwnEndScroll = ownEndScrollTopRef.current !== undefined
       && Math.abs(element.scrollTop - ownEndScrollTopRef.current) < 1;
     isAtBottomRef.current = isOwnEndScroll || distanceToBottom < SCROLL_FLICKER_THRESHOLD;
+    isAtTopRef.current = element.scrollTop < SCROLL_FLICKER_THRESHOLD;
     // As on mobile, the list is scrolled up once its last row is out of sight, rather than the reserve under the rows.
     // While older history is rendered, the latest rows are beyond it.
     const isLastRowHidden = !isViewportAtEnd
@@ -967,11 +985,12 @@ function AgentConversationShell({
     updateScrollPosition(element);
   });
 
-  const scrollToBottom = useLastCallback(() => {
+  // A discussion that holds only its post keeps it where it landed, unless `force` scrolls its end, where its follow-ups
+  // come, above the composer, which moves the post up only as far as they need
+  const scrollToBottom = useLastCallback((force = false) => {
     requestMeasure(() => {
       const element = messagesRef.current;
-      // A discussion that holds only its post keeps it where it landed
-      if (!element || isShowingOnlyNewsPostRef.current) return;
+      if (!element || (isShowingOnlyNewsPostRef.current && !force)) return;
 
       element.scrollTo({ top: element.scrollHeight, behavior: 'instant' });
       ownEndScrollTopRef.current = element.scrollTop;
@@ -1010,14 +1029,28 @@ function AgentConversationShell({
   }, [animateToBottom, isActive, isViewportAtEnd, scrollToBottom]);
 
   useLayoutEffect(() => {
-    if (!hasMessageList || !isActive || !isInitialLoadComplete || isReadyToShow) return;
+    const isStartPending = scrollToStartRequest !== undefined
+      && handledStartRequestRef.current !== scrollToStartRequest;
+    if (!hasMessageList || !isActive || !isInitialLoadComplete || (isReadyToShow && !isStartPending)) return;
+
+    // A failed page can show the replies already loaded, but the link still waits for the post.
+    if (isStartPending && olderMessagesCursor) {
+      if (isLoadingOlderMessages) return;
+      const page = requestedPageRef.current;
+      if (page?.request !== scrollToStartRequest || page.cursor !== olderMessagesCursor) {
+        requestedPageRef.current = { request: scrollToStartRequest, cursor: olderMessagesCursor };
+        void loadOlderMessages?.();
+        return;
+      }
+      if (isReadyToShow) return;
+    }
+    const shouldShowStart = isStartPending && !olderMessagesCursor;
 
     // A list that opens at a message is not held at its end. The rendered messages make way for that message when it
     // lies beyond them.
     const scrollAnchor = initialSessionRef.current?.scrollAnchor;
-    const openingMessageId = scrollAnchor
-      ? getScrollAnchorMessage(scrollAnchor, messages)?.id
-      : getOpeningMessageId();
+    const openingMessageId = shouldShowStart ? messages[0]?.id
+      : scrollAnchor ? getScrollAnchorMessage(scrollAnchor, messages)?.id : getOpeningMessageId();
     if (openingMessageId !== undefined) {
       isAtBottomRef.current = false;
       if (viewportIds && !viewportIds.includes(String(openingMessageId))) {
@@ -1028,15 +1061,24 @@ function AgentConversationShell({
 
     requestForcedReflow(() => {
       const element = messagesRef.current;
-      if (element) scrollToInitialPosition(element);
+      if (element && !shouldShowStart) scrollToInitialPosition(element);
 
       // The messages that land on screen come in out of the placeholder, as Telegram's history does
       const revealLayer = historyRevealLayerRef.current;
-      const historyReveal = element && revealLayer && hasHistoryPlaceholder && shouldAnimate
+      const historyReveal = !isReadyToShow && element && revealLayer && hasHistoryPlaceholder && shouldAnimate
         ? measureHistoryReveal(element, revealLayer)
         : undefined;
 
       return () => {
+        if (element && shouldShowStart) {
+          handledStartRequestRef.current = scrollToStartRequest;
+          resetLiveTail();
+          ownEndScrollTopRef.current = undefined;
+          element.scrollTo({ top: 0, behavior: 'instant' });
+          requestScrolledUpUpdate();
+        }
+        if (isReadyToShow) return;
+
         // The messages come on screen in the frame the placeholders give way to them
         if (element) removeExtraClass(element, styles.hidden);
         if (historyReveal) historyRevealEndRef.current = startHistoryReveal(historyReveal, revealLayer!);
@@ -1045,7 +1087,8 @@ function AgentConversationShell({
     });
   }, [
     getMore, getOpeningMessageId, hasHistoryPlaceholder, hasMessageList, isActive, isInitialLoadComplete, isReadyToShow,
-    markReadyToShow, messages, scrollToInitialPosition, shouldAnimate, viewportIds,
+    isLoadingOlderMessages, loadOlderMessages, markReadyToShow, messages, olderMessagesCursor, requestScrolledUpUpdate,
+    resetLiveTail, scrollToInitialPosition, scrollToStartRequest, shouldAnimate, viewportIds,
   ]);
 
   useEffect(() => {
@@ -1055,6 +1098,7 @@ function AgentConversationShell({
 
   useEffect(() => {
     if (!isActive || !isInitialLoadComplete || !hasOlderMessages || isLoadingOlderMessages) return;
+    if (scrollToStartRequest !== handledStartRequestRef.current) return;
 
     requestMeasure(() => {
       const element = messagesRef.current;
@@ -1063,7 +1107,10 @@ function AgentConversationShell({
         getMore?.({ direction: LoadMoreDirection.Forwards });
       }
     });
-  }, [allIds.length, getMore, hasOlderMessages, isActive, isInitialLoadComplete, isLoadingOlderMessages]);
+  }, [
+    allIds.length, getMore, hasOlderMessages, isActive, isInitialLoadComplete, isLoadingOlderMessages,
+    scrollToStartRequest,
+  ]);
 
   // The list takes its background back once the bubbles growing under it have taken over too
   const handlePlaceholderClosed = useLastCallback(() => {
@@ -1073,6 +1120,11 @@ function AgentConversationShell({
   const handleRevealFrame = useLastCallback(() => {
     const element = messagesRef.current;
     if (!element) return;
+
+    if (isShowingOnlyNewsPost) {
+      scrollToBottom(true);
+      return;
+    }
 
     if (!isFollowSuppressedRef.current) {
       // The answer grows while the list scrolls, so the running animation aims at the new bottom
@@ -1166,9 +1218,12 @@ function AgentConversationShell({
     wakeWaitingRowMoves();
   });
 
-  // A discussion that holds only its post keeps it where it landed as its follow-ups come in
+  // A discussion that holds only its post keeps it where it landed as its follow-ups come in, unless they would come
+  // under the composer: then the list goes up only as far as they need, while the user leaves it at its top or end
   const followTextReveal = useScrollToBottomOnReveal(
-    () => !isShowingOnlyNewsPost && (isAtBottomRef.current || isFollowSuppressedRef.current),
+    () => (isShowingOnlyNewsPost
+      ? isAtTopRef.current || isAtBottomRef.current
+      : isAtBottomRef.current || isFollowSuppressedRef.current),
     handleRevealFrame,
   );
 
@@ -1179,6 +1234,7 @@ function AgentConversationShell({
   });
 
   const handleScrollToBottomClick = useLastCallback(() => {
+    cancelScrollToStart();
     isAtBottomRef.current = true;
     isFollowSuppressedRef.current = false;
     setIsScrolledUp(false);
@@ -1728,6 +1784,7 @@ function AgentConversationShell({
     if (!element) return undefined;
 
     function handleUserScroll() {
+      cancelScrollToStart();
       ownEndScrollTopRef.current = undefined;
       isFollowSuppressedRef.current = false;
       cancelSnapToBottom();
@@ -1762,7 +1819,7 @@ function AgentConversationShell({
       element.removeEventListener('touchmove', handleUserScroll);
       element.removeEventListener('pointerdown', handlePointerDown);
     };
-  }, [cancelSnapToBottom, hasMessageList]);
+  }, [cancelScrollToStart, cancelSnapToBottom, hasMessageList]);
 
   // An edit begun while the chat was free waits for an answer started since and the questions queued, with its send
   // dimmed, as on iOS
@@ -1805,8 +1862,9 @@ function AgentConversationShell({
     // as a fresh send is.
     if (!isQueueing || !canStop) {
       requestLiveTail();
-    } else if (sentSourceRef.current) {
-      waitForMessengerQuestion();
+    } else {
+      cancelScrollToStart();
+      if (sentSourceRef.current) waitForMessengerQuestion();
     }
     onSendMessage!(text, messageId);
   });
@@ -1864,7 +1922,10 @@ function AgentConversationShell({
   // The focus and the scroll position as the app switched layouts or the list went off screen, which later saves of the
   // draft carry along
   const switchedLayoutRef = useRef<
-    Pick<AgentConversationSession, 'isInputFocused' | 'isQuestionPinned' | 'scrollAnchor' | 'isPlaced'>
+    Pick<
+      AgentConversationSession,
+      'isInputFocused' | 'isQuestionPinned' | 'scrollAnchor' | 'isPlaced' | 'shouldScrollToStart'
+    >
   >();
   const buildSession = useLastCallback((): AgentConversationSession => ({
     draft: getInputValue(),
@@ -1929,6 +1990,7 @@ function AgentConversationShell({
         ? findScrollAnchor(element, messages, shouldKeepPlaceOffScreen)
         : undefined,
       isPlaced: isReadyToShow || isInitiallyPlaced,
+      shouldScrollToStart: scrollToStartRequest !== handledStartRequestRef.current || undefined,
     };
     saveSession?.(buildSession());
   });

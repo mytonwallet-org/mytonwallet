@@ -484,13 +484,14 @@ import WalletContext
 
     public var hasVisibleContent: Bool {
         Self.shouldShowContent(
-            hasDisplayTabs: !tabsViewModel.displayTabs.isEmpty,
+            // Turning Collectibles Section off removes only the All tab, and the pinned collection tabs stay for when it is back on
+            hasCollectiblesTab: tabsViewModel.displayTabs.contains(.nfts),
             visibleNftCount: NftStore.getAccountShownNfts(accountId: accountIdProvider.accountId)?.count
         )
     }
 
-    static func shouldShowContent(hasDisplayTabs: Bool, visibleNftCount: Int?) -> Bool {
-        hasDisplayTabs && visibleNftCount != 0
+    static func shouldShowContent(hasCollectiblesTab: Bool, visibleNftCount: Int?) -> Bool {
+        hasCollectiblesTab && visibleNftCount != 0
     }
     
     private func onSegmentsReorder() {

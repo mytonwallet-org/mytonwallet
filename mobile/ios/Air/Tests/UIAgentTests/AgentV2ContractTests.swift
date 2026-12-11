@@ -620,10 +620,9 @@ final class AgentV2ContractTests: XCTestCase {
                 client.resumeThreadCreation()
                 preloader.setWalletReady(false)
             }
-            let controller = try await AgentEntryPoint.makeNewsChatViewController(
+            let chat = try await AgentEntryPoint.makeNewsChatViewController(
                 eventId: 307, client: feedClient, preloader: preloader
             )
-            let chat = try XCTUnwrap(controller as? AgentVC)
             let model = try chatModel(in: chat)
             XCTAssertEqual(model.news?.body, hasPreview ? item.body : nil)
             // The post of the discussion the item already has waits for its thread, which the user may have written in
@@ -882,6 +881,8 @@ final class AgentV2ContractTests: XCTestCase {
     @MainActor
     func testMessageLinkRoutesRespectTheRenderingPolicy() throws {
         let cases: [MessageLinkCase] = [
+            .init(link: "\(SELF_PROTOCOL)futures/edit/hyperliquid%3Ahl%3ABTC?account=current&session=71717171-7171-4171-8171-717171717171",
+                  policy: .agentV2Safe, isHandled: true, expected: ["futures"]),
             .init(link: "\(SELF_PROTOCOL)settings/appearance", policy: .agentV2Safe, isHandled: true, expected: ["deeplink"]),
             .init(link: "\(SELF_PROTOCOL)settings/appearance", policy: .agentV2Safe, isHandled: false, expected: ["deeplink", "error"]),
             .init(link: "https://t.me/mywallet", policy: .agentV2Safe, isHandled: true, expected: ["external"]),
@@ -921,6 +922,11 @@ final class AgentV2ContractTests: XCTestCase {
                     XCTAssertEqual($0, url)
                     events.append("deeplink")
                     return testCase.isHandled
+                },
+                openFuturesTrade: {
+                    XCTAssertEqual($0, url)
+                    XCTAssertNil(AgentTextLinks.newsSourceURL(url.absoluteString))
+                    events.append("futures")
                 },
                 openExternalUrl: {
                     XCTAssertEqual($0, url)
@@ -1328,7 +1334,7 @@ final class AgentV2ContractTests: XCTestCase {
         try await waitForDiscussionUI { client.startedCommands.count == 1 }
         chat.composerView.setDraftText("Second message", focus: false)
         chat.composerView.onSend?()
-        XCTAssertTrue(model.hasQueuedQuestions)
+        try await waitForDiscussionUI { model.hasQueuedQuestions }
         let closed = try makeThread(thread, revision: 4, support: .init(state: .closed))
         client.setHydrationResult(try decodeHydration(threadId: thread.id, messages: [], thread: closed))
         let coordinator = try XCTUnwrap(Mirror(reflecting: model).children.first { $0.label == "coordinator" }?.value as? AgentV2Coordinator)
@@ -3868,10 +3874,15 @@ final class AgentV2ContractTests: XCTestCase {
             threadId: thread.id, messages: [newsPostMessage(id: "second", text: headline)],
             nextCursor: "older", thread: thread
         )
+        // An overlapping page moves the cursor without changing any visible rows.
+        let overlap = try decodeHydration(
+            threadId: thread.id, messages: [newsPostMessage(id: "second", text: headline)],
+            nextCursor: "oldest", thread: thread
+        )
         let oldest = try decodeHydration(
             threadId: thread.id, messages: [newsPostMessage(id: "first", text: headline)], thread: thread
         )
-        let client = FakeAgentV2Client(hydrationResults: [recent, oldest])
+        let client = FakeAgentV2Client(hydrationResults: [recent, overlap, oldest])
         let model = AgentV2Model(client: client, thread: thread)
         defer { model.stop() }
         await model.waitForInitialLoad()
@@ -3879,8 +3890,11 @@ final class AgentV2ContractTests: XCTestCase {
         XCTAssertNil(model.newsPostItemID)
         XCTAssertNil(model.newsPost(for: laterMessage))
 
-        let didLoad = await model.loadOlderMessages()
-        XCTAssertTrue(didLoad)
+        let chat = AgentVC(model: model)
+        chat.shouldOpenAtNewsPost = true
+        let window = makeKeyWindow(showing: chat)
+        defer { window.isHidden = true }
+        try await waitForDiscussionUI { model.newsPostItemID != nil }
         let messages = model.itemIDs.compactMap { presentedMessage($0, in: model) }.filter { $0.role != .system }
         XCTAssertEqual(messages.count, 2)
         XCTAssertEqual(messages.first?.id, model.newsPostItemID)
@@ -6364,6 +6378,33 @@ final class AgentV2ContractTests: XCTestCase {
 
         conversation.replaceMessages([saved])
         XCTAssertEqual(conversation.messages.first?.actions, saved.actions)
+    }
+
+    func testCompletedAnswerKeepsItsFuturesLinkUntilWalletOrHistoryChanges() throws {
+        let saved = AgentV2NativeMessage(id: "answer", threadId: "thread", role: .assistant, text: "Edit position")
+        let url = "mtw://futures/edit/hyperliquid%3Ahl%3AETH?session=32c71ffd-72a4-4f9c-8ef2-d9ec182b2afb&account=current"
+        let link = ApiAgentV2AnswerLink(textOffset: 0, textLength: 13, url: url)
+        var conversation = AgentV2ConversationState()
+        conversation.appendMessage(saved)
+        conversation.addAnswerLink(id: saved.id, link: link)
+        conversation.replaceMessages([saved], preservingLiveActions: true)
+        XCTAssertEqual(conversation.messages.first?.links, [link])
+
+        conversation.clearActionPresentations()
+        XCTAssertEqual(conversation.messages.first?.links, [])
+        conversation.addAnswerLink(id: saved.id, link: link)
+        conversation.replaceMessages([saved])
+        XCTAssertEqual(conversation.messages.first?.links, [])
+
+        let history = try decodeHydration(threadId: saved.threadId, messages: [[
+            "id": saved.id, "threadId": saved.threadId, "role": "assistant", "status": "complete",
+            "content": ["kind": "markdown", "text": "Edit position", "links": [
+                ["textOffset": 0, "textLength": 13, "url": url]
+            ]], "createdAt": "2026-07-22T00:00:03.000Z"
+        ]])
+        var reopened = AgentV2ConversationState()
+        reopened.replaceMessages(history.messages.map(AgentV2NativeMessage.init(persisted:)))
+        XCTAssertEqual(reopened.messages.first?.links, [link])
     }
 
     @MainActor
@@ -9525,6 +9566,28 @@ final class FakeAgentV2Client: AgentV2Client, AgentThreadListClient {
 
     func supportAttachmentsStatus() async throws -> ApiAgentV2SupportAttachmentsStatus? {
         supportAttachmentsStatusResult
+    }
+
+    var secretCheckError: Error?
+    func hasSecretPhrase(_ text: String) async throws -> Bool { false }
+    func hasPrivateKey(_ text: String) async throws -> Bool {
+        if let secretCheckError { throw secretCheckError }
+        return false
+    }
+
+    var supportReplyTimeResult: ApiAgentV2SupportReplyTime?
+    var blocksSupportReplyTime = false
+    private var supportReplyTimeContinuations: [CheckedContinuation<Void, Never>] = []
+    func supportReplyTime() async throws -> ApiAgentV2SupportReplyTime? {
+        if blocksSupportReplyTime {
+            await withCheckedContinuation { supportReplyTimeContinuations.append($0) }
+        }
+        return supportReplyTimeResult
+    }
+    func resumeSupportReplyTime() {
+        blocksSupportReplyTime = false
+        supportReplyTimeContinuations.forEach { $0.resume() }
+        supportReplyTimeContinuations.removeAll()
     }
 
     init(

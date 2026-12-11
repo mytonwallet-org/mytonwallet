@@ -55,6 +55,17 @@ public class WButton: WBaseButton {
         }
     }
 
+    /// A `.primary` button for a neutral choice beside tinted ones: plain glass, or a grey fill before iOS 26, under the label's color
+    public var isNeutral = false {
+        didSet {
+            guard isNeutral != oldValue, style == .primary else { return }
+            if usesGlassButtonStyling, #available(iOS 26, iOSApplicationExtension 26, *) {
+                configuration = isNeutral ? .glass() : .prominentGlass()
+            }
+            updateTheme()
+        }
+    }
+
     public var customTitleFont: UIFont? {
         didSet {
             updateTitleAppearance()
@@ -150,7 +161,7 @@ public class WButton: WBaseButton {
     private var enabledTitleColor: UIColor {
         switch style {
         case .primary:
-            primaryButtonTint
+            isNeutral ? .label : primaryButtonTint
         case .destructive:
             .white
         case .secondary, .clearBackground:
@@ -167,7 +178,7 @@ public class WButton: WBaseButton {
     private var disabledTitleColor: UIColor {
         switch style {
         case .primary:
-            primaryButtonTint
+            isNeutral ? .air.secondaryLabel : primaryButtonTint
         case .destructive:
             .white.withAlphaComponent(0.5)
         case .secondary, .clearBackground:
@@ -202,7 +213,7 @@ public class WButton: WBaseButton {
     }
 
     private var configuredTitleForegroundColor: UIColor? {
-        if style == .destructive || (customTintColor != nil && style == .primary) {
+        if style == .destructive || (customTintColor != nil && style == .primary && !isNeutral) {
             .white
         } else {
             nil
@@ -327,8 +338,8 @@ public class WButton: WBaseButton {
             if var config = configuration {
                 switch style {
                 case .primary:
-                    config.baseBackgroundColor = customTintColor
-                    config.baseForegroundColor = customTintColor == nil ? nil : .white
+                    config.baseBackgroundColor = isNeutral ? nil : customTintColor
+                    config.baseForegroundColor = isNeutral ? .label : customTintColor == nil ? nil : .white
                 case .destructive:
                     config.baseBackgroundColor = customTintColor ?? destructiveColor
                     config.baseForegroundColor = .white
@@ -341,8 +352,9 @@ public class WButton: WBaseButton {
         } else {
             switch style {
             case .primary:
-                backgroundColor = isEnabled ? accentColor : accentColor.withAlphaComponent(0.5)
-                tintColor = isEnabled ? primaryButtonTint : UIColor.white
+                // A neutral fill is translucent already, so a disabled one keeps it and only its title fades
+                backgroundColor = isNeutral ? .tertiarySystemFill : isEnabled ? accentColor : accentColor.withAlphaComponent(0.5)
+                tintColor = isNeutral ? .label : isEnabled ? primaryButtonTint : UIColor.white
 
             case .destructive:
                 backgroundColor = isEnabled ? destructiveColor : destructiveColor.withAlphaComponent(0.5)

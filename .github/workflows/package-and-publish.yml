@@ -472,6 +472,61 @@ jobs:
           # The installer build adds a signed one back, and the signing job refuses any exe but the app's
           rm -f dist-electron/win-unpacked/resources/elevate.exe
 
+      # electron-builder puts a mac feed with no oldest macOS into the draft, and can still fail on a later
+      # upload. Taken out either way, it cannot be published; a failure to take it out stays a warning.
+      - name: Take the ungated mac feed out of the draft release
+        if: always() && env.PUBLISH_REPO != '' && steps.draft.outputs.release-id != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ steps.draft.outputs.release-id }}
+        run: |
+          if ! ASSETS=$(curl -sf --retry 3 -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$PUBLISH_REPO/releases/$RELEASE_ID/assets?per_page=100"); then
+            echo "::warning::Could not list the draft's assets, latest-mac.yml may still be there without the limit"
+            exit 0
+          fi
+
+          ASSET_ID=$(jq -r '.[] | select(.name == "latest-mac.yml") | .id' <<< "$ASSETS") || ASSET_ID=""
+          if [ -z "$ASSET_ID" ]; then
+            echo "The draft has no latest-mac.yml"
+            exit 0
+          fi
+
+          curl -sf --retry 3 -X DELETE -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$PUBLISH_REPO/releases/assets/$ASSET_ID" \
+            || echo "::warning::Could not remove latest-mac.yml, it is still in the draft without the limit"
+
+      # Electron names its oldest macOS only in the bundle, while electron-updater reads the limit
+      # from the feed, and offers the build to every Mac when it cannot parse that limit.
+      - name: Keep Macs below the bundle's minimum macOS off this build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ steps.draft.outputs.release-id }}
+        run: |
+          set -euo pipefail
+
+          if [ -n "$PUBLISH_REPO" ]; then
+            ASSET_ID=$(curl -sf --retry 3 -H "Authorization: Bearer $GH_TOKEN" \
+              "https://api.github.com/repos/$PUBLISH_REPO/releases/$RELEASE_ID/assets?per_page=100" \
+              | jq -r '.[] | select(.name == "latest-mac.yml") | .id')
+
+            if [ -n "$ASSET_ID" ] && [ "$ASSET_ID" != "null" ]; then
+              curl -sf --retry 3 -X DELETE -H "Authorization: Bearer $GH_TOKEN" \
+                "https://api.github.com/repos/$PUBLISH_REPO/releases/assets/$ASSET_ID"
+            fi
+          fi
+
+          node dev/gateMacFeed.mjs dist-electron/latest-mac.yml dist-electron/mac*/*.app/Contents/Info.plist
+          grep -Eq '^minimumSystemVersion: [0-9]+\.0\.0$' dist-electron/latest-mac.yml
+
+          if [ -n "$PUBLISH_REPO" ]; then
+            curl -sf -X POST -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Content-Type: application/octet-stream" \
+              --data-binary "@dist-electron/latest-mac.yml" \
+              "https://uploads.github.com/repos/$PUBLISH_REPO/releases/$RELEASE_ID/assets?name=latest-mac.yml" \
+              > /dev/null
+          fi
+
       # The mac dmgs are globbed by name here and re-globbed as `mac-*-dmg` by the beta publish job. The
       # `*` matches both the production fixed name (MyWallet-x64.dmg) and the staging versioned one
       # (MyWallet-<version>-x64.dmg); the default productName "My Wallet" has a space and would not.
@@ -1304,6 +1359,7 @@ jobs:
           ssh-key: ${{ secrets.STORE_LISTINGS_READ_KEY }}
 
       - name: Package and publish
+        id: store
         env:
           ANDROID_API_KEY_BASE64: ${{ secrets.ANDROID_API_KEY_BASE64 }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -1345,13 +1401,17 @@ jobs:
       # Post step never runs, so the Gradle cache is never refreshed, so the next run compiles cold, holds
       # even more heap and dies the same way. Reclaiming the JVM memory here breaks that loop; the
       # following step starts a fresh daemon in a few seconds and reads the same on-disk build cache.
+      # The direct APK does not go through the store, so a build the store refused still ships it
       - name: Stop the JVM daemons before the second web build
+        if: ${{ !cancelled() && steps.store.outcome != 'skipped' }}
         run: |
           (cd mobile/android && ./gradlew --stop) || true
           pkill -f KotlinCompileDaemon || true
           free -m
 
       - name: Build project for direct apk
+        id: direct-web
+        if: ${{ !cancelled() && steps.store.outcome != 'skipped' }}
         env:
           IS_ANDROID_DIRECT: 1
         run: |
@@ -1362,6 +1422,8 @@ jobs:
           fi
 
       - name: Build direct apk
+        id: direct-apk
+        if: ${{ !cancelled() && steps.direct-web.outcome == 'success' }}
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -1375,6 +1437,7 @@ jobs:
           cp "$APK_PATH" "$ANDROID_ARTIFACT_NAME"
 
       - name: Upload APK artifact
+        if: ${{ !cancelled() && steps.direct-apk.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           retention-days: ${{ vars.PUBLISH_REPO && 90 || 7 }}
@@ -1699,7 +1762,7 @@ jobs:
                 export IOS_REVIEW_ATTACHMENT_PATH="$RUNNER_TEMP/app-review/supplementary-3.1.5.pdf"
               fi
               if [ -z "${IOS_REVIEW_NOTES_APPENDIX//[[:space:]]/}" ] || [ ! -s "${IOS_REVIEW_ATTACHMENT_PATH:-}" ]; then
-                echo "::error::Gram App Review needs both GRAM_REVIEW_NOTES and GRAM_REVIEW_ATTACHMENT_BASE64"
+                echo "::error::Gram Wallet App Review needs both GRAM_REVIEW_NOTES and GRAM_REVIEW_ATTACHMENT_BASE64"
                 exit 1
               fi
             fi
@@ -2060,13 +2123,17 @@ jobs:
     environment: production
     timeout-minutes: 30
     needs:
+      - detect-changes
       - android-release
       - electron-release
       - electron-publish-windows
-    if: github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/master' && vars.PUBLISH_REPO != ''
+    # Runs after a failed Android job too: the store refusing a build must not hold the desktop feed
+    # and the direct APKs back. Whether every APK is there is checked below.
+    if: ${{ !cancelled() && needs.electron-release.result == 'success' && needs.electron-publish-windows.result == 'success' && github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/master' && vars.PUBLISH_REPO != '' }}
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       RELEASE_ID: ${{ needs.electron-release.outputs.release-id }}
+      ANDROID_VARIANTS: ${{ needs.detect-changes.outputs.android-variants }}
     steps:
       - name: Download Android packages
         id: download-android
@@ -2084,6 +2151,11 @@ jobs:
           APK_FILES=(android-release/*.apk)
           if [ ${#APK_FILES[@]} -eq 0 ]; then
             echo "No Android APK artifacts were downloaded"
+            exit 1
+          fi
+          EXPECTED_APK_COUNT=$(jq 'length' <<< "$ANDROID_VARIANTS")
+          if [ ${#APK_FILES[@]} -ne "$EXPECTED_APK_COUNT" ]; then
+            echo "::error::Got ${#APK_FILES[@]} direct APKs for $EXPECTED_APK_COUNT Android apps, so the release stays a draft"
             exit 1
           fi
 
@@ -2119,6 +2191,20 @@ jobs:
               upload_apk "$FILE_PATH" "MyTonWallet.apk"
             fi
           done
+
+      # Published without the limit, the feed offers the build to Macs that cannot start it, and
+      # published without the feed, it offers Macs nothing
+      - name: Check that the mac feed is gated
+        run: |
+          set -euo pipefail
+          ASSET_ID=$(gh api "repos/$PUBLISH_REPO/releases/$RELEASE_ID" --jq '.assets[] | select(.name == "latest-mac.yml") | .id')
+          if [ -z "$ASSET_ID" ]; then
+            echo "::error::The release has no latest-mac.yml"
+            exit 1
+          fi
+          curl -sfL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
+            "https://api.github.com/repos/$PUBLISH_REPO/releases/assets/$ASSET_ID" -o latest-mac.yml
+          grep -Eq '^minimumSystemVersion: [0-9]+\.0\.0$' latest-mac.yml
 
       - name: Publish release
         run: |
@@ -2248,3 +2334,16 @@ jobs:
             echo "A feed describes different bytes than the published asset. Auto-update would fail on sha512."
             exit 1
           fi
+
+      # The check above reads only the feeds a release has, so it passes on one that lost its mac feed
+      - name: Check that the mac feed is gated
+        run: |
+          set -euo pipefail
+          ASSET_ID=$(gh api "repos/$PUBLISH_REPO/releases/$RELEASE_ID" --jq '.assets[] | select(.name == "latest-mac.yml") | .id')
+          if [ -z "$ASSET_ID" ]; then
+            echo "::error::The release has no latest-mac.yml"
+            exit 1
+          fi
+          curl -sfL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
+            "https://api.github.com/repos/$PUBLISH_REPO/releases/assets/$ASSET_ID" -o latest-mac.yml
+          grep -Eq '^minimumSystemVersion: [0-9]+\.0\.0$' latest-mac.yml

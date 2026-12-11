@@ -1,3 +1,4 @@
+import type { RefObject } from '../../lib/teact/teact';
 import React, {
   memo, useEffect, useLayoutEffect, useMemo, useRef, useState,
 } from '../../lib/teact/teact';
@@ -85,8 +86,7 @@ interface OwnProps {
   isDictationHeld?: boolean;
   /** A limit that holds for new questions, or an Agent that may be unstable */
   composerStatus?: AgentV2ComposerStatus;
-  /** The rows only open their chats: the SDK renames, pins and deletes a chat once the user has allowed the Agent */
-  areChatsReadOnly?: boolean;
+  reselectRef?: RefObject<NoneToVoidFunction | undefined>;
   onSelect: (threadId: string) => void;
   /**
    * A question typed under the list starts a new chat. One sent while composing a chat opens that chat in place of the
@@ -141,7 +141,7 @@ function AgentThreadList({
   activityLangKeys,
   isDictationHeld,
   composerStatus,
-  areChatsReadOnly,
+  reselectRef,
   onSelect,
   onStartChat,
   onRequestConsent,
@@ -246,7 +246,7 @@ function AgentThreadList({
         setDissolvedThreadIds((current) => new Set([...current, ...addedIds]));
       };
     });
-  }, [dissolvingThreadIds, isActive]);
+  }, [bodyRef, dissolvingThreadIds, isActive]);
   const forceUpdate = useForceUpdate();
 
   // A save that comes after the app switched layouts keeps the draft typed since this render
@@ -337,6 +337,22 @@ function AgentThreadList({
     setIsComposing(false);
     inputRef.current?.blur();
   });
+
+  const handleReselect = useLastCallback(() => {
+    restoredScrollTopRef.current = undefined;
+    if (isComposing) endComposing();
+
+    requestMeasure(() => bodyRef.current?.scrollTo({ top: 0, behavior: 'instant' }));
+  });
+
+  useLayoutEffect(() => {
+    if (!isActive || !reselectRef) return undefined;
+
+    reselectRef.current = handleReselect;
+    return () => {
+      reselectRef.current = undefined;
+    };
+  }, [handleReselect, isActive, reselectRef]);
 
   const startChat = useLastCallback((text: string, hintEntryPoint?: AgentV2StarterHintEntryPoint) => {
     const isInPlace = isComposing;
@@ -457,7 +473,6 @@ function AgentThreadList({
                   isUnread={getIsAgentThreadUnread(item.thread)}
                   activityLangKey={activityLangKeys[item.thread.id]}
                   isDissolved={dissolvedThreadIds.has(item.thread.id)}
-                  isReadOnly={areChatsReadOnly}
                   onSelect={onSelect}
                   onRename={onRename}
                   onTogglePin={onTogglePin}

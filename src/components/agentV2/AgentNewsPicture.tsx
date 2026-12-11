@@ -18,6 +18,8 @@ interface OwnProps {
   pictureId?: string;
   isLazy?: boolean;
   onOpen: (picture: HTMLImageElement) => void;
+  /** The picture shows, once it loads or at once from the cache */
+  onLoad?: (url: string) => void;
   onError?: (url: string) => void;
 }
 
@@ -32,21 +34,28 @@ const loadedUrls = new Set<string>();
  * at once when the browser already has it.
  */
 function AgentNewsPicture({
-  url, className, label, pictureId, isLazy, onOpen, onError,
+  url, className, label, pictureId, isLazy, onOpen, onLoad, onError,
 }: OwnProps) {
   const ref = useRef<HTMLImageElement>();
   const [loadState, setLoadState] = useState<LoadState>(() => getInitialLoadState(url));
   const isShown = loadState !== 'loading';
 
+  const notifyLoad = useLastCallback(() => {
+    onLoad?.(url);
+  });
+
   // A picture from the cache can be complete before its `load` is listened to
   useLayoutEffect(() => {
     const picture = ref.current;
-    setLoadState(picture?.complete && picture.naturalWidth ? 'shown' : getInitialLoadState(url));
-  }, [url]);
+    const state = picture?.complete && picture.naturalWidth ? 'shown' : getInitialLoadState(url);
+    setLoadState(state);
+    if (state === 'shown') notifyLoad();
+  }, [notifyLoad, url]);
 
   const handleLoad = useLastCallback(() => {
     loadedUrls.add(url);
     setLoadState((state) => (state === 'loading' ? 'appearing' : state));
+    notifyLoad();
   });
 
   const handleError = useLastCallback(() => {

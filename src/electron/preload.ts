@@ -32,6 +32,7 @@ const electronApi: ElectronApi = {
 
   restoreStorage: () => ipcRenderer.invoke(ElectronAction.RESTORE_STORAGE),
   getDiskStorageSnapshot: () => ipcRenderer.invoke(ElectronAction.GET_DISK_STORAGE_SNAPSHOT),
+  flushStorage: () => ipcRenderer.invoke(ElectronAction.FLUSH_STORAGE),
 
   openWalletConnectPayCollect: (url, confirmStrings) => ipcRenderer.invoke(
     ElectronAction.OPEN_WALLET_CONNECT_PAY_COLLECT,

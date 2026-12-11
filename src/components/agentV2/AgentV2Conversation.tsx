@@ -1,6 +1,4 @@
-import React, {
-  memo, useEffect, useState,
-} from '../../lib/teact/teact';
+import React, { memo, useEffect, useRef } from '../../lib/teact/teact';
 
 import type { AnswerTableProps } from '../agent/AnswerMessageContent';
 import type { TextRevealPresentation } from '../agent/hooks/textRevealPresentation';
@@ -103,9 +101,10 @@ function AssistantText({
   const activeTextRevealPresentation = textRevealPresentation?.status === 'active'
     ? textRevealPresentation
     : undefined;
-  const [shouldRevealFromStart] = useState(
-    Boolean(activeTextRevealPresentation?.shouldRevealFromStart),
-  );
+  // Keep the DOM of an answer revealed here so a swipe stays attached to its table after completion.
+  // Answers opened from history use the cached static renderer.
+  const firstActivePresentation = useRef(activeTextRevealPresentation);
+  firstActivePresentation.current ??= activeTextRevealPresentation;
   useEffect(() => {
     if (!activeTextRevealPresentation?.shouldRevealFromStart) return;
 
@@ -113,7 +112,7 @@ function AssistantText({
   }, [activeTextRevealPresentation, messageId, onTextRevealSessionConsumed]);
 
   const handleRevealComplete = useLastCallback(() => {
-    if (activeTextRevealPresentation) {
+    if (activeTextRevealPresentation && !isStreaming) {
       onTextRevealSessionSettled?.(messageId, activeTextRevealPresentation.key);
     }
     onRevealComplete?.();
@@ -121,16 +120,17 @@ function AssistantText({
 
   return (
     <div className={styles.answer}>
-      {activeTextRevealPresentation ? (
+      {firstActivePresentation.current ? (
         <StreamingText
           text={text}
           tables={tables}
           tableReferences={tableReferences}
           links={links}
           isStreaming={isStreaming}
+          isSettled={!activeTextRevealPresentation}
           shouldAnimate={shouldAnimate}
-          revealSessionKey={activeTextRevealPresentation.key}
-          shouldRevealFromStart={shouldRevealFromStart}
+          revealSessionKey={activeTextRevealPresentation?.key}
+          shouldRevealFromStart={firstActivePresentation.current.shouldRevealFromStart}
           shouldCommitMarkdownTail={Boolean(shouldCommitMarkdownTail)}
           areLinksEnabled
 

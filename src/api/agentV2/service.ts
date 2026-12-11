@@ -22,6 +22,7 @@ import type {
 
 import { AGENT_API_URL } from '../../config';
 import { parseAccountId } from '../../util/account';
+import { parseAgentFuturesTradeLink } from '../../util/deeplink/futuresTrade';
 import { logDebug } from '../../util/logs';
 import { chains } from '../chains';
 import { getTokenById } from '../common/tokens';
@@ -181,6 +182,14 @@ export function getAgentV2Runtime() {
 
 export function resolveAgentV2FuturesAccount(session: string, account: string) {
   return getAgentV2Runtime().resolveFuturesAccount(session, account);
+}
+
+export async function resolveAgentV2FuturesTradeLink(url: string) {
+  const ticket = parseAgentFuturesTradeLink(url);
+  if (!ticket) return undefined;
+  const { session, account, ...trade } = ticket;
+  const accountId = await resolveAgentV2FuturesAccount(session, account);
+  return accountId ? { ...trade, accountId } : undefined;
 }
 
 export function getAgentV2Consent() {

@@ -10,6 +10,7 @@ import androidx.core.graphics.toColorInt
 import androidx.core.view.setPadding
 import com.facebook.drawee.drawable.ScalingUtils
 import io.mywallet.app_air.uicomponents.R
+import io.mywallet.app_air.uicomponents.extensions.GradientDrawables
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.image.Content
 import io.mywallet.app_air.uicomponents.image.WActivityImageView
@@ -133,6 +134,42 @@ class IconView(context: Context, val viewSize: Int = 48.dp, val chainSize: Int =
 
         activityImageView.imageView.setPadding(viewSize / 4)
         activityImageView.imageView.background = getCachedSwapGradientDrawable(swap)
+    }
+
+    fun config(perps: MApiTransaction.Perps) {
+        val subImageAnimation = when {
+            !perps.isPendingForUser() -> 0
+
+            perps.isDeposit ->
+                if (ThemeManager.isDark) R.raw.clock_dark_blue else R.raw.clock_light_blue
+
+            else -> if (ThemeManager.isDark) R.raw.clock_dark_gray else R.raw.clock_light_gray
+        }
+
+        activityImageView.set(
+            Content(
+                image = Content.Image.Res(ActivityIcons.getIcon(perps)),
+                subImageRes = when {
+                    !perps.isFailed -> 0
+                    ThemeManager.isDark -> io.mywallet.app_air.icons.R.drawable.ic_failed_dark
+                    else -> io.mywallet.app_air.icons.R.drawable.ic_failed
+                },
+                subImageAnimation = subImageAnimation,
+                scaleType = ScalingUtils.ScaleType.FIT_X
+            )
+        )
+
+        activityImageView.imageView.setPadding(viewSize / 4)
+        activityImageView.imageView.background = if (perps.isFailed) {
+            failedTransactionDrawable ?: GradientDrawables.redDrawable.also {
+                failedTransactionDrawable = it
+            }
+        } else {
+            val type = ActivityIcons.getTransferType(perps)
+            transactionGradientCache.getOrPut(type) {
+                ActivityIcons.createGradient(type, !perps.isDeposit)
+            }
+        }
     }
 
     fun config(

@@ -1,7 +1,7 @@
 import Dependencies
 import GRDB
 import Testing
-import UIComponents
+@testable import UIComponents
 import UIKit
 import WalletContext
 @testable import WalletCore
@@ -68,6 +68,33 @@ struct PerpsPositionsSummaryTests {
         }
     }
 
+    @Test func reusedCellKeepsTheAmountsPrivacyTransition() {
+        withDependencies { $0.context = .live } operation: {
+            let cell = PerpsPositionsSummaryCell(frame: CGRect(x: 0, y: 0, width: 402, height: 172))
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+            window.addSubview(cell)
+            defer { cell.removeFromSuperview() }
+            cell.configure(data(190.26))
+            cell.prepareForReuse()
+            cell.configure(data(190.26))
+            #expect(cell.balance.elementTransition.active, "A cell dequeued again in its window hides its amount with particles")
+        }
+    }
+
+    @Test func cellOfALeftPageKeepsItsPrivacyTransitionsOff() {
+        withDependencies { $0.context = .live } operation: {
+            let cell = PerpsPositionsSummaryCell(frame: CGRect(x: 0, y: 0, width: 402, height: 172))
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+            window.addSubview(cell)
+            defer { cell.removeFromSuperview() }
+            cell.configure(data(190.26))
+            cell.setPrivacyAnimationActive(false)
+            cell.configure(data(190.26))
+            #expect(!cell.balance.elementTransition.active, "A page the user left keeps its amount still")
+            #expect(!cell.change.elementTransition.active, "A page the user left keeps its change still")
+        }
+    }
+
     @Test func collectionResizesWhenChangeAppearsAndDisappears() async throws {
         try await withDependencies { $0.context = .live } operation: {
             let controller = PerpsHomeVC(data: .init(positions: data(0)), onAction: { _ in })
@@ -96,7 +123,7 @@ struct PerpsPositionsSummaryTests {
         try await withDependencies { $0.context = .live } operation: {
             let active = PerpsHomeDisplayData(positions: data(amount),
                 marketSections: [.init(id: "market", title: "Market", layout: .grid,
-                    tokens: [.init(id: "btc", token: .TONCOIN, change: "1%", isPositive: true)])],
+                    tokens: [.init(id: "btc", token: .TONCOIN, change: .init("1%", tone: .positive))])],
                 activities: [.init(id: "closed", event: .closed, title: "Closed BTC", badge: "Long",
                     date: "Oct 25 · 12:00", amount: .init("+$1"), detail: "Profit and Loss")])
             let controller = PerpsHomeVC(data: active, onAction: { _ in })

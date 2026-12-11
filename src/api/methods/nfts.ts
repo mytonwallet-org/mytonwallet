@@ -15,6 +15,7 @@ import { logDebug, logDebugError } from '../../util/logs';
 import chains from '../chains';
 import { fetchStoredWallet } from '../common/accounts';
 import { callBackendPost } from '../common/backend';
+import { getCollectionNftsViaDataSource } from '../transport';
 import { requireMfaMethods } from './optional';
 import { createLocalTransactions } from './transfer';
 
@@ -25,7 +26,11 @@ export function initNfts(_onUpdate: OnApiUpdate) {
 }
 
 export async function fetchNftsFromCollection(accountId: string, collection: ApiNftCollection) {
-  const nfts = await chains[collection.chain].getAccountNfts(accountId, { collectionAddress: collection.address });
+  const nfts = await getCollectionNftsViaDataSource(
+    accountId,
+    collection,
+    () => chains[collection.chain].getAccountNfts(accountId, { collectionAddress: collection.address }),
+  );
 
   onUpdate({
     type: 'updateNfts',

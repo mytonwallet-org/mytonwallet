@@ -46,10 +46,12 @@ func crosschainAdjustedNativeMaxAmount(
 
 /// `nil` means the estimate could not price the transfer, and the validator blocks the swap on it. A balance
 /// the snapshot lacks counts as zero: a token the account does not hold is "not enough", not "unknown".
+/// A `dieselFee` is the whole fee, taken in the sold token on top of the amount, so the native balance pays none.
 @MainActor func isEnoughNativeForCrosschain(
     selling: TokenAmount,
     swapType: SwapType,
     fee: BigInt?,
+    dieselFee: BigInt? = nil,
     account: SwapAccountSnapshot
 ) -> Bool? {
     if swapType.cexTopology == .toWallet || !account.supports(chain: selling.token.chain) {
@@ -60,14 +62,16 @@ func crosschainAdjustedNativeMaxAmount(
     }
     let tokenBalance = account.balances[selling.token.tokenId] ?? 0
     let nativeBalance = account.balances[selling.token.nativeTokenId] ?? 0
+    let fullNetworkFee = dieselFee.map { MFee.FeeTerms(token: $0, native: nil, stars: nil) }
+        ?? MFee.FeeTerms(token: nil, native: fee, stars: nil)
     let maxAmount = getMaxSwapAmount(.init(
         swapType: swapType,
         tokenBalance: tokenBalance,
         tokenIn: selling.token,
-        fullNetworkFee: .init(token: nil, native: fee, stars: nil),
+        fullNetworkFee: fullNetworkFee,
         maxAmountFromBackend: nil
     )) ?? 0
-    return selling.amount <= maxAmount && fee <= nativeBalance
+    return selling.amount <= maxAmount && (dieselFee != nil || fee <= nativeBalance)
 }
 
 @MainActor struct CrosschainSwapEstimateEngine {
@@ -76,6 +80,9 @@ func crosschainAdjustedNativeMaxAmount(
     }
     var fetchTransactionDraft: (ApiChain, ApiCheckTransactionDraftOptions) async throws -> ApiCheckTransactionDraftResult = {
         try await Api.checkTransactionDraft(chain: $0, options: $1)
+    }
+    var fetchGaslessDepositEstimate: (ApiChain, ApiGaslessCexDepositOptions) async throws -> ApiGaslessCexDepositEstimate? = {
+        try await Api.swapCexEstimateGaslessDeposit(chain: $0, options: $1)
     }
 
     func estimate(
@@ -207,11 +214,15 @@ func crosschainAdjustedNativeMaxAmount(
         isMaxAmount: Bool,
         account: SwapAccountSnapshot,
         networkFee knownNetworkFee: MDouble?,
-        realNetworkFee knownRealNetworkFee: MDouble?
+        realNetworkFee knownRealNetworkFee: MDouble?,
+        dieselStatus knownDieselStatus: DieselStatus? = nil,
+        dieselFee knownDieselFee: MDouble? = nil
     ) async throws -> ApiSwapCexEstimateResponse {
         var swapEstimate = estimate
         var networkFee = knownNetworkFee
         var realNetworkFee = knownRealNetworkFee
+        var dieselStatus = knownDieselStatus
+        var dieselFee = knownDieselFee
 
         if swapType.cexTopology != .toWallet {
             if networkFee == nil, realNetworkFee == nil {
@@ -231,6 +242,27 @@ func crosschainAdjustedNativeMaxAmount(
             }
             swapEstimate.networkFee = networkFee
             swapEstimate.realNetworkFee = realNetworkFee
+            if dieselStatus == nil, let diesel = try await fetchDepositDiesel(
+                selling: selling,
+                isMaxAmount: isMaxAmount,
+                account: account,
+                networkFee: networkFee
+            ) {
+                dieselStatus = diesel.status
+                dieselFee = diesel.fee
+            }
+        }
+        swapEstimate.dieselStatus = dieselStatus ?? .notAvailable
+        swapEstimate.dieselFee = dieselFee
+        let dieselFeeAmount = dieselFee?.bigintAmount(decimals: selling.token.decimals)
+
+        // The relayer takes its fee in the token on top of the deposit, which must match the exchange order
+        if isMaxAmount, let dieselFeeAmount {
+            let tokenBalance = account.balances[selling.token.tokenId] ?? 0
+            let maxAmount = max(0, tokenBalance - dieselFeeAmount)
+            if let fromAmount = MDouble.forBigInt(maxAmount, decimals: selling.token.decimals) {
+                swapEstimate.fromAmount = fromAmount
+            }
         }
 
         let resolvedSelling = TokenAmount(
@@ -250,9 +282,9 @@ func crosschainAdjustedNativeMaxAmount(
             selling: resolvedSelling,
             swapType: swapType,
             fee: nativeFee,
+            dieselFee: dieselFeeAmount,
             account: account
         )
-        swapEstimate.dieselStatus = .notAvailable
         return swapEstimate
     }
 
@@ -288,4 +320,35 @@ func crosschainAdjustedNativeMaxAmount(
         return (networkFee, realNetworkFee)
     }
 
+    /// The most the gasless relayer may take in the sold token for a deposit whose network fee the native balance cannot pay
+    private func fetchDepositDiesel(
+        selling: TokenAmount,
+        isMaxAmount: Bool,
+        account: SwapAccountSnapshot,
+        networkFee: MDouble?
+    ) async throws -> (status: DieselStatus, fee: MDouble)? {
+        let sellingToken = selling.token
+        let chain = sellingToken.chain
+        let nativeBalance = account.balances[sellingToken.nativeTokenId] ?? 0
+        guard let networkFee,
+              nativeBalance < networkFee.bigintAmount(decimals: chain.nativeToken.decimals),
+              canCexDepositBeGasless(sellingToken) else {
+            return nil
+        }
+        let options = ApiGaslessCexDepositOptions(
+            accountId: account.id,
+            // The relayer charges a share of the amount it moves, and the whole balance bounds what Max can deposit
+            amount: isMaxAmount ? account.balances[sellingToken.tokenId] ?? 0 : selling.amount,
+            tokenAddress: sellingToken.tokenAddress
+        )
+        // A relayer that does not answer leaves the deposit on the native fee
+        let estimate = try? await SwapQuoteDiagnostics.step("dieselFee") {
+            try await fetchGaslessDepositEstimate(chain, options)
+        }
+        try Task.checkCancellation()
+        guard let estimate, let fee = MDouble.forBigInt(estimate.feeCap, decimals: sellingToken.decimals) else {
+            return nil
+        }
+        return (estimate.status, fee)
+    }
 }

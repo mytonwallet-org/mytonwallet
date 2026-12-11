@@ -81,8 +81,9 @@ function VestingPasswordModal({
   }, [vesting]);
 
   const handleAuthorize = useLastCallback((enclaveToken: string) => {
-    if (isViewMode || hasAmountError) return;
+    if (isViewMode || hasAmountError) return false;
     submitClaimingVesting({ enclaveToken });
+    return undefined;
   });
 
   const handleHardwareSubmit = useLastCallback(() => {

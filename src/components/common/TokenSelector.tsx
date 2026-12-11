@@ -9,11 +9,11 @@ import React, {
 } from '../../lib/teact/teact';
 import { getActions, withGlobal } from '../../global';
 
-import type { ApiBaseCurrency, ApiChain, ApiCurrencyRates, ApiSwapVersion } from '../../api/types';
+import type { ApiBaseCurrency, ApiChain, ApiCurrencyRates } from '../../api/types';
 import type { TradeDirection } from '../../global/types';
 import type { TokenType } from '../../util/tokenSearch';
 import type { TradeCategory } from './helpers/buildTradeSections';
-import { type AssetPairs, SettingsState, type UserToken } from '../../global/types';
+import { SettingsState, type UserToken } from '../../global/types';
 
 import { ANIMATED_STICKER_MIDDLE_SIZE_PX, CURRENCIES } from '../../config';
 import { requestForcedReflow } from '../../lib/fasterdom/fasterdom';
@@ -96,8 +96,6 @@ interface StateProps {
   swapTokens?: TokenType[];
   tokenInId?: string;
   tokenOutId?: string;
-  pairsByTokenId?: Record<string, AssetPairs>;
-  swapVersion: ApiSwapVersion;
   baseCurrency: ApiBaseCurrency;
   currencyRates: ApiCurrencyRates;
   isLoading?: boolean;
@@ -132,8 +130,6 @@ function TokenSelector({
   currencyRates,
   tokenInId,
   tokenOutId,
-  pairsByTokenId,
-  swapVersion,
   isActive,
   isLoading,
   error,
@@ -191,9 +187,9 @@ function TokenSelector({
   // It is necessary to use useCallback instead of useLastCallback here
   const filterTokens = useCallback((tokens: TokenType[]) => {
     return shouldFilter
-      ? filterAndSortTokens(tokens, availableChains, tokenInId, pairsByTokenId, swapVersion)
+      ? filterAndSortTokens(tokens, availableChains, tokenInId)
       : tokens;
-  }, [shouldFilter, availableChains, tokenInId, pairsByTokenId, swapVersion]);
+  }, [shouldFilter, availableChains, tokenInId]);
 
   const token = useMemo(
     () => tokenProp ? filterTokens([tokenProp])[0] : undefined,
@@ -658,8 +654,6 @@ export default memo(withGlobal<OwnProps>((global, ownProps): StateProps => {
   const { baseCurrency, isSensitiveDataHidden } = global.settings;
   const { isLoading, token, error } = global.settings.importToken ?? {};
   const { tokenInId, tokenOutId } = global.currentSwap ?? {};
-  const { swapVersion } = global;
-  const pairsByTokenId = global.swapPairs?.byTokenId;
   const listedTokens = ownProps.accountTokens
     ?? (ownProps.tokenIds && selectListedTokens(selectTokenInfoUserTokens(global), ownProps.tokenIds));
   const userTokens = listedTokens ?? selectAvailableUserForSwapTokens(global, ownProps.isSwapOut);
@@ -674,8 +668,6 @@ export default memo(withGlobal<OwnProps>((global, ownProps): StateProps => {
     isLoading,
     token,
     error,
-    pairsByTokenId,
-    swapVersion,
     tokenInId,
     tokenOutId,
     userTokens,

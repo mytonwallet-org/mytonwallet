@@ -1,0 +1,48 @@
+.time,
+.amount {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1rem;
+  color: var(--color-black);
+  white-space: nowrap;
+}
+
+.row {
+  display: flex;
+  gap: 0.75rem;
+  align-items: baseline;
+  justify-content: space-between;
+
+  min-width: 0;
+}
+
+.text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 0;
+}
+
+.title {
+  overflow: hidden;
+
+  font-size: 0.8125rem;
+  line-height: 1rem;
+  color: var(--color-black);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.date {
+  font-size: 0.8125rem;
+  line-height: 1rem;
+  color: var(--color-gray-2);
+}
+
+.positive {
+  color: var(--color-activity-green-text);
+}
+
+.negative {
+  color: var(--color-red);
+}

@@ -161,6 +161,22 @@ it('keeps the removed wallet absent when another activation follows cleanup', as
   expect([...mockActive]).toEqual([A]);
 });
 
+it.each([false, true])('returns from a closed preview only if it is still active (switched: %s)', async (switched) => {
+  await accounts.activateAccount(B);
+  const held = holdRead(stored, 'fetchMaybeStoredAccount', B);
+  const removal = auth.removeAccount(B, A, undefined, true);
+  await waitFor(() => held.entered);
+  if (switched) await accounts.activateAccount(TEST);
+  held.release();
+  await removal;
+  await drain();
+
+  const expected = switched ? TEST : A;
+  expect(values.get('accounts')[B]).toBeUndefined();
+  expect(values.get('currentAccountId')).toBe(expected);
+  expect([...mockActive]).toEqual([expected]);
+});
+
 it('cleans a poller recreated while SDK deletion is pending', async () => {
   await polling.setActivePollingAccount(A, {});
   const mutate = mockStorage.mutateItem.getMockImplementation()!;

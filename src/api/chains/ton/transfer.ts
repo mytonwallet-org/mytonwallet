@@ -226,6 +226,7 @@ export async function checkTransactionDraft(
     stateInit: stateInitString,
     forwardAmount,
     allowGasless,
+    isGaslessPreferred,
   } = options;
   let { toAddress } = options;
 
@@ -399,8 +400,9 @@ export async function checkTransactionDraft(
         result.diesel = await getDiesel({
           accountId,
           tokenAddress,
-          canTransferGasfully,
-          toncoinBalance: effectiveToncoinBalance,
+          // A developer who prefers gasless has the diesel priced as if the wallet held no TON
+          canTransferGasfully: canTransferGasfully && !isGaslessPreferred,
+          toncoinBalance: isGaslessPreferred ? 0n : effectiveToncoinBalance,
           tokenBalance: balance,
           transferAmount: toncoinAmount,
           signal,

@@ -21,6 +21,7 @@ const CHAINS = ['ton', 'tron', 'solana', 'evm', 'utxo', 'backend'];
 const TON_WALLET = Address.parse('0:' + '11'.repeat(32));
 const TON_RECIPIENT = Address.parse('0:' + '22'.repeat(32));
 const TON_JETTON_WALLET = Address.parse('0:' + '33'.repeat(32));
+const STON_V1_PTON_WALLET = Address.parse('0:1150b518b2626ad51899f98887f8824b70065456455f7fe2813f012699a4061f');
 // Bitcoin genesis coinbase transaction
 const BTC_GENESIS_HEX = '01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff4d04ffff001d0104455468652054696d65732030332f4a616e2f32303039204368616e63656c6c6f72206f6e206272696e6b206f66207365636f6e64206261696c6f757420666f722062616e6b73ffffffff0100f2052a01000000434104678afdb0fe5548271967f1a67130b7105cd6a828e03909a67962e0ea1f61deb649f6bc3f4cef38c4f35504e51ec112de5c384df7ba0b8d578a4c702b6bf11d5fac00000000';
 const BTC_GENESIS_TXID = '4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b';
@@ -52,6 +53,7 @@ const UNGUARDED_ADDRESSES = {
   WALLET_CONNECT_BRIDGE_PATTERNS: 'patterns of the CSP',
   MW_STATIC_BASE_URL: 'the app\'s static files',
   APP_PROMO_URL: 'a link',
+  SUPPORT_URL: 'a link',
   NFT_MARKETPLACE_URL: 'a link',
   TON_NFT_MARKETPLACE_URL: 'a link',
   GETGEMS_BASE_MAINNET_URL: 'a link',
@@ -317,13 +319,18 @@ for (const readCacheMs of [0, 2000]) describe(`broadcastGuard, read cache ${read
     await postJson(ports.backend, '/assets?langCode=en', { assets: ['TON'] });
     await postJson(ports.backend, '/perps/enrichActivities', { chain: 'hyperliquid', ids: [] });
     await postJson(ports.backend, '/hyperliquid/info', { type: 'meta', dex: 'xyz' });
+    await postJson(ports.backend, '/v2/perps/position/estimate', { chain: 'hyperliquid', price: '1' });
+    await postJson(ports.backend, '/diesel/evm/status', { chain: 'ethereum', userOpHash: '0x1' });
     statuses.push((await fetch(`http://127.0.0.1:${ports.backend}/diesel/sendBoc?boc=x`)).status);
 
     assert.deepEqual(statuses, [503, 503, 503, 503, 503]);
     assert.deepEqual(read, { echo: { from: 'TON' } });
     assert.deepEqual(
       upstreamRequests.map((request) => request.path),
-      ['/swap/estimate', '/assets?langCode=en', '/perps/enrichActivities', '/hyperliquid/info'],
+      [
+        '/swap/estimate', '/assets?langCode=en', '/perps/enrichActivities', '/hyperliquid/info',
+        '/v2/perps/position/estimate', '/diesel/evm/status',
+      ],
     );
     assert.equal((await getBroadcasts('?chain=backend')).length, 5);
   });
@@ -1299,6 +1306,61 @@ describe('broadcastGuard swaps allowed', () => {
 
     assert.deepEqual(await response.json(), { isLimited: true });
   });
+
+  describe('with the client config of another backend', () => {
+    let configBackend;
+    let configGuard;
+    const configRequests = [];
+
+    before(async () => {
+      configBackend = await new Promise((resolve) => {
+        const server = http.createServer((req, res) => {
+          configRequests.push(req.url);
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ enabledFeatures: [], isLimited: true, isSwapAndOnRampLimited: true }));
+        });
+        server.listen(0, '127.0.0.1', () => resolve(server));
+      });
+      configGuard = await startBroadcastGuard({
+        upstreams: [{ env: ['backend'], port: 0, target: `http://127.0.0.1:${upstream.address().port}`, chain: 'backend' }],
+        controlPort: 0,
+        clientConfigUrl: `http://127.0.0.1:${configBackend.address().port}/ignored/path`,
+      });
+    });
+
+    after(async () => {
+      await configGuard.close();
+      await new Promise((resolve) => configBackend.close(resolve));
+    });
+
+    it('answers the config from that backend, with the request as the app sent it and swaps open', async () => {
+      const response = await fetch(`http://127.0.0.1:${configGuard.ports[0]}/utils/get-config?platform=android`);
+
+      assert.deepEqual(await response.json(), { enabledFeatures: [], isLimited: false, isSwapAndOnRampLimited: false });
+      assert.deepEqual(configRequests, ['/utils/get-config?platform=android']);
+    });
+
+    it('sends every other backend call to the backend upstream', async () => {
+      const response = await fetch(`http://127.0.0.1:${configGuard.ports[0]}/utils/other`);
+
+      assert.deepEqual(await response.json(), { isLimited: true });
+      assert.equal(configRequests.includes('/utils/other'), false);
+    });
+
+    it('keeps the swap limits of that backend when asked to', async () => {
+      const limitedGuard = await startBroadcastGuard({
+        upstreams: [{ env: ['backend'], port: 0, target: `http://127.0.0.1:${upstream.address().port}`, chain: 'backend' }],
+        controlPort: 0,
+        shouldKeepSwapLimits: true,
+        clientConfigUrl: `http://127.0.0.1:${configBackend.address().port}`,
+      });
+
+      const response = await fetch(`http://127.0.0.1:${limitedGuard.ports[0]}/utils/get-config`);
+      await limitedGuard.close();
+
+      assert.deepEqual(await response.json(), { enabledFeatures: [], isLimited: true, isSwapAndOnRampLimited: true });
+    });
+  });
 });
 
 describe('broadcastGuard swap router', () => {
@@ -1354,6 +1416,41 @@ describe('broadcastGuard swap router', () => {
     assert.deepEqual(await postJson(guard.controlPort, '/swap-router', { router: 'dedust-router-v2' }), {
       router: 'dedust-router-v2', lastBuild: null,
     });
+  });
+});
+
+describe('broadcastGuard test build marker', () => {
+  it('tells the backend a test build apart from a production one, and leaves the other hosts\' headers alone', async () => {
+    const upstreamRequests = [];
+    const upstream = http.createServer((req, res) => {
+      upstreamRequests.push({ path: req.url, appEnv: req.headers['x-app-env'] });
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{}');
+    });
+    await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+    const target = `http://127.0.0.1:${upstream.address().port}`;
+    const guard = await startBroadcastGuard({
+      upstreams: ['backend', 'ton'].map((chain) => ({ env: [chain], port: 0, target, chain })),
+      controlPort: 0,
+    });
+    const [backendPort, tonPort] = guard.ports;
+    const headers = { 'x-app-env': 'production' };
+
+    await fetch(`http://127.0.0.1:${backendPort}/utils/checkIsInitWallet`, { headers });
+    await fetch(`http://127.0.0.1:${backendPort}/utils/get-config`, { headers });
+    await fetch(`http://127.0.0.1:${backendPort}/swap/estimate`, { method: 'POST', body: '{}', headers });
+    await fetch(`http://127.0.0.1:${backendPort}/currency-rates`);
+    await fetch(`http://127.0.0.1:${tonPort}/api/v3/walletStates`, { headers });
+    await guard.close();
+    await new Promise((resolve) => upstream.close(resolve));
+
+    assert.deepEqual(upstreamRequests.map(({ path, appEnv }) => [path, appEnv]), [
+      ['/utils/checkIsInitWallet', 'e2e'],
+      ['/utils/get-config', 'e2e'],
+      ['/swap/estimate', 'e2e'],
+      ['/currency-rates', 'e2e'],
+      ['/api/v3/walletStates', 'production'],
+    ]);
   });
 });
 
@@ -1632,12 +1729,12 @@ describe('broadcastGuard mainnet pass', () => {
     return internal({ to: TON_JETTON_WALLET, value: toNano('0.05'), body: burn });
   }
 
-  function buildJettonMessage(amount) {
+  function buildJettonMessage(amount, to = TON_JETTON_WALLET, value = toNano('0.05')) {
     const jettonTransfer = beginCell()
       .storeUint(0x0f8a7ea5, 32).storeUint(0, 64).storeCoins(amount)
       .storeAddress(TON_RECIPIENT).storeAddress(TON_WALLET).storeBit(false).storeCoins(1n).storeBit(false)
       .endCell();
-    return internal({ to: TON_JETTON_WALLET, value: toNano('0.05'), body: jettonTransfer });
+    return internal({ to, value, body: jettonTransfer });
   }
 
   function sendBoc(port, boc) {
@@ -1677,6 +1774,29 @@ describe('broadcastGuard mainnet pass', () => {
     })));
     const broadcasts = await (await fetch(`http://127.0.0.1:${w5Guard.controlPort}/broadcasts`)).json();
     assert.equal(broadcasts.filter(({ details }) => details.isPassed).length, 2);
+  });
+
+  it('counts a transfer to the STON.fi v1 pTON wallet as TON, within the TON the message carries', async () => {
+    const port = w5Guard.ports[0];
+    const swapsFromTon = [
+      buildWalletBoc(w5, [buildJettonMessage(toNano('0.5'), STON_V1_PTON_WALLET, toNano('0.8'))]),
+      buildWalletBoc(w5, [buildJettonMessage(toNano('0.6'), STON_V1_PTON_WALLET, toNano('0.6'))]),
+      buildWalletBoc(w5, [
+        buildJettonMessage(toNano('0.7'), STON_V1_PTON_WALLET, toNano('0.75')), buildJettonMessage(5_000_000n),
+      ]),
+    ];
+
+    const refusals = await Promise.all([
+      sendBoc(port, buildWalletBoc(w5, [buildJettonMessage(toNano('0.5') + 1n, STON_V1_PTON_WALLET, toNano('0.5'))])),
+      sendBoc(port, buildWalletBoc(w5, [buildJettonMessage(toNano('0.5'), TON_JETTON_WALLET, toNano('0.8'))])),
+      sendBoc(port, buildWalletBoc(w5, [
+        buildJettonMessage(toNano('0.7'), STON_V1_PTON_WALLET, toNano('0.75')), buildJettonMessage(5_000_001n),
+      ])),
+    ]);
+    for (const boc of swapsFromTon) await sendBoc(port, boc);
+
+    assert.ok(refusals.every((answer) => answer.error?.message === 'Blocked by the broadcast guard'));
+    assert.deepEqual(upstreamRequests.map(({ body }) => body.params.boc), swapsFromTon);
   });
 
   it('forwards only the checked message of a v4 REST send and refuses sends over the count', async () => {
@@ -1857,6 +1977,38 @@ describe('broadcastGuard failures', () => {
     assert.equal(upstreamRequests.length, 0);
   });
 
+  it('answers a seqno broadcast as toncenter refuses a message whose seqno is taken', async () => {
+    await setFailure({ comment: caseComment, mode: 'seqno' });
+
+    const rpc = await fetch(`http://127.0.0.1:${guard.ports[0]}/api/v2/jsonRPC`, {
+      method: 'POST',
+      body: JSON.stringify({
+        id: 1, jsonrpc: '2.0', method: 'sendBocReturnHashNoError', params: { boc: buildCommentBoc(caseComment) },
+      }),
+    });
+
+    assert.equal(rpc.status, 500);
+    assert.match((await rpc.json()).error, /exitcode=33\D/);
+    assert.deepEqual((await getBroadcasts()).map(({ details }) => details.failure), ['seqno']);
+    assert.equal(upstreamRequests.length, 0);
+  });
+
+  it('answers a refused broadcast with HTTP 400 and the message of its failure', async () => {
+    await setFailure({ comment: caseComment, mode: 'refused', message: 'Message is too large' });
+
+    const rpc = await fetch(`http://127.0.0.1:${guard.ports[0]}/api/v2/jsonRPC`, {
+      method: 'POST',
+      body: JSON.stringify({
+        id: 1, jsonrpc: '2.0', method: 'sendBocReturnHashNoError', params: { boc: buildCommentBoc(caseComment) },
+      }),
+    });
+
+    assert.equal(rpc.status, 400);
+    assert.equal((await rpc.json()).error, 'Message is too large');
+    assert.deepEqual((await getBroadcasts()).map(({ details }) => details.failure), ['refused']);
+    assert.equal(upstreamRequests.length, 0);
+  });
+
   it('holds the usual answer of a slow broadcast and survives a client that gives up', async () => {
     await setFailure({ comment: caseComment, mode: 'slow', delayMs: slowDelayMs });
 
@@ -1958,16 +2110,17 @@ describe('broadcastGuard failures', () => {
     assert.deepEqual(listed.map(({ comment, mode }) => [comment, mode]), [[caseComment, 'error']]);
   });
 
-  it('rejects a failure without a comment, an unknown mode and a delay setTimeout cannot keep', async () => {
+  it('rejects a failure without a comment, an unknown mode, a refusal without a message and a delay setTimeout cannot keep', async () => {
     const statuses = await Promise.all([
       { mode: 'offline' },
       { comment: caseComment, mode: 'down' },
       { comment: caseComment, mode: 'slow' },
       { comment: caseComment, mode: 'slow', delayMs: 2 ** 31 },
       { comment: caseComment, mode: 'offline', ttlMs: 2 ** 31 },
+      { comment: caseComment, mode: 'refused' },
     ].map(async (failure) => (await setFailure(failure)).status));
 
-    assert.deepEqual(statuses, [400, 400, 400, 400, 400]);
+    assert.deepEqual(statuses, [400, 400, 400, 400, 400, 400]);
   });
 
   function buildCommentBoc(text) {
@@ -2104,6 +2257,17 @@ describe('broadcastGuard emulation', () => {
     assert.equal(broadcast.emulation.isAccepted, true);
     assert.equal(broadcast.emulation.error, undefined);
     assert.equal(emulatorRequests.length, 2);
+  });
+
+  it('outlasts a longer rate limit burst than a read does', async () => {
+    emulatedTransactions = { a: buildEmulatedTransaction(TON_WALLET, 2, { aborted: false, exitCode: 0 }) };
+    emulatorRateLimits = 4;
+    await sendTon();
+
+    const [broadcast] = await getEmulatedBroadcasts();
+
+    assert.equal(broadcast.emulation.isAccepted, true);
+    assert.equal(emulatorRequests.length, 5);
   });
 
   it('does not follow a redirect with the signed message', async () => {

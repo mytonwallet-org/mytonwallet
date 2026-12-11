@@ -29,8 +29,8 @@ type AgentNewsDiscussion = NonNullable<AgentNewsFeedItemV2['discussion']>;
 type DigestEntry = Extract<AgentNewsFeedEntry, { kind: 'digest' }>;
 type DigestSettings = Pick<LoadedAgentNewsFeed, 'digestHour' | 'digestMinute' | 'timeZone'>;
 
-// The web takes its digests at 21:00 in the browser's time zone, the phones' default, with no setting of its own
-const DIGEST_HOUR = 21;
+// The web takes its digests at 19:00 in the browser's time zone, with no setting of its own
+const DIGEST_HOUR = 19;
 const DIGEST_MINUTE = 0;
 
 interface LoadedAgentNewsFeed {

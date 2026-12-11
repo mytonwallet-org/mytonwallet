@@ -75,25 +75,27 @@ private let log = Log("OnchainSwapEstimateEngine")
             }
             if case .cex(let swapEstimate) = response {
                 let crosschainEngine = CrosschainSwapEstimateEngine()
+                let isMaxAmount = changedFrom == .selling && input.isMaxAmount
                 let enriched = try await crosschainEngine.enrich(
                     estimate: swapEstimate,
                     selling: selling,
                     swapType: .crosschainInsideWallet,
-                    isMaxAmount: changedFrom == .selling && input.isMaxAmount,
+                    isMaxAmount: isMaxAmount,
                     account: account,
                     networkFee: swapEstimate.networkFee,
                     realNetworkFee: swapEstimate.realNetworkFee
                 )
-                if changedFrom == .selling, input.isMaxAmount, selling.token.isNative,
-                   let adjusted = crosschainAdjustedNativeMaxAmount(
-                    sellingToken: selling.token,
-                    swapType: .crosschainInsideWallet,
-                    isMaxAmount: true,
-                    account: account,
-                    networkFee: enriched.networkFee
-                   ),
-                   let fromAmount = MDouble.forBigInt(adjusted, decimals: selling.token.decimals),
-                   fromAmount != swapEstimate.fromAmount {
+                // A native Max leaves the fee of the deposit, and a gasless one the fee the relayer takes in the token
+                let maxFromAmount: MDouble? = selling.token.isNative
+                    ? crosschainAdjustedNativeMaxAmount(
+                        sellingToken: selling.token,
+                        swapType: .crosschainInsideWallet,
+                        isMaxAmount: isMaxAmount,
+                        account: account,
+                        networkFee: enriched.networkFee
+                    ).flatMap { MDouble.forBigInt($0, decimals: selling.token.decimals) }
+                    : enriched.fromAmount
+                if isMaxAmount, let fromAmount = maxFromAmount, fromAmount != swapEstimate.fromAmount {
                     let adjustedRequest = ApiSwapEstimateRequest(
                         from: request.from,
                         to: request.to,
@@ -126,7 +128,9 @@ private let log = Log("OnchainSwapEstimateEngine")
                         isMaxAmount: true,
                         account: account,
                         networkFee: adjustedEstimate.networkFee ?? enriched.networkFee,
-                        realNetworkFee: adjustedEstimate.realNetworkFee ?? enriched.realNetworkFee
+                        realNetworkFee: adjustedEstimate.realNetworkFee ?? enriched.realNetworkFee,
+                        dieselStatus: enriched.dieselStatus,
+                        dieselFee: enriched.dieselFee
                     )
                     return SwapEstimateResult(changedFrom: changedFrom, response: .cex(adjustedQuote), estimateIssue: nil)
                 }

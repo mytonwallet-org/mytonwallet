@@ -102,6 +102,7 @@ class FuturesPositionInfoCell(
         orientation = LinearLayout.VERTICAL
         addView(descriptionView, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         addView(showMoreLabel, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        setOnClickListener { toggleFullDescription() }
     }
 
     private val arrowIcon = AppCompatImageView(context).apply {
@@ -429,6 +430,8 @@ class FuturesPositionInfoCell(
         expandedDescriptionLabel.isGone = !showsFull
         rowsView.isGone = hasDescription && !isExpanded
         showMoreLabel.isGone = isCollapsible || !isDescriptionLong
+        // Only a description Show More toggles takes taps, so the collapsible card's header keeps its own
+        descriptionColumn.isClickable = !showMoreLabel.isGone
         showMoreLabel.text =
             LocaleController.getString(if (showsFullDescription) "Show Less" else "Show More")
     }

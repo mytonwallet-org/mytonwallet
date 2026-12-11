@@ -9,7 +9,7 @@ import WalletCore
 struct MarketSectionLayoutTests {
     private func section(_ layout: MarketSectionDisplayData.Layout, count: Int, title: String = "Market") -> MarketSectionDisplayData {
         .init(id: "test", title: title, layout: layout, tokens: (0..<count).map {
-            .init(id: "token-\($0)", token: .TONCOIN, name: "Token \($0)", price: "$5.21", change: "+6.63%", isPositive: true)
+            .init(id: "token-\($0)", token: .TONCOIN, name: "Token \($0)", price: "$5.21", change: .init("+6.63%", tone: .positive))
         }, showsSeeAll: true)
     }
 
@@ -161,7 +161,7 @@ struct MarketSectionLayoutTests {
         for (index, layout) in [MarketSectionDisplayData.Layout.grid, .rows, .largeHorizontal].enumerated() {
             let data = MarketSectionDisplayData(id: "replacement-\(index)", title: "", layout: layout,
                 tokens: (0..<8).map {
-                    .init(id: "replacement-\(index)-\($0)", token: .TONCOIN, price: "$10", change: "1%", isPositive: true)
+                    .init(id: "replacement-\(index)-\($0)", token: .TONCOIN, price: "$10", change: .init("1%", tone: .positive))
                 })
             var selected: String?
             view.configure(data, onSeeAll: {}, onSelect: { selected = $0.id })
@@ -216,7 +216,7 @@ struct MarketSectionLayoutTests {
         var selected: String?
         for iteration in 0..<10 {
             data.tokens = [data.tokens[0], data.tokens[1]] + (2..<6).map {
-                .init(id: "new-\(iteration)-\($0)", token: .TONCOIN, price: "$10", change: "1%", isPositive: true)
+                .init(id: "new-\(iteration)-\($0)", token: .TONCOIN, price: "$10", change: .init("1%", tone: .positive))
             }
             data.tokens[1].priceText = "$\(iteration)"
             view.configure(data, onSeeAll: {}, onSelect: { selected = $0.priceText })
@@ -248,7 +248,7 @@ struct MarketSectionLayoutTests {
         var selected: String?
         for iteration in 0..<3 {
             data.tokens = [data.tokens[0], data.tokens[1]] + (2..<6).map {
-                .init(id: "replacement-\(iteration)-\($0)", token: .TONCOIN, price: "$10", change: "1%", isPositive: true)
+                .init(id: "replacement-\(iteration)-\($0)", token: .TONCOIN, price: "$10", change: .init("1%", tone: .positive))
             }
             data.tokens[1].priceText = "$\(iteration)"
             view.configure(data, shouldAnimateChanges: true, onSeeAll: {}, onSelect: { selected = $0.priceText })

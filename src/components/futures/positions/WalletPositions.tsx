@@ -56,7 +56,6 @@ function WalletPositions({
       <div className={futuresStyles.card}>
         <PositionList
           limit={POSITIONS_PREVIEW_LIMIT}
-          showAllIconClassName="icon-show-all-positions"
           onShowAllClick={handleShowAllClick}
         />
       </div>

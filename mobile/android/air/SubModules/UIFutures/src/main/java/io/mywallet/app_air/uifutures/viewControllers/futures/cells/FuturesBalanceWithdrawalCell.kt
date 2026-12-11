@@ -71,13 +71,19 @@ class FuturesBalanceWithdrawalCell(
             decimalsSize = BALANCE_TEXT_SIZE
             typeface = WFont.Medium.typeface
             defaultHeight = BALANCE_HEIGHT.dp
+            // Decimals of the same size share the baseline of the integer part
+            setScale(1f, 1f, 0f)
         },
         WSensitiveDataContainer.MaskConfig(
             BALANCE_MASK_COLS,
             2,
             Gravity.START or Gravity.CENTER_VERTICAL
         )
-    ).apply { id = generateViewId() }
+    ).apply {
+        id = generateViewId()
+        // Rolling digits move past the bounds of the amount
+        clipChildren = false
+    }
 
     private val detailLabel = WLabel(context).apply {
         setStyle(13f)
@@ -133,6 +139,7 @@ class FuturesBalanceWithdrawalCell(
     }
 
     private val cardView = WView(context).apply {
+        clipChildren = false
         addView(iconView, LayoutParams(ICON_SIZE.dp, ICON_SIZE.dp))
         addView(balanceView, LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         addView(detailRow, LayoutParams(WRAP_CONTENT, DETAIL_ROW_HEIGHT.dp))

@@ -2153,7 +2153,6 @@ Insufficient Liquidity: สภาพคล่องไม่เพียงพ�
 Too Small Amount: จำนวนเงินน้อยเกินไป
 
 News: "ข่าว"
-Crypto Market News: "ข่าวตลาดคริปโต"
 $agent_news_new: "ใหม่"
 $agent_news_open_source: "เปิดแหล่งข่าว"
 $agent_news_sources: "แหล่งที่มา"
@@ -2165,10 +2164,6 @@ $agent_news_read_more_accessibility: "อ่านเพิ่มเติมเ
 $agent_news_continue_discussion_accessibility: "สนทนาต่อเกี่ยวกับ %headline%"
 $agent_news_ask_placeholder: "สอบถามเกี่ยวกับข่าวนี้"
 $agent_news_quote_accessibility: "ข่าว MyPulse: %headline%"
-$agent_news_unread_count:
-  otherValue: "ข่าวที่ยังไม่ได้อ่าน %count% รายการ"
-$agent_news_unread_digests_count:
-  otherValue: "สรุปข่าวที่ยังไม่ได้อ่าน %count% รายการ"
 Explorer mode: โหมดสำรวจ
 Open a link to a wallet, transfer, token or collectible to see its details here.: เปิดลิงก์ของกระเป๋าสตางค์ การโอน โทเคน หรือของสะสม เพื่อดูรายละเอียดที่นี่
 
@@ -2277,8 +2272,8 @@ $perps_open_interest_hint: "มูลค่ารวมของสัญญา�
 "PerpsReviewChanged": "คำสั่งเปลี่ยนไป กลับไปตรวจสอบอีกครั้ง"
 "PerpsInsufficientUsdc": "USDC บน Arbitrum ไม่เพียงพอเมื่อรวมค่าธรรมเนียมบริดจ์"
 "EvmUserOperationMismatch": "การชำระค่าแก๊สไม่ตรงกับธุรกรรมนี้"
-"EvmUserOperationPending": "ส่งธุรกรรมแล้ว แต่ยังไม่ทราบผลลัพธ์ อย่าส่งซ้ำ โปรดตรวจสอบประวัติในอีกไม่กี่นาที"
 "EvmGaslessFeeAboveLimit": "ค่าธรรมเนียมเครือข่ายสูงเกินไปที่จะชำระด้วยโทเคนนี้ในขณะนี้ โปรดลองอีกครั้งในภายหลัง"
+"EvmUserOperationPending": "ส่งธุรกรรมแล้ว แต่ยังไม่ทราบผลลัพธ์ อย่าส่งซ้ำ โปรดตรวจสอบประวัติในอีกไม่กี่นาที"
 "PerpsInsufficientBalance": "USDC ในยอดคงเหลือฟิวเจอร์สของคุณไม่เพียงพอเมื่อรวมค่าธรรมเนียมการซื้อขาย"
 "PerpsInsufficientDeposit": "โทเค็นนี้ไม่พอสำหรับฝาก"
 "PerpsMarketNeedsUnifiedAccount": "ไม่สามารถเติมเงินตลาดนี้จากกระเป๋าเงินของคุณด้วยประเภทบัญชี Hyperliquid ปัจจุบันได้"
@@ -2332,6 +2327,14 @@ Could not save the image. Please try again.: ไม่สามารถบั�
 "$perps_activity_reduced": "ลด %asset%"
 "$perps_activity_closed": "ปิด %asset%"
 "$perps_activity_liquidated": "บังคับปิด %asset%"
+"$perps_activity_opening": "กำลังเปิด %asset%"
+"$perps_activity_increasing": "กำลังเพิ่ม %asset%"
+"$perps_activity_reducing": "กำลังลด %asset%"
+"$perps_activity_closing": "กำลังปิด %asset%"
+"$perps_activity_open_action": "เปิด %asset%"
+"$perps_activity_increase_action": "เพิ่ม %asset%"
+"$perps_activity_reduce_action": "ลด %asset%"
+"$perps_activity_close_action": "ปิด %asset%"
 
 "PerpsInsufficientGas": "ETH บน Arbitrum ไม่เพียงพอสำหรับค่าธรรมเนียมเครือข่าย USDC สำหรับสถานะแยกจากค่าธรรมเนียมนี้"
 "PerpsFundingMissingTitle": "ไม่มี USDC หรือ ETH บน Arbitrum"
@@ -2470,15 +2473,12 @@ $agent_digest_more:
   otherValue: "และอีก %count% ข่าว — อยู่ด้านบนในฟีด"
 $agent_digest_more_count:
   otherValue: "และอีก %count% ข่าว"
-$agent_digest_settings_title: "สรุปข่าวและการแจ้งเตือน"
-$agent_digest_settings_text: "วันละครั้ง ฟีดจะมีสรุปข่าวเด่นประจำวัน"
 $agent_digest_time: "เวลาสรุปข่าว"
 $agent_digest_time_hint: "สรุปข่าวจะแสดงในฟีดของคุณเวลานี้ แม้ปิดการแจ้งเตือนไว้"
 $agent_digest_notifications_off: "ปิด"
 $agent_digest_notifications_daily: "สรุปข่าวรายวัน"
 $agent_digest_notifications_daily_hint: "การแจ้งเตือนเดียวเวลา %time% พร้อมข่าวเด่นของวัน"
 $agent_digest_notifications_every: "ทุกข่าว"
-$agent_digest_sheet_title: "สรุปข่าวประจำวัน"
 $agent_dictation_microphone_denied_device: "อนุญาตให้เข้าถึงไมโครโฟนในการตั้งค่าอุปกรณ์เพื่อพูดเพื่อพิมพ์"
 "$perps_funding_usdc_fees": "คุณต้องมีอย่างน้อย %minUSDC% USDC บน Arbitrum เพื่อเปิดสถานะ: %amount% USDC และค่าธรรมเนียม %fees% USDC"
 "$perps_funding_usdc_increase_fees": "คุณต้องมีอย่างน้อย %minUSDC% USDC บน Arbitrum เพื่อเพิ่มสถานะนี้: %amount% USDC และค่าธรรมเนียม %fees% USDC"
@@ -2487,15 +2487,12 @@ $agent_feedback_support_liked_toast: "ขอบคุณ! คะแนนขอ�
 $agent_feedback_support_disliked_toast: "ทีมสนับสนุนจะตรวจสอบคำตอบนี้"
 $agent_support_contact: "ติดต่อฝ่ายสนับสนุน"
 $agent_support_confirm_title: "เรียกเจ้าหน้าที่หรือไม่?"
-$agent_support_confirm_text: "เจ้าหน้าที่ฝ่ายสนับสนุนจะเห็นแชตนี้ ที่อยู่กระเป๋าเงินของคุณ และรหัสข้อผิดพลาดล่าสุดของแอป และจะตอบกลับในแชตนี้"
-$agent_support_confirm_text_no_wallet: "เจ้าหน้าที่ฝ่ายสนับสนุนจะเห็นแชตนี้และรหัสข้อผิดพลาดล่าสุดของแอป และจะตอบกลับในแชตนี้"
+$agent_support_confirm_text: "เจ้าหน้าที่ฝ่ายสนับสนุนจะเห็นแชตนี้ ที่อยู่กระเป๋าเงินของคุณ เวอร์ชันของแอป และรหัสข้อผิดพลาดล่าสุดของแอป และจะตอบกลับในแชตนี้ โมเดล AI ช่วยสรุปและแปลบทสนทนาให้เจ้าหน้าที่"
+$agent_support_confirm_text_no_wallet: "เจ้าหน้าที่ฝ่ายสนับสนุนจะเห็นแชตนี้ เวอร์ชันของแอป และรหัสข้อผิดพลาดล่าสุดของแอป และจะตอบกลับในแชตนี้ โมเดล AI ช่วยสรุปและแปลบทสนทนาให้เจ้าหน้าที่"
 $agent_support_confirm_action: "เรียก"
 $agent_support_rate_limited: "วันนี้คุณติดต่อฝ่ายสนับสนุนบ่อยเกินไป โปรดลองอีกครั้งพรุ่งนี้ หรือส่งข้อความถึง @mysupport ทาง Telegram"
 $agent_news_digests_empty: "ยังไม่มีสรุปข่าว"
-$agent_news_view_all: "ข่าวทั้งหมด"
 $agent_news_view_digests: "สรุปข่าว"
-$agent_digest_hours: "ชั่วโมง"
-$agent_digest_minutes: "นาที"
 $swap_one_to_one: อัตราแลกเปลี่ยนที่ดีกว่า (1:1) ใช้ได้ตั้งแต่ %value% ขึ้นไป
 $swap_better_rate_minimum: "อัตราแลกเปลี่ยนที่ดีกว่าเริ่มต้นที่ %value%"
 $agent_daily_limit_resets_at: "ถึงขีดจำกัดรายวันของผู้ช่วยแล้ว จะรีเซ็ตเวลา %time%"
@@ -2578,8 +2575,8 @@ $swap_cex_aml_screening_with_provider: "กฎด้านความเสี�
 $agent_dictation_release_to_stop: "ปล่อยเพื่อหยุด"
 $agent_dictation_release_to_cancel: "ปล่อยเพื่อยกเลิก"
 $agent_dictation_release_to_send: "ปล่อยเพื่อส่ง"
-$agent_support_confirm_separate_chat_text: "เจ้าหน้าที่ฝ่ายสนับสนุนจะเห็นที่อยู่กระเป๋าเงินของคุณและรหัสข้อผิดพลาดล่าสุดของแอป และจะตอบกลับในแชตแยก"
-$agent_support_confirm_separate_chat_text_no_wallet: "เจ้าหน้าที่ฝ่ายสนับสนุนจะเห็นรหัสข้อผิดพลาดล่าสุดของแอป และจะตอบกลับในแชตแยก"
+$agent_support_confirm_separate_chat_text: "เจ้าหน้าที่ฝ่ายสนับสนุนจะเห็นที่อยู่กระเป๋าเงินของคุณ เวอร์ชันของแอป และรหัสข้อผิดพลาดล่าสุดของแอป และจะตอบกลับในแชตแยก โมเดล AI ช่วยสรุปและแปลบทสนทนาให้เจ้าหน้าที่"
+$agent_support_confirm_separate_chat_text_no_wallet: "เจ้าหน้าที่ฝ่ายสนับสนุนจะเห็นเวอร์ชันของแอปและรหัสข้อผิดพลาดล่าสุดของแอป และจะตอบกลับในแชตแยก โมเดล AI ช่วยสรุปและแปลบทสนทนาให้เจ้าหน้าที่"
 Toolbars and Buttons: แถบและปุ่ม
 Top Bar: แถบด้านบน
 Under the Card: ใต้การ์ด
@@ -2707,6 +2704,11 @@ Scroll To Top: เลื่อนขึ้นบนสุด
 "$perps_operation_finish": "ถอนให้เสร็จ"
 "$perps_operation_in_balance": "เงินอยู่ในยอดคงเหลือฟิวเจอร์สของคุณ"
 "$perps_operation_nothing_changed": "ไม่มีอะไรเปลี่ยนแปลง"
+"$futures_operation_open": "เปิดสถานะ"
+"$futures_operation_close": "ปิดสถานะ"
+"$futures_operation_increase": "เพิ่มสถานะ"
+"$futures_operation_reduce": "ลดสถานะ"
+"$futures_operation_leverage": "เปลี่ยนเลเวอเรจ"
 "$operation_step_deposit": "กำลังส่งเงินฝาก"
 "$operation_step_arrival": "กำลังรอเงินเข้า"
 "$operation_step_authorize": "ยืนยันเพื่อดำเนินการให้เสร็จ"
@@ -2752,3 +2754,9 @@ $card_actions_full_kept_hint: บางตำแหน่งถูกใช้�
 "$perps_current_price_hint": "ราคามาร์กปัจจุบันของสินทรัพย์ ซึ่งใช้คำนวณกำไรหรือขาดทุนของสถานะของคุณ"
 "$perps_chart_entry": "จุดเข้า"
 "$perps_chart_liquidation": "บังคับปิด"
+$try_again_in_seconds:
+  zeroValue: "ลองอีกครั้งในอีก %count% วินาที"
+  otherValue: "ลองอีกครั้งในอีก %count% วินาที"
+$try_again_in_minutes:
+  zeroValue: "ลองอีกครั้งในอีก %count% นาที"
+  otherValue: "ลองอีกครั้งในอีก %count% นาที"

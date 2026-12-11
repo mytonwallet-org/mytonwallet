@@ -1,6 +1,7 @@
 import React, { memo, useMemo } from '../../lib/teact/teact';
 import { withGlobal } from '../../global';
 
+import type { ApiToken } from '../../api/types';
 import type { Account, GlobalState, SavedAddress, UserToken } from '../../global/types';
 import type { ConfirmationAsset } from '../common/helpers/confirmationHeader';
 
@@ -14,7 +15,7 @@ import ConfirmationHeader from '../common/ConfirmationHeader';
 
 interface OwnProps {
   transfer: GlobalState['currentTransfer'];
-  token?: UserToken;
+  token?: UserToken | ApiToken;
   isBurning?: boolean;
 }
 

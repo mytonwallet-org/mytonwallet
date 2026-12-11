@@ -1,4 +1,4 @@
-import React, { memo } from '../../../lib/teact/teact';
+import React, { memo, useEffect } from '../../../lib/teact/teact';
 import { getActions, withGlobal } from '../../../global';
 
 import type { PerpsCurrency, Theme } from '../../../global/types';
@@ -20,11 +20,14 @@ import {
 
 import useAppTheme from '../../../hooks/useAppTheme';
 import useCardController from '../../../hooks/useCardController';
+import useFlag from '../../../hooks/useFlag';
 import useIsMotionDisabled from '../../../hooks/useIsMotionDisabled';
 import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
+import useTimeout from '../../../hooks/useTimeout';
 
 import PrivacyDust from '../../common/PrivacyDust';
+import { REVEAL_AUTO_HIDE_DELAY } from '../../ui/SensitiveData';
 import Skeleton from '../../ui/Skeleton';
 
 import styles from './PositionListSummary.module.scss';
@@ -72,6 +75,8 @@ function PositionListSummary({
   const appTheme = useAppTheme(theme);
   const { cardRef, controller } = useCardController();
   const isMotionDisabled = useIsMotionDisabled(animationLevel);
+  const [isRevealed, reveal, conceal] = useFlag();
+  const isHidden = Boolean(isSensitiveDataHidden) && !isRevealed;
   const equity = totalEquity !== undefined ? convertPerpsMoney(totalEquity, currency) : undefined;
   const equityText = equity === undefined
     ? MISSING_VALUE
@@ -82,13 +87,26 @@ function PositionListSummary({
   // As on iOS, an account with open positions shows its profit and loss even when it is zero
   const isPnlShown = !isIncomplete && totalPnl !== undefined && totalEquity !== undefined && !Big(totalEquity).eq(0);
   const pnlTone = getPerpsValueTone(totalPnl);
+  // A hidden amount must not show by its color whether it is a profit or a loss
+  const changeTone = isHidden ? 'neutral' : pnlTone ?? 'neutral';
   const pnlText = areTotalsRounded
     ? formatPerpsSignedMoneyRounded(totalPnl, currency)
     : formatPerpsSignedMoney(totalPnl, currency);
 
-  // As on the wallet card, a tap on the total hides the amounts or shows them again
+  useTimeout(conceal, isRevealed ? REVEAL_AUTO_HIDE_DELAY : undefined);
+
+  useEffect(() => {
+    if (!isSensitiveDataHidden) conceal();
+  }, [isSensitiveDataHidden]);
+
   const handleTotalClick = useLastCallback(() => {
-    setIsSensitiveDataHidden({ isHidden: !isSensitiveDataHidden });
+    if (!isSensitiveDataHidden) {
+      setIsSensitiveDataHidden({ isHidden: true });
+    } else if (isRevealed) {
+      conceal();
+    } else {
+      reveal();
+    }
   });
 
   function renderTotal() {
@@ -99,7 +117,7 @@ function PositionListSummary({
     return (
       <PrivacyDust
         isBalance
-        isHidden={Boolean(isSensitiveDataHidden)}
+        isHidden={isHidden}
         isDisabled={isMotionDisabled}
         controller={controller}
         revision={appTheme}
@@ -123,13 +141,13 @@ function PositionListSummary({
       {renderTotal()}
       {isPnlShown && (
         <PrivacyDust
-          isHidden={Boolean(isSensitiveDataHidden)}
+          isHidden={isHidden}
           isDisabled={isMotionDisabled}
           controller={controller}
-          revision={`${appTheme}:${pnlTone}`}
+          revision={`${appTheme}:${changeTone}`}
           onClick={isSensitiveDataHidden ? handleTotalClick : undefined}
         >
-          <div className={buildClassName(styles.change, styles[pnlTone ?? 'neutral'])}>
+          <div className={buildClassName(styles.change, styles[changeTone])}>
             {pnlText}
             {pnlPercent !== undefined && ` · ${formatPercent(Math.abs(pnlPercent))}`}
           </div>

@@ -146,6 +146,12 @@ final class UniversalSearchTextResultCell: UniversalSearchBaseCell {
     private let iconView = IconView(size: 24, accessoryGeometry: .forIcon24)
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
+    private let subtitleContainer = WSensitiveData<UILabel>(
+        cols: 10, rows: 2, cellSize: 7, cornerRadius: 4, theme: .adaptive, alignment: .leading
+    )
+    private var title = ""
+    private var subtitle = ""
+    private var isSubtitleMasked = false
 
     private lazy var titleTopConstraint = titleLabel.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 9)
     private lazy var titleCenterConstraint = titleLabel.centerYAnchor.constraint(equalTo: contentView.centerYAnchor)
@@ -161,19 +167,26 @@ final class UniversalSearchTextResultCell: UniversalSearchBaseCell {
         subtitleLabel.textColor = .air.secondaryLabel
         subtitleLabel.lineBreakMode = .byTruncatingTail
         subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        subtitleContainer.addContent(subtitleLabel)
+        subtitleContainer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        subtitleContainer.onMaskStateChanged = { [weak self] isMasked in
+            guard let self else { return }
+            isSubtitleMasked = isMasked
+            updateAccessibilityLabel()
+        }
 
         contentView.addSubview(iconView)
         contentView.addSubview(titleLabel)
-        contentView.addSubview(subtitleLabel)
+        contentView.addSubview(subtitleContainer)
         NSLayoutConstraint.activate([
             iconView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             iconView.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
             titleLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 8),
             titleTopConstraint,
             titleLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            subtitleLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
-            subtitleLabel.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 32),
-            subtitleLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            subtitleContainer.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
+            subtitleContainer.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 32),
+            subtitleContainer.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
         ])
     }
 
@@ -186,19 +199,31 @@ final class UniversalSearchTextResultCell: UniversalSearchBaseCell {
         title: String,
         subtitle: String,
         titleStyle: TitleStyle = .emphasized,
-        centersTitle: Bool = false
+        centersTitle: Bool = false,
+        isSubtitleSensitive: Bool = false
     ) {
+        self.title = title
+        self.subtitle = subtitle
         icon.configure(iconView)
         titleLabel.applyTextStyle(titleStyle == .emphasized ? .bodyEmphasized : .body)
         titleLabel.textColor = .label
         titleLabel.text = title
         subtitleLabel.text = subtitle
-        subtitleLabel.isHidden = centersTitle
+        subtitleContainer.isHidden = centersTitle
+        UIView.performWithoutAnimation {
+            subtitleContainer.isDisabled = !isSubtitleSensitive
+        }
+        // A tap on a masked balance opens the result as a tap elsewhere on the row does
+        subtitleContainer.isTapToRevealEnabled = false
         titleTopConstraint.isActive = !centersTitle
         titleCenterConstraint.isActive = centersTitle
-        accessibilityLabel = subtitle.isEmpty ? title : "\(title), \(subtitle)"
+        updateAccessibilityLabel()
         accessibilityTraits = .button
         refreshSelectionAppearance()
+    }
+
+    private func updateAccessibilityLabel() {
+        accessibilityLabel = subtitle.isEmpty || isSubtitleMasked ? title : "\(title), \(subtitle)"
     }
 }
 
@@ -209,8 +234,17 @@ final class UniversalSearchTokenCell: UniversalSearchBaseCell {
     private let badgeView = BadgeView()
     private let priceLabel = UILabel()
     private let amountLabel = UILabel()
+    private let amountContainer = WSensitiveData<UILabel>(
+        cols: 8, rows: 2, cellSize: 9, cornerRadius: 5, theme: .adaptive, alignment: .trailing, reservesMaskWidth: true
+    )
     private let balanceValueLabel = UILabel()
+    private let balanceValueContainer = WSensitiveData<UILabel>(
+        cols: 7, rows: 2, cellSize: 7, cornerRadius: 4, theme: .adaptive, alignment: .trailing, reservesMaskWidth: true
+    )
     private let titleRow = UIStackView()
+    private var result: UniversalSearchTokenResult?
+    private var isAmountMasked = false
+    private var isBalanceValueMasked = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -248,28 +282,42 @@ final class UniversalSearchTokenCell: UniversalSearchBaseCell {
         balanceValueLabel.textAlignment = .right
         balanceValueLabel.lineBreakMode = .byTruncatingMiddle
         balanceValueLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        amountContainer.addContent(amountLabel)
+        amountContainer.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        amountContainer.onMaskStateChanged = { [weak self] isMasked in
+            guard let self else { return }
+            isAmountMasked = isMasked
+            updateAccessibilityLabel()
+        }
+        balanceValueContainer.addContent(balanceValueLabel)
+        balanceValueContainer.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        balanceValueContainer.onMaskStateChanged = { [weak self] isMasked in
+            guard let self else { return }
+            isBalanceValueMasked = isMasked
+            updateAccessibilityLabel()
+        }
 
         contentView.addSubview(iconView)
         contentView.addSubview(titleRow)
         contentView.addSubview(priceLabel)
-        contentView.addSubview(amountLabel)
-        contentView.addSubview(balanceValueLabel)
+        contentView.addSubview(amountContainer)
+        contentView.addSubview(balanceValueContainer)
 
         NSLayoutConstraint.activate([
             iconView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             iconView.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
             titleRow.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 8),
             titleRow.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 9),
-            titleRow.trailingAnchor.constraint(lessThanOrEqualTo: amountLabel.leadingAnchor, constant: -8),
+            titleRow.trailingAnchor.constraint(lessThanOrEqualTo: amountContainer.leadingAnchor, constant: -8),
             priceLabel.leadingAnchor.constraint(equalTo: titleRow.leadingAnchor),
             priceLabel.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 32),
-            priceLabel.trailingAnchor.constraint(lessThanOrEqualTo: balanceValueLabel.leadingAnchor, constant: -8),
-            amountLabel.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 9),
-            amountLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            amountLabel.leadingAnchor.constraint(greaterThanOrEqualTo: titleRow.leadingAnchor),
-            balanceValueLabel.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 32),
-            balanceValueLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            balanceValueLabel.leadingAnchor.constraint(greaterThanOrEqualTo: priceLabel.leadingAnchor),
+            priceLabel.trailingAnchor.constraint(lessThanOrEqualTo: balanceValueContainer.leadingAnchor, constant: -8),
+            amountContainer.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 9),
+            amountContainer.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            amountContainer.leadingAnchor.constraint(greaterThanOrEqualTo: titleRow.leadingAnchor),
+            balanceValueContainer.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 32),
+            balanceValueContainer.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            balanceValueContainer.leadingAnchor.constraint(greaterThanOrEqualTo: priceLabel.leadingAnchor),
         ])
     }
 
@@ -278,25 +326,43 @@ final class UniversalSearchTokenCell: UniversalSearchBaseCell {
     }
 
     func configure(_ result: UniversalSearchTokenResult) {
+        self.result = result
         result.icon.configure(iconView)
         titleLabel.text = result.title
         priceLabel.text = result.price
         amountLabel.text = result.amount
         balanceValueLabel.text = result.balanceValue
-        amountLabel.isHidden = result.amount == nil
-        balanceValueLabel.isHidden = result.balanceValue == nil
+        amountContainer.isHidden = result.amount == nil
+        balanceValueContainer.isHidden = result.balanceValue == nil
+        UIView.performWithoutAnimation {
+            amountContainer.isDisabled = !result.isAmountSensitive
+            balanceValueContainer.isDisabled = result.balanceValue == nil
+        }
+        // A tap on a masked amount opens the result as a tap elsewhere on the row does
+        amountContainer.isTapToRevealEnabled = false
+        balanceValueContainer.isTapToRevealEnabled = false
         if let badge = result.badge {
             badgeView.configureTokenLabel(text: badge, style: result.badgeStyle)
         } else {
             badgeView.configureHidden()
         }
 
-        let values = [result.title, result.badge, result.price, result.amount, result.balanceValue]
-            .compactMap { $0 }
-            .joined(separator: ", ")
-        accessibilityLabel = values
+        updateAccessibilityLabel()
         accessibilityTraits = .button
         refreshSelectionAppearance()
+    }
+
+    private func updateAccessibilityLabel() {
+        guard let result else { return }
+        accessibilityLabel = [
+            result.title,
+            result.badge,
+            result.price,
+            isAmountMasked ? nil : result.amount,
+            isBalanceValueMasked ? nil : result.balanceValue,
+        ]
+            .compactMap { $0 }
+            .joined(separator: ", ")
     }
 }
 

@@ -2,6 +2,7 @@ import { hexFromArrayBuffer } from '../../util/casting';
 import { randomBase64 } from '../../util/random';
 import { EnclaveError } from '../errors';
 import { deriveBitsFromPasscode, LEGACY_PBKDF2_ITERATIONS, PBKDF2_ITERATIONS } from './deriveKey';
+import { checkWithPasscodeLimit, clearPasscodeFailures } from './passcodeLimit';
 
 import BaseAuth from './BaseAuth';
 
@@ -29,6 +30,7 @@ export default class PasscodeAuth extends BaseAuth {
       this.storage.setItem(STORAGE_KEY_VERIFIER_SALT, verifierSalt),
       this.storage.setItem(STORAGE_KEY_VERIFIER, formatStoredVerifier(SETUP_ITERATIONS, verifier)),
     ]);
+    clearPasscodeFailures();
 
     return this.setupSession([passcode, salt, SETUP_ITERATIONS]);
   }
@@ -44,8 +46,10 @@ export default class PasscodeAuth extends BaseAuth {
     }
 
     const expected = parseStoredVerifier(storedVerifier);
-    const verifier = await generateVerifier(passcode, verifierSalt, expected.iterations);
-    if (verifier !== expected.verifier) throw new EnclaveError('wrong_passcode', 'PasscodeAuth: Invalid passcode');
+    const isRight = await checkWithPasscodeLimit(async () => (
+      await generateVerifier(passcode, verifierSalt, expected.iterations) === expected.verifier || undefined
+    ));
+    if (!isRight) throw new EnclaveError('wrong_passcode', 'PasscodeAuth: Invalid passcode');
 
     return this.setupSession([passcode, salt, expected.iterations], isLong, usageCount);
   }

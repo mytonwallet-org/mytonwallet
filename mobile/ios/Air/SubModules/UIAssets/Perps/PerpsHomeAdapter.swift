@@ -112,7 +112,7 @@ import WalletContext
     private static func marketItem(_ asset: ApiPerpsAsset, chart: Bool) -> MarketItemDisplayData {
         let change = asset.context.percentChange24h
         return .init(id: asset.id, token: PerpsFormatting.token(asset), price: PerpsFormatting.money(asset.context.markPx),
-                     change: change.map { formatPercent($0 / 100) } ?? "—", isPositive: (change ?? 0) >= 0,
+                     change: change.map(PerpsValue.percentChange) ?? .init("—"),
                      chart: chart ? .sparkline(values: asset.sparkline, tintColor: asset.tintColor) : nil,
                      showsChain: false)
     }

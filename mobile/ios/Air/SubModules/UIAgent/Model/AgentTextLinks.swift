@@ -113,7 +113,7 @@ enum AgentTextLinks {
     /// Whether the app may open `url` from an answer: an `https` page with a host and no credentials, or a link to a
     /// screen of the app, which its deeplink handler opens
     static func isOpenable(_ url: URL) -> Bool {
-        isAppScreenLink(url)
+        isFuturesTradeLink(url) || isAppScreenLink(url)
             || url.scheme?.lowercased() == "https" && url.host?.isEmpty == false && url.user == nil && url.password == nil
     }
 
@@ -134,12 +134,21 @@ enum AgentTextLinks {
         return EXTERNAL_DOMAINS.contains { host == $0 || host.hasSuffix(".\($0)") }
     }
 
+    static func isFuturesTradeLink(_ url: URL) -> Bool {
+        url.absoluteString.hasPrefix(SELF_PROTOCOL + "futures/")
+            && ["open", "edit", "close"].contains(url.pathComponents.dropFirst().first ?? "")
+    }
+
+    static func isFuturesTradeLink(_ link: ApiAgentV2AnswerLink) -> Bool {
+        URL(string: link.url).map(isFuturesTradeLink) ?? false
+    }
+
     static func newsSourceURL(_ rawURL: String?) -> URL? {
         guard let rawURL, let url = URL(string: rawURL) else { return nil }
         let isHttpSource = url.scheme?.lowercased() == "http"
             && url.host?.isEmpty == false && url.user == nil && url.password == nil
         let isTelegramSource = url.scheme?.lowercased() == "tg" && url.isTelegramURL
-        return isOpenable(url) || isHttpSource || isTelegramSource ? url : nil
+        return !isFuturesTradeLink(url) && (isOpenable(url) || isHttpSource || isTelegramSource) ? url : nil
     }
 
     @MainActor

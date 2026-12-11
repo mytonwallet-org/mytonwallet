@@ -3,7 +3,8 @@ import type { EnclaveErrorCode } from '../errors';
 
 import { PRIVATE_KEY_HEX_LENGTH } from '../../config';
 import { logDebugError } from '../../util/logs';
-import { getEnclaveErrorCode } from '../errors';
+import { checkWithPasscodeLimit, clearPasscodeFailures } from '../auth/passcodeLimit';
+import { getEnclaveErrorCode, getErrorCooldownEnd } from '../errors';
 
 export interface LegacyAccountWithMnemonic {
   accountId: string;
@@ -60,6 +61,8 @@ interface ReadableAccount {
 export type MigrationFailureReason =
   /** Established: every stored ciphertext refused this password. */
   | { kind: 'passwordOpenedNothing' }
+  /** Established: too many wrong passwords in a row, so none is checked before `cooldownEnd`. */
+  | { kind: 'passcodeCooldown'; cooldownEnd: number }
   /** Established: a prompt the migration cannot proceed without was dismissed. */
   | { kind: 'canceled' }
   /** Established: the device refused a write for want of room, the one storage cause it names. */
@@ -122,6 +125,11 @@ const CANCELLATION_ERROR_NAMES: ReadonlySet<string> = new Set(['NotAllowedError'
  * withholds the one instruction that would help.
  */
 export function describeThrownError(err: unknown, step: MigrationStep): MigrationFailureReason {
+  const cooldownEnd = getErrorCooldownEnd(err);
+  if (cooldownEnd !== undefined) {
+    return { kind: 'passcodeCooldown', cooldownEnd };
+  }
+
   const cause = buildErrorCause(err, step);
   const code = getEnclaveErrorCode(err);
 
@@ -148,6 +156,7 @@ export function describeThrownError(err: unknown, step: MigrationStep): Migratio
 function describeEnclaveError(code: EnclaveErrorCode, cause: MigrationErrorCause): MigrationFailureReason {
   switch (code) {
     case 'auth_setup_in_progress':
+    case 'passcode_cooldown':
     case 'session_expired':
     case 'unknown_token':
       return { kind: 'retryable', cause };
@@ -174,6 +183,13 @@ function buildErrorCause(err: unknown, step: MigrationStep): MigrationErrorCause
 
 function checkIsPrivateKey(mnemonic: string[]): boolean {
   return mnemonic.length === 1 && mnemonic[0].length === PRIVATE_KEY_HEX_LENGTH;
+}
+
+/** Returns `undefined` when the password opened no account, so the limit counts it as a wrong one */
+async function readOpenedMnemonics(accounts: LegacyAccountWithMnemonic[], password: string) {
+  const mnemonics = await readMnemonics(accounts, password);
+
+  return mnemonics.readable.length ? mnemonics : undefined;
 }
 
 /**
@@ -268,12 +284,17 @@ export async function migrateToEnclave(
   enclave: EnclavePasscodeInterface,
   /** Secret reads the operation behind the password entry needs from the session it is handed */
   usageCount?: number,
+  /** The password was released from a platform store after a biometric check, so it is not counted as a guess */
+  isPasswordFromStore = false,
 ): Promise<MigrationOutcome> {
   // Every step below stays inside the catch so that a throw is described rather than surfaced raw
   let step: MigrationStep = 'read';
 
   try {
-    const { readable, unreadableAccountIds } = await readMnemonics(legacyAccounts, password);
+    const { readable, unreadableAccountIds } = isPasswordFromStore
+      ? await readMnemonics(legacyAccounts, password)
+      : await checkWithPasscodeLimit(() => readOpenedMnemonics(legacyAccounts, password))
+        ?? { readable: [], unreadableAccountIds: [] };
 
     // A password that opened nothing is far more likely mistyped than facing a profile that is damaged
     // end to end, and the retryable diagnosis is the only one that does not steer the user towards
@@ -283,6 +304,9 @@ export async function migrateToEnclave(
     if (!readable.length) {
       return { error: { kind: 'passwordOpenedNothing' } };
     }
+
+    // The stored password proves ownership, so a cooldown left by earlier typos must not refuse the passcode checks below
+    if (isPasswordFromStore) clearPasscodeFailures();
 
     const privateKeyAccountIds = readable
       .filter(({ mnemonic }) => checkIsPrivateKey(mnemonic))

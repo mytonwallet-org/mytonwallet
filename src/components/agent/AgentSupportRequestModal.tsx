@@ -3,6 +3,7 @@ import React, { memo } from '../../lib/teact/teact';
 import type { AgentV2SupportReplyTime } from '../../api/agentV2/types';
 import type { LangFn } from '../../hooks/useLang';
 
+import { APP_PRIVACY_POLICY_URL } from '../../config';
 import buildClassName from '../../util/buildClassName';
 import { formatAgentTime } from './helpers/agentDateFormat';
 
@@ -46,7 +47,10 @@ function AgentSupportRequestModal({
   return (
     <Modal isOpen={isOpen} isCompact title={lang('$agent_support_confirm_title')} onClose={onClose}>
       <p className={buildClassName(modalStyles.text, modalStyles.text_centered)}>
-        {lang(getConfirmationTextKey(hasWalletAddresses, isSeparateChat))}
+        {lang(getConfirmationTextKey(hasWalletAddresses, isSeparateChat))}{' '}
+        <a href={APP_PRIVACY_POLICY_URL} target="_blank" rel="noopener noreferrer">
+          {lang('Learn more')}
+        </a>
       </p>
       {replyTime && (
         <p className={buildClassName(modalStyles.text, modalStyles.text_centered)}>

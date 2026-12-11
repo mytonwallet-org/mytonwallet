@@ -9,7 +9,6 @@ import useLang from '../../../hooks/useLang';
 
 import AnimatedIconWithPreview from '../../ui/AnimatedIconWithPreview';
 import Button from '../../ui/Button';
-import ModalHeader from '../../ui/ModalHeader';
 
 import modalStyles from '../../ui/Modal.module.scss';
 import styles from '../Settings.module.scss';
@@ -22,7 +21,6 @@ export const enum BiometricsSlide {
 interface OwnProps {
   isSlideActive: boolean;
   currentSlide?: BiometricsSlide;
-  isInsideModal?: boolean;
   biometricsError?: string;
   onClose: NoneToVoidFunction;
 }
@@ -30,23 +28,12 @@ interface OwnProps {
 function BiometricsFlow({
   isSlideActive,
   currentSlide,
-  isInsideModal,
   biometricsError,
   onClose,
 }: OwnProps) {
   const lang = useLang();
 
   function renderHeader(title: string, onBack: NoneToVoidFunction) {
-    if (isInsideModal) {
-      return (
-        <ModalHeader
-          title={lang(title)}
-          onBackButtonClick={onBack}
-          className={styles.modalHeader}
-        />
-      );
-    }
-
     return (
       <div className={styles.header}>
         <Button isSimple isText onClick={onBack} className={styles.headerBack}>

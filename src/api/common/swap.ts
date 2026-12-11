@@ -191,10 +191,12 @@ export async function patchSwapItem(options: {
   authToken: string;
   msgHash?: string;
   msgHashNormalized?: string;
+  /** `msgHash` is the hash of the body of a W5 request our relay delivers, not of a message */
+  withW5Gasless?: boolean;
   error?: string;
 }) {
   const {
-    address, swapId, authToken, msgHash, msgHashNormalized, error,
+    address, swapId, authToken, msgHash, msgHashNormalized, withW5Gasless, error,
   } = options;
 
   const { swapVersion } = await getBackendConfigCache();
@@ -203,6 +205,7 @@ export async function patchSwapItem(options: {
     swapVersion: swapVersion ?? SWAP_API_VERSION,
     msgHash,
     msgHashNormalized,
+    withW5Gasless,
     error,
   }, {
     method: 'PATCH',

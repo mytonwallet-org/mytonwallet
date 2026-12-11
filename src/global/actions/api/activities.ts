@@ -64,7 +64,8 @@ async function fetchPastActivities(accountId: string, tokenId?: string) {
   setGlobal(global);
 
   let fetchedActivities: ApiActivity[] = [];
-  let toTimestamp = selectLastActivityTimestamp(global, accountId, tokenId);
+  const historyEndTimestamp = selectLastActivityTimestamp(global, accountId, tokenId);
+  let toTimestamp = historyEndTimestamp;
   let hasMore = true;
   let isEndReached = false;
 
@@ -80,6 +81,12 @@ async function fetchPastActivities(accountId: string, tokenId?: string) {
     const { activities, hasMore: apiHasMore } = result;
 
     global = getGlobal();
+
+    // A snapshot that does not reach the held history drops it, and what was read below that history would be held
+    // below a gap, so the history is read on from where the snapshot left it
+    if (selectLastActivityTimestamp(global, accountId, tokenId) !== historyEndTimestamp) {
+      return fetchPastActivities(accountId, tokenId);
+    }
 
     if (!activities.length) {
       isEndReached = true;

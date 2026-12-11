@@ -288,7 +288,7 @@ export default function useStreamingText({
     cancelRevealFrame, commitSnapshot, scheduleRevealFrame,
   ]);
 
-  useEffect(tryNotifyRevealComplete, [tryNotifyRevealComplete, visualPhase]);
+  useEffect(tryNotifyRevealComplete, [isStreaming, tryNotifyRevealComplete, visualPhase]);
 
   useLayoutEffect(() => {
     const previousCount = previousRenderedCountRef.current;
@@ -347,7 +347,7 @@ export default function useStreamingText({
 
   useEffect(() => {
     const content = contentRef.current;
-    if (!content || typeof ResizeObserver === 'undefined') return undefined;
+    if (!shouldAnimate || !content || typeof ResizeObserver === 'undefined') return undefined;
 
     const observer = new ResizeObserver(scheduleContentHeightUpdate);
     resizeObserverRef.current = observer;
@@ -360,7 +360,7 @@ export default function useStreamingText({
         resizeObserverRef.current = undefined;
       }
     };
-  }, [scheduleContentHeightUpdate, updateContentHeight]);
+  }, [scheduleContentHeightUpdate, shouldAnimate, updateContentHeight]);
 
   useEffect(() => {
     const container = containerRef.current;

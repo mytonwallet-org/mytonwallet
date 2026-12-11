@@ -12,6 +12,7 @@ import WalletResources
 @MainActor
 final class SettingsMorphTransitionTests: XCTestCase {
     private var previousAccountsPreference: Any?
+    private var previousToolbarConfiguration: Any?
 
     override func invokeTest() {
         withDependencies { $0.context = .live } operation: { super.invokeTest() }
@@ -25,7 +26,9 @@ final class SettingsMorphTransitionTests: XCTestCase {
             try makeMigrator().migrate(db)
             SettingsStore.liveValue.use(db: db)
             previousAccountsPreference = UserDefaults.standard.object(forKey: ToolbarSettings.accountsKey)
+            previousToolbarConfiguration = UserDefaults.standard.object(forKey: ToolbarSettings.configurationKey)
             UserDefaults.standard.set(false, forKey: ToolbarSettings.accountsKey)
+            UserDefaults.standard.removeObject(forKey: ToolbarSettings.configurationKey)
             UIView.setAnimationsEnabled(true)
         }
     }
@@ -33,6 +36,7 @@ final class SettingsMorphTransitionTests: XCTestCase {
     override func tearDown() {
         MainActor.assumeIsolated {
             UserDefaults.standard.set(previousAccountsPreference, forKey: ToolbarSettings.accountsKey)
+            UserDefaults.standard.set(previousToolbarConfiguration, forKey: ToolbarSettings.configurationKey)
             ToolbarSettings.notifyDidChange()
             SettingsStore.liveValue.clean()
         }
@@ -161,6 +165,31 @@ final class SettingsMorphTransitionTests: XCTestCase {
                         "A subsequent button-driven entry captures a fresh source")
     }
 
+    func testTabsGrowBackBesideAnAvatarOnTheLeft() async throws {
+        var configuration = HomeToolbarConfiguration()
+        configuration.isAccountsAtStart = true
+        ToolbarSettings.setConfiguration(configuration)
+        let (window, root, navigation) = try await makeRoot()
+        defer { window.isHidden = true }
+        root.selectTab(.settings, animated: true)
+        let settings = try XCTUnwrap(navigation.topViewController as? SettingsVC)
+        try await waitForNavigation(navigation, on: settings)
+
+        navigation.popViewController(animated: true)
+        let glasses = try await waitForMorphGlasses(in: navigation)
+        XCTAssertEqual(glasses.count, 2)
+        // Each glass ends where its control stands: the tabs' glass is the wider one
+        let tabsGlass = try XCTUnwrap(glasses.max { $0.frame.width < $1.frame.width })
+        let accountGlass = try XCTUnwrap(glasses.min { $0.frame.width < $1.frame.width })
+        XCTAssertLessThan(accountGlass.frame.maxX, tabsGlass.frame.minX, "The avatar stands on the left of the tabs")
+        let widths = try XCTUnwrap(getKeyframedWidths(of: tabsGlass),
+                                   "No keyframed width among \(tabsGlass.layer.animationKeys() ?? [])")
+        let narrowest = try XCTUnwrap(widths[(widths.count / 2)...].min())
+        XCTAssertGreaterThanOrEqual(narrowest, tabsGlass.frame.width * 0.8,
+                                    "The tabs' glass keeps most of its width through the second half of the morph")
+        try await waitForNavigation(navigation, on: root)
+    }
+
     private func makeRoot(isTestingStandardNavigation: Bool = false) async throws -> (UIWindow, TopTabsRootViewController, WNavigationController) {
         guard #available(iOS 26, *), IOS_26_MODE_ENABLED else { throw XCTSkip("The morph requires Liquid Glass") }
         if !isTestingStandardNavigation, #unavailable(iOS 26.1) { throw XCTSkip("The morph requires iOS 26.1 or later") }
@@ -191,5 +220,32 @@ final class SettingsMorphTransitionTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(20))
         }
         XCTFail("Navigation did not settle on the expected screen")
+    }
+
+    /// The two pieces of glass the morph draws the bar's controls with
+    private func waitForMorphGlasses(in navigation: WNavigationController) async throws -> [UIVisualEffectView] {
+        for _ in 0..<200 {
+            if let overlay = navigation.view.subviews.first(where: { $0.accessibilityIdentifier == "settings_morph_overlay" }),
+               let container = overlay.subviews.compactMap({ $0 as? UIVisualEffectView }).first {
+                return container.contentView.subviews.compactMap { $0 as? UIVisualEffectView }
+            }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTFail("The morph did not start")
+        return []
+    }
+
+    /// The widths `view` passes through in its running keyframe animation
+    private func getKeyframedWidths(of view: UIView) -> [CGFloat]? {
+        for key in view.layer.animationKeys() ?? [] {
+            guard let animation = view.layer.animation(forKey: key) as? CAKeyframeAnimation,
+                  let values = animation.values else { continue }
+            switch animation.keyPath {
+            case "bounds": return values.compactMap { ($0 as? NSValue)?.cgRectValue.width }
+            case "bounds.size": return values.compactMap { ($0 as? NSValue)?.cgSizeValue.width }
+            default: continue
+            }
+        }
+        return nil
     }
 }

@@ -11,10 +11,12 @@ public final class AgentNewsTabVC: WViewController, WalletCoreData.EventsObserve
     /// reader's place, as Telegram keeps a chat's
     static let newVisitAwayInterval: TimeInterval = 15 * 60
     /// The tab is this wide at least for a discussion's column beside its feed, as an iPad's split view column in
-    /// landscape
+    /// landscape, without the part a sidebar over it covers
     static let discussionColumnMinScreenWidth: CGFloat = 800
     /// One discussion gives way to another in the column this fast
     private static let discussionSwapDuration: TimeInterval = 0.2
+    /// The width of the column's edge that a finger or the pointer drags, its separator in the middle
+    private static let discussionColumnResizeHandleWidth: CGFloat = 16
 
     /// Hides the host's tabs as far as `progress` goes, 1 for hidden, while the posts scroll down, as Threads hides its
     /// bars, and shows them as the posts scroll back up. A settling change is animated, the rest follows the user's
@@ -69,6 +71,21 @@ public final class AgentNewsTabVC: WViewController, WalletCoreData.EventsObserve
     private var discussionColumnTrailingConstraint: NSLayoutConstraint?
     private var discussionColumnWidthConstraint: NSLayoutConstraint?
     private var hasRoomForDiscussionColumn = false
+    /// The column's share of the tab's shown width that the user's drag of its edge chose, which it keeps as the tab
+    /// resizes and when it opens again. Nil keeps the column's own width.
+    private var discussionColumnShare: CGFloat?
+    /// Over the column's edge, wider than its separator, a drag of which resizes the column and the feed beside it, as
+    /// an iPad's sidebar is resized
+    private lazy var discussionColumnResizeHandle: UIView = {
+        let handle = UIView()
+        handle.translatesAutoresizingMaskIntoConstraints = false
+        handle.accessibilityIdentifier = "AgentNewsDiscussionColumnResizeHandle"
+        handle.addGestureRecognizer(
+            UIPanGestureRecognizer(target: self, action: #selector(handleDiscussionColumnResizePan(_:)))
+        )
+        return handle
+    }()
+    private var discussionColumnResizeStartWidth: CGFloat = 0
     /// The bottom inset a host gave the tab for its toolbar, which the tab passes on to the feed: the toolbar keeps to
     /// the feed, and the chat beside it runs to the foot of the screen
     private var feedBottomInset: CGFloat = 0
@@ -452,7 +469,7 @@ public final class AgentNewsTabVC: WViewController, WalletCoreData.EventsObserve
     private func updateDiscussionColumnRoom() {
         let hasRoom = navigationController?.viewControllers.first === self && !isPresentationModal
             && traitCollection.horizontalSizeClass == .regular
-            && view.bounds.width >= Self.discussionColumnMinScreenWidth
+            && shownWidth >= Self.discussionColumnMinScreenWidth
         if hasRoom != hasRoomForDiscussionColumn {
             hasRoomForDiscussionColumn = hasRoom
             if let feed { connectDiscussionColumn(of: feed) }
@@ -461,12 +478,50 @@ public final class AgentNewsTabVC: WViewController, WalletCoreData.EventsObserve
                 DispatchQueue.main.async { [weak self] in self?.moveDiscussionOverFeed() }
             }
         }
-        guard hasRoom, let width = discussionColumnWidthConstraint, discussionColumnWidth > 0 else { return }
-        let columnWidth = AgentNewsDiscussionColumn.getWidth(forScreenWidth: view.bounds.width)
-        guard width.constant != columnWidth else { return }
+        guard hasRoom else { return }
+        setDiscussionColumnWidth(
+            AgentNewsDiscussionColumn.getWidth(forScreenWidth: shownWidth, share: discussionColumnShare)
+        )
+    }
+
+    /// Resizes the open column to the width the user's drag of its edge proposes, as far as the column and the feed
+    /// keep their room, and keeps its share of the tab for later
+    func resizeDiscussionColumn(toProposedWidth proposedWidth: CGFloat) {
+        guard discussionColumnWidth > 0 else { return }
+        let screenWidth = shownWidth
+        let columnWidth = AgentNewsDiscussionColumn.getWidth(forScreenWidth: screenWidth, proposed: proposedWidth)
+        discussionColumnShare = columnWidth / screenWidth
+        setDiscussionColumnWidth(columnWidth)
+    }
+
+    @objc private func handleDiscussionColumnResizePan(_ pan: UIPanGestureRecognizer) {
+        switch pan.state {
+        case .began:
+            discussionColumnResizeStartWidth = discussionColumnWidth
+        case .changed:
+            // The column stands at the trailing side, which a right-to-left layout puts on the left
+            let isRightToLeft = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+            let translation = pan.translation(in: view).x
+            resizeDiscussionColumn(
+                toProposedWidth: discussionColumnResizeStartWidth + (isRightToLeft ? translation : -translation)
+            )
+        default:
+            break
+        }
+    }
+
+    /// The open column takes its new width at once, as the feed beside it
+    private func setDiscussionColumnWidth(_ columnWidth: CGFloat) {
+        guard let width = discussionColumnWidthConstraint, discussionColumnWidth > 0, width.constant != columnWidth
+        else { return }
         width.constant = columnWidth
         discussionColumnWidth = columnWidth
         onDiscussionColumnWidthChange?(columnWidth)
+    }
+
+    /// The tab's width that shows: a split view's sidebar stands over its leading side, which the safe area leaves out
+    private var shownWidth: CGFloat {
+        view.bounds.inset(by: view.safeAreaInsets).width
     }
 
     private func installDiscussionColumn() -> AgentNewsDiscussionColumn {
@@ -474,15 +529,21 @@ public final class AgentNewsTabVC: WViewController, WalletCoreData.EventsObserve
         addChild(column)
         column.view.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(column.view)
-        let width = AgentNewsDiscussionColumn.getWidth(forScreenWidth: view.bounds.width)
+        let width = AgentNewsDiscussionColumn.getWidth(forScreenWidth: shownWidth, share: discussionColumnShare)
         // Off the trailing edge until it opens
         let trailing = column.view.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: width)
         let widthConstraint = column.view.widthAnchor.constraint(equalToConstant: width)
+        let handle = discussionColumnResizeHandle
+        view.addSubview(handle)
         NSLayoutConstraint.activate([
             column.view.topAnchor.constraint(equalTo: view.topAnchor),
             column.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             trailing,
             widthConstraint,
+            handle.topAnchor.constraint(equalTo: column.view.topAnchor),
+            handle.bottomAnchor.constraint(equalTo: column.view.bottomAnchor),
+            handle.centerXAnchor.constraint(equalTo: column.view.leadingAnchor),
+            handle.widthAnchor.constraint(equalToConstant: Self.discussionColumnResizeHandleWidth),
         ])
         column.didMove(toParent: self)
         discussionColumn = column
@@ -521,6 +582,7 @@ public final class AgentNewsTabVC: WViewController, WalletCoreData.EventsObserve
     private func removeDiscussionColumn() {
         guard let column = discussionColumn else { return }
         bindFeedTrailing(toColumn: nil)
+        discussionColumnResizeHandle.removeFromSuperview()
         column.willMove(toParent: nil)
         column.view.removeFromSuperview()
         column.removeFromParent()

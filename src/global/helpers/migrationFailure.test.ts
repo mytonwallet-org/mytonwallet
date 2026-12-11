@@ -5,6 +5,13 @@ import { buildSupportCode, presentMigrationFailure } from './migrationFailure';
 const CAUSE: MigrationErrorCause = { step: 'provision', name: 'TypeError', message: 'e.buffer is undefined' };
 
 describe('presentMigrationFailure', () => {
+  it('passes the end of a cooldown on to the screen', () => {
+    const cooldownEnd = Date.now() + 30_000;
+
+    expect(presentMigrationFailure({ kind: 'passcodeCooldown', cooldownEnd }))
+      .toEqual({ kind: 'cooldown', cooldownEnd });
+  });
+
   it('offers a retype when the password came from a keyboard', () => {
     expect(presentMigrationFailure({ kind: 'passwordOpenedNothing' })).toEqual({
       kind: 'inline',

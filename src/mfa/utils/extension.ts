@@ -273,7 +273,9 @@ export async function emulateExtensionTransaction(
   const { realFee, activities } = parsed;
 
   return {
-    transfers: activities.filter((activity) => activity.fromAddress === walletAddressFormatted),
+    transfers: activities.filter((activity) => (
+      activity.kind !== 'perps' && activity.fromAddress === walletAddressFormatted
+    )),
     realFee,
   };
 }

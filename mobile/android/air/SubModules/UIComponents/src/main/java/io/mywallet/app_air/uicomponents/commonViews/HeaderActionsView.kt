@@ -54,6 +54,7 @@ import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcontext.models.MToolbarItem
 import io.mywallet.app_air.walletcore.models.MAccount
 import io.mywallet.app_air.walletcore.stores.ConfigStore
+import io.mywallet.app_air.walletcore.stores.RestrictedFeature
 import io.mywallet.app_air.walletcore.stores.StakingStore
 import io.mywallet.app_air.walletcore.stores.TokenStore
 import io.mywallet.app_air.walletcore.tokenIdToStakingTokenId
@@ -456,8 +457,8 @@ class HeaderActionsView(
         }
     }
 
-    private fun isSellAllowed(): Boolean =
-        account?.supportsBuyWithCard == true && ConfigStore.isLimited != true
+    private fun isSellAllowed(): Boolean = account?.supportsBuyWithCard == true &&
+        !ConfigStore.isRestricted(RestrictedFeature.OFF_RAMP)
 
     private fun presentSendSellMenu(anchorView: View) {
         val items = mutableListOf<WMenuPopup.Item>()

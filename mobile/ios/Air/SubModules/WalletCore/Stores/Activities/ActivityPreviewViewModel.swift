@@ -95,6 +95,7 @@ public final class ActivityPreviewViewModel: WalletCoreData.EventsObserver, Send
                     let tokens: [ApiToken?] = switch activity {
                     case .transaction(let tx): [token(tx.tokenId)]
                     case .swap(let swap): [token(swap.from), token(swap.to)]
+                    case .perps(let perps): [token(perps.tokenId)]
                     }
                     return Row(
                         activity: activity,

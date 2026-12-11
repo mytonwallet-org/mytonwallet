@@ -50,6 +50,16 @@ data class MApiPerpsAssetContext(
     val openInterestUsd: String? = null
 )
 
+/** The streamed prices of a market, which replace the ones in its context. */
+@JsonClass(generateAdapter = true)
+data class MApiPerpsLivePrice(
+    val markPx: String,
+    /** Null for a market without a two-sided book. */
+    val midPx: String? = null,
+    val percentChange24h: Double? = null,
+    val openInterestUsd: String? = null
+)
+
 @JsonClass(generateAdapter = true)
 data class MApiPerpsListedAsset(
     val id: String,
@@ -316,14 +326,21 @@ data class MApiPerpsFillLiquidation(val markPx: String? = null, val method: Stri
 data class MApiPerpsActivityDeposit(
     val grossAmount: String,
     val bridgeFee: String? = null,
+    val creditedAmount: String? = null,
     /** Chain `txHash` was broadcast on. Arbitrum for a CCTP burn, the origin chain for Near Intents. */
     val chain: String? = null,
-    val txHash: String? = null
+    val txHash: String? = null,
+    /** 1Click swap id of a Near Intents deposit */
+    val correlationId: String? = null,
+    /** The address a Near Intents deposit was sent to. The SDK matches the transfer of the wallet by it. */
+    val depositAddress: String? = null,
+    val depositMemo: String? = null
 )
 
 @JsonClass(generateAdapter = true)
 data class MApiPerpsActivityWithdrawal(
     val amount: String,
+    val bridgeFee: String? = null,
     val receivedAmount: String? = null,
     val status: String? = null,
     val txHash: String? = null
@@ -387,12 +404,6 @@ data class MApiPerpsFill(
     val entryPrice: String? = null,
     /** Only when the fills reach back to the position's open. */
     val positionOpenedAt: Long? = null,
-    /** Expected liquidation price after an open. */
-    val liquidationPrice: String? = null,
-    /** Liquidation price before a size or leverage change. */
-    val liquidationPriceBefore: String? = null,
-    /** Liquidation price after a size or leverage change. */
-    val liquidationPriceAfter: String? = null,
     /** A journal row that failed and has no Hyperliquid fill. A venue fill leaves this unset. */
     val status: String? = null,
     val liquidation: MApiPerpsFillLiquidation? = null
@@ -565,12 +576,26 @@ data class MApiPerpsFill(
     val headerTradeSize: Double?
         get() = tradeSize?.takeIf { !isResult && margin == null }
 
-    /** Margin after the trade, the closing value of a close, or the profit or loss of a [isResult] one. */
-    val headerAmount: Double
+    /**
+     * Whether the venue's numbers of the trade are here. A fill built from a row of the wallet feed
+     * ([PerpsStore.fillOf]) has none until the history brings the trade itself.
+     */
+    internal val isReported: Boolean
+        get() = px != null || notional != null || netPnl != null || closedPnl != null
+
+    /**
+     * Margin after the trade, the closing value of a close, or the profit or loss of a [isResult] one. Nothing for a
+     * trade the venue has not reported.
+     */
+    val headerAmount: Double?
         get() = when {
-            !isResult -> margin ?: headerTradeSize ?: amount
-            activityType == MApiPerpsActivityType.CLOSED -> closingValue ?: amount
-            else -> amount
+            !isResult -> margin ?: headerTradeSize ?: amount.takeIf { isReported }
+
+            activityType == MApiPerpsActivityType.CLOSED ->
+                closingValue
+                    ?: amount.takeIf { isReported }
+
+            else -> amount.takeIf { isReported }
         }
 
     val title: String

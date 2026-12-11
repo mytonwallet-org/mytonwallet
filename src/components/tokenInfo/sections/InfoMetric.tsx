@@ -14,9 +14,12 @@ interface OwnProps {
   /** Absent while it loads, and a skeleton keeps its place */
   value?: string;
   changePercent?: number;
+  valueClassName?: string;
 }
 
-function InfoMetric({ label, hint, value, changePercent }: OwnProps) {
+function InfoMetric({
+  label, hint, value, changePercent, valueClassName,
+}: OwnProps) {
   return (
     <div className={styles.root}>
       <span className={styles.label}>
@@ -29,7 +32,7 @@ function InfoMetric({ label, hint, value, changePercent }: OwnProps) {
         )}
       </span>
       {value === undefined ? <Skeleton className={styles.valueSkeleton} /> : (
-        <span className={styles.value}>
+        <span className={buildClassName(styles.value, valueClassName)}>
           {value}
           {changePercent !== undefined && (
             <span

@@ -10,6 +10,7 @@ import WalletContext
 
 private let log = Log("ConfigStore")
 private let configCacheKey = "cache.updateConfig"
+private let isTransportEnabledOverrideKey = "debug_isTransportEnabled"
 
 public class ConfigStore: @unchecked Sendable { // todo: use UnfairLock intead of queue for thread safety
 
@@ -19,6 +20,7 @@ public class ConfigStore: @unchecked Sendable { // todo: use UnfairLock intead o
 
     private init() {
         _config = Self.loadCachedConfig()
+        _isTransportEnabledOverride = UserDefaults.standard.object(forKey: isTransportEnabledOverrideKey) as? Bool
     }
 
     private let queue = DispatchQueue(label: "io.mywallet.app.config_store", attributes: .concurrent)
@@ -27,6 +29,7 @@ public class ConfigStore: @unchecked Sendable { // todo: use UnfairLock intead o
     private var _isLimitedOverride: Bool?
     private var _seasonalThemeOverride: ApiUpdate.UpdateConfig.SeasonalTheme?
     private var _perpsRegionAccessOverride: PerpsRegionAccess?
+    private var _isTransportEnabledOverride: Bool?
 
     private func applyOverrides(on config: ApiUpdate.UpdateConfig?) -> ApiUpdate.UpdateConfig? {
         guard var config else { return nil }
@@ -89,6 +92,38 @@ public class ConfigStore: @unchecked Sendable { // todo: use UnfairLock intead o
 
     public var perpsRegionAccess: PerpsRegionAccess {
         config?.perpsRegionAccess ?? .available
+    }
+
+    /// What the developer chose for the source of the account data. It is kept across launches, and the backend
+    /// config no longer decides once it is set.
+    public var isTransportEnabledOverride: Bool? {
+        get {
+            queue.sync { _isTransportEnabledOverride }
+        }
+        set {
+            queue.async(flags: .barrier) {
+                self._isTransportEnabledOverride = newValue
+                if let newValue {
+                    UserDefaults.standard.set(newValue, forKey: isTransportEnabledOverrideKey)
+                } else {
+                    UserDefaults.standard.removeObject(forKey: isTransportEnabledOverrideKey)
+                }
+                WalletCoreData.notify(event: .configChanged)
+            }
+        }
+    }
+
+    /// Whether the account data comes through the backend transport rather than the direct requests of the wallet:
+    /// what the developer chose, else what the backend config said last, which is off until a config turns it on. A
+    /// config without the field (a backend that predates it, or one rolled back to such) turns it off, and is kept as
+    /// any other. The app tells the SDK when it starts and with every config, so the SDK starts with what the config
+    /// said the last time.
+    public var isTransportEnabled: Bool {
+        queue.sync { resolveIsTransportEnabled(config: _config) }
+    }
+
+    private func resolveIsTransportEnabled(config: ApiUpdate.UpdateConfig?) -> Bool {
+        _isTransportEnabledOverride ?? config?.isTransportEnabled ?? false
     }
 
     public var isLimitedOverride: Bool? {
@@ -155,6 +190,13 @@ public class ConfigStore: @unchecked Sendable { // todo: use UnfairLock intead o
 
     private func handleConfig(_ config: ApiUpdate.UpdateConfig) {
         WalletCoreData.notify(event: .configChanged)
+
+        // Sent with every config and not only when it changes: an SDK that restarted since holds the value it was
+        // started with, and the call does nothing in an SDK that holds this one
+        let isTransportEnabled = resolveIsTransportEnabled(config: config)
+        Task {
+            try? await Api.setIsTransportEnabled(isTransportEnabled)
+        }
     }
 
     public func clean() {

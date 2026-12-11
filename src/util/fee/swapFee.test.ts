@@ -1,6 +1,6 @@
 import { SwapType } from '../swap/types';
 
-import { ETH_USDT_MAINNET, SOLANA_USDC_MAINNET, TON_USDT_MAINNET } from '../../config';
+import { ETH_USDT_MAINNET, SOLANA_USDC_MAINNET, TON_USDT_MAINNET, TRC20_USDT_MAINNET } from '../../config';
 import { fromDecimal } from '../decimals';
 import { explainSwapFee, getMaxSwapAmount, isBalanceSufficientForSwap, shouldSwapBeGasless } from './swapFee';
 
@@ -169,11 +169,20 @@ describe('a CEX deposit from a wallet without the native token', () => {
     expect(isSufficient('356.218776', swap)).toBe(false);
   });
 
+  it('takes the diesel of a deposit the developer prefers gasless whatever the native balance', () => {
+    const swap = {
+      ...deposit, nativeTokenInBalance: fromDecimal('1', 9), dieselStatus: 'available' as const, dieselFee: '0.35',
+    };
+
+    expect(shouldSwapBeGasless(swap)).toBe(false);
+    expect(shouldSwapBeGasless({ ...swap, isGaslessPreferred: true })).toBe(true);
+  });
+
   it('leaves a deposit on other chains to the native fee', () => {
     expect(shouldSwapBeGasless({
       ...deposit,
-      tokenInId: TON_USDT_MAINNET.tokenId,
-      networkFee: '0.05',
+      tokenInId: TRC20_USDT_MAINNET.tokenId,
+      networkFee: '5',
       dieselStatus: 'available',
     })).toBe(false);
   });

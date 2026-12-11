@@ -39,8 +39,8 @@ jest.mock('./extra', () => ({
 }));
 jest.mock('./polling', () => ({ destroyPolling: jest.fn() }));
 jest.mock('.', () => ({
-  initAccounts: jest.fn(), initAuth: jest.fn(), initPolling: jest.fn(), initTransfer: jest.fn(),
-  initTokens: jest.fn(), initNfts: jest.fn(), initDapps: jest.fn(),
+  initAccounts: jest.fn(), initAuth: jest.fn(), initPolling: jest.fn(), initActivities: jest.fn(),
+  initTransfer: jest.fn(), initTokens: jest.fn(), initNfts: jest.fn(), initDapps: jest.fn(),
 }));
 
 const previousExtraFlag = process.env.NO_EXTRA_FEATURES;

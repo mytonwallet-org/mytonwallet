@@ -60,6 +60,7 @@ import io.mywallet.app_air.uiagent.viewControllers.agent.views.AgentRichMessageV
 import io.mywallet.app_air.uiagent.viewControllers.agent.views.AgentTailMorph
 import io.mywallet.app_air.uiagent.viewControllers.agent.views.AgentTypingAnswerMorph
 import io.mywallet.app_air.uiagent.viewControllers.agent.views.AgentTypingIndicatorView
+import io.mywallet.app_air.uiagent.viewControllers.agent.views.RICH_BLOCK_SPACING
 import io.mywallet.app_air.uiagent.viewControllers.agent.views.StreamingRevealLabel
 import io.mywallet.app_air.uiagent.viewControllers.agent.views.agentReactionBadgeCenter
 import io.mywallet.app_air.uicomponents.AnimationConstants
@@ -360,10 +361,12 @@ class AgentMessageCell internal constructor(
         messageLabel.setMessageMenuTapListener(copyClickListener)
         messageLabel.onRevealFinished = {
             updateMenuAccess()
-            if (pendingRichMessageId == currentMessage?.id) {
-                showRichMessage(animate = true)
-            } else {
-                notifyContentSettled()
+            val presentTables = pendingTablePresentation
+            pendingTablePresentation = null
+            when {
+                presentTables != null -> presentTables()
+                pendingRichMessageId == currentMessage?.id -> showRichMessage(animate = true)
+                else -> notifyContentSettled()
             }
         }
         messageLabel.onSizeTransitionFrame = {
@@ -462,6 +465,14 @@ class AgentMessageCell internal constructor(
     private var renderedDeeplinkMaxWidth = 0
     private var deeplinkAnimator: AnimatorSet? = null
     private var pendingRichMessageId: String? = null
+
+    // An answer's Markdown tables stand above the text still arriving after them while it streams: the label's key for
+    // that text, which changes as the tables take more lines, and how far under the bubble's top the text starts
+    private var streamedTablesKey: String? = null
+    private var streamedTablesTextTop = 0
+
+    // Switch between plain text and table blocks after the current text finishes revealing.
+    private var pendingTablePresentation: (() -> Unit)? = null
     private var richTransitionAnimator: ValueAnimator? = null
     private var typingMorph: AgentTypingAnswerMorph? = null
     private var isRenderingEnabled = true
@@ -509,6 +520,7 @@ class AgentMessageCell internal constructor(
     fun setRenderingActive(active: Boolean) {
         isRenderingEnabled = active
         messageLabel.setRenderingActive(active)
+        richMessageView.setRenderingActive(active)
         typingIndicator.setRenderingActive(active)
         updateRenderingAnimations()
     }
@@ -659,6 +671,23 @@ class AgentMessageCell internal constructor(
         } else {
             null
         }
+        // An answer's Markdown tables show as tables from their first rows while it streams, as Classic shows them, and
+        // keep their place once it ends until the text after them has revealed
+        val streamedTables = if (
+            message.role == AgentMessageRole.ASSISTANT && !message.isPlainText &&
+            message.tableReferences.isEmpty() &&
+            (
+                message.isStreaming || pendingTablePresentation != null ||
+                    streamedTablesKey?.startsWith("${message.id}#") == true
+                )
+        ) {
+            MarkdownParser.splitStreamingTables(
+                message.formatText(),
+                isComplete = !message.isStreaming
+            )
+        } else {
+            null
+        }
 
         updateBubbleBackground(
             isOutgoing = isOutgoing,
@@ -744,69 +773,72 @@ class AgentMessageCell internal constructor(
                     agentCodeColor
                 }
             val linkColor = if (isOutgoing) WColor.TextOnTint.color.colorWithAlpha(204) else null
-            if (richBlocks == null || message.tableReferences.isEmpty()) {
-                val source = message.formatText()
-                val textKey = if (message.isStreaming) {
-                    null
-                } else {
-                    AgentMessageTextCache.TextKey(
-                        message.id,
-                        source,
-                        codeColor,
-                        linkColor,
-                        detectsUrls,
-                        messageLabel.textSize
-                    )
-                }
-                // The same finished text keeps its layout
-                if (textKey == null || textKey != shownTextKey) {
-                    val text =
-                        makeMessageText(message, source, textKey, codeColor, linkColor, detectsUrls)
-                    messageLabel.setTextWithReveal(
-                        text,
-                        isStreaming = message.isStreaming && !isOutgoing && richBlocks == null,
-                        key = message.id
-                    )
-                    shownTextKey = textKey
-                }
-            } else {
-                messageLabel.finishReveal(message.id)
-            }
-
-            if (richBlocks == null) {
-                showPlainMessage()
-            } else {
-                richContentWidth = messageMaxWidth
-                val renderKey = RichRenderKey(
-                    messageId = message.id,
-                    blocks = richBlocks,
-                    contentWidth = richContentWidth,
-                    codeColor = codeColor,
-                    textColor = WColor.PrimaryText.color,
-                    separatorColor = WColor.Separator.color,
-                    detectsUrls = detectsUrls,
-                    isStreaming = message.isStreaming
+            if (streamedTables != null && streamedTables.settledLineCount > 0) {
+                showStreamedTables(
+                    message,
+                    streamedTables,
+                    richBlocks,
+                    messageMaxWidth,
+                    codeColor,
+                    linkColor,
+                    detectsUrls
                 )
-                val hasRichRenderChanged = renderedRichKey != renderKey
-                if (hasRichRenderChanged) {
-                    cancelRichTransition()
-                    richMessageView.configure(
+            } else {
+                pendingTablePresentation = null
+                streamedTablesKey = null
+                streamedTablesTextTop = 0
+                if (richBlocks == null || message.tableReferences.isEmpty()) {
+                    val source = streamedTables?.arrivingText ?: message.formatText()
+                    val textKey = if (message.isStreaming) {
+                        null
+                    } else {
+                        AgentMessageTextCache.TextKey(
+                            message.id,
+                            source,
+                            codeColor,
+                            linkColor,
+                            detectsUrls,
+                            messageLabel.textSize
+                        )
+                    }
+                    // The same finished text keeps its layout
+                    if (textKey == null || textKey != shownTextKey) {
+                        val text =
+                            makeMessageText(
+                                message,
+                                source,
+                                textKey,
+                                codeColor,
+                                linkColor,
+                                detectsUrls
+                            )
+                        messageLabel.setTextWithReveal(
+                            text,
+                            isStreaming = message.isStreaming && !isOutgoing && richBlocks == null,
+                            key = message.id
+                        )
+                        shownTextKey = textKey
+                    }
+                } else {
+                    messageLabel.finishReveal(message.id)
+                }
+
+                if (richBlocks == null) {
+                    showPlainMessage()
+                } else {
+                    configureRichMessage(
+                        message.id,
                         richBlocks,
-                        richContentWidth,
+                        messageMaxWidth,
                         codeColor,
-                        onOpenUrl,
                         detectsUrls,
-                        copyLongClickListener,
-                        copyClickListener,
-                        ::copyCode,
                         isStreaming = message.isStreaming
                     )
-                    renderedRichKey = renderKey
-                }
-                if (messageLabel.isRevealAnimating && message.tableReferences.isEmpty()) {
-                    pendingRichMessageId = message.id
-                } else if (richTransitionAnimator == null) {
-                    showRichMessage(animate = false)
+                    if (messageLabel.isRevealAnimating && message.tableReferences.isEmpty()) {
+                        pendingRichMessageId = message.id
+                    } else if (richTransitionAnimator == null) {
+                        showRichMessage(animate = false)
+                    }
                 }
             }
         }
@@ -877,10 +909,7 @@ class AgentMessageCell internal constructor(
         val labelParams = messageLabel.layoutParams as FrameLayout.LayoutParams
         if (attachments.isEmpty()) {
             attachmentsView.visibility = GONE
-            if (labelParams.topMargin != 0) {
-                labelParams.topMargin = 0
-                messageLabel.layoutParams = labelParams
-            }
+            setMessageTextTop(streamedTablesTextTop)
             return
         }
         val hasMedia = attachments.any { it.isMedia }
@@ -1027,6 +1056,185 @@ class AgentMessageCell internal constructor(
         showPlainMessage()
         richMessageView.removeAllViews()
         richContentWidth = 0
+        streamedTablesKey = null
+        streamedTablesTextTop = 0
+        pendingTablePresentation = null
+    }
+
+    /**
+     * Shows [blocks] in the rich view, unless it shows them already; true when it did. The tables of an answer
+     * streamed in, [areTablesStreamed], reveal their cells' text as it comes.
+     */
+    private fun configureRichMessage(
+        messageId: String,
+        blocks: List<MarkdownParser.Block>,
+        contentWidth: Int,
+        codeColor: Int,
+        detectsUrls: Boolean,
+        isStreaming: Boolean,
+        areTablesStreamed: Boolean = false
+    ): Boolean {
+        richContentWidth = contentWidth
+        val renderKey = RichRenderKey(
+            messageId = messageId,
+            blocks = blocks,
+            contentWidth = richContentWidth,
+            codeColor = codeColor,
+            textColor = WColor.PrimaryText.color,
+            separatorColor = WColor.Separator.color,
+            detectsUrls = detectsUrls,
+            isStreaming = isStreaming
+        )
+        if (renderedRichKey == renderKey) return false
+        cancelRichTransition()
+        richMessageView.configure(
+            blocks,
+            richContentWidth,
+            codeColor,
+            onOpenUrl,
+            detectsUrls,
+            copyLongClickListener,
+            copyClickListener,
+            ::copyCode,
+            isStreaming = isStreaming,
+            fontSize = adaptiveFontSize(TEXT_SIZE),
+            textLineHeight = LINE_HEIGHT,
+            tableRevealKey = messageId.takeIf { areTablesStreamed }
+        )
+        renderedRichKey = renderKey
+        return true
+    }
+
+    /**
+     * Shows the answer's tables, with the text before them, as blocks, and the text after them in the label under
+     * them, which reveals as it arrives. Once the answer ends and that text has revealed, the answer's [finalBlocks]
+     * take their place, which show the same.
+     */
+    private fun showStreamedTables(
+        message: AgentMessage,
+        tables: MarkdownParser.StreamingTables,
+        finalBlocks: List<MarkdownParser.Block>?,
+        contentWidth: Int,
+        codeColor: Int,
+        linkColor: Int?,
+        detectsUrls: Boolean
+    ) {
+        val key = "${message.id}#${tables.settledLineCount}"
+        val blocks = MarkdownParser.parseBlocks(tables.settledText.trim('\n', '\r'))
+        val intro = blocks.firstOrNull() as? MarkdownParser.Block.Text
+        if (streamedTablesKey == null && intro != null && messageLabel.isRevealAnimating) {
+            messageLabel.setTextWithReveal(
+                makeMessageText(message, intro.value, null, codeColor, linkColor, detectsUrls),
+                isStreaming = false,
+                key = message.id
+            )
+            if (messageLabel.isRevealAnimating) {
+                pendingTablePresentation = {
+                    showStreamedTables(
+                        message,
+                        tables,
+                        finalBlocks,
+                        contentWidth,
+                        codeColor,
+                        linkColor,
+                        detectsUrls
+                    )
+                }
+                return
+            }
+        }
+        if (key != streamedTablesKey) {
+            // The text after the tables reveals from its start, without the progress of the lines they took
+            messageLabel.finishReveal(streamedTablesKey ?: message.id)
+            streamedTablesKey = key
+        }
+        val previousHeight = height
+        val hasTextAfter = tables.arrivingText.isNotBlank()
+        // The last table's last row arrives until text comes after it
+        val hasTablesChanged = configureRichMessage(
+            message.id,
+            blocks,
+            contentWidth,
+            codeColor,
+            detectsUrls,
+            isStreaming = message.isStreaming && !hasTextAfter,
+            areTablesStreamed = true
+        )
+        pendingRichMessageId = null
+        cancelRichTransition()
+        richMessageView.visibility = VISIBLE
+        richMessageView.alpha = 1f
+        messageLabel.alpha = 1f
+        bubbleContainer.updateLayoutParams<LinearLayout.LayoutParams> {
+            width = WRAP_CONTENT
+            height = WRAP_CONTENT
+        }
+        if (hasTextAfter) {
+            messageLabel.setTextWithReveal(
+                makeMessageText(
+                    message,
+                    tables.arrivingText,
+                    null,
+                    codeColor,
+                    linkColor,
+                    detectsUrls
+                ),
+                isStreaming = message.isStreaming,
+                key = key
+            )
+        }
+        shownTextKey = null
+        messageLabel.visibility = if (hasTextAfter) VISIBLE else GONE
+        streamedTablesTextTop = measureStreamedTablesTextTop()
+        if (message.attachments.isEmpty()) setMessageTextTop(streamedTablesTextTop)
+        if (hasTablesChanged) onSizeTransitionFrame?.invoke(previousHeight)
+
+        pendingTablePresentation = null
+        if (message.isStreaming || finalBlocks == null) return
+        val finish = {
+            pendingTablePresentation = null
+            streamedTablesKey = null
+            streamedTablesTextTop = 0
+            messageLabel.finishReveal(key)
+            setMessageTextTop(0)
+            configureRichMessage(
+                message.id,
+                finalBlocks,
+                contentWidth,
+                codeColor,
+                detectsUrls,
+                isStreaming = false,
+                areTablesStreamed = true
+            )
+            showRichMessage(animate = false)
+        }
+        if (hasTextAfter && messageLabel.isRevealAnimating) {
+            pendingRichMessageId = message.id
+            pendingTablePresentation = finish
+        } else {
+            finish()
+        }
+    }
+
+    private fun setMessageTextTop(top: Int) {
+        val params = messageLabel.layoutParams as FrameLayout.LayoutParams
+        if (params.topMargin != top) {
+            params.topMargin = top
+            messageLabel.layoutParams = params
+        }
+    }
+
+    // Under the tables, as far below them as the answer's blocks stand apart
+    private fun measureStreamedTablesTextTop(): Int {
+        val maximumWidth =
+            richContentWidth + richMessageView.paddingLeft + richMessageView.paddingRight
+        richMessageView.measure(
+            MeasureSpec.makeMeasureSpec(maximumWidth, MeasureSpec.AT_MOST),
+            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        )
+        val richTop = (richMessageView.layoutParams as FrameLayout.LayoutParams).topMargin
+        return richTop + richMessageView.measuredHeight - richMessageView.paddingBottom +
+            RICH_BLOCK_SPACING.dp - messageLabel.paddingTop
     }
 
     private fun richBlocksFor(message: AgentMessage): List<MarkdownParser.Block>? {

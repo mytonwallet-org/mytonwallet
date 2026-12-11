@@ -27,6 +27,8 @@ export interface ChatSelection {
   shouldRequestSupport?: boolean;
   /** The news whose discussion this is, when the user opened it from the feed; back gives the focus to its card */
   newsEventId?: number;
+  /** Each link to the visible discussion brings its post back into view without replacing the composer */
+  scrollToStartRequest?: number;
   /** The digest whose headline opened the discussion of [newsEventId]; back returns to the digest */
   newsDigestId?: string;
   /** Where the messages the user had not seen started as the chat opened; the "New" line stays there */
@@ -48,7 +50,7 @@ interface AgentV2ScreenState {
   isVisitOnSwitch?: boolean;
   /** News's visit, which goes on until the user comes back after a long while away from the feed */
   newsVisit?: {
-    /** When the user left the feed for another tab or app, rather than for a discussion over it */
+    /** When the user left News for another tab, or its feed for another app */
     leftAt?: number;
   };
   /** The view News's visit is on, which it starts on all news */
@@ -105,7 +107,7 @@ interface AgentV2LocalState {
   pendingThreadDeletionIds: Set<string>;
   /** Threads deleted here, whose chats send nothing more once left */
   deletedThreadIds: Set<string>;
-  /** The chats deleted on a screen, in turn, which a screen that mounted before it listened closes as it does */
+  /** The chats deleted on a screen, in turn, which each other screen closes from where it last read them */
   threadDeletions: AgentV2ThreadDeletion[];
 }
 
@@ -158,7 +160,10 @@ export function getRecentAgentChat(threadId: string) {
 }
 
 export function keepRecentAgentChat(chat: AgentV2CachedChat) {
-  const { recentChats } = localState;
+  const { recentChats, deletedThreadIds } = localState;
+  // A chat that leaves after its thread is deleted, as on the other screen, keeps nothing
+  if (deletedThreadIds.has(chat.thread.id)) return;
+
   recentChats.delete(chat.thread.id);
   recentChats.set(chat.thread.id, chat);
   if (recentChats.size > RECENT_CHAT_LIMIT) recentChats.delete(recentChats.keys().next().value!);
@@ -248,15 +253,15 @@ interface AgentV2DeletedThread {
   digestId?: string;
 }
 
-interface AgentV2ThreadDeletion {
+export interface AgentV2ThreadDeletion {
   thread: AgentV2DeletedThread;
   screen: AgentV2Screen;
 }
 
-const threadDeletionListeners = new Set<(deletion: AgentV2ThreadDeletion) => void>();
+const threadDeletionListeners = new Set<NoneToVoidFunction>();
 
 /** Hears a chat deleted on a screen, so that the other screens close it too */
-export function subscribeToAgentV2ThreadDeletion(listener: (deletion: AgentV2ThreadDeletion) => void) {
+export function subscribeToAgentV2ThreadDeletion(listener: NoneToVoidFunction) {
   threadDeletionListeners.add(listener);
   return () => {
     threadDeletionListeners.delete(listener);
@@ -275,26 +280,29 @@ export function announceAgentV2ThreadDeletion(thread: AgentV2DeletedThread, scre
     screenState.openChatOnMount = chat;
     screenState.openParentChatOnMount = parentChat;
   });
-  const deletion = { thread, screen };
-  localState.threadDeletions.push(deletion);
-  threadDeletionListeners.forEach((listener) => listener(deletion));
+  localState.threadDeletions.push({ thread, screen });
+  threadDeletionListeners.forEach((listener) => listener());
 }
 
 export function getAgentV2ThreadDeletionCount() {
   return localState.threadDeletions.length;
 }
 
-/** The chats deleted on the other screens since a screen mounted, before it listened */
+/** The chats deleted on the other screens since a screen last looked */
 export function getAgentV2ThreadDeletionsSince(count: number, screen: AgentV2Screen) {
   return localState.threadDeletions.slice(count).filter((deletion) => deletion.screen !== screen);
 }
 
-/** A chat is of a thread by the thread it knows, or by the news or digest it discusses before that */
+/**
+ * A chat is of a thread by the thread it knows, or by the news or digest it discusses before that. A discussion that
+ * creates its thread with its first question has none to be of until that question goes.
+ */
 export function getIsAgentV2ChatOfThread({ threadId, target }: ChatSelection, thread: AgentV2DeletedThread) {
   if (threadId) return threadId === thread.id;
+  if (target.kind !== 'news' && target.kind !== 'digest') return false;
+  if (target.shouldDeferCreation && !target.threadResolution) return false;
 
-  return (target.kind === 'news' && target.news.eventId === thread.newsEventId)
-    || (target.kind === 'digest' && target.digest.id === thread.digestId);
+  return target.kind === 'news' ? target.news.eventId === thread.newsEventId : target.digest.id === thread.digestId;
 }
 
 /** The chats of a screen once its deleted ones close: the chat under a deleted one takes its place, or the root */

@@ -303,12 +303,16 @@ internal class AgentThreadCell(context: Context) :
             LocaleController.getString("Unread").takeIf { rowView.isUnreadDotShown }
         ).filter { it.isNotEmpty() }.joinToString(", ")
         listOf(
-            ACTION_RENAME to LocaleController.getString("Rename"),
-            ACTION_PIN to LocaleController.getString(if (isPinned) "Unpin" else "Pin"),
-            ACTION_DELETE to LocaleController.getString("Delete")
-        ).forEach { (key, label) ->
-            ViewCompat.removeAccessibilityAction(rowView, actionIds[key] ?: View.NO_ID)
-            if (onDelete == null) return@forEach
+            Triple(ACTION_RENAME, LocaleController.getString("Rename"), onRename),
+            Triple(
+                ACTION_PIN,
+                LocaleController.getString(if (isPinned) "Unpin" else "Pin"),
+                onTogglePin
+            ),
+            Triple(ACTION_DELETE, LocaleController.getString("Delete"), onDelete)
+        ).forEach { (key, label, action) ->
+            ViewCompat.removeAccessibilityAction(rowView, actionIds.remove(key) ?: View.NO_ID)
+            if (action == null) return@forEach
             actionIds[key] = ViewCompat.addAccessibilityAction(rowView, label) { _, _ ->
                 when (key) {
                     ACTION_RENAME -> onRename?.invoke()

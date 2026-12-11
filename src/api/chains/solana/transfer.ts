@@ -200,7 +200,7 @@ export async function checkTransactionDraft(
   signal?: AbortSignal,
 ): Promise<ApiCheckTransactionDraftResult> {
   const {
-    accountId, amount, toAddress, tokenAddress, payload, allowGasless,
+    accountId, amount, toAddress, tokenAddress, payload, allowGasless, isGaslessPreferred,
   } = options;
   const { network } = parseAccountId(accountId);
 
@@ -225,6 +225,8 @@ export async function checkTransactionDraft(
 
     const { address } = await fetchStoredWallet(accountId, 'solana');
     const walletBalance = await getWalletBalance(network, address, signal);
+    // A developer who prefers gasless has the diesel priced as if the wallet held no SOL
+    const dieselNativeBalance = isGaslessPreferred ? 0n : walletBalance;
 
     const serializedB64Transaction = await buildTransaction(client, network, {
       type: 'simulation',
@@ -252,7 +254,7 @@ export async function checkTransactionDraft(
             amount: amount ?? 0n,
             toAddress,
             allowGasless,
-            nativeBalance: walletBalance,
+            nativeBalance: dieselNativeBalance,
             signal,
           });
 
@@ -285,7 +287,7 @@ export async function checkTransactionDraft(
     } else {
       isEnoughBalance = walletBalance >= fee;
 
-      if (!isEnoughBalance) {
+      if (!isEnoughBalance || isGaslessPreferred) {
         const { draft, isEnoughBalanceForGasless } = await checkTransactionDraftWithGasless({
           draft: result,
           fee,
@@ -297,7 +299,7 @@ export async function checkTransactionDraft(
           payload,
           amount: amount ?? 0n,
           toAddress,
-          nativeBalance: walletBalance,
+          nativeBalance: dieselNativeBalance,
           allowGasless,
           signal,
         });

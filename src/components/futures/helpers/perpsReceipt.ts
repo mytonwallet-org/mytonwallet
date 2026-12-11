@@ -1,6 +1,7 @@
 import type {
   ApiChain,
   ApiPerpsAccountPosition,
+  ApiPerpsBalanceWithdrawalQuote,
   ApiPerpsFees,
   ApiPerpsFill,
   ApiPerpsMarketAsset,
@@ -12,6 +13,7 @@ import type {
   ApiSwapHistoryItem,
 } from '../../../api/types';
 
+import { ARBITRUM_USDC_MAINNET } from '../../../config';
 import { Big } from '../../../lib/big.js';
 import {
   getPerpsChargedAmount, isPerpsAmountEqual, isPerpsNumber, isPerpsWithdrawalRejected,
@@ -20,7 +22,14 @@ import { getIsSupportedChain } from '../../../util/chain';
 import { getCexTrackingUrl } from '../../../util/swap/cex';
 import { getPerpsAssetName, getPerpsPnlCaptionKey } from './formatPerps';
 
-export type PerpsReceiptEvent = 'opened' | 'increased' | 'reduced' | 'closed' | 'liquidated' | 'leverage';
+export type PerpsReceiptEvent =
+  | 'opened'
+  | 'increased'
+  | 'reduced'
+  | 'closed'
+  | 'liquidated'
+  | 'leverage'
+  | 'balanceWithdrawal';
 
 /**
  * How a receipt presents its operation, as on iOS: before the submission, submitted, done, or with a message that
@@ -50,8 +59,6 @@ export type PerpsReceiptData = {
   isAmountSigned?: boolean;
   /** The amount is the size of a trade from the history, which does not know the collateral */
   isAmountTradeSize?: boolean;
-  /** The amount is the position size of a resize from the history, which does not know the collateral */
-  isAmountPositionSize?: boolean;
   invested?: string;
   profit?: string;
   closingValue?: string;
@@ -62,8 +69,9 @@ export type PerpsReceiptData = {
   price?: string;
   entryPrice?: string;
   exitPrice?: string;
-  liquidationBefore?: string;
-  liquidationAfter?: string;
+  /** Negative for a worse price than `reviewedPrice`. Absent when it is too small. */
+  slippage?: string;
+  reviewedPrice?: string;
   paid?: string;
   received?: string;
   fees?: ApiPerpsFees;
@@ -82,6 +90,7 @@ export type PerpsReceiptData = {
   txHash?: string;
   filledSize?: string;
   areFeesEstimated?: boolean;
+  withdrawal?: ApiPerpsBalanceWithdrawalQuote;
 };
 
 type PerpsReceiptFacts = {
@@ -98,11 +107,15 @@ const EVENT_BY_KIND: Record<ApiPerpsOperationKind, PerpsReceiptEvent> = {
   leverage: 'leverage',
 };
 
-/** The receipt of a trade from the history. The operation this app submitted for it adds its state. */
+/**
+ * The receipt of a trade from the history. The operation this app submitted for it adds its state. A trade opened
+ * from the wallet feed may still be under way with no such operation, when another device submitted it.
+ */
 export function buildFillReceipt(
   fill: ApiPerpsFill,
   asset?: ApiPerpsMarketAsset,
   operation?: ApiPerpsOperation,
+  isPending = false,
 ): PerpsReceiptData | undefined {
   const event = fill.eventKind;
   if (!event) return undefined;
@@ -111,18 +124,13 @@ export function buildFillReceipt(
   const isClosing = event === 'closed' || event === 'liquidated';
   const isResize = event === 'increased' || event === 'reduced';
   const positionSize = isClosing ? fill.notionalBefore : fill.notionalAfter;
-  const hasCollateral = isPerpsNumber(fill.collateralAfter);
-  // The history reports no collateral, so a resize shows how the position size changed, which the history does report
-  const isAmountPositionSize = isResize && !hasCollateral
-    && isPerpsNumber(fill.notionalBefore) && isPerpsNumber(fill.notionalAfter);
-  // Any other trade without the collateral is summed up with its size, as on iOS
-  const isAmountTradeSize = !isClosing && !hasCollateral && !isAmountPositionSize
+  const isAmountTradeSize = !isClosing && !isPerpsNumber(fill.collateralAfter)
     && isPerpsNumber(fill.notional) && Big(fill.notional).gte(0);
 
   return {
     event,
     isPartialLiquidation: fill.isPartialLiquidation,
-    state: operation?.state,
+    state: operation?.state ?? (isPending ? 'running' : undefined),
     error: operation?.error,
     symbol: asset?.symbol ?? fill.coin,
     name: asset ? getPerpsAssetName(asset) : fill.coin,
@@ -130,15 +138,10 @@ export function buildFillReceipt(
     leverage: fill.leverage,
     time: fill.time,
     openedAt: fill.positionOpenedAt,
-    amount: isClosing
-      ? fill.netPnl
-      : isAmountPositionSize ? fill.notionalAfter : isAmountTradeSize ? fill.notional : fill.collateralAfter,
-    amountBefore: isAmountPositionSize
-      ? fill.notionalBefore
-      : isResize && !isAmountTradeSize ? fill.collateralBefore : undefined,
+    amount: isClosing ? fill.netPnl : isAmountTradeSize ? fill.notional : fill.collateralAfter,
+    amountBefore: isResize && !isAmountTradeSize ? fill.collateralBefore : undefined,
     isAmountSigned: isClosing,
     isAmountTradeSize,
-    isAmountPositionSize,
     invested: isClosing ? fill.collateralBefore : undefined,
     profit: event === 'reduced' || event === 'closed' ? fill.netPnl : undefined,
     closingValue: event === 'liquidated' ? withdrawal?.receivedAmount : undefined,
@@ -148,7 +151,6 @@ export function buildFillReceipt(
     price: event === 'opened' || event === 'increased' ? fill.px : undefined,
     entryPrice: event === 'reduced' || isClosing ? fill.entryPrice : undefined,
     exitPrice: isClosing || event === 'reduced' ? fill.px : undefined,
-    ...journalLiquidation(fill, event),
     paid: fill.deposit?.grossAmount,
     received: withdrawal?.receivedAmount,
     fees: fill.receiptFees,
@@ -221,7 +223,8 @@ export function buildOperationReceipt(
     price: isReceiving ? undefined : price,
     entryPrice: isReceiving ? (fill?.entryPrice ?? quote.entryPrice) : undefined,
     exitPrice: isReceiving ? price : undefined,
-    ...operationLiquidation(event, isClose, quote, fill, position, getValue),
+    slippage: details?.slippage,
+    reviewedPrice: details?.reviewedPrice,
     paid: isReceiving ? undefined : getValue(fill?.deposit?.grossAmount, getPerpsChargedAmount(quote)),
     received: isReceiving ? received : undefined,
     ...getOperationFees(quote, { fill, details }, canUseEstimate),
@@ -230,6 +233,23 @@ export function buildOperationReceipt(
     ...readNearSwapLink(fill?.deposit?.depositAddress ? fill.deposit : operation.nearDeposit),
     txHash: fill?.txHash,
     filledSize: operation.error === 'PerpsPartialFill' ? operation.filledSize : undefined,
+  };
+}
+
+export function buildBalanceWithdrawalReceipt(operation: ApiPerpsOperation): PerpsReceiptData | undefined {
+  const withdrawal = operation.balanceWithdrawal;
+  if (!withdrawal) return undefined;
+
+  return {
+    event: 'balanceWithdrawal',
+    state: operation.state,
+    stage: operation.stage,
+    error: operation.error,
+    symbol: ARBITRUM_USDC_MAINNET.symbol,
+    name: ARBITRUM_USDC_MAINNET.name,
+    time: operation.createdAt,
+    amount: operation.state === 'failed' ? undefined : withdrawal.receiveAmount,
+    withdrawal,
   };
 }
 
@@ -268,46 +288,6 @@ function readNearSwapLink(deposit?: { correlationId?: string; depositAddress?: s
   return { nearSwapId: cex.transactionId, ...(nearSwapUrl ? { nearSwapUrl } : {}) };
 }
 
-/**
- * The liquidation price an enriched activity reports. An open has the resulting price. A resize has the price
- * before and after. A close has no position left, so it has neither.
- */
-function journalLiquidation(fill: ApiPerpsFill, event: PerpsReceiptEvent): {
-  liquidationBefore?: string;
-  liquidationAfter?: string;
-} {
-  if (event === 'closed' || event === 'liquidated') return {};
-
-  const liquidationAfter = fill.liquidationPriceAfter
-    ?? (fill.liquidationPriceBefore === undefined ? fill.liquidationPrice : undefined);
-
-  return {
-    liquidationBefore: event === 'opened' ? undefined : fill.liquidationPriceBefore,
-    liquidationAfter,
-  };
-}
-
-function operationLiquidation(
-  event: PerpsReceiptEvent,
-  isClose: boolean,
-  quote: ApiPerpsQuote,
-  fill: ApiPerpsFill | undefined,
-  position: ApiPerpsAccountPosition | undefined,
-  getValue: (actual?: string, estimate?: string) => string | undefined,
-): { liquidationBefore?: string; liquidationAfter?: string } {
-  if (isClose) return {};
-
-  const fromActivity = fill ? journalLiquidation(fill, event) : {};
-
-  return {
-    liquidationBefore: event === 'opened' ? undefined : (fromActivity.liquidationBefore ?? quote.liquidationPrice),
-    liquidationAfter: getValue(
-      fromActivity.liquidationAfter ?? position?.raw.liquidationPx ?? undefined,
-      quote.estimatedLiquidationPrice,
-    ),
-  };
-}
-
 function getOperationFees(
   quote: ApiPerpsQuote,
   { fill, details }: PerpsReceiptFacts,
@@ -331,33 +311,21 @@ function getOperationFees(
   return {};
 }
 
-/**
- * The amount at the top of a receipt and the caption that names it, as on iOS. An unknown amount is left out. The
- * details of a closed position sum it up with what the wallet received, once the withdrawal reports it.
- */
-export function getPerpsReceiptSummary(data: PerpsReceiptData, isExpanded?: boolean): {
+/** The amount at the top of a receipt and the caption that names it. An unknown amount is left out. */
+export function getPerpsReceiptSummary(data: PerpsReceiptData): {
   amount?: string;
   prevAmount?: string;
   captionKey?: string;
-  isExact?: boolean;
 } {
-  const { event, amount, amountBefore, received } = data;
-
-  if (isExpanded && event === 'closed') {
-    return isPerpsNumber(received) ? { amount: received, captionKey: 'You Received', isExact: true } : {};
-  }
+  const { amount, amountBefore } = data;
 
   if (!isPerpsNumber(amount)) return {};
-
-  const isClosing = event === 'closed' || event === 'liquidated';
 
   return {
     amount,
     // An amount that did not change shows once, without an arrow
     prevAmount: isPerpsNumber(amountBefore) && !isPerpsAmountEqual(amountBefore, amount) ? amountBefore : undefined,
-    captionKey: isClosing
-      ? getPerpsPnlCaptionKey(amount)
-      : data.isAmountTradeSize ? 'Trade Size' : data.isAmountPositionSize ? 'Position Size' : undefined,
+    captionKey: getSummaryCaptionKey(data, amount),
   };
 }
 
@@ -365,11 +333,15 @@ export function getPerpsReceiptSummary(data: PerpsReceiptData, isExpanded?: bool
  * The status of a receipt and its message, as on iOS: a text key, or an error code. A trade from the history has
  * executed.
  */
-export function getPerpsReceiptStatus({ state, stage, error }: PerpsReceiptData): {
-  status: PerpsReceiptStatus;
-  messageKey?: string;
-  errorCode?: string;
-} {
+export function getPerpsReceiptStatus({
+  event, state, stage, error,
+}: PerpsReceiptData): {
+    status: PerpsReceiptStatus;
+    messageKey?: string;
+    errorCode?: string;
+  } {
+  if (event === 'balanceWithdrawal') return getBalanceWithdrawalStatus(state, stage, error);
+
   const isPartialFill = error === 'PerpsPartialFill';
 
   switch (state) {
@@ -391,4 +363,29 @@ export function getPerpsReceiptStatus({ state, stage, error }: PerpsReceiptData)
     default:
       return { status: 'attention', messageKey: 'PerpsExecutionUnknown' };
   }
+}
+
+function getBalanceWithdrawalStatus(
+  state: PerpsReceiptData['state'], stage: PerpsReceiptData['stage'], error?: string,
+): ReturnType<typeof getPerpsReceiptStatus> {
+  switch (state) {
+    case 'running':
+      return { status: stage === 'withdrawal' ? 'submitted' : 'pending' };
+    case 'completed':
+      return { status: 'completed' };
+    case 'failed':
+      return { status: 'failed', errorCode: error };
+    default:
+      return {
+        status: 'attention',
+        messageKey: state === 'unknown' ? 'PerpsWithdrawalUnknown' : 'PerpsWithdrawalOnItsWay',
+      };
+  }
+}
+
+function getSummaryCaptionKey({ event, isAmountTradeSize }: PerpsReceiptData, amount: string) {
+  if (event === 'closed' || event === 'liquidated') return getPerpsPnlCaptionKey(amount);
+  if (isAmountTradeSize) return 'Trade Size';
+
+  return event === 'opened' || event === 'increased' ? 'Invested' : undefined;
 }

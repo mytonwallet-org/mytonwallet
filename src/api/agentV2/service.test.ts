@@ -15,6 +15,7 @@ import {
   getAgentV2NewsFeed,
   getAgentV2Runtime,
   initAgentV2,
+  resolveAgentV2FuturesTradeLink,
   setAgentV2SupportPushToken,
   updateAgentV2HostContext,
 } from './service';
@@ -23,7 +24,7 @@ type MockRuntime = jest.Mocked<Pick<
   import('./runtime').AgentV2Runtime,
     'createThread' | 'getDefaultThread' | 'getNewsFeed' | 'destroy' | 'getConsent' | 'getRunLifecycleGeneration'
     | 'setToolExecutor' | 'updateHostContext' | 'getCachedThreads' | 'getCachedMessages' | 'getCachedNewsFeed'
-    | 'setSupportPushToken'
+    | 'resolveFuturesAccount' | 'setSupportPushToken'
 >> & {
   dependencies: AgentV2RuntimeDependencies;
 };
@@ -37,6 +38,7 @@ jest.mock('./runtime', () => ({
     const instance: MockRuntime = {
       dependencies,
       createThread: jest.fn(),
+      resolveFuturesAccount: jest.fn(),
       getDefaultThread: jest.fn(),
       getNewsFeed: jest.fn(),
       getCachedThreads: jest.fn(),
@@ -215,6 +217,22 @@ describe('Agent V2 service lifecycle', () => {
       [{ platform: 'android', token: 'token-1' }],
       [{ platform: 'android', token: 'token-2' }],
     ]);
+  });
+
+  it('resolves native trade forms only for a valid link bound to the active wallet', async () => {
+    await initAgentV2(jest.fn());
+    const resolveAccount = mockRuntimeInstances[0].resolveFuturesAccount;
+    const session = '71717171-7171-4171-8171-717171717171';
+    const link = `mtw://futures/open/hyperliquid%3Ahl%3AETH?side=short&session=${session}&account=selected`;
+    await expect(resolveAgentV2FuturesTradeLink(`${link}&side=long`)).resolves.toBeUndefined();
+    expect(resolveAccount).not.toHaveBeenCalled();
+    await expect(resolveAgentV2FuturesTradeLink(link)).resolves.toBeUndefined();
+    expect(resolveAccount).toHaveBeenCalledWith(session, 'selected');
+    resolveAccount.mockResolvedValue('wallet-id');
+    await expect(resolveAgentV2FuturesTradeLink(`${link}&collateralUsdc=28.50&leverage=3`)).resolves.toEqual({
+      kind: 'open', assetId: 'hyperliquid:hl:ETH', accountId: 'wallet-id', side: 'short',
+      collateralUsdc: '28.50', leverage: 3,
+    });
   });
 
   it('serializes concurrent init calls in invocation order', async () => {

@@ -2,6 +2,7 @@ package io.mywallet.app_air.uisettings.viewControllers.debugMenu
 
 import android.content.Context
 import android.os.Build
+import android.view.View
 import android.view.View.generateViewId
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -11,6 +12,7 @@ import androidx.constraintlayout.widget.ConstraintLayout
 import com.facebook.drawee.backends.pipeline.Fresco
 import io.mywallet.app_air.uiagent.viewControllers.agent.AgentSupportReport
 import io.mywallet.app_air.uicomponents.R as UIComponentsR
+import io.mywallet.app_air.uicomponents.addons.UiAddon
 import io.mywallet.app_air.uicomponents.base.WNavigationController
 import io.mywallet.app_air.uicomponents.base.WViewController
 import io.mywallet.app_air.uicomponents.base.showAlert
@@ -22,6 +24,7 @@ import io.mywallet.app_air.uicomponents.helpers.ShakeDetector
 import io.mywallet.app_air.uicomponents.widgets.WBaseView
 import io.mywallet.app_air.uicomponents.widgets.WEditableItemView
 import io.mywallet.app_air.uicomponents.widgets.WScrollView
+import io.mywallet.app_air.uicomponents.widgets.WThemedView
 import io.mywallet.app_air.uicomponents.widgets.WView
 import io.mywallet.app_air.uicomponents.widgets.menu.WMenuPopup
 import io.mywallet.app_air.uicomponents.widgets.menu.WMenuPopup.BackgroundStyle
@@ -269,6 +272,33 @@ class DebugMenuVC(context: Context) : WViewController(context) {
         null
     }
 
+    private var isBackendTransportRowRestoring = false
+
+    // Shows what is in use. Once switched, the choice stays whatever the backend config says later.
+    private val backendTransportRow: SwitchCell? = if (isDebugSectionVisible) {
+        SwitchCell(
+            context,
+            "Backend Transport",
+            ConfigStore.isTransportEnabled,
+            isLast = false
+        ) { checked ->
+            if (isBackendTransportRowRestoring) return@SwitchCell
+            WalletCore.scope.launch {
+                val error = ConfigStore.setIsTransportEnabledOverride(checked).exceptionOrNull()
+                    ?: return@launch
+                Logger.e(Logger.LogTag.SETTINGS, "Backend Transport switch failed: $error")
+                // The SDK reads where it did, and the switch shows it again
+                withContext(Dispatchers.Main) {
+                    isBackendTransportRowRestoring = true
+                    backendTransportRow?.isChecked = ConfigStore.isTransportEnabled
+                    isBackendTransportRowRestoring = false
+                }
+            }
+        }
+    } else {
+        null
+    }
+
     private val seasonalThemeDropdown: WEditableItemView? = if (isDebugSectionVisible) {
         WEditableItemView(context).apply {
             id = generateViewId()
@@ -323,16 +353,29 @@ class DebugMenuVC(context: Context) : WViewController(context) {
         null
     }
 
+    // Optional features' own sections, each after a gap
+    private val addonDebugSections: List<Pair<View, View>> = if (isDebugSectionVisible) {
+        UiAddon.all.mapNotNull { addon ->
+            addon.makeDebugMenuSection(context)?.let { section ->
+                WBaseView(context) to
+                    section.apply { if (id == View.NO_ID) id = View.generateViewId() }
+            }
+        }
+    } else {
+        emptyList()
+    }
+
     private val scrollingContentView: WView by lazy {
         val spacer4 = spacer4
         val debugTitleLabel = debugTitleLabel
         val experimentalFeaturesRow = experimentalFeaturesRow
         val soldOutMintCardRow = soldOutMintCardRow
+        val backendTransportRow = backendTransportRow
         val seasonalThemeRow = seasonalThemeRow
         val perpsRegionRow = perpsRegionRow
         val showDebugSection = spacer4 != null && debugTitleLabel != null &&
             experimentalFeaturesRow != null && soldOutMintCardRow != null &&
-            seasonalThemeRow != null && perpsRegionRow != null
+            backendTransportRow != null && seasonalThemeRow != null && perpsRegionRow != null
         WView(context).apply {
             // Section 1: Logs
             addView(logsTitleLabel, ViewGroup.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
@@ -364,8 +407,13 @@ class DebugMenuVC(context: Context) : WViewController(context) {
                     ConstraintLayout.LayoutParams(MATCH_PARENT, 50.dp)
                 )
                 addView(soldOutMintCardRow, ConstraintLayout.LayoutParams(MATCH_PARENT, 50.dp))
+                addView(backendTransportRow, ConstraintLayout.LayoutParams(MATCH_PARENT, 50.dp))
                 addView(seasonalThemeRow, ConstraintLayout.LayoutParams(MATCH_PARENT, 50.dp))
                 addView(perpsRegionRow, ConstraintLayout.LayoutParams(MATCH_PARENT, 50.dp))
+                for ((spacer, section) in addonDebugSections) {
+                    addView(spacer, ViewGroup.LayoutParams(MATCH_PARENT, ViewConstants.GAP.dp))
+                    addView(section, ConstraintLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                }
             }
             setConstraints {
                 // Logs
@@ -402,9 +450,18 @@ class DebugMenuVC(context: Context) : WViewController(context) {
                     toCenterX(experimentalFeaturesRow)
                     topToBottom(soldOutMintCardRow, experimentalFeaturesRow)
                     toCenterX(soldOutMintCardRow)
-                    topToBottom(seasonalThemeRow, soldOutMintCardRow)
+                    topToBottom(backendTransportRow, soldOutMintCardRow)
+                    toCenterX(backendTransportRow)
+                    topToBottom(seasonalThemeRow, backendTransportRow)
                     topToBottom(perpsRegionRow, seasonalThemeRow)
-                    toBottomPx(perpsRegionRow, navigationController?.bottomInset ?: 0)
+                    var last: View = perpsRegionRow
+                    for ((spacer, section) in addonDebugSections) {
+                        topToBottom(spacer, last)
+                        topToBottom(section, spacer)
+                        toCenterX(section)
+                        last = section
+                    }
+                    toBottomPx(last, navigationController?.bottomInset ?: 0)
                 } else {
                     toBottomPx(
                         performanceClassRow,
@@ -489,8 +546,10 @@ class DebugMenuVC(context: Context) : WViewController(context) {
             )
             experimentalFeaturesRow?.setBackgroundColor(WColor.Background.color)
             soldOutMintCardRow?.setBackgroundColor(WColor.Background.color)
+            backendTransportRow?.setBackgroundColor(WColor.Background.color)
             seasonalThemeRow?.setBackgroundColor(WColor.Background.color)
             perpsRegionRow?.setBackgroundColor(WColor.Background.color)
+            addonDebugSections.forEach { (_, section) -> (section as? WThemedView)?.updateTheme() }
         }
     }
 

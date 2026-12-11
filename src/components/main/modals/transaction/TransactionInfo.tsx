@@ -214,8 +214,9 @@ function TransactionInfo({
   const isNftTransfer = Boolean(transaction?.nft);
   const isPerpsTransfer = PERPS_TRANSACTION_TYPES.has(transaction?.type);
   const perpsDeposit = transaction?.extra?.perpsDeposit;
+  const isPending = transaction && getIsActivityPending(transaction);
   // The fee is final once the chain confirms the transfer, whatever the transfer still waits for
-  const isFeeFinal = transaction ? !getIsActivityPending(transaction) : undefined;
+  const isFeeFinal = transaction ? !isPending : undefined;
   const isTransactionWithPoisoning = transaction && getIsTransactionWithPoisoning(transaction);
   const isScam = Boolean(transaction) && isScamTransaction(transaction);
   const shouldLoadDetails = transaction?.shouldLoadDetails;
@@ -340,6 +341,7 @@ function TransactionInfo({
           chain={chain}
           address={transactionHash}
           addressUrl={transactionUrl}
+          traceId={transaction?.traceId}
           isTransaction
           copyNotification={lang('Transaction ID Copied')}
           className={styles.cexTextField}
@@ -383,7 +385,9 @@ function TransactionInfo({
       && stakingStatus === 'active';
     const buttons: TeactNode[] = [];
 
-    if (!isOurStaking && !isApproval && !isIncoming && !isNftTransfer && !isPerpsTransfer && onSendClick) {
+    if (
+      !isOurStaking && !isApproval && !isIncoming && !isNftTransfer && !isPerpsTransfer && !isPending && onSendClick
+    ) {
       buttons.push(
         <Button onClick={onSendClick} className={styles.button}>
           {lang('Repeat')}

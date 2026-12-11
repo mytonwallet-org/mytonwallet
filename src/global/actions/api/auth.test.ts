@@ -5,6 +5,7 @@ import {
 
 import { callApi, callApiWithThrow } from '../../../api';
 import { enclave, legacyAuth } from '../../../enclave';
+import { EnclaveError, PasscodeCooldownError } from '../../../enclave/errors';
 import { holdAccountCreationSession } from '../../helpers/auth';
 import { addActionHandler, getActions, getGlobal, setGlobal } from '../../index';
 import { selectCurrentNetwork, selectIsCardAccountPending } from '../../selectors';
@@ -27,6 +28,7 @@ jest.mock('../../../enclave', () => ({
   enclave: {
     setupAuth: jest.fn(),
     authorize: jest.fn(),
+    authorizeOrThrow: jest.fn(),
     isAuthProvisioned: jest.fn(() => Promise.resolve(false)),
     hasProvisionedAuth: jest.fn(() => Promise.resolve(false)),
     hasStoredSecrets: jest.fn(() => Promise.resolve(true)),
@@ -52,6 +54,7 @@ function getHandler(name: string): ActionHandler {
 const ACCOUNT_ID = '0-ton-mainnet';
 const PASSWORD = '123456';
 const PIN = '1234';
+const WRONG_PASSCODE_ERROR = new EnclaveError('wrong_passcode', 'PasscodeAuth: Invalid passcode');
 const MNEMONIC = 'plastic burst injury easily panther auto snack call volume humor ritual thrive'.split(' ');
 
 function makeGlobal(overrides: Partial<GlobalState>): GlobalState {
@@ -216,6 +219,7 @@ describe('auth setup over existing storage', () => {
     });
     (enclave.setupAuth as jest.Mock).mockReset();
     (enclave.authorize as jest.Mock).mockReset();
+    (enclave.authorizeOrThrow as jest.Mock).mockReset();
     (enclave.isAuthProvisioned as jest.Mock).mockReset();
     (enclave.hasProvisionedAuth as jest.Mock).mockReset();
     (enclave.hasStoredSecrets as jest.Mock).mockReset();
@@ -252,7 +256,7 @@ describe('auth setup over existing storage', () => {
     const result = await createPassword();
 
     expect(enclave.setupAuth).toHaveBeenCalledWith('passcode', PASSWORD);
-    expect(enclave.authorize).not.toHaveBeenCalled();
+    expect(enclave.authorizeOrThrow).not.toHaveBeenCalled();
     expect(result.enclaveSession).toEqual({ token: 'passcode:new' });
   });
 
@@ -260,20 +264,20 @@ describe('auth setup over existing storage', () => {
   // nothing can reproduce, so a storage that is already configured has to be authorized against
   it('authorizes against an auth the storage already holds', async () => {
     stubStorage({ authType: 'passcode', hasSecrets: true });
-    (enclave.authorize as jest.Mock).mockResolvedValue({ token: 'passcode:resumed' });
+    (enclave.authorizeOrThrow as jest.Mock).mockResolvedValue({ token: 'passcode:resumed' });
     const actions = { createAccount: jest.fn() };
 
     const result = await createPassword(actions);
 
     expect(enclave.setupAuth).not.toHaveBeenCalled();
-    expect(enclave.authorize).toHaveBeenCalledWith('passcode', false, PASSWORD);
+    expect(enclave.authorizeOrThrow).toHaveBeenCalledWith('passcode', false, PASSWORD);
     expect(result.enclaveSession).toEqual({ token: 'passcode:resumed' });
     expect(actions.createAccount).toHaveBeenCalled();
   });
 
   it('says the password is wrong when it does not open the existing auth', async () => {
     stubStorage({ authType: 'passcode', hasSecrets: true });
-    (enclave.authorize as jest.Mock).mockResolvedValue(undefined);
+    (enclave.authorizeOrThrow as jest.Mock).mockRejectedValue(WRONG_PASSCODE_ERROR);
 
     const result = await createPassword();
 
@@ -291,13 +295,13 @@ describe('auth setup over existing storage', () => {
 
     expect(enclave.reset).toHaveBeenCalled();
     expect(enclave.setupAuth).toHaveBeenCalledWith('passcode', PASSWORD);
-    expect(enclave.authorize).not.toHaveBeenCalled();
+    expect(enclave.authorizeOrThrow).not.toHaveBeenCalled();
     expect(result.enclaveSession).toEqual({ token: 'passcode:fresh' });
   });
 
   it('keeps an auth that still guards secrets', async () => {
     stubStorage({ authType: 'passcode', hasSecrets: true });
-    (enclave.authorize as jest.Mock).mockResolvedValue({ token: 'passcode:resumed' });
+    (enclave.authorizeOrThrow as jest.Mock).mockResolvedValue({ token: 'passcode:resumed' });
 
     await createPassword();
 
@@ -356,26 +360,36 @@ describe('auth setup over existing storage', () => {
 
   it('authorizes the code against an auth that still guards secrets', async () => {
     stubStorage({ authType: 'passcode', hasSecrets: true });
-    (enclave.authorize as jest.Mock).mockResolvedValue({ token: 'passcode:resumed' });
+    (enclave.authorizeOrThrow as jest.Mock).mockResolvedValue({ token: 'passcode:resumed' });
 
     const result = await confirmPin();
 
     expect(enclave.reset).not.toHaveBeenCalled();
     expect(enclave.setupAuth).not.toHaveBeenCalled();
-    expect(enclave.authorize).toHaveBeenCalledWith('passcode', false, PIN);
+    expect(enclave.authorizeOrThrow).toHaveBeenCalledWith('passcode', false, PIN);
     expect(result.enclaveSession).toEqual({ token: 'passcode:resumed' });
   });
 
   // The confirmation has spent the code, so a failure sends the user back to enter it again
   it('returns to the code entry with an error when the code does not open the existing auth', async () => {
     stubStorage({ authType: 'passcode', hasSecrets: true });
-    (enclave.authorize as jest.Mock).mockResolvedValue(undefined);
+    (enclave.authorizeOrThrow as jest.Mock).mockRejectedValue(WRONG_PASSCODE_ERROR);
 
     const result = await confirmPin();
 
     expect(result.auth.error).toBe('Wrong code, please try again');
     expect(result.auth.state).toBe(AuthState.importWalletCreatePin);
     expect(result.enclaveSession).toBeUndefined();
+  });
+
+  // A code refused during the wait was never checked, so blaming it would send the user guessing
+  it('says how long to wait when the existing auth is cooling down', async () => {
+    stubStorage({ authType: 'passcode', hasSecrets: true });
+    (enclave.authorizeOrThrow as jest.Mock).mockRejectedValue(new PasscodeCooldownError(Date.now() + 5 * 60_000));
+
+    const result = await confirmPin();
+
+    expect(result.auth.error).toBe('Try again in 5 minutes');
   });
 });
 

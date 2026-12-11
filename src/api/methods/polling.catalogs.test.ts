@@ -1,6 +1,6 @@
 import type { ApiCurrencyRates, OnApiUpdate } from '../types';
 
-import { DEFAULT_RETRIES } from '../../config';
+import { DEFAULT_RETRIES, ETH_USDC_MAINNET } from '../../config';
 import Deferred from '../../util/Deferred';
 import { resetFetchStateForTests } from '../../util/fetch';
 import { setIsAppFocused } from '../../util/focusAwareDelay';
@@ -795,6 +795,15 @@ it('preserves known-address structures and retries text whose scam markers canno
   replies[KNOWN_PATH].text = knownText('Recovered');
   await jest.advanceTimersByTimeAsync(5 * MINUTE);
   expect(getKnownAddresses()).toEqual({ EQKnown: { name: 'Recovered' } });
+});
+
+it('sends the SDK entry price with swap assets without changing their market price', async () => {
+  replies[SWAP_PATH].text = JSON.stringify([{ ...ETH_USDC_MAINNET, priceUsd: 0.999 }]);
+  await startPolling();
+
+  expect(swapUpdates().at(-1)?.tokens[ETH_USDC_MAINNET.tokenId]).toMatchObject({
+    priceUsd: 0.999, priceUsdForTrade: 1,
+  });
 });
 
 async function startPolling() {

@@ -197,7 +197,8 @@ function PrivacyDust({
           previousField?.time ?? 0,
           previousField?.dust,
         );
-        field.toggle(isFieldHidden, [width / 2, height / 2], true);
+        // A new field starts in the state of the field it replaces, so a toggle in the same render still animates
+        field.toggle(previousField?.isConcealed ?? isFieldHidden, [width / 2, height / 2], true);
         fieldRef.current = field;
       }, [canvas, target]);
 

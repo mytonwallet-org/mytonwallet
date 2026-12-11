@@ -121,7 +121,7 @@ private let HOUR: Int64 = 3_600_000
     func makeClient(live: PerpsClient) -> PerpsClient {
         var client = live
         client.positions = { [self] accountId in try await readSnapshot(accountId: accountId) }
-        client.history = { [self] accountId in try await readHistory(accountId: accountId) }
+        client.history = { [self] accountId, _ in try await readHistory(accountId: accountId) }
         client.historyPage = { [self] accountId, _ in try await readHistory(accountId: accountId) }
         client.assetDetail = { [self] accountId, assetId, _ in try await readAssetDetail(accountId: accountId, assetId: assetId) }
         client.prepare = { [self] accountId, draft in try await makeQuote(accountId: accountId, draft: draft, isKept: true) }
@@ -586,8 +586,6 @@ private let HOUR: Int64 = 3_600_000
         fill.collateralAfter = formatNumber(after?.collateral ?? 0)
         fill.entryPrice = formatNumber(position.entry)
         fill.positionOpenedAt = position.openedAt
-        fill.liquidationPriceBefore = before.flatMap { makeLiquidationPrice(of: $0) }.map { formatNumber($0) }
-        fill.liquidationPriceAfter = after.flatMap { makeLiquidationPrice(of: $0) }.map { formatNumber($0) }
         return fill
     }
 
@@ -768,7 +766,6 @@ private let HOUR: Int64 = 3_600_000
         fill.collateralAfter = formatNumber(position.collateral)
         fill.entryPrice = formatNumber(position.entry)
         fill.positionOpenedAt = position.openedAt
-        fill.liquidationPriceAfter = makeLiquidationPrice(of: position).map { formatNumber($0) }
         return fill
     }
 

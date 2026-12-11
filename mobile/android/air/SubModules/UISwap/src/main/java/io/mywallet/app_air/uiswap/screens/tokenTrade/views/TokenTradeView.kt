@@ -415,8 +415,19 @@ class TokenTradeView(
             }
         }
         estimateDebugSummaryView.updateTheme()
-        continueButton.customTint = (if (model.isBuying) WColor.Buy else WColor.Sell).color
+        updateContinueButtonColors(isError = continueButton.type != WButton.Type.PRIMARY)
         render()
+    }
+
+    private fun updateContinueButtonColors(isError: Boolean) {
+        if (isError) {
+            continueButton.type = ERROR_BUTTON_TYPE
+            // A secondary button washes its background with the tint, so the grey tint keeps it grey
+            continueButton.customTint = WColor.SecondaryBackground.color
+        } else {
+            continueButton.type = WButton.Type.PRIMARY
+            continueButton.customTint = (if (model.isBuying) WColor.Buy else WColor.Sell).color
+        }
     }
 
     // The old conversion rolls up out of the pill and the new one rolls in from below
@@ -567,6 +578,7 @@ class TokenTradeView(
             if (!isLoading) {
                 continueButton.isEnabled = model.canContinue
                 continueButton.text = model.actionTitle
+                updateContinueButtonColors(model.isActionError)
             }
         } else {
             val hasMaximum = (model.maximumTokenAmount?.signum() ?: 0) > 0
@@ -625,6 +637,12 @@ class TokenTradeView(
         private const val DESIGN_FOOTER_HEIGHT = 20
         private const val FEE_HINT_GAP = 8
         private const val HINT_INSET = 16
+
+        // The colours of the percent buttons that share the button's place
+        private val ERROR_BUTTON_TYPE = WButton.Type.Secondary(
+            backgroundBaseColor = WColor.SecondaryBackground,
+            textColor = WColor.PrimaryText
+        )
 
         private fun methodRowGap(isTight: Boolean) = if (isTight) 8 else METHOD_ROW_GAP
 

@@ -59,11 +59,13 @@ addActionHandler('clearDappTransferError', (global) => {
   setGlobal(global);
 });
 
-addActionHandler('openBrowser', (global, actions, { url, title, subtitle }) => {
+addActionHandler('openBrowser', (global, actions, {
+  url, title, subtitle, traceId,
+}) => {
   global = {
     ...global,
     currentBrowserOptions: {
-      url, title, subtitle,
+      url, title, subtitle, traceId,
     },
   };
   setGlobal(global);

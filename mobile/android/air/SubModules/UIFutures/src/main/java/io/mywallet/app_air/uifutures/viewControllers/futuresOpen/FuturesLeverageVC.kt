@@ -6,6 +6,7 @@ import android.content.res.ColorStateList
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
 import android.os.Build
+import android.text.InputFilter
 import android.text.InputType
 import android.text.method.DigitsKeyListener
 import android.util.TypedValue
@@ -31,6 +32,7 @@ import io.mywallet.app_air.uicomponents.widgets.hideKeyboard
 import io.mywallet.app_air.uicomponents.widgets.setBackgroundColor
 import io.mywallet.app_air.uicomponents.widgets.showKeyboard
 import io.mywallet.app_air.uifutures.FuturesScreen
+import io.mywallet.app_air.uifutures.R
 import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toPriceString
 import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toUsdString
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
@@ -82,10 +84,12 @@ class FuturesLeverageVC(
         if (estimate != null && leverage == this@FuturesLeverageVC.leverage) put(leverage, estimate)
     }
 
-    private val minButton = rangeButton("Min") { setLeverage(1) }
-    private val maxButton = rangeButton("Max") { setLeverage(maxLeverage) }
+    private val minButton = rangeButton("Min", View.generateViewId()) { setLeverage(1) }
+    private val maxButton =
+        rangeButton("Max", R.id.futures_leverage_max) { setLeverage(maxLeverage) }
 
     private val valueInput = AppCompatEditText(context).apply {
+        id = R.id.futures_leverage_input
         background = null
         setPadding(0, 0, 0, 0)
         includeFontPadding = false
@@ -101,6 +105,16 @@ class FuturesLeverageVC(
         hint = "1"
         inputType = InputType.TYPE_CLASS_NUMBER
         keyListener = DigitsKeyListener.getInstance("0123456789")
+        // Typing that would leave anything but digits or a leverage above the market's maximum keeps the text it would
+        // replace: the key listener filters after this one and would strip a sign. Deleting is never rejected.
+        filters += InputFilter { source, start, end, dest, dstart, dend ->
+            if (start == end) return@InputFilter null
+            val text = dest.replaceRange(dstart, dend, source.subSequence(start, end)).toString()
+            // `toIntOrNull` stops at the first digit that overflows, so a long pasted text costs no more than a scan
+            val isAccepted =
+                text.all { it in '0'..'9' } && (text.toIntOrNull() ?: Int.MAX_VALUE) <= maxLeverage
+            if (isAccepted) null else dest.subSequence(dstart, dend)
+        }
         contentDescription = LocaleController.getString("Leverage")
         doAfterTextChanged { text ->
             if (isUpdatingText) return@doAfterTextChanged
@@ -204,7 +218,7 @@ class FuturesLeverageVC(
     }
 
     private val doneButton = WButton(context).apply {
-        id = View.generateViewId()
+        id = R.id.futures_leverage_done
         text = LocaleController.getString("Done")
         setOnClickListener {
             if (!isValid) return@setOnClickListener
@@ -341,8 +355,8 @@ class FuturesLeverageVC(
         )
     }
 
-    private fun rangeButton(title: String, onTap: () -> Unit) = WLabel(context).apply {
-        id = View.generateViewId()
+    private fun rangeButton(title: String, viewId: Int, onTap: () -> Unit) = WLabel(context).apply {
+        id = viewId
         setStyle(14f, WFont.Medium)
         text = LocaleController.getString(title)
         gravity = Gravity.CENTER

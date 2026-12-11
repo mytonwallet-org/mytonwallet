@@ -249,13 +249,17 @@ public final class NumericTextView: UIView {
             let size = CTFontGetSize(font)
             for i in 0..<count {
                 let ink = bounds[i]
-                // The image's top left in the line, y down, split into whole pixels and a remainder in quarter pixels
+                // The image's left in the line, split into whole pixels and a remainder in quarter pixels
                 func split(_ value: CGFloat) -> (whole: CGFloat, remainder: CGFloat) {
                     let whole = floor(value * scale) / scale
                     return (whole, ((value - whole) * scale * 4).rounded() / (scale * 4))
                 }
                 let left = split(positions[i].x + ink.minX - padding)
-                let top = split(-(positions[i].y + ink.maxY) - padding)
+                // The image's top, y down, keeps the glyph's baseline on a whole pixel, as Core Text draws a line. A top
+                // taken from the ink with a fraction of a pixel left over would land some glyphs a pixel below the rest,
+                // as Core Graphics doesn't keep that fraction vertically
+                let above = ceil((positions[i].y + ink.maxY + padding) * scale) / scale
+                let top = (whole: -above, remainder: above - padding - (positions[i].y + ink.maxY))
                 let subpixel = CGPoint(x: left.remainder, y: top.remainder)
                 let frame = CGRect(
                     x: left.whole,

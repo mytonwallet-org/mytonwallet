@@ -1,12 +1,14 @@
 import type { ApiSwapDexLabel, ApiSwapHistoryItem } from './backend';
 import type { ApiNetwork, ApiNftMarketplace, ApiTransaction } from './misc';
+import type { ApiPerpsAssetActivity, ApiPerpsPositionSide } from './perps';
 
 export type ApiActivityReconciliationReason =
   | 'raw'
   | 'local-intent'
   | 'cex-swap'
   | 'ton-aggregated-swap'
-  | 'ton-partial-failure-deaggregated';
+  | 'ton-partial-failure-deaggregated'
+  | 'perps-transfer';
 
 export type ApiActivityReconciliationMetadata = {
   operationId?: string;
@@ -95,7 +97,80 @@ export type ApiSwapActivity = BaseActivity & ApiSwapHistoryItem & {
   kind: 'swap';
 };
 
-export type ApiActivity = ApiTransactionActivity | ApiSwapActivity;
+/** The journal kinds of a perps trade, as the backend stores them (`PerpsActivityKind`) */
+export type ApiFuturesActivityOperationKind = 'open' | 'increase' | 'reduce' | 'close' | 'leverage' | 'liquidate';
+
+/** The position trade a perps activity belongs to. A deposit or a withdrawal on its own has none. */
+export type ApiFuturesActivityOperation = {
+  kind: ApiFuturesActivityOperationKind;
+  positionId: string;
+  /** Catalogue id from `GET /perps/assets` */
+  assetId: string;
+  side: ApiPerpsPositionSide;
+  leverage?: number;
+  /** Exchange order id, once the order was accepted: the trade history names the same order by it */
+  orderId?: number;
+  /**
+   * What the fill of a reduce or a close realized, in USDC, before fees: positive is a profit. Absent until the
+   * order fills, and where the backend journal does not know the entry price the fill was made against.
+   */
+  realizedPnl?: string;
+};
+
+/** How far the money of a deposit got: sent by the wallet, credited to the perps balance, spent by the order */
+export type ApiFuturesDepositStage = 'pending' | 'deposited' | 'executed';
+
+/** How far the money of a withdrawal got: released by the order, sent to the wallet, received by it */
+export type ApiFuturesWithdrawStage = 'executed' | 'withdrawPending' | 'withdrawn';
+
+type BaseFuturesActivity = BaseActivity & {
+  kind: 'perps';
+  timestamp: number;
+  /**
+   * The outcome, where `stage` is the progress. `pendingTrusted` (`pending` on a local row) while the operation is
+   * under way, and the row then reads as the operation the wallet asked for, whatever stage it has reached.
+   * `completed` once it is over: the stage it stopped at says what it became.
+   * `failed` only on a deposit, with `shouldHide`: the transfer the wallet made stands for it.
+   */
+  status: 'pending' | 'pendingTrusted' | 'confirmed' | 'completed' | 'failed' | 'expired';
+  /** The token the wallet sends or receives */
+  tokenId: string;
+  /** Human amount of that token, unsigned: `direction` tells which way it goes */
+  amount: string;
+  /** The chain transactions of the wallet leg, as the journal names them */
+  hashes: string[];
+  operation?: ApiFuturesActivityOperation;
+};
+
+/**
+ * A perps operation that moves the wallet's money: one row of the backend journal, pushed by the backend transport
+ * (backend `TransportPerpsActivity`), or the local row the SDK shows until that row arrives.
+ *
+ * | direction | status    | stage     | what it is                                       |
+ * |-----------|-----------|-----------|--------------------------------------------------|
+ * | deposit   | pending*  | any       | the operation, under way                         |
+ * | deposit   | completed | executed  | the operation                                    |
+ * | deposit   | failed    | any       | hidden: the wallet's transfer is shown           |
+ * | withdraw  | pending*  | any       | the operation with its withdrawal, under way     |
+ * | withdraw  | completed | withdrawn | the operation with its withdrawal                |
+ * | withdraw  | completed | executed  | the operation alone: nothing reached the wallet  |
+ */
+export type ApiFuturesActivity = BaseFuturesActivity & (
+  | {
+    direction: 'deposit';
+    stage: ApiFuturesDepositStage;
+    /** `bridge` burns USDC on Arbitrum through CCTP, `nearIntents` swaps an origin asset through 1Click */
+    source: 'bridge' | 'nearIntents';
+    deposit?: NonNullable<ApiPerpsAssetActivity['deposit']>;
+  }
+  | {
+    direction: 'withdraw';
+    stage: ApiFuturesWithdrawStage;
+    withdrawal?: NonNullable<ApiPerpsAssetActivity['withdrawal']>;
+  }
+);
+
+export type ApiActivity = ApiTransactionActivity | ApiSwapActivity | ApiFuturesActivity;
 
 export type ApiFetchActivitySliceOptions = {
   accountId: string;

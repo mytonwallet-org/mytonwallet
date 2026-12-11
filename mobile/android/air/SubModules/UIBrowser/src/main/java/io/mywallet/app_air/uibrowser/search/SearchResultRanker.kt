@@ -5,6 +5,7 @@ import io.mywallet.app_air.uibrowser.viewControllers.explore.ExploreVM
 import io.mywallet.app_air.walletcore.models.MAssetsAndActivityData
 import io.mywallet.app_air.walletcore.models.MExploreHistory
 import io.mywallet.app_air.walletcore.models.MExploreSite
+import io.mywallet.app_air.walletcore.models.MToken
 import io.mywallet.app_air.walletcore.models.MTokenBalance
 import io.mywallet.app_air.walletcore.moshi.ApiNft
 import io.mywallet.app_air.walletcore.moshi.IDapp
@@ -76,6 +77,63 @@ object SearchResultRanker {
             if (token != null) return token
         }
         return topHit.document.payload as? SearchTarget
+    }
+
+    /**
+     * The hits in the order "Tokens and Stocks" lists them. The section pages three rows at a
+     * time, so a held token with a market price that matches every term of the query by a whole
+     * word or its start, such as USDT0 for `usdt`, leads the tokens that match it more exactly but
+     * sit on no balance. A held token that only resembles the query, as USDC does `usdt`, keeps its
+     * place, and so does an airdrop without a price.
+     */
+    fun orderTokenSection(hits: List<UniversalSearchHit>): List<UniversalSearchHit> {
+        val (held, rest) = hits.partition(::isHeldWordMatch)
+        return held + rest
+    }
+
+    /**
+     * The token of [tokens] the engine ranks first for [keyword], as the best match would be.
+     * Signals the section's rows read, such as holdings, weigh in as they do in [rank].
+     */
+    fun bestToken(keyword: String, tokens: List<MTokenBalance>): MTokenBalance? {
+        val query = UniversalSearchQuery(keyword)
+        if (query.isEmpty) return null
+        val trackedTokenIds = trackedTokenIds()
+        val documents = tokens.mapNotNull { tokenDocument(it, trackedTokenIds) }
+            .map(::IndexedSearchDocument)
+        val topHit = engine.search(query, documents).firstOrNull() ?: return null
+        return (topHit.document.payload as? SearchTarget.Token)?.tokenBalance
+    }
+
+    /**
+     * The first [limit] of [candidates], tokens in relevance order, that the ranker gets to see.
+     * [reserved], the best match among the tokens the limit kept before, keeps its place, so
+     * Enter opens the same token; the tokens [leadsSection] accepts, those [orderTokenSection]
+     * leads the section with, come next, then the rest.
+     */
+    fun keepTokenCandidates(
+        candidates: List<MTokenBalance>,
+        reserved: MTokenBalance?,
+        leadsSection: (MTokenBalance) -> Boolean,
+        limit: Int
+    ): List<MTokenBalance> {
+        val heldFirst = candidates.asSequence().filter(leadsSection)
+        return (listOfNotNull(reserved).asSequence() + heldFirst + candidates)
+            .distinct()
+            .take(limit)
+            .toList()
+    }
+
+    /** Whether the market prices [token]: an airdrop without a USD price has no market price. */
+    fun hasMarketPrice(token: MToken): Boolean = token.priceUsd.isFinite() && token.priceUsd > 0
+
+    private fun isHeldWordMatch(hit: UniversalSearchHit): Boolean {
+        val traits = hit.document.signals.traits
+        return hit.document.kind == SearchEntityKind.TOKEN &&
+            SearchTrait.HELD in traits &&
+            SearchTrait.HAS_MARKET_DATA in traits &&
+            hit.rank.relevanceBand >= SearchRelevanceBand.TERM &&
+            hit.match.wordMatchedTermCount == hit.match.totalTermCount
     }
 
     private fun documents(result: ExploreVM.SearchResult): List<IndexedSearchDocument> {
@@ -165,7 +223,7 @@ object SearchResultRanker {
             traits.add(SearchTrait.TRACKED)
         }
         if (token?.isPopular == true) traits.add(SearchTrait.POPULAR)
-        if (token?.price != null) traits.add(SearchTrait.HAS_MARKET_DATA)
+        if (token != null && hasMarketPrice(token)) traits.add(SearchTrait.HAS_MARKET_DATA)
 
         return SearchDocument(
             id = "token:$tokenId",

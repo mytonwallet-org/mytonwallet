@@ -221,7 +221,7 @@ struct SwapDetailsView: View {
                 }
             } value: {
                 HStack(spacing: 3) {
-                    Text(formatPercent(displayEstimate.impact / 100, decimals: 1, showPlus: false))
+                    Text(displayEstimate.knownImpact.map { formatPercent($0 / 100, decimals: 1, showPlus: false) } ?? "—")
                         .textStyle(
                             .body,
                             content: .technical,

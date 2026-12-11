@@ -2161,6 +2161,7 @@ export interface AgentNewsFeedDigestV2 {
    * @maxItems 5
    */
   top: AgentNewsDigestHeadlineV2[];
+  rest?: AgentNewsDigestHeadlineV2[];
   total: number;
   discussion?: AgentNewsFeedDiscussionV2;
   /**

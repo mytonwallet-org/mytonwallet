@@ -216,6 +216,10 @@ class ActivityMainContentView(context: Context) :
             is MApiTransaction.Swap -> {
                 configureSwap()
             }
+
+            is MApiTransaction.Perps -> {
+                configureFutures(transaction)
+            }
         }
         bottomLeftLabel.isGone = transaction.isEmulation
         if (transaction.isEmulation) {
@@ -230,7 +234,11 @@ class ActivityMainContentView(context: Context) :
         bottomRightLabel.contentView.updateTheme()
         activitySwapIconsView.updateTheme()
         iconView.updateTheme()
-        (transaction as? MApiTransaction.Transaction)?.let(iconView::config)
+        when (val transaction = transaction) {
+            is MApiTransaction.Transaction -> iconView.config(transaction)
+            is MApiTransaction.Perps -> iconView.config(transaction)
+            is MApiTransaction.Swap, null -> Unit
+        }
     }
 
     override fun updateProtectedView() {
@@ -362,6 +370,110 @@ class ActivityMainContentView(context: Context) :
 
         topRightIconView.visibility = GONE
         topRightIconView.clear()
+    }
+
+    /**
+     * A perps operation that moves the wallet's money. The row reads as the operation the wallet asked for, and
+     * shows the amount the wallet sends or receives while there is, or may still be, such a transfer. Under it stand
+     * the market of the trade, and what a reduce or a close realized.
+     */
+    private fun configureFutures(perps: MApiTransaction.Perps) {
+        iconView.config(perps)
+        setTopLeftTitle(perps.title)
+        activitySwapIconsView.isGone = true
+        configureFuturesSubtitle(perps)
+        configureFuturesRealizedPnl(perps)
+        configureFuturesTopRight(perps)
+    }
+
+    private fun configureFuturesTopRight(perps: MApiTransaction.Perps) {
+        topRightLabel.contentView.setStyle(adaptiveFontSize())
+
+        val token = perps.token
+        val amount = perps.amount.toBigDecimalOrNull()
+        if (!perps.hasWalletLeg || token == null || amount == null) {
+            topRightLabel.setMaskCols(0)
+            topRightLabel.contentView.text = ""
+            topRightIconView.isGone = true
+            topRightIconView.clear()
+            return
+        }
+
+        val isReceived = !perps.isDeposit
+        val unsignedAmount = amount.abs().movePointRight(token.decimals).toBigInteger()
+        val signedAmount = if (isReceived) unsignedAmount else unsignedAmount.negate()
+        topRightLabel.setMaskCols(4 + abs(perps.id.hashCode() % 8))
+        topRightLabel.contentView.setAmount(
+            signedAmount,
+            token.decimals,
+            token.symbol,
+            signedAmount.balanceDecimalsCount(token),
+            false,
+            true,
+            forceCurrencyToRight = true,
+            amountPrecision = token.amountPrecision
+        )
+        val isGreen = isReceived && !perps.isFailed
+        topRightLabel.maskView.skin = if (isGreen) SensitiveDataMaskView.Skin.GREEN else null
+        topRightLabel.contentView.setTextColor(if (isGreen) WColor.Green else WColor.PrimaryText)
+
+        topRightIconView.isVisible = true
+        topRightIconView.set(Content.of(token, showChain = false))
+    }
+
+    // The market of the trade, then how the operation went and when it was made, as a transfer names its address
+    private fun configureFuturesSubtitle(perps: MApiTransaction.Perps) {
+        val builder = SpannableStringBuilder()
+        perps.operation?.let { operation ->
+            builder.append(operation.positionLabel)
+            builder.append(if (LocaleController.isRTL) " \u200F· " else " · ")
+            builder.setSpan(
+                WTypefaceSpan(WFont.Medium.typeface),
+                0,
+                builder.length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+        }
+        if (perps.isFailed) {
+            builder.append(LocaleController.getString("Failed")).append(" · ")
+        }
+        builder.append(formatSubtitleTime(perps.dt))
+        builder.setSpan(
+            ForegroundColorSpan(WColor.PrimaryLightText.color),
+            0,
+            builder.length,
+            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+        )
+        bottomLeftLabel.text = builder
+    }
+
+    // What a reduce or a close realized, named as a profit or a loss: a bare signed amount under the transfer
+    // would read as its value in the base currency
+    private fun configureFuturesRealizedPnl(perps: MApiTransaction.Perps) {
+        bottomRightLabel.contentView.setStyle(13f)
+        val realizedPnl = perps.operation?.realizedPnl?.toDoubleOrNull()?.takeIf { it != 0.0 }
+        if (realizedPnl == null) {
+            bottomRightLabel.contentView.text = ""
+            bottomRightLabel.setMaskCols(0)
+            return
+        }
+
+        val isProfit = realizedPnl > 0
+        val amount = abs(realizedPnl).toString(
+            decimals = PERPS_PNL_DECIMALS,
+            currency = "$",
+            currencyDecimals = PERPS_PNL_DECIMALS,
+            smartDecimals = false
+        )
+        bottomRightLabel.contentView.text =
+            "${LocaleController.getString(if (isProfit) "Profit" else "Loss")} $amount"
+        bottomRightLabel.contentView.setTextColor(if (isProfit) WColor.Green else WColor.Red)
+        bottomRightLabel.maskView.skin = if (isProfit) {
+            SensitiveDataMaskView.Skin.GREEN
+        } else {
+            SensitiveDataMaskView.Skin.RED
+        }
+        updateBottomRightLabelMaskCols()
     }
 
     private fun configureTransactionEquivalentAmount() {
@@ -573,5 +685,6 @@ class ActivityMainContentView(context: Context) :
 
     companion object {
         val END_MARGIN_PX = 16.dp
+        private const val PERPS_PNL_DECIMALS = 2
     }
 }

@@ -72,6 +72,12 @@ final class AgentV2Model: AgentModel {
         v2Backend.hasQueuedQuestions
     }
 
+    /// A news or digest discussion offers Report a Problem once the user has allowed the Agent and its thread is
+    /// there, unless the server takes no reports
+    var willHaveProblemReport: Bool {
+        !didStop && coordinator.isDiscussion && coordinator.isProblemReportAvailable
+    }
+
     var hasPendingDiscussionMessage: Bool {
         !didStop && coordinator.isDeferredDiscussion && !coordinator.isWaitingForFirstDiscussionMessage
     }
@@ -97,6 +103,19 @@ final class AgentV2Model: AgentModel {
     /// The support sheet's text tells that the operator gets the wallet's addresses
     var hasSupportWalletAddresses: Bool {
         v2Backend.hasSupportWalletAddresses
+    }
+
+    /// Whether the text holds a recovery phrase and a private key, as the SDK finds them; nil when it can't tell
+    func findSecrets(in text: String?) async -> (hasSecretPhrase: Bool, hasPrivateKey: Bool)? {
+        guard let text = BaseAgentModel.normalizedText(from: text) else { return (false, false) }
+        let client = coordinator.client
+        async let hasSecretPhrase = client.hasSecretPhrase(text)
+        async let hasPrivateKey = client.hasPrivateKey(text)
+        do {
+            return try await (hasSecretPhrase, hasPrivateKey)
+        } catch {
+            return nil
+        }
     }
 
     /// When support replies, which the support sheet tells
@@ -164,11 +183,8 @@ final class AgentV2Model: AgentModel {
     var isShowingCachedMessages: Bool { coordinator.isShowingCachedMessages }
 
     /// A question's conversation can be deleted even while its thread is being created
-    /// The SDK deletes a chat's thread only once the user has allowed the Agent; an opening without one just closes,
-    /// before it starts creating one
     var canDeleteChat: Bool {
         !didStop && !isDeletingChat
-            && (coordinator.hasConsent || (coordinator.thread == nil && !coordinator.isCreatingThread))
             && (!coordinator.isDeferredDiscussion || coordinator.thread != nil)
             && (coordinator.hasPendingOpenings || coordinator.thread != nil)
     }
@@ -312,6 +328,7 @@ final class AgentV2Model: AgentModel {
     }
 
     var newsPostItemID: AgentItemID? { v2Backend.newsPostItemID }
+    var olderMessagesCursor: String? { coordinator.nextMessageCursor }
 
     func newsPost(for message: AgentMessage) -> ApiAgentV2ThreadNewsCard? {
         message.id == newsPostItemID ? news : nil
@@ -319,24 +336,30 @@ final class AgentV2Model: AgentModel {
 
     /// What the post at the top of a news or digest discussion shows, for its message
     func newsPostContent(
-        for message: AgentMessage, feedDigest: ApiAgentV2ThreadDigestCard? = nil
+        for message: AgentMessage,
+        feedDigest: ApiAgentV2ThreadDigestCard? = nil,
+        feedView: ApiAgentV2NewsFeedView = .all
     ) -> AgentNewsPostView.Content? {
-        message.id == newsPostItemID ? makeNewsPostContent(feedDigest: feedDigest) : nil
+        guard message.id == newsPostItemID else { return nil }
+        return makeNewsPostContent(feedDigest: feedDigest, feedView: feedView)
     }
 
     var newsPostContent: AgentNewsPostView.Content? {
         makeNewsPostContent(feedDigest: nil)
     }
 
-    /// A discussion opened from the feed keeps its card's headlines for that presentation.
-    func makeNewsPostContent(feedDigest: ApiAgentV2ThreadDigestCard?) -> AgentNewsPostView.Content? {
+    /// A discussion opened from the feed keeps its card's headlines for that presentation, and its post the look of
+    /// the card in `feedView`, the feed's view it was opened from. Opened from elsewhere, it takes All News' look.
+    func makeNewsPostContent(
+        feedDigest: ApiAgentV2ThreadDigestCard?, feedView: ApiAgentV2NewsFeedView = .all
+    ) -> AgentNewsPostView.Content? {
         guard newsPostItemID != nil else { return nil }
         if let news {
             return AgentNewsPostView.Content(news: news, threadId: coordinator.thread?.id, avatarEmoji: chatIcon)
         }
         guard let digest = coordinator.digest else { return nil }
         if let feedDigest, feedDigest.id == digest.id {
-            return AgentNewsPostView.Content(digest: feedDigest)
+            return AgentNewsPostView.Content(digest: feedDigest, feedView: feedView)
         }
         return AgentNewsPostView.Content(digest: digest)
     }

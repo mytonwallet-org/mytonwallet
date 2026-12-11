@@ -41,6 +41,8 @@ import io.mywallet.app_air.walletbasecontext.theme.color
 import io.mywallet.app_air.walletbasecontext.utils.requireDrawableCompat
 import io.mywallet.app_air.walletcontext.utils.AnimUtils.Companion.lerp
 import io.mywallet.app_air.walletcore.models.MAccount
+import io.mywallet.app_air.walletcore.stores.ConfigStore
+import io.mywallet.app_air.walletcore.stores.RestrictedFeature
 import io.mywallet.app_air.walletcore.stores.StakingStore
 import io.mywallet.app_air.walletcore.stores.TokenStore
 import io.mywallet.app_air.walletcore.tokenIdToStakingTokenId
@@ -194,9 +196,8 @@ class TabletHeaderActionsView(
         updateTextSizes()
     }
 
-    private fun isSellAllowed(): Boolean {
-        return account?.supportsBuyWithCard == true // && ConfigStore.isLimited != true
-    }
+    private fun isSellAllowed(): Boolean = account?.supportsBuyWithCard == true &&
+        !ConfigStore.isRestricted(RestrictedFeature.OFF_RAMP)
 
     private fun presentSendSellMenu(anchorView: View) {
         val items = mutableListOf<WMenuPopup.Item>()
@@ -377,7 +378,7 @@ class TabletHeaderActionsView(
         }
         this.account = account
         val isLpToken = TokenStore.getToken(tokenId)?.isLpToken == true
-        setBuyVisibility(isSellAllowed())
+        setBuyVisibility(account?.supportsBuyWithCard == true && account.supportsOnRamp)
         setSellVisibility(isSellAllowed())
         setReceiveVisibility(account?.supportsReceiveScreen == true)
         setSendVisibility(account?.supportsSend == true)

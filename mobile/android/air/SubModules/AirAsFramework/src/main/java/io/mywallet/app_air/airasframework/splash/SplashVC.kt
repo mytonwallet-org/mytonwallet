@@ -125,8 +125,10 @@ import io.mywallet.app_air.walletcore.moshi.api.ApiMethod.DApp.TonConnectHandleD
 import io.mywallet.app_air.walletcore.moshi.api.ApiUpdate
 import io.mywallet.app_air.walletcore.splitAttributionDeeplink
 import io.mywallet.app_air.walletcore.stores.AccountStore
+import io.mywallet.app_air.walletcore.stores.ConfigStore
 import io.mywallet.app_air.walletcore.stores.DappsStore
 import io.mywallet.app_air.walletcore.stores.NftStore
+import io.mywallet.app_air.walletcore.stores.RestrictedFeature
 import io.mywallet.app_air.walletcore.stores.StakingStore
 import io.mywallet.app_air.walletcore.stores.TokenStore
 import io.mywallet.app_air.walletcore.utils.jsonObject
@@ -345,7 +347,7 @@ class SplashVC(context: Context) :
                 }
             } else {
                 // Everything is fine, let's go!
-                TokenStore.loadSwapAssets(true)
+                // Swap assets arrive via SDK `updateSwapTokens` (catalog/prices or legacy /swap/assets).
                 if (preloadedScreen == null) {
                     if (!WGlobalStorage.isPasscodeSet()) appIsUnlocked = true
                     presentTabsAndLockScreen()
@@ -868,7 +870,7 @@ class SplashVC(context: Context) :
             ?: window?.navigationControllers?.lastOrNull()
             ?: return
         if (newsEventId != null) {
-            AgentNavigation.openNewsChat(context, navigation, newsEventId)
+            AgentNavigation.openNewsChat(context, navigation, newsEventId, fromLink = true)
         } else if (!hasSwitchedToNews && digestId != null) {
             AgentNavigation.openNewsFeed(context, navigation, digestId)
         }
@@ -1224,6 +1226,12 @@ class SplashVC(context: Context) :
             }
 
             is Deeplink.BuyWithCard -> {
+                // A link must not open what the buttons hide: Buy only on a chain the card ramp still serves
+                val chain = account.onRampChain
+                if (chain == null) {
+                    nextDeeplink = null
+                    return
+                }
                 if (!account.supportsBuyWithCard) {
                     showAlertOverTopVC(
                         null,
@@ -1234,8 +1242,7 @@ class SplashVC(context: Context) :
                     nextDeeplink = null
                     return
                 }
-                val receiveVC =
-                    ReceiveVC.createIfAvailable(context, MBlockchain.ton, true) ?: return
+                val receiveVC = ReceiveVC.createIfAvailable(context, chain, true) ?: return
                 val navVC = WNavigationController(window, PresentationConfig.PreferredFullScreen)
                 navVC.setRoot(receiveVC)
                 window.present(navVC)
@@ -1264,6 +1271,10 @@ class SplashVC(context: Context) :
             }
 
             is Deeplink.Offramp -> {
+                if (ConfigStore.isRestricted(RestrictedFeature.OFF_RAMP)) {
+                    nextDeeplink = null
+                    return
+                }
                 if (!source.canRouteOfframp) {
                     showAlertOverTopVC(
                         LocaleController.getString("Error"),

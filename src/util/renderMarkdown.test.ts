@@ -129,6 +129,21 @@ describe('renderMarkdown', () => {
     expect(result).not.toContain('<h');
   });
 
+  it.each(['  ```', '````'])('keeps the table after a code block closed by %s', (closing) => {
+    const table = '| Asset | Price |\n| --- | --- |\n| TON | 3 |';
+    const { html } = renderMarkdown('```js\nconst x = 1;\n' + closing + '\n' + table, WITH_LINKS);
+    expect(html).toContain('const x = 1;</code></pre></div><table');
+    expect(html).toContain('<td>TON</td>');
+  });
+
+  it('keeps table markup inside a multiline code span and recognizes the table after it', () => {
+    const example = '| A | B |\n| --- | --- |';
+    const text = 'Example `before\n' + example + '\nafter`\n' + example + '\n| 1 | 2 |';
+    const { html } = renderMarkdown(text, WITH_LINKS);
+    expect(html).toContain('<code class="agent-code-inline">before | A | B | | --- | --- | after</code>');
+    expect(html.match(/<table /g)).toHaveLength(1);
+  });
+
   it('draws a code block with a strip that names its language, or copies it when it has none', () => {
     const root = document.createElement('div');
     root.innerHTML = renderMarkdown('```js\nconst a = "<b>";\n```\n\n```\nplain\n```', WITH_LINKS).html;

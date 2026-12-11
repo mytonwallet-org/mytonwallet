@@ -25,6 +25,15 @@ export function isEndShownByToast({ state }: ApiOperation) {
   return state === 'completed' || state === 'cancelled';
 }
 
+/** Running or waiting for the user to continue it. A state this version does not know counts as under way. */
+export function isOperationUnderWay(operation: ApiOperation) {
+  return !isOperationFinished(operation) && operation.state !== 'needsAttention';
+}
+
+export function isOperationStopped({ state }: ApiOperation) {
+  return state === 'needsAttention' || state === 'failed';
+}
+
 /** The app resumes it without an authorization once it reads the operations, and whenever it becomes active */
 export function canContinueUnattended({ state }: ApiOperation) {
   return state === 'running' || state === 'waiting';

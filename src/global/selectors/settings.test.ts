@@ -1,7 +1,7 @@
 import type { GlobalState } from '../types';
 
 import { INITIAL_STATE } from '../initialState';
-import { selectAreProviderTermsAccepted } from './settings';
+import { selectAreProviderTermsAccepted, selectIsTransportEnabled } from './settings';
 
 const TERMS_VERSION = 2;
 
@@ -23,6 +23,29 @@ describe('selectAreProviderTermsAccepted', () => {
     expect(selectAreProviderTermsAccepted(buildGlobal(TERMS_VERSION - 1))).toBe(false);
   });
 });
+
+describe('selectIsTransportEnabled', () => {
+  it('is off until a backend config turns it on', () => {
+    expect(selectIsTransportEnabled({ ...INITIAL_STATE, isTransportEnabled: undefined })).toBe(false);
+    expect(selectIsTransportEnabled({ ...INITIAL_STATE, isTransportEnabled: true })).toBe(true);
+  });
+
+  it('keeps what the developer switched it to, whatever the backend config says', () => {
+    expect(selectIsTransportEnabled(buildGlobalWithTransport(false, true))).toBe(false);
+    expect(selectIsTransportEnabled(buildGlobalWithTransport(true, false))).toBe(true);
+  });
+});
+
+function buildGlobalWithTransport(developerChoice: boolean, backendValue?: boolean): GlobalState {
+  return {
+    ...INITIAL_STATE,
+    isTransportEnabled: backendValue,
+    settings: {
+      ...INITIAL_STATE.settings,
+      developerSettingsOverrides: { isTransportEnabled: developerChoice },
+    },
+  };
+}
 
 function buildGlobal(acceptedVersion?: number): GlobalState {
   return {

@@ -7,7 +7,7 @@ struct PerpsPositionMetricsView: View {
     let tokenName: String
     let positionSize: String
     let price: String
-    let liquidationPrice: String?
+    var liquidationPriceRow: AssetInfoMetricRow? = nil
     let paymentAmount: String
     var feeSummary: PerpsFeeSummaryRow? = nil
     var previous: PerpsPositionChange? = nil
@@ -35,9 +35,10 @@ struct PerpsPositionMetricsView: View {
                     Divider().padding(.horizontal, 16)
                     PerpsFillSlippageRow(slippage: fillSlippage)
                 }
-                Divider().padding(.horizontal, 16)
-                AssetInfoMetricRow(title: lang("Liquidation Price"), info: lang("$perps_liquidation_price_hint"),
-                                   value: liquidationPrice ?? "—", previousValue: liquidationPrice == nil ? nil : previous?.liquidationPrice)
+                if let liquidationPriceRow {
+                    Divider().padding(.horizontal, 16)
+                    liquidationPriceRow
+                }
             }
             .background(Color.air.groupedItem, in: .rect(cornerRadius: 26))
             VStack(spacing: 0) {

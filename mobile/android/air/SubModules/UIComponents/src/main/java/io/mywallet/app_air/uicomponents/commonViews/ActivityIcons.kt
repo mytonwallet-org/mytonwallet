@@ -29,6 +29,17 @@ object ActivityIcons {
     @DrawableRes
     val swapIcon: Int = R.drawable.ic_act_swap
 
+    /** A perps operation looks like the transfer of the wallet it stands for */
+    @DrawableRes
+    fun getIcon(perps: MApiTransaction.Perps): Int = if (perps.isDeposit) {
+        R.drawable.ic_act_liquidity_provided
+    } else {
+        R.drawable.ic_act_liquidity_withdrawn
+    }
+
+    fun getTransferType(perps: MApiTransaction.Perps): ApiTransactionType =
+        if (perps.isDeposit) ApiTransactionType.PERPS_DEPOSIT else ApiTransactionType.PERPS_WITHDRAW
+
     fun createGradient(transaction: MApiTransaction.Transaction): GradientDrawable =
         if (transaction.status == ApiTransactionStatus.FAILED) {
             GradientDrawables.redDrawable

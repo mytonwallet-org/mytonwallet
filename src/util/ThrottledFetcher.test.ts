@@ -292,7 +292,7 @@ describe('ThrottledFetcher', () => {
         await fetcher.fetch(`${URL}/${address}/wallet-data`, undefined, undefined, demand);
         await fetcher.fetch(`${URL}/${address}/minter`, undefined, undefined, demand);
         return address;
-      });
+      }, 'truthy');
 
       await fetcher.fetch(`${URL}/first`);
       // Background polling has requests queued, starts the shared work behind them, then queues more of its own

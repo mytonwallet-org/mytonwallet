@@ -36,6 +36,7 @@ import useCollectionOverviewMenu from './hooks/useCollectionOverviewMenu';
 import useWalletOverview from './hooks/useWalletOverview';
 
 import EdgeScrollButton from '../../../common/EdgeScrollButton';
+import OperationBanners from '../../../common/OperationBanners';
 import PositionList from '../../../futures/positions/PositionList';
 import TopActions from '../Actions/TopActions';
 import Activities from './Activities';
@@ -192,9 +193,13 @@ function LandscapeWalletOverview({
   });
 
   return (
-    <div className={buildClassName(styles.wrapper, 'custom-scroll', SCROLL_CONTAINER_CLASS)}>
+    <div
+      className={buildClassName(styles.wrapper, 'custom-scroll', SCROLL_CONTAINER_CLASS)}
+      data-landscape-scroll-tab="wallet"
+    >
       <TopActions isActive={isActive} />
-      {AddonHeader && <AddonHeader className={styles.operations} />}
+      <OperationBanners className={styles.operations} />
+      {AddonHeader && <AddonHeader />}
       <div ref={rowContainerRef} className={styles.rowContainer}>
         <div
           ref={rowRef}

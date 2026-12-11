@@ -52,6 +52,7 @@ struct InAppBrowserPageState {
 final class InAppBrowserPageVC: WViewController {
 
     var id: UUID { state.id }
+    var traceId: String? { config.traceId }
     private(set) var state: InAppBrowserPageState
     private var config: InAppBrowserPageConfig {
         didSet {

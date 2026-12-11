@@ -12,6 +12,7 @@ import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2EntryPoint
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2NewsFeedItem
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2ThreadDigestCard
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2ThreadSummary
+import io.mywallet.app_air.walletcore.pushNotifications.AgentNewsFeedView
 import io.mywallet.app_air.walletcore.stores.AgentSupportEntryPoint
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -108,8 +109,15 @@ object AgentNavigation {
         }
     }
 
-    fun openNewsChat(context: Context, navigationController: WNavigationController, eventId: Int) {
-        navigationController.push(AgentVC(context, news = AgentNewsChatRequest(eventId)))
+    fun openNewsChat(
+        context: Context,
+        navigationController: WNavigationController,
+        eventId: Int,
+        fromLink: Boolean = false
+    ) {
+        navigationController.push(
+            AgentVC(context, news = AgentNewsChatRequest(eventId), shouldOpenAtNewsPost = fromLink)
+        )
     }
 
     /** [beforePush] gets the discussion's chat before it slides in */
@@ -137,7 +145,10 @@ object AgentNavigation {
         navigationController.push(chat)
     }
 
-    /** A digest's discussion, for its opener to push or show where it shows discussions */
+    /**
+     * A digest's discussion, for its opener to push or show where it shows discussions. Its post is laid out as the
+     * digest's card is in [feedView] of the feed.
+     */
     fun makeDigestChat(
         context: Context,
         digestId: String,
@@ -145,7 +156,8 @@ object AgentNavigation {
         discussionFollowups: List<String>? = null,
         shouldDeferCreation: Boolean = false,
         onThreadCreated: ((AgentV2ThreadSummary) -> Unit)? = null,
-        onThreadMissing: ((String) -> Unit)? = null
+        onThreadMissing: ((String) -> Unit)? = null,
+        feedView: AgentNewsFeedView = AgentNewsFeedView.All
     ) = AgentVC(
         context,
         digestId = digestId,
@@ -153,7 +165,8 @@ object AgentNavigation {
         discussionFollowups = discussionFollowups,
         shouldDeferCreation = shouldDeferCreation,
         onThreadCreated = onThreadCreated,
-        onThreadMissing = onThreadMissing
+        onThreadMissing = onThreadMissing,
+        digestFeedView = feedView
     )
 
     fun openNewsFeed(
@@ -278,7 +291,7 @@ object AgentNavigation {
             navigationController
         }
 
-    private fun findTabs(navigationController: WNavigationController): ITabsVC? =
+    internal fun findTabs(navigationController: WNavigationController): ITabsVC? =
         navigationController.tabBarController
             ?: navigationController.viewControllers.firstOrNull() as? ITabsVC
             ?: navigationController.window.navigationControllers.firstOrNull()

@@ -191,7 +191,7 @@ describe('the News picture viewer', () => {
     expect(copyAgentText).toHaveBeenCalledWith('News headline\n\nThe news body');
     expect(shareUrl).not.toHaveBeenCalled();
     buttons[2].click();
-    expect(shareUrl).toHaveBeenCalledWith(NEWS_LINK, 'News headline', 'News headline');
+    expect(shareUrl).toHaveBeenCalledWith(NEWS_LINK);
     buttons[3].click();
     expect(onClose).toHaveBeenCalledTimes(1);
 
@@ -237,7 +237,7 @@ describe('the News picture viewer', () => {
     shareItem.focus();
     expect(document.activeElement).toBe(shareItem);
     shareItem.click();
-    expect(shareUrl).toHaveBeenCalledWith(NEWS_LINK, 'News headline', 'News headline');
+    expect(shareUrl).toHaveBeenCalledWith(NEWS_LINK);
     items[1].click();
     expect(copyAgentText).toHaveBeenCalledTimes(1);
   });

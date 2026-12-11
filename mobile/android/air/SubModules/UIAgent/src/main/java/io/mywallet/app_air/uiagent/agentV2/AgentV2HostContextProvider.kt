@@ -244,6 +244,7 @@ class AgentV2HostContextProvider internal constructor(
             WalletEvent.AssetsAndActivityDataUpdated,
             WalletEvent.BalanceChanged,
             WalletEvent.BaseCurrencyChanged,
+            WalletEvent.FuturesAvailabilityChanged,
             WalletEvent.NftsUpdated,
             WalletEvent.NotActiveAccountBalanceChanged,
             WalletEvent.StakingDataUpdated,

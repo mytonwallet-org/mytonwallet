@@ -30,6 +30,18 @@ export function selectSeasonalTheme(global: GlobalState) {
   return selectOverriddenValue(global.seasonalTheme, selectSeasonalThemeOverride(global));
 }
 
+/**
+ * Whether the account data comes through the backend transport rather than the direct requests of the wallet: what
+ * the developer chose, else what the backend config said last, which is off until a config turns it on.
+ */
+export function selectIsTransportEnabled(global: GlobalState) {
+  return selectDeveloperSettingsOverrides(global)?.isTransportEnabled ?? global.isTransportEnabled ?? false;
+}
+
+export function selectIsGaslessPreferred(global: GlobalState) {
+  return Boolean(selectDeveloperSettingsOverrides(global)?.isGaslessPreferred);
+}
+
 // Gram Wallet always shows the 3D diamond for GRAM, other builds only after the developer override
 export function selectIsGramDiamondEnabled(global: GlobalState) {
   return IS_GRAM_WALLET || Boolean(selectDeveloperSettingsOverrides(global)?.isGramDiamondEnabled);

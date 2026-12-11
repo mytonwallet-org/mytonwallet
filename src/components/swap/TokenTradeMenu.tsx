@@ -2,6 +2,7 @@ import React, { memo } from '../../lib/teact/teact';
 
 import { APP_THIRD_PARTY_PROVIDERS_URL } from '../../config';
 import getTestId from '../../util/getTestId';
+import { formatPriceImpact } from '../../util/swap/priceImpact';
 
 import useLang from '../../hooks/useLang';
 
@@ -58,7 +59,7 @@ function TokenTradeMenu({
           <>
             <TradeMenuRow
               title={lang('Price Impact')}
-              value={priceImpact !== undefined ? `${priceImpact}%` : undefined}
+              value={formatPriceImpact(priceImpact)}
               emptyValue={noDataText}
               hint={renderHint([lang('$swap_price_impact_tooltip1'), lang('$swap_price_impact_tooltip2')])}
               isError={isPriceImpactError}

@@ -18,6 +18,7 @@ import {
   LANG_LIST,
   MW_CARDS_WEBSITE,
   PROXY_HOSTS,
+  SUPPORT_URL,
   SUPPORT_USERNAME,
   TONCOIN,
 } from '../../config';
@@ -89,7 +90,6 @@ import SettingsTokenList from './SettingsTokenList';
 import SettingsWalletVariants from './wallets/SettingsWalletVariants';
 import SettingsWalletVersions from './wallets/SettingsWalletVersions';
 
-import modalStyles from '../ui/Modal.module.scss';
 import styles from './Settings.module.scss';
 
 import aboutImg from '../../assets/settings/settings_about.svg';
@@ -115,7 +115,6 @@ import walletVersionImg from '../../assets/settings/settings_wallet-version.svg'
 
 type OwnProps = {
   isActive: boolean;
-  isInsideModal?: boolean;
 };
 
 type StateProps = {
@@ -158,7 +157,6 @@ function Settings({
   isActive,
   isOpen = false,
   tokens,
-  isInsideModal,
   hasPassword,
   currentVersion,
   versions,
@@ -260,7 +258,6 @@ function Settings({
   useHistoryBack({
     isActive: isActive && isInitialScreen,
     onBack: handleCloseSettings,
-    shouldIgnoreForTelegram: isInsideModal,
   });
 
   useHideBottomBar(isOpen && !isInitialScreen);
@@ -396,9 +393,13 @@ function Settings({
     void window.electron?.getIsAutoUpdateEnabled?.().then(setIsAutoUpdateEnabled);
   }, []);
 
-  const handleAutoUpdateEnabledToggle = useLastCallback(() => {
-    setIsAutoUpdateEnabled(!isAutoUpdateEnabled);
-    void window.electron?.setIsAutoUpdateEnabled?.(!isAutoUpdateEnabled);
+  const handleAutoUpdateEnabledToggle = useLastCallback(async () => {
+    const isEnabled = !isAutoUpdateEnabled;
+    setIsAutoUpdateEnabled(isEnabled);
+
+    if (await window.electron?.setIsAutoUpdateEnabled?.(isEnabled) === false) {
+      setIsAutoUpdateEnabled(!isEnabled);
+    }
   });
 
   const handleBackOrCloseAction = useLastCallback(() => {
@@ -493,6 +494,7 @@ function Settings({
             hasWalletHeader && styles.withWalletHeader,
             !isPortrait && styles.content_noHeader,
           )}
+          data-landscape-scroll-tab={!isPortrait ? 'settings' : undefined}
           onScroll={isPortrait && IS_EXPLORER ? handleContentScroll : undefined}
         >
           {hasWalletHeader && <WalletList isInSettings />}
@@ -689,7 +691,7 @@ function Settings({
             ) : (
               // Without support in the Agent's config, the support bot answers
               <a
-                href={`https://t.me/${SUPPORT_USERNAME}`}
+                href={SUPPORT_URL}
                 target="_blank"
                 rel="noopener noreferrer"
                 className={buildClassName(styles.item, styles.itemMenu)}
@@ -843,7 +845,6 @@ function Settings({
         return (
           <SettingsSecurity
             isActive={isActive && isSlideActive}
-            isInsideModal={isInsideModal}
             isAutoUpdateEnabled={isAutoUpdateEnabled}
             onBackClick={handleBackClick}
             onAutoUpdateEnabledToggle={handleAutoUpdateEnabledToggle}
@@ -916,7 +917,7 @@ function Settings({
           <div className={styles.slide}>
             <LedgerConnect
               isActive={isActive && isSlideActive}
-              isStatic={!isInsideModal}
+              isStatic
               className={styles.nestedTransition}
               onBackClick={handleBackClick}
               onConnected={handleLedgerConnected}
@@ -929,7 +930,7 @@ function Settings({
           <div className={styles.slide}>
             <LedgerSelectWallets
               isActive={isActive && isSlideActive}
-              isStatic={!isInsideModal}
+              isStatic
               onBackClick={handleBackClick}
               onClose={handleBackOrCloseAction}
             />
@@ -957,9 +958,8 @@ function Settings({
       <Transition
         ref={transitionRef}
         name={resolveSlideTransitionName()}
-        className={buildClassName(isInsideModal ? modalStyles.transition : styles.transitionContainer, 'custom-scroll')}
+        className={buildClassName(styles.transitionContainer, 'custom-scroll')}
         activeKey={renderingKey}
-        slideClassName={buildClassName(isInsideModal && modalStyles.transitionSlide)}
         withSwipeControl
       >
         {renderContent}

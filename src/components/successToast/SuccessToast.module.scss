@@ -1,0 +1,225 @@
+// Their sum is `TOAST_FADE_END` in `SuccessToast.tsx`
+$fadeStart: 600ms;
+$fadeDuration: 300ms;
+
+$pictureSize: 1.625rem;
+// Between the left edges of overlapping pictures
+$pictureStep: 0.875rem;
+$pictureRing: 0.125rem;
+
+.layer {
+  pointer-events: none;
+  position: fixed;
+  z-index: calc(var(--z-toast) - 1);
+  inset: 0;
+
+  &_blocking {
+    pointer-events: auto;
+  }
+}
+
+.backdrop {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  background-color: var(--color-tint);
+}
+
+.veil {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+}
+
+// The toast shadow while the toast opens, as its `clip-path` cuts its own shadow
+.shadow {
+  position: absolute;
+  opacity: 0;
+}
+
+.hitArea {
+  cursor: pointer;
+  position: absolute;
+  display: none;
+}
+
+.light {
+  position: absolute;
+  inset: 0;
+}
+
+.sweep {
+  position: absolute;
+  overflow: hidden;
+}
+
+.glow {
+  --glow-depth: clamp(2.25rem, 11vmin, 4.5rem);
+
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+
+  &_blue {
+    --glow-start: #72D5FD;
+    --glow-end: #2A9EF1;
+  }
+
+  &_red {
+    --glow-start: #FF885E;
+    --glow-end: #FF516A;
+  }
+
+  &_green {
+    --glow-start: #A0DE7E;
+    --glow-end: #54CB68;
+  }
+
+  &_indigo {
+    --glow-start: #82B1FF;
+    --glow-end: #665FFF;
+  }
+}
+
+.glowLight {
+  position: absolute;
+  inset: 0;
+  box-shadow: inset 0 0 calc(var(--glow-depth) * 1.5) calc(var(--glow-depth) * 0.2) var(--glow-start);
+
+  &_end {
+    box-shadow: inset 0 0 calc(var(--glow-depth) * 1.5) calc(var(--glow-depth) * 0.2) var(--glow-end);
+
+    mask-image: linear-gradient(170deg, transparent 20%, #000 80%);
+  }
+}
+
+.flyer {
+  pointer-events: none;
+  position: fixed;
+  z-index: calc(var(--z-toast) + 1);
+}
+
+// `SuccessToast.tsx` overrides `--toast-shine-delay` with the time the toast settles
+.toast_flight {
+  --toast-shine-delay: 2680ms;
+
+  // The scattered pieces are positioned inside the toast
+  position: relative;
+  clip-path: inset(50%);
+}
+
+.hiddenBeforeLanding {
+  opacity: 0;
+}
+
+.toast_fade {
+  --toast-shine-delay: #{$fadeStart + $fadeDuration + 100ms};
+
+  animation: success-toast-fade $fadeDuration $fadeStart backwards;
+}
+
+.stills {
+  pointer-events: none;
+
+  position: fixed;
+  z-index: calc(var(--z-toast) + 1);
+  top: 0;
+  left: 0;
+}
+
+// The spinning coin has no cut-out under its chain badge, and the badge gets a ring of the sheet color as wide as the
+// cut-out. `SuccessToast.tsx` sets the ring color.
+.flyer,
+.stills {
+  :global(.success-toast-spin-coin) {
+    // `!important` also beats the right-to-left rule that draws the cut-out
+    -webkit-mask-image: none !important;
+    mask-image: none !important;
+  }
+
+  :global(.success-toast-spin-coin) ~ :global(.success-toast-attachment) {
+    box-shadow: 0 0 0 var(--chain-icon-gap) var(--success-toast-ring-color, var(--color-background-window));
+  }
+}
+
+.summary {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  text-align: start;
+}
+
+.picture {
+  display: flex;
+  flex-shrink: 0;
+}
+
+// Each slot but the last is narrower than its picture, so the next picture with its ring covers part of it
+.pictureSlot {
+  position: relative;
+  flex: 0 0 $pictureStep;
+
+  &:last-child {
+    flex: none;
+  }
+}
+
+.tokenIcon {
+  flex-basis: $pictureSize;
+  width: $pictureSize !important;
+  height: $pictureSize !important;
+}
+
+.image {
+  width: $pictureSize;
+  height: $pictureSize;
+  border-radius: 0.5rem;
+}
+
+// `--color-background-drop-down` is the toast background
+.ringed {
+  /* stylelint-disable-next-line plugin/whole-pixel */
+  box-shadow: 0 0 0 $pictureRing var(--color-background-drop-down);
+}
+
+.text {
+  overflow: hidden;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+
+  min-width: 0;
+}
+
+.title,
+.detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.title {
+  line-height: 1.25rem;
+}
+
+.detail {
+  font-size: 0.875rem;
+  font-weight: 400;
+  line-height: 1.125rem;
+
+  &_twoLines {
+    white-space: normal;
+
+    @supports (-webkit-line-clamp: 2) {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+    }
+  }
+}
+
+@keyframes success-toast-fade {
+  from {
+    opacity: 0;
+  }
+}

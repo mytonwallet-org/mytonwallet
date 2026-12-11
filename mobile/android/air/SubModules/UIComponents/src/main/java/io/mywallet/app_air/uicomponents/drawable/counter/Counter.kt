@@ -80,16 +80,20 @@ class Counter(
         }
     }
 
-    private var count = 1L
+    // The animator drops changed characters in from above while its count rises and raises them from below while it
+    // falls, and reads a count of 0 as none, which this one starts far from
+    private var count = Long.MAX_VALUE / 2
 
-    fun setValue(text: String?, animated: Boolean) {
+    /** With [isRollingUp], the characters that change rise into place from below; otherwise they drop in from above */
+    fun setValue(text: String?, animated: Boolean, isRollingUp: Boolean = false) {
         var animateChanges = animated
         if (animateChanges && (callback == null || !callback.needAnimateChanges(this))) {
             animateChanges = false
         }
 
         if (!text.isNullOrEmpty()) {
-            counter.setCounter(count++, text, animateChanges && isHidden.floatValue != 1f)
+            count += if (isRollingUp) -1 else 1
+            counter.setCounter(count, text, animateChanges && isHidden.floatValue != 1f)
         }
         isHidden.changeValue(text.isNullOrEmpty(), animateChanges)
 

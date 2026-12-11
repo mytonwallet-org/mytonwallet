@@ -1,6 +1,5 @@
 import {
   closeStreamingInlineMarkdown,
-  closeStreamingMarkdownTail,
   segmentStreamingMarkdown,
 } from './streamingMarkdown';
 
@@ -182,14 +181,5 @@ describe('closeStreamingInlineMarkdown', () => {
     expect(closeStreamingInlineMarkdown('#######')).toBe('#######');
     expect(closeStreamingInlineMarkdown('##\n')).toBe('##\n');
     expect(closeStreamingInlineMarkdown('Rank ##')).toBe('Rank ##');
-  });
-});
-
-describe('closeStreamingMarkdownTail', () => {
-  it('holds back the markup of the last paragraph only', () => {
-    expect(closeStreamingMarkdownTail('Fees:\n- **')).toBe('Fees:');
-    expect(closeStreamingMarkdownTail('Done **now**.\n\nTotal: **Low')).toBe('Done **now**.\n\nTotal: **Low**');
-    expect(closeStreamingMarkdownTail('Done.\n\nTotal:\n- **')).toBe('Done.\n\nTotal:');
-    expect(closeStreamingMarkdownTail('Done.\n\n')).toBe('Done.\n\n');
   });
 });

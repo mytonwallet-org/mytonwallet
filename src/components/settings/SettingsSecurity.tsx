@@ -41,7 +41,6 @@ import useTimeout from '../../hooks/useTimeout';
 
 import Button from '../ui/Button';
 import CreatePasswordForm from '../ui/CreatePasswordForm';
-import ModalHeader from '../ui/ModalHeader';
 import PasswordForm from '../ui/PasswordForm';
 import Transition from '../ui/Transition';
 import Mfa from './mfa/Mfa';
@@ -75,7 +74,6 @@ const enum SLIDES {
 const SHOULD_FORCE_SHOW_MFA_IN_DEV = APP_ENV === 'development';
 interface OwnProps {
   isActive: boolean;
-  isInsideModal?: boolean;
   isAutoUpdateEnabled: boolean;
   onBackClick: NoneToVoidFunction;
   onAutoUpdateEnabledToggle: NoneToVoidFunction;
@@ -105,7 +103,6 @@ interface StateProps {
 
 function SettingsSecurity({
   isActive,
-  isInsideModal,
   isBiometricAuthEnabled,
   isPasswordNumeric,
   isMultichainAccount,
@@ -459,7 +456,6 @@ function SettingsSecurity({
       case SLIDES.settings:
         return (
           <SecuritySettingsMain
-            isInsideModal={isInsideModal}
             isBiometricAuthEnabled={isBiometricAuthEnabled}
             isAppLockEnabled={isAppLockEnabled}
             autolockValue={autolockValue}
@@ -494,21 +490,13 @@ function SettingsSecurity({
             : lang('Confirm Password'));
         return (
           <>
-            {isInsideModal ? (
-              <ModalHeader
-                title={passwordTitle}
-                onBackButtonClick={openSettingsSlide}
-                className={styles.modalHeader}
-              />
-            ) : (
-              <div className={styles.header}>
-                <Button isSimple isText onClick={openSettingsSlide} className={styles.headerBack}>
-                  <i className={buildClassName(styles.iconChevron, 'icon-chevron-left')} aria-hidden />
-                  <span>{lang('Back')}</span>
-                </Button>
-                <span className={styles.headerTitle}>{passwordTitle}</span>
-              </div>
-            )}
+            <div className={styles.header}>
+              <Button isSimple isText onClick={openSettingsSlide} className={styles.headerBack}>
+                <i className={buildClassName(styles.iconChevron, 'icon-chevron-left')} aria-hidden />
+                <span>{lang('Back')}</span>
+              </Button>
+              <span className={styles.headerTitle}>{passwordTitle}</span>
+            </div>
             <PasswordForm
               isActive={isSlideActive && isActive}
               error={passwordError}
@@ -533,7 +521,6 @@ function SettingsSecurity({
             isActive={isActive}
             isSlideActive={isSlideActive}
             currentSlide={changePasscodeSlide}
-            isInsideModal={isInsideModal}
             isLoading={isLoading}
             onSlideChange={setChangePasscodeSlide}
             onComplete={openSettingsSlide}
@@ -547,7 +534,6 @@ function SettingsSecurity({
             isActive={isActive}
             isSlideActive={isSlideActive}
             currentSlide={backupSlide}
-            isInsideModal={isInsideModal}
             isMultichainAccount={isMultichainAccount}
             currentAccountId={currentAccountId}
             initialBackupType={backupInitialType}
@@ -563,7 +549,6 @@ function SettingsSecurity({
           <BiometricsFlow
             isSlideActive={isSlideActive}
             currentSlide={biometricsSlide}
-            isInsideModal={isInsideModal}
             biometricsError={biometricsError}
             onClose={handleBiometricsClose}
           />
@@ -573,21 +558,13 @@ function SettingsSecurity({
         const createPasswordTitle = lang('Create Password');
         return (
           <>
-            {isInsideModal ? (
-              <ModalHeader
-                title={createPasswordTitle}
-                onBackButtonClick={openSettingsSlide}
-                className={styles.modalHeader}
-              />
-            ) : (
-              <div className={styles.header}>
-                <Button isSimple isText onClick={openSettingsSlide} className={styles.headerBack}>
-                  <i className={buildClassName(styles.iconChevron, 'icon-chevron-left')} aria-hidden />
-                  <span>{lang('Back')}</span>
-                </Button>
-                <span className={styles.headerTitle}>{createPasswordTitle}</span>
-              </div>
-            )}
+            <div className={styles.header}>
+              <Button isSimple isText onClick={openSettingsSlide} className={styles.headerBack}>
+                <i className={buildClassName(styles.iconChevron, 'icon-chevron-left')} aria-hidden />
+                <span>{lang('Back')}</span>
+              </Button>
+              <span className={styles.headerTitle}>{createPasswordTitle}</span>
+            </div>
             <div className={buildClassName(styles.content, 'custom-scroll')}>
               <CreatePasswordForm
                 isActive={isSlideActive && isActive}
@@ -605,7 +582,6 @@ function SettingsSecurity({
         return (
           <Mfa
             isActive={isActive}
-            isInsideModal={isInsideModal}
             onBackClick={openSettingsSlide}
             currentAccountId={currentAccountId}
             isSlideActive={isSlideActive}
@@ -617,7 +593,6 @@ function SettingsSecurity({
         return (
           <MfaPassword
             isActive={isActive}
-            isInsideModal={isInsideModal}
             onBackClick={handleOpenMfa}
             openMfaInstalled={handleOpenMfaInstalled}
             openMfa={handleOpenMfa}
@@ -635,7 +610,6 @@ function SettingsSecurity({
         return (
           <MfaRecovery
             isSlideActive={isSlideActive}
-            isInsideModal={isInsideModal}
             openRecoveryPassword={handleOpenMfaRecoveryPassword}
             onBackClick={handleBackFromMfaRecovery}
           />
@@ -646,7 +620,6 @@ function SettingsSecurity({
           <MfaRecoveryPassword
             isActive={isActive}
             isSlideActive={isSlideActive}
-            isInsideModal={isInsideModal}
             purpose={mfaRecoveryPurpose}
             isFinishing={isMfaRecoveryFinishing}
             onBackClick={handleOpenMfaRecovery}
@@ -665,7 +638,7 @@ function SettingsSecurity({
         direction={previousSlide === SLIDES.password && currentSlide === SLIDES.settings ? -1 : 'auto'}
         name={resolveSlideTransitionName()}
         className={buildClassName(modalStyles.transition, 'custom-scroll')}
-        slideClassName={buildClassName(styles.slide, isInsideModal && modalStyles.transitionSlide)}
+        slideClassName={styles.slide}
         activeKey={currentSlide}
         nextKey={nextKey}
         shouldCleanup

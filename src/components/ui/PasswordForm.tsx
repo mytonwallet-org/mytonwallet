@@ -6,10 +6,13 @@ import type { AuthType, EnclaveSession, MigrationErrorPresentation } from '../..
 
 import {
   PIN_LENGTH,
+  SUPPORT_URL,
   SUPPORT_USERNAME,
   WRONG_ATTEMPTS_BEFORE_LOG_OUT_SUGGESTION,
 } from '../../config';
+import { requestMutation } from '../../lib/fasterdom/fasterdom';
 import { presentAuthorizeFailure } from '../../global/helpers/authorizeFailure';
+import { formatPasscodeCooldown } from '../../global/helpers/passcodeCooldown';
 import {
   selectHasLegacyBiometrics,
   selectIsBiometricAuthEnabled,
@@ -20,19 +23,22 @@ import { selectAuthUsageCountRequest, selectEnclaveToken } from '../../global/se
 import { getDoesUsePinPad, getIsFaceIdAvailable, getIsTouchIdAvailable } from '../../util/biometrics';
 import buildClassName from '../../util/buildClassName';
 import captureKeyboardListeners from '../../util/captureKeyboardListeners';
+import { SECOND } from '../../util/dateFormat';
 import { stopEvent } from '../../util/domEvents';
 import getTestId from '../../util/getTestId';
 import { getTranslation } from '../../util/langProvider';
 import { pause, withTimeout } from '../../util/schedulers';
 import { createSignal } from '../../util/signals';
 import { enclave, type LegacyAuthConfig } from '../../enclave';
-import { getEnclaveErrorCode } from '../../enclave/errors';
-import { ANIMATED_STICKERS_PATHS } from './helpers/animatedAssets';
+import { getEnclaveErrorCode, getErrorCooldownEnd } from '../../enclave/errors';
+import { PASSWORD_ENTRY_ATTRIBUTE } from '../successToast/helpers/spinClasses';
 
 import { useDeviceScreen } from '../../hooks/useDeviceScreen';
 import useEffectOnce from '../../hooks/useEffectOnce';
 import useFlag from '../../hooks/useFlag';
 import useFocusAfterAnimation from '../../hooks/useFocusAfterAnimation';
+import useForceUpdate from '../../hooks/useForceUpdate';
+import useInterval from '../../hooks/useInterval';
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
 import { useMatchCount } from '../../hooks/useMatchCount';
@@ -41,7 +47,6 @@ import useTimeout from '../../hooks/useTimeout';
 import useToggleClass from '../../hooks/useToggleClass';
 
 import LogOutModal from '../main/modals/LogOutModal';
-import AnimatedIconWithPreview from './AnimatedIconWithPreview';
 import Button from './Button';
 import Input from './Input';
 import PinPad from './PinPad';
@@ -61,7 +66,6 @@ interface OwnProps {
   operationTitle?: string;
   cancelLabel?: string;
   submitLabel?: string | TeactNode[];
-  stickerSize?: number;
   placeholder?: string;
   error?: string;
   pinPadTitle?: string;
@@ -72,7 +76,6 @@ interface OwnProps {
   withCloseButton?: boolean;
   isFullWidthButton?: boolean;
   children?: TeactNode;
-  noAnimatedIcon?: boolean;
   inputWrapperClassName?: string;
   noBiometrics?: boolean;
   errorClassName?: string;
@@ -89,7 +92,7 @@ interface OwnProps {
   /** The pinpad close button, when closing differs from the cancel button, such as a step back. Defaults to `onCancel`. */
   onClose?: NoneToVoidFunction;
   onUpdate?: NoneToVoidFunction;
-  onAuthorize: (enclaveToken: string) => void;
+  onAuthorize: (enclaveToken: string) => void | false | Promise<void>;
   onError?: (error?: string) => void;
 }
 
@@ -104,9 +107,9 @@ interface StateProps {
   authUsageCountRequest?: number;
   multichainUpgradeAccountIds?: string[];
   isAppLocked?: boolean;
+  hasDialog?: boolean;
 }
 
-const STICKER_SIZE = 180;
 const APPEAR_ANIMATION_DURATION_MS = 300;
 const OTHER_AUTH_CHECK_TIMEOUT = 3000;
 
@@ -127,7 +130,7 @@ function useMigrationFailureDialog(operationType?: OperationType) {
       title: titleKey,
       message: getTranslation(messageKey, {
         support_link: (
-          <a href={`https://t.me/${SUPPORT_USERNAME}`} target="_blank" rel="noreferrer">
+          <a href={SUPPORT_URL} target="_blank" rel="noreferrer">
             @{SUPPORT_USERNAME}
           </a>
         ),
@@ -150,7 +153,6 @@ function PasswordForm({
   isBiometricAuthEnabled: isBiometricAuthEnabledProp,
   cancelLabel,
   submitLabel,
-  stickerSize = STICKER_SIZE,
   placeholder = getDoesUsePinPad() ? 'Enter your passcode' : 'Enter your password',
   error,
   pinPadTitle,
@@ -161,7 +163,6 @@ function PasswordForm({
   children,
   withCloseButton,
   isFullWidthButton,
-  noAnimatedIcon,
   inputWrapperClassName,
   noBiometrics,
   errorClassName,
@@ -175,6 +176,7 @@ function PasswordForm({
   authUsageCountRequest,
   multichainUpgradeAccountIds,
   isAppLocked,
+  hasDialog,
   extraAuthUsages,
   onUpdate,
   onCancel,
@@ -197,7 +199,14 @@ function PasswordForm({
   const inputRef = useRef<HTMLInputElement>();
   const [inputValue, setInputValue] = useState<string>('');
   const [localError, setLocalError] = useState<string>('');
-  const { isSmallHeight, isPortrait } = useDeviceScreen();
+  // Kept apart from the input error, which the pinpad clears on its own timer while the wait goes on
+  const [cooldownEnd, setCooldownEnd] = useState<number>();
+  const cooldownText = cooldownEnd && cooldownEnd > Date.now() ? formatPasscodeCooldown(cooldownEnd) : undefined;
+  const forceUpdate = useForceUpdate();
+  // The remaining time is counted down on screen, and the message goes away the moment the wait ends
+  useInterval(forceUpdate, cooldownText ? SECOND : undefined);
+  useTimeout(() => setCooldownEnd(undefined), cooldownEnd ? Math.max(0, cooldownEnd - Date.now()) : undefined);
+  const { isSmallHeight } = useDeviceScreen();
   const withAutoConfirm = useCanAutoConfirm(enclaveSessionValidUntil, noAutoConfirm);
   /**
    * Whether a passcode or biometric entry on this screen opens the auto-confirm window. This is separate from
@@ -222,6 +231,29 @@ function PasswordForm({
   // Set while the password or biometrics is being checked. The Back and close buttons wait for the check to end:
   // if the user could leave earlier, the late result might confirm whatever the screen shows by then.
   const [isVerifying, markVerifying, unmarkVerifying] = useFlag(false);
+  // Once the password is accepted the action is sent, so the dialog hides its Back and close buttons
+  const [isAccepted, markAccepted, unmarkAccepted] = useFlag(false);
+  const rootRef = useRef<HTMLDivElement>();
+
+  useEffect(() => {
+    const dialog = rootRef.current?.closest<HTMLElement>(`.${modalStyles.dialog}`);
+    if (!dialog) return undefined;
+
+    requestMutation(() => dialog.classList.toggle(modalStyles.dialog_passwordAccepted, isAccepted));
+
+    return () => requestMutation(() => dialog.classList.remove(modalStyles.dialog_passwordAccepted));
+  }, [isAccepted]);
+
+  const authorize = useLastCallback((enclaveToken: string) => {
+    if (onAuthorize(enclaveToken) === false) {
+      isAuthorizingRef.current = false;
+      setInputValue('');
+      releaseEnclaveSession({ enclaveToken });
+      return;
+    }
+
+    markAccepted();
+  });
 
   /**
    * Every authorization path reports through here, so a diagnosis that needs the dialog cannot end
@@ -231,7 +263,18 @@ function PasswordForm({
   const handleAuthError = useLastCallback((presentation: MigrationErrorPresentation) => {
     isAuthorizingRef.current = false;
 
+    if (presentation.kind === 'cooldown') {
+      setCooldownEnd(presentation.cooldownEnd);
+      setInputValue('');
+      setLocalError('');
+      onError?.(undefined);
+      return;
+    }
+
     if (presentation.kind === 'inline') {
+      // An emptied field cannot be sent again by a held Enter, where each repeat would count as a wrong password.
+      // The pinpad empties itself once it has shown the error.
+      if (!canUsePinPad) setInputValue('');
       setLocalError(presentation.text);
       onError?.(presentation.text);
       return;
@@ -277,7 +320,7 @@ function PasswordForm({
     if (upgradeAccountIds?.length) {
       upgradeMultichainAccounts({ enclaveToken, accountIds: upgradeAccountIds });
     }
-    onAuthorize(enclaveToken);
+    authorize(enclaveToken);
   });
 
   // Grows each time the form is shown, hidden or removed. A check remembers the value when it starts. If the value has
@@ -314,13 +357,26 @@ function PasswordForm({
   useEffect(() => {
     if (isActive) {
       setLocalError('');
+      setCooldownEnd(undefined);
       setInputValue('');
       clearMigrationFailure();
       clearAuthDataMissing();
       isAuthorizingRef.current = false;
       unmarkVerifying();
+      unmarkAccepted();
     }
   }, [isActive]);
+
+  const handBackForm = useLastCallback(() => {
+    if (!isAccepted) return;
+
+    isAuthorizingRef.current = false;
+    unmarkAccepted();
+  });
+
+  useEffect(() => {
+    if ((error || hasDialog) && !isLoading) handBackForm();
+  }, [error, hasDialog, isLoading, handBackForm]);
 
   const handleSubmit = useLastCallback(async (pin?: string) => {
     // Prevent double authorization (e.g., race between PIN input and biometrics)
@@ -351,7 +407,7 @@ function PasswordForm({
           const biometricsSetup = hasLegacyBiometrics ? getPromiseActions().enableBiometrics({}) : undefined;
 
           if (endCheck()) {
-            onAuthorize(token);
+            authorize(token);
             return;
           }
 
@@ -375,10 +431,15 @@ function PasswordForm({
     try {
       enclaveSession = await enclave.authorizeOrThrow('passcode', isLongSession, password, usageCount);
     } catch (err) {
+      const errorCooldownEnd = getErrorCooldownEnd(err);
       const mayOtherAuthUnlock = await checkMayOtherAuthUnlock(err, 'passcode');
       if (!endCheck()) return;
 
-      handleAuthorizeFailure(err, 'passcode', mayOtherAuthUnlock);
+      if (errorCooldownEnd !== undefined) {
+        handleAuthError({ kind: 'cooldown', cooldownEnd: errorCooldownEnd });
+      } else {
+        handleAuthorizeFailure(err, 'passcode', mayOtherAuthUnlock);
+      }
       return;
     }
 
@@ -444,7 +505,7 @@ function PasswordForm({
           return;
         }
 
-        onAuthorize(token);
+        authorize(token);
       },
       onError: (presentation) => {
         if (!endCheck()) return;
@@ -545,6 +606,8 @@ function PasswordForm({
     }
   }
 
+  // The success toast starts its transition from this screen, so the form keeps its look while the action is sent
+  const isSubmitting = isAccepted || Boolean(isLoading);
   const shouldRenderFullWidthButton = operationType === 'unlock';
   const hasSubmitButton = !isBiometricAuthEnabled || withAutoConfirm;
   const footerButtonsClassName = buildClassName(
@@ -591,11 +654,11 @@ function PasswordForm({
           <Button
             isPrimary
             testId={shouldRenderTestIds ? getTestId('password_submit') : undefined}
-            isLoading={isLoading}
+            isLoading={isSubmitting}
             isDisabled={isSubmitDisabled}
             className={(shouldRenderFullWidthButton || isFullWidthButton)
               ? modalStyles.buttonFullWidth : modalStyles.buttonHalfWidth}
-            onClick={!isLoading ? handleSubmit : undefined}
+            onClick={!isSubmitting ? handleSubmit : undefined}
           >
             {submitLabel || lang('Send')}
           </Button>
@@ -622,7 +685,7 @@ function PasswordForm({
         {withCloseButton && (
           <Button
             isRound
-            isDisabled={isVerifying}
+            isDisabled={isVerifying || isAccepted}
             className={buildClassName(modalStyles.closeButton, styles.closeButton)}
             ariaLabel={lang('Close')}
             onClick={onClose || onCancel}
@@ -630,16 +693,11 @@ function PasswordForm({
             <i className={buildClassName(modalStyles.closeIcon, 'icon-close')} aria-hidden />
           </Button>
         )}
-        <div className={styles.pinPadHeader}>
-          {isPortrait && !noAnimatedIcon && (
-            <AnimatedIconWithPreview
-              play={isActive}
-              tgsUrl={ANIMATED_STICKERS_PATHS.guard}
-              previewUrl={ANIMATED_STICKERS_PATHS.guardPreview}
-              noLoop={false}
-              nonInteractive
-            />
-          )}
+        <div
+          ref={rootRef}
+          className={styles.pinPadHeader}
+          {...(!withAutoConfirm && { [PASSWORD_ENTRY_ATTRIBUTE]: true })}
+        >
           {!isSmallHeight && title && <div className={styles.title}>{lang(title)}</div>}
           {children}
         </div>
@@ -648,7 +706,7 @@ function PasswordForm({
         {withAutoConfirm ? renderFooterButtons() : (
           <PinPad
             isActive={isActive}
-            title={lang(hasError
+            title={cooldownText || lang(hasError
               ? (localError || error!)
               : (pinPadTitle || (isSmallHeight && title ? title : actionName)),
             )}
@@ -707,9 +765,10 @@ function PasswordForm({
           wrapperClassName={inputWrapperClassName}
           errorClassName={errorClassName}
           inputMode={isPasswordNumeric ? 'numeric' : undefined}
-          error={error ? lang(error) : localError}
+          error={cooldownText || (error ? lang(error) : localError)}
           placeholder={lang(placeholder)}
           value={inputValue}
+          isDisabled={isSubmitting}
           onInput={handleInput}
           maxLength={isPasswordNumeric ? PIN_LENGTH : undefined}
         />
@@ -721,22 +780,14 @@ function PasswordForm({
   }
 
   return (
-    <div className={buildClassName(modalStyles.transitionContent, containerClassName)}>
-      {!noAnimatedIcon && (
-        <AnimatedIconWithPreview
-          tgsUrl={ANIMATED_STICKERS_PATHS.holdTon}
-          previewUrl={ANIMATED_STICKERS_PATHS.holdTonPreview}
-          play={isActive}
-          size={stickerSize}
-          nonInteractive
-          noLoop={false}
-          className={styles.sticker}
-        />
-      )}
-
+    <div ref={rootRef} className={buildClassName(modalStyles.transitionContent, containerClassName)}>
       {children}
 
-      {!withAutoConfirm && (isBiometricAuthEnabled ? renderBiometricPrompt() : renderPasswordForm())}
+      {!withAutoConfirm && (
+        <div {...{ [PASSWORD_ENTRY_ATTRIBUTE]: true }}>
+          {isBiometricAuthEnabled ? renderBiometricPrompt() : renderPasswordForm()}
+        </div>
+      )}
 
       {operationType === 'unlock' && (
         <div className={buildClassName(styles.logOutWrapper, !shouldSuggestLogout && styles.logOutWrapperHidden)}>
@@ -811,5 +862,6 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
     authUsageCountRequest: selectAuthUsageCountRequest(global),
     multichainUpgradeAccountIds: global.multichainUpgradeAccountIds,
     isAppLocked: global.isAppLockActive,
+    hasDialog: global.dialogs.length > 0,
   };
 })(PasswordForm));

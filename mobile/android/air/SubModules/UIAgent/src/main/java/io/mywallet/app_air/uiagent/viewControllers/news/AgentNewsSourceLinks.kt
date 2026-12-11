@@ -142,7 +142,7 @@ internal object AgentNewsSourceLinks {
     }
 
     fun isOpenable(url: String): Boolean {
-        if (AgentTextLinks.isOpenable(url)) return true
+        if (AgentTextLinks.isWebLink(url) || AgentTextLinks.isAppScreenLink(url)) return true
         if (url.any { it.isWhitespace() || it == '\\' || it.isISOControl() }) return false
         return runCatching {
             if (url.startsWith("http:", ignoreCase = true)) {

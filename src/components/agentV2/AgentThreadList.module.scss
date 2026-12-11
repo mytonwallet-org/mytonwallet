@@ -407,8 +407,8 @@ $swipeCardRadius: 1.625rem;
   height: 100%;
   border-radius: 50%;
 
-  // An emoji takes four sevenths of the avatar, as on mobile
-  font-size: calc(var(--agent-avatar-size) * 4 / 7);
+  // An emoji takes 26/60 of the avatar, as on iOS and Android
+  font-size: calc(var(--agent-avatar-size) * 26 / 60);
   line-height: 1;
   color: #FFFFFF;
 

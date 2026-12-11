@@ -80,9 +80,15 @@ export function decodeError({ name, message, stack, code, fields }: WorkerMessag
 
 /** A refusal of a region names its mode, since a close-only region still sells */
 const REGION_ERROR_FIELD_KEYS = ['mode'];
-const ERROR_FIELD_KEYS = new Set([...PERPS_ERROR_FIELD_KEYS, ...REGION_ERROR_FIELD_KEYS]);
+/** A passcode cooldown names its end, so the screen shows the wait without another enclave call */
+const PASSCODE_ERROR_FIELD_KEYS = ['cooldownEnd'];
+const ERROR_FIELD_KEYS = new Set([
+  ...PERPS_ERROR_FIELD_KEYS,
+  ...REGION_ERROR_FIELD_KEYS,
+  ...PASSCODE_ERROR_FIELD_KEYS,
+]);
 
-// Only the fields the trading screens read cross the boundary, and only as primitives, which survive both the
+// Only the fields the screens read cross the boundary, and only as primitives, which survive both the
 // structured clone of a worker and the JSON of an extension port. The decoding side filters them again, since a JSON
 // message turns `NaN` into `null` and a prefixed string into a bigint.
 function pickErrorFields(source: object): WorkerMessageError['fields'] {

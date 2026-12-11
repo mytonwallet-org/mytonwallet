@@ -177,7 +177,7 @@ $tableSideBleed: agentBubble.$paddingInline + $plainAnswerInset + 0.5rem;
     --agent-table-header-background: rgba(255, 255, 255, 0.05);
   }
 
-  &:has([data-agent-streaming-text]:empty) {
+  &:has([data-agent-streaming-text]):not(:has([data-agent-answer-prose] > *, [data-agent-answer-table] > *)) {
     visibility: hidden;
   }
 

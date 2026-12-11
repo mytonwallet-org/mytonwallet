@@ -452,10 +452,29 @@ private struct TestFlightConfigDebugSection: View {
     @State private var seasonalThemeOverride: ApiUpdate.UpdateConfig.SeasonalTheme? =
         ConfigStore.shared.seasonalThemeOverride
     @State private var perpsRegionAccessOverride: PerpsRegionAccess? = ConfigStore.shared.perpsRegionAccessOverride
+    @State private var isTransportEnabled = ConfigStore.shared.isTransportEnabled
 
     var body: some View {
         Section {
             Toggle("Force enable MFA", isOn: $forceMfaEnabled)
+
+            // Stored whichever way it is switched, once the SDK runs on that source: from then on the backend config
+            // does not decide. A choice the SDK did not take would stop what the wallet reads, so the switch goes back.
+            Toggle("Backend Transport", isOn: Binding(
+                get: { isTransportEnabled },
+                set: { isEnabled in
+                    isTransportEnabled = isEnabled
+                    Task {
+                        do {
+                            try await Api.setIsTransportEnabled(isEnabled)
+                            ConfigStore.shared.isTransportEnabledOverride = isEnabled
+                        } catch {
+                            log.error("setIsTransportEnabled failed: \(error, .public)")
+                            isTransportEnabled = ConfigStore.shared.isTransportEnabled
+                        }
+                    }
+                }
+            ))
 
             Picker(lang("Token Info Mock"), selection: $tokenInfoMockPreset) {
                 Text(lang("Disabled"))
@@ -513,6 +532,7 @@ private struct TestFlightConfigDebugSection: View {
             isLimitedOverride = ConfigStore.shared.isLimitedOverride
             seasonalThemeOverride = ConfigStore.shared.seasonalThemeOverride
             perpsRegionAccessOverride = ConfigStore.shared.perpsRegionAccessOverride
+            isTransportEnabled = ConfigStore.shared.isTransportEnabled
         }
         .onChange(of: isLimitedOverride) { isLimitedOverride in
             ConfigStore.shared.isLimitedOverride = isLimitedOverride

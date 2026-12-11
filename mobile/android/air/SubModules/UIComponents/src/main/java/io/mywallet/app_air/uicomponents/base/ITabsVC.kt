@@ -28,6 +28,7 @@ interface ITabsVC :
     fun switchToExplore(targetUri: Uri? = null)
     fun switchToMarket()
     fun switchToFutures()
+    suspend fun openAgentFuturesTrade(presenter: WViewController, url: String)
 
     /** Selects the addon tab [tabId], or opens its screen when the user hid the tab */
     fun switchToAddonTab(tabId: String)

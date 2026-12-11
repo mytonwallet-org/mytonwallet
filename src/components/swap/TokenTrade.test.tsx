@@ -4,11 +4,13 @@ import '../../../tests/initFakeTimers';
 import React from '../../lib/teact/teact';
 import TeactDOM from '../../lib/teact/teact-dom';
 
+import type { ApiBaseCurrency } from '../../api/types';
 import type { GlobalState, UserSwapToken } from '../../global/types';
 import { SwapInputSource, SwapState, SwapType } from '../../global/types';
 
-import { ETH, ETH_USDT_MAINNET, TRC20_USDT_MAINNET } from '../../config';
+import { BASE_USDC_MAINNET, ETH, ETH_USDT_MAINNET, TRC20_USDT_MAINNET } from '../../config';
 import { INITIAL_STATE } from '../../global/initialState';
+import { updateTradeAmount } from '../../global/reducers/swap';
 import { fromDecimal, toDecimal } from '../../util/decimals';
 
 import useOffRampMaxAmount from './hooks/useOffRampMaxAmount';
@@ -66,6 +68,16 @@ const TOKENS = [
   { ...ETH, amount: BALANCE, priceUsd: 2267.93, isPopular: true },
   { ...ETH_USDT_MAINNET, amount: 0n, isPopular: true },
 ] as unknown as UserSwapToken[];
+const STABLECOIN_TOKENS: UserSwapToken[] = [
+  {
+    ...ETH_USDT_MAINNET, amount: BALANCE, price: 1.002, priceUsd: 1.002,
+    priceUsdForTrade: 1, totalValue: '2000', isPopular: true,
+  },
+  {
+    ...BASE_USDC_MAINNET, amount: 0n, price: 0.999, priceUsd: 0.999,
+    priceUsdForTrade: 1, totalValue: '0', isPopular: true,
+  },
+];
 
 describe('TokenTrade selling for a card', () => {
   let root: HTMLDivElement;
@@ -185,7 +197,74 @@ describe('TokenTrade selling for a card', () => {
     expect(jest.mocked(TokenTradeMenu).mock.calls.at(-1)![0]).toMatchObject({ mode: 'card', providerName: 'MoonPay' });
   });
 
-  async function renderTrade(swap: Partial<GlobalState['currentSwap']>) {
+  it.each([
+    ['buy', 'USD', '1000'], ['sell', 'USD', '1000'], ['buy', 'EUR', '900'], ['sell', 'EUR', '900'],
+  ] as const)('uses the SDK entry prices for a crosschain %s in %s', async (tradeDirection, currency, fiatAmount) => {
+    const tokens = STABLECOIN_TOKENS;
+    const swap = {
+      tradeDirection,
+      tradeCardCurrency: undefined,
+      tokenInId: tokens[0].tokenId,
+      tokenOutId: tokens[1].tokenId,
+    };
+    await renderTrade(swap, tokens, currency);
+
+    expect(getExchangeRate()).toBe('USDT ≈ 1 USDC');
+
+    jest.mocked(RichNumberInput).mock.calls.at(-1)![0].onChange!(fiatAmount);
+    await jest.advanceTimersByTimeAsync(600);
+
+    expect(mockActions.setTradeAmount).toHaveBeenLastCalledWith({ amount: '1000' });
+    const global = {
+      ...INITIAL_STATE,
+      currentSwap: { ...INITIAL_STATE.currentSwap, ...swap },
+      swapTokenInfo: { byTokenId: Object.fromEntries(tokens.map((token) => [token.tokenId, token])) },
+    };
+    expect(updateTradeAmount(global, { amount: '1000' }).currentSwap).toMatchObject({
+      tradeAmount: '1000', amountIn: '1000', inputSource: SwapInputSource.In,
+    });
+  });
+
+  it('falls back to market prices for the provisional rate of older cached tokens', async () => {
+    const tokens = STABLECOIN_TOKENS.map((token) => ({ ...token, priceUsdForTrade: undefined }));
+    await renderTrade({
+      tradeCardCurrency: undefined,
+      tokenInId: tokens[0].tokenId,
+      tokenOutId: tokens[1].tokenId,
+    }, tokens);
+
+    expect(getExchangeRate()).toBe('USDT ≈ 1.003 USDC');
+  });
+
+  it('uses the received quote in preference to the provisional trade prices', async () => {
+    await renderTrade({
+      tradeCardCurrency: undefined,
+      tokenInId: STABLECOIN_TOKENS[0].tokenId,
+      tokenOutId: STABLECOIN_TOKENS[1].tokenId,
+      tradeAmount: '1000',
+      amountIn: '1000',
+      amountOut: '990',
+    }, STABLECOIN_TOKENS);
+
+    expect(getExchangeRate()).toBe('USDT ≈ 0.99 USDC');
+  });
+
+  it.each([0, 1])('omits the provisional rate when token %s has a zero trade price', async (index) => {
+    const tokens = STABLECOIN_TOKENS.map((token, tokenIndex) => (
+      tokenIndex === index ? { ...token, priceUsdForTrade: 0 } : token
+    ));
+    await renderTrade({
+      tradeCardCurrency: undefined,
+      tokenInId: tokens[0].tokenId,
+      tokenOutId: tokens[1].tokenId,
+    }, tokens);
+
+    expect(getExchangeRate()).toBeUndefined();
+  });
+
+  async function renderTrade(
+    swap: Partial<GlobalState['currentSwap']>, tokens = TOKENS, currency: ApiBaseCurrency = 'USD',
+  ) {
     const currentSwap: GlobalState['currentSwap'] = {
       state: SwapState.Initial,
       slippage: 5,
@@ -201,10 +280,10 @@ describe('TokenTrade selling for a card', () => {
       <TokenTradeWithState
         isActive
         currentSwap={currentSwap}
-        tokens={TOKENS}
+        tokens={tokens}
         swapType={SwapType.OnChain}
-        baseCurrency="USD"
-        currencyRates={INITIAL_STATE.currencyRates}
+        baseCurrency={currency}
+        currencyRates={{ ...INITIAL_STATE.currencyRates, EUR: '0.9' }}
         cardCurrencies={['EUR']}
         accountId="0-mainnet"
       />,
@@ -215,6 +294,10 @@ describe('TokenTrade selling for a card', () => {
 
   function getButtonProps() {
     return jest.mocked(SwapSubmitButton).mock.calls.at(-1)![0];
+  }
+
+  function getExchangeRate() {
+    return jest.mocked(TokenTradeMenu).mock.calls.at(-1)![0].exchangeRate;
   }
 
   function getPercentButton(text: string) {
@@ -373,18 +456,73 @@ describe('TokenTrade selling through a cross-chain provider', () => {
     expect(jest.mocked(SwapProviderTermsDialog).mock.calls.every(([props]) => !props.isOpen)).toBe(true);
   });
 
-  it('asks for the provider terms after the price impact warning once an estimate picks the provider', async () => {
+  it('asks for the provider terms on the next submit once an estimate under the warning picks a provider', async () => {
     const sameChainSwap = { tokenOutId: ETH_USDT_MAINNET.tokenId, route: 'dex', priceImpact: 50 } as const;
     await renderCrosschainTrade(false, sameChainSwap, { swapType: SwapType.OnChain, cexProviderName: undefined });
 
     submit();
     await jest.advanceTimersByTimeAsync(100);
+    jest.mocked(Button).mockClear();
     await renderCrosschainTrade(false, { ...sameChainSwap, route: 'cex' }, { swapType: SwapType.OnChain });
 
-    getPriceImpactTradeButtonProps().onClick!();
+    expect(hasPriceImpactWarning()).toBe(false);
+
+    submit();
     await jest.advanceTimersByTimeAsync(100);
 
     expect(getDialogProps().isOpen).toBe(true);
+    expect(mockActions.setSwapScreen).not.toHaveBeenCalled();
+  });
+
+  it('closes the price impact warning when the next estimate reports the impact as unknown', async () => {
+    const sameChainSwap = { tokenOutId: ETH_USDT_MAINNET.tokenId, route: 'dex', priceImpact: 50 } as const;
+    const props = { swapType: SwapType.OnChain, cexProviderName: undefined };
+    await renderCrosschainTrade(false, sameChainSwap, props);
+
+    submit();
+    await jest.advanceTimersByTimeAsync(100);
+    expect(hasPriceImpactWarning()).toBe(true);
+
+    jest.mocked(Button).mockClear();
+    await renderCrosschainTrade(false, { ...sameChainSwap, priceImpact: -1 }, props);
+
+    expect(hasPriceImpactWarning()).toBe(false);
+
+    await renderCrosschainTrade(false, sameChainSwap, props);
+
+    expect(hasPriceImpactWarning()).toBe(false);
+  });
+
+  it('goes on with the swap when Trade is pressed in the open price impact warning', async () => {
+    const sameChainSwap = { tokenOutId: ETH_USDT_MAINNET.tokenId, route: 'dex', priceImpact: 50 } as const;
+    await renderCrosschainTrade(false, sameChainSwap, { swapType: SwapType.OnChain, cexProviderName: undefined });
+    submit();
+    await jest.advanceTimersByTimeAsync(100);
+    expect(mockActions.setSwapScreen).not.toHaveBeenCalled();
+
+    jest.mocked(Button).mock.calls.filter(([buttonProps]) => buttonProps.isDestructive).at(-1)![0].onClick!();
+    await jest.advanceTimersByTimeAsync(100);
+
+    expect(mockActions.setSwapScreen).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores Trade pressed on the closing warning even when a later quote calls for it again', async () => {
+    const sameChainSwap = { tokenOutId: ETH_USDT_MAINNET.tokenId, route: 'dex', priceImpact: 50 } as const;
+    const props = { swapType: SwapType.OnChain, cexProviderName: undefined };
+    await renderCrosschainTrade(false, sameChainSwap, props);
+    submit();
+    await jest.advanceTimersByTimeAsync(100);
+    const tradeOnClosingWarning = jest.mocked(Button).mock.calls.filter(([buttonProps]) => buttonProps.isDestructive)
+      .at(-1)![0].onClick!;
+
+    await renderCrosschainTrade(false, { ...sameChainSwap, priceImpact: -1 }, props);
+    tradeOnClosingWarning();
+    await jest.advanceTimersByTimeAsync(100);
+    expect(mockActions.setSwapScreen).not.toHaveBeenCalled();
+
+    await renderCrosschainTrade(false, { ...sameChainSwap, priceImpact: 60 }, props);
+    tradeOnClosingWarning();
+    await jest.advanceTimersByTimeAsync(100);
     expect(mockActions.setSwapScreen).not.toHaveBeenCalled();
   });
 
@@ -441,7 +579,7 @@ describe('TokenTrade selling through a cross-chain provider', () => {
     return jest.mocked(SwapProviderTermsDialog).mock.calls.at(-1)![0];
   }
 
-  function getPriceImpactTradeButtonProps() {
-    return jest.mocked(Button).mock.calls.filter(([props]) => props.isDestructive).at(-1)![0];
+  function hasPriceImpactWarning() {
+    return jest.mocked(Button).mock.calls.some(([props]) => props.isDestructive);
   }
 });

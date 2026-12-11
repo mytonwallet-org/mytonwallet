@@ -40,8 +40,8 @@ struct SwapCexDetailsView: View {
             tokenIn: sellingToken,
             networkFee: swapEstimate.networkFee,
             realNetworkFee: swapEstimate.realNetworkFee,
-            dieselStatus: nil,
-            dieselFee: nil,
+            dieselStatus: swapEstimate.dieselStatus,
+            dieselFee: swapEstimate.dieselFee,
             nativeTokenInBalance: inputModel.$account.balances[nativeToken.tokenId]
         ))
         return explainedFee.networkFeeDetails

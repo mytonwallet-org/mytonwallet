@@ -9,6 +9,7 @@ import io.mywallet.app_air.walletcore.models.MBridgeError
 import io.mywallet.app_air.walletcore.models.MToken
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import java.math.BigDecimal
+import java.math.BigInteger
 import org.json.JSONObject
 
 @JsonClass(generateAdapter = true)
@@ -65,14 +66,6 @@ data class MApiSwapDefaultsRequest(
 
 @JsonClass(generateAdapter = true)
 data class MApiSwapDefaults(val tokenIn: MApiSwapAsset? = null, val tokenOut: MApiSwapAsset? = null)
-
-@JsonClass(generateAdapter = true)
-data class MApiSwapPairAsset(
-    val symbol: String,
-    val tokenId: String,
-    val contract: String?,
-    val isReverseProhibited: Boolean?
-)
 
 @JsonClass(generateAdapter = true)
 data class MApiSwapEstimateRequest(
@@ -308,6 +301,22 @@ data class MApiSwapCexEstimateResponse(
         }.getOrNull()
     }
 }
+
+@JsonClass(generateAdapter = true)
+data class MApiGaslessCexDepositOptions(
+    val accountId: String,
+    val amount: BigInteger,
+    val tokenAddress: String?
+)
+
+/** What the relayer takes in the sold token for a CEX deposit. The SDK adds its reserve to it in `feeCap`. */
+@JsonClass(generateAdapter = true)
+data class MApiGaslessCexDepositEstimate(
+    val status: MDieselStatus,
+    val amount: BigInteger,
+    /** The fee to show and to leave under Max, and the most the relayer may take when the deposit is sent */
+    val feeCap: BigInteger
+)
 
 @JsonClass(generateAdapter = true)
 data class MApiSwapCexCreateTransactionRequest(

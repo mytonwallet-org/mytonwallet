@@ -182,18 +182,12 @@ public final class PerpsPositionVC: WViewController, UIScrollViewDelegate {
         case .sell: (.airBundle("PerpsShort"), .air.negativeAmount)
         case .liquidation: (.airBundle("PerpsActivityLiquidated"), .air.negativeAmount)
         }
-        let time = MwChartDateFormatter.portfolioChart.singleDateString(
-            from: Date(timeIntervalSince1970: trade.timestamp), includesTime: true
-        )
         let details = activity.map {
-            CompactLineChartMarkerDetails(time: time, title: $0.title,
-                                          value: isAmountHidden ? hiddenAmount : $0.amount.text,
-                                          valueColor: isAmountHidden ? .air.secondaryLabel : $0.amount.tone.uiColor)
+            CompactLineChartMarkerDetails(timestamp: trade.timestamp, title: $0.title, amount: $0.amount.text,
+                                          amountColor: $0.amount.tone.uiColor, isAmountHidden: isAmountHidden)
         }
         return CompactLineChartMarker(timestamp: trade.timestamp, value: trade.price, image: image, color: color, details: details)
     }
-
-    private static let hiddenAmount = "***"
 
     private static func chartLevels(_ overlay: PerpsPositionChartOverlay) -> [CompactLineChartLevel] {
         var levels: [CompactLineChartLevel] = []

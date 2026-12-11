@@ -3,7 +3,7 @@ import React, {
 } from '../../lib/teact/teact';
 import { getActions, withGlobal } from '../../global';
 
-import type { GlobalState, SavedAddress, UserToken } from '../../global/types';
+import type { Account, GlobalState, SavedAddress, UserToken } from '../../global/types';
 import { TransferState } from '../../global/types';
 
 import { BURN_ADDRESS, NFT_BATCH_SIZE } from '../../config';
@@ -11,6 +11,7 @@ import {
   selectCurrentAccountId,
   selectCurrentAccountState,
   selectCurrentAccountTokens,
+  selectNetworkAccounts,
 } from '../../global/selectors';
 import { getAssetAmountFractionDigits } from '../../util/assetPrecision';
 import { getDoesUsePinPad } from '../../util/biometrics';
@@ -22,12 +23,16 @@ import { formatCurrency } from '../../util/formatNumber';
 import { getIsViewAccountDisabled } from '../../util/isViewAccount';
 import resolveSlideTransitionName from '../../util/resolveSlideTransitionName';
 import { shortenAddress } from '../../util/shortenAddress';
+import { getChainByTokenId } from '../../util/tokens';
+import { getTransferRecipient } from '../common/helpers/confirmationHeader';
+import buildTransferSuccessToast from './helpers/buildTransferSuccessToast';
 
 import useCurrentOrPrev from '../../hooks/useCurrentOrPrev';
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
 import useModalTransitionKeys from '../../hooks/useModalTransitionKeys';
 import usePrevious from '../../hooks/usePrevious';
+import useSuccessToastCompletion from '../successToast/hooks/useSuccessToastCompletion';
 
 import AccountSwitcherSlide from '../common/AccountSwitcherSlide';
 import TransactionBanner from '../common/TransactionBanner';
@@ -35,7 +40,6 @@ import LedgerConfirmOperation from '../ledger/LedgerConfirmOperation';
 import LedgerConnect from '../ledger/LedgerConnect';
 import Modal from '../ui/Modal';
 import Transition from '../ui/Transition';
-import TransferComplete from './TransferComplete';
 import TransferConfirm from './TransferConfirm';
 import TransferConfirmationHeader from './TransferConfirmationHeader';
 import TransferConfirmMfa from './TransferConfirmMfa';
@@ -50,22 +54,24 @@ interface StateProps {
   currentTransfer: GlobalState['currentTransfer'];
   currentAccountId?: string;
   tokens?: UserToken[];
+  accounts?: Record<string, Account>;
   savedAddresses?: SavedAddress[];
   isMediaViewerOpen?: boolean;
+  isSensitiveDataHidden?: true;
 }
 
 function TransferModal({
   currentTransfer,
   currentAccountId,
   tokens,
+  accounts,
   savedAddresses,
   isMediaViewerOpen,
+  isSensitiveDataHidden,
 }: StateProps) {
   const {
     state,
-    amount,
     toAddress,
-    comment,
     error,
     isLoading,
     txId,
@@ -73,14 +79,12 @@ function TransferModal({
     nfts,
     sentNftsCount,
     diesel,
-    isNftBurn,
   } = currentTransfer;
   const {
     submitTransferConfirm,
     submitTransfer,
     setTransferScreen,
     cancelTransfer,
-    showActivityInfo,
     switchTransferAccount,
   } = getActions();
 
@@ -94,7 +98,6 @@ function TransferModal({
     [tokenId, renderedTokens],
   );
   const decimals = selectedToken?.decimals;
-  const renderedTransactionAmount = usePrevious(amount, true);
   const symbol = selectedToken?.symbol || '';
   const extraNftBatchCount = nfts?.length && !getChainConfig(nfts[0].chain).canSubmitMultipleNftTransactions
     ? Math.ceil(nfts.length / NFT_BATCH_SIZE) - 1
@@ -106,7 +109,35 @@ function TransferModal({
   // After confirming the transaction, `toAddress` is set to empty string, so we need to use the previous value
   const renderedToAddress = usePrevious(toAddress || undefined, true);
 
-  const { renderingKey, nextKey, updateNextKey } = useModalTransitionKeys(state, isOpen);
+  const handleClose = useLastCallback(() => {
+    cancelTransfer({ shouldReset: true });
+  });
+
+  const getSuccessToast = useLastCallback(() => {
+    const recipient = !isBurning && renderedToAddress ? getTransferRecipient({
+      address: renderedToAddress,
+      addressName: currentTransfer.toAddressName,
+      chain: nfts?.length ? nfts[0].chain : getChainByTokenId(tokenId),
+      currentAccountId: currentAccountId!,
+      accounts,
+      savedAddresses,
+    }) : undefined;
+
+    return buildTransferSuccessToast(lang, {
+      token: selectedToken,
+      amount: renderedTransfer?.amount,
+      nfts,
+      recipient: recipient && (recipient.type === 'wallet' ? recipient.name : recipient.text),
+      isBurning,
+      activityId: txId,
+      isSensitiveDataHidden,
+    });
+  });
+
+  const shownState = useSuccessToastCompletion(
+    state, state === TransferState.Complete && !isPartialNftTransfer, getSuccessToast, handleClose,
+  );
+  const { renderingKey, nextKey, updateNextKey } = useModalTransitionKeys(shownState, isOpen);
 
   useEffect(() => (
     state === TransferState.Confirm
@@ -125,15 +156,6 @@ function TransferModal({
     if (state === TransferState.Password) {
       setTransferScreen({ state: TransferState.Confirm });
     }
-  });
-
-  const handleTransactionInfoClick = useLastCallback(() => {
-    cancelTransfer({ shouldReset: true });
-    showActivityInfo({ id: txId! });
-  });
-
-  const handleClose = useLastCallback(() => {
-    cancelTransfer({ shouldReset: true });
   });
 
   const handleLedgerConnect = useLastCallback(() => {
@@ -212,27 +234,10 @@ function TransferModal({
           />
         );
       case TransferState.Complete:
-        return (nfts?.length || 0) <= NFT_BATCH_SIZE && !isPartialNftTransfer ? (
-          <TransferComplete
-            isActive={isActive}
-            nfts={nfts}
-            isNftBurn={isNftBurn}
-            amount={renderedTransactionAmount}
-            symbol={symbol}
-            txId={txId}
-            tokenId={tokenId}
-            toAddress={renderedToAddress}
-            comment={comment}
-            onInfoClick={handleTransactionInfoClick}
-            onClose={handleClose}
-            decimals={decimals}
-          />
-        ) : (
+        return (
           <TransferMultiNftProcess
             nfts={nfts!}
             sentNftsCount={sentNftsCount}
-            isPartial={isPartialNftTransfer}
-            toAddress={renderedToAddress}
             onClose={handleClose}
           />
         );
@@ -295,7 +300,9 @@ export default memo(withGlobal((global): StateProps => {
     currentAccountId: selectCurrentAccountId(global),
     // The token list changes with every price tick, and the closed modal has no token to show
     tokens: isOpen ? selectCurrentAccountTokens(global) : undefined,
+    accounts: selectNetworkAccounts(global),
     savedAddresses: accountState?.savedAddresses,
     isMediaViewerOpen: Boolean(global.mediaViewer.mediaId),
+    isSensitiveDataHidden: global.settings.isSensitiveDataHidden,
   };
 })(TransferModal));

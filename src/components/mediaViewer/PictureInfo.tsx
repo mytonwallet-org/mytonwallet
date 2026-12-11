@@ -7,8 +7,8 @@ import useLang from '../../hooks/useLang';
 import styles from './MediaViewer.module.scss';
 
 interface OwnProps {
-  /** When the picture was sent */
-  timestamp: number;
+  /** When the picture was sent; none for one not sent yet */
+  timestamp?: number;
   /** The picture's place among those the viewer pages through, counted from 1 */
   position: number;
   count: number;
@@ -23,8 +23,8 @@ function PictureInfo({
   timestamp, position, count, onClick,
 }: OwnProps) {
   const lang = useLang();
-  const date = formatAgentChatDate(lang, timestamp);
-  const dateText = `${date.day}, ${date.time}`;
+  const date = timestamp !== undefined ? formatAgentChatDate(lang, timestamp) : undefined;
+  const dateText = date && `${date.day}, ${date.time}`;
   const hasCounter = count > 1;
 
   return (
@@ -33,7 +33,7 @@ function PictureInfo({
         <div className={styles.pictureInfoTitle} dir="auto">
           {hasCounter ? lang('$agent_wallet_page_indicator', { current: position, total: count }) : dateText}
         </div>
-        {hasCounter && <div className={styles.pictureInfoDate} dir="auto">{dateText}</div>}
+        {hasCounter && dateText && <div className={styles.pictureInfoDate} dir="auto">{dateText}</div>}
       </div>
     </div>
   );

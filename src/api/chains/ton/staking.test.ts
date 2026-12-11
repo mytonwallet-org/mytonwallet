@@ -1,6 +1,7 @@
 import { Address } from '@ton/core';
 
 import type {
+  ApiEthenaStakingState,
   ApiJettonStakingState,
   ApiLiquidStakingState,
   ApiNominatorsStakingState,
@@ -14,6 +15,7 @@ import {
   DEFAULT_STAKING_STATE,
   MYCOIN_MAINNET,
   MYCOIN_STAKING_POOL,
+  TON_TSUSDE,
   TON_USDE,
 } from '../../../config';
 import { getTonClient } from './util/tonCore';
@@ -22,6 +24,7 @@ import { fetchStoredWallet } from '../../common/accounts';
 import { callBackendGet } from '../../common/backend';
 import { getStakingCommonCache } from '../../common/cache';
 import { getTokenById } from '../../common/tokens';
+import { isBackendTransportEnabled } from '../../transport/config';
 import {
   checkStakeDraft,
   checkUnstakeDraft,
@@ -30,6 +33,7 @@ import {
   submitStake,
   submitTokenStakingClaim,
   submitUnstake,
+  submitUnstakeEthenaLocked,
 } from './staking';
 import { checkTransactionDraft, submitGasfullTransfer } from './transfer';
 
@@ -48,6 +52,7 @@ const LIQUID_JETTON_WALLET = 'EQAREREREREREREREREREREREREREREREREREREREREREeYT';
 const openMock = jest.fn();
 const mockGetJettonPoolStakeWallet = jest.fn();
 const mockResolveTokenWalletAddress = jest.fn();
+const mockTransportGetCommonData = jest.fn();
 
 jest.mock('../../common/accounts', () => ({
   fetchStoredWallet: jest.fn(),
@@ -77,6 +82,15 @@ jest.mock('./contracts/JettonStaking/StakingPool', () => ({
     createFromAddress: jest.fn(() => ({ type: 'staking-pool' })),
     stakePayload: jest.fn(() => mockStakePayload),
   },
+}));
+
+jest.mock('../../transport/config', () => ({
+  ...jest.requireActual('../../transport/config'),
+  isBackendTransportEnabled: jest.fn(() => false),
+}));
+
+jest.mock('../../transport/BackendTransportSdk', () => ({
+  getBackendTransportSdk: () => ({ ton: { getCommonData: () => mockTransportGetCommonData() } }),
 }));
 
 jest.mock('./transfer', () => ({
@@ -307,6 +321,30 @@ describe('unstake draft', () => {
   });
 });
 
+describe('Ethena locked unstake', () => {
+  afterEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('sends to the tsUSDe wallet the minter derives for the wallet, not to the one the state names', async () => {
+    const derivedWallet = 'EQAREREREREREREREREREREREREREREREREREREREREREeYT';
+    jest.mocked(fetchStoredWallet).mockResolvedValue({
+      address: WALLET_ADDRESS,
+    } as Awaited<ReturnType<typeof fetchStoredWallet>>);
+    jest.mocked(submitGasfullTransfer).mockResolvedValue({ txId: 'tx-id', localActivityParams: {} });
+    mockResolveTokenWalletAddress.mockResolvedValue(derivedWallet);
+
+    await submitUnstakeEthenaLocked(ACCOUNT_ID, ENCLAVE_TOKEN, {
+      type: 'ethena',
+      tsUsdeWalletAddress: UNKNOWN_POOL,
+      unstakeRequestAmount: AMOUNT,
+    } as ApiEthenaStakingState);
+
+    expect(mockResolveTokenWalletAddress.mock.calls).toEqual([['mainnet', WALLET_ADDRESS, TON_TSUSDE.tokenAddress]]);
+    expect(jest.mocked(submitGasfullTransfer).mock.calls[0][0].toAddress).toBe(derivedWallet);
+  });
+});
+
 describe('getStakingCommonData', () => {
   beforeEach(() => {
     jest.mocked(callBackendGet).mockResolvedValue(buildStakingCommonResponse());
@@ -320,6 +358,16 @@ describe('getStakingCommonData', () => {
 
   afterEach(() => {
     jest.clearAllMocks();
+  });
+
+  it('keeps only known jetton staking pools of the backend transport', async () => {
+    jest.mocked(isBackendTransportEnabled).mockReturnValueOnce(true);
+    const { jettonPools } = buildStakingCommonResponse();
+    mockTransportGetCommonData.mockResolvedValue({ jettonPools });
+
+    const data = await getStakingCommonData();
+
+    expect(data.jettonPools).toEqual([jettonPools[0]]);
   });
 
   it('keeps only known jetton staking pools with their own jettons', async () => {

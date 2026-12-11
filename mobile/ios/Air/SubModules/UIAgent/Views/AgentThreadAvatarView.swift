@@ -22,10 +22,8 @@ final class AgentThreadAvatarView: UIView {
     private let symbolView = UIImageView()
     private var resolveColors: (() -> [CGColor])?
     private var isShowingAgentMark = false
-    private var isShowingDigestMark = false
     private var isNews = false
     private var agentMarkSize: CGFloat = 0
-    private var digestMarkSize: CGFloat = 0
     private let onlineCutoutLayer = CAShapeLayer()
     let onlineDotView = UIView()
     private(set) var isOnline = false
@@ -148,15 +146,9 @@ final class AgentThreadAvatarView: UIView {
         return path.cgPath
     }
 
-    /// News's mark on the Agent's gradient: the pulse line, or a digest's target
-    func configureNews(isDigest: Bool = false) {
-        configureAgentMark(image: isDigest ? nil : AgentNewsAppearance.pulseImage)
-        if isDigest {
-            // Drawn to the avatar's size as it lays out
-            isShowingDigestMark = true
-            digestMarkSize = 0
-            symbolView.isHidden = false
-        }
+    /// News's mark on the Agent's gradient: the pulse line
+    func configureNews() {
+        configureAgentMark(image: AgentNewsAppearance.pulseImage)
         isNews = true
         // Figma's 40 pt avatar: radial origin (1.8182, 30.497), radius 41.99.
         gradientLayer.startPoint = CGPoint(x: 0.045455, y: 0.762425)
@@ -173,7 +165,6 @@ final class AgentThreadAvatarView: UIView {
 
     private func configureImage(_ image: UIImage?) {
         isShowingAgentMark = false
-        isShowingDigestMark = false
         emojiLabel.text = nil
         emojiLabel.isHidden = true
         symbolView.image = image
@@ -183,7 +174,6 @@ final class AgentThreadAvatarView: UIView {
     /// The Agent's mark stands in for a missing emoji
     private func configureContent(emoji: String?) {
         isShowingAgentMark = false
-        isShowingDigestMark = false
         if let emoji = emoji?.nilIfEmpty {
             emojiLabel.text = emoji
             emojiLabel.isHidden = false
@@ -216,13 +206,6 @@ final class AgentThreadAvatarView: UIView {
             pointSize: side * (isNews ? 21 / 40 : 0.45),
             weight: isNews ? .bold : .semibold
         )
-        if isShowingDigestMark {
-            let markSize = (side * AgentNewsAppearance.digestMarkShare).rounded()
-            if markSize != digestMarkSize, markSize > 0 {
-                digestMarkSize = markSize
-                symbolView.image = AgentNewsAppearance.makeDigestImage(size: markSize)
-            }
-        }
         guard isShowingAgentMark else {
             symbolView.frame = bounds
             return
@@ -287,13 +270,10 @@ enum AgentNewsAppearance {
         UIImage(systemName: "waveform.path.ecg")
     }
 
-    /// A digest's mark takes half its avatar, as on Android and the web
-    static let digestMarkShare: CGFloat = 0.5
-
-    /// A digest's mark, which the digests' switch has too: a ring with a short tick out of each side, the same as on
-    /// Android and the web, `size` points across, its lines `lineWidth` of the 24 pt box it is drawn in, and tinted as a
-    /// template. The avatar's white mark takes bolder lines than the switch's.
-    static func makeDigestImage(size: CGFloat, lineWidth: CGFloat = 2.4) -> UIImage {
+    /// The digests' target, which heads a digest's box and marks the digests' switch: a ring with a short tick out of
+    /// each side, the same as on Android and the web, `size` points across, its lines `lineWidth` of the 24 pt box it is
+    /// drawn in, and tinted as a template
+    static func makeDigestImage(size: CGFloat, lineWidth: CGFloat) -> UIImage {
         // Drawn in a 24 pt box
         let scale = size / 24
         let point = { (x: CGFloat, y: CGFloat) in CGPoint(x: x * scale, y: y * scale) }

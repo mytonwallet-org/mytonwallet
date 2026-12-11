@@ -348,6 +348,22 @@ describe('gasless transfer', () => {
         data: erc20.encodeFunctionData('transfer', [RECIPIENT, 1_000n]),
       })],
       ARBITRUM_USDC,
+      // A transfer without a fee cap is bound only by the paymaster's debit tolerance
+      undefined,
+    );
+  });
+
+  it('caps the paymaster fee of the operation it signs at the fee the user reviewed', async () => {
+    await submitGaslessTransfer(ARBITRUM, { ...transfer, dieselAmount: DIESEL_FEE, dieselFeeCap: DIESEL_RESERVE });
+
+    expect(sendGaslessBatchUserOp).toHaveBeenCalledWith(
+      ARBITRUM,
+      'mainnet',
+      WALLET,
+      '0x01',
+      [expect.objectContaining({ to: ARBITRUM_USDC })],
+      ARBITRUM_USDC,
+      DIESEL_RESERVE,
     );
   });
 

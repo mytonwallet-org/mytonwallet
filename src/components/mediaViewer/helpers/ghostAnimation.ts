@@ -103,7 +103,7 @@ export function animateClosing(type: MediaType, mediaId: string, txId?: string, 
   const fromImage = document.querySelector<HTMLImageElement>(
     `.${styles.slide_active} img, .${styles.slide_active} canvas`,
   );
-  if (!fromImage || !toImage) {
+  if (!fromImage || !toImage || getIsScrolledOutSideways(toImage)) {
     return;
   }
 
@@ -187,6 +187,18 @@ export function animateClosing(type: MediaType, mediaId: string, txId?: string, 
       }, ANIMATION_DURATION + ANIMATION_END_DELAY);
     });
   });
+}
+
+// A picture that a row scrolling sideways has scrolled out of sight, as the composer's picked files may be, has no
+// place to fly to, and the viewer fades
+function getIsScrolledOutSideways(element: Element) {
+  const { left, right } = element.getBoundingClientRect();
+  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+    if (parent.scrollWidth <= parent.clientWidth || getComputedStyle(parent).overflowX === 'visible') continue;
+    const { left: parentLeft, right: parentRight } = parent.getBoundingClientRect();
+    if (right <= parentLeft || left >= parentRight) return true;
+  }
+  return false;
 }
 
 function getNode(type: MediaType, mediaId: string, txId?: string, hiddenNfts?: HiddenNftsSection) {

@@ -48,10 +48,10 @@ final class MarketTileCell: MarketItemCell {
         nameLabel.textColor = .label
         nameLabel.text = token.name
         changeLabel.applyTextStyle(.supporting)
-        changeLabel.textColor = token.isPositive ? .air.positiveAmount : .air.negativeAmount
-        changeLabel.text = token.changeText
+        changeLabel.textColor = token.change.tone.marketColor
+        changeLabel.text = token.change.text
         changeShine.setActive(token.isStale, animated: window != nil)
-        accessibilityLabel = "\(token.name), \(token.changeText)"
+        accessibilityLabel = "\(token.name), \(token.change.text)"
         accessibilityIdentifier = "market.tile." + token.id
     }
 
@@ -86,8 +86,8 @@ final class MarketQuoteView: UIView {
         priceLabel.text = item.priceText
         priceLabel.textColor = .air.secondaryLabel
         changeLabel.applyTextStyle(.supporting)
-        changeLabel.text = item.changeText
-        changeLabel.textColor = item.isPositive ? .air.positiveAmount : .air.negativeAmount
+        changeLabel.text = item.change.text
+        changeLabel.textColor = item.change.tone.marketColor
         shine.setActive(item.isStale, animated: window != nil)
         setNeedsLayout()
     }
@@ -137,7 +137,7 @@ final class MarketRowCell: MarketItemCell {
         quote.configure(item)
         chevron.isHidden = !showsChevron
         separator.isHidden = !showsSeparator
-        accessibilityLabel = "\(item.name), \(item.token.symbol), \(item.priceText ?? ""), \(item.changeText)"
+        accessibilityLabel = "\(item.name), \(item.token.symbol), \(item.priceText ?? ""), \(item.change.text)"
         accessibilityIdentifier = "market.row." + item.id
         setNeedsLayout()
     }
@@ -200,7 +200,7 @@ final class MarketMoverCell: MarketItemCell {
         chart.configure(item.chart)
         chartShine.setActive(item.isStale, animated: window != nil)
         tint.backgroundColor = item.chart.map { UIColor(rgb: $0.tint).withAlphaComponent(0.06) }
-        accessibilityLabel = "\(item.name), \(item.priceText ?? ""), \(item.changeText)"
+        accessibilityLabel = "\(item.name), \(item.priceText ?? ""), \(item.change.text)"
         accessibilityIdentifier = "market.mover." + item.id
     }
 
@@ -276,4 +276,9 @@ private final class MarketChartView: UIView {
         fill.path = path.cgPath
         CATransaction.commit()
     }
+}
+
+private extension PerpsValue.Tone {
+    /// A change with no direction is grey, as on the Home token list
+    var marketColor: UIColor { self == .neutral ? .air.secondaryLabel : uiColor }
 }

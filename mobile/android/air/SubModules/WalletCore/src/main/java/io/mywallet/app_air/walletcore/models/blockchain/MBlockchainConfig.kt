@@ -35,6 +35,7 @@ interface MBlockchainConfig {
     val isOffRampSupported: Boolean get() = true
     val isOnchainSwapSupported: Boolean get() = false
     val canSwapByBuyAmount: Boolean get() = false
+    val isCexDepositGaslessSupported: Boolean get() = false
     val canTransferFullNativeBalance: Boolean get() = false
 
     /**

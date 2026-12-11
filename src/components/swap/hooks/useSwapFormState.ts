@@ -17,6 +17,7 @@ export default function useSwapFormState(
   currentSwap: GlobalState['currentSwap'],
   tokens: UserSwapToken[] | undefined,
   swapType: SwapType,
+  isGaslessPreferred?: boolean,
 ) {
   const {
     tokenInId,
@@ -72,8 +73,12 @@ export default function useSwapFormState(
       dieselStatus,
       dieselFee,
       nativeTokenInBalance,
+      isGaslessPreferred,
     }),
-    [swapType, route, tokenInId, networkFee, realNetworkFee, dieselStatus, dieselFee, nativeTokenInBalance],
+    [
+      swapType, route, tokenInId, networkFee, realNetworkFee, dieselStatus, dieselFee, nativeTokenInBalance,
+      isGaslessPreferred,
+    ],
   );
 
   const maxAmountFromBackendBigint = maxAmountFromBackend && tokenIn

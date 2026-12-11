@@ -24,11 +24,13 @@ import { formatCurrencyExtended } from '../../util/formatNumber';
 import getTestId from '../../util/getTestId';
 import { getIsViewAccountDisabled } from '../../util/isViewAccount';
 import resolveSlideTransitionName from '../../util/resolveSlideTransitionName';
+import buildSwapSuccessToast from './helpers/buildSwapSuccessToast';
 
 import useCurrentOrPrev from '../../hooks/useCurrentOrPrev';
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
 import useModalTransitionKeys from '../../hooks/useModalTransitionKeys';
+import useSuccessToastCompletion from '../successToast/hooks/useSuccessToastCompletion';
 
 import AccountSwitcherPill from '../common/AccountSwitcherPill';
 import AccountSwitcherSlide from '../common/AccountSwitcherSlide';
@@ -38,7 +40,6 @@ import Modal from '../ui/Modal';
 import ModalHeader from '../ui/ModalHeader';
 import Transition from '../ui/Transition';
 import SwapBlockchain from './SwapBlockchain';
-import SwapComplete from './SwapComplete';
 import SwapInitial from './SwapInitial';
 import SwapMfaConfirm from './SwapMfaConfirm';
 import SwapPassword from './SwapPassword';
@@ -59,6 +60,7 @@ interface StateProps {
   accountTitle?: string;
   hasMultipleAccounts?: boolean;
   tradeCardCurrencies: ApiBaseCurrency[];
+  isSensitiveDataHidden?: true;
 }
 
 function SwapModal({
@@ -91,13 +93,12 @@ function SwapModal({
   accountTitle,
   hasMultipleAccounts,
   tradeCardCurrencies,
+  isSensitiveDataHidden,
 }: StateProps) {
   const {
-    startSwap,
     cancelSwap,
     setSwapScreen,
     submitSwap,
-    showActivityInfo,
     submitSwapCex,
     addSwapToken,
     setSwapTokenIn,
@@ -109,7 +110,6 @@ function SwapModal({
   const lang = useLang();
 
   const isOpen = state !== SwapState.None;
-  const { renderingKey, nextKey, updateNextKey } = useModalTransitionKeys(state, isOpen);
   // A closing modal keeps showing the tokens it was open with
   const renderedSwapTokens = useCurrentOrPrev(swapTokens, true, isOpen);
 
@@ -123,8 +123,6 @@ function SwapModal({
     [renderedSwapTokens, tokenOutId],
   );
 
-  const [renderedSwapType, setRenderedSwapType] = useState(swapType);
-  const [renderedSwapRoute, setRenderedSwapRoute] = useState(swapRoute);
   const [renderedTransactionAmountIn, setRenderedTransactionAmountIn] = useState(amountIn);
   const [renderedTransactionAmountOut, setRenderedTransactionAmountOut] = useState(amountOut);
   const [renderedTransactionTokenIn, setRenderedTransactionTokenIn] = useState(tokenIn);
@@ -156,8 +154,6 @@ function SwapModal({
     setRenderedTransactionAmountOut(amountOut);
     setRenderedTransactionTokenIn(tokenIn);
     setRenderedTransactionTokenOut(tokenOut);
-    setRenderedSwapType(swapType);
-    setRenderedSwapRoute(swapRoute);
 
     if (swapRoute === 'dex') {
       submitSwap({ enclaveToken });
@@ -186,13 +182,6 @@ function SwapModal({
     }
   });
 
-  const handleTransactionInfoClick = useLastCallback(() => {
-    if (!activityId) return;
-
-    cancelSwap({ shouldReset: true });
-    showActivityInfo({ id: activityId });
-  });
-
   const handleModalClose = useLastCallback(() => {
     cancelSwap({ shouldReset: true });
     updateNextKey();
@@ -201,6 +190,20 @@ function SwapModal({
   const handleModalCloseWithReset = useLastCallback(() => {
     cancelSwap({ shouldReset: true });
   });
+
+  const getSuccessToast = useLastCallback(() => buildSwapSuccessToast(lang, {
+    tokenIn: renderedTransactionTokenIn!,
+    tokenOut: renderedTransactionTokenOut!,
+    amountIn: renderedTransactionAmountIn,
+    amountOut: renderedTransactionAmountOut,
+    isOnChain: swapRoute === 'dex',
+    activityId,
+    isSensitiveDataHidden,
+  }));
+  const shownState = useSuccessToastCompletion(
+    state, state === SwapState.Complete, getSuccessToast, handleModalCloseWithReset,
+  );
+  const { renderingKey, nextKey, updateNextKey } = useModalTransitionKeys(shownState, isOpen);
 
   const handleTokenSelect = useLastCallback((token: UserSwapToken | UserToken) => {
     addSwapToken({ token: token as UserSwapToken });
@@ -218,14 +221,6 @@ function SwapModal({
 
   const handleFiatSelect = useLastCallback((currency: ApiBaseCurrency) => {
     setTradeCardCurrency({ currency });
-  });
-
-  const handleStartSwap = useLastCallback(() => {
-    startSwap({
-      amountIn: renderedTransactionAmountIn,
-      tokenInId: renderedTransactionTokenIn?.tokenId,
-      tokenOutId: renderedTransactionTokenOut?.tokenId,
-    });
   });
 
   const handleOpenAccountSelector = useLastCallback(() => {
@@ -365,25 +360,6 @@ function SwapModal({
             )}
           </SwapMfaConfirm>
         );
-      case SwapState.Complete: {
-        return (
-          <SwapComplete
-            isActive={isActive}
-            tokenIn={renderedTransactionTokenIn}
-            tokenOut={renderedTransactionTokenOut}
-            amountIn={renderedTransactionAmountIn}
-            amountOut={renderedTransactionAmountOut}
-            swapType={renderedSwapType}
-            swapRoute={renderedSwapRoute}
-            cexLabel={renderedCexLabel}
-            toAddress={toAddress}
-            onClose={handleModalCloseWithReset}
-            onInfoClick={handleTransactionInfoClick}
-            onStartSwap={handleStartSwap}
-            isDetailsDisabled={!activityId}
-          />
-        );
-      }
       case SwapState.SelectTokenFrom:
       case SwapState.SelectTokenTo:
         return (
@@ -448,5 +424,6 @@ export default memo(withGlobal((global): StateProps => {
     accountTitle: account?.title,
     hasMultipleAccounts: selectHasMultipleAccounts(global),
     tradeCardCurrencies: selectTradeCardCurrencies(global),
+    isSensitiveDataHidden: global.settings.isSensitiveDataHidden,
   };
 })(SwapModal));

@@ -242,15 +242,15 @@ public final class _NftStore: Sendable {
         WalletCoreData.notify(event: .nftsChanged(accountId: accountId))
     }
 
-    private func markNftAsOnSale(accountId: String, nftId: String) {
+    private func setIsOnSale(accountId: String, nftId: String, isOnSale: Bool) {
         let didChange = _nfts.withLock {
             let key = $0[accountId]?[nftId] != nil
                 ? nftId
                 : $0[accountId]?.first(where: { _, displayNft in displayNft.nft.address == nftId })?.key
-            guard let key, var displayNft = $0[accountId]?[key], displayNft.nft.isOnSale == false else {
+            guard let key, var displayNft = $0[accountId]?[key], displayNft.nft.isOnSale != isOnSale else {
                 return false
             }
-            displayNft.nft.isOnSale = true
+            displayNft.nft.isOnSale = isOnSale
             $0[accountId]?[key] = displayNft
             return true
         }
@@ -744,18 +744,98 @@ public final class _NftStore: Sendable {
     }
 
     /// Buying an NFT is an explicit intent to own it, so it enters the gallery visible even if its collection
-    /// is untrusted. Applied from the activity, so it does not wait for the `nftReceived` update.
-    public func applyPurchasedNft(accountId: String, nft: ApiNft) {
-        updatesQueue.async { [weak self] in
-            guard let self else { return }
-            received(accountId: accountId, newNfts: [nft], removedNftIds: [])
-            if nft.isHidden == true
-                || nft.isUnverified == true
-                || isHiddenByUser(accountId: accountId, nft: nft)
-            {
-                setHiddenByUser(accountId: accountId, nft: nft, isHidden: false)
+    /// is untrusted
+    private func receivedPurchase(accountId: String, nft: ApiNft) {
+        received(accountId: accountId, newNfts: [nft], removedNftIds: [])
+        if nft.isHidden == true
+            || nft.isUnverified == true
+            || isHiddenByUser(accountId: accountId, nft: nft)
+        {
+            setHiddenByUser(accountId: accountId, nft: nft, isHidden: false)
+        }
+    }
+
+    private func sent(accountId: String, chain: ApiChain, nftAddress: String) {
+        received(
+            accountId: accountId,
+            newNfts: [],
+            removedNftIds: [ApiNft.id(chain: chain, address: nftAddress)],
+            shouldValidateAccountNftAvailability: true,
+            validationContext: ValidationContext(
+                reason: "nftSent:\(chain.rawValue):\(nftAddress)",
+                chain: chain,
+                authoritativeAddresses: nil,
+                removedAddress: nftAddress
+            )
+        )
+        pruneOwnedMwCardAddress(accountId: accountId, nftAddress: nftAddress)
+    }
+
+    /// Applies how activities moved NFTs before NFT polling or an `nftReceived` or `nftSent` update tells: polling
+    /// runs at long intervals. The activities are the ones the wallet has not held as confirmed before, since applying
+    /// an old transfer again would remove an NFT that has come back since. The updates that follow change nothing more.
+    func applyNftsFromActivities(accountId: String, activities: [ApiActivity]) {
+        updatesQueue.async { [self] in
+            moveNfts(accountId: accountId, activities: activities)
+        }
+    }
+
+    /// Runs on the updates queue. Moves are applied from the oldest activity to the newest, so an NFT received and
+    /// then sent in one batch ends up not owned.
+    func moveNfts(accountId: String, activities: [ApiActivity]) {
+        var appliedIds = Set<String>()
+        for activity in activities.sorted(by: >) where appliedIds.insert(activity.id).inserted {
+            guard activity.isConfirmedOrCompleted,
+                  case .transaction(let transaction) = activity,
+                  let nft = transaction.nft,
+                  // Renewing a domain or changing its records leaves the domain with the wallet
+                  !activity.isDnsOperation
+            else {
+                continue
+            }
+
+            // The wallet still owns an NFT on auction, so only its sale state changes
+            if transaction.type == .nftAuctionStart || transaction.type == .nftAuctionCancel {
+                setIsOnSale(accountId: accountId, nftId: nft.id, isOnSale: transaction.type == .nftAuctionStart)
+                continue
+            }
+
+            // For `nftTrade` (a marketplace buy or sale) `isIncoming` is the direction of the payment, not of the NFT
+            let isNftIncoming = transaction.type == .nftTrade ? !transaction.isIncoming : transaction.isIncoming
+            if isNftIncoming {
+                let receivedNft = mergedWithHeldNft(accountId: accountId, reportedNft: nft)
+                if transaction.type == .nftTrade {
+                    receivedPurchase(accountId: accountId, nft: receivedNft)
+                } else {
+                    received(accountId: accountId, newNfts: [receivedNft], removedNftIds: [])
+                }
+                applyIncomingMwCard(accountId: accountId, nft: receivedNft)
+            } else {
+                // Only NFT polling tells a sale contract from a new owner, so a listing transfer looks like a send
+                // here. An NFT that `nftPutUpForSale` has marked stays, and a sale (`nftTrade`) removes it even while
+                // it is on sale.
+                let isListed = transaction.type != .nftTrade
+                    && getNft(accountId: accountId, nftId: nft.id)?.nft.isOnSale == true
+                if !isListed {
+                    sent(accountId: accountId, chain: nft.chain, nftAddress: nft.address)
+                }
             }
         }
+    }
+
+    /// The NFT an incoming activity reports, as the account keeps it. Zerion reports a sparse copy, so the gallery
+    /// data held stays, and an explicit spam verdict from either side.
+    private func mergedWithHeldNft(accountId: String, reportedNft: ApiNft) -> ApiNft {
+        guard let reportedSpamInfo = reportedNft.spamInfo, reportedSpamInfo.provider == "zerion",
+              var heldNft = getNft(accountId: accountId, nftId: reportedNft.id)?.nft
+        else {
+            return reportedNft
+        }
+        heldNft.isHidden = heldNft.isHidden == true || reportedNft.isHidden == true
+        heldNft.spamInfo = reportedSpamInfo.isSpam == true && heldNft.spamInfo?.isSpam != true
+            ? reportedSpamInfo
+            : heldNft.spamInfo ?? reportedSpamInfo
+        return heldNft
     }
 
     public func pruneOwnedMwCardAddress(accountId: String, nftAddress: String) {
@@ -1002,22 +1082,10 @@ extension _NftStore: WalletCoreData.EventsObserver {
             applyChangedMwCard(accountId: update.accountId, nft: update.nft)
 
         case .nftSent(let update):
-            self.received(
-                accountId: update.accountId,
-                newNfts: [],
-                removedNftIds: [ApiNft.id(chain: update.chain, address: update.nftAddress)],
-                shouldValidateAccountNftAvailability: true,
-                validationContext: ValidationContext(
-                    reason: "nftSent:\(update.chain.rawValue):\(update.nftAddress)",
-                    chain: update.chain,
-                    authoritativeAddresses: nil,
-                    removedAddress: update.nftAddress
-                )
-            )
-            pruneOwnedMwCardAddress(accountId: update.accountId, nftAddress: update.nftAddress)
+            sent(accountId: update.accountId, chain: update.chain, nftAddress: update.nftAddress)
 
         case .nftPutUpForSale(let update):
-            markNftAsOnSale(accountId: update.accountId, nftId: update.nftAddress)
+            setIsOnSale(accountId: update.accountId, nftId: update.nftAddress, isOnSale: true)
 
         default:
             break

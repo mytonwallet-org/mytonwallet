@@ -38,6 +38,8 @@ public struct ApiSwapCexEstimateResponse: Equatable, Hashable, Codable, Sendable
     public var toMin: MDouble?
     public var toMax: MDouble?
     public var dieselStatus: DieselStatus?
+    /// The most the gasless relayer may take for the deposit, in the sold token on top of the deposited amount
+    public var dieselFee: MDouble?
 
     // Late-init properties
     public var isEnoughNative: Bool? = nil

@@ -163,7 +163,13 @@ function ChartCard({
         />
       )}
 
-      <Transition name="fade" activeKey={contentKey} shouldRestoreHeight shouldCleanup>
+      <Transition
+        name="fade"
+        activeKey={contentKey}
+        className={styles.chartTransition}
+        shouldRestoreHeight
+        shouldCleanup
+      >
         <div className={styles.slide}>
           <div className={styles.summary}>
             {token ? (

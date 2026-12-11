@@ -1,6 +1,7 @@
 import type { AgentNewsFeedLocaleV2 } from '../api/agentV2/protocol/types';
 import type { ApiChain, ApiNft, ApiToken } from '../api/types';
 import type { LangCode } from '../global/types';
+import type { ExplorerConfig } from './chain';
 
 import {
   DEFAULT_CHAIN,
@@ -386,12 +387,13 @@ export function getExplorerByUrl(url: string): { chain: ApiChain; explorerId: st
 /**
  * Converts an explorer URL from one explorer to another (e.g., Tonscan → Tonviewer),
  * preserving the page type (address/transaction/nft) and identifier.
- * Returns the converted URL, or `undefined` if the source URL is not a known explorer.
+ * Returns the converted URL, or `undefined` if the source URL is not a known explorer
+ * or the target explorer may not find its transaction hash: only `traceId` is known to be findable everywhere.
  */
 export function convertExplorerUrl(
   url: string,
   toExplorerId: string,
-  shouldKeepMessageHashExplorer = false,
+  traceId?: string,
 ): string | undefined {
   const explorerInfo = getExplorerByUrl(url);
   if (!explorerInfo) return undefined;
@@ -434,10 +436,10 @@ export function convertExplorerUrl(
     const identifier = extractIdentifier(pathAfterBase, from);
     if (identifier) {
       if (
-        shouldKeepMessageHashExplorer
-        && from === fromExplorer.transaction
+        from === fromExplorer.transaction
         && fromExplorer.isMessageHashSupported
         && !toExplorer.isMessageHashSupported
+        && !isTraceIdInExplorerUrl(identifier, traceId, fromExplorer)
       ) {
         return undefined;
       }
@@ -452,6 +454,14 @@ export function convertExplorerUrl(
 
   // Simple base URL replacement as fallback solution
   return replaceExplorerUrlParams(toBaseUrl + pathAfterBase, fromUrlParam, toUrlParam);
+}
+
+function isTraceIdInExplorerUrl(hash: string, traceId: string | undefined, explorer: ExplorerConfig) {
+  if (!traceId) return false;
+
+  const traceIdInUrl = explorer.doConvertHashFromBase64 ? base64ToHex(traceId) : traceId;
+
+  return hash.toLowerCase() === traceIdInUrl.toLowerCase();
 }
 
 function replaceExplorerUrlParams(url: string, fromUrlParam: string, toUrlParam: string) {

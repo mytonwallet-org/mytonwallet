@@ -280,7 +280,8 @@ public final class ExplorerHelper {
         return components.url
     }
 
-    public static func convertExplorerUrl(_ url: URL, toExplorerId: String) -> URL? {
+    /// Returns nil for a transaction page that the target explorer may not find: only `traceId` is findable everywhere
+    public static func convertExplorerUrl(_ url: URL, toExplorerId: String, traceId: String? = nil) -> URL? {
         guard let explorerInfo = getExplorerByUrl(url) else {
             return nil
         }
@@ -311,6 +312,12 @@ public final class ExplorerHelper {
         for pattern in patterns {
             guard let fromPattern = pattern.from, var toPattern = pattern.to else { continue }
             if let identifier = extractIdentifier(pathAfterBase, pattern: fromPattern) {
+                if fromPattern == fromExplorer.transaction,
+                   fromExplorer.isMessageHashSupported,
+                   !toExplorer.isMessageHashSupported,
+                   !isTraceId(identifier, traceId: traceId, explorer: fromExplorer) {
+                    return nil
+                }
                 // An explorer that shows every kind of address on one page gives no hint of the kind,
                 // so its links convert to the plain address page
                 if fromPattern == fromExplorer.address {
@@ -323,6 +330,12 @@ public final class ExplorerHelper {
             return nil
         }
         return replacingExplorerParams(in: fallbackUrl, removing: fromParam, adding: toParam)
+    }
+
+    private static func isTraceId(_ hash: String, traceId: String?, explorer: ExplorerConfig) -> Bool {
+        guard let traceId else { return false }
+        let traceIdInUrl = explorer.doConvertHashFromBase64 ? traceId.base64ToHex : traceId
+        return hash.lowercased() == traceIdInUrl.lowercased()
     }
 
     private static func replacingExplorerParams(in url: URL, removing fromParam: String, adding toParam: String) -> URL? {

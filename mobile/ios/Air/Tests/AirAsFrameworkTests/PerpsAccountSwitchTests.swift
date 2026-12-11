@@ -46,7 +46,7 @@ final class PerpsAccountSwitchTests: XCTestCase {
         client.supported = { true }
         client.marketSnapshot = { market }
         client.positions = { accountId in snapshotAccounts.append(accountId); return snapshot }
-        client.history = { accountId in historyAccounts.append(accountId); return .init(fills: []) }
+        client.history = { accountId, _ in historyAccounts.append(accountId); return .init(fills: []) }
         client.fundingRequirements = { accountId, _ in fundingAccounts.append(accountId); return funding }
         client.preview = { accountId, _ in
             previewAccounts.append(accountId)

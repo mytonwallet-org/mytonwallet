@@ -47,6 +47,7 @@ import io.mywallet.app_air.uicomponents.widgets.WLabel
 import io.mywallet.app_air.uicomponents.widgets.WRecyclerView
 import io.mywallet.app_air.uicomponents.widgets.WThemedView
 import io.mywallet.app_air.uicomponents.widgets.recyclerView.CustomItemTouchHelper
+import io.mywallet.app_air.walletbasecontext.DEBUG_MODE
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletbasecontext.theme.color
@@ -221,10 +222,16 @@ class WClearSegmentedControl(
         return super.dispatchTouchEvent(event)
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (isInDragMode) startFrameInvalidation()
+    }
+
     override fun onDetachedFromWindow() {
         cancelPendingThumbCenter()
         removeCallbacks(longPressRunnable)
         isLongPressConsumed = false
+        stopFrameInvalidation()
         super.onDetachedFromWindow()
     }
     var isAnimatingDragMode: Boolean = false
@@ -293,6 +300,11 @@ class WClearSegmentedControl(
 
     private var isDraggingItem = false
     private var invalidationRunnable: Runnable? = null
+    private val frameInvalidationVisibleRect = Rect()
+    private val frameInvalidationVisibilityListener = ViewTreeObserver.OnPreDrawListener {
+        runFrameInvalidation()
+        true
+    }
     private val itemTouchHelper by lazy {
         CustomItemTouchHelper(object : CustomItemTouchHelper.SimpleCallback(
             ItemTouchHelper.LEFT or ItemTouchHelper.RIGHT,
@@ -1384,23 +1396,46 @@ class WClearSegmentedControl(
         updateThumbPositionInternal(selectedItem.toFloat(), false, selectedItem)
     }
 
+    // The items' shake animators turn the item views; the titles drawn for them follow on each frame
     private fun startFrameInvalidation() {
         stopFrameInvalidation()
+        // A detached bar starts listening as it attaches
+        if (isAttachedToWindow) {
+            viewTreeObserver.addOnPreDrawListener(frameInvalidationVisibilityListener)
+        }
+        runFrameInvalidation()
+    }
+
+    private fun runFrameInvalidation() {
+        if (invalidationRunnable != null || !getIsFrameInvalidationRunnable()) return
         invalidationRunnable = object : Runnable {
             override fun run() {
-                if (isInDragMode) {
+                if (getIsFrameInvalidationRunnable()) {
                     recyclerView.invalidate()
-                    post(this)
+                    postOnAnimation(this)
+                } else {
+                    // The pre-draw listener starts it again once the bar shows
+                    invalidationRunnable = null
                 }
             }
-        }
-        post(invalidationRunnable)
+        }.also(::postOnAnimation)
     }
 
     private fun stopFrameInvalidation() {
+        viewTreeObserver.removeOnPreDrawListener(frameInvalidationVisibilityListener)
         invalidationRunnable?.let {
             removeCallbacks(it)
             invalidationRunnable = null
         }
     }
+
+    /** Whether the titles redraw: the tabs are in drag mode, animations are on, and the bar shows on screen */
+    private fun getIsFrameInvalidationRunnable(): Boolean = isInDragMode &&
+        // E2E runs turn animators off; the looping redraw stops for them in debug builds
+        (!DEBUG_MODE || areSystemAnimatorsEnabled) &&
+        isAttachedToWindow && windowVisibility == VISIBLE && isShown &&
+        getGlobalVisibleRect(frameInvalidationVisibleRect)
+
+    private val areSystemAnimatorsEnabled: Boolean
+        get() = Build.VERSION.SDK_INT < Build.VERSION_CODES.O || ValueAnimator.areAnimatorsEnabled()
 }

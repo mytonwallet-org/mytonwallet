@@ -277,6 +277,10 @@ object OperationsPresentation {
         startTimes.remove(accountId)
     }
 
+    /** Whether a confirmation is starting the operation, as it began while one was open for its account */
+    internal fun isStarting(operation: MApiOperation): Boolean =
+        startTimes[operation.accountId]?.let { operation.createdAt >= it } == true
+
     /** The toast leaves an operation it followed to its end out of the sections */
     internal fun releaseToast(operation: MApiOperation) {
         if (operation.state == OPERATION_COMPLETED || operation.state == OPERATION_CANCELLED) {
@@ -293,14 +297,13 @@ object OperationsPresentation {
         accountId: String?,
         isIncluded: (MApiOperation) -> Boolean = { true }
     ): List<OperationDisplayData> {
-        val startTime = startTimes[accountId]
         return OperationsStore.operations(accountId).filter { operation ->
             if (!isIncluded(operation) || operation.id == toastOperationId ||
                 operation.id in toastEndedIds
             ) {
                 return@filter false
             }
-            if (startTime != null && operation.createdAt >= startTime) return@filter false
+            if (isStarting(operation)) return@filter false
             when (operation.state) {
                 OPERATION_COMPLETED -> OperationsStore.isRecentlyCompleted(operation.id)
                 OPERATION_CANCELLED -> false

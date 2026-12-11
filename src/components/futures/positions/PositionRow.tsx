@@ -22,6 +22,7 @@ import useLastCallback from '../../../hooks/useLastCallback';
 import TokenIcon from '../../common/TokenIcon';
 import SensitiveData from '../../ui/SensitiveData';
 
+import futuresStyles from '../Futures.module.scss';
 import styles from './PositionRow.module.scss';
 
 interface OwnProps {
@@ -30,11 +31,12 @@ interface OwnProps {
   asset?: ApiPerpsMarketAsset;
   currency: PerpsCurrency;
   isSensitiveDataHidden?: true;
+  isStale?: boolean;
   onClick: (assetId: string) => void;
 }
 
 function PositionRow({
-  position, asset, currency, isSensitiveDataHidden, onClick,
+  position, asset, currency, isSensitiveDataHidden, isStale, onClick,
 }: OwnProps) {
   const lang = useLang();
 
@@ -57,7 +59,7 @@ function PositionRow({
         <span className={styles.name}>{token.name}</span>
         <span className={styles.subtitle}>{`${getSideLabel(lang, side)} ${formatLeverage(raw.leverage.value)}`}</span>
       </span>
-      <span className={styles.secondary}>
+      <span className={buildClassName(styles.secondary, futuresStyles.dimmable, isStale && futuresStyles.stale)}>
         <SensitiveData
           isActive={isSensitiveDataHidden}
           {...PERPS_ROW_AMOUNT_MASK}

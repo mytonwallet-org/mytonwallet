@@ -20,6 +20,7 @@ import io.mywallet.app_air.walletcore.moshi.MApiCheckTransactionDraftResult
 import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
 import io.mywallet.app_air.walletcore.stores.BalanceStore
 import io.mywallet.app_air.walletcore.stores.ConfigStore
+import io.mywallet.app_air.walletcore.stores.RestrictedFeature
 import io.mywallet.app_air.walletcore.stores.TokenStore
 import java.lang.ref.WeakReference
 import java.math.BigDecimal
@@ -103,10 +104,12 @@ object SellWithCardLauncher {
         requestedCurrency: MBaseCurrency? = null,
         canOpen: () -> Boolean = { true }
     ) {
+        // Every sell entry point funnels here, so a deeplink cannot open what the buttons hide
+        if (ConfigStore.isRestricted(RestrictedFeature.OFF_RAMP)) return
         val viewController = caller.get() ?: return
         ProviderTermsConsent.request(viewController, ProviderDocuments.MOONPAY) {
-            // The caller's form or its restrictions may change while the dialog is open
-            if (!canOpen()) return@request
+            // The caller's form, its restrictions or the config may change while the dialog is open
+            if (ConfigStore.isRestricted(RestrictedFeature.OFF_RAMP) || !canOpen()) return@request
             openOfframp(caller, account, tokenId, requestedAmount, requestedCurrency)
         }
     }

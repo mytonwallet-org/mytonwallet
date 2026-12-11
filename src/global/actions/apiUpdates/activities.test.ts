@@ -1,12 +1,24 @@
 import './activities';
+import './initial';
 import '../ui/cards';
+import '../ui/initial';
 
 import type { UtxoTransaction } from '../../../api/chains/utxo/types';
 import type { ApiBackendActivitiesUpdate } from '../../../api/common/backendSocket';
-import type { ApiActivity, ApiNft, ApiSwapActivity, ApiTransactionActivity, OnApiUpdate } from '../../../api/types';
-import type { GlobalState } from '../../types';
+import type {
+  ApiActivity,
+  ApiChain,
+  ApiFuturesActivity,
+  ApiNft,
+  ApiSwapActivity,
+  ApiTransactionActivity,
+  OnApiUpdate,
+} from '../../../api/types';
+import type { Account, GlobalState } from '../../types';
 
 import { MW_CARDS_COLLECTION } from '../../../config';
+import { playIncomingTransactionSound } from '../../../util/notificationSound';
+import { clearPoisoningCache, getIsTransactionWithPoisoning } from '../../../util/poisoningHash';
 import {
   activitiesFromBackendRows,
   activitiesFromSocketMessage,
@@ -18,11 +30,12 @@ import { callApi } from '../../../api';
 import { setupUtxoBackendActivityTracking } from '../../../api/chains/utxo/polling';
 import { projectSwapActivities, reconcileActivityUpdate } from '../../../api/common/activities/swapReconciler';
 import { getUtxoBackendSocket } from '../../../api/common/backendSocket';
-import { getActions, getGlobal, setGlobal } from '../../index';
+import { addActionHandler, getActions, getGlobal, setGlobal } from '../../index';
 import { INITIAL_STATE } from '../../initialState';
 
 jest.mock('../../../api', () => ({
   callApi: jest.fn(),
+  callApiWithThrow: jest.fn().mockResolvedValue(undefined),
 }));
 
 jest.mock('../../../api/common/backendSocket', () => ({
@@ -32,6 +45,12 @@ jest.mock('../../../api/common/backendSocket', () => ({
 jest.mock('../../../util/notificationSound', () => ({
   playIncomingTransactionSound: jest.fn(),
 }));
+
+// Reads the API, which the tests do not run
+const mockFetchPastActivities = jest.fn();
+addActionHandler('fetchPastActivities', (global, actions, payload) => {
+  mockFetchPastActivities(payload);
+});
 
 const ACCOUNT_ID = 'account-1';
 
@@ -131,6 +150,27 @@ describe('apiUpdate activity reconciliation bridge', () => {
     jest.useRealTimers();
     jest.clearAllMocks();
     setGlobal(buildGlobal([makePendingCexSwap()]));
+  });
+
+  it('tells the SDK the chain of an update, which an update with no activity tells by nothing else', async () => {
+    (callApi as jest.Mock).mockResolvedValue(undefined);
+
+    await (getActions().apiUpdate({
+      type: 'newActivities',
+      accountId: ACCOUNT_ID,
+      activities: [],
+      pendingActivities: [],
+      chain: 'ethereum',
+    }) as unknown as Promise<void>);
+
+    expect(callApi).toHaveBeenCalledWith(
+      'reconcileActivityUpdate',
+      ACCOUNT_ID,
+      [],
+      [],
+      [],
+      expect.objectContaining({ chain: 'ethereum' }),
+    );
   });
 
   it('applies UTXO confirmation metadata through generic newActivities', async () => {
@@ -594,6 +634,7 @@ describe('apiUpdate activity reconciliation bridge', () => {
       [localActivity],
       [chainActivity],
       undefined,
+      undefined,
     );
     expect(getAccountActivities().byId[localActivity.id]?.id).toBe(localActivity.id);
     expect(getAccountActivities().byId[localActivity.id]?.shouldHide).toBeUndefined();
@@ -730,6 +771,918 @@ describe('apiUpdate activity reconciliation bridge', () => {
     }) as unknown as Promise<void>);
 
     expect(getAccountActivities().byId[authoritative.id]).toBe(authoritative);
+  });
+});
+
+describe('apiUpdate perps operation with its transfer', () => {
+  const reconciliation = {
+    operationId: 'perps:journal-1',
+    sourceActionIds: ['journal-1::backend-perps', 'ton-payout-hash'],
+    hiddenSourceActionIds: ['ton-payout-hash'],
+    reason: 'perps-transfer' as const,
+  };
+
+  async function pushWithdrawal(isFuturesEnabled: boolean) {
+    const transfer = makeRawReceive({ timestamp: Date.now(), shouldHide: true, extra: { reconciliation } });
+    const operation = {
+      kind: 'perps',
+      id: 'journal-1::backend-perps',
+      timestamp: transfer.timestamp - 1_000,
+      status: 'completed',
+      direction: 'withdraw',
+      stage: 'withdrawn',
+      tokenId: 'ton:native',
+      amount: '5',
+      hashes: ['ton-payout-hash'],
+      extra: { reconciliation },
+    } as ApiFuturesActivity;
+
+    setGlobal({
+      ...buildGlobal([]),
+      isFuturesEnabled,
+      isTransportEnabled: true,
+      settings: { ...INITIAL_STATE.settings, canPlaySounds: true, areTinyTransfersHidden: false },
+    });
+    (callApi as jest.Mock).mockResolvedValue({
+      confirmedActivities: [transfer, operation],
+      patch: { accountId: ACCOUNT_ID, upsert: [transfer, operation], removeIds: [] },
+    });
+
+    await (getActions().apiUpdate({
+      type: 'newActivities',
+      accountId: ACCOUNT_ID,
+      activities: [transfer, operation],
+      chain: 'ton',
+    }) as unknown as Promise<void>);
+
+    return { transfer, operation };
+  }
+
+  beforeEach(() => {
+    jest.useRealTimers();
+    jest.clearAllMocks();
+  });
+
+  it('lists the transfer beside the operation that hides it, for the list to show either', async () => {
+    const { transfer, operation } = await pushWithdrawal(true);
+
+    const activities = getAccountActivities();
+    expect(activities.idsMain).toEqual([transfer.id, operation.id]);
+    expect(activities.idsByTokenId?.['ton:native']).toEqual([transfer.id, operation.id]);
+    expect(activities.byId[transfer.id].shouldHide).toBe(true);
+    expect(playIncomingTransactionSound).not.toHaveBeenCalled();
+  });
+
+  it('announces the transfer in a wallet without Futures, which lists it', async () => {
+    await pushWithdrawal(false);
+
+    expect(playIncomingTransactionSound).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the backend transport turned off', () => {
+  const OTHER_ACCOUNT_ID = 'account-2';
+  const reconciliation = {
+    operationId: 'perps:journal-1',
+    sourceActionIds: ['journal-1::backend-perps', 'ton-payout-hash'],
+    hiddenSourceActionIds: ['ton-payout-hash'],
+    reason: 'perps-transfer' as const,
+  };
+  const leg = makeRawReceive({ isIncoming: false, shouldHide: true, extra: { reconciliation } });
+  const operation = {
+    kind: 'perps',
+    id: 'journal-1::backend-perps',
+    timestamp: leg.timestamp - 1_000,
+    status: 'pending',
+    direction: 'deposit',
+    stage: 'pending',
+    source: 'nearIntents',
+    tokenId: 'ton:native',
+    amount: '5',
+    hashes: ['ton-payout-hash'],
+    extra: { reconciliation },
+  } as ApiFuturesActivity;
+  const swap = makePendingCexSwap();
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    const global = buildGlobal([leg, operation, swap]);
+    global.byAccountId[ACCOUNT_ID].activities!.idsByTokenId = { 'ton:native': [leg.id, operation.id] };
+    global.byAccountId[ACCOUNT_ID].activities!.pendingActivityIds = { ton: [operation.id] };
+    global.accounts!.byId[OTHER_ACCOUNT_ID] = global.accounts!.byId[ACCOUNT_ID];
+    global.byAccountId[OTHER_ACCOUNT_ID] = {
+      activities: { byId: { [operation.id]: operation }, idsMain: [operation.id] },
+    };
+    setGlobal({ ...global, isTransportEnabled: true });
+  });
+
+  async function toggleTransport(isEnabled: boolean) {
+    // An action dispatched outside an action starts in a microtask, and this one waits for the SDK to switch
+    await (getActions().toggleTransport({ isEnabled }) as unknown as Promise<void>);
+    await Promise.resolve();
+  }
+
+  it('forgets the perps operations the backend built, and shows the transfers they hid', async () => {
+    await toggleTransport(false);
+
+    const activities = getAccountActivities();
+    expect(Object.keys(activities.byId).sort()).toEqual([swap.id, leg.id].sort());
+    expect(activities.idsMain).toEqual([leg.id, swap.id]);
+    expect(activities.idsByTokenId).toEqual({ 'ton:native': [leg.id] });
+    expect(activities.pendingActivityIds).toEqual({ ton: [] });
+    expect(activities.byId[leg.id]).toMatchObject({ shouldHide: undefined, type: 'perps_deposit' });
+    expect(getGlobal().byAccountId[OTHER_ACCOUNT_ID].activities).toMatchObject({ byId: {}, idsMain: [] });
+  });
+
+  it('forgets them as well when the backend config turns the transport off', async () => {
+    await (getActions().apiUpdate({
+      type: 'updateConfig',
+      isLimited: false,
+      isCopyStorageEnabled: false,
+      isAppUpdateRequired: false,
+      seasonalTheme: undefined,
+      isTransportEnabled: false,
+    }) as unknown as Promise<void>);
+
+    expect(Object.keys(getAccountActivities().byId).sort()).toEqual([swap.id, leg.id].sort());
+  });
+
+  it('keeps them while the transport stays on', async () => {
+    await toggleTransport(true);
+
+    expect(getAccountActivities().byId[operation.id]).toEqual(operation);
+  });
+
+  // The SDK sends them until it has switched, and an update queued behind a reconciliation is applied after the switch
+  it.each<[string, Parameters<OnApiUpdate>[0]]>([
+    ['push', { type: 'newActivities', accountId: ACCOUNT_ID, activities: [leg, operation], chain: 'ton' }],
+    ['snapshot', {
+      type: 'initialAccountActivities', accountId: ACCOUNT_ID, activities: [leg, operation], hasMore: false,
+    }],
+    ['local row', {
+      type: 'newLocalActivities', accountId: ACCOUNT_ID, activities: [{ ...operation, id: 'journal-1::local' }],
+    }],
+  ])('forgets a perps operation of a %s that comes after the switch-off', async (_label, update) => {
+    setGlobal({ ...buildGlobal([]), isTransportEnabled: false });
+    (callApi as jest.Mock).mockResolvedValue(undefined);
+
+    await (getActions().apiUpdate(update) as unknown as Promise<void>);
+
+    const activities = getAccountActivities();
+    expect(Object.values(activities.byId).filter(({ kind }) => kind === 'perps')).toEqual([]);
+    expect(activities.byId[leg.id]?.shouldHide).toBeUndefined();
+  });
+});
+
+describe('apiUpdate transport account snapshot', () => {
+  const MESSAGE_HASH = 'message-hash';
+
+  const pendingTransfer = makeRawReceive({
+    id: `${MESSAGE_HASH}:1-1`,
+    externalMsgHashNorm: MESSAGE_HASH,
+    isIncoming: false,
+    status: 'pending',
+  });
+  const settledTransfer = makeRawReceive({
+    id: 'trace-id:1-1',
+    externalMsgHashNorm: MESSAGE_HASH,
+    isIncoming: false,
+    timestamp: pendingTransfer.timestamp + 1,
+  });
+
+  /**
+   * The SDK bridge as the transport runs it: no backend lookup, and the rows the backend has projected are left as
+   * they came
+   */
+  function mockReconcileBridge() {
+    (callApi as jest.Mock).mockImplementation((
+      method: string,
+      accountId: string,
+      previous: ApiActivity[],
+      confirmed: ApiActivity[],
+      pending?: ApiActivity[],
+    ) => {
+      if (method !== 'reconcileActivityUpdate') return Promise.resolve(undefined);
+
+      const { confirmedActivities, pendingActivities, ...patch } = reconcileActivityUpdate(
+        previous,
+        confirmed,
+        pending,
+        previous,
+        { isProjectedByBackend: true },
+      );
+      return Promise.resolve({ confirmedActivities, pendingActivities, patch: { accountId, ...patch } });
+    });
+  }
+
+  function applySnapshot(activities: ApiActivity[], hasMore = false, chains?: ApiChain[]) {
+    return getActions().apiUpdate({
+      type: 'initialAccountActivities',
+      accountId: ACCOUNT_ID,
+      activities,
+      hasMore,
+      ...(chains && { chains }),
+    }) as unknown as Promise<void>;
+  }
+
+  function pushActivities(activities: ApiActivity[]) {
+    return getActions().apiUpdate({
+      type: 'newActivities',
+      accountId: ACCOUNT_ID,
+      activities,
+    }) as unknown as Promise<void>;
+  }
+
+  function buildGlobalWithPending(pendingActivity: ApiActivity) {
+    const global = buildGlobal([pendingActivity]);
+    global.byAccountId[ACCOUNT_ID].activities!.pendingActivityIds = { ton: [pendingActivity.id] };
+    return global;
+  }
+
+  beforeEach(() => {
+    jest.useRealTimers();
+    jest.clearAllMocks();
+  });
+
+  it('replaces a pending activity that settled under another id while the subscription was away', async () => {
+    const global = buildGlobalWithPending(pendingTransfer);
+    global.byAccountId[ACCOUNT_ID].currentActivityId = pendingTransfer.id;
+    setGlobal(global);
+    mockReconcileBridge();
+
+    await applySnapshot([settledTransfer]);
+
+    const activities = getAccountActivities();
+    expect(callApi).toHaveBeenCalledWith('reconcileActivityUpdate', ACCOUNT_ID, [pendingTransfer], [settledTransfer]);
+    expect(activities.byId[pendingTransfer.id]).toBeUndefined();
+    expect(activities.idsMain).toEqual([settledTransfer.id]);
+    expect(activities.pendingActivityIds).toEqual({});
+    // The open activity follows its replacement
+    expect(getGlobal().byAccountId[ACCOUNT_ID].currentActivityId).toBe(settledTransfer.id);
+  });
+
+  it('retires the local transaction and the local swap the snapshot stands for', async () => {
+    const localTransfer = makeRawReceive({
+      id: `${MESSAGE_HASH}::local`,
+      externalMsgHashNorm: MESSAGE_HASH,
+      isIncoming: false,
+      status: 'pendingTrusted',
+    });
+    const localSwap = makePendingCexSwap({
+      id: 'backend-swap-id::local',
+      extra: {
+        reconciliation: {
+          operationId: 'swap:backend-swap-id',
+          sourceActionIds: ['backend-swap-id::local'],
+          hiddenSourceActionIds: [],
+          reason: 'local-intent',
+        },
+      },
+    });
+    const unsentTransfer = makeRawReceive({
+      id: 'other-message-hash::local',
+      externalMsgHashNorm: 'other-message-hash',
+      isIncoming: false,
+      status: 'pendingTrusted',
+      timestamp: settledTransfer.timestamp + 1,
+    });
+    const backendSwap = makePendingCexSwap();
+    setGlobal(buildGlobal([localTransfer, localSwap, unsentTransfer]));
+    mockReconcileBridge();
+
+    await applySnapshot([settledTransfer, backendSwap]);
+
+    const activities = getAccountActivities();
+    expect(activities.byId[localTransfer.id]).toBeUndefined();
+    expect(activities.byId[localSwap.id]).toBeUndefined();
+    // Nothing of the snapshot stands for it yet, so it waits for a push
+    expect(activities.localActivityIds).toEqual([unsentTransfer.id]);
+    expect(activities.idsMain).toEqual([unsentTransfer.id, settledTransfer.id, backendSwap.id]);
+    expect(activities.byId[backendSwap.id]).toEqual(expect.objectContaining({ status: 'pendingTrusted' }));
+  });
+
+  it('adds the activities of a snapshot to the token histories that are loaded', async () => {
+    const cached = makeRawReceive({ id: 'cached-hash', timestamp: 1_700_000_100_000 });
+    const global = buildGlobal([cached]);
+    global.byAccountId[ACCOUNT_ID].activities!.idsByTokenId = { 'ton:native': [cached.id] };
+    setGlobal(global);
+    mockReconcileBridge();
+
+    // It came while the subscription was away, so no push has added it to the history of its token
+    const newer = makeRawReceive({ id: 'newer-hash', timestamp: 1_700_000_300_000 });
+    const otherToken = makeRawReceive({ id: 'tron-hash', tokenId: 'tron:native', timestamp: 1_700_000_200_000 });
+    await applySnapshot([newer, otherToken, cached], true);
+
+    const activities = getAccountActivities();
+    // A token history that is not loaded is read from its newest activity when it is opened
+    expect(activities.idsByTokenId).toEqual({ 'ton:native': [newer.id, cached.id] });
+    expect(activities.newestActivitiesByTokenId?.['ton:native']).toEqual(newer);
+  });
+
+  it('keeps the history a snapshot reaches', async () => {
+    const shared = makeRawReceive({ id: 'shared-hash', timestamp: 1_700_000_200_000 });
+    const older = makeRawReceive({ id: 'older-hash', timestamp: 1_700_000_100_000 });
+    setGlobal(buildGlobal([shared, older]));
+    mockReconcileBridge();
+
+    const newer = makeRawReceive({ id: 'newer-hash', timestamp: 1_700_000_300_000 });
+    await applySnapshot([newer, shared], true);
+
+    expect(getAccountActivities().idsMain).toEqual([newer.id, shared.id, older.id]);
+  });
+
+  it('forgets the history a snapshot does not reach, which would leave a gap above it', async () => {
+    const stale = makeRawReceive({ id: 'stale-hash', timestamp: 1_700_000_100_000 });
+    const global = buildGlobal([stale]);
+    global.byAccountId[ACCOUNT_ID].activities!.idsByTokenId = { 'ton:native': [stale.id] };
+    global.byAccountId[ACCOUNT_ID].activities!.isHistoryEndReachedByTokenId = { 'ton:native': true };
+    setGlobal(global);
+    mockReconcileBridge();
+
+    // More than a page came while the subscription was away: the page ends above what the account holds
+    const page = [
+      makeRawReceive({ id: 'newer-hash', timestamp: 1_700_000_300_000 }),
+      makeRawReceive({ id: 'new-hash', timestamp: 1_700_000_200_000 }),
+    ];
+    await applySnapshot(page, true);
+
+    const activities = getAccountActivities();
+    expect(Object.keys(activities.byId).sort()).toEqual(['new-hash', 'newer-hash']);
+    expect(activities.idsMain).toEqual(['newer-hash', 'new-hash']);
+    expect(activities.idsByTokenId?.['ton:native']).toBeUndefined();
+    expect(activities.isHistoryEndReachedByTokenId?.['ton:native']).toBeUndefined();
+  });
+
+  it('keeps the history below a snapshot that is the whole history', async () => {
+    const held = makeRawReceive({ id: 'held-hash', timestamp: 1_700_000_100_000 });
+    setGlobal(buildGlobal([held]));
+    mockReconcileBridge();
+
+    // A chain that failed to answer leaves its activities out of the page, and they are not to be lost with it
+    const newer = makeRawReceive({ id: 'newer-hash', timestamp: 1_700_000_300_000 });
+    await applySnapshot([newer], false);
+
+    expect(getAccountActivities().idsMain).toEqual([newer.id, held.id]);
+  });
+
+  it('preloads the histories of the top tokens of the account the user has open, and of no other', async () => {
+    const OTHER_ACCOUNT_ID = 'account-2';
+    const global = buildGlobal([]);
+    global.accounts!.byId[OTHER_ACCOUNT_ID] = global.accounts!.byId[ACCOUNT_ID];
+    global.byAccountId[OTHER_ACCOUNT_ID] = { balances: { byTokenId: { 'ton:native': 1n } } };
+    global.byAccountId[ACCOUNT_ID].balances = { byTokenId: { 'ton:native': 1n } };
+    setGlobal(global);
+    mockReconcileBridge();
+
+    // The snapshots of the inactive accounts come in their turn
+    await (getActions().apiUpdate({
+      type: 'initialAccountActivities', accountId: OTHER_ACCOUNT_ID, activities: [], hasMore: false,
+    }) as unknown as Promise<void>);
+    await applySnapshot([]);
+
+    expect(mockFetchPastActivities.mock.calls).toEqual([[{ accountId: ACCOUNT_ID, tokenId: 'ton:native' }]]);
+  });
+
+  it('names the pending rows it holds that the snapshot lacks, for the backend to settle them', async () => {
+    const heldSwap = makePendingCexSwap();
+    const settledSwap = makePendingCexSwap({ id: 'settled-swap-id::backend-swap', status: 'completed' });
+    setGlobal(buildGlobal([heldSwap, settledSwap]));
+    mockReconcileBridge();
+
+    await applySnapshot([settledTransfer]);
+
+    expect(callApi).toHaveBeenCalledWith('refreshHeldActivities', ACCOUNT_ID, [heldSwap]);
+  });
+
+  it('names only the swaps and the perps operations, the rows the backend owns', async () => {
+    const heldSwap = makePendingCexSwap();
+    const heldOperation = {
+      kind: 'perps',
+      id: 'journal-1::backend-perps',
+      timestamp: 1_699_999_000_000,
+      status: 'pendingTrusted',
+      direction: 'deposit',
+      stage: 'pending',
+      tokenId: 'ton:native',
+      amount: '5',
+      hashes: [],
+    } as unknown as ApiFuturesActivity;
+    // The perps row of a Futures deposit through Near Intents follows it, not the swap the backend keeps for it,
+    // which the transport never sends: its transfer names that swap only on a wallet without the transport
+    const depositTransfer = makeRawReceive({
+      id: 'deposit-transfer-hash',
+      isIncoming: false,
+      extra: {
+        perpsDeposit: {
+          swapId: 'quote-1',
+          depositAddress: 'deposit-address',
+          backendSwapId: 'deposit-swap',
+          status: 'pending',
+        },
+      },
+    });
+    const unsentTransfer = makeRawReceive({
+      id: 'other-message-hash::local',
+      externalMsgHashNorm: 'other-message-hash',
+      isIncoming: false,
+      status: 'pendingTrusted',
+    });
+    setGlobal(buildGlobal([heldSwap, heldOperation, depositTransfer, unsentTransfer]));
+    mockReconcileBridge();
+
+    await applySnapshot([settledTransfer]);
+
+    const named = (callApi as jest.Mock).mock.calls
+      .find(([method]) => method === 'refreshHeldActivities')?.[2] as ApiActivity[];
+    expect(named.map(({ id }) => id).sort()).toEqual([heldSwap.id, heldOperation.id].sort());
+  });
+
+  it('names the local swap and perps rows too, which only the backend rows they stand for replace', async () => {
+    const localSwap = makePendingCexSwap({ id: 'backend-swap-id::local' });
+    // A withdrawal on its way is left to the backend row (`settleLocalFuturesActivity`)
+    const localWithdrawal = {
+      kind: 'perps',
+      id: 'journal-2::local',
+      timestamp: 1_699_999_000_000,
+      status: 'pending',
+      direction: 'withdraw',
+      stage: 'pending',
+      tokenId: 'ton:native',
+      amount: '5',
+      hashes: [],
+    } as unknown as ApiFuturesActivity;
+    setGlobal(buildGlobal([localSwap, localWithdrawal]));
+    mockReconcileBridge();
+
+    await applySnapshot([settledTransfer]);
+
+    const named = (callApi as jest.Mock).mock.calls
+      .find(([method]) => method === 'refreshHeldActivities')?.[2] as ApiActivity[] | undefined;
+    expect(named?.map(({ id }) => id).sort()).toEqual([localSwap.id, localWithdrawal.id].sort());
+  });
+
+  it('drops the history beyond the snapshot instead of naming more rows than the backend reads', async () => {
+    const heldSwaps = Array.from({ length: 101 }, (_, index) => makePendingCexSwap({
+      id: `stale-swap-${index}::backend-swap`,
+      timestamp: 1_600_000_000_000 + index,
+    }));
+    const oldTransfer = makeRawReceive({ id: 'old-transfer-hash', timestamp: 1_600_000_000_000 - 1 });
+    const unsentTransfer = makeRawReceive({
+      id: 'other-message-hash::local',
+      externalMsgHashNorm: 'other-message-hash',
+      isIncoming: false,
+      status: 'pendingTrusted',
+      timestamp: settledTransfer.timestamp + 1,
+    });
+    // Hidden under its swap, so it is in no list of the account
+    const hiddenUnsentTransfer = makeRawReceive({ id: 'hidden-message-hash::local', shouldHide: true });
+    // The snapshot reaches the history the account holds, so nothing but the count of stale rows drops it
+    const global = buildGlobal([unsentTransfer, settledTransfer, ...heldSwaps, oldTransfer, hiddenUnsentTransfer]);
+    global.byAccountId[ACCOUNT_ID].activities!.idsMain = global.byAccountId[ACCOUNT_ID].activities!.idsMain!
+      .filter((id) => id !== hiddenUnsentTransfer.id);
+    global.byAccountId[ACCOUNT_ID].activities!.localActivityIds = [unsentTransfer.id];
+    global.byAccountId[ACCOUNT_ID].activities!.idsByTokenId = { 'ton:native': [oldTransfer.id] };
+    global.byAccountId[ACCOUNT_ID].activities!.isHistoryEndReachedByTokenId = { 'ton:native': true };
+    setGlobal(global);
+    mockReconcileBridge();
+
+    await (getActions().apiUpdate({
+      type: 'initialAccountActivities',
+      accountId: ACCOUNT_ID,
+      activities: [settledTransfer],
+      hasMore: true,
+    }) as unknown as Promise<void>);
+
+    const activities = getAccountActivities();
+    expect(Object.keys(activities.byId).sort())
+      .toEqual([settledTransfer.id, unsentTransfer.id, hiddenUnsentTransfer.id].sort());
+    expect(activities.idsMain).toEqual([unsentTransfer.id, settledTransfer.id]);
+    expect(activities.isMainHistoryEndReached).toBeUndefined();
+    // The token history keeps what the snapshot brought of it, and is read on from there: it was not told it had
+    // reached its end
+    expect(activities.idsByTokenId?.['ton:native']).toEqual([settledTransfer.id]);
+    expect(activities.isHistoryEndReachedByTokenId?.['ton:native']).toBeUndefined();
+    expect(callApi).not.toHaveBeenCalledWith('refreshHeldActivities', expect.anything(), expect.anything());
+  });
+
+  it('updates a row the account lists where it is, adding it to no history it was not in', async () => {
+    const recent = makeRawReceive({ id: 'recent-hash', timestamp: 1_700_000_300_000 });
+    const middle = makeRawReceive({ id: 'middle-hash', timestamp: 1_700_000_200_000 });
+    const heldSwap = makePendingCexSwap({ timestamp: 1_700_000_100_000 });
+    const global = buildGlobal([recent, middle, heldSwap]);
+    // The token history is loaded for its first page only, and the main one past the swap
+    global.byAccountId[ACCOUNT_ID].activities!.idsByTokenId = { 'ton:native': [recent.id] };
+    setGlobal(global);
+    mockReconcileBridge();
+
+    // What the backend sends for a held row: the row as it is now
+    await pushActivities([{ ...heldSwap, status: 'completed' }]);
+
+    const activities = getAccountActivities();
+    expect(activities.byId[heldSwap.id]).toEqual(expect.objectContaining({ status: 'completed' }));
+    expect(activities.idsMain).toEqual([recent.id, middle.id, heldSwap.id]);
+    // A history holding the old swap alone would be paged from the swap, never reaching what came after it
+    expect(activities.idsByTokenId).toEqual({ 'ton:native': [recent.id] });
+  });
+
+  it('keeps a row only a token history lists out of the main history', async () => {
+    const recent = makeRawReceive({ id: 'recent-hash', timestamp: 1_700_000_300_000 });
+    const heldSwap = makePendingCexSwap({ timestamp: 1_700_000_100_000 });
+    const global = buildGlobal([recent, heldSwap]);
+    global.byAccountId[ACCOUNT_ID].activities!.idsMain = [recent.id];
+    global.byAccountId[ACCOUNT_ID].activities!.idsByTokenId = { 'tron:native': [heldSwap.id] };
+    setGlobal(global);
+    mockReconcileBridge();
+
+    await pushActivities([{ ...heldSwap, status: 'completed' }]);
+
+    const activities = getAccountActivities();
+    expect(activities.byId[heldSwap.id]).toEqual(expect.objectContaining({ status: 'completed' }));
+    expect(activities.idsMain).toEqual([recent.id]);
+    expect(activities.idsByTokenId).toEqual({ 'tron:native': [heldSwap.id] });
+  });
+
+  it('adds an activity the account does not list to its main and token histories', async () => {
+    const recent = makeRawReceive({ id: 'recent-hash', timestamp: 1_700_000_300_000 });
+    const global = buildGlobal([recent]);
+    global.byAccountId[ACCOUNT_ID].activities!.idsByTokenId = { 'ton:native': [recent.id] };
+    setGlobal(global);
+    mockReconcileBridge();
+
+    const created = makeRawReceive({ id: 'created-hash', timestamp: 1_700_000_400_000 });
+    await pushActivities([created]);
+
+    const activities = getAccountActivities();
+    expect(activities.idsMain).toEqual([created.id, recent.id]);
+    expect(activities.idsByTokenId).toEqual({ 'ton:native': [created.id, recent.id] });
+  });
+
+  it('names nothing when the snapshot carries every pending row it holds', async () => {
+    const heldSwap = makePendingCexSwap();
+    setGlobal(buildGlobal([heldSwap]));
+    mockReconcileBridge();
+
+    // Still pending there: the backend follows the rows of its snapshot itself
+    await applySnapshot([heldSwap, settledTransfer]);
+
+    expect(callApi).not.toHaveBeenCalledWith('refreshHeldActivities', expect.anything(), expect.anything());
+  });
+
+  it('keeps a pending activity the snapshot carries under the same id', async () => {
+    const solanaPending = makeRawReceive({ id: 'solana-signature', tokenId: 'solana:native', status: 'pending' });
+    const global = buildGlobal([solanaPending]);
+    global.byAccountId[ACCOUNT_ID].activities!.pendingActivityIds = { solana: [solanaPending.id] };
+    setGlobal(global);
+
+    await applySnapshot([solanaPending]);
+
+    // The snapshot updates it in place, so there is nothing to reconcile
+    expect(callApi).not.toHaveBeenCalled();
+    expect(getAccountActivities().idsMain).toEqual([solanaPending.id]);
+    expect(getAccountActivities().pendingActivityIds).toEqual({ solana: [solanaPending.id] });
+  });
+
+  it('drops a pending activity the snapshot lacks even when the SDK bridge is unavailable', async () => {
+    const localTransfer = makeRawReceive({
+      id: 'other-message-hash::local',
+      externalMsgHashNorm: 'other-message-hash',
+      isIncoming: false,
+      status: 'pendingTrusted',
+    });
+    const global = buildGlobalWithPending(pendingTransfer);
+    const accountActivities = global.byAccountId[ACCOUNT_ID].activities!;
+    accountActivities.byId[localTransfer.id] = localTransfer;
+    accountActivities.idsMain!.unshift(localTransfer.id);
+    accountActivities.localActivityIds = [localTransfer.id];
+    setGlobal(global);
+    (callApi as jest.Mock).mockResolvedValue(undefined);
+
+    await applySnapshot([settledTransfer]);
+
+    const activities = getAccountActivities();
+    expect(activities.byId[pendingTransfer.id]).toBeUndefined();
+    // No replacement is inferred without the SDK
+    expect(activities.localActivityIds).toEqual([localTransfer.id]);
+    expect(activities.idsMain).toEqual([localTransfer.id, settledTransfer.id]);
+  });
+
+  describe('of the chains the transport serves, while the wallet reads the others itself', () => {
+    const evmPending = makeRawReceive({
+      id: 'evm-pending-hash', tokenId: 'ethereum:native', status: 'pending', timestamp: 1_700_000_300_000,
+    });
+    const tonRow = makeRawReceive({ id: 'ton-hash', timestamp: 1_700_000_200_000 });
+    const evmRow = makeRawReceive({ id: 'evm-hash', tokenId: 'ethereum:native', timestamp: 1_700_000_100_000 });
+
+    function buildTestnetGlobal(activities: ApiActivity[]) {
+      const global = buildGlobal(activities);
+      global.accounts!.byId[ACCOUNT_ID] = {
+        type: 'mnemonic',
+        byChain: { ton: { address: 'EQ-account' }, ethereum: { address: '0xAccount' } },
+      } as Account;
+      return global;
+    }
+
+    function reportEvmHistory() {
+      return getActions().apiUpdate({
+        type: 'initialActivities',
+        accountId: ACCOUNT_ID,
+        chain: 'ethereum',
+        mainActivities: [evmRow],
+        mainHistoryHasMore: true,
+        byTokenId: {},
+      }) as unknown as Promise<void>;
+    }
+
+    it('leaves the pending rows and the first page of the other chains to them', async () => {
+      const global = buildTestnetGlobal([evmPending]);
+      global.byAccountId[ACCOUNT_ID].activities!.pendingActivityIds = { ethereum: [evmPending.id] };
+      setGlobal(global);
+      mockReconcileBridge();
+
+      await applySnapshot([tonRow], false, ['ton']);
+
+      expect(getAccountActivities().pendingActivityIds).toEqual({ ethereum: [evmPending.id] });
+      expect(getAccountActivities().areInitialActivitiesLoaded).toEqual({ ton: true });
+
+      await reportEvmHistory();
+
+      expect(getAccountActivities().idsMain).toEqual([evmPending.id, tonRow.id, evmRow.id]);
+    });
+
+    it('keeps reading the history of the other chains after a page that is the whole history of its own', async () => {
+      setGlobal(buildTestnetGlobal([]));
+      mockReconcileBridge();
+
+      await reportEvmHistory();
+      await applySnapshot([tonRow], false, ['ton']);
+
+      expect(getAccountActivities().idsMain).toEqual([tonRow.id, evmRow.id]);
+      expect(getAccountActivities().isMainHistoryEndReached).toBeUndefined();
+    });
+
+    it('shows the whole history of a chain that the page holds beside a chain that has more', async () => {
+      const global = buildTestnetGlobal([]);
+      global.accounts!.byId[ACCOUNT_ID].byChain.tron = { address: 'T-account' };
+      setGlobal(global);
+      mockReconcileBridge();
+      const tonRows = [1000, 900, 700, 500, 300]
+        .map((time) => makeRawReceive({ id: `ton-${time}`, timestamp: 1_700_000_000_000 + time }));
+      // The only activity of the TRON wallet
+      const tronRow = makeRawReceive({ id: 'tron-800', tokenId: 'tron:native', timestamp: 1_700_000_000_800 });
+
+      await (getActions().apiUpdate({
+        type: 'initialActivities',
+        accountId: ACCOUNT_ID,
+        chain: 'ethereum',
+        mainActivities: [],
+        mainHistoryHasMore: false,
+        byTokenId: {},
+      }) as unknown as Promise<void>);
+      await applySnapshot([tonRows[0], tonRows[1], tronRow, ...tonRows.slice(2)], true, ['ton', 'tron']);
+
+      expect(getAccountActivities().idsMain)
+        .toEqual(['ton-1000', 'ton-900', 'tron-800', 'ton-700', 'ton-500', 'ton-300']);
+    });
+
+    it('keeps the history restored from the cache of a chain that reports no first page', async () => {
+      // The wallet reads such a chain from its newest cached activity on, and sends no first page of it
+      const global = buildTestnetGlobal([tonRow, evmRow]);
+      global.byAccountId[ACCOUNT_ID].activities!.newestActivitiesByTokenId = {
+        'ton:native': tonRow,
+        'ethereum:native': evmRow,
+      };
+      setGlobal(global);
+      mockReconcileBridge();
+
+      const newTonRow = makeRawReceive({ id: 'new-ton-hash', timestamp: 1_700_000_300_000 });
+      await applySnapshot([newTonRow, tonRow], true, ['ton']);
+
+      expect(getAccountActivities().idsMain).toEqual([newTonRow.id, tonRow.id, evmRow.id]);
+    });
+
+    it('forgets only the history of its own chains a page does not reach', async () => {
+      const staleTonRow = makeRawReceive({ id: 'stale-ton-hash', timestamp: 1_700_000_000_000 });
+      setGlobal(buildTestnetGlobal([staleTonRow]));
+      mockReconcileBridge();
+
+      await reportEvmHistory();
+      await applySnapshot([tonRow], true, ['ton']);
+
+      expect(Object.keys(getAccountActivities().byId).sort()).toEqual([evmRow.id, tonRow.id]);
+    });
+
+    it('takes a swap that touches one of its chains for its row, though it is listed under another', async () => {
+      // An EVM to TON swap is a row of the TON page, although it starts on the EVM chain and is listed under it
+      function makeCrossChainSwap(id: string, timestamp: number) {
+        return makePendingCexSwap({
+          id, timestamp, from: 'ethereum:native', to: 'ton:native', status: 'pending', cex: undefined,
+        });
+      }
+      const goneSwap = makeCrossChainSwap('0xswap-gone', 1_700_000_400_000);
+      const newSwap = makeCrossChainSwap('0xswap-new', 1_700_000_500_000);
+      const global = buildTestnetGlobal([goneSwap, evmPending]);
+      global.byAccountId[ACCOUNT_ID].activities!.pendingActivityIds = { ethereum: [goneSwap.id, evmPending.id] };
+      setGlobal(global);
+      mockReconcileBridge();
+
+      await applySnapshot([newSwap, tonRow], false, ['ton']);
+
+      expect(getAccountActivities().byId[goneSwap.id]).toBeUndefined();
+      expect(getAccountActivities().pendingActivityIds).toEqual({ ethereum: [evmPending.id, newSwap.id] });
+    });
+  });
+
+  it('applies the snapshot after a push that is still being reconciled', async () => {
+    setGlobal(buildGlobal([]));
+    mockReconcileBridge();
+    let resolvePush!: (result: undefined) => void;
+    (callApi as jest.Mock).mockReturnValueOnce(new Promise<undefined>((resolve) => {
+      resolvePush = resolve;
+    }));
+
+    const push = getActions().apiUpdate({
+      type: 'newActivities',
+      accountId: ACCOUNT_ID,
+      chain: 'ton',
+      activities: [],
+      pendingActivities: [pendingTransfer],
+    }) as unknown as Promise<void>;
+    const snapshot = applySnapshot([settledTransfer]);
+    resolvePush(undefined);
+    await Promise.all([push, snapshot]);
+
+    const activities = getAccountActivities();
+    expect(activities.byId[pendingTransfer.id]).toBeUndefined();
+    expect(activities.idsMain).toEqual([settledTransfer.id]);
+    expect(activities.pendingActivityIds).toEqual({});
+  });
+});
+
+describe('activities that came while the subscription was away', () => {
+  const OTHER_ACCOUNT_ID = 'account-2';
+  const held = makeRawReceive({ id: 'held-hash', timestamp: 1_700_000_000_000 });
+
+  function buildGlobalWithHistory(heldActivities: ApiActivity[] = [held]) {
+    const global = buildGlobal(heldActivities);
+    global.settings = { ...INITIAL_STATE.settings, canPlaySounds: true, areTinyTransfersHidden: false };
+    global.accounts!.byId[OTHER_ACCOUNT_ID] = global.accounts!.byId[ACCOUNT_ID];
+    global.byAccountId[OTHER_ACCOUNT_ID] = { activities: { byId: { [held.id]: held }, idsMain: [held.id] } };
+    return global;
+  }
+
+  function applySnapshot(activities: ApiActivity[], accountId = ACCOUNT_ID) {
+    return getActions().apiUpdate({
+      type: 'initialAccountActivities', accountId, activities, hasMore: false,
+    }) as unknown as Promise<void>;
+  }
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (callApi as jest.Mock).mockResolvedValue(undefined);
+  });
+
+  it('announces a transfer received meanwhile', async () => {
+    setGlobal(buildGlobalWithHistory());
+
+    await applySnapshot([makeRawReceive({ id: 'fresh-hash', timestamp: Date.now() }), held]);
+
+    expect(playIncomingTransactionSound).toHaveBeenCalledTimes(1);
+  });
+
+  it('announces nothing on the first load of the history', async () => {
+    const global = buildGlobalWithHistory();
+    global.byAccountId[ACCOUNT_ID] = {};
+    setGlobal(global);
+
+    await applySnapshot([makeRawReceive({ id: 'fresh-hash', timestamp: Date.now() }), held]);
+
+    expect(playIncomingTransactionSound).not.toHaveBeenCalled();
+  });
+
+  it('announces nothing the account held before', async () => {
+    const fresh = makeRawReceive({ id: 'fresh-hash', timestamp: Date.now() });
+    setGlobal(buildGlobalWithHistory([fresh, held]));
+
+    await applySnapshot([fresh, held]);
+
+    expect(playIncomingTransactionSound).not.toHaveBeenCalled();
+  });
+
+  it('announces nothing to an account that is not open', async () => {
+    setGlobal(buildGlobalWithHistory());
+
+    await applySnapshot([makeRawReceive({ id: 'fresh-hash', timestamp: Date.now() }), held], OTHER_ACCOUNT_ID);
+    await (getActions().apiUpdate({
+      type: 'newActivities',
+      accountId: OTHER_ACCOUNT_ID,
+      activities: [makeRawReceive({ id: 'pushed-hash', timestamp: Date.now() })],
+    }) as unknown as Promise<void>);
+
+    expect(playIncomingTransactionSound).not.toHaveBeenCalled();
+  });
+
+  it('whitelists an NFT bought meanwhile, so that an unverified collection does not hide it', async () => {
+    setGlobal(buildGlobalWithHistory());
+    const nft: ApiNft = {
+      chain: 'ton', interface: 'default', index: 0, address: 'EQ-bought-nft', isOnSale: false, isUnverified: true,
+      metadata: {},
+    };
+
+    // For `nftTrade` the `isIncoming` flag shows the TONCOIN direction, so a purchase looks like an outgoing transfer
+    await applySnapshot([makeRawReceive({ id: 'trade-hash', type: 'nftTrade', isIncoming: false, nft }), held]);
+
+    expect(getGlobal().byAccountId[ACCOUNT_ID].whitelistedNftAddresses).toEqual([nft.address]);
+  });
+
+  it('keeps an NFT that a pending transfer of the snapshot sends', async () => {
+    const nft: ApiNft = {
+      chain: 'ton', interface: 'default', index: 0, address: 'EQ-sent-nft', isOnSale: false, metadata: {},
+    };
+    const global = buildGlobalWithHistory();
+    global.byAccountId[ACCOUNT_ID].nfts = { byAddress: { [nft.address]: nft }, orderedAddresses: [nft.address] };
+    setGlobal(global);
+
+    await applySnapshot([makeRawReceive({ id: 'send-hash', isIncoming: false, status: 'pending', nft }), held]);
+
+    expect(getGlobal().byAccountId[ACCOUNT_ID].nfts?.byAddress?.[nft.address]).toEqual(nft);
+  });
+
+  it('installs the card minted meanwhile', async () => {
+    const global = buildGlobalWithHistory();
+    global.byAccountId[ACCOUNT_ID].isCardMinting = true;
+    setGlobal(global);
+    const card: ApiNft = {
+      chain: 'ton', interface: 'default', index: 0, address: 'EQ-minted-card', isOnSale: false,
+      collectionAddress: MW_CARDS_COLLECTION, metadata: { mtwCardType: 'silver' },
+    };
+
+    await applySnapshot([makeRawReceive({ id: 'card-hash', nft: card }), held]);
+
+    expect(getGlobal().byAccountId[ACCOUNT_ID].isCardMinting).toBeUndefined();
+    expect(getGlobal().settings.byAccountId[ACCOUNT_ID]?.cardBackgroundNft).toEqual(card);
+  });
+});
+
+describe('address poisoning check', () => {
+  const OTHER_ACCOUNT_ID = 'account-2';
+  // The list shows only the first and the last characters of an address, which these two share
+  const COUNTERPARTY_ADDRESS = 'EQCounterparty-real-address-WXYZ';
+  const LOOKALIKE_ADDRESS = 'EQCounterparty-fake-address-WXYZ';
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    clearPoisoningCache();
+    (callApi as jest.Mock).mockResolvedValue(undefined);
+    const global = buildGlobal([]);
+    global.accounts!.byId[OTHER_ACCOUNT_ID] = global.accounts!.byId[ACCOUNT_ID];
+    global.byAccountId[OTHER_ACCOUNT_ID] = {};
+    setGlobal(global);
+  });
+
+  it.each(['initialAccountActivities', 'newActivities'] as const)(
+    'learns no address from the %s of an account that is not open',
+    async (type) => {
+      // Dust from a lookalike, sent to the other account before the open one first dealt with the real address
+      const dust = makeRawReceive({ id: 'dust-hash', fromAddress: LOOKALIKE_ADDRESS, timestamp: 1_700_000_000_000 });
+      await (getActions().apiUpdate(type === 'initialAccountActivities'
+        ? { type, accountId: OTHER_ACCOUNT_ID, activities: [dust], hasMore: false }
+        : { type, accountId: OTHER_ACCOUNT_ID, activities: [dust] }) as unknown as Promise<void>);
+
+      await (getActions().apiUpdate({
+        type: 'newActivities',
+        accountId: ACCOUNT_ID,
+        activities: [makeRawReceive({
+          id: 'payment-hash',
+          isIncoming: false,
+          toAddress: COUNTERPARTY_ADDRESS,
+          timestamp: 1_700_000_100_000,
+        })],
+      }) as unknown as Promise<void>);
+
+      expect(getIsTransactionWithPoisoning(makeRawReceive({ fromAddress: COUNTERPARTY_ADDRESS }))).toBe(false);
+      expect(getIsTransactionWithPoisoning(makeRawReceive({ fromAddress: LOOKALIKE_ADDRESS }))).toBe(true);
+    },
+  );
+
+  it('learns the history an account got before it was opened, as an imported wallet does', async () => {
+    await (getActions().apiUpdate({
+      type: 'initialActivities',
+      accountId: OTHER_ACCOUNT_ID,
+      chain: 'ton',
+      mainActivities: [makeRawReceive({
+        id: 'payment-hash',
+        isIncoming: false,
+        toAddress: COUNTERPARTY_ADDRESS,
+        timestamp: 1_700_000_100_000,
+      })],
+      byTokenId: {},
+    }) as unknown as Promise<void>);
+
+    // An import opens the wallet without switching to it
+    setGlobal({ ...getGlobal(), currentAccountId: OTHER_ACCOUNT_ID });
+    await Promise.resolve();
+
+    expect(getIsTransactionWithPoisoning(makeRawReceive({ fromAddress: LOOKALIKE_ADDRESS }))).toBe(true);
   });
 });
 

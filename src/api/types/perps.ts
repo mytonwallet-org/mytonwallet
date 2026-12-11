@@ -299,6 +299,9 @@ export type ApiPerpsMarketAsset = ApiPerpsListedAsset & {
 
 export type ApiPerpsMarketSection = ApiMarketSection<ApiPerpsMarketAsset>;
 
+/** The streamed prices of a market, which replace the ones in its `context` */
+export type ApiPerpsLivePrice = Pick<ApiPerpsAssetContext, 'markPx' | 'midPx' | 'percentChange24h' | 'openInterestUsd'>;
+
 /** Venue floors from `GET /perps/assets`. */
 export type ApiPerpsLimits = {
   /** Gross CCTP deposit to open. The credit after the 0.2 fee meets `minPositionMarginUsdc`. */
@@ -364,7 +367,6 @@ export type ApiPerpsAssetWithdrawalStatus = 'pending' | 'completed' | 'unavailab
 export type ApiPerpsActivityContext = {
   side?: ApiPerpsPositionSide;
   notional?: string;
-  liquidationPrice?: string;
   fundingSource?: ApiPerpsFundingSource;
   depositAmount?: string;
   creditedAmount?: string;
@@ -409,8 +411,6 @@ export type ApiPerpsActivityContext = {
   toLeverage?: number;
   sizeBefore?: string;
   sizeAfter?: string;
-  liquidationPriceBefore?: string;
-  liquidationPriceAfter?: string;
   releasedMargin?: string;
   withdrawAmount?: string;
   withdrawTxHash?: string;
@@ -458,12 +458,6 @@ export type ApiPerpsAssetActivity = {
   positionSizeBefore?: string;
   /** Absolute position size after an increase or reduce. */
   positionSizeAfter?: string;
-  /** Expected liquidation price after an open (from the matching journal build). */
-  liquidationPrice?: string;
-  /** Liquidation price before a size/leverage change (from the matching journal build). */
-  liquidationPriceBefore?: string;
-  /** Liquidation price after a size/leverage change (from the matching journal build). */
-  liquidationPriceAfter?: string;
   /**
    * USDC added to the position on an increase, or withdrawn on a reduce.
    * Absent when no bridge ledger row sits on the matching side of the fill.
@@ -547,6 +541,8 @@ export type ApiPerpsGetAssetChartRequest = {
 export type ApiPerpsEstimatePositionRequest = {
   /** Quote the exact open size without partial-reduction minimums. */
   close?: boolean;
+  /** Reference price used to size the preview and estimate liquidation. */
+  price?: string;
   chain: ApiPerpsChain;
   address: string;
   /** Catalogue row id from `GET /perps/assets`. */
@@ -634,6 +630,11 @@ export type ApiPerpsBuildPositionRequest = {
    * The credit after the 0.2 fee is the margin; the order notional is that margin times `leverage`.
    */
   depositAmount: number | string;
+  /**
+   * The price the order is expected to fill at, which the backend sizes the order at and sets its limit `slippage`
+   * from. Without it the backend builds at its own mid.
+   */
+  price?: string;
   slippage?: number;
   leverage: number;
   isCross: boolean;
@@ -650,6 +651,11 @@ export type ApiPerpsBuildNearPositionRequest = {
   side: ApiPerpsPositionSide;
   /** USDC that must arrive on the perps balance. The quote names the origin amount to send. */
   depositAmount: number | string;
+  /**
+   * The price the order is expected to fill at, which the backend sizes the order at and sets its limit `slippage`
+   * from. Without it the backend builds at its own mid.
+   */
+  price?: string;
   slippage?: number;
   leverage: number;
   isCross: boolean;
@@ -752,6 +758,11 @@ export type ApiPerpsOpenPositionRequest = {
   side: ApiPerpsPositionSide;
   /** USDC margin taken from the free perps balance. Notional is this times `leverage`. */
   amount: number | string;
+  /**
+   * The price the order is expected to fill at, which the backend sizes the order at and sets its limit `slippage`
+   * from. Without it the backend builds at its own mid.
+   */
+  price?: string;
   slippage?: number;
   leverage: number;
   isCross: boolean;

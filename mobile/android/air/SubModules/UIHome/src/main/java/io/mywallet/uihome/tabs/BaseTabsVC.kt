@@ -29,7 +29,9 @@ import io.mywallet.app_air.uicomponents.helpers.AppTabsArrangement
 import io.mywallet.app_air.uicomponents.widgets.WSearchEditText
 import io.mywallet.app_air.uicomponents.widgets.hideKeyboard
 import io.mywallet.app_air.uifutures.FuturesScreen
+import io.mywallet.app_air.uifutures.openAgentFuturesTrade
 import io.mywallet.app_air.uifutures.viewControllers.futures.FuturesVC
+import io.mywallet.app_air.uifutures.viewControllers.futuresActivity.presentWalletFuturesActivity
 import io.mywallet.app_air.uiinappbrowser.InAppBrowserVC
 import io.mywallet.app_air.uimarket.viewControllers.market.MarketVC
 import io.mywallet.app_air.uiportfolio.viewControllers.portfolio.PortfolioVC
@@ -48,9 +50,11 @@ import io.mywallet.app_air.walletcore.helpers.SubprojectHelpers
 import io.mywallet.app_air.walletcore.models.InAppBrowserConfig
 import io.mywallet.app_air.walletcore.models.MScreenMode
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
+import io.mywallet.app_air.walletcore.moshi.MApiTransaction
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2EntryPoint
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2ThreadSummary
 import io.mywallet.app_air.walletcore.stores.AccountStore
+import io.mywallet.app_air.walletcore.stores.ActivityStore
 import io.mywallet.app_air.walletcore.stores.ConfigStore
 import io.mywallet.app_air.walletcore.stores.ExploreHistoryStore
 import io.mywallet.app_air.walletcore.stores.NftStore
@@ -462,6 +466,10 @@ abstract class BaseTabsVC(context: Context) :
     private fun initialHomeVC(): HomeVC? =
         activeNavigationController?.viewControllers?.singleOrNull() as? HomeVC
 
+    override suspend fun openAgentFuturesTrade(presenter: WViewController, url: String) {
+        presenter.openAgentFuturesTrade(url)
+    }
+
     protected fun openAgentChat(
         prompt: String?,
         entryPoint: AgentV2EntryPoint,
@@ -712,7 +720,21 @@ abstract class BaseTabsVC(context: Context) :
             }
 
             is WalletEvent.OpenActivity -> {
-                walletEvent.activity.let { activity ->
+                // A perps operation is a trade, and Futures shows its receipt. A row with no receipt opens the
+                // transfer hidden under it, as the transaction details know no perps operation.
+                val shownActivity = when (val activity = walletEvent.activity) {
+                    is MApiTransaction.Perps -> {
+                        val isShown = presentWalletFuturesActivity(walletEvent.accountId, activity)
+                        if (isShown) return true
+                        val transferIds = activity.extra?.reconciliation?.hiddenSourceActionIds
+                        transferIds?.firstNotNullOfOrNull {
+                            ActivityStore.getTransaction(walletEvent.accountId, it)
+                        } ?: return true
+                    }
+
+                    else -> activity
+                }
+                shownActivity.let { activity ->
                     val nav = WNavigationController(
                         window,
                         PresentationConfig(

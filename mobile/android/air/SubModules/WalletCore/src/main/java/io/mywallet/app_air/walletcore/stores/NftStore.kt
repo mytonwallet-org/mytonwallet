@@ -533,6 +533,22 @@ object NftStore : IStore {
         }
     }
 
+    /** Replaces the NFTs the account holds with their copies in [nfts], and adds the others after them */
+    fun addUnordered(accountId: String, nfts: Collection<ApiNft>) {
+        cacheExecutor.execute {
+            val activeData = nftData?.takeIf { it.accountId == accountId } ?: return@execute
+            val current = activeData.cachedNfts ?: fetchCachedNfts(accountId).orEmpty()
+            val nftByAddress = nfts.associateBy { it.address }
+            val heldAddresses = current.mapTo(HashSet()) { it.address }
+            val updated = current.mapTo(mutableListOf()) { nftByAddress[it.address] ?: it }
+            nftByAddress.values.filterTo(updated) { it.address !in heldAddresses }
+            if (updated == current) return@execute
+            activeData.cachedNfts = updated
+            writeToCache(accountId, updated)
+            if (nftData === activeData) WalletCore.notifyEvent(WalletEvent.NftsUpdated)
+        }
+    }
+
     fun removeByAddress(accountId: String, nftAddress: String) {
         cacheExecutor.execute {
             val activeData = nftData?.takeIf { it.accountId == accountId } ?: return@execute

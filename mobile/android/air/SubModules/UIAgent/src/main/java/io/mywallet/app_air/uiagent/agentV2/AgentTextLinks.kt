@@ -124,7 +124,17 @@ internal object AgentTextLinks {
     }
 
     /** Whether the app opens `url` from answer text: `https` with a host and no credentials, or a screen of the app */
-    fun isOpenable(url: String): Boolean = isWebLink(url) || isAppScreenLink(url)
+    fun isOpenable(url: String): Boolean =
+        isWebLink(url) || isAppScreenLink(url) || isFuturesTradeLink(url)
+
+    fun isFuturesTradeLink(url: String): Boolean {
+        val path = url.substringAfter("://", "")
+        return (
+            path.startsWith("futures/open/") || path.startsWith("futures/edit/") ||
+                path.startsWith("futures/close/")
+            ) &&
+            url.substringBefore("://") == APP_SCHEME
+    }
 
     /**
      * Whether `url` is an `http` or `https` link to X, its link shortener or one of their subdomains. Pages of X, and
@@ -147,7 +157,7 @@ internal object AgentTextLinks {
         return parts.size == 2 && appScreenPath.matches(parts[1]) && parts[0] == APP_SCHEME
     }
 
-    private fun isWebLink(url: String): Boolean =
+    fun isWebLink(url: String): Boolean =
         url.none { it.isWhitespace() || it == '\\' || it.isISOControl() } && runCatching {
             // `URL` accepts the characters a WHATWG `href` keeps as they are, such as `{`, `|` or `[`
             val parsed = URL(url)

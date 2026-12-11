@@ -24,7 +24,8 @@ extension Api {
         previousActivities: [ApiActivity],
         confirmedActivities: [ApiActivity],
         pendingActivities: [ApiActivity]?,
-        contextActivities: [ApiActivity]? = nil
+        contextActivities: [ApiActivity]? = nil,
+        chain: ApiChain? = nil
     ) async throws -> ApiReconcileActivityUpdateResult {
         try await bridge.callApi(
             "reconcileActivityUpdate",
@@ -32,11 +33,19 @@ extension Api {
             previousActivities,
             confirmedActivities,
             pendingActivities,
-            ApiReconcileActivityUpdateOptions(contextActivities: contextActivities),
+            ApiReconcileActivityUpdateOptions(contextActivities: contextActivities, chain: chain),
             decoding: ApiReconcileActivityUpdateResult.self
         )
     }
     
+    /// Names the pending rows of the backend the app still holds that an `initialAccountActivities` update did not
+    /// carry: its swaps (`::backend-swap`) and perps operations (`::backend-perps`). The backend transport answers
+    /// with `newActivities` updates of those rows as they are now, and the SDK with one that ends as expired a held
+    /// exchange the backend has deleted. One call names 100 rows at most, and the backend refuses more.
+    internal static func refreshHeldActivities(accountId: String, activities: [ApiActivity]) async throws {
+        try await bridge.callApiVoid("refreshHeldActivities", accountId, activities)
+    }
+
     public static func fetchTransactionById(chain: ApiChain, network: ApiNetwork, txId: String, walletAddress: String) async throws -> [ApiActivity] {
         let options = ApiFetchTransactionByIdOptions(chain: chain, network: network, walletAddress: walletAddress, txId: txId)
         return try await bridge.callApi("fetchTransactionById", options, decoding: [ApiActivity].self)
@@ -56,8 +65,10 @@ private struct ApiFetchTransactionByIdOptions: Encodable {
     var txHash: String?
 }
 
-private struct ApiReconcileActivityUpdateOptions: Encodable {
+struct ApiReconcileActivityUpdateOptions: Encodable {
     var contextActivities: [ApiActivity]?
+    /// The chain a `newActivities` update names, which tells the SDK who sent it when it brings no activity
+    var chain: ApiChain?
 }
 
 public struct ApiActivitySliceResult: Codable, Sendable {

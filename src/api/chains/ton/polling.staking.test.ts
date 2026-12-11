@@ -62,10 +62,10 @@ describe('TON staking polling', () => {
   });
 
   async function start(accountId = ACCOUNT_ID) {
-    stop = setupStakingPolling(accountId, {
+    stop = setupStakingPolling(accountId, onUpdate, {
       getBalances: () => Promise.resolve(balances),
       onUpdate: balanceUpdates.addCallback,
-    }, onUpdate);
+    });
     await jest.advanceTimersByTimeAsync(0);
   }
 

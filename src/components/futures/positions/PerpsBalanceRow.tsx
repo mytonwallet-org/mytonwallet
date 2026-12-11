@@ -5,6 +5,7 @@ import type { PerpsCurrency } from '../../../global/types';
 
 import { ARBITRUM_USDC_MAINNET } from '../../../config';
 import { selectCurrentAccountPerps, selectPerpsCurrency } from '../../../global/selectors';
+import buildClassName from '../../../util/buildClassName';
 import { formatPerpsMoneyRounded } from '../helpers/formatPerps';
 
 import useLang from '../../../hooks/useLang';
@@ -14,9 +15,12 @@ import TokenIcon from '../../common/TokenIcon';
 import Button from '../../ui/Button';
 import BalanceRow, { buttonClassName, helpClassName } from './BalanceRow';
 
+import futuresStyles from '../Futures.module.scss';
+
 interface OwnProps {
   balance: string;
   hasWithdrawal: boolean;
+  isStale?: boolean;
 }
 
 interface StateProps {
@@ -28,7 +32,7 @@ interface StateProps {
 
 /** The USDC on the Futures Balance, which one withdrawal sends to the wallet once it is above the minimum */
 function PerpsBalanceRow({
-  balance, hasWithdrawal, currency, canWithdraw, isPreparing, isSensitiveDataHidden,
+  balance, hasWithdrawal, isStale, currency, canWithdraw, isPreparing, isSensitiveDataHidden,
 }: OwnProps & StateProps) {
   const { showDialog, startPerpsBalanceWithdrawal } = getActions();
   const lang = useLang();
@@ -72,6 +76,7 @@ function PerpsBalanceRow({
       )}
       seed="perps-balance"
       isSensitiveDataHidden={isSensitiveDataHidden}
+      valueClassName={buildClassName(futuresStyles.dimmable, isStale && futuresStyles.stale)}
     >
       {hasWithdrawal && (
         <Button
@@ -95,8 +100,9 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
 
   return {
     currency: selectPerpsCurrency(global),
-    // View and Ledger accounts cannot sign the withdrawal
-    canWithdraw: !account?.isSnapshotLoadFailed && account?.snapshot?.tradingAvailability?.isAvailable === true,
+    // View and Ledger accounts cannot sign the withdrawal. A stale balance can still be withdrawn, because the
+    // withdrawal gets a fresh quote.
+    canWithdraw: account?.snapshot?.tradingAvailability?.isAvailable === true,
     isPreparing: trade?.step === 'balanceWithdrawal' && !trade.balanceWithdrawal,
     isSensitiveDataHidden: global.settings.isSensitiveDataHidden,
   };

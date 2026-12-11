@@ -11,7 +11,7 @@ struct PerpsStalePresentationTests {
 
     @Test func marketPricesRetainTheirTextAndClearTheirStaleAppearanceOnReuse() {
         let cell = MarketRowCell(frame: CGRect(x: 0, y: 0, width: 370, height: 60))
-        var item = MarketItemDisplayData(id: "btc", token: .TONCOIN, price: "$100", change: "−2%", isPositive: false, isStale: true)
+        var item = MarketItemDisplayData(id: "btc", token: .TONCOIN, price: "$100", change: .init("−2%", tone: .negative), isStale: true)
         cell.configure(item, showsChevron: false)
         cell.layoutIfNeeded()
         let shines = descendants(cell).compactMap { $0 as? TradeShineView }
@@ -28,7 +28,7 @@ struct PerpsStalePresentationTests {
     @Test func fullMarketListRefreshesItsExistingRowsAndSelectionWithoutResettingScroll() async throws {
         try await withDependencies { $0.context = .live } operation: {
             var tokens = (0..<25).map { index in
-                MarketItemDisplayData(id: "market-\(index)", token: .TONCOIN, price: "$100", change: "1%", isPositive: true, isStale: true)
+                MarketItemDisplayData(id: "market-\(index)", token: .TONCOIN, price: "$100", change: .init("1%", tone: .positive), isStale: true)
             }
             var selected: MarketItemDisplayData?
             var visibility: [Bool] = []

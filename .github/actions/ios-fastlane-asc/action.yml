@@ -10,7 +10,7 @@ inputs:
     description: secrets.IOS_AUTH_KEY_BASE64
     default: ''
   gram-auth-key-base64:
-    description: secrets.IOS_GRAM_AUTH_KEY_BASE64, preferred for Gram when set
+    description: secrets.IOS_GRAM_AUTH_KEY_BASE64, preferred for Gram Wallet when set
     default: ''
   key-id:
     description: vars.IOS_AUTH_KEY_ID

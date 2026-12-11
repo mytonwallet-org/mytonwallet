@@ -94,6 +94,12 @@ public struct ApiAgentV2DigestHeadline: Codable, Equatable, Hashable, Sendable {
     public let headline: String
     /// The news item's picture, as the feed shows it
     public let imageUrl: String?
+
+    public init(eventId: Int, headline: String, imageUrl: String? = nil) {
+        self.eventId = eventId
+        self.headline = headline
+        self.imageUrl = imageUrl
+    }
 }
 
 public struct ApiAgentV2NewsFeedDigest: Codable, Equatable, Hashable, Sendable {
@@ -1370,6 +1376,16 @@ public struct ApiAgentV2HostSavedAddress: Codable, Equatable, Sendable {
     }
 }
 
+public struct ApiAgentV2FuturesTrade: Decodable, Sendable {
+    public enum Kind: String, Decodable, Sendable { case open, edit, close }
+    public let kind: Kind
+    public let accountId: String
+    public let assetId: String
+    public let side: ApiPerpsPositionSide?
+    public let collateralUsdc: String?
+    public let leverage: Int?
+}
+
 public struct ApiAgentV2HostUiCapabilities: Codable, Equatable, Sendable {
     public let supportedActions: [String]
     public let supportsFollowups: Bool
@@ -1377,6 +1393,7 @@ public struct ApiAgentV2HostUiCapabilities: Codable, Equatable, Sendable {
     public let supportsWalletDirectory: Bool
     public let supportsMessageEdit: Bool
     public let supportsRegenerate: Bool
+    public let supportsFuturesOpenLink: Bool?
     public let supportsSendRecipientWithoutAsset: Bool?
     /// The host shows live support in the chat, so the SDK tells the Agent it can hand the chat over to support
     public let supportsSupportHandoff: Bool?
@@ -1390,6 +1407,7 @@ public struct ApiAgentV2HostUiCapabilities: Codable, Equatable, Sendable {
         supportsWalletDirectory: Bool,
         supportsMessageEdit: Bool,
         supportsRegenerate: Bool,
+        supportsFuturesOpenLink: Bool? = nil,
         supportsSendRecipientWithoutAsset: Bool? = nil,
         supportsSupportHandoff: Bool? = nil,
         supportsSupportAttachments: Bool? = nil
@@ -1400,6 +1418,7 @@ public struct ApiAgentV2HostUiCapabilities: Codable, Equatable, Sendable {
         self.supportsWalletDirectory = supportsWalletDirectory
         self.supportsMessageEdit = supportsMessageEdit
         self.supportsRegenerate = supportsRegenerate
+        self.supportsFuturesOpenLink = supportsFuturesOpenLink
         self.supportsSendRecipientWithoutAsset = supportsSendRecipientWithoutAsset
         self.supportsSupportHandoff = supportsSupportHandoff
         self.supportsSupportAttachments = supportsSupportAttachments

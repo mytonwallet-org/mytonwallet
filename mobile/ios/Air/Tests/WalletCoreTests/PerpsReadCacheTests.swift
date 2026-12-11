@@ -17,7 +17,7 @@ struct PerpsReadCacheTests {
         var client = client()
         client.marketSnapshot = { try self.market() }
         client.positions = { _ in snapshot }
-        client.history = { _ in history }
+        client.history = { _, _ in history }
         let original = store(client: client, directory: directory)
         await original.refresh(accountId: "a")
         let restored = store(client: offlineClient(), directory: directory)
@@ -43,7 +43,7 @@ struct PerpsReadCacheTests {
         var client = client()
         client.marketSnapshot = { try self.market() }
         client.positions = { _ in self.account(positions: [try self.position()]) }
-        client.history = { _ in try self.history() }
+        client.history = { _, _ in try self.history() }
         client.candles = { _, _ in [[1, 60_000], [2, 61_000]] }
         let value = PerpsStore(client: client, cacheDirectory: directory.appending(component: "perps"),
                                currentAccountId: { nil }, load: { [] }, save: { _ in },
@@ -109,7 +109,7 @@ struct PerpsReadCacheTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         var client = client()
         client.positions = { _ in self.account() }
-        client.history = { _ in .init(fills: []) }
+        client.history = { _, _ in .init(fills: []) }
         let confirmed = store(client: client, directory: directory)
         await confirmed.refresh(accountId: "a")
         let restored = store(client: self.client(), directory: directory)
@@ -126,7 +126,7 @@ struct PerpsReadCacheTests {
         var response = ApiPerpsActivityHistory(fills: [], hasActivity: true)
         var client = client()
         client.positions = { _ in self.account() }
-        client.history = { _ in response }
+        client.history = { _, _ in response }
         let original = store(client: client, directory: directory)
         await original.refresh(accountId: "a")
         #expect(original.fills["a"]?.isEmpty == true)
@@ -158,7 +158,7 @@ struct PerpsReadCacheTests {
         var historyFails = false
         var client = client()
         client.positions = { _ in response }
-        client.history = { _ in
+        client.history = { _, _ in
             if historyFails { throw PerpsError.invalidResponse }
             return .init(fills: [])
         }
@@ -220,7 +220,7 @@ struct PerpsReadCacheTests {
         var client = client()
         client.marketSnapshot = { try self.market() }
         client.positions = { _ in snapshot }
-        client.history = { _ in .init(fills: []) }
+        client.history = { _, _ in .init(fills: []) }
         client.candles = { _, _ in [[1, 60_000]] }
         let value = store(client: client, directory: directory)
         await value.refresh(accountId: "a")
@@ -250,7 +250,7 @@ struct PerpsReadCacheTests {
         var client = client()
         client.marketSnapshot = { try self.market() }
         client.positions = { _ in self.account() }
-        client.history = { _ in .init(fills: []) }
+        client.history = { _, _ in .init(fills: []) }
         let original = store(client: client, directory: directory)
         await original.refresh(accountId: "a")
         let operation = ApiPerpsOperation(id: "pending", accountId: "a", assetId: btc, kind: "increase", createdAt: 1)
@@ -312,7 +312,7 @@ struct PerpsReadCacheTests {
         }
         var client = client()
         client.positions = { _ in self.account(unavailableDexs: ["xyz"]) }
-        client.history = { _ in history }
+        client.history = { _, _ in history }
         let value = store(client: client, directory: directory)
         await value.refresh(accountId: "a")
         #expect(value.fills["a"]?.count == PerpsCachedAccount.historyLimit + 1)
@@ -329,7 +329,7 @@ struct PerpsReadCacheTests {
         var response = complete
         var client = client()
         client.positions = { _ in response }
-        client.history = { _ in .init(fills: []) }
+        client.history = { _, _ in .init(fills: []) }
         let value = store(client: client)
         await value.refresh(accountId: "a")
         response = account(equity: "0", unavailableDexs: [""])
@@ -351,7 +351,7 @@ struct PerpsReadCacheTests {
         var historyResponse: CheckedContinuation<ApiPerpsActivityHistory, Error>?
         var client = client()
         client.positions = { _ in self.account() }
-        client.history = { _ in try await withCheckedThrowingContinuation { historyResponse = $0 } }
+        client.history = { _, _ in try await withCheckedThrowingContinuation { historyResponse = $0 } }
         let value = store(client: client)
         let refresh = Task { await value.refresh(accountId: "a") }
         while historyResponse == nil || value.snapshots["a"] == nil { await Task.yield() }
@@ -424,7 +424,7 @@ struct PerpsReadCacheTests {
             if complete { return self.account() }
             return try await withCheckedThrowingContinuation { response = $0 }
         }
-        client.history = { _ in
+        client.history = { _, _ in
             guard complete else { throw PerpsError.invalidResponse }
             return history
         }
@@ -562,7 +562,7 @@ struct PerpsReadCacheTests {
             positionReads.append(accountId)
             return self.account(at: longAgo)
         }
-        client.history = { _ in .init(fills: []) }
+        client.history = { _, _ in .init(fills: []) }
         let value = store(client: client, current: current)
         push(account(at: longAgo), to: value, accountId: "a")
         #expect(!value.isSnapshotStale(accountId: "a"))
@@ -810,7 +810,7 @@ struct PerpsReadCacheTests {
         client.supported = { true }
         client.marketSnapshot = { throw PerpsError.invalidResponse }
         client.positions = { _ in throw PerpsError.invalidResponse }
-        client.history = { _ in throw PerpsError.invalidResponse }
+        client.history = { _, _ in throw PerpsError.invalidResponse }
         client.receiptDetails = { _ in .init() }
         return client
     }
@@ -821,7 +821,7 @@ struct PerpsReadCacheTests {
         client.supported = { true }
         client.marketSnapshot = { Issue.record("Restored data must not read the catalogue"); throw PerpsError.invalidResponse }
         client.positions = { _ in Issue.record("Restored data must not read positions"); throw PerpsError.invalidResponse }
-        client.history = { _ in Issue.record("Restored data must not read Activity"); throw PerpsError.invalidResponse }
+        client.history = { _, _ in Issue.record("Restored data must not read Activity"); throw PerpsError.invalidResponse }
         client.candles = { _, _ in throw PerpsError.invalidResponse }
         client.receiptDetails = { _ in .init() }
         return client

@@ -39,7 +39,9 @@ import type {
   ApiWalletWithVersionInfo,
 } from './misc';
 import type { ApiOperation } from './operations';
-import type { ApiPerpsExecutePositionResult, ApiPerpsGetAssetsResult } from './perps';
+import type {
+  ApiPerpsAssetId, ApiPerpsExecutePositionResult, ApiPerpsGetAssetsResult, ApiPerpsLivePrice,
+} from './perps';
 import type { ApiPerpsAccountSnapshot, ApiPerpsOperation } from './perpsTrading';
 import type { ApiMfaRecoveryState, ApiTonWallet } from './storage';
 import type { ApiCheckTransactionDraftResult } from './transfer';
@@ -59,6 +61,20 @@ export type ApiUpdateInitialActivities = {
   mainHistoryHasMore?: boolean;
   /** The dictionary may contain not all tokens of the given chain */
   byTokenId: Record<string, ApiActivity[]>;
+};
+
+/** Backend-transport account snapshot: one already-merged main-history page for all wallets. */
+export type ApiUpdateInitialAccountActivities = {
+  type: 'initialAccountActivities';
+  accountId: string;
+  activities: ApiActivity[];
+  hasMore: boolean;
+  /**
+   * The chains the page covers, given when it lacks some chains of the account: those the transport does not serve,
+   * which the wallet reads itself, and those the snapshot failed for, which the next one brings. The others report as
+   * chains do (`initialActivities`), and the page and its `hasMore` concern these chains alone.
+   */
+  chains?: ApiChain[];
 };
 
 export type ApiUpdateNewActivities = {
@@ -497,6 +513,8 @@ export type ApiUpdateConfig = {
   agentSupportEntryPoints?: ApiAgentSupportEntryPoint[];
   allowedOnOffRampCurrencies?: string[];
   restrictedFeatures?: string[];
+  /** Whether the backend config turns the backend transport on; `false` for a config that does not say */
+  isTransportEnabled?: boolean;
 };
 
 export type ApiUpdateWalletVersions = {
@@ -587,6 +605,15 @@ export type ApiUpdatePerpsAssets = {
   fetchedAt: number;
 };
 
+/**
+ * Live prices of the markets whose price changed, while `perpsWatchPrices` is on. The first update has every market.
+ * Market snapshots read during the watch already have these prices.
+ */
+export type ApiUpdatePerpsPrices = {
+  type: 'updatePerpsPrices';
+  prices: Record<ApiPerpsAssetId, ApiPerpsLivePrice>;
+};
+
 /** Every recorded operation of the account, after any of them changes */
 export type ApiUpdateOperations = {
   type: 'updateOperations';
@@ -599,6 +626,7 @@ export type ApiUpdate =
   | ApiUpdateAgentV2
   | ApiUpdateBalances
   | ApiUpdateInitialActivities
+  | ApiUpdateInitialAccountActivities
   | ApiUpdateNewActivities
   | ApiUpdateNewLocalActivities
   | ApiUpdateTokens
@@ -642,6 +670,7 @@ export type ApiUpdate =
   | ApiUpdatePositionClosed
   | ApiUpdateWalletWithdraw
   | ApiUpdatePerpsAssets
+  | ApiUpdatePerpsPrices
   | ApiUpdateOperations
   | ApiUpdatePerpsPositions
   | ApiUpdatePerpsPositionsUnavailable

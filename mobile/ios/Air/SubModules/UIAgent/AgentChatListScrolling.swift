@@ -131,9 +131,11 @@ extension AgentChatListScrolling {
     }
 
     func revealLastItemSettlingRowHeights() {
-        // The top stays where it is whatever heights the rows under it take
+        // The top stays where it is whatever heights the rows under it take. A list the finger holds, or pulled past
+        // its top, keeps the pull for UIKit to spring back from, rather than jumping back at once.
         guard !isLatestRowAtTop else {
             collectionView.layoutIfNeeded()
+            guard !collectionView.isTracking, collectionView.contentOffset.y >= topContentOffsetY - 0.5 else { return }
             scrollToTopRow(animated: false)
             return
         }

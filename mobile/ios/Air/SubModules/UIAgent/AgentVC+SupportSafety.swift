@@ -14,9 +14,9 @@ extension AgentVC {
     /// way, and pictures or videos, which may show a phrase. A check that fails sends nothing, as the key it may have
     /// missed would go unwarned, and leaves the draft for Send to check again.
     func confirmSupportMessage(text: String?, then send: @escaping @MainActor () -> Void) {
-        guard supportMessageCheck == nil else { return }
+        guard supportMessageCheck == nil, let model = model as? AgentV2Model else { return }
         supportMessageCheck = Task { [weak self] in
-            let secrets = await Self.findSecrets(in: text)
+            let secrets = await model.findSecrets(in: text)
             guard let self else { return }
             supportMessageCheck = nil
             guard let secrets else {
@@ -75,26 +75,6 @@ extension AgentVC {
               !userDefaults.bool(forKey: SUPPORT_SAFETY_NOTICE_SHOWN_KEY) else { return }
         userDefaults.set(true, forKey: SUPPORT_SAFETY_NOTICE_SHOWN_KEY)
         model.placeSupportSafetyNotice(text: lang("$agent_support_safety_notice"))
-    }
-
-    /// Whether the text holds a recovery phrase and a private key, as the SDK finds them; nil when it can't tell
-    static func findSecrets(
-        in text: String?,
-        hasSecretPhrase: @escaping @Sendable (String) async throws -> Bool = {
-            try await Api.getHasAgentV2SecretPhrase($0)
-        },
-        hasPrivateKey: @escaping @Sendable (String) async throws -> Bool = {
-            try await Api.getHasAgentV2PrivateKey($0)
-        }
-    ) async -> (hasSecretPhrase: Bool, hasPrivateKey: Bool)? {
-        guard let text = BaseAgentModel.normalizedText(from: text) else { return (false, false) }
-        async let isSecretPhraseFound = hasSecretPhrase(text)
-        async let isPrivateKeyFound = hasPrivateKey(text)
-        do {
-            return try await (isSecretPhraseFound, isPrivateKeyFound)
-        } catch {
-            return nil
-        }
     }
 
     private func presentSupportMessageWarning(

@@ -50,9 +50,13 @@ describe('AgentV2WalletSession semantic capabilities', () => {
     expect(session.buildContext(WITH_CONSENT).capabilities.supportedActions).toEqual([]);
   });
 
-  it('resolves the prepared Futures link only in its session and selected eligible wallet', () => {
+  it.each(['classic', 'ios', 'android'] as const)('binds Futures links to the eligible wallet on %s', (platform) => {
     const session = new AgentV2WalletSession();
     const host = hostContext();
+    host.platform = platform;
+    host.client = platform === 'classic' ? 'web' : 'native';
+    session.update(host);
+    expect(session.buildContext(WITH_CONSENT).capabilities.features).not.toContain('futuresOpenLink');
     host.uiCapabilities.supportsFuturesOpenLink = true;
     session.update(host);
     const { capabilities, walletContext } = session.buildContext(WITH_CONSENT);
@@ -684,6 +688,32 @@ describe('AgentV2WalletSession semantic capabilities', () => {
     });
   });
 
+  it('opens a Futures link after a page reload only for the same wallet', async () => {
+    const host = hostContext();
+    host.uiCapabilities.supportsFuturesOpenLink = true;
+    // A storage of its own: a write a session of another case leaves pending must not replace the record it reloads
+    const persistence = createMemoryPersistence();
+    const original = await createAgentV2WalletSession({ persistence });
+    original.update(host);
+    const { sessionId, accountRefs } = original.snapshot();
+    const accountRef = accountRefs.get(host.activeAccountId!)!;
+    await original.flushPersistence();
+
+    const reopened = await createAgentV2WalletSession({ persistence });
+    reopened.update(host);
+    expect(reopened.resolveFuturesAccount(sessionId, accountRef)).toBe(host.activeAccountId);
+
+    const replacement = await createAgentV2WalletSession({ persistence });
+    const account = host.accounts[0];
+    const changed = { ...host, accounts: [{
+      ...account, addresses: { ...account.addresses, arbitrum: '0x2222222222222222222222222222222222222222' },
+    }] };
+    replacement.update(changed);
+    expect(replacement.resolveFuturesAccount(sessionId, accountRef)).toBeUndefined();
+    reopened.update(changed);
+    expect(reopened.resolveFuturesAccount(sessionId, accountRef)).toBeUndefined();
+  });
+
   it('resets only wallet protocol session state', async () => {
     const session = await createAgentV2WalletSession();
     const previousSessionId = session.snapshot().sessionId;
@@ -802,6 +832,23 @@ function featureCapabilities(
       filterCatalog: { version: 1, digest, requiresClientTimeZone: true },
     },
     problemReport: { status: 'available' },
+  };
+}
+
+function createMemoryPersistence(): AgentV2SessionStorage {
+  const values = new Map<string, string>();
+  return {
+    // `sessionStorage` answers a missing key with null, as this storage stands in for it
+    // eslint-disable-next-line no-null/no-null
+    getItem: (key) => Promise.resolve(values.get(key) ?? null),
+    setItem: (key, value) => {
+      values.set(key, value);
+      return Promise.resolve();
+    },
+    removeItem: (key) => {
+      values.delete(key);
+      return Promise.resolve();
+    },
   };
 }
 

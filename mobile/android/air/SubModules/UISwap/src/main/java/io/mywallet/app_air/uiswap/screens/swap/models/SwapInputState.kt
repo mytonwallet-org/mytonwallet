@@ -1,10 +1,8 @@
 package io.mywallet.app_air.uiswap.screens.swap.models
 
 import io.mywallet.app_air.uiswap.screens.swap.helpers.SwapHelpers
-import io.mywallet.app_air.walletcore.DEFAULT_SWAP_VERSION
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import io.mywallet.app_air.walletcore.moshi.IApiToken
-import io.mywallet.app_air.walletcore.stores.ConfigStore
 
 data class SwapInputState(
     val tokenToSend: IApiToken? = null,
@@ -26,22 +24,4 @@ data class SwapInputState(
 
     val canSwapByBuyAmount: Boolean
         get() = (tokenToSend?.mBlockchain ?: MBlockchain.ton).canSwapByBuyAmount
-
-    private val isSwapV3: Boolean
-        get() {
-            return (ConfigStore.swapVersion ?: DEFAULT_SWAP_VERSION) == 3
-        }
-
-    val shouldShowAllPairs: Boolean
-        get() {
-            return isSwapV3 && isSameChainSwap
-        }
-
-    val shouldShowAllPairsToBuy: Boolean
-        get() {
-            return isSwapV3 && (
-                tokenToSend?.mBlockchain
-                    ?: MBlockchain.ton
-                ).isOnchainSwapSupported
-        }
 }

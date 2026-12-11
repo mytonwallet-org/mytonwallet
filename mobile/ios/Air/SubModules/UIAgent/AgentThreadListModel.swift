@@ -2,6 +2,63 @@ import Foundation
 import WalletContext
 import WalletCore
 
+/// The server's limit for a chat's title, in characters as it counts them (`char_length`), not in UTF-16 units
+enum AgentChatTitleLimit {
+    static let maximumLength = 80
+    /// The title's count of characters shows once this few are left
+    static let counterThreshold = 20
+
+    /// `title` cut at the limit, without splitting a character
+    static func limiting(_ title: String) -> String {
+        guard title.unicodeScalars.count > maximumLength else { return title }
+        var scalars = String.UnicodeScalarView()
+        scalars.append(contentsOf: title.unicodeScalars.prefix(maximumLength))
+        return String(scalars)
+    }
+
+    /// What of `replacement` fits in place of `range` of `title`: its start, within the characters the rest of the title
+    /// leaves
+    static func fitting(_ replacement: String, replacing range: NSRange, in title: String) -> String {
+        guard let range = Range(range, in: title) else { return "" }
+        let room = maximumLength - title.unicodeScalars.count + title[range].unicodeScalars.count
+        guard replacement.unicodeScalars.count > room else { return replacement }
+        var scalars = String.UnicodeScalarView()
+        scalars.append(contentsOf: replacement.unicodeScalars.prefix(max(0, room)))
+        return String(scalars)
+    }
+
+    /// `title` as an edit of `previous` left it, cut at the limit from the end of what the edit put in, so the title
+    /// around the edit stays whole wherever the caret is. Also gives the UTF-16 offset where the kept part of the edit
+    /// ends; `nil` for a title within the limit.
+    static func limiting(_ title: String, editedFrom previous: String) -> (title: String, editEnd: Int)? {
+        let scalars = Array(title.unicodeScalars)
+        let excess = scalars.count - maximumLength
+        guard excess > 0 else { return nil }
+        let previousScalars = Array(previous.unicodeScalars)
+        let commonLength = min(previousScalars.count, scalars.count)
+        var prefixLength = 0
+        while prefixLength < commonLength, previousScalars[prefixLength] == scalars[prefixLength] {
+            prefixLength += 1
+        }
+        var suffixLength = 0
+        while suffixLength < commonLength - prefixLength,
+              previousScalars[previousScalars.count - 1 - suffixLength] == scalars[scalars.count - 1 - suffixLength] {
+            suffixLength += 1
+        }
+        let keptEnd = max(prefixLength, scalars.count - suffixLength - excess)
+        let head = String(String.UnicodeScalarView(scalars[..<keptEnd]))
+        let limited = limiting(head + String(String.UnicodeScalarView(scalars[(scalars.count - suffixLength)...])))
+        return (limited, min(head.utf16.count, limited.utf16.count))
+    }
+
+    /// "72/80" once the title is near the limit, otherwise `nil`
+    static func counterText(for title: String) -> String? {
+        let count = title.unicodeScalars.count
+        guard count > maximumLength - counterThreshold else { return nil }
+        return "\(count)/\(maximumLength)"
+    }
+}
+
 @MainActor
 protocol AgentThreadListClient: AnyObject {
     func listThreads(cursor: String?, limit: Int?, query: String?) async throws -> ApiAgentV2ThreadListResponse
@@ -284,7 +341,7 @@ final class AgentThreadListModel {
     }
 
     func rename(_ thread: ApiAgentV2ThreadSummary, title: String) async {
-        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = AgentChatTitleLimit.limiting(title.trimmingCharacters(in: .whitespacesAndNewlines))
         await update(thread, update: .init(title: title.isEmpty ? nil : title))
     }
 

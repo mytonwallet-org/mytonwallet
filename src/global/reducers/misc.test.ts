@@ -70,9 +70,9 @@ describe('updateTokens', () => {
   });
 
   it('replaces the token map but preserves existing prices for cache updates', () => {
-    const cached = makeToken('cached', 1);
+    const cached = { ...makeToken('cached', 0.98), priceUsdForTrade: 0.98 };
     const omitted = makeToken('omitted', 1);
-    const incoming = makeToken('cached', 2);
+    const incoming = { ...makeToken('cached', 0.999), priceUsdForTrade: 1 };
 
     const global = updateTokens(makeGlobal([cached, omitted]), { [incoming.tokenId]: incoming }, 'fromCache');
 

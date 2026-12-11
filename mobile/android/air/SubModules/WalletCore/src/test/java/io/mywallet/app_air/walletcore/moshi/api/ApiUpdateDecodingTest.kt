@@ -5,8 +5,11 @@ import com.squareup.moshi.Types
 import io.mywallet.app_air.walletcore.models.MAccount
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import io.mywallet.app_air.walletcore.moshi.ApiConnectionType
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsSide
+import io.mywallet.app_air.walletcore.moshi.MApiTransaction
 import io.mywallet.app_air.walletcore.moshi.MoshiBuilder
 import io.mywallet.app_air.walletcore.moshi.adapter.MfaRecoveryUpdate
+import io.mywallet.app_air.walletcore.stores.replaceChainBalances
 import java.math.BigInteger
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -229,12 +232,32 @@ class ApiUpdateDecodingTest {
     }
 
     @Test
-    fun domainDataDecodesMapsAndIgnoresNfts() {
-        val update = decode<ApiUpdate.ApiUpdateAccountDomainData>(
-            """{"accountId":"0-ton","expirationByAddress":{"EQ1":1700000000000},"linkedAddressByAddress":{"EQ1":"EQ9"},"nfts":{"EQ1":{"address":"EQ1","whatever":true}}}"""
+    fun balancesReplaceTheSetTheAccountHoldsOfTheirChain() {
+        val update = decode<ApiUpdate>(
+            """{"type":"updateBalances","accountId":"0-mainnet","chain":"ton","balances":{"ton:native":"bigint:5"}}"""
+        ) as ApiUpdate.ApiUpdateBalances
+        val held = mapOf(
+            "ton:native" to BigInteger.ONE,
+            "ton:EQsold" to BigInteger.TEN,
+            "tron:native" to BigInteger.TWO
         )
-        assertEquals(1700000000000L, update?.expirationByAddress?.get("EQ1"))
-        assertEquals("EQ9", update?.linkedAddressByAddress?.get("EQ1"))
+
+        assertEquals(MBlockchain.ton, update.chain)
+        // A token of the chain the set lacks is spent, and the other chains keep theirs
+        assertEquals(
+            mapOf("ton:native" to BigInteger.valueOf(5), "tron:native" to BigInteger.TWO),
+            replaceChainBalances(held, update.chain, update.balances.orEmpty())
+        )
+    }
+
+    @Test
+    fun domainDataDecodesMapsAndNfts() {
+        val update = decode<ApiUpdate>(
+            """{"type":"updateAccountDomainData","accountId":"0-ton","expirationByAddress":{"EQ1":1700000000000},"linkedAddressByAddress":{"EQ1":"EQ9"},"nfts":{"EQ1":{"chain":"ton","address":"EQ1","name":"wallet.ton","thumbnail":null,"image":null,"isOnSale":false,"metadata":{"fragmentUrl":""},"whatever":true}}}"""
+        ) as ApiUpdate.ApiUpdateAccountDomainData
+        assertEquals(1700000000000L, update.expirationByAddress?.get("EQ1"))
+        assertEquals("EQ9", update.linkedAddressByAddress?.get("EQ1"))
+        assertEquals("wallet.ton", update.nfts?.get("EQ1")?.name)
     }
 
     @Test
@@ -292,5 +315,110 @@ class ApiUpdateDecodingTest {
 
         assertEquals(true, enabled.isAgentSupportEnabled)
         assertEquals(false, disabled.isAgentSupportEnabled)
+    }
+
+    @Test
+    fun configDecodesTransportFlagThroughBridgeAdapter() {
+        val disabled = decode<ApiUpdate>(
+            """{"type":"updateConfig","isTransportEnabled":false}"""
+        ) as ApiUpdate.ApiUpdateConfig
+        val silent = decode<ApiUpdate>("""{"type":"updateConfig"}""") as ApiUpdate.ApiUpdateConfig
+
+        assertEquals(false, disabled.isTransportEnabled)
+        assertNull(silent.isTransportEnabled)
+    }
+
+    @Test
+    fun accountSnapshotCarriesFuturesRowAsTheSdkSentIt() {
+        val update = decode<ApiUpdate>(
+            """{"type":"initialAccountActivities","accountId":"0-mainnet","hasMore":true,""" +
+                """"activities":[$PERPS_ROW]}"""
+        ) as ApiUpdate.ApiUpdateInitialAccountActivities
+
+        assertEquals("0-mainnet", update.accountId)
+        assertEquals(true, update.hasMore)
+        val row = update.activities.single() as MApiTransaction.Perps
+        assertEquals("5f0c::backend-perps", row.id)
+        assertEquals(MApiPerpsSide.LONG, row.operation?.side)
+
+        // The row goes back to the SDK for reconciliation, which reads what it sent
+        val json = moshi.adapter(Any::class.java)
+
+        @Suppress("UNCHECKED_CAST")
+        val sent = json.fromJson(PERPS_ROW) as Map<String, Any?>
+
+        @Suppress("UNCHECKED_CAST")
+        val echoed = json.fromJson(
+            moshi.adapter(MApiTransaction.Perps::class.java).toJson(row)
+        ) as Map<String, Any?>
+        assertEquals(sent, echoed.filterKeys(sent::containsKey))
+    }
+
+    @Test
+    fun accountSnapshotNamesTheChainsItsPageCovers() {
+        val scoped = decode<ApiUpdate>(
+            """{"type":"initialAccountActivities","accountId":"0-testnet","hasMore":true,""" +
+                """"activities":[],"chains":["ton","tron"]}"""
+        ) as ApiUpdate.ApiUpdateInitialAccountActivities
+        val whole = decode<ApiUpdate>(
+            """{"type":"initialAccountActivities","accountId":"0-mainnet","hasMore":true,"activities":[]}"""
+        ) as ApiUpdate.ApiUpdateInitialAccountActivities
+
+        assertEquals(listOf(MBlockchain.ton, MBlockchain.tron), scoped.chains)
+        assertNull(whole.chains)
+    }
+
+    @Test
+    fun accountSnapshotLeavesOutAnActivityOfUnknownKind() {
+        val update = decode<ApiUpdate>(
+            """{"type":"initialAccountActivities","accountId":"0-mainnet","hasMore":false,""" +
+                """"activities":[{"kind":"futureKind","id":"future"},$PERPS_ROW]}"""
+        ) as ApiUpdate.ApiUpdateInitialAccountActivities
+
+        assertEquals(listOf("5f0c::backend-perps"), update.activities.map { it.id })
+    }
+
+    private companion object {
+        val PERPS_ROW = """
+            {
+                "kind": "perps",
+                "id": "5f0c::backend-perps",
+                "timestamp": 1765000000000,
+                "status": "pendingTrusted",
+                "direction": "deposit",
+                "stage": "deposited",
+                "source": "nearIntents",
+                "tokenId": "ethereum:native",
+                "amount": "0.05",
+                "hashes": ["0xorigin"],
+                "operation": {
+                    "kind": "open",
+                    "positionId": "p1",
+                    "assetId": "hyperliquid:hl:BTC",
+                    "side": "long",
+                    "leverage": 10,
+                    "orderId": 123,
+                    "realizedPnl": "-1.5"
+                },
+                "deposit": {
+                    "grossAmount": "150",
+                    "bridgeFee": "0",
+                    "creditedAmount": "150",
+                    "chain": "ethereum",
+                    "txHash": "0xorigin",
+                    "correlationId": "c1",
+                    "depositAddress": "0xdep",
+                    "depositMemo": "m"
+                },
+                "extra": {
+                    "reconciliation": {
+                        "operationId": "perps:5f0c",
+                        "sourceActionIds": ["5f0c::backend-perps", "0xorigin"],
+                        "hiddenSourceActionIds": ["0xorigin"],
+                        "reason": "perps-transfer"
+                    }
+                }
+            }
+        """.trimIndent()
     }
 }

@@ -451,10 +451,20 @@ enum AgentMessageTextRenderer {
         return result
     }
 
+    /// `text`, still arriving, as its line renders while it arrives: without the markers at its end, which may still
+    /// open or close a run, and with the code, bold or italics it opens closed
+    nonisolated static func closingArrivingMarkers(in text: String) -> String {
+        let arrivedText = droppingTrailingMarkers(from: text)
+        return closingOpenMarker("`", in: arrivedText, pattern: AgentMessageTextRendererMetrics.codeSpanPattern)
+            ?? closingOpenMarker("**", in: arrivedText, pattern: AgentMessageTextRendererMetrics.boldPattern)
+            ?? closingOpenMarker("*", in: arrivedText, pattern: AgentMessageTextRendererMetrics.italicPattern)
+            ?? arrivedText
+    }
+
     /// Markers at the end of an arriving line may still open or close a run, so they wait for the next characters
     /// `text` without the markers at its end, and the spaces after them, which wait for the text they open: asterisks
     /// and backticks, and underscores that open a word
-    private static func droppingTrailingMarkers(from text: String) -> String {
+    private nonisolated static func droppingTrailingMarkers(from text: String) -> String {
         var core = Substring(text)
         while core.last?.isWhitespace == true {
             core.removeLast()
@@ -474,7 +484,7 @@ enum AgentMessageTextRenderer {
     }
 
     /// `text` followed by `marker`, when that closes a run that `text` opens with a non-space character after its marker
-    private static func closingOpenMarker(_ marker: String, in text: String, pattern: String) -> String? {
+    private nonisolated static func closingOpenMarker(_ marker: String, in text: String, pattern: String) -> String? {
         let closedText = text + marker
         let length = (closedText as NSString).length
         guard let expression = try? NSRegularExpression(pattern: pattern),

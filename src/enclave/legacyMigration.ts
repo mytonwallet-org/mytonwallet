@@ -17,13 +17,15 @@ export async function migrateFromLegacy(
   password: string,
   isLongSession: boolean = false,
   usageCount?: number,
+  /** The password was released from a platform store after a biometric check, so it is not counted as a guess */
+  isPasswordFromStore = false,
 ): Promise<MigrationOutcome> {
   return migrateToEnclave(legacyAccounts, password, isLongSession, {
     setupAuth,
     authorize: authorizeOrThrow,
     isAuthProvisioned,
     importSecret,
-  }, usageCount);
+  }, usageCount, isPasswordFromStore);
 }
 
 /**

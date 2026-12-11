@@ -13,7 +13,7 @@ export const getTronClient = withCache((network: ApiNetwork) => {
   });
 });
 
-export const getChainParameters = withCacheAsync(fetchChainParameters);
+export const getChainParameters = withCacheAsync(fetchChainParameters, 'always');
 
 export async function fetchChainParameters(network: ApiNetwork, signal?: AbortSignal) {
   const chainParameters = await raceWithAbortSignal(

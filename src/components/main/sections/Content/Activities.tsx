@@ -11,35 +11,40 @@ import type {
   ApiChain,
   ApiCurrencyRates,
   ApiNft,
+  ApiPerpsMarketAsset,
   ApiStakingState,
   ApiSwapAsset,
   ApiTokenWithPrice,
 } from '../../../../api/types';
+import type { ActivityOperationStatuses } from '../../../../global/selectors';
 import type {
-  Account, LoadMoreDirection, SavedAddress, Theme,
+  Account, LoadMoreDirection, PerpsCurrency, SavedAddress, Theme,
 } from '../../../../global/types';
 import { ContentTab } from '../../../../global/types';
 
 import { ANIMATED_STICKER_BIG_SIZE_PX } from '../../../../config';
 import { forceMeasure } from '../../../../lib/fasterdom/stricterdom';
-import { getIsTinyOrScamTransaction } from '../../../../global/helpers';
+import { filterActivityIds } from '../../../../global/helpers';
 import {
+  getActivityOperationStatus,
   selectAccount,
   selectAccounts,
   selectAccountStakingStatesByPool,
   selectActivityHistoryIds,
+  selectActivityOperationStatuses,
   selectCurrentAccountId,
   selectCurrentAccountSettings,
   selectCurrentAccountState,
   selectHasActivityHistoryError,
+  selectIsFuturesDisabled,
   selectIsHistoryEndReached,
+  selectPerpsCurrency,
+  selectPerpsMarketAssetsById,
 } from '../../../../global/selectors';
-import { getIsHiddenNftActivity } from '../../../../util/activities';
 import buildClassName from '../../../../util/buildClassName';
 import { formatHumanDay, getDayStartAt } from '../../../../util/dateFormat';
 import generateUniqueId from '../../../../util/generateUniqueId';
 import { isKeyCountGreater } from '../../../../util/isEmptyObject';
-import { getIsTransactionWithPoisoning } from '../../../../util/poisoningHash';
 import { REM } from '../../../../util/windowEnvironment';
 import { getUiAddon } from '../../../../addons';
 import { ANIMATED_STICKERS_PATHS } from '../../../ui/helpers/animatedAssets';
@@ -88,6 +93,8 @@ type StateProps = {
   allActivityIds?: string[];
   tokensByTokenId: Record<string, ApiTokenWithPrice>;
   swapTokensByTokenId?: Record<string, ApiSwapAsset>;
+  perpsAssetsById?: Record<string, ApiPerpsMarketAsset>;
+  perpsCurrency: PerpsCurrency;
   currentActivityId?: string;
   activityIdReplacements?: Record<string, string>;
   savedAddresses?: SavedAddress[];
@@ -99,7 +106,9 @@ type StateProps = {
   currencyRates: ApiCurrencyRates;
   isSensitiveDataHidden?: true;
   isFuturesEnabled?: boolean;
+  isFuturesDisabled: boolean;
   addonTransferData?: unknown;
+  operationStatuses?: ActivityOperationStatuses;
   stakingStateByPool: Record<string, ApiStakingState>;
   nftsByAddress?: Record<string, ApiNft>;
   blacklistedNftAddresses?: string[];
@@ -142,6 +151,8 @@ function Activities({
   allActivityIds,
   tokensByTokenId,
   swapTokensByTokenId,
+  perpsAssetsById,
+  perpsCurrency,
   areTinyTransfersHidden,
   areUnverifiedNftsHidden,
   currentActivityId,
@@ -155,7 +166,9 @@ function Activities({
   currencyRates,
   isSensitiveDataHidden,
   isFuturesEnabled,
+  isFuturesDisabled,
   addonTransferData,
+  operationStatuses,
   stakingStateByPool,
   nftsByAddress,
   blacklistedNftAddresses,
@@ -189,6 +202,7 @@ function Activities({
       blacklistedNftAddresses,
       whitelistedNftAddresses,
       areUnverifiedNftsHidden,
+      isFuturesDisabled,
     );
 
     if (!activityIds.length && !isHistoryEndReached) {
@@ -199,7 +213,7 @@ function Activities({
     return addDatesToActivityIds(activityIds.slice(0, limit), byId);
   }, [
     areTinyTransfersHidden, byId, alwaysShownItemIds, allActivityIds, tokenId, tokensByTokenId, isHistoryEndReached,
-    blacklistedNftAddresses, whitelistedNftAddresses, areUnverifiedNftsHidden, limit,
+    blacklistedNftAddresses, whitelistedNftAddresses, areUnverifiedNftsHidden, limit, isFuturesDisabled,
   ]);
 
   const firstListItemId = listItemIds?.[0];
@@ -386,8 +400,11 @@ function Activities({
             isActive={isActivityActive}
             tokensByTokenId={tokensByTokenId}
             swapTokensByTokenId={swapTokensByTokenId}
+            perpsAssetsById={perpsAssetsById}
+            perpsCurrency={perpsCurrency}
             isFuturesEnabled={isFuturesEnabled}
             addonTransferData={addonTransferData}
+            operationStatus={operationStatuses && getActivityOperationStatus(activity, operationStatuses)}
             appTheme={appTheme}
             isSensitiveDataHidden={isSensitiveDataHidden}
             nftsByAddress={nftsByAddress}
@@ -514,6 +531,8 @@ export default memo(
         allActivityIds,
         tokensByTokenId: global.tokenInfo.byTokenId,
         swapTokensByTokenId: global.swapTokenInfo?.byTokenId,
+        perpsAssetsById: selectPerpsMarketAssetsById(global),
+        perpsCurrency: selectPerpsCurrency(global),
         areTinyTransfersHidden: global.settings.areTinyTransfersHidden,
         areUnverifiedNftsHidden: global.settings.areUnverifiedNftsHidden,
         savedAddresses: accountState?.savedAddresses,
@@ -527,7 +546,9 @@ export default memo(
         currencyRates: global.currencyRates,
         stakingStateByPool,
         isFuturesEnabled: global.isFuturesEnabled,
+        isFuturesDisabled: selectIsFuturesDisabled(global),
         addonTransferData: getUiAddon()?.activity?.selectTransferData(global),
+        operationStatuses: selectActivityOperationStatuses(global),
         isSensitiveDataHidden: global.settings.isSensitiveDataHidden,
         nftsByAddress: byAddress,
         blacklistedNftAddresses: accountState?.blacklistedNftAddresses,
@@ -547,42 +568,6 @@ export default memo(
     },
   )(Activities),
 );
-
-function filterActivityIds(
-  allActivityIds: readonly string[],
-  byId: Record<string, ApiActivity>,
-  tokenId: string | undefined,
-  tokensByTokenId: Record<string, ApiTokenWithPrice>,
-  areTinyTransfersHidden?: boolean,
-  alwaysShownItemIds?: string[],
-  blacklistedNftAddresses?: string[],
-  whitelistedNftAddresses?: string[],
-  areUnverifiedNftsHidden?: boolean,
-) {
-  return allActivityIds.filter((id) => {
-    const activity = byId?.[id];
-    if (!activity) return false;
-
-    if (activity?.shouldHide) return false;
-
-    if (activity?.kind === 'swap') {
-      return !tokenId || activity.from === tokenId || activity.to === tokenId;
-    } else {
-      return activity?.tokenId
-        && (!tokenId || activity.tokenId === tokenId)
-        && (
-          !areTinyTransfersHidden
-          || (tokenId && tokensByTokenId[activity.tokenId]?.priceUsd === 0)
-          || !getIsTinyOrScamTransaction(activity, tokensByTokenId[activity.tokenId])
-          || alwaysShownItemIds?.includes(activity.tokenId)
-        )
-        && !getIsHiddenNftActivity(
-          activity, blacklistedNftAddresses, whitelistedNftAddresses, areUnverifiedNftsHidden,
-        )
-        && !getIsTransactionWithPoisoning(activity);
-    }
-  });
-}
 
 function addDatesToActivityIds(activityIds: readonly string[], byId: Record<string, ApiActivity> = {}) {
   let lastActivityDayStart = Infinity;

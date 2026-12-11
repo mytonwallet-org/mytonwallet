@@ -1,0 +1,34 @@
+@use "../../styles/mixins";
+
+// A row of News that lights under the pointer, or under the finger on a phone, as far as `$inset-inline` past its
+// sides: a post of the feed or a digest's headline
+
+@mixin light($inset-inline, $radius: 0) {
+  isolation: isolate;
+  position: relative;
+
+  &::before {
+    content: "";
+
+    position: absolute;
+    z-index: -1;
+    inset-block: 0;
+    inset-inline: $inset-inline;
+
+    border-radius: $radius;
+
+    @include mixins.transition("background-color 150ms");
+  }
+
+  @include mixins.is-not-mobile() {
+    &:hover::before {
+      background-color: var(--color-interactive-item-hover);
+    }
+  }
+
+  @include mixins.is-mobile() {
+    &:active::before {
+      background-color: var(--color-interactive-drop-down-menu-active);
+    }
+  }
+}

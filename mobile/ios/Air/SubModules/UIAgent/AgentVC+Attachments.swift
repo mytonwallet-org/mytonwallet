@@ -141,7 +141,21 @@ extension AgentVC: PHPickerViewControllerDelegate {
             // The tile drew again with the new links
             let freshImageView = getAttachmentImageView(messageID: message.id, attachmentID: attachment.id)
             let freshMedia = freshAttachments?.filter(\.opensInViewer)
-            presentMedia(freshMedia ?? media, at: attachment.id, of: message.id, from: freshImageView ?? imageView)
+            presentMedia(freshMedia ?? media, at: attachment.id, from: freshImageView ?? imageView) { [weak self] id in
+                self?.getAttachmentImageView(messageID: message.id, attachmentID: id)
+            }
+        }
+    }
+
+    /// A picture or a video the next message takes opens in the media viewer from its thumbnail, with the other ones
+    /// it takes. While the field records, as on Android, a tap opens nothing.
+    func openPendingAttachment(id: String) {
+        guard dictationController.state.phase == .idle,
+              let imageView = composerView.getPendingAttachmentImageView(id: id) else { return }
+        let media = pendingSupportAttachments.map(\.displayAttachment).filter(\.opensInViewer)
+        view.endEditing(true)
+        presentMedia(media, at: id, from: imageView) { [weak self] id in
+            self?.composerView.getPendingAttachmentImageView(id: id)
         }
     }
 
@@ -248,28 +262,34 @@ extension AgentVC: PHPickerViewControllerDelegate {
         return fileURL
     }
 
+    /// Opens `media` in the viewer at `attachmentID` from `imageView`; `source` gives the picture on the screen that
+    /// shows the attachment of an id, which the viewer closes into
     private func presentMedia(
         _ media: [AgentSupportAttachment],
         at attachmentID: String,
-        of messageID: AgentItemID,
-        from imageView: UIImageView
+        from imageView: UIImageView,
+        source: @escaping (String) -> UIImageView?
     ) {
         guard let window = view.window, let index = media.firstIndex(where: { $0.id == attachmentID }) else { return }
         let viewer = MediaViewer.present(
             pictures: media.map { item in
                 let isVideo = item.kind == .video
+                let imageURL = isVideo ? item.posterURL : item.url
+                // A picture on the device opens whole: the thumbnails made of it are only as large as their tiles
+                let fileImage = imageURL.flatMap { $0.isFileURL ? UIImage(contentsOfFile: $0.path) : nil }
+                let shownImage = item.id == attachmentID ? imageView.image : AgentSupportMediaCache.getImage(for: item)
                 return MediaViewer.Picture(
-                    url: isVideo ? item.posterURL : item.url,
-                    image: item.id == attachmentID ? imageView.image : AgentSupportMediaCache.getImage(for: item),
+                    url: imageURL,
+                    image: fileImage ?? shownImage,
                     title: lang(isVideo ? "$agent_support_video" : "Picture"),
                     videoURL: isVideo ? item.url : nil
                 )
             },
             index: index,
             in: window
-        ) { [weak self] index in
+        ) { index in
             guard media.indices.contains(index) else { return nil }
-            return self?.getAttachmentImageView(messageID: messageID, attachmentID: media[index].id)
+            return source(media[index].id)
         }
         viewer?.onVideoFailure = {
             AppActions.showToast(message: lang("$agent_support_video_failed"))

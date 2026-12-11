@@ -87,11 +87,3 @@ export const PERPS_CCTP_EXTENSION_ADDRESS = '0xA95d9c1F655341597C94393fDdc30cf3c
 export const PERPS_HYPERCORE_BRIDGE_RELAYER = '0x8dF10E315A7a9B1A613df4D7791411B89E47f45F';
 
 export const PERPS_CCTP_DEPOSIT_CHAIN = 'arbitrum' as const;
-
-export function getPerpsCctpCreditedAmountUsdc(grossDepositAmountUsdc: number | string): number {
-  const amount = Number(grossDepositAmountUsdc);
-  if (!Number.isFinite(amount)) {
-    throw new Error('Invalid deposit amount');
-  }
-  return amount - PERPS_CCTP_FORWARD_FEE_USDC;
-}

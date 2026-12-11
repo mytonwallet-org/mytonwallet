@@ -3,6 +3,7 @@ package io.mywallet.app_air.uiagent.viewControllers.news
 import android.annotation.SuppressLint
 import android.content.Context
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.FrameLayout
@@ -38,11 +39,22 @@ internal class AgentNewsDiscussionColumn(context: Context, window: WWindow) :
     val navigation = WNavigationController(window)
     private val separator = View(context)
 
+    /**
+     * The column's leading edge over its hairline, a drag of which resizes the column and the feed
+     * beside it, as an iPad's sidebar is resized
+     */
+    private val resizeHandle = View(context)
+    private var resizeStartX = 0f
+    private var resizeStartWidth = 0
+
     // The close buttons the column put on its discussions' bars
     private val closeButtons = mutableMapOf<WViewController, WImageButton>()
 
     /** The close button's tap, which closes the column */
     var onClose: (() -> Unit)? = null
+
+    /** A drag of the column's edge, with the width it proposes for the column */
+    var onResize: ((Int) -> Unit)? = null
 
     init {
         id = generateViewId()
@@ -52,7 +64,30 @@ internal class AgentNewsDiscussionColumn(context: Context, window: WWindow) :
             LayoutParams(max(1, resources.displayMetrics.density.roundToInt() / 2), MATCH_PARENT)
                 .apply { gravity = Gravity.START }
         )
+        addView(
+            resizeHandle,
+            LayoutParams(RESIZE_HANDLE_WIDTH.dp, MATCH_PARENT).apply { gravity = Gravity.START }
+        )
+        resizeHandle.setOnTouchListener { handle, event -> handleResizeTouch(handle, event) }
         updateTheme()
+    }
+
+    // The column stands at the feed's end, which a right-to-left layout puts on the left
+    @SuppressLint("ClickableViewAccessibility")
+    private fun handleResizeTouch(handle: View, event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                handle.parent.requestDisallowInterceptTouchEvent(true)
+                resizeStartX = event.rawX
+                resizeStartWidth = width
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                val travel = (event.rawX - resizeStartX) * LocaleController.rtlMultiplier
+                onResize?.invoke(resizeStartWidth - travel.roundToInt())
+            }
+        }
+        return true
     }
 
     /** The discussion, and what it opened over it */
@@ -147,5 +182,44 @@ internal class AgentNewsDiscussionColumn(context: Context, window: WWindow) :
 
         // One discussion gives way to another this fast
         const val SWAP_MS = 200L
+
+        // The width of the column's edge that a finger drags
+        const val RESIZE_HANDLE_WIDTH = 16
     }
+}
+
+// In dp: the column takes this share of the screen within these bounds, and a drag of its edge leaves
+// the feed beside it a phone's width at least, as the column keeps its own
+private const val COLUMN_WIDTH_FRACTION = 0.42f
+private const val COLUMN_MIN_WIDTH = 360
+private const val COLUMN_MAX_WIDTH = 480
+private const val FEED_MIN_WIDTH = 360
+
+/**
+ * The column's width in px beside a feed on a screen [screenWidth] px wide, or its [share] of the
+ * screen that the user's drag of its edge chose
+ */
+internal fun agentNewsDiscussionColumnWidth(screenWidth: Int, share: Float?, density: Float): Int {
+    if (share == null) {
+        return (screenWidth * COLUMN_WIDTH_FRACTION).roundToInt()
+            .coerceIn(
+                (COLUMN_MIN_WIDTH * density).roundToInt(),
+                (COLUMN_MAX_WIDTH * density).roundToInt()
+            )
+    }
+    return agentNewsDiscussionColumnWidth(screenWidth, (screenWidth * share).roundToInt(), density)
+}
+
+/**
+ * A width in px the user's drag proposes for the column, kept to what leaves both the column and
+ * the feed their room
+ */
+internal fun agentNewsDiscussionColumnWidth(
+    screenWidth: Int,
+    proposedWidth: Int,
+    density: Float
+): Int {
+    val minWidth = (COLUMN_MIN_WIDTH * density).roundToInt()
+    val maxWidth = max(minWidth, screenWidth - (FEED_MIN_WIDTH * density).roundToInt())
+    return proposedWidth.coerceIn(minWidth, maxWidth)
 }

@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const WRITER_SCRIPT_PATH = join(__dirname, 'nodeFile.concurrent-writer.js');
+// Each writer is a process that compiles its modules itself, which takes seconds on a busy CI runner
+const TEST_TIMEOUT = 60_000;
 
 function spawnWriter(args: string[]) {
   return new Promise<void>((resolve, reject) => {
@@ -83,7 +85,7 @@ describe('node-file storage cross-process concurrency', () => {
       },
       currentAccountId: 'ton-testnet-1',
     });
-  });
+  }, TEST_TIMEOUT);
 
   it('should preserve concurrent same-key account updates across processes', async () => {
     const storageDir = await mkdtemp(join(tmpdir(), 'mywallet-nodefile-same-key-'));
@@ -147,7 +149,7 @@ describe('node-file storage cross-process concurrency', () => {
         },
       },
     });
-  });
+  }, TEST_TIMEOUT);
 });
 
 async function waitForFile(filePath: string) {

@@ -14,10 +14,12 @@ type ExplainSwapFeeInput = Pick<GlobalState['currentSwap'],
 'tokenInId' | 'networkFee' | 'realNetworkFee' | 'dieselStatus' | 'dieselFee'
 > & {
   swapType: SwapType;
-  /** The venue that priced the swap. Diesel applies to a DEX quote and to a Solana CEX deposit. */
+  /** The venue that priced the swap. Diesel applies to a DEX quote and to a CEX deposit (`canCexDepositBeGasless`). */
   route: ApiSwapRouteType;
   /** The balance of the "in" token blockchain's native token. Undefined means that it's unknown. */
   nativeTokenInBalance: bigint | undefined;
+  /** A developer setting: a CEX deposit takes the diesel its quote offers whatever the native balance */
+  isGaslessPreferred?: boolean;
 };
 
 export type ExplainedSwapFee = {
@@ -86,7 +88,7 @@ export function explainSwapFee(input: ExplainSwapFeeInput): ExplainedSwapFee {
     return explainGasfullSwapFee(input);
   }
 
-  // A CEX deposit diesel is a Solana relayer transfer, which pays the whole network fee in the token
+  // A CEX deposit diesel is charged in the token on top of the deposit, and is shown as the whole network fee
   return isPaymasterSwapDiesel(input.tokenInId) || input.route === 'cex'
     ? explainPaymasterSwapFee(input)
     : explainGaslessSwapFee(input);
@@ -242,7 +244,7 @@ export function canAffordSwapEstimateVariant(input: CanAffordSwapVariant) {
 export function shouldSwapBeGasless(
   input: Pick<
     ExplainSwapFeeInput,
-    'tokenInId' | 'nativeTokenInBalance' | 'networkFee' | 'dieselStatus' | 'swapType' | 'route'
+    'tokenInId' | 'nativeTokenInBalance' | 'networkFee' | 'dieselStatus' | 'swapType' | 'route' | 'isGaslessPreferred'
   >,
 ) {
   const isNativeIn = getIsNativeToken(input.tokenInId);
@@ -252,7 +254,7 @@ export function shouldSwapBeGasless(
 
   return (
     (input.route === 'dex' || (input.route === 'cex' && canCexDepositBeGasless(input.tokenInId)))
-    && isInsufficientNative
+    && (isInsufficientNative || (input.route === 'cex' && Boolean(input.isGaslessPreferred)))
     && !isNativeIn
     && Boolean(input.dieselStatus) && input.dieselStatus !== 'not-available'
   );

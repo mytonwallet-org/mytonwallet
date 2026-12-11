@@ -1944,6 +1944,44 @@ describe('AgentV2Runtime transport', () => {
     await runtime.destroy();
   });
 
+  it('opens a Futures form from history only for its original wallet, including a cached page', async () => {
+    const storage = createMemoryStorage();
+    await storeIdentity(storage);
+    const walletSession = new AgentV2WalletSession();
+    const host = { ...receiveHost('ton', false), isTestnet: false };
+    host.uiCapabilities.supportsFuturesOpenLink = true;
+    walletSession.update(host);
+    const { sessionId, accountRefs } = walletSession.snapshot();
+    const account = accountRefs.get(host.activeAccountId);
+    const url = `mtw://futures/edit/hyperliquid%3Ahl%3AETH?side=long&session=${sessionId}&account=${account}`;
+    const link = { textOffset: 0, textLength: 4, url };
+    const page = { protocolVersion: 4, thread: threadSummary({ messageCount: 1 }), messages: [{
+      id: MESSAGE_ID, threadId: THREAD_ID, role: 'assistant', status: 'complete',
+      content: { kind: 'markdown', text: 'Edit', links: [link] }, createdAt: '2026-08-15T12:00:00.000Z',
+    }] };
+    const runtime = new AgentV2Runtime({
+      storage, walletSession, baseUrl: 'https://agent.test/api/v2',
+      fetch: jest.fn(() => Promise.resolve(jsonResponse(page))), onUpdate: jest.fn(),
+    });
+    try {
+      const original = await runtime.getMessages(THREAD_ID);
+      expect(original.messages[0].content).toEqual(page.messages[0].content);
+      await expect(runtime.getCachedMessages(THREAD_ID)).resolves.toMatchObject({
+        messages: [{ content: { links: [link] } }],
+      });
+      walletSession.update({ ...host, activeAccountId: 'another', accounts: [
+        ...host.accounts, { ...host.accounts[0], accountId: 'another' },
+      ] });
+      const current = await runtime.getMessages(THREAD_ID);
+      expect(current.messages[0].content).toEqual({ kind: 'markdown', text: 'Edit' });
+      expect((await runtime.getCachedMessages(THREAD_ID))?.messages[0].content).toEqual(current.messages[0].content);
+      walletSession.update(host);
+      expect((await runtime.getCachedMessages(THREAD_ID))?.messages[0].content).toEqual(page.messages[0].content);
+    } finally {
+      await runtime.destroy();
+    }
+  });
+
   it('uploads a support file raw and asks history for its files', async () => {
     const storage = createMemoryStorage();
     await storeIdentity(storage);
@@ -2011,7 +2049,7 @@ describe('AgentV2Runtime transport', () => {
     const { messages } = await runtime.getMessages(THREAD_ID);
     const messagesRequest = fetchMock.mock.calls.filter(([url]) => getRequestUrl(url).includes('/messages')).at(-1)!;
     expect(new Headers(messagesRequest[1]!.headers).get('X-Agent-Client-Features'))
-      .toBe('supportAttachments,supportUserClose');
+      .toBe('supportAttachments,supportUserClose,futuresOpenLink,futuresPositionLink');
     // A relative link is resolved on the agent's origin, and a file of an unknown kind or on another host is dropped
     expect(messages[0].attachments).toEqual([
       expect.objectContaining({
@@ -7077,6 +7115,19 @@ describe('AgentV2Runtime transport', () => {
         }
         if (url.includes('/messages?')) return Promise.resolve(jsonResponse(messagesPage));
         if (url.endsWith('/feedback')) return Promise.resolve(jsonResponse({ protocolVersion: 4, feedback: 'like' }));
+        if (url.endsWith('/update')) {
+          return Promise.resolve(jsonResponse({
+            protocolVersion: 4, thread: threadSummary({ title: 'Support', hasCustomTitle: true, isPinned: true }),
+          }));
+        }
+        if (url.endsWith('/clear')) {
+          return Promise.resolve(jsonResponse({
+            protocolVersion: 4, thread: threadSummary({ revision: 2 }), duplicate: false,
+          }));
+        }
+        if (url.endsWith('/delete')) {
+          return Promise.resolve(jsonResponse({ protocolVersion: 4, threadId: THREAD_ID, duplicate: false }));
+        }
         if (url.endsWith('/tool-results')) {
           const result = JSON.parse(body!) as AgentToolResultRequestV2;
           toolResults.push(result);
@@ -7643,6 +7694,25 @@ describe('AgentV2Runtime transport', () => {
         await expect(runtime.listThreads()).resolves.toMatchObject({ threads: [{ thread: { id: THREAD_ID } }] });
         expect(fetchMock.mock.calls.map(([input]) => getRequestUrl(input))).toEqual([
           'https://agent.test/api/v2/threads',
+        ]);
+      } finally {
+        await runtime.destroy();
+      }
+    });
+
+    it('renames, pins, clears and deletes a chat without consent', async () => {
+      const { runtime, fetchMock } = await setup([threadSummary()]);
+      try {
+        fetchMock.mockClear();
+        await expect(runtime.updateThread(THREAD_ID, { title: 'Support', isPinned: true }))
+          .resolves.toMatchObject({ thread: { title: 'Support', isPinned: true } });
+        await expect(runtime.clearThread(THREAD_ID, 1)).resolves.toMatchObject({ thread: { revision: 2 } });
+        await expect(runtime.deleteThread(THREAD_ID)).resolves.toMatchObject({ threadId: THREAD_ID });
+
+        expect(fetchMock.mock.calls.map(([input]) => getRequestUrl(input))).toEqual([
+          `https://agent.test/api/v2/threads/${THREAD_ID}/update`,
+          `https://agent.test/api/v2/threads/${THREAD_ID}/clear`,
+          `https://agent.test/api/v2/threads/${THREAD_ID}/delete`,
         ]);
       } finally {
         await runtime.destroy();
@@ -9357,16 +9427,22 @@ describe('AgentV2Runtime thread cache', () => {
       await flushMicrotasks();
       await earlierRun.destroy({ shouldClearPersistentIdentity: true });
 
+      // The iOS and Android apps then wipe the SDK's storage themselves, except for these keys
+      const keptStorage = createMemoryStorage();
+      for (const key of ['agentV2SupportPushToken', 'agentV2SupportPushRegisteredToken'] as const) {
+        await keptStorage.setItem(key, await storage.getItem(key));
+      }
+
       // The next identity has no support open, and the device does not tell its token again; the server takes the
       // token only once it is reached
-      await storeIdentity(storage);
+      await storeIdentity(keptStorage);
       const statuses = [503, 204];
       const laterServer = createPushServer(
         () => Promise.resolve(jsonResponse(undefined, statuses.shift() ?? 204)), false,
       );
       const waits: { milliseconds: number; resolve: () => void }[] = [];
       const laterRun = new AgentV2Runtime({
-        storage,
+        storage: keptStorage,
         baseUrl: 'https://agent.test/api/v2',
         fetch: laterServer.fetchMock,
         onUpdate: jest.fn(),

@@ -14,7 +14,7 @@ struct EvmSwapTests {
         let swapType = getSwapType(from: selling.tokenId, to: buyingTokenId, accountChains: [chain])
 
         #expect(swapType == .onChain)
-        #expect(resolveBuyAmountInputMode(swapType: swapType, sellingChain: chain, isReverseProhibited: false) == .enabled)
+        #expect(resolveBuyAmountInputMode(swapType: swapType, sellingChain: chain) == .enabled)
     }
 
     @Test

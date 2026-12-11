@@ -269,6 +269,19 @@ public final class ActivityDetailsVC: WViewController, WSensitiveDataProtocol, W
                     break
                 }
             }
+            // The toast opens the sheet on the local row it caught, which may have been replaced before the sheet
+            // opened. A pending row confirmed under its own id names no replacement either, so a changed row of the
+            // chain for the transfer stands for it.
+            if newActivity == nil {
+                for changedId in unique(updatedIds + replacedIds.values) {
+                    if let changedActivity = await ActivityStore.getActivity(accountId: accountId, activityId: changedId),
+                       getIsChainRowOfLocalTransfer(changedActivity, local: activity),
+                       canReplaceDisplayedActivity(with: changedActivity) {
+                        newActivity = changedActivity
+                        break
+                    }
+                }
+            }
         }
         
         // workaround for unstake request getting replaced by excess

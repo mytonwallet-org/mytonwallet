@@ -21,4 +21,4 @@ export const loadDefaultCardArtwork = withCacheAsync(async (isGram: boolean): Pr
   const [base, ...spots] = await Promise.all(images);
 
   return { base, spots, contrastColor: -1, contrastOpacity: 0 };
-});
+}, 'always');

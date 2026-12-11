@@ -5,6 +5,7 @@ import androidx.core.net.toUri
 import io.mywallet.app_air.walletcontext.utils.WEquatable
 import io.mywallet.app_air.walletcore.moshi.IDapp
 import io.mywallet.app_air.walletcore.stores.ConfigStore
+import io.mywallet.app_air.walletcore.stores.RestrictedFeature
 import org.json.JSONObject
 
 class MExploreSite(json: JSONObject) :
@@ -48,6 +49,6 @@ class MExploreSite(json: JSONObject) :
 
     val canBeShown: Boolean
         get() {
-            return ConfigStore.isLimited != true || !canBeRestricted
+            return !canBeRestricted || !ConfigStore.isRestricted(RestrictedFeature.EXPLORE_SITES)
         }
 }

@@ -1,5 +1,6 @@
+import type { RefObject } from '../../lib/teact/teact';
 import React, {
-  memo, useEffect, useLayoutEffect, useMemo, useRef, useState,
+  memo, requestAfterRender, useEffect, useLayoutEffect, useMemo, useRef, useState,
 } from '../../lib/teact/teact';
 import { addExtraClass, removeExtraClass } from '../../lib/teact/teact-dom';
 import { getActions, getGlobal, withGlobal } from '../../global';
@@ -11,7 +12,7 @@ import type {
 } from '../../api/agentV2/protocol/types';
 import type { AgentV2StarterHintEntryPoint } from '../../api/agentV2/types';
 import type { AgentOpenRequest, GlobalState } from '../../global/types';
-import type { AgentV2Screen, ChatSelection } from '../../util/agent/agentV2LocalState';
+import type { AgentV2Screen, AgentV2ThreadDeletion, ChatSelection } from '../../util/agent/agentV2LocalState';
 import type { AgentConversationSessionStore } from '../agent/AgentConversationShell';
 import type { AgentV2ChatTarget } from '../agent/hooks/useAgentV2Messages';
 import type { AgentNewsFeedView } from './agentNewsFeedView';
@@ -49,7 +50,9 @@ import getCanAnimate from '../agent/helpers/getCanAnimate';
 import { getSnapEffectKind, getSnapGapCloseDelay } from '../agent/helpers/snapEffect';
 import subscribeToAgentV2Consent from '../agent/helpers/subscribeToAgentV2Consent';
 import { getAgentNewsPostKey, startAgentNewsCardFlight } from './agentNewsCardFlight';
-import { buildAgentNewsPreviewCard, getChatTargetNewsLocale } from './agentNewsFeedItems';
+import {
+  buildAgentNewsPreviewCard, getChatTargetIsFromDigestsView, getChatTargetNewsLocale,
+} from './agentNewsFeedItems';
 import { startOpeningSuggestionMorph } from './agentOpeningQuestion';
 import { getAgentThreadUnreadStart, markAgentThreadHidden, markAgentThreadShown } from './agentThreadReadState';
 import { getAgentV2SupportRequestText } from './agentV2Copy';
@@ -88,6 +91,7 @@ interface OwnProps {
   isActive: boolean;
   /** News's tab: the feed of posts at the root, with the discussions over it, in place of the chat list */
   isNewsTab?: boolean;
+  reselectRef?: RefObject<NoneToVoidFunction | undefined>;
   onScroll?: (event: React.UIEvent<HTMLDivElement>) => void;
 }
 
@@ -111,7 +115,9 @@ enum StackLevel {
 }
 
 type ChatOpeningOptions = Pick<
-  ChatSelection, 'initialMessage' | 'initialHintEntryPoint' | 'shouldRequestSupport' | 'newsEventId' | 'newsDigestId'
+  ChatSelection,
+  'initialMessage' | 'initialHintEntryPoint' | 'shouldRequestSupport' | 'newsEventId' | 'newsDigestId'
+  | 'scrollToStartRequest'
 >;
 
 const STACK_LEVEL_COUNT = 3;
@@ -131,7 +137,7 @@ const KEYBOARD_HIDE_TIMEOUT_MS = 600;
 
 function AgentV2Chats({
   isActive, isNewsTab = false, hasWallet, isSupportConfigured, isSupportHintEnabled, isSupportHeadsetEnabled,
-  newsDiscussionRequest, openRequest, onScroll, onReady,
+  newsDiscussionRequest, openRequest, reselectRef, onScroll, onReady,
 }: OwnProps & StateProps) {
   const screen: AgentV2Screen = isNewsTab ? 'news' : 'agent';
   const localState = useRef(getAgentV2LocalState()).current;
@@ -141,6 +147,8 @@ function AgentV2Chats({
   } = getActions();
   const lang = useLang();
   const stackRef = useRef<HTMLDivElement>();
+  const reselectThreadListRef = useRef<NoneToVoidFunction>();
+  const scrollNewsToLatestRef = useRef<NoneToVoidFunction>();
   // Continues from the chats kept across a remount, so that the next chat gets a key of its own
   const chatKeyRef = useRef(Math.max(
     screenState.openChatOnMount?.key ?? 0, screenState.openParentChatOnMount?.key ?? 0,
@@ -153,8 +161,9 @@ function AgentV2Chats({
   const [chat, setChat] = useState<ChatSelection | undefined>(() => screenState.openChatOnMount);
   // The digest's discussion under the discussion of one of its headlines, which Back returns to
   const [parentChat, setParentChat] = useState<ChatSelection | undefined>(() => screenState.openParentChatOnMount);
-  // The chats deleted from here on are closed as the screen starts to listen, as it may miss them before
-  const [threadDeletionCountOnMount] = useState(getAgentV2ThreadDeletionCount);
+  // How many deletions this screen has handled. Deletions before the first render are already applied to
+  // `openChatOnMount`.
+  const seenThreadDeletionCountRef = useRef(getAgentV2ThreadDeletionCount());
   // A new visit to News starts its feed over at the newest posts
   const newsVisitKeyRef = useRef(0);
   const [renamingThread, setRenamingThread] = useState<AgentThreadSummaryV2 | undefined>();
@@ -196,6 +205,45 @@ function AgentV2Chats({
     isEnabled: isConsentAccepted !== undefined,
     isVisible: isActive && !isNewsTab && activeLevel === StackLevel.Root,
   });
+
+  // A chat deleted on the other screen, as News's discussion in the Agent's list, leaves this one for the chat under
+  // it or the root. The keys of the chats it closes are kept, so that a news link to a closed chat's news opens it
+  // again while the screen has yet to render without it.
+  const closedChatKeys = useRef(new Set<number>()).current;
+  const swipeStartDeletionCountRef = useRef<number>();
+  const closeChats = useLastCallback((deletions: AgentV2ThreadDeletion[]) => {
+    const [keptChat, keptParentChat] = closeAgentV2DeletedChats(
+      chat, parentChat, (selection) => getIsChatOfDeletions(selection, deletions),
+    );
+    if (keptChat !== chat) {
+      if (chat) closedChatKeys.add(chat.key);
+      setChat(keptChat);
+    }
+    if (keptParentChat !== parentChat) setParentChat(keptParentChat);
+  });
+
+  const closeDeletedChats = useLastCallback(() => {
+    const deletions = getAgentV2ThreadDeletionsSince(seenThreadDeletionCountRef.current, screen);
+    seenThreadDeletionCountRef.current = getAgentV2ThreadDeletionCount();
+    if (!deletions.length) return;
+
+    deletions.forEach(({ thread }) => removeThread(thread.id));
+    closeChats(deletions);
+  });
+
+  // Deletions are applied in an effect, against the `chat` and `parentChat` of the last render. If the listener closed
+  // the chats itself, two deletions before a render would read the same stale pair, and a chat closed by the first one
+  // could come back with the second.
+  const [threadDeletionCount, setThreadDeletionCount] = useState(getAgentV2ThreadDeletionCount);
+  useEffect(() => subscribeToAgentV2ThreadDeletion(() => {
+    setThreadDeletionCount(getAgentV2ThreadDeletionCount());
+  }), []);
+
+  // This runs before the effects that open a chat asked for, so that one asked for as the screen mounts stays
+  useEffect(() => {
+    closeDeletedChats();
+  }, [closeDeletedChats, threadDeletionCount]);
+
   const visibleListItems = useMemo(() => (hiddenDeletingThreadIds.size
     ? items?.filter(({ thread }) => !hiddenDeletingThreadIds.has(thread.id))
     : items), [hiddenDeletingThreadIds, items]);
@@ -241,12 +289,14 @@ function AgentV2Chats({
       isNewsVisitContinuedRef.current = false;
       screenState.newsVisit!.leftAt = undefined;
     } else {
+      // A discussion over the feed keeps the visit however long away, unless it closed meanwhile, as when deleted
+      if (chatRef.current && screenState.newsVisit) screenState.newsVisit.leftAt = undefined;
       continueNewsVisit();
     }
 
     return () => {
-      // The user left the feed for another tab, rather than for a discussion over it or for the other layout
-      if (!chatRef.current && !isNewsVisitHandedOverRef.current) screenState.newsVisit!.leftAt = Date.now();
+      // The user left for another tab, rather than for the other layout
+      if (!isNewsVisitHandedOverRef.current) screenState.newsVisit!.leftAt = Date.now();
     };
   }, [continueNewsVisit, isActive, isNewsTab, screenState]);
 
@@ -331,7 +381,9 @@ function AgentV2Chats({
   }, isActive);
 
   const chatKey = chat?.key;
+  const scrollToStartRequest = chat?.scrollToStartRequest;
   const chatSession = useMemo<AgentConversationSessionStore | undefined>(() => (chatKey === undefined ? undefined : {
+    scrollToStartRequest,
     // Read as the chat mounts
     get initial() {
       const kept = screenState.chatSessionOnMount;
@@ -340,7 +392,7 @@ function AgentV2Chats({
     save: (session) => {
       if (screenState.openChatOnMount?.key === chatKey) screenState.chatSessionOnMount = { chatKey, session };
     },
-  }), [chatKey, screenState]);
+  }), [chatKey, screenState, scrollToStartRequest]);
 
   // The app takes the agent's background while the section is on screen. Only the Agent or News on screen sets it, as
   // the one left may update after it.
@@ -427,6 +479,30 @@ function AgentV2Chats({
     }
   });
 
+  const handleReselect = useLastCallback(() => {
+    if (chat && chat.key === confirmedDeletionRef.current?.chatKey) return;
+
+    if (!isNewsTab && !chat) {
+      reselectThreadListRef.current?.();
+      return;
+    }
+
+    setChat(undefined);
+    setParentChat(undefined);
+    // The screen under the chat takes the tap once it shows again: the list keeps composing a new chat for a moment
+    // after a chat covers it, and ends it then
+    requestAfterRender(() => (isNewsTab ? scrollNewsToLatestRef : reselectThreadListRef).current?.());
+  });
+
+  useLayoutEffect(() => {
+    if (!reselectRef || !isActive) return undefined;
+
+    reselectRef.current = handleReselect;
+    return () => {
+      reselectRef.current = undefined;
+    };
+  }, [handleReselect, isActive, reselectRef]);
+
   useEffect(() => {
     const returnFocus = returnFocusRef.current;
     if (!isActive || !returnFocus || activeLevel !== returnFocus.level) return;
@@ -465,6 +541,7 @@ function AgentV2Chats({
     if (!canGoBack || (chat && chat.key === confirmedDeletionRef.current?.chatKey)) return;
 
     swipedScreensRef.current = { chat, parentChat };
+    swipeStartDeletionCountRef.current = getAgentV2ThreadDeletionCount();
     disableSwipeToClose();
     goBack();
   });
@@ -478,6 +555,17 @@ function AgentV2Chats({
     }
     enableSwipeToClose();
   });
+
+  // The stack settles a cancelled swipe as the screens it swiped from come back, so a chat deleted meanwhile comes back
+  // with them, and leaves right after
+  useEffect(() => {
+    const swipeStartDeletionCount = swipeStartDeletionCountRef.current;
+    if (swipeStartDeletionCount === undefined || swipedScreensRef.current) return;
+
+    swipeStartDeletionCountRef.current = undefined;
+    const deletions = getAgentV2ThreadDeletionsSince(swipeStartDeletionCount, screen);
+    if (deletions.length) closeChats(deletions);
+  }, [chat, closeChats, parentChat, screen]);
 
   // The capture outlives the screens a swipe changes, so that the gesture it follows goes on. The list itself has
   // nothing to go back to, and its rows have swipe actions of their own.
@@ -531,7 +619,7 @@ function AgentV2Chats({
     if (chat || !newsFeed.locale) return;
 
     setParentChat(undefined);
-    openNewsDiscussion(eventId, newsFeed.locale, item, cardElement, digestId);
+    openNewsDiscussion(eventId, newsFeed.locale, item, cardElement, { newsDigestId: digestId });
   });
 
   function openNewsDiscussion(
@@ -539,7 +627,7 @@ function AgentV2Chats({
     locale: AgentNewsFeedLocaleV2,
     item?: AgentNewsFeedItemV2,
     cardElement?: HTMLElement,
-    digestId?: string,
+    options: Pick<ChatOpeningOptions, 'newsDigestId' | 'scrollToStartRequest'> = {},
   ) {
     const discussion = item?.discussion;
     const threadId = discussion?.threadId;
@@ -554,7 +642,7 @@ function AgentV2Chats({
     if (threadId && findListThread(threadId)) {
       openChat(
         { kind: 'thread', threadId, preview, isNews: true, newsLocale: locale },
-        { newsEventId: eventId, newsDigestId: digestId },
+        { newsEventId: eventId, ...options },
       );
       return;
     }
@@ -563,7 +651,7 @@ function AgentV2Chats({
       news: { eventId, locale },
       preview,
       ...(item && !discussion && { shouldDeferCreation: true, discussionNaming: item.discussionNaming }),
-    }, { newsEventId: eventId, newsDigestId: digestId });
+    }, { newsEventId: eventId, ...options });
   }
 
   const handleOpenDiscussion = useLastCallback((item: AgentNewsFeedItemV2, cardElement?: HTMLElement) => {
@@ -579,16 +667,23 @@ function AgentV2Chats({
     if (!chat || parentChat) return;
 
     setParentChat(chat);
-    openNewsDiscussion(eventId, getDiscussionLocale(), findFeedNewsItem(eventId), undefined, digestId);
+    openNewsDiscussion(eventId, getDiscussionLocale(), findFeedNewsItem(eventId), undefined, {
+      newsDigestId: digestId,
+    });
   });
 
   // A news link opens its discussion in place of the one on screen, over the feed, as Discuss does. The news's own
-  // discussion on screen stays as it is.
+  // discussion on screen keeps its draft and returns to the post.
   const openRequestedNewsDiscussion = useLastCallback((eventId: number) => {
-    if (chat?.newsEventId === eventId) return;
+    if (chat?.newsEventId === eventId && !closedChatKeys.has(chat.key)) {
+      setChat({ ...chat, scrollToStartRequest: (chat.scrollToStartRequest ?? 0) + 1 });
+      return;
+    }
 
     setParentChat(undefined);
-    openNewsDiscussion(eventId, getDiscussionLocale(), findFeedNewsItem(eventId));
+    openNewsDiscussion(eventId, getDiscussionLocale(), findFeedNewsItem(eventId), undefined, {
+      scrollToStartRequest: 1,
+    });
   });
 
   useEffect(() => {
@@ -623,9 +718,10 @@ function AgentV2Chats({
     const digestPreview = digest?.kind === 'digest' && !isContinued ? {
       id, windowEnd: digest.deliveredAt, total: digest.total, top: digest.top,
     } : undefined;
+    const digestLook = newsView === 'digests' && { isFromDigestsView: true };
     if (threadId && findListThread(threadId)) {
       openChat({
-        kind: 'thread', threadId, isNews: true, digestPreview,
+        kind: 'thread', threadId, isNews: true, digestPreview, ...digestLook,
       });
       return;
     }
@@ -633,6 +729,7 @@ function AgentV2Chats({
       kind: 'digest',
       digest: { id },
       digestPreview,
+      ...digestLook,
       ...(digest?.kind === 'digest' && !digest.discussion && {
         shouldDeferCreation: true, discussionFollowups: digest.discussionFollowups,
       }),
@@ -697,9 +794,7 @@ function AgentV2Chats({
   const handleThreadNotFound = useLastCallback(() => {
     const threadId = chat?.threadId;
     if (threadId) {
-      forgetRecentAgentChat(threadId);
-      removeThread(threadId);
-      newsFeed.removeDiscussion(threadId);
+      forgetThread(threadId);
       // The other screen would find the chat gone too, so it leaves it at once
       announceAgentV2ThreadDeletion({ id: threadId }, screen);
     }
@@ -978,7 +1073,10 @@ function AgentV2Chats({
   });
 
   async function deleteThread(id: string, shouldDissolveRow: boolean, modalClosed: Promise<void>) {
-    if (deletingThreadIds.has(id)) return;
+    // A full sign-out replaces `localState` with a fresh one for the wallets signed in next. A deletion started before
+    // the sign-out, even one that gets its thread id only afterwards, leaves that state alone and shows no error.
+    const getIsSignedOut = () => getAgentV2LocalState() !== localState;
+    if (deletingThreadIds.has(id) || getIsSignedOut()) return;
 
     holdAgentV2BackgroundQueue(id);
     deletingThreadIds.add(id);
@@ -987,59 +1085,39 @@ function AgentV2Chats({
     // The chat's place holds while most of its dust drifts off, so the chats that stay don't run into it
     const closesGapAt = shouldDissolveRow ? Date.now() + getSnapGapCloseDelay(getSnapEffectKind(getCanAnimate())) : 0;
     const result = await callApi('deleteAgentV2Thread', id).catch(() => undefined);
+    if (getIsSignedOut()) return;
+
     if (result?.ok) {
       dropAgentV2BackgroundQueue(id);
+      forgetRecentAgentChat(id);
       // The other screen closes the chat as soon as it is gone, while its row here turns to dust
       const thread = findListThread(id) ?? [chat, parentChat].find((selection) => selection?.threadId === id)?.thread;
       announceAgentV2ThreadDeletion({ id, newsEventId: thread?.news?.eventId, digestId: thread?.digest?.id }, screen);
       if (shouldDissolveRow) await pause(Math.max(0, closesGapAt - Date.now()));
     }
     deletingThreadIds.delete(id);
-    if (result?.ok) handleThreadDeleted(id);
+    if (result?.ok && !getIsSignedOut()) handleThreadDeleted(id);
     setDeletingRows((current) => new Set([...current].filter((threadId) => threadId !== id)));
     if (!result?.ok) {
       forgetAgentV2ThreadDeletion(id);
       // The error is a modal too, so let the confirmation finish closing first.
       await modalClosed;
-      showError({ error: 'An error occurred' });
+      if (!getIsSignedOut()) showError({ error: 'An error occurred' });
     }
   }
 
   // Runs after the request, against the chat shown by then
   const handleThreadDeleted = useLastCallback((threadId: string) => {
-    forgetRecentAgentChat(threadId);
-    removeThread(threadId);
-    newsFeed.removeDiscussion(threadId);
+    forgetThread(threadId);
     if (parentChat?.threadId === threadId) setParentChat(undefined);
     if (chat?.threadId === threadId) goBack();
   });
 
-  // A chat deleted on the other screen, as News's discussion in the Agent's list, leaves this one for the chat under
-  // it or the root, also where a cancelled swipe back would bring it
-  const closeDeletedChats = useLastCallback((isDeleted: (selection: ChatSelection) => boolean) => {
-    const [keptChat, keptParentChat] = closeAgentV2DeletedChats(chat, parentChat, isDeleted);
-    if (keptChat !== chat) setChat(keptChat);
-    if (keptParentChat !== parentChat) setParentChat(keptParentChat);
-    const swipedScreens = swipedScreensRef.current;
-    if (swipedScreens) {
-      const [swipedChat, swipedParentChat] = closeAgentV2DeletedChats(
-        swipedScreens.chat, swipedScreens.parentChat, isDeleted,
-      );
-      swipedScreensRef.current = { chat: swipedChat, parentChat: swipedParentChat };
-    }
-  });
-
-  useEffect(() => {
-    const unsubscribe = subscribeToAgentV2ThreadDeletion(({ thread, screen: deletingScreen }) => {
-      if (deletingScreen !== screen) closeDeletedChats((selection) => getIsAgentV2ChatOfThread(selection, thread));
-    });
-    // A chat deleted as the screen mounted, before it listened
-    const deletions = getAgentV2ThreadDeletionsSince(threadDeletionCountOnMount, screen);
-    if (deletions.length) {
-      closeDeletedChats((selection) => deletions.some(({ thread }) => getIsAgentV2ChatOfThread(selection, thread)));
-    }
-    return unsubscribe;
-  }, [closeDeletedChats, screen, threadDeletionCountOnMount]);
+  function forgetThread(threadId: string) {
+    forgetRecentAgentChat(threadId);
+    removeThread(threadId);
+    newsFeed.removeDiscussion(threadId);
+  }
 
   function findListThread(threadId: string) {
     return items?.find((item) => item.thread.id === threadId)?.thread;
@@ -1106,6 +1184,7 @@ function AgentV2Chats({
           errorCode={newsFeed.errorCode}
           continuedThreadIds={continuedThreadIds}
           expandedKeys={expandedNewsKeys}
+          scrollToLatestRef={reselectRef ? scrollNewsToLatestRef : undefined}
           onExpand={handleExpandNewsPost}
           onRetry={newsFeed.refresh}
           onLoadMore={newsFeed.loadMore}
@@ -1135,7 +1214,7 @@ function AgentV2Chats({
         activityLangKeys={activityLangKeys}
         isDictationHeld={!isConsentAccepted}
         composerStatus={listComposerStatus}
-        areChatsReadOnly={isConsentAccepted !== true}
+        reselectRef={reselectRef ? reselectThreadListRef : undefined}
         onSelect={handleSelect}
         onStartChat={handleStartChat}
         onRequestConsent={requestConsent}
@@ -1176,7 +1255,9 @@ function AgentV2Chats({
   function renderStack() {
     return (
       <Transition
-        name={isInPlacePush ? 'fade' : STACK_TRANSITION_NAME}
+        // A hidden screen can't play the motion, which the stack would wait for until the screen shows, as when a chat
+        // deleted on the other screen closes here
+        name={isActive ? (isInPlacePush ? 'fade' : STACK_TRANSITION_NAME) : 'none'}
         activeKey={activeLevel}
         renderCount={STACK_LEVEL_COUNT}
         // The digest's discussion stays under its headline's, where it was left, as the list or the feed under a
@@ -1300,10 +1381,17 @@ function rememberChat({
   const isNews = target.kind === 'news' || target.kind === 'digest' || (target.kind === 'thread' && target.isNews)
     || Boolean(thread?.news || thread?.digest);
   const newsLocale = getChatTargetNewsLocale(target);
+  const isFromDigestsView = getChatTargetIsFromDigestsView(target);
   return {
     key,
     target: threadId
-      ? { kind: 'thread', threadId, ...(isNews && { isNews }), ...(newsLocale && { newsLocale }) }
+      ? {
+        kind: 'thread',
+        threadId,
+        ...(isNews && { isNews }),
+        ...(newsLocale && { newsLocale }),
+        ...(isFromDigestsView && { isFromDigestsView }),
+      }
       : target,
     threadId,
     thread,
@@ -1315,4 +1403,8 @@ function rememberChat({
     unreadStart,
     isUnreadStateUnknown,
   };
+}
+
+function getIsChatOfDeletions(selection: ChatSelection, deletions: AgentV2ThreadDeletion[]) {
+  return deletions.some(({ thread }) => getIsAgentV2ChatOfThread(selection, thread));
 }

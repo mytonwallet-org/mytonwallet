@@ -3,7 +3,7 @@ import TeactDOM from '../../lib/teact/teact-dom';
 
 import type { AgentThreadListItemV2 } from '../../api/agentV2/protocol/types';
 import type { ApiPerpsAccountPosition, ApiPerpsMarketAsset } from '../../api/types';
-import type { PerpsCurrency } from '../../global/types';
+import type { PerpsCurrency, UserToken } from '../../global/types';
 import type { SearchResult } from './types';
 
 import { WHOLE_PART_DELIMITER } from '../../config';
@@ -30,6 +30,22 @@ const BTC_MARKET = {
 } as ApiPerpsMarketAsset;
 
 const USD: PerpsCurrency = { code: 'USD', rate: '1' };
+
+// 1 234.56 tokens of a jetton whose display precision is 0, as Notcoin's is
+const CHEAP_TOKEN = {
+  tokenId: 'ton-cheap',
+  chain: 'ton',
+  name: 'Cheap',
+  symbol: 'CHEAP',
+  decimals: 9,
+  precision: 0,
+  amount: 1_234_560_000_000n,
+  price: 0.5,
+  priceUsd: 0.5,
+  totalValue: '617.28',
+  change24h: 0,
+  percentChange24h: 0,
+} as UserToken;
 
 let root: HTMLDivElement;
 
@@ -59,6 +75,14 @@ describe('SearchResultItem of a chat', () => {
 
     expect(root.textContent).toContain('$agent_digest_discussion_title');
     expect(root.textContent).toContain('Toncoin rose by 5%');
+  });
+});
+
+describe('SearchResultItem of a token', () => {
+  it('shows a held amount of 10 or more with at most the token\'s display precision', async () => {
+    await renderResult({ kind: 'token', token: CHEAP_TOKEN });
+
+    expect(root.textContent).toContain(`1${WHOLE_PART_DELIMITER}234 CHEAP`);
   });
 });
 

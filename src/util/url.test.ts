@@ -240,8 +240,6 @@ describe('convertExplorerUrl', () => {
     it('should add the network parameter when converting to actonscan', () => {
       expect(convertExplorerUrl(`https://tonscan.org/jetton/${TEST_TON_ADDRESS}`, 'actonscan'))
         .toBe(`https://actonscan.com/address/${TEST_TON_ADDRESS}?network=mainnet`);
-      expect(convertExplorerUrl(`https://testnet.tonviewer.com/transaction/${TEST_TON_HASH}`, 'actonscan'))
-        .toBe(`https://actonscan.com/tx/${TEST_TON_HASH}?network=testnet`);
     });
 
     it('should detect the network by the parameter when converting from actonscan', () => {
@@ -277,11 +275,26 @@ describe('convertExplorerUrl', () => {
   });
 
   describe('Explorer without message hashes (actonscan)', () => {
-    it('should keep a transaction link that may hold a message hash when asked to', () => {
-      expect(convertExplorerUrl(`https://tonscan.org/tx/${TEST_MESSAGE_HASH}`, 'actonscan', true)).toBeUndefined();
-      expect(convertExplorerUrl(`https://tonscan.org/tx/${TEST_MESSAGE_HASH}`, 'tonviewer', true))
+    const TEST_TRACE_ID = Buffer.from(TEST_TON_HASH, 'hex').toString('base64');
+
+    it('should keep a transaction hash that is not the given trace id on explorers that find message hashes', () => {
+      expect(convertExplorerUrl(`https://tonscan.org/tx/${TEST_MESSAGE_HASH}`, 'actonscan')).toBeUndefined();
+      expect(convertExplorerUrl(`https://tonviewer.com/transaction/${TEST_MESSAGE_HASH}`, 'actonscan', TEST_TRACE_ID))
+        .toBeUndefined();
+      expect(convertExplorerUrl(`https://tonscan.org/tx/${TEST_MESSAGE_HASH}`, 'tonviewer'))
         .toBe(`https://tonviewer.com/transaction/${TEST_MESSAGE_HASH}`);
-      expect(convertExplorerUrl(`https://tonscan.org/address/${TEST_TON_ADDRESS}`, 'actonscan', true))
+    });
+
+    it('should convert the trace id to actonscan', () => {
+      const testnetUrl = `https://testnet.tonviewer.com/transaction/${TEST_TON_HASH}`;
+      expect(convertExplorerUrl(testnetUrl, 'actonscan', TEST_TRACE_ID))
+        .toBe(`https://actonscan.com/tx/${TEST_TON_HASH}?network=testnet`);
+      expect(convertExplorerUrl(`https://tonscan.org/tx/${TEST_TON_HASH.toUpperCase()}`, 'actonscan', TEST_TRACE_ID))
+        .toBe(`https://actonscan.com/tx/${TEST_TON_HASH.toUpperCase()}?network=mainnet`);
+    });
+
+    it('should convert pages other than transactions to actonscan', () => {
+      expect(convertExplorerUrl(`https://tonscan.org/address/${TEST_TON_ADDRESS}`, 'actonscan'))
         .toBe(`https://actonscan.com/address/${TEST_TON_ADDRESS}?network=mainnet`);
     });
   });

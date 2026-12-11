@@ -18,7 +18,7 @@ struct PerpsOperationPresentationTests {
         client.reconcile = { _, saved in saved }
         client.marketSnapshot = { try self.market() }
         client.positions = { _ in try self.snapshot() }
-        client.history = { _ in .init(fills: []) }
+        client.history = { _, _ in .init(fills: []) }
         let store = PerpsStore(client: client, load: { [operation] }, save: { _ in }, loadDismissedStatuses: { [] }, saveDismissedStatuses: { _ in })
         let controller = PerpsOperationVC(store: store, accountId: "account", operationId: operation.id, onWithdraw: {}, onReceipt: {})
         controller.loadViewIfNeeded()
@@ -133,7 +133,7 @@ struct PerpsOperationPresentationTests {
         client.supported = { true }
         client.marketSnapshot = { market }
         client.positions = { _ in snapshot }
-        client.history = { _ in .init(fills: fills) }
+        client.history = { _, _ in .init(fills: fills) }
         let operation = operation()
         let store = PerpsStore(client: client, load: { [operation] }, save: { _ in })
         await store.refresh(accountId: "account")
@@ -173,7 +173,7 @@ struct PerpsOperationPresentationTests {
         client.supported = { true }
         client.marketSnapshot = { market }
         client.positions = { _ in snapshot }
-        client.history = { _ in .init(fills: [fill]) }
+        client.history = { _, _ in .init(fills: [fill]) }
         var operation = operation()
         operation.error = "PerpsPartialFill"
         let store = PerpsStore(client: client, load: { [operation] }, save: { _ in })

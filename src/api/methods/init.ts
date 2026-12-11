@@ -13,7 +13,7 @@ import { configureStorage, createStorage, withStorage } from '../storages';
 import { destroyAgentV2IfEnabled, initAgentV2IfEnabled } from './agentV2Lifecycle';
 import { claimInstallAttribution } from './attribution';
 import {
-  destroyOperations, initMfa, initOperations, initPerps, initPerpsTrading, initStaking, initSwap,
+  destroyOperations, destroyPerpsTrading, initMfa, initOperations, initPerps, initPerpsTrading, initStaking, initSwap,
 } from './extra';
 import { destroyPolling } from './polling';
 import { startWebFirstLaunchReporting, stopWebFirstLaunchReporting } from './webFunnel';
@@ -39,9 +39,13 @@ export default async function init(onUpdate: OnApiUpdate, args: ApiInitArgs) {
 
   if (!isUpdaterAlive(onUpdate)) throw new Error('API initialization was replaced');
 
+  // Before the polling starts, so that it makes its first requests through the source the app chose
+  if (args.isTransportEnabled !== undefined) await methods.setIsTransportEnabled(args.isTransportEnabled);
+
   methods.initAccounts(onUpdate);
   methods.initAuth(onUpdate);
   methods.initPolling(onUpdate);
+  methods.initActivities(onUpdate);
   methods.initTransfer(onUpdate);
   methods.initTokens(onUpdate);
   methods.initNfts(onUpdate);
@@ -86,6 +90,7 @@ export function destroy() {
   void destroyPolling();
   if (process.env.NO_EXTRA_FEATURES !== '1') {
     destroyOperations();
+    destroyPerpsTrading();
     void destroyAgentV2IfEnabled();
   }
   disconnectUpdater();

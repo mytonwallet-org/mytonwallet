@@ -231,10 +231,10 @@ describe('Ethena staking entry state', () => {
     const backendSpy = jest.spyOn(staking, 'getBackendStakingState').mockResolvedValue(backend);
     const onUpdate = jest.fn();
     mockGetTimeLockData.mockRejectedValueOnce(new Error('chain unavailable'));
-    const stop = setupStakingPolling(ACCOUNT_ID, {
+    const stop = setupStakingPolling(ACCOUNT_ID, onUpdate, {
       getBalances: () => Promise.resolve({}),
       onUpdate: () => () => {},
-    }, onUpdate);
+    });
     try {
       await jest.advanceTimersByTimeAsync(0);
       expect(mockGetTimeLockData).toHaveBeenCalledTimes(1);

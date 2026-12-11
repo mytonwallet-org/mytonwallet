@@ -137,32 +137,42 @@ import Perception
             let update,
             let presenter,
             let resolver,
+            !isDisabled,
             executionTask == nil,
             !didCancel
         else { return }
 
         let account = accountContext.account
-        let requiresSigning = update.proof != nil
-        guard !(requiresSigning && account.isView) else {
-            return
+        let onCommitted: @MainActor () -> Void = { [weak self, weak presenter] in
+            self?.didConfirm = true
+            presenter?.dismiss(animated: true)
         }
-        let protectedAction = ProtectedAction.connectDapp(
-            account: account,
-            accountContext: accountContext,
-            update: update,
-            resolver: resolver,
-            onCommitted: { [weak self, weak presenter] in
-                self?.didConfirm = true
-                presenter?.dismiss(animated: true)
-            }
-        )
         isSubmitting = true
-        executionTask = Task { @MainActor [weak self, weak presenter] in
+        executionTask = Task { @MainActor [weak self, weak presenter, accountContext] in
             defer {
                 self?.executionTask = nil
                 self?.isSubmitting = false
             }
             guard let presenter else { return }
+            if account.isView, update.dapp.protocolType == .tonConnect {
+                Api.recordTonConnectEvent(eventName: "wallet-connect-accepted", promiseId: update.promiseId)
+                switch await resolver.confirm(accountId: account.id, proofSignatures: nil) {
+                case .confirmed:
+                    onCommitted()
+                case .cancelled:
+                    break
+                case .indeterminate(let error):
+                    presenter.showAlert(error: error) { presenter.dismiss(animated: true) }
+                }
+                return
+            }
+            let protectedAction = ProtectedAction.connectDapp(
+                account: account,
+                accountContext: accountContext,
+                update: update,
+                resolver: resolver,
+                onCommitted: onCommitted
+            )
             _ = await ProtectedActionExecutor.execute(protectedAction, on: presenter)
         }
     }

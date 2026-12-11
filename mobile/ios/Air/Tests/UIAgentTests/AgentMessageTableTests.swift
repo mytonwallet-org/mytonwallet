@@ -13,16 +13,18 @@ final class AgentMessageTableTests: XCTestCase {
         XCTAssertEqual(AgentMessageBlockParser.parse(source), [.text(source)])
     }
 
-    func testStreamingTableAndCodeSettleOnceTheLineAfterThemIsComplete() {
+    func testStreamingTableSettlesByCompleteRowsAndCodeAtItsClosingFence() {
         let table = "Intro\n\n| A | B |\n|---|---:|\n| x | 1 |"
         let code = "```swift\nlet a = 1\n```"
         let cases: [(source: String, settledLines: Int)] = [
-            (table, 0),
-            (table + "\n", 0),
-            (table + "\n| y", 0),
+            ("Intro\n\n| A | B |\n|---|", 0),
+            ("Intro\n\n| A | B |\n|---|---:|", 0),
+            (table, 4),
+            (table + "\n", 5),
+            (table + "\n| y", 5),
             (table + "\n\nNext", 6),
             (table + "\n\nNext\n", 6),
-            (table + "\nNext words", 0),
+            (table + "\nNext words", 5),
             (table + "\nNext words\n", 5),
             (code, 0),
             (code + "\n", 3),
@@ -32,6 +34,47 @@ final class AgentMessageTableTests: XCTestCase {
         for (source, settledLines) in cases {
             XCTAssertEqual(AgentMessageBlockParser.countSettledLines(in: source), settledLines, source)
         }
+        // Once the answer ends, the line it ended on settles too
+        XCTAssertEqual(AgentMessageBlockParser.countSettledLines(in: table, isComplete: true), 5)
+        XCTAssertEqual(AgentMessageBlockParser.countSettledLines(in: code, isComplete: true), 3)
+    }
+
+    func testStreamingTableStillOpeningNeverShowsItsMarkup() {
+        let answer = "Top coins:\n\n| Rank | Name |\n| --- | --- |\n| 1 | Bitcoin |\n| 2 | Ethereum |\n\nBoth lead."
+        for source in [answer, "Asset | Value\n--- | ---\nBTC | 100\nETH | 40"] {
+            for length in 1...source.count {
+                let text = String(source.prefix(length))
+                let settledLines = AgentMessageBlockParser.countSettledLines(in: text)
+                let arrivingText = text.components(separatedBy: "\n").dropFirst(settledLines).joined(separator: "\n")
+                XCTAssertFalse(AgentMessageBlockParser.holdingBackOpeningTable(arrivingText).contains("|"), text)
+            }
+        }
+        for text in ["Fees are 1 | 2\nPlain", "| not a table |\nPlain", "| A | B |\nnot a delimiter", "```\n| A | B |"] {
+            XCTAssertEqual(AgentMessageBlockParser.holdingBackOpeningTable(text), text)
+        }
+        XCTAssertEqual(AgentMessageBlockParser.holdingBackOpeningTable("Intro\n\n| A | B |\n| --"), "Intro")
+    }
+
+    func testStreamingTableShowsTheRowStillArrivingAsTelegramDoes() {
+        let table = "| Token | Price |\n|---|---:|"
+        XCTAssertNil(AgentMessageBlockParser.showingArrivingTable("| Token | Price |"))
+        XCTAssertNil(AgentMessageBlockParser.showingArrivingTable("| Token | Price |\n|"))
+        XCTAssertEqual(
+            AgentMessageBlockParser.showingArrivingTable("| Token | Price |\n|:-"),
+            "| Token | Price |\n| --- | --- |"
+        )
+        XCTAssertNil(AgentMessageBlockParser.showingArrivingTable(table + "\n| "))
+        XCTAssertEqual(AgentMessageBlockParser.showingArrivingTable(table + "\n| TO"), table + "\n| TO |")
+        XCTAssertEqual(AgentMessageBlockParser.showingArrivingTable(table + "\n| TON |"), table + "\n| TON |")
+        XCTAssertEqual(
+            AgentMessageBlockParser.showingArrivingTable(table + "\n| TON | **3.4"),
+            table + "\n| TON | **3.4** |"
+        )
+        XCTAssertEqual(AgentMessageBlockParser.showingArrivingTable(table + "\n| TON | 3\\"), table + "\n| TON | 3 |")
+        XCTAssertNil(AgentMessageBlockParser.showingArrivingTable("```\n" + table + "\n| TO"))
+        XCTAssertNil(AgentMessageBlockParser.showingArrivingTable(table + "\nText"))
+        let shown = AgentMessageBlockParser.showingArrivingTable(table + "\n| TO")!
+        XCTAssertEqual(AgentMessageBlockParser.countSettledLines(in: shown, isComplete: true), 3)
     }
 
     func testMarkdownTableParsesAlignmentAndEscapedPipes() throws {
@@ -286,7 +329,7 @@ final class AgentMessageTableLayoutTests: XCTestCase {
         }
     }
 
-    func testStreamingAnswerShowsItsClosedTableAboveTheTextStillArriving() throws {
+    func testStreamingAnswerShowsItsTableRowsAboveTheTextStillArriving() throws {
         _ = WalletResourcesBundle.bundle.load()
         let cell = AgentMessageCell(frame: CGRect(x: 0, y: 0, width: 402, height: 80))
         var message = AgentMessage(role: .assistant, text: source, isStreaming: true)
@@ -294,15 +337,99 @@ final class AgentMessageTableLayoutTests: XCTestCase {
         cell.layoutIfNeeded()
         let richContent = try XCTUnwrap(descendants(of: cell).compactMap { $0 as? AgentRichMessageView }.first)
         let revealView = try XCTUnwrap(descendants(of: cell).compactMap { $0 as? AgentStreamingTextView }.first)
-        XCTAssertTrue(richContent.isHidden)
+        // The row still arriving stands in the table with the cells it has
+        XCTAssertFalse(richContent.isHidden)
+        XCTAssertTrue(richContent.displayText.contains("TON"))
+        XCTAssertTrue(richContent.displayText.contains("USDT"))
+        XCTAssertFalse(revealView.displayText.contains("|"))
 
-        message.text = source + "\n\nUpdated just now"
+        message.text = source + "\n| DO"
+        cell.updateStreamingMessage(message)
+        cell.layoutIfNeeded()
+        XCTAssertTrue(richContent.displayText.contains("DO"))
+        XCTAssertFalse(revealView.displayText.contains("|"))
+
+        // The row arriving leaves the cells of the rows before it as they are
+        let settledCell = try XCTUnwrap(descendants(of: richContent).first { ($0 as? UITextView)?.text == "TON" })
+        message.text = source + "\n| DOG"
+        cell.updateStreamingMessage(message)
+        cell.layoutIfNeeded()
+        XCTAssertTrue(richContent.displayText.contains("DOG"))
+        XCTAssertTrue(descendants(of: richContent).contains { $0 === settledCell })
+
+        message.text = source + "\n| DOGE | ton | 7 |\n\nUpdated just now"
         cell.updateStreamingMessage(message)
         cell.layoutIfNeeded()
         XCTAssertFalse(richContent.isHidden)
         XCTAssertTrue(richContent.displayText.contains("USDT"))
         XCTAssertFalse(revealView.isHidden)
         XCTAssertEqual(revealView.displayText, "Updated just now")
+    }
+
+    /// A streamed table's text comes in as an answer's does: a row arriving waits unseen, the table short of it; its
+    /// characters then come in one after another, still coming in at first sight, and settle in their own colours,
+    /// a growing cell keeping its view and the rows before it untouched, the table grown down to the row
+    func testStreamedTableTextComesInAsTheAnswersTextDoes() async throws {
+        try XCTSkipIf(UIAccessibility.isReduceMotionEnabled, "Reduce Motion shows a streamed table's text at once")
+        _ = WalletResourcesBundle.bundle.load()
+        let host = UIViewController()
+        let window = makeKeyWindow(showing: host)
+        defer { window.isHidden = true }
+        let cell = AgentMessageCell(frame: CGRect(x: 0, y: 0, width: 402, height: 80))
+        host.view.addSubview(cell)
+        var message = AgentMessage(role: .assistant, text: source, isStreaming: true)
+        cell.configure(with: message, onURLTap: { _ in })
+        cell.layoutIfNeeded()
+        let richContent = try XCTUnwrap(descendants(of: cell).compactMap { $0 as? AgentRichMessageView }.first)
+        let table = try XCTUnwrap(descendants(of: richContent).first { $0 is UIScrollView && !($0 is UITextView) })
+        try await waitUntil { areSettled(in: richContent) }
+        let heightBefore = table.intrinsicContentSize.height
+        let settledCell = try XCTUnwrap(getTextView(showing: "TON", in: richContent))
+
+        message.text = source + "\n| DO"
+        cell.updateStreamingMessage(message)
+        cell.layoutIfNeeded()
+        let arrivingCell = try XCTUnwrap(getTextView(showing: "DO", in: richContent))
+        XCTAssertEqual(getAlpha(of: arrivingCell, at: 0), 0)
+        XCTAssertEqual(table.intrinsicContentSize.height, heightBefore, accuracy: 0.5)
+        try await waitUntil { getAlpha(of: arrivingCell, at: 0) > 0 }
+        XCTAssertFalse(isSettled(arrivingCell))
+
+        message.text = source + "\n| DOG"
+        cell.updateStreamingMessage(message)
+        cell.layoutIfNeeded()
+        XCTAssertTrue(getTextView(showing: "DOG", in: richContent) === arrivingCell)
+        try await waitUntil { areSettled(in: richContent) }
+        XCTAssertTrue(areSettled(in: richContent))
+        XCTAssertEqual(getAlpha(of: arrivingCell, at: 2), 1)
+        XCTAssertGreaterThan(table.intrinsicContentSize.height, heightBefore + 20)
+        XCTAssertTrue(getTextView(showing: "TON", in: richContent) === settledCell)
+    }
+
+    /// A streamed table's text shows at once where it can't come in: with the app's animations off and out of sight, as
+    /// a table of an answer from the history does
+    func testStreamedTableTextShowsAtOnceWhereItCannotComeIn() throws {
+        _ = WalletResourcesBundle.bundle.load()
+        for condition in ["animations off", "out of sight", "history"] {
+            let host = UIViewController()
+            let window = makeKeyWindow(showing: host)
+            defer { window.isHidden = true }
+            let cell = AgentMessageCell(frame: CGRect(x: 0, y: 0, width: 402, height: 80))
+            if condition != "out of sight" {
+                host.view.addSubview(cell)
+            }
+            let areAnimationsEnabled = UIView.areAnimationsEnabled
+            UIView.setAnimationsEnabled(condition != "animations off")
+            defer { UIView.setAnimationsEnabled(areAnimationsEnabled) }
+            let text = source + "\n| DOGE | ton | 7 |"
+            let message = AgentMessage(role: .assistant, text: text, isStreaming: condition != "history")
+            cell.configure(with: message, onURLTap: { _ in })
+            cell.layoutIfNeeded()
+            let richContent = try XCTUnwrap(descendants(of: cell).compactMap { $0 as? AgentRichMessageView }.first)
+            XCTAssertTrue(areSettled(in: richContent), condition)
+            let settledCell = try XCTUnwrap(getTextView(showing: "USDT", in: richContent), condition)
+            XCTAssertEqual(getAlpha(of: settledCell, at: 0), 1, condition)
+        }
     }
 
     func testNewsPostDrawsItsTableAsAnswersDo() throws {
@@ -344,7 +471,8 @@ final class AgentMessageTableLayoutTests: XCTestCase {
             + String(repeating: "---|", count: columns.count) + "\n| "
             + columns.map { _ in "1 000 000.00" }.joined(separator: " | ") + " |"
         let cell = AgentMessageCell(frame: CGRect(x: 0, y: 0, width: 402, height: 80))
-        cell.configure(with: AgentMessage(role: .assistant, text: source, isStreaming: false), onURLTap: { _ in })
+        var message = AgentMessage(role: .assistant, text: source + "\n", isStreaming: true)
+        cell.configure(with: message, onURLTap: { _ in })
         let attributes = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: 0, section: 0))
         attributes.size = CGSize(width: 402, height: 80)
         cell.frame.size = cell.preferredLayoutAttributesFitting(attributes).size
@@ -359,7 +487,13 @@ final class AgentMessageTableLayoutTests: XCTestCase {
         XCTAssertEqual(table.contentOffset.x, -AgentMessageCellMetrics.horizontalInset, accuracy: 0.5)
         XCTAssertEqual(table.contentInset.right, AgentMessageCellMetrics.horizontalInset, accuracy: 0.5)
 
-        table.contentOffset.x = (table.contentSize.width - table.bounds.width) / 2
+        let offset = (table.contentSize.width - table.bounds.width) / 2
+        table.contentOffset.x = offset
+        message.text += "| Next | 2 |\n"
+        cell.updateStreamingMessage(message)
+        cell.layoutIfNeeded()
+        XCTAssertTrue(table.isDescendant(of: cell))
+        XCTAssertEqual(table.contentOffset.x, offset, accuracy: 0.5)
         for x in [frame.minX + 1, frame.maxX - 1] {
             let hitView = cell.hitTest(CGPoint(x: x, y: frame.midY), with: nil)
             XCTAssertTrue(hitView?.isDescendant(of: table) == true, "The table handles touches at x=\(x)")
@@ -389,6 +523,38 @@ final class AgentMessageTableLayoutTests: XCTestCase {
 
     private func descendants(of view: UIView) -> [UIView] {
         view.subviews.flatMap { [$0] + descendants(of: $0) }
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async throws {
+        for _ in 0..<300 where !condition() {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    private func getTextView(showing text: String, in view: UIView) -> UITextView? {
+        descendants(of: view).compactMap { $0 as? UITextView }.first { $0.text == text }
+    }
+
+    private func getAlpha(of textView: UITextView, at location: Int) -> CGFloat {
+        let color = textView.textStorage.attribute(.foregroundColor, at: location, effectiveRange: nil) as? UIColor
+        return color?.cgColor.alpha ?? 1
+    }
+
+    /// Every character in its own colour, without the glow of coming in
+    private func isSettled(_ textView: UITextView) -> Bool {
+        var isSettled = true
+        let storage = textView.textStorage
+        storage.enumerateAttributes(in: NSRange(location: 0, length: storage.length)) { attributes, _, stop in
+            let alpha = (attributes[.foregroundColor] as? UIColor)?.cgColor.alpha ?? 1
+            guard alpha < 0.99 || attributes[.shadow] != nil else { return }
+            isSettled = false
+            stop.pointee = true
+        }
+        return isSettled
+    }
+
+    private func areSettled(in view: UIView) -> Bool {
+        descendants(of: view).compactMap { $0 as? UITextView }.allSatisfy(isSettled)
     }
 }
 

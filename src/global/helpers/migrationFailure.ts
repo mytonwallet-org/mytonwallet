@@ -21,6 +21,9 @@ export function presentMigrationFailure(
         }
         : { kind: 'inline', text: 'Wrong password, please try again.' };
 
+    case 'passcodeCooldown':
+      return { kind: 'cooldown', cooldownEnd: reason.cooldownEnd };
+
     // Dismissing a prompt is an answer, not a fault, and the screen already offers the way back in
     case 'canceled':
       return { kind: 'silent' };

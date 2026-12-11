@@ -39,7 +39,7 @@ import type {
   AgentV2Transcription,
 } from './types';
 
-import { APP_ENV } from '../../config';
+import { APP_ENV, APP_NAME } from '../../config';
 import {
   mergeAbortSignalsWithTimeout,
   pauseWithAbortSignal,
@@ -48,6 +48,7 @@ import {
 } from '../../util/abortSignal';
 import { getAgentNewsFeedLocale } from '../../util/agent/agentNewsFeedLocale';
 import { areDeepEqual } from '../../util/areDeepEqual';
+import { parseAgentFuturesTradeLink } from '../../util/deeplink/futuresTrade';
 import { logDebug, logDebugError } from '../../util/logs';
 import { getHasSecretPart } from '../../util/secretPhrase';
 import { decodeAgentV2WalletSnapshotAck } from './protocol/decoders/coreRun';
@@ -625,10 +626,9 @@ export class AgentV2Runtime {
 
       this.rememberSupportMessages(cached);
 
-      // A stored copy may give operator photos by their path on the agent origin
       return {
         ...cached,
-        messages: cached.messages.map((message) => resolveOperatorAvatarUrl(message, this.dependencies.baseUrl)),
+        messages: cached.messages.map((message) => this.hydrateMessage(message)),
       };
     });
   }
@@ -689,7 +689,6 @@ export class AgentV2Runtime {
 
   async updateThread(threadId: string, { title, isPinned }: AgentV2ThreadUpdate) {
     this.assertActive();
-    await this.requireConsent();
     const threadGeneration = this.getThreadGeneration(threadId);
     const result = await this.getJson(
       `${this.dependencies.baseUrl}/threads/${encodeURIComponent(threadId)}/update`,
@@ -709,7 +708,6 @@ export class AgentV2Runtime {
 
   async deleteThread(threadId: string) {
     this.assertActive();
-    await this.requireConsent();
     const clientOperationId = this.unansweredThreadDeletionByThreadId.get(threadId) ?? this.randomUuid();
     this.unansweredThreadDeletionByThreadId.set(threadId, clientOperationId);
     const result = await this.getJson(
@@ -758,10 +756,11 @@ export class AgentV2Runtime {
       decodeAgentV2Messages,
       {
         signal,
-        // Every host of this SDK shows support files, log requests and the user's own closing of support. The history
-        // read does not wait for the host's context, which comes later on a page just loaded, so the files would be
-        // words on the screen until a reload.
-        headers: { 'X-Agent-Client-Features': 'supportAttachments,supportUserClose' },
+        // Advertise the shapes this app can render before its wallet context arrives. The wallet filters bound
+        // forms on hydration and checks the current account, consent and trading access when the user opens one.
+        headers: { 'X-Agent-Client-Features': APP_NAME === 'My Wallet'
+          ? 'supportAttachments,supportUserClose,futuresOpenLink,futuresPositionLink'
+          : 'supportAttachments,supportUserClose' },
       },
     ).catch((error: unknown) => {
       throwIfAborted(signal);
@@ -776,9 +775,7 @@ export class AgentV2Runtime {
     this.assertThreadBinding(threadId, page.thread.id);
     page.messages.forEach((message) => this.assertThreadBinding(threadId, message.threadId));
     this.rememberSupportMessages(page);
-    const persistedMessages = page.messages.map((message) => (
-      resolveOperatorAvatarUrl(message, this.dependencies.baseUrl)
-    ));
+    const persistedMessages = page.messages.map((message) => this.hydrateMessage(message));
     if (threadGeneration !== this.getThreadGeneration(threadId)) throw invalidStreamEvent();
     this.assertAuthorityGeneration(authorityGeneration);
     this.assertWalletContextGeneration(walletContextGeneration);
@@ -788,9 +785,8 @@ export class AgentV2Runtime {
       }
     }
     if (cacheGeneration !== undefined && !page.thread.news && !page.thread.digest) {
-      void this.accessThreadCache((deviceId) => cacheMessages(
-        deviceId, threadId, { ...page, messages: persistedMessages }, cacheGeneration,
-      ));
+      // The same cached page can be opened under another wallet. Project its links again on every read.
+      void this.accessThreadCache((deviceId) => cacheMessages(deviceId, threadId, page, cacheGeneration));
     }
     return {
       thread: page.thread,
@@ -1115,6 +1111,19 @@ export class AgentV2Runtime {
     }
   }
 
+  private hydrateMessage(persisted: AgentV2HydratedMessage): AgentV2HydratedMessage {
+    const message = resolveOperatorAvatarUrl(persisted, this.dependencies.baseUrl);
+    const { content } = message;
+    if (content?.kind !== 'markdown' || !content.links?.length) return message;
+    const links = content.links.filter(({ url }) => {
+      const form = parseAgentFuturesTradeLink(url);
+      return !form || this.walletSession.canShowFuturesLink(form.session, form.account);
+    });
+    if (links.length === content.links.length) return message;
+    const { links: _, ...withoutLinks } = content;
+    return { ...message, content: { ...withoutLinks, ...(links.length && { links }) } };
+  }
+
   private rememberSupportMessages({ thread, messages }: Pick<AgentV2ThreadHydration, 'thread' | 'messages'>) {
     this.rememberThreadSupport(thread);
     messages.forEach(({ id, role }) => {
@@ -1261,7 +1270,6 @@ export class AgentV2Runtime {
 
   async clearThread(threadId: string, expectedThreadRevision: number) {
     this.assertActive();
-    await this.requireConsent();
     const hasCancelledRuns = this.cancelThreadRuns(threadId);
     // Until the server has cancelled a stopped answer, it refuses the clear
     const stoppedThread = await this.stopCancellationByThreadId.get(threadId);

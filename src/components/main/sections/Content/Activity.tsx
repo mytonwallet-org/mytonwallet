@@ -5,14 +5,17 @@ import type {
   ApiBaseCurrency,
   ApiCurrencyRates,
   ApiNft,
+  ApiPerpsMarketAsset,
   ApiStakingState,
   ApiSwapAsset,
   ApiTokenWithPrice,
 } from '../../../../api/types';
-import type { Account, AppTheme, SavedAddress } from '../../../../global/types';
+import type { ActivityOperationStatus } from '../../../../global/selectors';
+import type { Account, AppTheme, PerpsCurrency, SavedAddress } from '../../../../global/types';
 
 import { getTransactionStakingPool } from '../../../../util/activities';
 
+import FuturesActivity, { getFuturesActivityHeight } from './FuturesActivity';
 import Swap, { getSwapHeight } from './Swap';
 import Transaction, { getTransactionHeight } from './Transaction';
 
@@ -26,9 +29,13 @@ interface OwnProps {
   className?: string;
   tokensByTokenId: Record<string, ApiTokenWithPrice>;
   swapTokensByTokenId: Record<string, ApiSwapAsset> | undefined;
+  perpsAssetsById?: Record<string, ApiPerpsMarketAsset>;
+  /** Needed by a list that may show perps rows */
+  perpsCurrency?: PerpsCurrency;
   appTheme: AppTheme;
   isFuturesEnabled?: boolean;
   addonTransferData?: unknown;
+  operationStatus?: ActivityOperationStatus;
   nftsByAddress: Record<string, ApiNft> | undefined;
   currentAccountId: string;
   stakingStateByPool: Record<string, ApiStakingState>;
@@ -50,9 +57,12 @@ export default function Activity({
   className,
   tokensByTokenId,
   swapTokensByTokenId,
+  perpsAssetsById,
+  perpsCurrency,
   appTheme,
   isFuturesEnabled,
   addonTransferData,
+  operationStatus,
   nftsByAddress,
   currentAccountId,
   stakingStateByPool,
@@ -79,6 +89,22 @@ export default function Activity({
         onClick={onClick}
       />
     );
+  } else if (activity.kind === 'perps') {
+    return (
+      <FuturesActivity
+        activity={activity}
+        tokensByTokenId={tokensByTokenId}
+        perpsAssetsById={perpsAssetsById}
+        perpsCurrency={perpsCurrency}
+        isLast={isLast}
+        isActive={isActive}
+        className={className}
+        appTheme={appTheme}
+        isSensitiveDataHidden={isSensitiveDataHidden}
+        isFuture={isFuture}
+        onClick={onClick}
+      />
+    );
   } else {
     const doesNftExist = Boolean(activity.nft && nftsByAddress?.[activity.nft.address]);
     const { annualYield, yieldType } = stakingStateByPool[getTransactionStakingPool(activity)] ?? {};
@@ -97,6 +123,7 @@ export default function Activity({
         withChainIcon={withChainIcon}
         isFuturesEnabled={isFuturesEnabled}
         addonTransferData={addonTransferData}
+        operationStatus={operationStatus}
         appTheme={appTheme}
         doesNftExist={doesNftExist}
         isSensitiveDataHidden={isSensitiveDataHidden}
@@ -112,5 +139,8 @@ export default function Activity({
 }
 
 export function getActivityHeight(activity: ApiActivity) {
-  return activity.kind === 'swap' ? getSwapHeight() : getTransactionHeight(activity);
+  if (activity.kind === 'swap') return getSwapHeight();
+  if (activity.kind === 'perps') return getFuturesActivityHeight();
+
+  return getTransactionHeight(activity);
 }

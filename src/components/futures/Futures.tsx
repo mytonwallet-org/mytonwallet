@@ -8,11 +8,13 @@ import {
 } from '../../global/selectors';
 import captureEscKeyListener from '../../util/captureEscKeyListener';
 import resolveSlideTransitionName from '../../util/resolveSlideTransitionName';
+import { onApiReady } from '../../api';
 import { PERPS_REFRESH_INTERVAL } from './helpers/perpsRefresh';
 
 import useCurrentOrPrev from '../../hooks/useCurrentOrPrev';
 import useHideHomeToolbar from '../../hooks/useHideHomeToolbar';
 import useHistoryBack from '../../hooks/useHistoryBack';
+import useIsInForeground from '../../hooks/useIsInForeground';
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
 import usePolling from '../../hooks/usePolling';
@@ -59,7 +61,7 @@ function Futures({
 }: OwnProps & StateProps) {
   const {
     closeFuturesScreen, switchToWallet, loadPerpsMarket, loadPerpsHistory, reconcilePerpsOperations,
-    openFuturesPosition, openFuturesMarket,
+    openFuturesPosition, openFuturesMarket, watchPerpsPrices,
   } = getActions();
 
   const lang = useLang();
@@ -73,6 +75,22 @@ function Futures({
 
   // Section titles and descriptions come translated from the backend. A wallet without Futures still browses markets.
   usePolling(loadPerpsMarket, isActive, undefined, [lang.code]);
+
+  // The prices of every market stream while the section is on screen
+  const isInForeground = useIsInForeground();
+  const isWatchingPrices = Boolean(isActive && isInForeground);
+  useEffect(() => {
+    if (!isWatchingPrices) return undefined;
+
+    const watch = () => watchPerpsPrices({ isWatching: true });
+    watch();
+    // A replacement API worker starts without the subscriptions of the screen that is still open
+    const stopListening = onApiReady(watch);
+    return () => {
+      stopListening();
+      watchPerpsPrices({ isWatching: false });
+    };
+  }, [isWatchingPrices]);
 
   // New trades reach the history together with the positions, and unfinished operations are read back from the SDK
   // while the user can see them

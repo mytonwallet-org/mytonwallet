@@ -660,6 +660,38 @@ describe('updateConfig api update', () => {
     expect(updatedGlobal.restrictions.isAgentSupportEnabled).toBe(isEnabled);
   });
 
+  it.each([
+    ['what the config says', undefined, true],
+    ['what the developer chose, whatever the config says', false, false],
+  ])('tells the SDK to use the transport by %s', (_label, developerChoice, expected) => {
+    (callApi as jest.Mock).mockClear();
+    const global = {
+      ...makeGlobalWithRestrictions(),
+      settings: { byAccountId: {}, developerSettingsOverrides: { isTransportEnabled: developerChoice } },
+    } as unknown as GlobalState;
+
+    getApiUpdateHandler()(global, {}, {
+      type: 'updateConfig',
+      isLimited: false,
+      isCopyStorageEnabled: false,
+      isAppUpdateRequired: false,
+      seasonalTheme: undefined,
+      isTransportEnabled: true,
+    });
+
+    expect(callApi).toHaveBeenCalledWith('setIsTransportEnabled', expected);
+  });
+
+  it('stores a config that does not turn the transport on as off, over the on it stored before', () => {
+    (callApi as jest.Mock).mockClear();
+    const global = { ...makeGlobalWithRestrictions(), byAccountId: {}, isTransportEnabled: true };
+
+    const updated = dispatchUpdateConfig(global);
+
+    expect(updated.isTransportEnabled).toBe(false);
+    expect(callApi).toHaveBeenCalledWith('setIsTransportEnabled', false);
+  });
+
   it('normalizes the allowed ramp currencies into upper-case known codes', () => {
     const updatedGlobal = dispatchUpdateConfig(makeGlobalWithRestrictions(undefined), ['usd', 'rub', 'xyz']);
 

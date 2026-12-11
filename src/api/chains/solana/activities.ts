@@ -125,7 +125,7 @@ async function getAllActivitySlice(
   for (const tx of txs) {
     if (tx.kind === 'transaction') {
       txsByTokenId[tx.tokenId] = [...(txsByTokenId[tx.tokenId] || []), tx];
-    } else {
+    } else if (tx.kind === 'swap') {
       txsByTokenId[tx.from] = [...(txsByTokenId[tx.from] || []), tx];
       txsByTokenId[tx.to] = [...(txsByTokenId[tx.to] || []), tx];
     }

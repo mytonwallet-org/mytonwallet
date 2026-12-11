@@ -254,16 +254,19 @@ function TransferInitial({
     return getFullFee(safeExplainedFee.fullFee?.terms, tokenId);
   }, [safeExplainedFee.fullFee, tokenId]);
 
+  // An amount that leaves too little for the fee becomes Max, which is the full balance where the fee comes out of
+  // the amount
   useEffect(() => {
     if (
       balance && amount && fullFee !== undefined
       && amount <= balance
       && fullFee < balance
-      && amount + fullFee >= balance
+      && amount + fullFee > balance
+      && amount !== maxAmount
     ) {
-      setTransferAmount({ amount: balance - fullFee });
+      setTransferAmount({ amount: maxAmount });
     }
-  }, [amount, balance, fullFee]);
+  }, [amount, balance, fullFee, maxAmount]);
 
   // The check covers the amount too: it rejects an invalid amount and checks that the balance pays for the amount
   // and the fee

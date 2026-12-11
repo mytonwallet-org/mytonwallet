@@ -223,14 +223,13 @@ describe('AgentV2IncomingMessage', () => {
     }
 
     renderAnswer(true);
-    await pause(20);
     const followup = root.querySelector<HTMLButtonElement>('[data-agent-followup-id="followup"]')!;
     expect(followup.disabled).toBe(false);
     expect(followup.closest<HTMLElement>('[data-agent-v2-message-id]')!.inert).toBe(true);
 
     renderAnswer(false);
-    await pause(250);
-    expect(root.querySelector('[data-agent-followup-id]')).toBeNull();
+    expect(followup.isConnected).toBe(true);
+    expect(await waitFor(() => !root.querySelector('[data-agent-followup-id]'), 10, 100)).toBe(true);
   });
 
   it('shows inactive suggestions as pressable ones, which a press does not send until they are active', async () => {

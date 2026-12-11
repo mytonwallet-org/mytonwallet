@@ -83,13 +83,15 @@ class SwapHelpers {
             }
             val networkTerms = lastSwapEstimateResponse?.explainedFee?.fullFee?.networkTerms
             val doesDieselReduceMax = tokenToSend.chain?.let { MBlockchain.isEvmChain(it) } == true
+            // A CEX quotes same-chain pairs as well
+            val isCex = lastSwapEstimateResponse?.let { it.cex != null || it.request.isCex } == true
 
             return calcSwapMaxBalanceFromInputs(
                 swapType = swapType,
                 tokenBalance = tokenBalance,
                 isNativeToken = tokenToSend.isBlockchainNative,
                 networkTerms = networkTerms,
-                isCex = lastSwapEstimateResponse?.request?.isCex == true,
+                isCex = isCex,
                 cexNativeFee = lastSwapEstimateResponse?.fee,
                 maxAmountFromBackend = maxAmountFromBackend,
                 doesDieselReduceMax = doesDieselReduceMax,
@@ -97,15 +99,21 @@ class SwapHelpers {
             )
         }
 
-        /** EVM paymaster diesel that a Max swap of a non-native token leaves in the wallet. */
+        /**
+         * Diesel charged on top of the sold amount, by an EVM paymaster or the relayer of a CEX deposit, that a Max
+         * swap of a non-native token leaves in the wallet
+         */
         fun gaslessDieselReserve(
             tokenToSend: IApiToken,
             estimate: SwapEstimateResponse?
         ): BigInteger? {
             if (tokenToSend.isBlockchainNative ||
-                tokenToSend.chain?.let { MBlockchain.isEvmChain(it) } != true ||
                 estimate?.request?.tokenToSend?.tokenId != tokenToSend.tokenId ||
-                !estimate.explainedFee.isGasless
+                !estimate.explainedFee.isGasless ||
+                (
+                    estimate.cex == null &&
+                        tokenToSend.chain?.let { MBlockchain.isEvmChain(it) } != true
+                    )
             ) {
                 return null
             }
@@ -170,24 +178,39 @@ class SwapHelpers {
             return maxAmount
         }
 
-        fun explainApiSwapFee(swapEstimateResponse: SwapEstimateResponse): ExplainedSwapFee =
-            if (shouldSwapBeGasless(swapEstimateResponse)) {
-                explainGaslessSwapFee(swapEstimateResponse)
-            } else {
-                explainGasfullSwapFee(
+        fun explainApiSwapFee(swapEstimateResponse: SwapEstimateResponse): ExplainedSwapFee {
+            if (!shouldSwapBeGasless(swapEstimateResponse)) {
+                return explainGasfullSwapFee(
                     swapEstimateResponse.fee,
                     swapEstimateResponse.realFee
                 )
             }
 
+            // A CEX deposit diesel is charged in the token on top of the deposit, and is shown as the whole network fee
+            val cexDepositDiesel = swapEstimateResponse.cexDepositDiesel
+            return if (cexDepositDiesel != null) {
+                explainPaymasterSwapFee(cexDepositDiesel.feeCap, swapEstimateResponse.fee)
+            } else {
+                explainGaslessSwapFee(swapEstimateResponse)
+            }
+        }
+
+        fun canCexDepositBeGasless(token: IApiToken): Boolean =
+            token.mBlockchain?.isCexDepositGaslessSupported == true && !token.isBlockchainNative
+
         private fun shouldSwapBeGasless(swapEstimateResponse: SwapEstimateResponse): Boolean {
             val request = swapEstimateResponse.request
-            val dieselStatus = swapEstimateResponse.dex?.dieselStatus ?: return false
+            val dieselStatus = swapEstimateResponse.dieselStatus ?: return false
             val networkFee = swapEstimateResponse.fee ?: return false
             val nativeBalance = request.wallet.balances[request.nativeTokenToSend.tokenId]
                 ?: return false
+            val canRouteBeGasless = if (swapEstimateResponse.cex != null) {
+                canCexDepositBeGasless(request.tokenToSend)
+            } else {
+                swapEstimateResponse.swapType == SwapType.ON_CHAIN
+            }
 
-            return swapEstimateResponse.swapType == SwapType.ON_CHAIN &&
+            return canRouteBeGasless &&
                 !request.tokenToSend.isBlockchainNative &&
                 dieselStatus != MDieselStatus.NOT_AVAILABLE &&
                 nativeBalance < networkFee

@@ -119,6 +119,7 @@ import io.mywallet.app_air.walletcore.moshi.ApiNft
 import io.mywallet.app_air.walletcore.stores.BalanceStore
 import io.mywallet.app_air.walletcore.stores.ConfigStore
 import io.mywallet.app_air.walletcore.stores.NftStore
+import io.mywallet.app_air.walletcore.stores.RestrictedFeature
 import io.mywallet.uihome.home.views.header.seasonal.SeasonalOverlayView
 import java.math.BigInteger
 import java.math.RoundingMode
@@ -1533,7 +1534,7 @@ class WalletCardView(
         val accountId = account?.accountId
         val eligible = account?.network?.isMainnet == true &&
             account?.isViewOnly == false &&
-            ConfigStore.isLimited != true
+            !ConfigStore.isRestricted(RestrictedFeature.NFT_PURCHASE)
         val hasCardsOrMinting = accountId != null &&
             (WGlobalStorage.getCardsInfo(accountId) != null || NftStore.isCardMinting(accountId))
         mintIcon.isGone = !(eligible && hasCardsOrMinting)

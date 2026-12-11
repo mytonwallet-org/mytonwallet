@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import WalletCore
 
@@ -23,5 +24,14 @@ struct ActivityStorePendingSnapshotTests {
         )
 
         #expect(idsToRemove == ["btc-pending-a"])
+    }
+
+    @Test
+    func `the SDK learns the chain a newActivities update names`() throws {
+        let options = ApiReconcileActivityUpdateOptions(contextActivities: nil, chain: .ethereum)
+
+        let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(options)) as? [String: Any]
+
+        #expect(json?["chain"] as? String == "ethereum")
     }
 }

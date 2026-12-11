@@ -116,7 +116,6 @@ class TokenTradeVC(context: Context, token: MApiSwapAsset, direction: TokenTrade
     private var isSwapDone = false
 
     init {
-        swapViewModel.shouldKeepSelectedPair = true
         swapViewModel.setDefaultTokens(
             sendingToken = token.takeIf { direction == TokenTradeDirection.SELL },
             receivingToken = token.takeIf { direction == TokenTradeDirection.BUY }
@@ -245,7 +244,7 @@ class TokenTradeVC(context: Context, token: MApiSwapAsset, direction: TokenTrade
         if (model.isBuying) {
             swapViewModel.openTokenToSendSelector()
         } else {
-            swapViewModel.openTokenToReceiveSelector(showUnsupportedAssets = true)
+            swapViewModel.openTokenToReceiveSelector()
         }
     }
 
@@ -643,15 +642,7 @@ class TokenTradeVC(context: Context, token: MApiSwapAsset, direction: TokenTrade
 
     private fun presentMfaConfirm(event: SwapViewModel.Event.MfaRequested) {
         val request = event.estimate.request
-        val fromAmount = event.estimate.dex?.fromAmount
-            ?.stripTrailingZeros()?.toPlainString().orEmpty()
-        val toAmount = event.estimate.dex?.toAmount
-            ?.stripTrailingZeros()?.toPlainString().orEmpty()
-        val chipText = listOf(
-            "$fromAmount ${request.tokenToSend.symbol ?: ""}".trim(),
-            "→",
-            "$toAmount ${request.tokenToReceive.symbol ?: ""}".trim()
-        ).joinToString(" ")
+        val chipText = event.estimate.summaryFmt
         val swapId = event.swapId
         val accountId = AccountStore.activeAccountId
         val mfaVC = MfaActionConfirmVC(

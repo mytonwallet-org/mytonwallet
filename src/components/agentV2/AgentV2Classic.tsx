@@ -36,7 +36,7 @@ import { getIsAgentV2ThreadStarted } from '../../api/agentV2/threadStarted';
 import { formatAgentDigestDiscussionTitle } from '../agent/helpers/agentDateFormat';
 import { getMessageAuthor } from '../agent/helpers/buildMessageRunJoins';
 import getCanAnimate from '../agent/helpers/getCanAnimate';
-import { getChatTargetNewsLocale } from './agentNewsFeedItems';
+import { getChatTargetIsFromDigestsView, getChatTargetNewsLocale } from './agentNewsFeedItems';
 import {
   AGENT_SUPPORT_MAX_ATTACHMENTS,
   buildAgentSupportPictures,
@@ -211,6 +211,7 @@ export function AgentV2Classic({
     isInitialLoadComplete,
     isHistoryCached,
     isOpenedWithCachedHistory,
+    isShowingCachedHistory,
     hasPendingQuestion,
     isInputDisabled,
     isSendDisabled,
@@ -225,6 +226,7 @@ export function AgentV2Classic({
     prepareSend,
     textRevealPresentations,
     hasOlderMessages,
+    olderMessagesCursor,
     isLoadingOlderMessages,
     loadOlderMessages,
     historyFailure,
@@ -252,7 +254,6 @@ export function AgentV2Classic({
     canRequestSupport,
     closeSupport,
     rateSupport,
-    hasThreadId: hasCreatedThread,
     canAttachToSupport,
     supportUploads,
     discardAttachmentMessage,
@@ -550,6 +551,22 @@ export function AgentV2Classic({
       ...(opened.kind === 'video' && { noGhostAnimation: true }),
     });
   });
+  // A picture or a video picked for the next message opens in the media viewer with the other ones picked. The keyboard
+  // goes, as a tap on a button keeps the field's focus in Safari; the viewer opens within the tap all the same, which
+  // a video needs to play with its sound.
+  const handleOpenDraftAttachment = useLastCallback((attachmentId: string) => {
+    const attachments = attachmentDraft.attachments.map(({ display }) => display);
+    const opened = attachments.find(({ id }) => id === attachmentId);
+    if (!opened) return;
+    const { activeElement } = document;
+    if (activeElement instanceof HTMLElement && activeElement.matches('input, textarea')) activeElement.blur();
+    openMediaViewer({
+      mediaType: MediaType.AgentSupport,
+      mediaId: getAgentSupportMediaPictureId(attachmentId),
+      pictures: buildAgentSupportPictures({ attachments }, getAttachmentTitle),
+      ...(opened.kind === 'video' && { noGhostAnimation: true }),
+    });
+  });
 
   const handleShareLogs = useLastCallback(async () => {
     if (!await shareSupportLogs()) showToast({ message: lang('$agent_support_logs_failed') });
@@ -625,6 +642,7 @@ export function AgentV2Classic({
         <AgentNewsPost
           key={message.id}
           {...(news ? { news } : { digest: digest! })}
+          isFromDigestsView={getChatTargetIsFromDigestsView(target)}
           locale={getChatTargetNewsLocale(target)}
           avatar={newsAvatar}
           message={message}
@@ -759,10 +777,12 @@ export function AgentV2Classic({
   const draftAttachments = attachmentDraft.attachments;
   const isPreparingAttachments = attachmentDraft.isPreparing;
   const composerAttachments = useMemo(() => (canAttachToSupport ? {
-    strip: (
+    renderStrip: (isDictating: boolean) => (
       <AgentComposerAttachments
         attachments={draftAttachments}
         isPreparing={isPreparingAttachments}
+        isOpenDisabled={isDictating}
+        onOpen={handleOpenDraftAttachment}
         onRemove={attachmentDraft.remove}
       />
     ),
@@ -770,21 +790,23 @@ export function AgentV2Classic({
     isAttachDisabled: draftAttachments.length >= AGENT_SUPPORT_MAX_ATTACHMENTS,
     onAttach: attachmentDraft.pick,
   } : undefined), [attachmentDraft.pick, attachmentDraft.remove, canAttachToSupport, draftAttachments,
-    isPreparingAttachments]);
+    handleOpenDraftAttachment, isPreparingAttachments]);
   // The device's copy of the history stands in for it only in a chat that opens at its end. One that opens at its first
   // unread message, may do so as its list row is the device's copy too, or opens where it was left before it mounted
   // again waits for the history, which alone places it there, and after a failed load shows the failure as without
   // the copy.
   const shownSupportRating = chosenRating?.value ?? support?.rating;
+  const isLinkedDiscussion = Boolean(session?.scrollToStartRequest || session?.initial?.shouldScrollToStart);
   const isCachedHistoryHidden = isHistoryCached
-    && (unreadStart !== undefined || isUnreadStateUnknown || Boolean(session?.initial));
+    && (isLinkedDiscussion || unreadStart !== undefined || isUnreadStateUnknown || Boolean(session?.initial));
   const conversation = useMemo(() => ({
     messages: isCachedHistoryHidden ? NO_MESSAGES : shownMessages,
     hints,
     // A news discussion shows its post, a new chat its question, and a thread the device's copy of its history, while
     // the server is still preparing them
-    isInitialLoadComplete: isInitialLoadComplete || isOpeningNews || hasPendingQuestion
-      || (isHistoryCached && !isCachedHistoryHidden),
+    isInitialLoadComplete: isLinkedDiscussion
+      ? isInitialLoadComplete && !isCachedHistoryHidden && !isShowingCachedHistory
+      : isInitialLoadComplete || isOpeningNews || hasPendingQuestion || (isHistoryCached && !isCachedHistoryHidden),
     hasOpeningQuestion: hasPendingQuestion,
     // A new chat has no history to wait for, nor does a chat that opens with the history it had
     hasHistoryPlaceholder: (target?.kind === 'thread' && !isOpenedWithCachedHistory) || isPostLoadedUnderPlaceholder,
@@ -805,7 +827,8 @@ export function AgentV2Classic({
     shownSupportRating, unratableEventId,
     dissolvingMessageIds, firstUnread, handleDissolveStart, hasPendingQuestion, historyFailure,
     historyPlaceholderLayout, hints, isAgentRunActive, isCachedHistoryHidden, isHistoryCached, isInitialLoadComplete,
-    isOpenedWithCachedHistory, isOpeningNews, isPostLoadedUnderPlaceholder, isStatusDissolving, queuedMessageCount,
+    isLinkedDiscussion, isOpenedWithCachedHistory, isOpeningNews, isPostLoadedUnderPlaceholder, isStatusDissolving,
+    isShowingCachedHistory, queuedMessageCount,
     renderMessage, retryHistory, shownMessages, target, textRevealPresentations,
   ]);
   // A question sent during an answer is queued behind it, so the field sends while Stop waits in the microphone's place
@@ -831,10 +854,11 @@ export function AgentV2Classic({
   ]);
   const history = useMemo<AgentConversationHistory>(() => ({
     hasOlderMessages,
+    olderMessagesCursor,
     isLoading: isLoadingOlderMessages,
     mode: 'continuous',
     loadOlderMessages,
-  }), [hasOlderMessages, isLoadingOlderMessages, loadOlderMessages]);
+  }), [hasOlderMessages, isLoadingOlderMessages, loadOlderMessages, olderMessagesCursor]);
   const slots = useMemo(() => ({
     messageListFooter: chatStatus,
     runActivity: !chatStatus && isActivityAfterQuestion
@@ -889,10 +913,7 @@ export function AgentV2Classic({
   const isUntouchedNews = Boolean(news || thread?.digest || target?.kind === 'digest'
     || (target?.kind === 'thread' && target.isNews)) && !firstOutgoingMessage
     && !(thread && getIsAgentV2ThreadStarted(thread));
-  // The SDK deletes a chat's thread only once the user has allowed the Agent, one opened by its id before its summary
-  // loads or created for a support request included; an opening without one just closes
-  const hasThreadId = Boolean(thread || target?.kind === 'thread' || hasCreatedThread);
-  const canDelete = Boolean(onDelete && hasMenu && !isUntouchedNews && (hasConsent || !hasThreadId));
+  const canDelete = Boolean(onDelete && hasMenu && !isUntouchedNews);
   // The header's button asks before the chat is handed to an operator, as long as the config keeps support in the menu
   const [supportRequestSource, setSupportRequestSource] = useState<AgentV2SupportRequestSource>();
   const [pendingSupportRequestSource, setPendingSupportRequestSource] = useState<AgentV2SupportRequestSource>();

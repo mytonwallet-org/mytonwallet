@@ -34,7 +34,7 @@ import {
   submitNftTransfers,
 } from './nfts';
 import { getIsLedgerAppOpen } from './other';
-import { pollStaking, setupActivePolling, setupInactivePolling } from './polling';
+import { getTransportSubscription, pollStaking, setupActivePolling, setupInactivePolling } from './polling';
 import * as staking from './staking';
 import { buildOnchainSwapTransfer, submitOnchainSwapTransfer } from './swap';
 import { fetchToken, importToken } from './tokens';
@@ -70,6 +70,7 @@ const tonSdk: ChainSdk<'ton'> = {
   getWalletsFromLedgerAndLoadBalance,
   setupActivePolling,
   setupInactivePolling,
+  getTransportSubscription,
   fetchToken,
   importToken,
   checkTransactionDraft,

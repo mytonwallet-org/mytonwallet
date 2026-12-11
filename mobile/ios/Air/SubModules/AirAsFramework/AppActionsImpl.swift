@@ -101,13 +101,19 @@ private class AppActionsImpl: AppActionsProtocol {
         AirLauncher.lockApp(animated: animated)
     }
     
-    static func openInBrowser(_ url: URL, title: String?, injectDappConnect: Bool, historyTag: String?) {
+    static func openInBrowser(_ url: URL, title: String?, injectDappConnect: Bool, historyTag: String?, traceId: String?) {
         let url = url.isSubproject ? url.appendingSubprojectContext() : url
         if isPortfolioHomeURL(url) {
             showPortfolio(accountContext: AccountContext(source: .current))
             return
         }
-        InAppBrowserSupport.shared.openInBrowser(url, title: title, injectDappConnect: injectDappConnect, historyTag: historyTag)
+        InAppBrowserSupport.shared.openInBrowser(
+            url,
+            title: title,
+            injectDappConnect: injectDappConnect,
+            historyTag: historyTag,
+            traceId: traceId
+        )
     }
     
     static func openTipsChannel() {
@@ -157,6 +163,8 @@ private class AppActionsImpl: AppActionsProtocol {
                         push: nil
                     )
                 }
+            case .perps:
+                break
             }
         }
         if let presenting = topWViewController()?.presentingViewController {
@@ -353,27 +361,51 @@ private class AppActionsImpl: AppActionsProtocol {
     
     static func showActivityDetails(accountId: String, activity: ApiActivity, context: ActivityDetailsContext) {
         Task {
-            let updatedActivity = await ActivityStore.getActivity(accountId: accountId, activityId: activity.id)
+            let storedActivity = await ActivityStore.getActivity(accountId: accountId, activityId: activity.id)
             // Details that come after the app locks, as those a tapped toast waited for, would show over the lock screen
             guard AirLauncher.isAppUnlocked else { return }
-            let vc = ActivityDetailsVC(activity: updatedActivity ?? activity, accountSource: .accountId(accountId), context: context)
-            
-            if context.isTransactionConfirmation {
-                guard let navigationController = topViewController() as? UINavigationController else { return }
-                let coordinator = ContentReplaceAnimationCoordinator()
-                vc.navigationItem.hidesBackButton = true
-                coordinator.replaceNavigationTop(with: vc, in: navigationController) {
-                    vc.animateToCollapsed()
-                }
-            } else if let listVC = topWViewController() as? ActivityDetailsListVC {
-                listVC.navigationController?.pushViewController(vc, animated: true)
-            } else {
-                guard let presenter = topViewController() else { return }
-                let navigationController = WNavigationController(rootViewController: vc)
-                navigationController.isExtraSheetDimmingEnabled = true
-                vc.prepareForPresentation(from: presenter)
-                presenter.present(navigationController, animated: true)
+            let currentActivity = storedActivity ?? activity
+            // A perps operation is a trade, and Futures shows its receipt. The details screen knows none.
+            if case .perps(let perps) = currentActivity {
+                await showFuturesWalletActivity(accountId: accountId, activity: perps, context: context)
+                return
             }
+            presentActivityDetails(accountId: accountId, activity: currentActivity, context: context)
+        }
+    }
+
+    /// A perps row with no receipt opens the transfer hidden under it
+    private static func showFuturesWalletActivity(accountId: String, activity: ApiFuturesActivity, context: ActivityDetailsContext) async {
+        if let presenter = topViewController(),
+           PerpsCoordinator(accountId: accountId).showWalletActivity(activity, from: presenter) {
+            return
+        }
+        for transferId in activity.extra?.reconciliation?.hiddenSourceActionIds ?? [] {
+            guard let transfer = await ActivityStore.getActivity(accountId: accountId, activityId: transferId),
+                  case .transaction = transfer else { continue }
+            presentActivityDetails(accountId: accountId, activity: transfer, context: context)
+            return
+        }
+    }
+
+    private static func presentActivityDetails(accountId: String, activity: ApiActivity, context: ActivityDetailsContext) {
+        let vc = ActivityDetailsVC(activity: activity, accountSource: .accountId(accountId), context: context)
+
+        if context.isTransactionConfirmation {
+            guard let navigationController = topViewController() as? UINavigationController else { return }
+            let coordinator = ContentReplaceAnimationCoordinator()
+            vc.navigationItem.hidesBackButton = true
+            coordinator.replaceNavigationTop(with: vc, in: navigationController) {
+                vc.animateToCollapsed()
+            }
+        } else if let listVC = topWViewController() as? ActivityDetailsListVC {
+            listVC.navigationController?.pushViewController(vc, animated: true)
+        } else {
+            guard let presenter = topViewController() else { return }
+            let navigationController = WNavigationController(rootViewController: vc)
+            navigationController.isExtraSheetDimmingEnabled = true
+            vc.prepareForPresentation(from: presenter)
+            presenter.present(navigationController, animated: true)
         }
     }
 
@@ -546,7 +578,7 @@ private class AppActionsImpl: AppActionsProtocol {
         if AppTabManager.shared.contains(.news) { rootContainerRouter.showTab(.news, popToRoot: true) }
         Task {
             do {
-                let controller = try await AgentEntryPoint.makeNewsChatViewController(eventId: eventId)
+                let controller = try await AgentEntryPoint.makeNewsChatViewController(eventId: eventId, fromLink: true)
                 rootContainerRouter.showAgentNewsChat(controller)
             } catch {
                 if !(error is CancellationError) { showError(error: error) }
@@ -745,6 +777,24 @@ private class AppActionsImpl: AppActionsProtocol {
         presentFuturesModal(navigation, from: presenter) {
             if let positionId { coordinator.showPosition(positionId, from: controller) }
             else if showsAllPositions { coordinator.showAllPositions() }
+        }
+    }
+
+    static func openAgentFuturesTrade(_ url: URL) {
+        guard AirLauncher.isAppUnlocked, let origin = topWViewController()?.navigationController?.topViewController else { return }
+        Task { [weak origin] in
+            do {
+                guard let ticket = try await Api.resolveAgentV2FuturesTradeLink(url),
+                      ticket.accountId == AccountStore.account?.id else {
+                    throw DisplayError(text: lang("This action is no longer available."))
+                }
+                guard AirLauncher.isAppUnlocked, let origin, origin.viewIfLoaded?.window != nil,
+                      origin.presentedViewController == nil else { return }
+                try await PerpsCoordinator(accountId: ticket.accountId).showAgentTrade(ticket, from: origin)
+            } catch {
+                guard AirLauncher.isAppUnlocked, origin?.viewIfLoaded?.window != nil else { return }
+                AppActions.showError(error: error)
+            }
         }
     }
 

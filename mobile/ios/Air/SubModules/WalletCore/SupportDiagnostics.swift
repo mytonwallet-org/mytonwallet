@@ -89,7 +89,6 @@ public enum SupportDiagnostics {
         log.info("baseCurrency = \(report.installation.baseCurrency as Any, .public)")
         log.info("credentials state = \(report.security.credentials.state, .public)")
         log.info("credentials has username = \(report.security.credentials.hasUsername as Any, .public)")
-        log.info("credentials password length = \(report.security.credentials.passwordLength as Any, .public)")
         log.info("credentials valid format = \(report.security.credentials.hasValidPasscodeFormat as Any, .public)")
         if let error = report.security.credentials.error {
             log.error("credentials inspection failed: \(error, .public)")

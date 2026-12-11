@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { findUntracedEntries, MAX_RELATED_FILES, pickJestRun, READ_FILES } from './jestForChanges.mjs';
+import {
+  findUntracedEntries, MAX_RELATED_FILES, pickJestRun, pickJestRunForDiff, READ_FILES,
+} from './jestForChanges.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const ALWAYS_PRESENT = () => true;
@@ -83,6 +87,80 @@ test('a deleted module runs every test', () => {
   const run = pickJestRun(['src/util/url.ts', 'src/util/gone.ts'], (path) => path !== 'src/util/gone.ts');
   assert.deepEqual(run, { mode: 'full', reason: 'src/util/gone.ts' });
 });
+
+test('a renamed test selects its destination unless the base tree references the old name', (t) => {
+  const { select, snapshot } = createRepo(t);
+  const old = 'src/old.test.ts';
+  const renamed = 'src/new.spec.ts';
+  const other = 'src/helper.ts';
+  const body = "test('example', () => expect(1).toBe(1));\n";
+  const base = snapshot({ [old]: body });
+  const referenced = snapshot({ [other]: "import './old.test';\n" });
+  const head = snapshot({ [old]: null, [renamed]: body, [other]: 'export const value = 1;\n' });
+
+  assert.equal(select(base, base).mode, 'full');
+  assert.equal(select('missing-revision', head).mode, 'full');
+  const run = select(base, head);
+  assert.equal(run.mode, 'related');
+  assert.deepEqual(run.files.sort(), [other, renamed].sort());
+  assert.equal(select(referenced, head).mode, 'full');
+  const browserTest = 'tests/playwright/new.spec.ts';
+  const otherRunner = snapshot({ [renamed]: null, [browserTest]: body });
+  assert.deepEqual(select(head, otherRunner), { mode: 'full', reason: renamed });
+  const deletion = snapshot({ [browserTest]: null });
+  assert.equal(select(head, deletion).mode, 'full');
+  const movedModule = snapshot({ [other]: null, 'src/moved.ts': 'export const value = 1;\n' });
+  assert.equal(select(deletion, movedModule).mode, 'full');
+});
+
+test('only plain JSDoc edits can leave a TypeScript module out of the run', (t) => {
+  const { select, snapshot } = createRepo(t);
+  const file = 'src/types.ts';
+  const source = 'type Draft = {\n  /** The amount. */\n  amount: string;\n};\n';
+  const base = snapshot({ [file]: source });
+  const prose = source.replace('The amount.', 'The opening amount.');
+  assert.deepEqual(select(base, snapshot({ [file]: prose })), { mode: 'none' });
+
+  for (const changed of [
+    prose.replace('string', 'number'),
+    source.replace('The amount.', '@internal'),
+    source.replace('The amount.', 'istanbul ignore next'),
+  ]) {
+    assert.deepEqual(select(base, snapshot({ [file]: changed })), { mode: 'related', files: [file] });
+  }
+  const literal = 'export const example = `/** The amount. */`;\n';
+  const withLiteral = snapshot({ [file]: literal });
+  const changedLiteral = snapshot({ [file]: literal.replace('The amount.', 'The opening amount.') });
+  assert.equal(select(withLiteral, changedLiteral).mode, 'related');
+
+  const raw = 'src/api/types/updates.ts';
+  const withRaw = snapshot({ [raw]: source });
+  const changedRaw = snapshot({ [raw]: prose });
+  assert.ok(select(withRaw, changedRaw).files.includes(READ_FILES[raw]));
+});
+
+function createRepo(t) {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'jest-for-changes-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  // A hook can pass its own repository's index to the test process.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
+  const git = (...args) => execFileSync('git', args, { cwd, env, encoding: 'utf8' }).trim();
+  git('init', '--quiet');
+  function snapshot(files) {
+    for (const [file, contents] of Object.entries(files)) {
+      const name = path.join(cwd, file);
+      if (contents === null) {
+        rmSync(name);
+      } else {
+        mkdirSync(path.dirname(name), { recursive: true });
+        writeFileSync(name, contents);
+      }
+    }
+    git('add', '-A');
+    return git('write-tree');
+  }
+  return { snapshot, select: (base, head) => pickJestRunForDiff(base, head, cwd, env) };
+}
 
 test('an empty or unreadable range runs every test', () => {
   assert.deepEqual(pickJestRun([], ALWAYS_PRESENT), { mode: 'full' });

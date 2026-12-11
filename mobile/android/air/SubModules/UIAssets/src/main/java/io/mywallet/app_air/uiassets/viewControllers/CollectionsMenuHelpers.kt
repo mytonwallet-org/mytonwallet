@@ -38,7 +38,9 @@ import io.mywallet.app_air.walletcore.models.MMarketplace
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import io.mywallet.app_air.walletcore.moshi.ApiNft
 import io.mywallet.app_air.walletcore.stores.AccountStore
+import io.mywallet.app_air.walletcore.stores.ConfigStore
 import io.mywallet.app_air.walletcore.stores.NftStore
+import io.mywallet.app_air.walletcore.stores.RestrictedFeature
 
 object CollectionsMenuHelpers {
     fun configureSelectionActionBar(
@@ -721,27 +723,29 @@ object CollectionsMenuHelpers {
     fun buildNftOpenInItems(showingAccountId: String, nft: ApiNft): MutableList<WMenuPopup.Item> {
         val items = mutableListOf<WMenuPopup.Item>()
         if (nft.chain == MBlockchain.ton && nft.collectionAddress != null) {
-            items.add(
-                WMenuPopup.Item(
-                    WMenuPopup.Item.Config.Item(
-                        icon = Icon(
-                            MMarketplace.Getgems.menuIconRes,
-                            tintColor = null,
-                            iconSize = 28.dp
-                        ),
-                        title = MMarketplace.Getgems.title
-                    )
-                ) {
-                    val collectionAddress = nft.collectionAddress ?: return@Item
-                    openLink(
-                        MMarketplace.Getgems.nftUrl(
-                            collectionAddress = collectionAddress,
-                            nftAddress = nft.address,
-                            network = MBlockchainNetwork.ofAccountId(showingAccountId)
+            if (!ConfigStore.isRestricted(RestrictedFeature.NFT_PURCHASE)) {
+                items.add(
+                    WMenuPopup.Item(
+                        WMenuPopup.Item.Config.Item(
+                            icon = Icon(
+                                MMarketplace.Getgems.menuIconRes,
+                                tintColor = null,
+                                iconSize = 28.dp
+                            ),
+                            title = MMarketplace.Getgems.title
                         )
-                    )
-                }
-            )
+                    ) {
+                        val collectionAddress = nft.collectionAddress ?: return@Item
+                        openLink(
+                            MMarketplace.Getgems.nftUrl(
+                                collectionAddress = collectionAddress,
+                                nftAddress = nft.address,
+                                network = MBlockchainNetwork.ofAccountId(showingAccountId)
+                            )
+                        )
+                    }
+                )
+            }
 
             val tonscanUrl = nft.chain
                 ?.nftExplorer()

@@ -1,30 +1,42 @@
+import type { getActions } from '../../index';
+import type { GlobalState } from '../../types';
+
 import { persistCache } from '../../cache';
-import { isPerpsTradeFilled } from '../../helpers/perps';
-import { finishPerpsFeedback, startPerpsFeedback } from '../../helpers/perpsFeedback';
+import { isPerpsOperationUnderWay, isPerpsOrderCompleted, isPerpsTradeFilled } from '../../helpers/perps';
+import {
+  finishPerpsFeedback, followPerpsAuthorization, followPerpsOperationEnd, startPerpsFeedback,
+} from '../../helpers/perpsFeedback';
 import { addActionHandler, setGlobal } from '../../index';
 import {
   clearPerpsTrade,
   prunePerpsReceipts,
-  updatePerpsAssets,
-  updatePerpsBalanceDeposit,
   updatePerpsNavigation,
   updatePerpsOperation,
+  updatePerpsPrices,
   updatePerpsTrade,
 } from '../../reducers';
-import { selectOpenSection } from '../../selectors';
+import {
+  selectAccountPerpsOperation,
+  selectAccountState,
+  selectCurrentAccountId,
+  selectCurrentAccountPerps,
+  selectOpenSection,
+} from '../../selectors';
 
 addActionHandler('apiUpdate', (global, actions, update) => {
   switch (update.type) {
     case 'perpsOperationUpdated': {
       const { operation } = update;
+      const accountState = selectAccountState(global, operation.accountId);
+      const previous = selectAccountPerpsOperation(global, operation.accountId, operation.id);
+      const isOrderJustCompleted = previous !== undefined && isPerpsOperationUnderWay(previous)
+        && isPerpsOrderCompleted(operation, accountState?.operations);
       global = updatePerpsOperation(global, operation);
       // Storing an operation may drop old resolved ones from the journal, and their receipts go with them
       global = prunePerpsReceipts(global, operation.accountId);
       const { trade } = global.perps;
 
-      // Once the operation is submitted, an order or a withdrawal leaves the modal for its toast or home card, and the
-      // receipt of a leverage change replaces the progress, as on iOS. An operation that failed before the submission
-      // goes back to the review, which the execution result decides.
+      // The execution result handles an operation that failed before submission
       const isSubmitted = operation.stage !== 'preparing';
       const isProgressDone = trade?.step === 'progress' && trade.operationId === operation.id && isSubmitted;
       const quote = isProgressDone ? trade.quote : undefined;
@@ -41,16 +53,26 @@ addActionHandler('apiUpdate', (global, actions, update) => {
         global = updatePerpsTrade(global, { step: 'receipt' });
       }
       setGlobal(global);
-      if (isHandedOver) startPerpsFeedback(operation, !isFollowedOnHome);
-      if (isPerpsTradeFilled(operation)) finishPerpsFeedback(operation);
+      if (isHandedOver) startPerpsFeedback(operation);
+      if (isPerpsTradeFilled(operation)) {
+        finishPerpsFeedback(operation);
+        // The close toast needs the realized PnL before the withdrawal finishes
+        if (operation.kind === 'close' && operation.orderId !== undefined
+          && operation.accountId === selectCurrentAccountId(global)
+          && (previous?.orderId === undefined || !isPerpsTradeFilled(previous))) {
+          actions.loadPerpsHistory({ source: 'public' });
+        }
+      }
+      followPerpsAuthorization(previous, operation);
+      followPerpsOperationEnd(operation);
+      if (isOrderJustCompleted && selectCurrentAccountId(global) === operation.accountId) {
+        readTradeOfCompletedOrder(global, actions, operation.assetId);
+      }
       persistCache();
       break;
     }
 
     case 'updatePerpsAssets': {
-      global = updatePerpsAssets(global, update.assets, update.langCode, update.fetchedAt);
-      setGlobal(global);
-
       const { market } = global.perps;
       // A catalogue in another language than the app is about to be replaced by the next refresh. A catalogue the
       // market is already built from needs no reload.
@@ -64,33 +86,8 @@ addActionHandler('apiUpdate', (global, actions, update) => {
       break;
     }
 
-    case 'perpsDepositSubmitted':
-      if (update.flow !== 'deposit') break;
-      setGlobal(updatePerpsBalanceDeposit(global, update.accountId, {
-        phase: 'submitted',
-        depositTxHash: update.depositTxHash,
-        at: Date.now(),
-      }));
-      break;
-
-    case 'perpsExecuteComplete':
-      if (update.flow !== 'deposit') break;
-      setGlobal(updatePerpsBalanceDeposit(global, update.accountId, {
-        phase: 'complete',
-        depositTxHash: update.depositTxHash,
-        status: update.result.status,
-        at: Date.now(),
-      }));
-      break;
-
-    case 'perpsExecuteFailed':
-      if (update.flow !== 'deposit') break;
-      setGlobal(updatePerpsBalanceDeposit(global, update.accountId, {
-        phase: 'failed',
-        depositTxHash: update.depositTxHash,
-        error: update.error,
-        at: Date.now(),
-      }));
+    case 'updatePerpsPrices':
+      setGlobal(updatePerpsPrices(global, update.prices));
       break;
 
     case 'walletWithdraw':
@@ -102,3 +99,13 @@ addActionHandler('apiUpdate', (global, actions, update) => {
       break;
   }
 });
+
+// The history lists an order's trade only once it is read after the order ends, so this reads it at once, as on iOS,
+// in place of the submission's own reads
+function readTradeOfCompletedOrder(global: GlobalState, actions: ReturnType<typeof getActions>, assetId: string) {
+  actions.loadPerpsSnapshot();
+  actions.loadPerpsHistory();
+  if (selectCurrentAccountPerps(global)?.marketDetailById?.[assetId]) {
+    actions.loadPerpsMarketDetail({ assetId });
+  }
+}
